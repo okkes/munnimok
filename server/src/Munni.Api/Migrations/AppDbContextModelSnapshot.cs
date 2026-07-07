@@ -154,6 +154,9 @@ namespace Munni.Api.Migrations
                     b.Property<string>("Email")
                         .HasColumnType("text");
 
+                    b.Property<string>("Picture")
+                        .HasColumnType("text");
+
                     b.Property<string>("Sub")
                         .IsRequired()
                         .HasColumnType("text");
