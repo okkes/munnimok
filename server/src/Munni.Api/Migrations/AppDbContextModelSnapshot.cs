@@ -247,6 +247,9 @@ namespace Munni.Api.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<DateTimeOffset?>("HistoryBackfilledAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Iban")
                         .IsRequired()
                         .HasColumnType("text");
