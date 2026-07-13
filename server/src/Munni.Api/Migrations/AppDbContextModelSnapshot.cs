@@ -247,6 +247,9 @@ namespace Munni.Api.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int?>("DailySuccessLimit")
+                        .HasColumnType("integer");
+
                     b.Property<DateTimeOffset?>("HistoryBackfilledAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -257,6 +260,9 @@ namespace Munni.Api.Migrations
                     b.Property<DateTimeOffset?>("LastFetchAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTimeOffset?>("RateResetAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid>("RequisitionId")
                         .HasColumnType("uuid");
 
@@ -264,11 +270,27 @@ namespace Munni.Api.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int?>("SuccessRemaining")
+                        .HasColumnType("integer");
+
                     b.HasKey("GcAccountId");
 
                     b.HasIndex("SpaceId");
 
                     b.ToTable("GcLinkedAccounts");
+                });
+
+            modelBuilder.Entity("Munni.Api.GoCardless.GcPendingTx", b =>
+                {
+                    b.Property<string>("GcAccountId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("EntityId")
+                        .HasColumnType("text");
+
+                    b.HasKey("GcAccountId", "EntityId");
+
+                    b.ToTable("GcPendingTxs");
                 });
 
             modelBuilder.Entity("Munni.Api.GoCardless.GcRequisition", b =>
