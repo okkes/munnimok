@@ -87,6 +87,20 @@ namespace Munni.Api.Migrations
                     b.ToTable("SpaceAccountLinks");
                 });
 
+            modelBuilder.Entity("Munni.Api.Data.AppSetting", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Key");
+
+                    b.ToTable("AppSettings");
+                });
+
             modelBuilder.Entity("Munni.Api.Data.EntityRow", b =>
                 {
                     b.Property<string>("SpaceId")
@@ -260,6 +274,10 @@ namespace Munni.Api.Migrations
                     b.Property<DateTimeOffset?>("LastFetchAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<DateTimeOffset?>("RateResetAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -303,6 +321,10 @@ namespace Munni.Api.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("InstitutionId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Provider")
                         .IsRequired()
                         .HasColumnType("text");
 
