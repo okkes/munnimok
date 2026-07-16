@@ -297,6 +297,31 @@ namespace Munni.Api.Migrations
                     b.ToTable("SplitEntries");
                 });
 
+            modelBuilder.Entity("Munni.Api.Data.SplitInvite", b =>
+                {
+                    b.Property<string>("Token")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CreatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("SplitId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Token");
+
+                    b.HasIndex("SplitId");
+
+                    b.ToTable("SplitInvites");
+                });
+
             modelBuilder.Entity("Munni.Api.Data.SplitMember", b =>
                 {
                     b.Property<string>("SplitId")
