@@ -330,6 +330,9 @@ namespace Munni.Api.Migrations
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("AttachedEventId")
+                        .HasColumnType("text");
+
                     b.Property<string>("AttachedSpaceId")
                         .HasColumnType("text");
 
