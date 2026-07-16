@@ -87,6 +87,31 @@ namespace Munni.Api.Migrations
                     b.ToTable("SpaceAccountLinks");
                 });
 
+            modelBuilder.Entity("Munni.Api.Data.AdminGrant", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("GrantedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("GrantedBySub")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Sub")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Sub")
+                        .IsUnique();
+
+                    b.ToTable("AdminGrants");
+                });
+
             modelBuilder.Entity("Munni.Api.Data.AppSetting", b =>
                 {
                     b.Property<string>("Key")
@@ -126,6 +151,40 @@ namespace Munni.Api.Migrations
                     b.HasKey("SpaceId", "Entity", "EntityId");
 
                     b.ToTable("EntityRows");
+                });
+
+            modelBuilder.Entity("Munni.Api.Data.ProviderQuota", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CapturedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("Limit")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("Remaining")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("ResetAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Provider", "Scope")
+                        .IsUnique();
+
+                    b.ToTable("ProviderQuotas");
                 });
 
             modelBuilder.Entity("Munni.Api.Data.Space", b =>
