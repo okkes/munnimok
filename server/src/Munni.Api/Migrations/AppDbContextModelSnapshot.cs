@@ -498,6 +498,29 @@ namespace Munni.Api.Migrations
                     b.ToTable("Users");
                 });
 
+            modelBuilder.Entity("Munni.Api.GoCardless.GcInstitutionLogo", b =>
+                {
+                    b.Property<string>("InstitutionId")
+                        .HasColumnType("text");
+
+                    b.Property<byte[]>("Bytes")
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("ContentType")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("FetchedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LogoUrl")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("InstitutionId");
+
+                    b.ToTable("GcInstitutionLogos");
+                });
+
             modelBuilder.Entity("Munni.Api.GoCardless.GcLinkedAccount", b =>
                 {
                     b.Property<string>("GcAccountId")
