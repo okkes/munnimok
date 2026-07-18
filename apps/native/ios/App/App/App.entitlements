@@ -4,5 +4,10 @@
 <dict>
 	<key>aps-environment</key>
 	<string>production</string>
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:munni.nas.example.com</string>
+		<string>applinks:munni-test.nas.example.com</string>
+	</array>
 </dict>
 </plist>
