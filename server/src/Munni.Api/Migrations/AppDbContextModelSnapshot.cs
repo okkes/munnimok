@@ -644,6 +644,10 @@ namespace Munni.Api.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("Lang")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<string>("P256dh")
                         .HasColumnType("text");
 
