@@ -6,20 +6,21 @@ every later deploy is automatic. Secrets minted this run: none.
 > ⚠ Operator secrets still MISSING in GitHub Environment `iac-staging`:
 > IAC_LOGTO_INFRA_M2M_ID, IAC_LOGTO_INFRA_M2M_SECRET, NAS_GHCR_PAT, NAS_GOCARDLESS_SECRET_ID, NAS_GOCARDLESS_SECRET_KEY, NAS_ADMIN_SUBS — bootstrap will not verify until they exist.
 
-## 1. DNS + DSM reverse proxy (once per stack)
+## 1. DNS + firewall (once per stack — the only host steps left manual)
 
-Create reverse-proxy rules (Control Panel → Login Portal → Advanced →
-Reverse Proxy), all sources HTTPS nas.example.com:443:
+Reverse-proxy rules are CODE now: the bootstrap's DSM module creates
+them via SYNO.Core.AppPortal.ReverseProxy whenever SYNOLOGY_* creds
+are in the environment (the IaC workflow injects them). Rules applied:
+- munni-iac-test.nas.example.com → localhost:8295
+- munni-iac-test-api.nas.example.com → localhost:8297
+- munni-iac-test-admin.nas.example.com → localhost:8296
 
-| Source host | Destination |
-|---|---|
-| munni-iac-test.nas.example.com | http://localhost:8295 |
-| munni-iac-test-api.nas.example.com | http://localhost:8297 |
-| munni-iac-test-admin.nas.example.com | http://localhost:8296 (RESTRICT TO LAN in the firewall) |
-| (logto/glitchtip) | shared with munni-iac-prod — no extra rules |
-
-Firewall: allow 172.16.0.0/12 (docker bridge) in the access profile —
-Logto self-fetches its ADMIN_ENDPOINT through the host gateway.
+Still manual (probed by --verify, never scripted):
+- DNS: the *.nas.example.com wildcard already covers these subdomains
+  when using Synology DDNS; external registrars need the records.
+- DSM firewall: allow 172.16.0.0/12 (docker bridge) in the access
+  profile — Logto self-fetches its ADMIN_ENDPOINT through the host
+  gateway — and RESTRICT munni-iac-test-admin.nas.example.com to LAN.
 
 ## 2. Deploy the containers
 
