@@ -32,11 +32,11 @@ describe('platform seam', () => {
   });
 
   it('universal links map allowed https paths and refuse everything else (UL2)', () => {
-    expect(deepLinkToPath('https://munni.nas.example.com/gc-callback?ref=r-1')).toBe('/gc-callback?ref=r-1');
-    expect(deepLinkToPath('https://munni-test.nas.example.com/splits/join/tok-1')).toBe('/splits/join/tok-1');
+    expect(deepLinkToPath('https://munni.munni.example/gc-callback?ref=r-1')).toBe('/gc-callback?ref=r-1');
+    expect(deepLinkToPath('https://munni-test.munni.example/splits/join/tok-1')).toBe('/splits/join/tok-1');
     // outside the allowlist: never routed into the shell
-    expect(deepLinkToPath('https://munni.nas.example.com/auth-callback?code=x')).toBeNull();
-    expect(deepLinkToPath('https://munni.nas.example.com/')).toBeNull();
+    expect(deepLinkToPath('https://munni.munni.example/auth-callback?code=x')).toBeNull();
+    expect(deepLinkToPath('https://munni.munni.example/')).toBeNull();
     expect(deepLinkToPath('https://evil.example/splits/join/tok-1')).toBeNull();
   });
 

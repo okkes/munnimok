@@ -42,16 +42,16 @@ manual entry.
    Then create the *Project* in Container Manager pointing at
    `docker-compose.yml` in that folder.
 3. **Reverse proxy** (DSM → Login Portal → Advanced → Reverse Proxy), all
-   HTTPS with the `*.nas.example.com` wildcard certificate:
+   HTTPS with the `*.<your-domain>` wildcard certificate:
    | Source | Destination |
    |---|---|
-   | `munni.nas.example.com:443` | `localhost:8090` |
-   | `munni-api.nas.example.com:443` | `localhost:8091` |
-   | `logto.nas.example.com:443` | `localhost:3001` |
-   | `logto-admin.nas.example.com:443` | `localhost:3002` |
-   | `glitchtip.nas.example.com:443` | `localhost:8092` |
-   | `pgadmin.nas.example.com:443` | `localhost:8093` |
-   | `munni-admin.nas.example.com:443` | `localhost:8085` (LAN-only) |
+   | `munni.<your-domain>:443` | `localhost:8090` |
+   | `munni-api.<your-domain>:443` | `localhost:8091` |
+   | `logto.<your-domain>:443` | `localhost:3001` |
+   | `logto-admin.<your-domain>:443` | `localhost:3002` |
+   | `glitchtip.<your-domain>:443` | `localhost:8092` |
+   | `pgadmin.<your-domain>:443` | `localhost:8093` |
+   | `munni-admin.<your-domain>:443` | `localhost:8085` (LAN-only) |
 
    For `munni-api` add WebSocket support off, and for all of them enable
    HTTP/2. Restrict `logto-admin` **and `pgadmin`** to LAN in DSM firewall
