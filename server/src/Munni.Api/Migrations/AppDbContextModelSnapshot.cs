@@ -235,6 +235,9 @@ namespace Munni.Api.Migrations
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("JoinedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Role")
                         .IsRequired()
                         .HasColumnType("text");
@@ -739,6 +742,15 @@ namespace Munni.Api.Migrations
 
                     b.Property<Guid>("RequestedBy")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("SpaceId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SpaceName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SpaceRole")
+                        .HasColumnType("text");
 
                     b.Property<string>("Status")
                         .IsRequired()
