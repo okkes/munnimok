@@ -671,6 +671,9 @@ namespace Munni.Api.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("RedirectOrigin")
+                        .HasColumnType("text");
+
                     b.Property<string>("RequisitionId")
                         .IsRequired()
                         .HasColumnType("text");
