@@ -170,8 +170,17 @@ namespace Munni.Api.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("KeptBundle")
+                        .HasColumnType("text");
+
                     b.Property<string>("Label")
                         .HasColumnType("text");
+
+                    b.Property<string>("LastScheduleError")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("LastScheduledSyncAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTimeOffset>("LastSeenAt")
                         .HasColumnType("timestamp with time zone");
