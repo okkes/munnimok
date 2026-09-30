@@ -129,9 +129,15 @@ namespace Munni.Api.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("ConnectionId")
+                        .HasColumnType("text");
+
                     b.Property<string>("Currency")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<bool>("Excluded")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("ExternalId")
                         .IsRequired()
@@ -156,6 +162,19 @@ namespace Munni.Api.Migrations
                     b.HasIndex("UserId");
 
                     b.ToTable("ConnectorAccountRefs");
+                });
+
+            modelBuilder.Entity("Munni.Api.Connectors.ConnectorPendingTx", b =>
+                {
+                    b.Property<string>("AccountRefId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("EntityId")
+                        .HasColumnType("text");
+
+                    b.HasKey("AccountRefId", "EntityId");
+
+                    b.ToTable("ConnectorPendingTxs");
                 });
 
             modelBuilder.Entity("Munni.Api.Connectors.ConnectorSession", b =>
@@ -188,6 +207,9 @@ namespace Munni.Api.Migrations
                     b.Property<string>("Provider")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("ScheduleNotBefore")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("State")
                         .IsRequired()
