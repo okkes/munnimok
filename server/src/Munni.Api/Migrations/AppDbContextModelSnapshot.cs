@@ -33,12 +33,6 @@ namespace Munni.Api.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<string>("GcAccountId")
-                        .HasColumnType("text");
-
-                    b.Property<Guid?>("RequisitionId")
-                        .HasColumnType("uuid");
-
                     b.HasKey("FeedSpaceId", "UserId");
 
                     b.HasIndex("UserId");
@@ -332,40 +326,6 @@ namespace Munni.Api.Migrations
                     b.ToTable("EntityRows");
                 });
 
-            modelBuilder.Entity("Munni.Api.Data.ProviderQuota", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<DateTimeOffset>("CapturedAtUtc")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<int?>("Limit")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("Provider")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<int?>("Remaining")
-                        .HasColumnType("integer");
-
-                    b.Property<DateTimeOffset?>("ResetAtUtc")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<string>("Scope")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("Provider", "Scope")
-                        .IsUnique();
-
-                    b.ToTable("ProviderQuotas");
-                });
-
             modelBuilder.Entity("Munni.Api.Data.Space", b =>
                 {
                     b.Property<string>("Id")
@@ -649,141 +609,6 @@ namespace Munni.Api.Migrations
                     b.HasKey("UserId", "Id");
 
                     b.ToTable("UserDevices");
-                });
-
-            modelBuilder.Entity("Munni.Api.GoCardless.GcInstitutionLogo", b =>
-                {
-                    b.Property<string>("InstitutionId")
-                        .HasColumnType("text");
-
-                    b.Property<byte[]>("Bytes")
-                        .HasColumnType("bytea");
-
-                    b.Property<string>("ContentType")
-                        .HasColumnType("text");
-
-                    b.Property<DateTimeOffset?>("FetchedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<string>("LogoUrl")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.HasKey("InstitutionId");
-
-                    b.ToTable("GcInstitutionLogos");
-                });
-
-            modelBuilder.Entity("Munni.Api.GoCardless.GcLinkedAccount", b =>
-                {
-                    b.Property<string>("GcAccountId")
-                        .HasColumnType("text");
-
-                    b.Property<string>("AccountEntityId")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<string>("Currency")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<int?>("DailySuccessLimit")
-                        .HasColumnType("integer");
-
-                    b.Property<DateTimeOffset?>("HistoryBackfilledAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<string>("Iban")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<DateTimeOffset?>("LastFetchAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<int?>("LastFetchDropped")
-                        .HasColumnType("integer");
-
-                    b.Property<int?>("LastFetchReceived")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("Provider")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<DateTimeOffset?>("RateResetAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<Guid>("RequisitionId")
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("SpaceId")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<int?>("SuccessRemaining")
-                        .HasColumnType("integer");
-
-                    b.HasKey("GcAccountId");
-
-                    b.HasIndex("SpaceId");
-
-                    b.ToTable("GcLinkedAccounts");
-                });
-
-            modelBuilder.Entity("Munni.Api.GoCardless.GcPendingTx", b =>
-                {
-                    b.Property<string>("GcAccountId")
-                        .HasColumnType("text");
-
-                    b.Property<string>("EntityId")
-                        .HasColumnType("text");
-
-                    b.HasKey("GcAccountId", "EntityId");
-
-                    b.ToTable("GcPendingTxs");
-                });
-
-            modelBuilder.Entity("Munni.Api.GoCardless.GcRequisition", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("AppScheme")
-                        .HasColumnType("text");
-
-                    b.Property<DateTimeOffset>("CreatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<string>("InstitutionId")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<string>("Provider")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<string>("RedirectOrigin")
-                        .HasColumnType("text");
-
-                    b.Property<string>("RequisitionId")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<string>("SpaceId")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<Guid>("UserId")
-                        .HasColumnType("uuid");
-
-                    b.HasKey("Id");
-
-                    b.ToTable("GcRequisitions");
                 });
 
             modelBuilder.Entity("Munni.Api.Push.PushSubscriptionRow", b =>
