@@ -16,7 +16,7 @@ namespace Connector.Kit.Hosting.Data.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.10")
+                .HasAnnotation("ProductVersion", "10.0.12")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -26,6 +26,11 @@ namespace Connector.Kit.Hosting.Data.Migrations
                     b.Property<string>("Id")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
+
+                    b.Property<string>("BoundAt")
+                        .HasMaxLength(28)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(28)");
 
                     b.Property<string>("CapabilitiesJson")
                         .IsRequired()
@@ -42,6 +47,9 @@ namespace Connector.Kit.Hosting.Data.Migrations
                         .IsUnicode(false)
                         .HasColumnType("character varying(28)");
 
+                    b.Property<bool>("Hosted")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("LastHeartbeatAt")
                         .IsRequired()
                         .HasMaxLength(28)
@@ -56,6 +64,11 @@ namespace Connector.Kit.Hosting.Data.Migrations
                     b.Property<string>("OwnerSubject")
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
+
+                    b.Property<string>("ResetRequestedAt")
+                        .HasMaxLength(28)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(28)");
 
                     b.Property<bool>("Revoked")
                         .HasColumnType("boolean");
@@ -321,6 +334,46 @@ namespace Connector.Kit.Hosting.Data.Migrations
                     b.HasIndex("State", "ProviderId");
 
                     b.ToTable("jobs", (string)null);
+                });
+
+            modelBuilder.Entity("Connector.Kit.Hosting.Data.PrivateAgentRequestRow", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("AgentId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("CreatedAt")
+                        .IsRequired()
+                        .HasMaxLength(28)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(28)");
+
+                    b.Property<string>("DecidedAt")
+                        .HasMaxLength(28)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(28)");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("Subject")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("State");
+
+                    b.HasIndex("Subject");
+
+                    b.ToTable("private_agent_requests", (string)null);
                 });
 
             modelBuilder.Entity("Connector.Kit.Hosting.Data.ProfileRow", b =>
