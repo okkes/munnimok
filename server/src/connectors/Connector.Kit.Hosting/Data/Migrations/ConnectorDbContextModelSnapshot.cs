@@ -322,6 +322,10 @@ namespace Connector.Kit.Hosting.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("Trigger")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
                     b.Property<string>("UpdatedAt")
                         .IsRequired()
                         .HasMaxLength(28)
