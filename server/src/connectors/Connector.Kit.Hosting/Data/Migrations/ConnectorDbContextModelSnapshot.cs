@@ -286,6 +286,10 @@ namespace Connector.Kit.Hosting.Data.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
+                    b.Property<string>("AgentId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<int>("Attempts")
                         .HasColumnType("integer");
 
@@ -392,6 +396,8 @@ namespace Connector.Kit.Hosting.Data.Migrations
                         .HasColumnType("character varying(28)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AgentId");
 
                     b.HasIndex("LeaseExpiresAt");
 
