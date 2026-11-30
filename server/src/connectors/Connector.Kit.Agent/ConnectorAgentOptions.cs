@@ -95,6 +95,10 @@ public sealed class ConnectorAgentOptions
     /// <summary>How long aborted jobs get to report their failure upstream.</summary>
     public TimeSpan ShutdownAbortGrace { get; set; } = TimeSpan.FromSeconds(8);
 
+    // how long a run told to stop (budget, lost lease) may take to come back before it is left behind
+    // 60s: past the longest wait a browser step has of its own (a navigation, 45s), so only a step that never answers is cut
+    public TimeSpan UnwindGrace { get; set; } = TimeSpan.FromSeconds(60);
+
     /// <summary>Longest wait between failed lease polls.</summary>
     public TimeSpan MaxLeaseBackoff { get; set; } = TimeSpan.FromSeconds(30);
 
