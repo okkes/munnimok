@@ -292,7 +292,7 @@ function PeriodPager({ model, viewBack, onViewBack }: Readonly<{ model: Planning
 }
 
 export function PlanningScreen() {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const { store, spaceId, engine } = useData();
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
   const { fmt } = useDisplayMoney();
@@ -317,6 +317,7 @@ export function PlanningScreen() {
   const [adding, setAdding] = useState<Exclude<PlanSegmentKind, 'expenses'> | null>(null);
   const [unplannedOpen, setUnplannedOpen] = useState<UnplannedRow | null>(null);
   const [startOverOpen, setStartOverOpen] = useState(false);
+  const [sandboxFromOpen, setSandboxFromOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const cats = useCategories();
   const overBudget = useOverBudgetGuard(spaceId);
@@ -347,11 +348,18 @@ export function PlanningScreen() {
   const editable = editability === 'full';
   const canFill = editability !== 'readOnly';
 
+  const startSandbox = (from: 'plan' | 'rollover') => {
+    setSandboxFromOpen(false);
+    void ops.createSandbox(from).then(() => setSandboxMode(true));
+  };
+
   const pick = (item: MenuItem) => {
     setMenuOpen(false);
     if (item === 'sandbox') {
       if (model?.sandbox) setSandboxMode(true);
-      else void ops.createSandbox().then(() => setSandboxMode(true));
+      // #692: with an earlier plan to carry over there are two ways to begin one, so it asks
+      else if (model?.rollable) setSandboxFromOpen(true);
+      else startSandbox('plan');
       return;
     }
     if (item === 'startOver') {
@@ -549,6 +557,20 @@ export function PlanningScreen() {
           {MENU.filter((item) => (item.id !== 'startOver' || (editable && viewBack >= 0)) && (canEdit || item.id === 'insights')).map((item) => (
             <Row key={item.id} icon={item.icon} title={t(item.key)} testId={`plan-menu-${item.id}`} onClick={() => pick(item.id)} />
           ))}
+        </div>
+      </Sheet>
+      <Sheet open={sandboxFromOpen} onOpenChange={setSandboxFromOpen} title={t('plan.sandbox.fromTitle')} size="form">
+        <div className="overflow-hidden rounded-card border border-line bg-surface" data-testid="plan-sandbox-from">
+          <Row icon="content-copy" title={t('plan.sandbox.fromPlan')} sub={t('plan.sandbox.fromPlanSub')} testId="plan-sandbox-from-plan" onClick={() => startSandbox('plan')} />
+          {model?.rollable && (
+            <Row
+              icon="calendar-arrow-right"
+              title={t('plan.start.rollover', { period: periodLabel(model.periodOf(model.pastPlans[0]), lang) })}
+              sub={t('plan.start.rolloverSub')}
+              testId="plan-sandbox-from-rollover"
+              onClick={() => startSandbox('rollover')}
+            />
+          )}
         </div>
       </Sheet>
       <Sheet open={sheet === 'reorder'} onOpenChange={(next) => !next && setSheet(null)} title={t('plan.menu.reorder')} size="form">

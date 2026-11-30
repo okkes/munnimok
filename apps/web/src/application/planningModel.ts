@@ -152,6 +152,8 @@ export interface PlanningModel {
   relevance: RelevanceSources;
   /** #557: no plan, not started over, newest earlier plan has subjects: it carries over by itself */
   continuable: boolean;
+  /** #692: the newest earlier plan has subjects, so the period can be laid out as its carry-over on request too */
+  rollable: boolean;
   pastLedgers: PeriodLedger[];
   aheadSuggested: number;
   ahead: PlanAhead[];
@@ -349,7 +351,8 @@ export function buildPlanning(data: PlanningData, today = localIsoToday()): Plan
     return ledgerFor(forPeriod).byRecurring.get(sourceId) ?? 0;
   };
   let leftovers: Leftover[] | null = null;
-  const rolledInto = (forPeriod: Period): ReadonlyMap<string, number> => {
+  const rolledInto = (forPeriod: Period, startsFresh: boolean): ReadonlyMap<string, number> => {
+    if (startsFresh) return NOTHING_ROLLED;
     leftovers ??= rollOver({
       chain,
       subjectsByPlan,
@@ -365,10 +368,11 @@ export function buildPlanning(data: PlanningData, today = localIsoToday()): Plan
       },
       realized: realizedOf,
     });
-    if (actualByStart.get(forPeriod.start)?.fresh === 1) return NOTHING_ROLLED;
     for (let i = leftovers.length - 1; i >= 0; i -= 1) if (leftovers[i].start < forPeriod.start) return leftovers[i].left;
     return NOTHING_ROLLED;
   };
+  // a sandbox laid out as the carry-over takes what rolled over whatever the period's own plan does (#692)
+  const startsFresh = (p: PlanRow, own: Period): boolean => !(p.kind === 'sandbox' && p.rolled === 1) && actualByStart.get(own.start)?.fresh === 1;
   const debtHeldBefore = (forPeriod: Period) => (loanId: string): number => {
     let held = 0;
     for (const plan of chain) {
@@ -380,8 +384,9 @@ export function buildPlanning(data: PlanningData, today = localIsoToday()): Plan
   };
 
   const contexts = new Map<string, SubjectContext>();
-  const contextFor = (forPeriod: Period): SubjectContext => {
-    const cached = contexts.get(forPeriod.start);
+  const contextFor = (forPeriod: Period, fresh: boolean): SubjectContext => {
+    const key = `${forPeriod.start}:${fresh ? 1 : 0}`;
+    const cached = contexts.get(key);
     if (cached) return cached;
     const spentBefore = new Map<string, number>();
     const ctx: SubjectContext = {
@@ -403,12 +408,12 @@ export function buildPlanning(data: PlanningData, today = localIsoToday()): Plan
         spentBefore.set(eventId, net);
         return net;
       },
-      carriedBySource: rolledInto(forPeriod),
+      carriedBySource: rolledInto(forPeriod, fresh),
       ahead: forPeriod.start > period.start,
       debtFundedBefore: forPeriod.start > period.start ? debtHeldBefore(forPeriod) : undefined,
       budgetOpts,
     };
-    contexts.set(forPeriod.start, ctx);
+    contexts.set(key, ctx);
     return ctx;
   };
 
@@ -417,7 +422,8 @@ export function buildPlanning(data: PlanningData, today = localIsoToday()): Plan
   const viewsOf = (plan: PlanRow): SubjectView[] => {
     const cached = views.get(plan.id);
     if (cached) return cached;
-    const ctx = contextFor(periodOf(plan));
+    const own = periodOf(plan);
+    const ctx = contextFor(own, startsFresh(plan, own));
     const reservations = reservationsOf(plan);
     const list = subjectsOf(plan).map((subject) => subjectView(subject, ctx, reservations));
     views.set(plan.id, list);
@@ -507,6 +513,8 @@ export function buildPlanning(data: PlanningData, today = localIsoToday()): Plan
   for (const view of currentViews) hold(view.subject.segment, slackCents(view));
   if (plan) for (const row of unplannedOf(plan)) hold(UNPLANNED_SEGMENT[row.kind], Math.max(0, (row.fundedCents ?? 0) - row.cents));
 
+  const rollable = pastPlans.length > 0 && (subjectsByPlan.get(pastPlans[0].id) ?? []).length > 0;
+
   const editabilityOf = (p: PlanRow): PlanEditability => {
     if (p.kind !== 'actual' || !p.periodStart || p.periodStart >= period.start) return 'full';
     return p.periodStart === previousPeriod.start ? 'moveOnly' : 'readOnly';
@@ -526,7 +534,8 @@ export function buildPlanning(data: PlanningData, today = localIsoToday()): Plan
     poolAccounts,
     poolIds,
     relevance: { recurringsById, loansById, budgetsById, eventsById, goalsById, poolIds },
-    continuable: !plan && !data.removedPlanStarts.has(period.start) && pastPlans.length > 0 && (subjectsByPlan.get(pastPlans[0].id) ?? []).length > 0,
+    continuable: !plan && !data.removedPlanStarts.has(period.start) && rollable,
+    rollable,
     pastLedgers: pastPeriods.map(ledgerFor),
     aheadSuggested: aheadSuggested(space.periodType),
     ahead,
@@ -545,7 +554,7 @@ export function buildPlanning(data: PlanningData, today = localIsoToday()): Plan
     unplannedOf,
     goalPurchasesOf,
     estimate: (family) => estimateTarget(family, pastPeriods.map(ledgerFor)),
-    contextFor,
+    contextFor: (forPeriod) => contextFor(forPeriod, actualByStart.get(forPeriod.start)?.fresh === 1),
     attention: currentViews.filter((v) => v.status === 'overspent'),
   };
 }
