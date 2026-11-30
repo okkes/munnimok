@@ -151,7 +151,7 @@ public sealed class JobRunner
                 mayPostTrace: () => !leaseLost && !leftBehind && !abort.IsCancellationRequested,
                 lease.Token);
 
-            var run = await ReturnedAsync(job, work, lease.Token, abort, () => leftBehind = true)
+            var run = await ReturnedAsync(job, work, () => leftBehind = true, lease.Token, abort)
                 .ConfigureAwait(false);
 
             // attached here, not per ExecuteAsync branch, so a job kind added later carries them; collected after the adapter finished
@@ -228,9 +228,9 @@ public sealed class JobRunner
     private async Task<JobResultRequest> ReturnedAsync(
         LeasedJob job,
         Task<JobResultRequest> work,
+        Action leftBehind,
         CancellationToken stopped,
-        CancellationToken abort,
-        Action leftBehind)
+        CancellationToken abort)
     {
         var told = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
