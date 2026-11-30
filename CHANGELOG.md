@@ -1,5 +1,15 @@
 # Changelog
 
+## [5.34.1](https://github.com/okkes/munnimok/compare/v5.34.0...v5.34.1) (2026-11-30)
+
+
+### 🐞 Bug Fixes
+
+* **connectors:** a job held past any run's length is failed whatever its lease says ([#705](https://github.com/okkes/munnimok/issues/705)) ([880b675](https://github.com/okkes/munnimok/commit/880b6757d8ab05b456fc16da3e17ffb99cb5d823))
+* **connectors:** a run already told to stop opens no browser on its way out ([#705](https://github.com/okkes/munnimok/issues/705)) ([c57cf2a](https://github.com/okkes/munnimok/commit/c57cf2a19f49e36c9f1ed14830d068db54627c65))
+* **connectors:** a run whose browser never answers no longer blocks the agent ([#705](https://github.com/okkes/munnimok/issues/705)) ([9c35534](https://github.com/okkes/munnimok/commit/9c355349dacc433d2c2d27730af02c740a35f7c5))
+* **connectors:** a run whose browser never answers no longer keeps its slot and its lease ([#705](https://github.com/okkes/munnimok/issues/705)) ([af57ea5](https://github.com/okkes/munnimok/commit/af57ea546bb82e57badda1ced13b0c8428add7b4))
+
 ## [5.34.0](https://github.com/okkes/munnimok/compare/v5.33.0...v5.34.0) (2026-11-27)
 
 
