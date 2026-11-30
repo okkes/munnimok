@@ -203,6 +203,9 @@ internal sealed class ScriptedAdapter(Func<IJobContext, CancellationToken, Task>
 
     public static ScriptedAdapter Wedges() => new((_, ct) => Task.Delay(Timeout.Infinite, ct));
 
+    // a browser call: it takes no token, so being told to stop changes nothing
+    public static ScriptedAdapter NeverComesBack() => new((_, _) => new TaskCompletionSource().Task);
+
     public ProviderManifest Describe() => TestRig.Manifest;
 
     public async Task<LoginResult> LoginAsync(IJobContext ctx, CancellationToken ct)

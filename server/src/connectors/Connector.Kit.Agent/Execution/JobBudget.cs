@@ -16,6 +16,7 @@ internal sealed class JobBudget : IDisposable
 
     private TimeSpan _parked;
     private DateTimeOffset? _parkedSince;
+    private DateTimeOffset _parkedUntil;
     private int _parkDepth;
     private int _disposed;
 
@@ -40,11 +41,21 @@ internal sealed class JobBudget : IDisposable
     }
 
     // nesting is counted: an overlapping or unbalanced scope must not suspend the budget for the rest of the run
-    public IDisposable Park()
+    // until = the challenge's expiry: past it the clock runs again whatever the waiting code does, or a browser call
+    // that never answers inside the wait holds the budget still for good
+    public IDisposable Park(DateTimeOffset until)
     {
         lock (_gate)
         {
-            if (_parkDepth++ == 0) _parkedSince = _time.GetUtcNow();
+            if (_parkDepth++ == 0)
+            {
+                _parkedSince = _time.GetUtcNow();
+                _parkedUntil = until;
+            }
+            else if (until > _parkedUntil)
+            {
+                _parkedUntil = until;
+            }
         }
 
         return new ParkScope(this);
@@ -90,13 +101,18 @@ internal sealed class JobBudget : IDisposable
         lock (_gate)
         {
             var now = _time.GetUtcNow();
-            return (_budget - ((now - _startedAt) - ParkedAt(now)), _parkedSince is not null);
+            return (_budget - ((now - _startedAt) - ParkedAt(now)), _parkedSince is not null && now < _parkedUntil);
         }
     }
 
     /// <summary>Callers hold <see cref="_gate"/>.</summary>
-    private TimeSpan ParkedAt(DateTimeOffset now) =>
-        _parkedSince is { } since ? _parked + (now - since) : _parked;
+    private TimeSpan ParkedAt(DateTimeOffset now)
+    {
+        if (_parkedSince is not { } since) return _parked;
+
+        var end = now < _parkedUntil ? now : _parkedUntil;
+        return end > since ? _parked + (end - since) : _parked;
+    }
 
     private void Unpark()
     {
@@ -104,7 +120,7 @@ internal sealed class JobBudget : IDisposable
         {
             if (_parkDepth == 0 || --_parkDepth > 0) return;
 
-            if (_parkedSince is { } since) _parked += _time.GetUtcNow() - since;
+            _parked = ParkedAt(_time.GetUtcNow());
             _parkedSince = null;
         }
     }
