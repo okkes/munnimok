@@ -144,20 +144,37 @@ describe('a plan subject on its own page (#692)', () => {
     expect(ops.fund).not.toHaveBeenCalled();
   });
 
-  it('the way the subject already goes is shown; on pace, catching up is one share like every period', async () => {
-    await show({ setAsideBefore: 33_334, pace: 'catchUp' });
+  it('the way the subject already goes is shown', async () => {
+    await show({ setAsideBefore: 30_000, pace: 'catchUp' });
     expect(text('plan-pace-chosen')).toBe('Catch up');
-    // one even share: there is no "now, then"
-    expect(text('plan-pace-line')).toBe('€83.33 per period · 8 periods left');
-    fireEvent.click(screen.getByTestId('plan-pace-toggle'));
-    expect(text('plan-pace-catchUp-sub')).toBe('€83.33 per period: you are on pace.');
+    expect(text('plan-pace-line')).toBe('€116.67 now · €83.33 per period after');
     expect(disabled('plan-fund-save')).toBe(true);
+  });
+
+  it('on pace both ways ask for the same: nothing to choose, it reads Spread out, and only a save stores that', async () => {
+    const { ops, onClose, subjectId } = await show({ setAsideBefore: 33_334, pace: 'catchUp' });
+    expect(text('plan-pace-chosen')).toBe('Spread out');
+    expect(text('plan-pace-line')).toBe('€83.33 per period · 8 periods left · on pace');
+    expect(disabled('plan-pace-toggle')).toBe(true);
+    fireEvent.click(screen.getByTestId('plan-pace-toggle'));
+    expect(screen.queryByTestId('plan-pace-catchUp')).toBeNull();
+    // looking at the page changes nothing
+    expect(disabled('plan-fund-save')).toBe(true);
+    expect(ops.setPace).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('plan-fund-fill'));
+    fireEvent.click(screen.getByTestId('plan-fund-save'));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(ops.setPace).toHaveBeenCalledWith(subjectId, 'spread');
+    expect(ops.fund).toHaveBeenCalledTimes(1);
   });
 
   it('a goal with a date has a funding plan too; a cost due every period has none', async () => {
     await show({ sourceId: 'bike', segment: 'goals' });
     expect(text('plan-pace-due')).toBe('Due 31 May 2027 · €1200.00');
-    expect(text('plan-pace-line')).toBe('€150.00 per period · 8 periods left');
+    // new this period, so on pace by birth: the two ways are one
+    expect(text('plan-pace-line')).toBe('€150.00 per period · 8 periods left · on pace');
+    expect(disabled('plan-pace-toggle')).toBe(true);
     cleanup();
     await show({ sourceId: 'rent' });
     expect(screen.queryByTestId('plan-pace')).toBeNull();

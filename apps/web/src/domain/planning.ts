@@ -708,6 +708,11 @@ export function paceOffers(aside: SetAside | null): PaceOffer[] | null {
   ];
 }
 
+/** on pace: both ways ask for the same money this period and after it, so there is nothing to choose between;
+ *  a cent apart is the two roundings, not a choice */
+export const sameOffers = (offers: readonly PaceOffer[]): boolean =>
+  offers.every((offer) => Math.abs(offer.nowCents - offers[0].nowCents) <= 1 && Math.abs(offer.laterCents - offers[0].laterCents) <= 1);
+
 // settled (#557: an ahead period earlier funding covers) wins; overspent (more left than funded) is red
 // past target but funded: green with orange stripes (#517); budgets are green from nought (a ceiling)
 // a skipped subject is green by decree
