@@ -375,6 +375,56 @@ public sealed class EfLeasedJobQueue(
         signals.Signal(ConnectorSignals.Session(job.SessionId));
     }
 
+    // keyed on the job's age, not its lease: an agent whose browser never answers renews for ever, and the lease paths
+    // below never see it. Failed, never requeued: hours later nobody is there to answer what a second run would ask
+    public async Task<int> FailOverrunAsync(CancellationToken ct)
+    {
+        var now = time.GetUtcNow();
+        var grace = TimeSpan.FromSeconds(Math.Max(0, _options.Timeouts.OverrunGraceSeconds));
+
+        // the shortest limit any provider has: older than this is a candidate, its own provider's budget decides
+        var youngest = now - grace - TimeSpan.FromSeconds(_options.Timeouts.JobTimeoutSeconds);
+
+        var held = await db.Jobs.AsNoTracking()
+            .Where(j => (j.State == JobState.Leased || j.State == JobState.Running || j.State == JobState.AwaitingInput)
+                        && j.CreatedAt < youngest)
+            .Select(j => new { j.Id, j.SessionId, j.ProviderId, j.CreatedAt })
+            .ToListAsync(ct);
+
+        var failed = 0;
+
+        foreach (var job in held)
+        {
+            if (job.CreatedAt >= now - grace - TimeSpan.FromSeconds(BudgetSeconds(job.ProviderId))) continue;
+
+            var ended = await db.Jobs
+                .Where(j => j.Id == job.Id
+                            && (j.State == JobState.Leased || j.State == JobState.Running || j.State == JobState.AwaitingInput))
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(j => j.State, JobState.Failed)
+                    .SetProperty(j => j.ErrorCode, ErrorCode.AgentUnavailable)
+                    .SetProperty(j => j.ErrorDetail, "an agent held this job for longer than any run lasts; it was taken back")
+                    .SetProperty(j => j.LeaseOwner, (string?)null)
+                    .SetProperty(j => j.LeaseExpiresAt, (DateTimeOffset?)null)
+                    .SetProperty(j => j.InputsJson, (string?)null)
+                    .SetProperty(j => j.MaterialJson, (string?)null)
+                    .SetProperty(j => j.UpdatedAt, now), ct);
+
+            if (ended == 0) continue;
+
+            failed += ended;
+            signals.Signal(ConnectorSignals.Job(job.Id));
+            signals.Signal(ConnectorSignals.Session(job.SessionId));
+        }
+
+        if (failed > 0)
+        {
+            logger.LogError("failed {Failed} job(s) an agent held past any run's length", failed);
+        }
+
+        return failed;
+    }
+
     public async Task<int> RequeueExpiredLeasesAsync(CancellationToken ct)
     {
         var now = time.GetUtcNow();
@@ -517,7 +567,7 @@ public sealed class EfLeasedJobQueue(
             Record = job.Record,
             Limits = new JobLimits
             {
-                TimeoutSeconds = Math.Max(_options.Timeouts.JobTimeoutSeconds, LongestResourceSeconds(manifest)),
+                TimeoutSeconds = BudgetSeconds(manifest),
 
                 // the operator's value is a floor: a manifest may ask for more, never less,
                 // so tuning down cannot undo an adapter author's gap
@@ -525,6 +575,13 @@ public sealed class EfLeasedJobQueue(
             },
         };
     }
+
+    private int BudgetSeconds(ProviderManifest manifest) =>
+        Math.Max(_options.Timeouts.JobTimeoutSeconds, LongestResourceSeconds(manifest));
+
+    // a provider this build no longer knows has no manifest to ask: the floor every job gets
+    private int BudgetSeconds(string providerId) =>
+        registry.TryGetManifest(providerId, out var manifest) ? BudgetSeconds(manifest) : _options.Timeouts.JobTimeoutSeconds;
 
     private static int LongestResourceSeconds(ProviderManifest manifest) =>
         manifest.Resources.Count == 0 ? 0 : manifest.Resources.Max(r => r.TypicalDurationSeconds) * 4;

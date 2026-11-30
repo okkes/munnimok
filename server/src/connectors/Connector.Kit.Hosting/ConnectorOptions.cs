@@ -156,6 +156,11 @@ public sealed class ConnectorTimeouts
     /// job (pooled agent offline) held a plaintext password indefinitely
     public int AbandonedJobSeconds { get; set; } = 1800;
 
+    /// on top of a job's working budget, counted from its creation: the queue wait, a second attempt and every wait on a
+    /// person a real run can add up to. Past it the lease is renewed for work that will never end, so the job is failed
+    /// whatever its agent says; two hours because a wrong cut would end somebody's sign-in
+    public int OverrunGraceSeconds { get; set; } = 7200;
+
     /// shorter than a session bundle on purpose: a password does not rotate and cannot be revoked from here, so the
     /// window in which a stolen blob is worth anything is what can be made small
     public int CredentialBundleDays { get; set; } = 30;

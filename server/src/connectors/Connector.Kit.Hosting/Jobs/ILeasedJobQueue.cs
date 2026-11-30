@@ -29,6 +29,9 @@ public interface ILeasedJobQueue
 
     Task<JobRow> FailAsync(string jobId, string? leaseOwner, ErrorCode code, string? detail, CancellationToken ct);
 
+    // a renewed lease proves the agent is alive, not that the work is: a held job older than any run can be is failed
+    Task<int> FailOverrunAsync(CancellationToken ct);
+
     Task<int> RequeueExpiredLeasesAsync(CancellationToken ct);
 
     // the backstop for jobs never leased: every other cleanup keys on an expired lease
