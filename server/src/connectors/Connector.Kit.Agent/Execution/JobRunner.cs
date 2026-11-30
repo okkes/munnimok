@@ -24,6 +24,16 @@ public sealed class JobRunner
     // 30s, raised from 15: ASN's sign-out is in a collapsed menu, each miss costs 10s; at 15 it was cancelled mid-hunt
     private static readonly TimeSpan LogoutTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan MinimumRenewInterval = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan TraceTimeout = TimeSpan.FromSeconds(15);
+
+    // what a browser step may run past the timeout it was handed before the runner stops waiting for it
+    private static readonly TimeSpan Overrun = TimeSpan.FromSeconds(5);
+
+    // a shutdown has seconds: the failure of a run that will not stop must still be posted inside ShutdownAbortGrace
+    private static readonly TimeSpan ShutdownUnwind = TimeSpan.FromSeconds(2);
+
+    // every close in the lease has its own limit; this is their sum with room, and the slot is free after it either way
+    private static readonly TimeSpan TeardownTimeout = TimeSpan.FromSeconds(60);
 
     private readonly IProviderRegistry _registry;
     private readonly ControlPlaneClient _control;
@@ -121,6 +131,7 @@ public sealed class JobRunner
 
         using var lease = CancellationTokenSource.CreateLinkedTokenSource(abort, budget.Token);
         var leaseLost = false;
+        var leftBehind = false;
 
         // one stop signal for lease renewal and the budget watchdog, neither tied to job cancellation:
         // a job parked on a human must keep its lease or the control plane takes it back mid-wait
@@ -128,16 +139,20 @@ public sealed class JobRunner
         var renewing = RenewWhileRunningAsync(job, leaseTtl, () => leaseLost = true, lease, finished.Token);
         var watching = budget.WatchAsync(finished.Token);
 
-        await using var context = prepared;
+        var context = prepared;
+        await using var closing = new Closing(() => CloseAsync(job, prepared));
 
         try
         {
             context.Progress(JobStep.AgentAssigned);
 
-            var run = await RunAdapterAsync(
+            var work = RunAdapterAsync(
                 adapter, manifest, job, context, profileId,
-                mayPostTrace: () => !leaseLost && !abort.IsCancellationRequested,
-                lease.Token).ConfigureAwait(false);
+                mayPostTrace: () => !leaseLost && !leftBehind && !abort.IsCancellationRequested,
+                lease.Token);
+
+            var run = await ReturnedAsync(job, work, lease.Token, abort, () => leftBehind = true)
+                .ConfigureAwait(false);
 
             // attached here, not per ExecuteAsync branch, so a job kind added later carries them; collected after the adapter finished
             var result = run with { Notes = context.Notes };
@@ -170,7 +185,8 @@ public sealed class JobRunner
             // work that never finishes is the far end not answering: provider_unavailable, as the inline runner reports
             await FailAsync(job, context, ErrorCode.ProviderUnavailable,
                     $"the adapter used its whole {job.Limits.TimeoutSeconds}s working budget; " +
-                    $"{budget.HumanWait.TotalSeconds:F0}s spent waiting on a human did not count against it")
+                    $"{budget.HumanWait.TotalSeconds:F0}s spent waiting on a human did not count against it" +
+                    (leftBehind ? "; it did not stop when told to and was left behind" : string.Empty))
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -205,6 +221,59 @@ public sealed class JobRunner
                 // Expected: both background loops are stopped by cancellation.
             }
         }
+    }
+
+    // a browser call takes no token, so a run told to stop may never come back: after the grace it is left behind and
+    // the job still ends. Waiting for it held the slot and renewed the lease for as long as the process lived
+    private async Task<JobResultRequest> ReturnedAsync(
+        LeasedJob job,
+        Task<JobResultRequest> work,
+        CancellationToken stopped,
+        CancellationToken abort,
+        Action leftBehind)
+    {
+        var told = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using (stopped.Register(() => told.TrySetResult()))
+        {
+            await Task.WhenAny(work, told.Task).ConfigureAwait(false);
+        }
+
+        var grace = abort.IsCancellationRequested ? ShutdownUnwind : _options.UnwindGrace;
+
+        if (await Bounded.CameBackAsync(work, grace, _time).ConfigureAwait(false))
+        {
+            return await work.ConfigureAwait(false);
+        }
+
+        leftBehind();
+        _logger.LogError(
+            "job {JobId} ({Kind}/{Provider}): the run did not stop within {Seconds}s of being told to; " +
+            "it is left behind and its browser is closed under it",
+            job.JobId, job.Kind, job.Provider, grace.TotalSeconds);
+
+        throw new OperationCanceledException("the run did not stop when it was told to", null, stopped);
+    }
+
+    // RunAsync returning is what frees the slot: a browser that will not close must not keep it
+    private async Task CloseAsync(LeasedJob job, AgentJobContext context)
+    {
+        var closing = context.DisposeAsync().AsTask();
+
+        if (await Bounded.CameBackAsync(closing, TeardownTimeout, _time).ConfigureAwait(false))
+        {
+            await closing.ConfigureAwait(false);
+            return;
+        }
+
+        _logger.LogError(
+            "job {JobId}: its browser did not close within {Seconds}s; the slot is freed without it",
+            job.JobId, TeardownTimeout.TotalSeconds);
+    }
+
+    private sealed class Closing(Func<Task> close) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync() => await close().ConfigureAwait(false);
     }
 
     private async Task<JobResultRequest> ExecuteAsync(
@@ -386,8 +455,12 @@ public sealed class JobRunner
         await context.FlushProgressAsync().ConfigureAwait(false);
 
         // captured BEFORE the post and any sign-out: a screenshot taken after a logout shows the signed-out page
+        // the failure is posted with or without it: a page that never answers the camera must not keep the job running
         using var artifactTimeout = new CancellationTokenSource(ArtifactTimeout);
-        var artifacts = await context.CaptureArtifactsAsync(artifactTimeout.Token).ConfigureAwait(false);
+        var capturing = context.CaptureArtifactsAsync(artifactTimeout.Token);
+        var artifacts = await Bounded.CameBackAsync(capturing, ArtifactTimeout + Overrun, _time).ConfigureAwait(false)
+            ? await capturing.ConfigureAwait(false)
+            : null;
 
         var recorded = await PostFailureAsync(
                 job, code, SecretScrubber.Detail(detail, context.SecretValues), artifacts, context.Notes)
@@ -427,7 +500,14 @@ public sealed class JobRunner
 
         try
         {
-            await adapter.LogoutAsync(context, timeout.Token).ConfigureAwait(false);
+            var leaving = adapter.LogoutAsync(context, timeout.Token);
+            if (!await Bounded.CameBackAsync(leaving, LogoutTimeout + Overrun, _time).ConfigureAwait(false))
+            {
+                _logger.LogWarning("job {JobId}: the sign-out did not come back; the session is left as it is", job.JobId);
+                return;
+            }
+
+            await leaving.ConfigureAwait(false);
 
             // to the operator's log, not the job: the failure was posted with the earlier notes and the row is closed
             foreach (var note in context.Notes.Skip(before))
@@ -521,8 +601,17 @@ public sealed class JobRunner
         JobTrace? trace;
         try
         {
-            using var closing = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            trace = await context.TraceAsync(closing.Token).ConfigureAwait(false);
+            using var closing = new CancellationTokenSource(TraceTimeout);
+            var tracing = context.TraceAsync(closing.Token);
+
+            // the run's outcome is already decided: a recording that cannot be closed is dropped, not waited for
+            if (!await Bounded.CameBackAsync(tracing, TraceTimeout + Overrun, _time).ConfigureAwait(false))
+            {
+                _logger.LogWarning("job {JobId}: the recording did not close in time and is dropped", job.JobId);
+                return;
+            }
+
+            trace = await tracing.ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

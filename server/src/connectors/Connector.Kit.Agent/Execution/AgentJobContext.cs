@@ -285,8 +285,8 @@ public sealed class AgentJobContext : IJobContext, IAsyncDisposable
         deadline.CancelAfter(challenge.ExpiresAt - now);
 
         // the job's budget stops for the wait: it catches a stuck adapter, not one waiting for the owner
-        // with both clocks running the human loses
-        using var parked = _budget?.Park();
+        // with both clocks running the human loses; the park ends with the challenge, so nothing below can hold it open
+        using var parked = _budget?.Park(challenge.ExpiresAt);
 
         // the PLATFORM opens and closes a live view, never the adapter (same provenance rule as ImageForAsync)
         // bound to the challenge's deadline so an expiry stops the shutter by the same clock
@@ -379,12 +379,30 @@ public sealed class AgentJobContext : IJobContext, IAsyncDisposable
         if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
 
         await FlushProgressAsync().ConfigureAwait(false);
-        if (_recorder is not null) await _recorder.DisposeAsync().ConfigureAwait(false);
+        await DetachRecorderAsync().ConfigureAwait(false);
         await _browser.DisposeAsync().ConfigureAwait(false);
         _http.Dispose();
 
         DeleteWorkDirectory();
     }
+
+    // bounded: the recorder's last flush reads answers off the browser, and a browser that never answers would keep
+    // the lease below from ever being closed
+    private async Task DetachRecorderAsync()
+    {
+        if (_recorder is null) return;
+
+        var detaching = _recorder.DisposeAsync().AsTask();
+        if (await Bounded.CameBackAsync(detaching, RecorderDetachTimeout, _time).ConfigureAwait(false))
+        {
+            await detaching.ConfigureAwait(false);
+            return;
+        }
+
+        _logger.LogWarning("job {JobId}: the recorder did not let go of the page; closing the browser anyway", JobId);
+    }
+
+    private static readonly TimeSpan RecorderDetachTimeout = TimeSpan.FromSeconds(10);
 
     // a pooled handler would share cookies between two users' sessions with one provider; reuse is worth far less
     private static HttpClient BuildHttpClient(PolitenessGate gate, JobContextOptions options, TraceBook? book)
