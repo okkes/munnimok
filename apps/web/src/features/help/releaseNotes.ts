@@ -12,6 +12,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '5.34.1',
+    date: '2026-11-30',
+    items: [
+      {
+        en: 'Connections: a sign-in or a sync whose browser stopped answering could go on for hours and keep every sign-in and receipt sync after it waiting until they failed. Such a run now ends by itself with an error, and the ones after it go ahead.',
+        nl: 'Koppelingen: inloggen of een synchronisatie waarvan de browser niet meer antwoordde kon urenlang doorlopen en hield dan elke volgende inlogpoging en synchronisatie van bonnen op tot die mislukte. Zo’n poging stopt nu vanzelf met een foutmelding, en de volgende gaan gewoon door.',
+        tr: 'Bağlantılar: tarayıcısı yanıt vermeyi bırakan bir giriş ya da eşitleme saatlerce sürebiliyor ve ardından gelen her girişi ve fiş eşitlemesini başarısız olana dek bekletiyordu. Böyle bir deneme artık bir hatayla kendiliğinden sona eriyor ve sonrakiler devam ediyor.',
+      },
+    ],
+  },
+  {
     version: '5.34.0',
     date: '2026-11-27',
     items: [
