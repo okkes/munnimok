@@ -479,7 +479,7 @@ ${corsOrigins(s).map((o, i) => `      Cors__Origins__${i}: ${o}`).join('\n')}
       shared: {}
 ${s.features.connectors ? connectorService(s) : ''}${s.features.connectors ? pooledAgents(s) : ''}${s.features.connectors ? privateAgents(s) : ''}
   logto-${e}:
-    image: svhd/logto:1.43
+    image: svhd/logto:1.46
     restart: unless-stopped
     # SEED FIRST: alteration-before-seed on an empty db half-creates tables and seed --swe then skips forever
     entrypoint: ["sh", "-c", "npm run cli db seed -- --swe && npm run alteration deploy latest && npm start"]
