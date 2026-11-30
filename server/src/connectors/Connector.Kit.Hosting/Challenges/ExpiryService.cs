@@ -68,6 +68,9 @@ public sealed class ExpiryService(
 
         await FailJobsOnExpiredChallengesAsync(db, outcomes, ct);
         await challenges.SweepAsync(ct);
+
+        // before the requeue: a job this old whose agent is gone must fail, not start again hours after it was asked for
+        await queue.FailOverrunAsync(ct);
         await queue.RequeueExpiredLeasesAsync(ct);
 
         // before the reconcile: failing never-taken jobs is what makes their session say something true

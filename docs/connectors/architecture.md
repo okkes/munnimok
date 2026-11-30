@@ -103,12 +103,30 @@ the same `session_expired`.
 The state machines live in `Connector.Kit/Sessions` and `Connector.Kit/Jobs`
 and refuse every transition they do not list.
 
+## A run that will not stop
+
+A job has a working budget: five minutes, or four times the longest typical
+duration among its provider's resources. Time spent waiting on a person does
+not count, and that wait ends with the challenge's expiry whatever the
+waiting code is doing. When the budget runs out the run is told to stop. A
+browser call takes no cancellation, so the agent waits one minute
+(`UnwindGrace`) and then leaves the run behind: the failure is posted
+(`provider_unavailable`), the lease is no longer renewed, the browser is
+closed under it and the slot is free. Starting a browser has its own limit
+of 90 seconds (`internal`: the machine could not open one), each step of
+closing one has ten, and whatever the agent reads off the page after a run
+ended (the failure picture, a recording, a sign-out) is waited for with a
+limit too.
+
 ## The sweeper
 
 `ExpiryService` runs every 15 s on the host that runs background work and
 closes every deadline: a lease past its TTL fails the job back to the queue,
 a challenge past its expiry fails its job, a job abandoned for 30 minutes
-expires, tickets and enrollment codes lapse after 15 minutes, staged results
+expires, a job an agent still holds two hours past its working budget is
+failed whatever its lease says (`OverrunGraceSeconds`, checked before the
+requeue so a job that old is never started again), tickets and enrollment
+codes lapse after 15 minutes, staged results
 older than a day are purged, uncollected credential bundles after 30 days,
 a failed run's picture after two days unanswered or a month once shared.
 

@@ -1,6 +1,8 @@
 using Connector.Kit.Adapters;
+using Connector.Kit.Agent.Execution;
 using Connector.Kit.Browsing;
 using Connector.Kit.Challenges;
+using Connector.Kit.Errors;
 using Connector.Kit.Manifests;
 using Microsoft.Extensions.Logging;
 using Microsoft.Playwright;
@@ -16,12 +18,17 @@ public sealed class BrowserLease : IChallengeSurface
     // short on purpose: a re-measure of an element already found; an absent challenge will not appear in ten seconds
     private const float MeasureTimeoutMs = 5_000;
 
+    // per step of the teardown: a browser that stopped answering is not closed politely, its driver is ended instead
+    private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(10);
+
     private readonly BrowserLeaseOptions _options;
     private readonly ScreenshotRedactor _redactor;
     private readonly ILogger _logger;
     private readonly TimeProvider _time;
-    private readonly SemaphoreSlim _launchLock = new(1, 1);
+    private readonly Func<Task<IPlaywright>> _create;
+    private readonly Lock _startGate = new();
 
+    private Task<IPage>? _starting;
     private IPlaywright? _playwright;
     private IBrowser? _browser;
     private IBrowserContext? _context;
@@ -30,63 +37,137 @@ public sealed class BrowserLease : IChallengeSurface
 
     public BrowserLease(
         BrowserLeaseOptions options, ScreenshotRedactor redactor, ILogger logger, TimeProvider? time = null)
+        : this(options, redactor, logger, time, Playwright.CreateAsync)
+    {
+    }
+
+    // the seam for a driver that never comes up: nothing else can make Playwright's own start hang on demand
+    internal BrowserLease(
+        BrowserLeaseOptions options,
+        ScreenshotRedactor redactor,
+        ILogger logger,
+        TimeProvider? time,
+        Func<Task<IPlaywright>> create)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(redactor);
         ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(create);
 
         _options = options;
         _redactor = redactor;
         _logger = logger;
         _time = time ?? TimeProvider.System;
+        _create = create;
     }
 
     public bool Started => Volatile.Read(ref _page) is not null;
 
     public bool IsPersistent => _options.ProfileDirectory is not null;
 
+    // the start runs once, apart from whoever waits for it: no step of it takes a token, and the driver's own start has
+    // no timeout at all, so the wait is what ends on a cancellation or on the limit
     public async Task<IPage> PageAsync(CancellationToken ct)
     {
         if (Volatile.Read(ref _page) is { } existing) return existing;
 
-        await _launchLock.WaitAsync(ct).ConfigureAwait(false);
-        try
+        // before the start, not after: a run already told to stop must not open a browser on its way out
+        ct.ThrowIfCancellationRequested();
+
+        Task<IPage> starting;
+        lock (_startGate)
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) == 1, this);
-            if (_page is not null) return _page;
-
-            _playwright = await Playwright.CreateAsync().ConfigureAwait(false);
-            _context = _options.ProfileDirectory is { } profile
-                ? await LaunchPersistentAsync(_playwright, profile).ConfigureAwait(false)
-                : await LaunchEphemeralAsync(_playwright).ConfigureAwait(false);
-
-            _context.SetDefaultTimeout(_options.OperationTimeoutMs);
-            _context.SetDefaultNavigationTimeout(_options.NavigationTimeoutMs);
-
-            if (!_options.HasAuthenticator) await RefuseWebAuthnAsync(_context).ConfigureAwait(false);
-
-            var page = _context.Pages.Count > 0
-                ? _context.Pages[0]
-                : await _context.NewPageAsync().ConfigureAwait(false);
-
-            if (_options.OnPage is { } opened)
-            {
-                try
-                {
-                    await opened(page).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    _logger.LogWarning(ex, "the page hook failed; the page is handed out unrecorded");
-                }
-            }
-
-            Volatile.Write(ref _page, page);
-            return page;
+            starting = _starting ??= Unwatched(Task.Run(StartAsync, CancellationToken.None));
         }
-        finally
+
+        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var limit = Task.Delay(_options.StartTimeout, _time, waiting.Token);
+
+        await Task.WhenAny(starting, limit).ConfigureAwait(false);
+        await waiting.CancelAsync().ConfigureAwait(false);
+
+        if (starting.IsCompleted) return await starting.ConfigureAwait(false);
+
+        ct.ThrowIfCancellationRequested();
+
+        // internal, not provider_unavailable: the far end was never reached; the machine could not open a browser
+        throw new ConnectorException(
+            ErrorCode.Internal,
+            $"the browser did not start within {_options.StartTimeout.TotalSeconds:F0}s");
+    }
+
+    // every waiter may have left before the start fails: its fault is read here so it never surfaces as unobserved
+    private static Task<IPage> Unwatched(Task<IPage> starting)
+    {
+        _ = starting.ContinueWith(
+            static failed => _ = failed.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+
+        return starting;
+    }
+
+    private async Task<IPage> StartAsync()
+    {
+        var playwright = await _create().ConfigureAwait(false);
+
+        // a full barrier before the check: the teardown sets its flag and then reads this field, so one of the two sees the other
+        Interlocked.Exchange(ref _playwright, playwright);
+        EndIfGone();
+
+        _context = _options.ProfileDirectory is { } profile
+            ? await LaunchPersistentAsync(playwright, profile).ConfigureAwait(false)
+            : await LaunchEphemeralAsync(playwright).ConfigureAwait(false);
+        EndIfGone();
+
+        _context.SetDefaultTimeout(_options.OperationTimeoutMs);
+        _context.SetDefaultNavigationTimeout(_options.NavigationTimeoutMs);
+
+        if (!_options.HasAuthenticator) await RefuseWebAuthnAsync(_context).ConfigureAwait(false);
+
+        var page = _context.Pages.Count > 0
+            ? _context.Pages[0]
+            : await _context.NewPageAsync().ConfigureAwait(false);
+
+        if (_options.OnPage is { } opened)
         {
-            _launchLock.Release();
+            try
+            {
+                await opened(page).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "the page hook failed; the page is handed out unrecorded");
+            }
+        }
+
+        EndIfGone();
+        Volatile.Write(ref _page, page);
+        return page;
+    }
+
+    // a start that outlives its lease: the teardown already ran and saw nothing to close, so this is the only place
+    // left that can end the browser it just opened
+    private void EndIfGone()
+    {
+        if (Volatile.Read(ref _disposed) == 0) return;
+
+        EndDriver();
+        throw new ObjectDisposedException(nameof(BrowserLease));
+    }
+
+    // ending the driver takes its browser with it, answering or not
+    private void EndDriver()
+    {
+        try
+        {
+            _playwright?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "disposing playwright failed");
         }
     }
 
@@ -384,24 +465,26 @@ public sealed class BrowserLease : IChallengeSurface
             if (_browser is not null) await _browser.CloseAsync().ConfigureAwait(false);
         }, "closing the browser").ConfigureAwait(false);
 
-        try
-        {
-            _playwright?.Dispose();
-        }
-        catch (Exception ex)
-        {
-            _logger.LogDebug(ex, "disposing playwright failed");
-        }
+        // off this thread: the driver's exit is waited for without a limit of its own
+        await Quietly(() => Task.Run(EndDriver), "ending the browser's driver").ConfigureAwait(false);
 
-        _launchLock.Dispose();
         Volatile.Write(ref _page, null);
     }
 
+    // each step has a limit: a browser that stopped answering made a close wait for ever, and the job's slot with it
     private async Task Quietly(Func<Task> action, string what)
     {
         try
         {
-            await action().ConfigureAwait(false);
+            var step = action();
+            if (await Bounded.CameBackAsync(step, CloseTimeout, _time).ConfigureAwait(false))
+            {
+                await step.ConfigureAwait(false);
+                return;
+            }
+
+            _logger.LogWarning(
+                "{What} did not finish within {Seconds}s; going on without it", what, CloseTimeout.TotalSeconds);
         }
         catch (Exception ex)
         {
@@ -453,6 +536,9 @@ public sealed record BrowserLeaseOptions
     public string? TimezoneId { get; init; }
 
     public TimeSpan TapGap { get; init; } = TapReplay.DefaultGap;
+
+    // launch plus first page; the launch alone gives up at 30s, so past this the browser is not coming
+    public TimeSpan StartTimeout { get; init; } = TimeSpan.FromSeconds(90);
 
     public float NavigationTimeoutMs { get; init; } = 45_000;
 

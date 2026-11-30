@@ -52,6 +52,49 @@ public class JobRunnerBudgetTests
         Assert.Contains("working budget", rig.Control.Failure!.Detail, StringComparison.Ordinal);
     }
 
+    // production: two browser starts that never answered kept both slots of the only agent, and their leases, for hours
+    [Fact]
+    public async Task A_run_that_does_not_stop_when_told_to_still_ends_and_says_so()
+    {
+        using var rig = new TestRig(ScriptedAdapter.NeverComesBack());
+        rig.Options.UnwindGrace = TimeSpan.FromMilliseconds(300);
+
+        // RunAsync returning is the slot coming free and the renewal ending: both are awaited inside it
+        await rig.RunAsync(TestRig.Login(budgetSeconds: 1)).WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.True(rig.Control.FailedWith(ErrorCode.ProviderUnavailable),
+            $"expected provider_unavailable, got {rig.Control.FailureCode}");
+        Assert.Contains("left behind", rig.Control.Failure!.Detail, StringComparison.Ordinal);
+        Assert.Null(rig.Control.Result);
+    }
+
+    [Fact]
+    public async Task A_run_that_stops_when_told_to_is_not_called_left_behind()
+    {
+        using var rig = new TestRig(ScriptedAdapter.Wedges());
+        rig.Options.UnwindGrace = TimeSpan.FromMilliseconds(300);
+
+        await rig.RunAsync(TestRig.Login(budgetSeconds: 1)).WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.DoesNotContain("left behind", rig.Control.Failure!.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_lease_taken_back_ends_a_run_that_does_not_stop_and_posts_nothing()
+    {
+        using var rig = new TestRig(ScriptedAdapter.NeverComesBack());
+        rig.Options.UnwindGrace = TimeSpan.FromMilliseconds(300);
+        rig.Control.RenewRefused = true;
+
+        // the first renewal is due at the five-second floor; the budget is far away, so only the lost lease ends this
+        await rig.RunAsync(TestRig.Login(budgetSeconds: 600, leaseSeconds: 10), leaseTtlSeconds: 10)
+            .WaitAsync(TimeSpan.FromSeconds(45));
+
+        // the control plane already decided what happens to a job it took back
+        Assert.Equal(0, rig.Control.FailureCount);
+        Assert.Null(rig.Control.Result);
+    }
+
     [Fact]
     public async Task A_parked_job_keeps_its_lease_alive()
     {

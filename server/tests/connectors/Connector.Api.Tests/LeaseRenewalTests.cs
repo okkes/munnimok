@@ -133,6 +133,8 @@ public sealed class LeaseRenewalTests
 
         public Task<JobRow> FailAsync(string jobId, string? leaseOwner, ErrorCode code, string? detail, CancellationToken ct) => throw new NotSupportedException();
 
+        public Task<int> FailOverrunAsync(CancellationToken ct) => throw new NotSupportedException();
+
         public Task<int> RequeueExpiredLeasesAsync(CancellationToken ct) => throw new NotSupportedException();
 
         public Task<int> ExpireAbandonedAsync(CancellationToken ct) => throw new NotSupportedException();
