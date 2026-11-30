@@ -71,6 +71,9 @@ public sealed class BrowserLease : IChallengeSurface
     {
         if (Volatile.Read(ref _page) is { } existing) return existing;
 
+        // before the start, not after: a run already told to stop must not open a browser on its way out
+        ct.ThrowIfCancellationRequested();
+
         Task<IPage> starting;
         lock (_startGate)
         {
