@@ -12,7 +12,7 @@ import { useReceiptConverter } from '@/application/receiptMatching';
 import { useSpaceTransactions } from '@/application/transactions';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
 import { picksSpread, picksStand, receiptLines, suggestedPicks, txMoneyOf } from '@/domain/receiptCats';
-import { inOtherCurrency } from '@/domain/storeReceipts';
+import { foreignTotal } from '@/domain/storeReceipts';
 import { useCategories } from '@/features/categories/useCategories';
 import { partyName } from '@/features/connectors/logos';
 import type { ReceiptPick, ReceiptRow, TxSplitCat } from '@/db/types';
@@ -101,6 +101,14 @@ function AttachedReceiptCard({
   );
 }
 
+/** using a photo's lines says its reading is right: with that standing order the photo goes */
+const photoGoes = (receipt: ReceiptRow, ops: { canEdit: (receipt: ReceiptRow) => boolean }): boolean =>
+  receipt.source === 'photo' && receiptPhotoCleanup() !== 'off' && ops.canEdit(receipt);
+
+/** the receipt is attached, has lines, and the payment has money of the person's own to file by them */
+const filesByLines = (mayFile: boolean, linkId: string | undefined, items: ReceiptRow['items'], netCents: number): boolean =>
+  mayFile && !!linkId && receiptLines(items).length > 0 && netCents > 0;
+
 /** one attach sheet serves the empty state and Change; an attached receipt leads it, marked */
 export function ReceiptSection({
   tx,
@@ -137,14 +145,14 @@ export function ReceiptSection({
   }, [receipt?.items, memory, cats]);
   const storedPicks = entry?.picks?.[tx.id];
   const standingPicks = picksStand(storedPicks, receipt?.items, money.held) ? (storedPicks ?? []) : [];
-  const categorisable = !!onCategorise && !!entry?.linkId && receiptLines(receipt?.items).length > 0 && money.netCents > 0;
+  const categorisable = filesByLines(!!onCategorise, entry?.linkId, receipt?.items, money.netCents);
 
   const applyPicks = (picks: ReceiptPick[]) => {
     if (!entry?.linkId || !onCategorise) return;
     void receiptOps.setPicks(entry.linkId, tx.id, picks);
     onCategorise(picksSpread(picks, money.netCents, money.restCatId));
     // #648: using a photo's lines is the person saying the reading is right — with that standing order the photo goes
-    if (entry.data.source === 'photo' && receiptPhotoCleanup() !== 'off' && receiptOps.canEdit(entry.data)) void receiptOps.removePhoto(entry.data);
+    if (photoGoes(entry.data, receiptOps)) void receiptOps.removePhoto(entry.data);
   };
   // #367 §5.7: a fetched receipt that fits this reviewed transaction asks first
   const proposal = receipt === null ? (proposals ?? []).find((l) => l.proposedTxId === tx.id) : undefined;
@@ -217,7 +225,7 @@ export function ReceiptSection({
         open={catsOpen}
         onOpenChange={setCatsOpen}
         items={receipt?.items}
-        receiptCents={receipt && inOtherCurrency(receipt, tx.currency) ? receipt.totalCents : undefined}
+        receiptCents={foreignTotal(receipt, tx.currency)}
         currency={tx.currency}
         netCents={money.netCents}
         settledCents={money.settledCents}

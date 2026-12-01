@@ -110,7 +110,9 @@ export function dayRatesOn(cache: RatesCache, date: string): DayRates | undefine
   // the age is the fixing's own: a weekend's key carries the Friday before it
   const floor = daysBefore(date, NEAREST_FIXING_DAYS);
   const earlier = Object.entries(cache.days).filter(([key, day]) => key !== 'latest' && key < date && day.date >= floor);
-  return earlier.sort(([a], [b]) => b.localeCompare(a))[0]?.[1];
+  let nearest: (typeof earlier)[number] | undefined;
+  for (const entry of earlier) if (!nearest || entry[0] > nearest[0]) nearest = entry;
+  return nearest?.[1];
 }
 
 /** cents of one currency in another at a given day's fixing (pinned pairs where the cache has none); null when unknown */
