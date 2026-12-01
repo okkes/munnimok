@@ -10,7 +10,7 @@ import { kindOf } from '@/domain/txKind';
 import { resolveSplitsFor } from '@/domain/splits';
 import { useSpaceAccounts } from '@/application/transactions';
 import type { DefaultFamily } from '@/application/defaultAccounts';
-import { catName, useCategories } from '@/features/categories/useCategories';
+import { catParts, useCategories } from '@/features/categories/useCategories';
 import { CategoryPicker } from '@/features/categories/CategoryPicker';
 import { CounterpartySheet } from './TxKindSheet';
 import type { AccountType, TxSplit, TxSplitCat, TxType } from '@/db/types';
@@ -478,7 +478,7 @@ export function CatsSheet({
             >
               <div className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-input border border-line bg-bg-2 px-3 text-[14px] text-ink-2">
                 <Icon name={cats.byId(entry.catId).icon} size={17} color="var(--m-ink-4)" />
-                <span className="min-w-0 flex-1 truncate">{catName(cats.byId(entry.catId), t)}</span>
+                <span className="min-w-0 flex-1 truncate">{catParts(cats.byId(entry.catId), cats, t).name}</span>
                 <Icon name="lock-outline" size={13} color="var(--m-ink-4)" />
               </div>
               <div className="m-num flex h-11 w-24 items-center justify-end rounded-input border border-line bg-bg-2 px-3 text-right text-[14px] text-ink-3">
@@ -498,7 +498,7 @@ export function CatsSheet({
                   size={17}
                   color={cats.byId(cats.byId(entry.catId).parentId ?? '').color ?? cats.byId(entry.catId).color}
                 />
-                <span className="truncate">{catName(cats.byId(entry.catId), t)}</span>
+                <span className="truncate">{catParts(cats.byId(entry.catId), cats, t).name}</span>
               </button>
               <input
                 data-testid={`part-cat-amount-${i}`}

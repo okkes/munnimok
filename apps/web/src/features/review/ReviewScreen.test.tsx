@@ -276,7 +276,7 @@ describe('ReviewScreen (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('part-cat-0'));
     fireEvent.click(await screen.findByTestId('catpicker-groceries'));
     fireEvent.click(screen.getByTestId('part-cat-save'));
-    await waitFor(() => expect(screen.getByTestId('review-category-chip').textContent).toContain('Other · Groceries'));
+    await waitFor(() => expect(screen.getByTestId('review-category-chip').textContent).toBe('Groceries'));
     fireEvent.click(screen.getByTestId('review-confirm-btn'));
     const db = new MunniDB('munni_demo');
     await waitFor(async () => {
@@ -1514,7 +1514,7 @@ describe('ReviewScreen (own-account transfers)', () => {
     fireEvent.click(await screen.findByTestId('part-cat-0'));
     fireEvent.click(await screen.findByTestId('catpicker-groceries'));
     fireEvent.click(screen.getByTestId('part-cat-save'));
-    await waitFor(() => expect(screen.getByTestId('review-category-chip').textContent).toContain('Other · Groceries'));
+    await waitFor(() => expect(screen.getByTestId('review-category-chip').textContent).toBe('Groceries'));
   }, 15_000);
 });
 
@@ -1614,8 +1614,10 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     await screen.findByTestId('review-card');
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('suggested'), { timeout: 5000 });
     // the beans as the person filed beans before, the cable under what the card suggested anyway
-    await waitFor(() => expect(screen.getByTestId('review-cats').textContent).toMatch(/Coffee/));
-    expect(screen.getByTestId('review-cats').textContent).toMatch(/Other/);
+    // #711: each row says its main too, and the rest under Groceries › Other reads as Groceries
+    await waitFor(() => expect(screen.getByTestId('review-cats').textContent).toMatch(/Coffee & Cafés · Eating out/));
+    expect(screen.getByTestId('review-cats').textContent).toMatch(/Groceries/);
+    expect(screen.getByTestId('review-cats').textContent).not.toMatch(/Other/);
 
     fireEvent.click(screen.getByTestId('review-confirm-btn'));
     const db = new MunniDB('munni_demo');

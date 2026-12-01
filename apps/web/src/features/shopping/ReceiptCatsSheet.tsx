@@ -4,7 +4,7 @@ import type { ReceiptItem, ReceiptPick } from '@/db/types';
 import { receiptLines } from '@/domain/receiptCats';
 import type { ReceiptLine } from '@/domain/receiptCats';
 import { CategoryPicker } from '@/features/categories/CategoryPicker';
-import { catName, useCategories } from '@/features/categories/useCategories';
+import { catParts, useCategories } from '@/features/categories/useCategories';
 import { fmtCents, parseCents } from '@/lib/money';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
@@ -201,7 +201,7 @@ export function ReceiptCatsSheet({
           )}
           {left > 0 && (
             <p className="px-1 text-[11px] leading-snug text-ink-4" data-testid="receiptcats-rest">
-              {t('receiptcats.rest', { name: catName(cats.byId(restCatId), t) })}
+              {t('receiptcats.rest', { name: catParts(cats.byId(restCatId), cats, t).name })}
             </p>
           )}
           {lines.length === 0 && (

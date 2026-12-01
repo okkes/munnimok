@@ -330,11 +330,12 @@ describe('Receipts (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('catpicker-sweets'));
     expect((await screen.findByTestId('receiptcats-cat-1')).textContent).toBe('Eating out › Treats');
     expect(screen.getByTestId('receiptcats-left').textContent).toContain('15.88');
-    expect(screen.getByTestId('receiptcats-rest').textContent).toContain('Other');
+    // #711: the rest sits under Groceries › Other, which reads as its main
+    expect(screen.getByTestId('receiptcats-rest').textContent).toContain('Groceries');
     fireEvent.click(screen.getByTestId('receiptcats-apply'));
 
     await waitFor(() => expect(screen.getByTestId('tx-detail-categories').textContent).toMatch(/Treats.*7\.22/));
-    expect(screen.getByTestId('tx-detail-categories').textContent).toMatch(/Other.*15\.88/);
+    expect(screen.getByTestId('tx-detail-categories').textContent).toMatch(/Groceries.*15\.88/);
     await waitFor(async () => {
       const stored = await repo.store.get('receiptLink', link.id);
       expect(stored?.picks).toEqual({ dm101: [{ line: 1, catId: 'sweets', amountCents: 722 }] });
