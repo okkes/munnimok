@@ -8,9 +8,11 @@ import { useReceiptFile } from '@/application/receiptFiles';
 import { useReceiptOps } from '@/application/receipts';
 import { useItemMemory, useProposedMatches, useTxReceiptEntry } from '@/application/receiptLinks';
 import { useAttachableReceipts } from '@/application/connections';
+import { useReceiptConverter } from '@/application/receiptMatching';
 import { useSpaceTransactions } from '@/application/transactions';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
 import { picksSpread, picksStand, receiptLines, suggestedPicks, txMoneyOf } from '@/domain/receiptCats';
+import { inOtherCurrency } from '@/domain/storeReceipts';
 import { useCategories } from '@/features/categories/useCategories';
 import { partyName } from '@/features/connectors/logos';
 import type { ReceiptPick, ReceiptRow, TxSplitCat } from '@/db/types';
@@ -58,6 +60,7 @@ function AttachedReceiptCard({
   const who = photo ? t('receipt.sourcePhoto') : (receipt.merchant ?? partyName(receipt.source));
   const items = receipt.items?.length ? ` · ${receipt.items.length} ${t('receipt.items')}` : '';
   const picture = useReceiptFile(receipt.imageId);
+  const own = receipt.currency ?? currency;
   return (
     <div className="overflow-hidden rounded-card border border-line bg-surface">
       <button data-testid="receipt-card" onClick={onOpen} className="m-tap block w-full border-none bg-transparent p-0 text-left">
@@ -65,12 +68,14 @@ function AttachedReceiptCard({
         <span className="flex items-center gap-2 px-4 py-2.5">
           <Icon name={photo ? 'camera-outline' : 'storefront-outline'} size={15} color="var(--m-ink-3)" />
           <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink">{`${who}${items}`}</span>
-          <span className="m-num text-[12px] font-semibold text-ink">{fmtCents(receipt.totalCents, currency, lang)}</span>
+          <span className="m-num text-[12px] font-semibold text-ink" data-testid="receipt-card-total">
+            {fmtCents(receipt.totalCents, own, lang)}
+          </span>
         </span>
       </button>
       {!!receipt.items?.length && (
         <div className="border-t border-line-2 px-4" data-testid="receipt-card-items">
-          <ReceiptItems items={receipt.items} currency={currency} testIdPrefix="receipt-card" limit={CARD_LINES} />
+          <ReceiptItems items={receipt.items} currency={own} testIdPrefix="receipt-card" limit={CARD_LINES} />
         </div>
       )}
       {onCategorise && (
@@ -146,7 +151,8 @@ export function ReceiptSection({
   // the attached receipt leads the lists, marked, so it is never offered twice; one attached elsewhere stays on offer
   const others = useMemo(() => (attachable?.rows ?? []).filter((r) => r.id !== receipt?.id), [attachable, receipt?.id]);
   // suggestions: unmatched receipts that fit; the proposal's receipt asks on its own card, not among them (review's rule)
-  const candidates = useMemo(() => candidatesFor(tx, attachable, proposal?.receiptId), [tx, attachable, proposal?.receiptId]);
+  const convert = useReceiptConverter();
+  const candidates = useMemo(() => candidatesFor(tx, attachable, proposal?.receiptId, convert), [tx, attachable, proposal?.receiptId, convert]);
   const elsewhere = useMemo(() => attachedElsewhere(attachable?.attachedTo, tx.id), [attachable, tx.id]);
   const describeTx = useMemo(() => describeTxFor(txs, lang, tx.currency), [txs, lang, tx.currency]);
 
@@ -211,6 +217,7 @@ export function ReceiptSection({
         open={catsOpen}
         onOpenChange={setCatsOpen}
         items={receipt?.items}
+        receiptCents={receipt && inOtherCurrency(receipt, tx.currency) ? receipt.totalCents : undefined}
         currency={tx.currency}
         netCents={money.netCents}
         settledCents={money.settledCents}

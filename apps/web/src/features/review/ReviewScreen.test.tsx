@@ -330,6 +330,29 @@ describe('ReviewScreen (demo identity)', () => {
     db.close();
   }, 20_000);
 
+  it('#712: a receipt in pounds asks on a euro card in pounds', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revgbp'), { trackOutbox: false });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'rg1', {
+      accountId: 'demo_main', date: '2026-01-01', amountCents: -3060, currency: 'EUR', merchant: 'HARBOUR DELI LONDON', needsReview: 1,
+    });
+    const { demoReceiptFeedId } = await import('@/application/storeFeed');
+    const { receiptLinkId, storeConnLinkId } = await import('@/domain/feedIds');
+    const feed = demoReceiptFeedId('demo_conn_harbour');
+    const RG = 'rcp2:harbour:demo_conn_harbour:rg';
+    await seedRepo.upsert('storeConnLink', DEMO_SPACE_ID, storeConnLinkId(DEMO_SPACE_ID, 'demo_conn_harbour'), { instanceId: 'demo_conn_harbour', store: 'harbour', displayName: 'Harbour Deli', feedSpaceId: feed });
+    await seedRepo.upsert('receipt', feed, RG, { source: 'harbour', instanceId: 'demo_conn_harbour', date: '2026-01-01', totalCents: 2400, currency: 'GBP', merchant: 'Harbour Deli' });
+    await seedRepo.upsert('receiptLink', DEMO_SPACE_ID, receiptLinkId(DEMO_SPACE_ID, RG), { receiptId: RG, feedSpaceId: feed, auto: 0, proposedTxId: 'rg1' });
+    seed.close();
+    cleanup();
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('£24.00'), { timeout: 5000 });
+  }, 20_000);
+
   it('#228 feedback: counter-FIRST from the card row — the pick fills the special category by itself', async () => {
     renderApp('/home');
     await screen.findByTestId('screen-home');

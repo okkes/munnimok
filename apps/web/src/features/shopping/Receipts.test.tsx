@@ -724,6 +724,20 @@ describe('Receipts (demo identity)', () => {
     expect(screen.queryByTestId('receipts-to-check')).toBeNull();
   }, 20_000);
 
+  it('#712: a receipt in pounds is printed in pounds beside its euro payment — asking, and once attached', async () => {
+    const txId = await openFirstTx();
+    const { db, repo } = await demoRepo();
+    const GBP = 'rcp2:harbour:demo_conn_harbour:g1';
+    const feed = await seedShopReceipt(repo, 'demo_conn_harbour', 'harbour', GBP, { totalCents: 2400, currency: 'GBP', merchant: 'Harbour Deli' });
+    await seedLink(repo, GBP, feed, { proposedTxId: txId });
+    db.close();
+    await screen.findByTestId('receipt-proposal', {}, { timeout: 5000 });
+    expect(screen.getByTestId('receipt-proposal-open').textContent).toContain('£24.00');
+    fireEvent.click(screen.getByTestId('receipt-proposal-accept'));
+    await screen.findByTestId('receipt-card', {}, { timeout: 5000 });
+    expect(screen.getByTestId('receipt-card-total').textContent).toBe('£24.00');
+  }, 20_000);
+
   it('a match to check opens the receipt and the transaction it fits, so the answer is not a guess (user ss 2026-10-05)', async () => {
     const txId = await openFirstTx();
     const { db, repo } = await demoRepo();

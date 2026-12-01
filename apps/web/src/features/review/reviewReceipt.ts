@@ -1,5 +1,6 @@
 import type { LinkedReceipt, ReceiptRow } from '@/db/types';
 import { compareFits, receiptFit } from '@/domain/storeReceipts';
+import type { ConvertOnDay, MatchableReceipt, ReceiptFit } from '@/domain/storeReceipts';
 import type { ReceiptTx } from '@/features/shopping/receiptPick';
 
 // auto: best match by itself (a standing proposal first, else a fitting unlinked receipt)
@@ -13,17 +14,33 @@ export const AUTO_DAYS = 14;
 /** where nothing names the shop the day has to speak for it */
 export const AUTO_DAYS_UNNAMED = 2;
 
+/** #712: what a receipt in another currency is told by — its day's rate, and the other payments of the space near it */
+export interface ForeignMoney {
+  convert: ConvertOnDay;
+  /** the space's payments, not holding a receipt, whose amount the receipt's converted total could hold */
+  paymentsNear: (receipt: MatchableReceipt) => readonly (ReceiptTx & { id: string })[];
+}
+
+const autoFits = (fit: ReceiptFit): boolean => fit.fits && fit.party !== 'other' && fit.days <= (fit.party === 'same' ? AUTO_DAYS : AUTO_DAYS_UNNAMED);
+
+/** a rate band is wide: a second payment it holds as well makes the receipt the person's to place */
+const anotherPaymentFits = (receipt: ReceiptRow, tx: ReceiptTx & { id?: string }, foreign: ForeignMoney): boolean =>
+  foreign.paymentsNear(receipt).some((other) => other.id !== tx.id && autoFits(receiptFit(receipt, other, foreign.convert)));
+
 // #650: picked for the person only when nothing argues against it — money that went out, the amount to the cent, the shop
-// the payment names (a photo nobody named: the day), and no second receipt fitting as well. Anything looser is theirs to pick
-export function autoReceiptFor(tx: ReceiptTx, candidates: readonly ReceiptRow[]): ReceiptRow | null {
+// the payment names (a photo nobody named: the day), and no second receipt fitting as well. Anything looser is theirs to pick.
+// #712: a receipt in another currency only through its day's rate, and only as the one receipt and the one payment that fit
+export function autoReceiptFor(tx: ReceiptTx & { id?: string }, candidates: readonly ReceiptRow[], foreign?: ForeignMoney): ReceiptRow | null {
   if (tx.amountCents >= 0) return null;
   const fits = candidates
-    .map((receipt) => ({ receipt, fit: receiptFit(receipt, tx) }))
-    .filter(({ fit }) => fit.gapCents === 0 && fit.party !== 'other' && fit.days <= (fit.party === 'same' ? AUTO_DAYS : AUTO_DAYS_UNNAMED))
+    .map((receipt) => ({ receipt, fit: receiptFit(receipt, tx, foreign?.convert) }))
+    .filter(({ fit }) => autoFits(fit))
     .sort((a, b) => compareFits(a.fit, b.fit));
-  if (fits.length === 0) return null;
-  if (fits.length > 1 && compareFits(fits[0].fit, fits[1].fit) === 0) return null;
-  return fits[0].receipt;
+  const [best, second] = fits;
+  if (!best) return null;
+  if (best.fit.converted) return !second && !!foreign && !anotherPaymentFits(best.receipt, tx, foreign) ? best.receipt : null;
+  if (second && compareFits(best.fit, second.fit) === 0) return null;
+  return best.receipt;
 }
 
 export function markedReceiptId(stage: ReceiptStage, attachedId: string | null | undefined, autoId: string | null | undefined): string | null {
@@ -38,7 +55,7 @@ export function cardReceipt(
   attached: ReceiptRow | null | undefined,
   proposal: LinkedReceipt | undefined,
   auto: ReceiptRow | null,
-): Pick<ReceiptRow, 'id' | 'totalCents' | 'items'> | null {
+): Pick<ReceiptRow, 'id' | 'totalCents' | 'items' | 'currency' | 'date'> | null {
   if (stage.kind === 'none') return null;
   if (stage.kind === 'picked') return stage.receipt;
   if (attached) return attached;

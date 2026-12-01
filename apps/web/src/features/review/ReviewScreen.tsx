@@ -7,6 +7,7 @@ import { requestReviewSuggestions, suggestionFor, useReviewSuggestions } from '@
 import type { ReviewSuggestion, ReviewSuggestions } from '@/application/reviewSuggestions';
 import { fileRememberedCounter, storyBasis } from '@/domain/reviewSuggest';
 import { linkAsEntry, useProposedMatches, useTxReceiptEntry } from '@/application/receiptLinks';
+import { useReceiptConverter } from '@/application/receiptMatching';
 import { useAttachableReceipts } from '@/application/connections';
 import { useReceiptOps } from '@/application/receipts';
 import { applyPick, attachedElsewhere, candidatesFor, describeTxFor, dropAttached, suggestionsFor } from '@/features/shopping/receiptPick';
@@ -435,7 +436,7 @@ function receiptRowFor(
   t: ReturnType<typeof useLang>['t'],
 ): { face: string; receipt?: ReceiptRow; asks: boolean } {
   const { attached, proposal, stage, auto } = state;
-  const name = (r: ReceiptRow) => `${r.merchant ?? partyName(r.source)} · ${fmtCents(r.totalCents, currency, lang)}`;
+  const name = (r: ReceiptRow) => `${r.merchant ?? partyName(r.source)} · ${fmtCents(r.totalCents, r.currency ?? currency, lang)}`;
   const none = { face: t('review.receiptNone'), asks: false };
   if (stage.kind === 'picked') return { face: name(stage.receipt), receipt: stage.receipt, asks: true };
   if (stage.kind === 'none') return none;
@@ -1611,9 +1612,10 @@ export function ReviewScreen() {
     [attachedReceipt, receiptProposals, tx?.id],
   );
   // the suggestions come from the unmatched receipts, never one taken off this transaction (#496)
+  const convertReceipt = useReceiptConverter();
   const receiptCandidates = useMemo(
-    () => (tx ? candidatesFor(tx, attachableReceipts, receiptProposal?.receiptId) : []),
-    [tx, attachableReceipts, receiptProposal?.receiptId],
+    () => (tx ? candidatesFor(tx, attachableReceipts, receiptProposal?.receiptId, convertReceipt) : []),
+    [tx, attachableReceipts, receiptProposal?.receiptId, convertReceipt],
   );
   // a receipt that lands while the card is up joins it: the card only checks the prepared best fit is still free (#565)
   const preparedReceiptId = suggestionFor(suggestions, tx)?.receiptId ?? suggestion?.receiptId;
