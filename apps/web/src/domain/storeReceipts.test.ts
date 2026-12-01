@@ -1,16 +1,23 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  FOREIGN_OVER,
+  FOREIGN_UNDER,
   bestMatch,
   candidateLadder,
   compareFits,
   expensesByCost,
+  foreignReceiptDays,
+  foreignTotal,
+  inOtherCurrency,
   matchCandidates,
   parseReceiptText,
+  rateDaysOf,
+  receiptAsk,
   receiptFit,
   receiptParty,
   setCatalogStorePatterns,
 } from './storeReceipts';
-import type { MatchableReceipt } from './storeReceipts';
+import type { ConvertOnDay, MatchableReceipt } from './storeReceipts';
 import type { TxView } from '@/db/types';
 
 const tx = (partial: Partial<TxView>): TxView =>
@@ -59,12 +66,12 @@ describe('receipt ↔ transaction matching', () => {
       tx({ id: 'moved', txType: 'transfer' }),
     ];
     const near = expensesByCost(txs);
-    expect(near(2350).map((t) => t.id).sort()).toEqual(['exact', 'other-day', 'two-down', 'two-up']);
+    expect(near(receipt).map((t) => t.id).sort()).toEqual(['exact', 'other-day', 'two-down', 'two-up']);
     for (const totalCents of [2347, 2350.5, 2355, 10]) {
       const walked = txs.filter((t) => t.deleted === 0 && t.txType === 'expense' && Math.abs(-t.amountCents - totalCents) <= 2);
-      expect(near(totalCents).map((t) => t.id).sort(), String(totalCents)).toEqual(walked.map((t) => t.id).sort());
+      expect(near({ ...receipt, totalCents }).map((t) => t.id).sort(), String(totalCents)).toEqual(walked.map((t) => t.id).sort());
     }
-    expect(bestMatch(receipt, near(receipt.totalCents), new Set())).toBe(bestMatch(receipt, txs, new Set()));
+    expect(bestMatch(receipt, near(receipt), new Set())).toBe(bestMatch(receipt, txs, new Set()));
   });
 
   it('auto-attaches only an unambiguous winner', () => {
@@ -109,7 +116,7 @@ describe('receipt ↔ transaction matching', () => {
   it('#650: fits rank by the amount to the cent, then the shop, then how near amount and day are', () => {
     const pay = { date: '2026-07-05', amountCents: -2350, merchant: 'Albert Heijn' };
     const fit = (source: string, totalCents: number, date = '2026-07-05') => receiptFit({ source, totalCents, date }, pay);
-    expect(fit('ah', 2350)).toEqual({ gapCents: 0, days: 0, party: 'same' });
+    expect(fit('ah', 2350)).toEqual({ gapCents: 0, days: 0, party: 'same', fits: true, converted: false });
     const ranked = [fit('bol', 2352), fit('ah', 2400), fit('bol', 2350), fit('ah', 2350, '2026-07-07'), fit('ah', 2350)].sort(compareFits);
     expect(ranked.map((f) => `${f.party}:${f.gapCents}:${f.days}`)).toEqual(['same:0:0', 'same:0:2', 'other:0:0', 'same:50:0', 'other:2:0']);
   });
@@ -144,6 +151,101 @@ describe('receipt ↔ transaction matching', () => {
     const ladder = candidateLadder(receipt, txs);
     expect(ladder.primary.map((t) => t.id)).toEqual(['near']);
     expect(ladder.more.map((t) => t.id)).toEqual(['same-price-far', 'other-latest']);
+  });
+});
+
+describe('#712: a receipt in another currency', () => {
+  /** a made-up day's rate: a pound is 1.20 euro, nothing else is known */
+  const POUND: ConvertOnDay = (cents, from, to) => (from === 'GBP' && to === 'EUR' ? Math.round((cents * 120) / 100) : null);
+  // £23.50 is €28.20 by it: a payment from €27.64 (2% under) to €29.61 (5% over) fits
+  const deli: MatchableReceipt = { id: 'r-gbp', source: 'photo', date: '2026-07-05', totalCents: 2350, currency: 'GBP', merchant: 'Harbour Deli' };
+  const abroad = (partial: Partial<TxView>) => tx({ merchant: 'HARBOUR DELI LONDON', amountCents: -2850, ...partial });
+  /** `null`: no rate known */
+  const pick = (payments: TxView[], convert: ConvertOnDay | null = POUND, taken: string[] = []) =>
+    bestMatch(deli, payments, new Set(taken), undefined, convert ?? undefined);
+
+  it('asks for its total at the day’s rate inside a band; nothing without a rate; its own currency, or none, asks the cent', () => {
+    expect(receiptAsk(deli, 'EUR', POUND)).toEqual({ cents: 2820, low: 2764, high: 2961, converted: true });
+    expect(receiptAsk(deli, 'EUR')).toBeNull();
+    expect(receiptAsk(deli, 'USD', POUND)).toBeNull();
+    expect(receiptAsk(deli, 'GBP', POUND)).toEqual({ cents: 2350, low: 2348, high: 2352, converted: false });
+    expect(receiptAsk({ ...deli, currency: undefined }, 'EUR', POUND)).toMatchObject({ cents: 2350, converted: false });
+    expect(inOtherCurrency(deli, 'EUR')).toBe(true);
+    expect(inOtherCurrency(deli, '')).toBe(false);
+    expect(inOtherCurrency({}, 'EUR')).toBe(false);
+    expect([FOREIGN_UNDER, FOREIGN_OVER]).toEqual([0.02, 0.05]);
+  });
+
+  it('the one payment inside the band is proposed: 2% under to 5% over, two days either side, the shop named', () => {
+    expect(pick([abroad({ id: 'pay' })])).toBe('pay');
+    expect(pick([abroad({ id: 'low', amountCents: -2764 })])).toBe('low');
+    expect(pick([abroad({ id: 'high', amountCents: -2961 })])).toBe('high');
+    expect(pick([abroad({ id: 'under', amountCents: -2763 })])).toBeNull();
+    expect(pick([abroad({ id: 'over', amountCents: -2962 })])).toBeNull();
+    expect(pick([abroad({ id: 'booked-later', date: '2026-07-07' })])).toBe('booked-later');
+    expect(pick([abroad({ id: 'too-late', date: '2026-07-08' })])).toBeNull();
+    expect(pick([abroad({ id: 'other-shop', merchant: 'Snackbar' })])).toBeNull();
+    expect(pick([abroad({ id: 'no-rate' })], null)).toBeNull();
+  });
+
+  it('never by the bare number; two payments in the band are the person’s to tell apart, one holding a receipt is out of it', () => {
+    expect(pick([abroad({ id: 'bare', amountCents: -2350 })])).toBeNull();
+    expect(pick([abroad({ id: 'bare', amountCents: -2350 })], null)).toBeNull();
+    expect(pick([abroad({ id: 'a' }), abroad({ id: 'b', amountCents: -2900 })])).toBeNull();
+    expect(pick([abroad({ id: 'a' }), abroad({ id: 'b', amountCents: -2900 })], POUND, ['a'])).toBe('b');
+  });
+
+  it('a payment in the receipt’s own currency goes first: to the cent it is the one, a cent off leaves both to the person', () => {
+    expect(pick([abroad({ id: 'eur' }), abroad({ id: 'gbp', currency: 'GBP', amountCents: -2350 })])).toBe('gbp');
+    expect(pick([abroad({ id: 'eur' }), abroad({ id: 'gbp-near', currency: 'GBP', amountCents: -2351 })])).toBeNull();
+  });
+
+  it('the cost lookup serves every currency the payments come in, exactly as the amount rule does', () => {
+    const txs = [
+      abroad({ id: 'eur' }),
+      abroad({ id: 'eur-cheap', amountCents: -2000 }),
+      abroad({ id: 'bare', amountCents: -2350 }),
+      abroad({ id: 'gbp', currency: 'GBP', amountCents: -2351 }),
+    ];
+    const near = expensesByCost(txs);
+    expect(near(deli, POUND).map((t) => t.id).sort()).toEqual(['eur', 'gbp']);
+    expect(matchCandidates(deli, txs, undefined, POUND).map((t) => t.id).sort()).toEqual(['eur', 'gbp']);
+    expect(near(deli).map((t) => t.id)).toEqual(['gbp']);
+  });
+
+  it('a fit through a rate says how far the payment is from the converted total; with no rate it fits nothing and ranks behind', () => {
+    expect(receiptFit(deli, abroad({}), POUND)).toEqual({ gapCents: 30, days: 0, party: 'same', fits: true, converted: true });
+    expect(receiptFit(deli, abroad({}))).toMatchObject({ gapCents: Number.MAX_SAFE_INTEGER, fits: false, converted: false });
+    expect(receiptFit(deli, abroad({ amountCents: -2350 }), POUND).fits).toBe(false);
+    const own = receiptFit({ ...deli, currency: 'EUR', totalCents: 2850 }, abroad({}), POUND);
+    expect([receiptFit(deli, abroad({}), POUND), own].sort(compareFits)[0]).toBe(own);
+  });
+
+  it('only the days of receipts near a payment in another currency want a rate', () => {
+    const receipts = [deli, { date: '2026-07-20', currency: 'GBP' }, { date: '2026-07-05' }];
+    const payments = [abroad({ date: '2026-07-06' }), abroad({ date: '2026-07-20', currency: 'GBP' }), abroad({ date: '2026-07-20', amountCents: 2000 })];
+    expect(foreignReceiptDays(receipts, payments, 2)).toEqual(['2026-07-05']);
+    expect(foreignReceiptDays(receipts, payments, 0)).toEqual([]);
+    expect(foreignReceiptDays([{ date: '2026-07-05' }], payments, 2)).toEqual([]);
+  });
+
+  it('the picker’s same-price rung reads it through the rate too', () => {
+    const txs = [abroad({ id: 'near' }), abroad({ id: 'far-band', date: '2026-06-01', amountCents: -2900 }), abroad({ id: 'far-bare', date: '2026-06-02', amountCents: -2350 })];
+    const ladder = candidateLadder(deli, txs, POUND);
+    expect(ladder.primary.map((t) => t.id)).toEqual(['near']);
+    expect(ladder.more.map((t) => t.id)).toEqual(['far-band', 'far-bare']);
+  });
+
+  it('only a receipt in another currency needs its day’s rate, and only it has a total to carry over', () => {
+    const pounds = { date: '2026-11-14', totalCents: 2350, currency: 'GBP' };
+    expect(rateDaysOf(pounds, 'EUR')).toEqual(['2026-11-14']);
+    expect(rateDaysOf(pounds, 'GBP')).toEqual([]);
+    expect(rateDaysOf(pounds, 'EUR', false)).toEqual([]);
+    expect(rateDaysOf({ date: '2026-11-14' }, 'EUR')).toEqual([]);
+    expect(rateDaysOf(null, 'EUR')).toEqual([]);
+    expect(foreignTotal(pounds, 'EUR')).toBe(2350);
+    expect(foreignTotal(pounds, 'GBP')).toBeUndefined();
+    expect(foreignTotal(null, 'EUR')).toBeUndefined();
   });
 });
 

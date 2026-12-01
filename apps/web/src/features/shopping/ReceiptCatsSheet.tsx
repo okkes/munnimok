@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLang } from '@/i18n';
 import type { ReceiptItem, ReceiptPick } from '@/db/types';
-import { receiptLines } from '@/domain/receiptCats';
+import { linesInPayment, receiptLines } from '@/domain/receiptCats';
 import type { ReceiptLine } from '@/domain/receiptCats';
 import { CategoryPicker } from '@/features/categories/CategoryPicker';
-import { catName, useCategories } from '@/features/categories/useCategories';
+import { catParts, useCategories } from '@/features/categories/useCategories';
 import { fmtCents, parseCents } from '@/lib/money';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
@@ -85,6 +85,7 @@ export function ReceiptCatsSheet({
   open,
   onOpenChange,
   items,
+  receiptCents,
   currency,
   netCents,
   settledCents = 0,
@@ -96,6 +97,9 @@ export function ReceiptCatsSheet({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   items: readonly ReceiptItem[] | undefined;
+  /** #712: the receipt's total where it is in another currency than the transaction: its lines are carried over to the
+   *  whole payment (what was paid back included) in proportion, so every amount here is in the payment's money */
+  receiptCents?: number;
   currency: string;
   netCents: number;
   /** what of the transaction was paid back — said, so the smaller amount explains itself */
@@ -110,7 +114,10 @@ export function ReceiptCatsSheet({
   const { t, lang } = useLang();
   const cats = useCategories();
   const catPath = useCatPath();
-  const lines = useMemo(() => receiptLines(items), [items]);
+  const lines = useMemo(() => {
+    const own = receiptLines(items);
+    return receiptCents === undefined ? own : linesInPayment(own, receiptCents, netCents + settledCents);
+  }, [items, receiptCents, netCents, settledCents]);
   const [states, setStates] = useState<ReadonlyMap<number, LineState>>(new Map());
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [valueFor, setValueFor] = useState<number | null>(null);
@@ -201,7 +208,7 @@ export function ReceiptCatsSheet({
           )}
           {left > 0 && (
             <p className="px-1 text-[11px] leading-snug text-ink-4" data-testid="receiptcats-rest">
-              {t('receiptcats.rest', { name: catName(cats.byId(restCatId), t) })}
+              {t('receiptcats.rest', { name: catParts(cats.byId(restCatId), cats, t).name })}
             </p>
           )}
           {lines.length === 0 && (

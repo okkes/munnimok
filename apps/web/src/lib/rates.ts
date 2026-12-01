@@ -13,7 +13,7 @@ export interface DayRates {
   rates: Record<string, number>;
 }
 
-interface RatesCache {
+export interface RatesCache {
   /** keyed by request: 'latest' or the requested yyyy-mm-dd */
   days: Record<string, DayRates>;
   latestAt?: number;
@@ -91,6 +91,33 @@ export function convertCents(
   const inverse = manual?.[`${to}>${from}`];
   if (inverse && inverse > 0) return Math.round(cents / inverse);
   return null;
+}
+
+/** a fixing older than this no longer speaks for the day asked: a rate weeks old can be off by more than a match allows */
+const NEAREST_FIXING_DAYS = 7;
+
+const daysBefore = (date: string, days: number): string => {
+  const day = new Date(`${date}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() - days);
+  return day.toISOString().slice(0, 10);
+};
+
+/** a day's fixing: its own entry, else the nearest earlier day the cache holds (a device that could not fetch it) */
+export function dayRatesOn(cache: RatesCache, date: string): DayRates | undefined {
+  const own = cache.days[date];
+  if (own) return own;
+  if (Number.isNaN(Date.parse(date))) return undefined;
+  // the age is the fixing's own: a weekend's key carries the Friday before it
+  const floor = daysBefore(date, NEAREST_FIXING_DAYS);
+  const earlier = Object.entries(cache.days).filter(([key, day]) => key !== 'latest' && key < date && day.date >= floor);
+  let nearest: (typeof earlier)[number] | undefined;
+  for (const entry of earlier) if (!nearest || entry[0] > nearest[0]) nearest = entry;
+  return nearest?.[1];
+}
+
+/** cents of one currency in another at a given day's fixing (pinned pairs where the cache has none); null when unknown */
+export function convertOnDay(cache: RatesCache, manual: Record<string, number>): (cents: number, from: string, to: string, date: string) => number | null {
+  return (cents, from, to, date) => convertCents(cents, from, to, dayRatesOn(cache, date), manual);
 }
 
 // unknown rates fall back to the raw amount; the total says ≈ whenever any real conversion happened

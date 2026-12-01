@@ -283,6 +283,33 @@ public class ReceiptReadEndpointsTests
         Assert.Null(ReceiptReadCheck.Normalize(new ReadReceipt("Shop", null, null, 100, []), categories));
     }
 
+    /// <summary>#710: a restaurant's service charge is a fee and a category of its own; no other line that is not a product is one.</summary>
+    [Fact]
+    public void A_fee_may_name_a_category_and_a_discount_or_a_deposit_may_not()
+    {
+        ReadCategory[] categories = [new("restaurants", "Eating out › Dining out"), new("tips", "Eating out › Tips & Service Charge")];
+        var bill = ReceiptReadCheck.Normalize(
+            new ReadReceipt("Bistro", "2026-11-12", "GBP", 4950,
+            [
+                new ReadLine("Set menu", 2, 2200, 4400, "item", "restaurants"),
+                new ReadLine("Service charge 12.5%", null, null, 550, "fee", "tips"),
+            ]),
+            categories)!;
+
+        Assert.Equal(new ReceiptLine("Service charge 12.5%", 1, 550, 550, "fee", "tips"), bill.Lines[1]);
+        Assert.True(bill.Reconciled);
+
+        var others = ReceiptReadCheck.Normalize(
+            new ReadReceipt("Shop", null, null, null,
+            [
+                new ReadLine("Bag", null, null, 25, "fee", "nowhere"),
+                new ReadLine("Deposit", null, null, 15, "deposit", "tips"),
+                new ReadLine("Discount", null, null, 10, "discount", "tips"),
+            ]),
+            categories)!;
+        Assert.All(others.Lines, line => Assert.Null(line.CategoryId));
+    }
+
     /// <summary>#648: a shop's own receipts carry no categories; their line names are categorised without any photo.</summary>
     [Fact]
     public async Task Line_names_are_categorised_in_the_order_asked_and_only_with_categories_the_app_knows()

@@ -69,7 +69,8 @@ public static class ReceiptReadCheck
         var cents = kind == "discount" ? -Math.Abs(total) : Math.Abs(total);
         var quantity = line.Quantity is { } q and > 0 and < 10_000 ? q : 1m;
         var unit = line.UnitCents is { } u and > 0 ? u : (int)Math.Round(Math.Abs(cents) / quantity, MidpointRounding.AwayFromZero);
-        var category = kind == "item" && line.CategoryId is { } id && known.Contains(id) ? id : null;
+        // a fee can be spending of its own kind (a restaurant's service charge, a tip); a discount or a deposit never is
+        var category = kind is "item" or "fee" && line.CategoryId is { } id && known.Contains(id) ? id : null;
         return new ReceiptLine(name, quantity, unit, cents, kind, category);
     }
 

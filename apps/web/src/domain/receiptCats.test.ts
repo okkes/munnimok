@@ -1,6 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import type { ReceiptItem } from '@/db/types';
-import { categorisedItems, itemKey, itemMemoryOf, linesDisagree, picksSpread, picksStand, receiptFiling, receiptLines, suggestedCat, suggestedPicks, txMoneyOf, uncategorisedNames } from './receiptCats';
+import {
+  categorisedItems,
+  itemKey,
+  itemMemoryOf,
+  linesDisagree,
+  linesInPayment,
+  picksSpread,
+  picksStand,
+  receiptFiling,
+  receiptLines,
+  suggestedCat,
+  suggestedPicks,
+  txMoneyOf,
+  uncategorisedNames,
+} from './receiptCats';
 
 // the ticket's own receipt: four lines of 110 together, 10 off, 100 paid
 const ITEMS: ReceiptItem[] = [
@@ -70,6 +84,18 @@ describe('receipt lines as categories', () => {
       { line: 2, catId: 'snacks', amountCents: 4091 },
     ]);
     expect(suggestedPicks(undefined, memory, known)).toEqual([]);
+  });
+
+  it('#710: a fee the reader gave a category (a service charge) is a pick like any line; a fee without one stays with the rest', () => {
+    const bill: ReceiptItem[] = [
+      { name: 'Set menu', totalCents: 4400, catId: 'restaurants' },
+      { name: 'Service charge 12.5%', totalCents: 550, kind: 'fee', catId: 'tips' },
+      { name: 'Bag', totalCents: 25, kind: 'fee' },
+    ];
+    expect(suggestedPicks(bill, new Map(), known)).toEqual([
+      { line: 0, catId: 'restaurants', amountCents: 4400 },
+      { line: 1, catId: 'tips', amountCents: 550 },
+    ]);
   });
 
   it('the picks make the transaction’s categories: one entry per category, the rest under the transaction’s own', () => {
@@ -146,6 +172,43 @@ describe('receipt lines as categories', () => {
     const all = [{ name: 'Eggs', totalCents: 10_000 }];
     expect(receiptFiling({ ...payment, catId: undefined }, { totalCents: 10_000, items: all }, memory, known)?.cats).toEqual([{ catId: 'breakfast', amountCents: 10_000 }]);
     expect(receiptFiling({ ...payment, catId: 'breakfast' }, { totalCents: 10_000, items: all }, memory, known)).toBeNull();
+  });
+
+  it('#712: lines in another currency are carried over to the payment in proportion — with what they leave of the receipt, to the cent', () => {
+    // £20 of which the lines name £16; paid €24.01: the lines take their share, the unnamed £4 keeps its own
+    const lines = receiptLines([{ name: 'Tea', totalCents: 1000 }, { name: 'Scones', totalCents: 700, discountCents: -100 }]);
+    const carried = linesInPayment(lines, 2000, 2401);
+    expect(carried.map((line) => line.paidCents)).toEqual([1201, 720]);
+    expect(carried.map((line) => line.printedCents)).toEqual([1201, 840]);
+    expect(carried.map((line) => [line.index, line.name])).toEqual([[0, 'Tea'], [1, 'Scones']]);
+    // lines that make the whole receipt make the whole payment, however the cents fall
+    const whole = linesInPayment(receiptLines([{ name: 'A', totalCents: 333 }, { name: 'B', totalCents: 333 }, { name: 'C', totalCents: 334 }]), 1000, 1171);
+    expect(whole.reduce((sum, line) => sum + line.paidCents, 0)).toBe(1171);
+    // no total to go by: the lines themselves are the receipt
+    expect(linesInPayment(lines, 0, 3200).map((line) => line.paidCents)).toEqual([2000, 1200]);
+    expect(linesInPayment([], 2000, 2400)).toEqual([]);
+  });
+
+  it('#712: a receipt in another currency files its payment through the day’s rate, the parts adding up to the payment; no rate or outside the band leaves it to the person', () => {
+    const pound = (cents: number, from: string, to: string) => (from === 'GBP' && to === 'EUR' ? Math.round((cents * 120) / 100) : null);
+    const memory = new Map([['tea', 'coffee'], ['scones', 'sweets']]);
+    const items: ReceiptItem[] = [{ name: 'Tea', totalCents: 1000 }, { name: 'Scones', totalCents: 1000 }];
+    // £20.00 is €24.00 by the rate; the card was charged €24.70
+    const receipt = { totalCents: 2000, items, currency: 'GBP', date: '2026-11-12' };
+    const payment = { amountCents: -2470, currency: 'EUR', txType: 'expense' as const, catId: 'groceries' };
+    const filed = receiptFiling(payment, receipt, memory, known, pound);
+    expect(filed?.cats).toEqual([
+      { catId: 'coffee', amountCents: 1235 },
+      { catId: 'sweets', amountCents: 1235 },
+    ]);
+    expect(filed?.picks.reduce((sum, pick) => sum + pick.amountCents, 0)).toBe(2470);
+    expect(receiptFiling(payment, receipt, memory, known)).toBeNull();
+    expect(receiptFiling({ ...payment, amountCents: -2600 }, receipt, memory, known, pound)).toBeNull();
+    // the bare number is no reason
+    expect(receiptFiling({ ...payment, amountCents: -2000 }, receipt, memory, known, pound)).toBeNull();
+    expect(receiptFiling(payment, { ...receipt, date: undefined }, memory, known, pound)).toBeNull();
+    // a receipt without a currency is the payment's own, as ever
+    expect(receiptFiling({ ...payment, amountCents: -2000 }, { totalCents: 2000, items }, memory, known)?.cats).toHaveLength(2);
   });
 
   it('stored picks stand while the transaction’s categories still hold them; a change by hand makes them history', () => {

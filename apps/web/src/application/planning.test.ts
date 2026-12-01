@@ -145,6 +145,58 @@ describe('planning ops (#128)', () => {
     expect((await store.get('plan', planId(SPACE, 'actual', JUNE.start)))?.fresh ?? 0).toBe(0);
   });
 
+  it('#692 (user 2026-11-27): after Start over the period can still be had as it would have begun, and a sandbox can begin that way too', async () => {
+    const { store, repo, ops } = await fixture();
+    stores.push(store);
+    await repo.upsert('recurring', SPACE, 'ins', { name: 'Insurance', kind: 'fixed', amountCents: 120_000, every: 'year', dueDay: 15, dueMonth: 9, active: 1 });
+    await ops.startPlan(MARCH, { kind: 'empty' });
+    await ops.fund(await ops.addMirrored(march, 'recurring', { id: 'ins', name: 'Insurance' }), 30_000);
+    const APRIL = { start: '2026-04-01', end: '2026-04-30' };
+    const april = buildOps(store, repo, SPACE, '2026-04-15');
+    const aprilModel = async () => buildPlanning(await loadPlanningData(store, SPACE), '2026-04-15');
+    const insIn = (model: Awaited<ReturnType<typeof aprilModel>>, plan: 'plan' | 'sandbox') => model.viewsOf(model[plan]!).find((v) => v.subject.sourceId === 'ins');
+
+    expect(await april.continuePlan()).toBe(true);
+    let model = await aprilModel();
+    expect(model.rollable).toBe(true);
+    const leftForThePool = model.toAllocateOf(model.plan!);
+
+    // started over and begun empty: no subject, nothing set aside
+    await april.clearPlan(model.plan!);
+    await april.startPlan(APRIL, { kind: 'empty' });
+
+    // a sandbox as the period would have begun: March's subjects with what March set aside, beside a plan that has neither
+    await april.createSandbox('rollover');
+    model = await aprilModel();
+    expect(model.sandbox?.rolled).toBe(1);
+    expect(insIn(model, 'sandbox')).toMatchObject({ carriedCents: 30_000, fundedCents: 30_000 });
+    expect(model.viewsOf(model.plan!)).toEqual([]);
+    expect(model.toAllocateOf(model.sandbox!)).toBe(leftForThePool);
+
+    // making it the plan takes the carry-over along
+    await april.finalizeSandbox();
+    model = await aprilModel();
+    expect(model.sandbox).toBeNull();
+    expect(model.plan?.fresh).toBe(0);
+    expect(insIn(model, 'plan')).toMatchObject({ carriedCents: 30_000, fundedCents: 30_000 });
+
+    // the same by hand from the start screen: Start over, then carry over
+    await april.clearPlan(model.plan!);
+    await april.startPlan(APRIL, { kind: 'rollover' });
+    model = await aprilModel();
+    expect(model.plan?.fresh).toBe(0);
+    expect(insIn(model, 'plan')).toMatchObject({ carriedCents: 30_000, fundedCents: 30_000 });
+    expect(model.toAllocateOf(model.plan!)).toBe(leftForThePool);
+
+    // a copy of a plan started by hand follows that plan: nothing rolls into it, also after an earlier sandbox that did
+    await april.clearPlan(model.plan!);
+    await april.startPlan(APRIL, { kind: 'last' });
+    await april.createSandbox();
+    model = await aprilModel();
+    expect(model.sandbox?.rolled).toBe(0);
+    expect(insIn(model, 'sandbox')).toMatchObject({ carriedCents: 0, fundedCents: 0 });
+  });
+
   it('#692: a loan payment due in a later period keeps what is set aside for it, like a yearly bill', async () => {
     const { store, repo, ops } = await fixture();
     stores.push(store);

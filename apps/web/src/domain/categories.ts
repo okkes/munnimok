@@ -87,6 +87,8 @@ export const BUILTIN_CATEGORIES: BuiltinCategory[] = [
   {"id":"lunchWork","parentId":"consumption","nameKey":"cat.lunchWork","icon":"silverware-fork-knife","txTypes":["expense"],"direction":"debit"},
   {"id":"coffee","parentId":"consumption","nameKey":"cat.coffee","icon":"coffee-outline","txTypes":["expense"],"direction":"debit"},
   {"id":"alcohol","parentId":"consumption","nameKey":"cat.alcohol","icon":"glass-cocktail","txTypes":["expense"],"direction":"debit"},
+  // #710: what goes to the staff, given by hand or printed on the bill as a service charge
+  {"id":"tips","parentId":"consumption","nameKey":"cat.tips","icon":"hand-coin-outline","txTypes":["expense"],"direction":"debit"},
   {"id":"consumptionOther","parentId":"consumption","nameKey":"cat.consumptionOther","icon":"food-outline","txTypes":["expense"],"direction":"debit"},
   {"id":"personalCare","nameKey":"cat.personalCare","icon":"mirror","color":"#9B59B6","isParent":true,"txTypes":["expense"],"direction":"debit"},
   {"id":"haircut","parentId":"personalCare","nameKey":"cat.haircut","icon":"content-cut","txTypes":["expense"],"direction":"debit"},

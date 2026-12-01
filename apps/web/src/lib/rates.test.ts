@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MANUAL_RATES_META_KEY, RATES_META_KEY, convertCents, ensureRates, fmtDisplay, readManualRates } from './rates';
-import type { DayRates, DisplayContext } from './rates';
+import { MANUAL_RATES_META_KEY, RATES_META_KEY, convertCents, convertOnDay, dayRatesOn, ensureRates, fmtDisplay, readManualRates } from './rates';
+import type { DayRates, DisplayContext, RatesCache } from './rates';
 
 function memStore() {
   const meta = new Map<string, unknown>();
@@ -26,6 +26,34 @@ describe('convertCents', () => {
     expect(convertCents(36_000, 'TRY', 'USD', undefined, { 'USD>TRY': 36 })).toBe(1000);
     expect(convertCents(1000, 'USD', 'TRY', undefined, {})).toBeNull();
     expect(convertCents(1000, 'USD', 'CHE', DAY)).toBeNull();
+  });
+});
+
+describe('a day’s fixing (#712)', () => {
+  const cache: RatesCache = {
+    days: {
+      latest: { date: '2026-07-22', rates: { EUR: 1, GBP: 0.8 } },
+      '2026-07-22': { date: '2026-07-22', rates: { EUR: 1, GBP: 0.8 } },
+      '2026-07-10': { date: '2026-07-10', rates: { EUR: 1, GBP: 0.85 } },
+      '2026-07-12': { date: '2026-07-10', rates: { EUR: 1, GBP: 0.85 } },
+    },
+  };
+
+  it('is the day’s own entry, else the nearest earlier one within a week — never a later one', () => {
+    expect(dayRatesOn(cache, '2026-07-12')?.date).toBe('2026-07-10');
+    expect(dayRatesOn(cache, '2026-07-15')?.date).toBe('2026-07-10');
+    expect(dayRatesOn(cache, '2026-07-17')?.date).toBe('2026-07-10');
+    expect(dayRatesOn(cache, '2026-07-18')).toBeUndefined();
+    expect(dayRatesOn(cache, '2026-07-01')).toBeUndefined();
+    expect(dayRatesOn(cache, 'someday')).toBeUndefined();
+  });
+
+  it('converts at that fixing, or by a pinned pair where the cache has none', () => {
+    const convert = convertOnDay(cache, { 'USD>EUR': 0.9 });
+    expect(convert(1700, 'GBP', 'EUR', '2026-07-12')).toBe(2000);
+    expect(convert(1000, 'USD', 'EUR', '2026-07-12')).toBe(900);
+    expect(convert(1000, 'GBP', 'EUR', '2026-06-01')).toBeNull();
+    expect(convert(1000, 'EUR', 'EUR', '2026-06-01')).toBe(1000);
   });
 });
 

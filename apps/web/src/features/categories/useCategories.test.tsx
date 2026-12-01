@@ -4,10 +4,12 @@ import { screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useData } from '@/app/data';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
+import { buildCatalog } from '@/domain/catalog';
 import { useLang } from '@/i18n';
+import type { TFunc } from '@/i18n';
 import { renderWithData } from '@/test/harness';
 import type { Catalog } from './useCategories';
-import { catName, useCategories } from './useCategories';
+import { catName, catParts, useCategories } from './useCategories';
 
 let latest: Catalog | null = null;
 let store: ReturnType<typeof useData>['store'] | null = null;
@@ -139,5 +141,19 @@ describe('useCategories', () => {
       expect(sub.txTypes).toEqual(['income']);
       expect(latest!.childrenOf('main1').map((c) => c.id)).toEqual(['sub1', 'main1_other']); // #388: Other closes the list
     });
+  });
+});
+
+describe('catParts (#711)', () => {
+  const cats = buildCatalog([], false);
+  const t = ((key: string) => key) as TFunc;
+
+  it('a sub reads with its main beside it, a main alone, and a main’s catch-all as the main', () => {
+    expect(catParts(cats.byId('restaurants'), cats, t)).toEqual({ name: 'cat.restaurants', main: 'cat.consumption' });
+    expect(catParts(cats.byId('tips'), cats, t)).toEqual({ name: 'cat.tips', main: 'cat.consumption' });
+    expect(catParts(cats.byId('consumption'), cats, t)).toEqual({ name: 'cat.consumption' });
+    // the two ways a catch-all is known: marked in the catalog (Groceries › Other), or named `<main>Other`
+    expect(catParts(cats.byId('groceries'), cats, t)).toEqual({ name: 'cat.grocery' });
+    expect(catParts(cats.byId('consumptionOther'), cats, t)).toEqual({ name: 'cat.consumption' });
   });
 });

@@ -6,7 +6,7 @@ import type { PlanRow, PlanSubjectRow } from '@/db/types';
 import type { PlanEditability, PlanningModel, PlanningOps } from '@/application/planning';
 import { parseLocalDate } from '@/application/planningModel';
 import type { Overlap, PaceOffer, PlanPace, SetAside, SubjectView } from '@/domain/planning';
-import { canSkipPeriod, coverCandidates, paceOf, paceOffers, planBarParts, shortfallCents, slackCents, subjectFamily } from '@/domain/planning';
+import { canSkipPeriod, coverCandidates, paceOf, paceOffers, planBarParts, sameOffers, shortfallCents, slackCents, subjectFamily } from '@/domain/planning';
 import { useData } from '@/app/data';
 import { catName } from '@/features/categories/useCategories';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
@@ -230,7 +230,9 @@ function FundingPlan({
 }: Readonly<{ aside: SetAside; offers: readonly PaceOffer[]; pace: PlanPace; onPace: (pace: PlanPace) => void; canEdit: boolean; money: Money }>) {
   const { t, lang } = useLang();
   const [open, setOpen] = useState(false);
-  const chosen = offers.find((offer) => offer.pace === pace) ?? offers[0];
+  // on pace the two ways ask for the same money now and later: nothing to choose, and it reads as Spread out
+  const even = sameOffers(offers);
+  const chosen = (even ? undefined : offers.find((offer) => offer.pace === pace)) ?? offers[0];
   const date = parseLocalDate(aside.due).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
   return (
     <section data-testid="plan-pace">
@@ -244,9 +246,10 @@ function FundingPlan({
         <button
           type="button"
           data-testid="plan-pace-toggle"
-          aria-expanded={open}
+          aria-expanded={open && !even}
+          disabled={even}
           onClick={() => setOpen((shown) => !shown)}
-          className="m-tap flex w-full items-center gap-3 border-none bg-transparent px-3.5 py-3 text-left"
+          className="m-tap flex w-full items-center gap-3 border-none bg-transparent px-3.5 py-3 text-left disabled:opacity-60"
         >
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-deep">
             <Icon name="calendar-month-outline" size={20} />
@@ -256,12 +259,12 @@ function FundingPlan({
               {t(PACE_TITLE[chosen.pace])}
             </span>
             <span className="block text-[12px] text-ink-3" data-testid="plan-pace-line">
-              {paceLine(chosen, aside, t, money)}
+              {even ? t('plan.pace.evenLine', { now: money(chosen.nowCents), n: aside.cycle.periodsLeft }) : paceLine(chosen, aside, t, money)}
             </span>
           </span>
-          <Icon name={open ? 'chevron-down' : 'chevron-right'} size={20} color="var(--m-ink-4)" />
+          {!even && <Icon name={open ? 'chevron-down' : 'chevron-right'} size={20} color="var(--m-ink-4)" />}
         </button>
-        <Collapse open={open}>
+        <Collapse open={open && !even}>
           <div className="border-t border-line-2 px-3.5 pt-3 pb-3.5">
             <p className="text-[12px] text-ink-3" data-testid="plan-pace-facts">
               {t('plan.pace.remaining', { n: aside.cycle.periodsLeft })}
@@ -370,9 +373,13 @@ export function SubjectScreen({
   const amount = typed ?? view.fundedCents;
   // only where the money leaves in a later period: due in this one, all of it is wanted now and there is nothing to choose
   const offers = view.orphaned || view.inPool ? null : paceOffers(view.setAside);
-  const offer = offers?.find((o) => o.pace === pace);
-  const target = offer && pace !== savedPace ? view.carriedCents + offer.nowCents : view.targetCents;
-  const dirty = (typed !== null && typed !== view.fundedCents) || pace !== savedPace;
+  // #692: where both ways ask for the same there is no choice and the page says Spread out; a stored Catch up is
+  // only written back as Spread out with a save the person makes, never by looking
+  const even = !!offers && sameOffers(offers);
+  const wanted: PlanPace = even ? 'spread' : pace;
+  const offer = offers?.find((o) => o.pace === wanted);
+  const target = offer && wanted !== savedPace ? view.carriedCents + offer.nowCents : view.targetCents;
+  const dirty = (typed !== null && typed !== view.fundedCents) || (!even && pace !== savedPace);
   const parts = planBarParts({ targetCents: target, fundedCents: amount, realizedCents: view.realizedCents });
   const second = secondFigure(parts);
   const toAllocate = model.toAllocateOf(plan);
@@ -381,7 +388,7 @@ export function SubjectScreen({
   const save = () => {
     if (typed === null) return;
     const write = async () => {
-      if (pace !== savedPace) await ops.setPace(subject.id, pace);
+      if (wanted !== savedPace) await ops.setPace(subject.id, wanted);
       if (typed !== view.fundedCents) await ops.fund(subject.id, typed);
       onClose();
     };

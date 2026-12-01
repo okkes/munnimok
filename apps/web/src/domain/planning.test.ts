@@ -12,6 +12,7 @@ import {
   eventSetAside,
   goalSetAside,
   paceOffers,
+  sameOffers,
   paceOf,
   paceShareCents,
   recurringSetAside,
@@ -345,6 +346,19 @@ describe('targets', () => {
     expect(paceOffers(recurringSetAside(yearly, space, may, 0))).toBeNull();
     expect(paceOffers(recurringSetAside({ active: 1 as const, amountCents: 900_00, every: 'month' as const, dueDay: 25 }, space, period, 0))).toBeNull();
     expect(paceOffers(null)).toBeNull();
+  });
+
+  it('#692 (user 2026-11-27): on pace the two ways ask for the same, and that is no choice', () => {
+    // behind: catching up asks for more now
+    expect(sameOffers(paceOffers(recurringSetAside(yearly, space, period, 300_00))!)).toBe(false);
+    // four of twelve shares are held as the fifth period begins: both ways are one share now and after
+    const onPace = paceOffers(recurringSetAside(yearly, space, period, 333_34))!;
+    expect(onPace.map((offer) => [offer.nowCents, offer.laterCents])).toEqual([[83_33, 83_33], [83_33, 83_33]]);
+    expect(sameOffers(onPace)).toBe(true);
+    // a cent apart is the two roundings; two cents is a difference
+    const spread = { pace: 'spread' as const, nowCents: 100_00, laterCents: 100_00 };
+    expect(sameOffers([spread, { pace: 'catchUp', nowCents: 100_01, laterCents: 99_99 }])).toBe(true);
+    expect(sameOffers([spread, { pace: 'catchUp', nowCents: 100_02, laterCents: 100_00 }])).toBe(false);
   });
 
   it('#692: a loan payment that is not due every period is set aside the same two ways, and keeps what is set aside', () => {

@@ -9,6 +9,7 @@ import { HlcClock } from '@/sync/hlc';
 import { readMark, stillOwnFill, writeMark } from '@/domain/autoFill';
 import { mirrorTxId } from '@/domain/feedIds';
 import { merchantKey } from '@/domain/merchantKey';
+import { RATES_META_KEY } from '@/lib/rates';
 import { autoFillSpace, autoFillSpaces } from './autoFill';
 import { prepareReviewSuggestions } from './reviewSuggestions';
 
@@ -170,6 +171,24 @@ describe('#565: a transaction is filled with what munni works out the moment it 
     expect(links).toHaveLength(1);
     expect(links[0]).toMatchObject({ receiptId: 'rcp-1', txId: 'paid' });
     expect(await pass()).toBe(0);
+  });
+
+  it('#712: a receipt in pounds is taken through its day’s rate by the one payment it fits — two such payments leave it to the review', async () => {
+    const { seed, store, land, pass } = await fixture();
+    // a pound is 1.25 euro that day: £24.00 is €30.00, and the card's €30.60 holds it
+    await store.metaPut(RATES_META_KEY, { days: { '2026-11-19': { date: '2026-11-19', rates: { EUR: 1, GBP: 0.8 } } } });
+    await seed.upsert('receipt', SPACE, 'rcp-gbp', { source: 'photo', date: '2026-11-19', totalCents: 2400, currency: 'GBP', merchant: 'Corner Market' } as never);
+    await land('bare', { amountCents: -2400 });
+    await land('card', { amountCents: -3060 });
+    await pass();
+    const links = (await store.bySpace('receiptLink', SPACE)).filter((l) => l.deleted === 0);
+    expect(links.map((l) => [l.receiptId, l.txId])).toEqual([['rcp-gbp', 'card']]);
+
+    await seed.upsert('receipt', SPACE, 'rcp-gbp2', { source: 'photo', date: '2026-11-19', totalCents: 2000, currency: 'GBP', merchant: 'Corner Market' } as never);
+    await land('card2', { amountCents: -2520 });
+    await land('card3', { amountCents: -2550 });
+    await pass();
+    expect((await store.bySpace('receiptLink', SPACE)).filter((l) => l.deleted === 0 && l.receiptId === 'rcp-gbp2')).toEqual([]);
   });
 
   it('a reserved charge is filled too, out of the review as it is; a space this identity only reads is left to its writers', async () => {
