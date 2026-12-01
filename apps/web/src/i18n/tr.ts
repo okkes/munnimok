@@ -162,6 +162,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'cat.alcohol': 'Barlar & Gece hayatı',
   'cat.tobacco': 'Tütün',
   'cat.lunchWork': 'İş yemeği',
+  'cat.tips': 'Bahşiş & Servis ücreti',
   'cat.consumptionOther': 'Diğer',
   'cat.grocery': 'Market',
   'cat.groceryAlcohol': 'Alkollü içecekler',

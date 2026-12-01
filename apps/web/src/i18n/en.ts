@@ -160,6 +160,7 @@ export const en = {
   'cat.alcohol': 'Bars & Nightlife',
   'cat.tobacco': 'Tobacco',
   'cat.lunchWork': 'Work Dining',
+  'cat.tips': 'Tips & Service Charge',
   'cat.consumptionOther': 'Other',
   'cat.grocery': 'Groceries',
   'cat.groceryAlcohol': 'Alcoholic Drinks',
