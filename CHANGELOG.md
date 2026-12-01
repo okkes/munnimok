@@ -1,5 +1,17 @@
 # Changelog
 
+## [5.35.0](https://github.com/okkes/munnimok/compare/v5.34.1...v5.35.0) (2026-12-01)
+
+
+### ✨ Features
+
+* receipts in another currency, a tips category, and categories that say their main ([#710](https://github.com/okkes/munnimok/issues/710) [#711](https://github.com/okkes/munnimok/issues/711) [#712](https://github.com/okkes/munnimok/issues/712)) ([636e1e4](https://github.com/okkes/munnimok/commit/636e1e44c24400a0104d8548afd39ead7cccc55f))
+* tips and service charges have a category under Eating out ([#710](https://github.com/okkes/munnimok/issues/710)) ([33ed8a2](https://github.com/okkes/munnimok/commit/33ed8a2cea23d48035a28ef3cda43be30c85ca91))
+* **web:** a category says its main, and a main's catch-all reads as the main ([#711](https://github.com/okkes/munnimok/issues/711)) ([567e817](https://github.com/okkes/munnimok/commit/567e81774317e06f10b76a7913a7ddbe6a317e2d))
+* **web:** a receipt in another currency is matched through the day's rate ([#712](https://github.com/okkes/munnimok/issues/712)) ([d86ad69](https://github.com/okkes/munnimok/commit/d86ad69482917836995c27acee68df732ffce7a1))
+* **web:** no funding plan to choose where both ways ask for the same ([#692](https://github.com/okkes/munnimok/issues/692)) ([34f4f5a](https://github.com/okkes/munnimok/commit/34f4f5a5ea9424908bbf12d28fe3686d8517acf0))
+* **web:** the carry-over can be had on request, after Start over and for a new sandbox ([#692](https://github.com/okkes/munnimok/issues/692)) ([5a60392](https://github.com/okkes/munnimok/commit/5a603920732474cc03a8ce376a6e79665214cb18))
+
 ## [5.34.1](https://github.com/okkes/munnimok/compare/v5.34.0...v5.34.1) (2026-11-30)
 
 
