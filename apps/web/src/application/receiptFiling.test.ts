@@ -8,6 +8,7 @@ import { HlcClock } from '@/sync/hlc';
 import { visibleTransactions } from '@/db/joined';
 import type { ReceiptItem } from '@/db/types';
 import { receiptLinkId } from '@/domain/feedIds';
+import { RATES_META_KEY } from '@/lib/rates';
 import { fileByReceipt } from './receiptFiling';
 
 const SPACE = 'space_filing';
@@ -97,6 +98,27 @@ describe('a payment filed by its receipt', () => {
     await receipt('r7', 't7', 500, { items: [{ name: 'Reep', totalCents: 500, catId: 'sweets' }] });
     expect(await fileByReceipt(store, repo, SPACE, 't7', known)).toBe(true);
     expect((await viewed('t7')).catId).toBe('sweets');
+  });
+
+  it('#712: a receipt in pounds files its euro payment through the day’s rate, its lines carried over to the cent; without a rate nothing is filed', async () => {
+    // £23.10 of lines (£25.60 printed, £2.50 off); a pound is 1.25 euro that day, the card was charged €29.40
+    await payment('t8', -2940, { needsReview: 1 });
+    await receipt('r8', 't8', 2310, { currency: 'GBP' });
+    expect(await fileByReceipt(store, repo, SPACE, 't8', known)).toBe(false);
+
+    await store.metaPut(RATES_META_KEY, { days: { '2026-11-12': { date: '2026-11-12', rates: { EUR: 1, GBP: 0.8 } } } });
+    expect(await fileByReceipt(store, repo, SPACE, 't8', known)).toBe(true);
+    const tx = await viewed('t8');
+    expect(tx.cats?.map(({ catId, amountCents }) => ({ catId, amountCents }))).toEqual([
+      { catId: 'sweets', amountCents: 919 },
+      { catId: 'groceries', amountCents: 2021 },
+    ]);
+    expect((await linkOf('r8'))?.picks).toEqual({ t8: [{ line: 1, catId: 'sweets', amountCents: 919 }] });
+
+    // the bare number of a receipt in pounds says nothing about a euro payment
+    await payment('t9', -2310, { needsReview: 1 });
+    await receipt('r9', 't9', 2310, { currency: 'GBP' });
+    expect(await fileByReceipt(store, repo, SPACE, 't9', known)).toBe(false);
   });
 
   it('a different amount, no receipt, or a category that is gone: nothing is filed', async () => {

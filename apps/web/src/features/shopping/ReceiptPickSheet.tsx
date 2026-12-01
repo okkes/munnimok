@@ -141,7 +141,7 @@ export function ReceiptProposalCard({
         color="var(--m-accent-deep)"
         title={link.merchant ?? partyName(link.source)}
         sub={`${t('receipts.proposedBadge')} · ${fmtReceiptDay(link.date, lang)}${items}`}
-        amount={fmtCents(link.totalCents, currency, lang)}
+        amount={fmtCents(link.totalCents, link.currency ?? currency, lang)}
         testId={ids.open ?? `${ids.card}-open`}
         onOpen={onOpenReceipt}
       />
@@ -206,7 +206,7 @@ function ReceiptPickRow({
             </span>
           )}
         </span>
-        <span className="m-num text-[13px] font-semibold text-ink">{fmtCents(receipt.totalCents, currency, lang)}</span>
+        <span className="m-num text-[13px] font-semibold text-ink">{fmtCents(receipt.totalCents, receipt.currency ?? currency, lang)}</span>
         <Icon name="chevron-right" size={14} color="var(--m-ink-4)" />
       </button>
     </div>

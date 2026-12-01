@@ -1,14 +1,16 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useData } from '@/app/data';
-import { readSessionIdentity } from '@/app/session';
+import { readSessionIdentity, useSession } from '@/app/session';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import type { ReceiptRow, TransactionRow } from '@/db/types';
-import { bestMatch, expensesByCost } from '@/domain/storeReceipts';
-import type { AccountTailOf } from '@/domain/storeReceipts';
+import { useQuery } from '@/db/useQuery';
+import type { ReceiptLinkRow, ReceiptRow, TransactionRow } from '@/db/types';
+import { MATCH_DAYS, bestMatch, expensesByCost, foreignReceiptDays } from '@/domain/storeReceipts';
+import type { AccountTailOf, ConvertOnDay } from '@/domain/storeReceipts';
 import { receiptLinkId } from '@/domain/feedIds';
 import { spaceAccountLinks, visibleTransactions } from '@/db/joined';
 import { measure } from '@/lib/perf';
+import { convertOnDay, ensureRates, readManualRates, readRatesCache } from '@/lib/rates';
 import { linkedTxIds, receiptsInSpace, writeProposedLinks } from './receiptLinks';
 
 // #648: a receipt lives once, in a feed a space reads (or in the space); the matcher runs per space over the receipts
@@ -49,6 +51,31 @@ async function accountTailResolver(store: StorageBackend): Promise<AccountTailOf
   return (tx: TransactionRow) => ibanByAccount.get(tx.accountId);
 }
 
+// #712: a receipt in another currency is compared through its day's ECB rate; only a signed-in identity can fetch one,
+// an offline profile has the pairs it pinned. Nothing known = the receipt is not matched by itself
+export async function receiptConverter(store: StorageBackend, days: readonly string[]): Promise<ConvertOnDay> {
+  if (days.length > 0 && readSessionIdentity()?.kind === 'user') await ensureRates(store, days).catch(() => undefined);
+  const [cache, manual] = await Promise.all([readRatesCache(store), readManualRates(store)]);
+  return convertOnDay(cache, manual);
+}
+
+/** the same rates on a screen; the days asked are fetched where this identity may call out */
+export function useReceiptConverter(days: readonly string[] = []): ConvertOnDay {
+  const { store } = useData();
+  const online = useSession((s) => s.identity?.kind === 'user');
+  const cache = useQuery(store, async () => readRatesCache(store), []);
+  const manual = useQuery(store, async () => readManualRates(store), []);
+  const wanted = [...new Set(days)].sort((a, b) => a.localeCompare(b)).join(',');
+  useEffect(() => {
+    if (online && wanted) void ensureRates(store, wanted.split(',')).catch(() => undefined);
+  }, [store, online, wanted]);
+  return useMemo(() => convertOnDay(cache ?? { days: {} }, manual ?? {}), [cache, manual]);
+}
+
+/** a photo nobody gave an amount yet has nothing to be recognised by; a receipt attached or asked about is settled */
+const awaitsMatch = (receipt: ReceiptRow, link: ReceiptLinkRow | undefined): boolean =>
+  receipt.deleted === 0 && !(receipt.source === 'photo' && receipt.totalCents <= 0) && !link?.txId && !link?.proposedTxId;
+
 // a rung-1 single becomes a PROPOSAL, never an attachment: a matcher-attached receipt read as "it just linked itself"
 // a transaction still to review carries it into its review card; a reviewed one is listed under Matches to check and on Home
 export async function matchReceiptsIntoSpace(
@@ -61,22 +88,22 @@ export async function matchReceiptsIntoSpace(
   if (!repo.canWrite(spaceId)) return NOTHING;
   const [txs, links] = await Promise.all([visibleTransactions(storage, spaceId), storage.bySpace('receiptLink', spaceId)]);
   const linkById = new Map(links.filter((l) => l.deleted === 0).map((l) => [l.id, l]));
+  const linkOf = (receipt: ReceiptRow) => linkById.get(receiptLinkId(spaceId, receipt.id));
   // a transaction that carries a receipt (as its first holder or a further one — user 2026-10-08), or is already
   // asked about one, is spoken for
   const taken = new Set([...linkById.values()].flatMap((l) => [...linkedTxIds(l), l.proposedTxId]).filter((id): id is string => !!id));
   const tailOf = await accountTailResolver(storage);
   // #554: each receipt meets the payments near its total, not every row of the space
   const near = expensesByCost(txs);
+  const waiting = receipts.filter((receipt) => awaitsMatch(receipt, linkOf(receipt)));
+  const days = foreignReceiptDays(waiting, txs, MATCH_DAYS);
+  const convert = days.length > 0 ? await receiptConverter(storage, days) : undefined;
 
   const proposals: { receipt: ReceiptRow; txId: string }[] = [];
-  for (const receipt of receipts) {
-    // a photo nobody gave an amount yet has nothing to be recognised by
-    if (receipt.deleted !== 0 || (receipt.source === 'photo' && receipt.totalCents <= 0)) continue;
-    const link = linkById.get(receiptLinkId(spaceId, receipt.id));
-    if (link?.txId || link?.proposedTxId) continue;
-    const rejected = new Set(link?.rejectedTxIds ?? []);
-    const candidates = near(receipt.totalCents);
-    const txId = bestMatch(receipt, rejected.size ? candidates.filter((tx) => !rejected.has(tx.id)) : candidates, taken, tailOf);
+  for (const receipt of waiting) {
+    const rejected = new Set(linkOf(receipt)?.rejectedTxIds ?? []);
+    const candidates = near(receipt, convert);
+    const txId = bestMatch(receipt, rejected.size ? candidates.filter((tx) => !rejected.has(tx.id)) : candidates, taken, tailOf, convert);
     if (!txId) continue;
     taken.add(txId);
     proposals.push({ receipt, txId });

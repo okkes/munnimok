@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { HlcClock } from '@/sync/hlc';
 import { receiptLinkId, storeConnLinkId } from '@/domain/feedIds';
+import { MANUAL_RATES_META_KEY, RATES_META_KEY } from '@/lib/rates';
 import { writeReceiptPhoto } from './receiptFiles';
 import { acceptProposal, rejectProposal } from './receiptLinks';
 import {
@@ -180,6 +181,80 @@ describe('a receipt kept without a transaction (#567)', () => {
   it('a name that fits no payment keeps the photo waiting', async () => {
     await photo('photo3', { totalCents: 420, merchant: 'Bakker Bart' });
     expect((await rematchSpaces(backend, repo)).proposed).toBe(0);
+  });
+});
+
+describe('#712: a receipt in another currency', () => {
+  const SCANS = 'feed-scans';
+  /** £24.00 photographed abroad: at a pound of 1.25 euro it is €30.00, and a payment from €29.40 to €31.50 fits */
+  const scan = (id: string, fields: Record<string, unknown> = {}) =>
+    repo.upsert('receipt', SCANS, id, { source: 'photo', date: '2026-07-04', totalCents: 2400, currency: 'GBP', merchant: 'Harbour Deli', ...fields } as never);
+  const pay = (id: string, amountCents: number, extra: Record<string, unknown> = {}) =>
+    repo.upsert('transaction', SPACE, id, { accountId: 'a1', date: '2026-07-05', amountCents, currency: 'EUR', merchant: 'HARBOUR DELI LONDON', needsReview: 1, ...extra });
+  /** the ECB fixings a device keeps, by day: units of pound per euro */
+  const fixings = (days: Record<string, number>) =>
+    backend.metaPut(RATES_META_KEY, { days: Object.fromEntries(Object.entries(days).map(([date, gbp]) => [date, { date, rates: { EUR: 1, GBP: gbp } }])) });
+  const proposedFor = async (receiptId: string) => (await backend.get('receiptLink', receiptLinkId(SPACE, receiptId)))?.proposedTxId ?? null;
+
+  beforeEach(() => includeFeed(SPACE, SCANS, SCANS, 'photo'));
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it('is proposed to the one payment its day’s rate puts in the band — never to the payment of its bare number', async () => {
+    await fixings({ '2026-07-04': 0.8 });
+    await pay('bare', -2400);
+    await pay('card', -3060);
+    await scan('gbp1');
+    expect((await rematchSpaces(backend, repo)).proposed).toBe(1);
+    expect(await proposedFor('gbp1')).toBe('card');
+  });
+
+  it('two payments in the band are the person’s to tell apart; with no rate known nothing is matched', async () => {
+    await fixings({ '2026-07-04': 0.8 });
+    await pay('a', -3060);
+    await pay('b', -3100);
+    await scan('gbp2');
+    expect((await rematchSpaces(backend, repo)).proposed).toBe(0);
+
+    await scan('gbp3', { date: '2026-07-20' });
+    await pay('c', -3060, { date: '2026-07-20' });
+    expect((await rematchSpaces(backend, repo)).proposed).toBe(0);
+    expect(await proposedFor('gbp3')).toBeNull();
+  });
+
+  it('an offline profile goes by the pair it pinned', async () => {
+    await backend.metaPut(MANUAL_RATES_META_KEY, { 'GBP>EUR': 1.25 });
+    await pay('card', -3060);
+    await scan('gbp4');
+    expect((await matchReceiptEverywhere(backend, repo, (await backend.get('receipt', 'gbp4'))!)).proposed).toBe(1);
+    expect(await proposedFor('gbp4')).toBe('card');
+  });
+
+  it('a device that missed the day takes the nearest fixing before it — not one weeks old', async () => {
+    await fixings({ '2026-07-17': 0.8 });
+    await scan('gbp5', { date: '2026-07-20' });
+    await pay('week', -3060, { date: '2026-07-21' });
+    await scan('gbp6', { date: '2026-08-20' });
+    await pay('later', -3060, { date: '2026-08-20' });
+    expect((await rematchSpaces(backend, repo)).proposed).toBe(1);
+    expect(await proposedFor('gbp5')).toBe('week');
+    expect(await proposedFor('gbp6')).toBeNull();
+  });
+
+  it('a signed-in device fetches the receipt’s day before it matches', async () => {
+    localStorage.setItem('munni_session', JSON.stringify({ kind: 'user', sub: 'fx-test', name: 'F', testAuth: true }));
+    const fetched: string[] = [];
+    vi.stubGlobal('fetch', (url: string) => {
+      fetched.push(String(url));
+      return Promise.resolve(new Response(JSON.stringify({ date: '2026-07-03', rates: { EUR: 1, GBP: 0.8 } }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    });
+    await pay('card', -3060);
+    await scan('gbp7');
+    expect((await rematchSpaces(backend, repo)).proposed).toBe(1);
+    expect(fetched.filter((url) => url.includes('/rates?date=2026-07-04'))).toHaveLength(1);
+    expect(await proposedFor('gbp7')).toBe('card');
   });
 });
 

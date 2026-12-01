@@ -36,15 +36,103 @@ export interface MatchableReceipt {
   source: string;
   date: string;
   totalCents: number;
+  /** ISO; absent = the payment's own */
+  currency?: string;
   payment?: ReceiptPayment;
   merchant?: string;
 }
 
 export type AccountTailOf = (tx: TxView) => string | undefined;
 
+/** cents of one currency in another at a given day's rate; null when no rate is known */
+export type ConvertOnDay = (cents: number, from: string, to: string, date: string) => number | null;
+
 const dayDiff = (a: string, b: string): number => Math.abs(Math.round((Date.parse(a) - Date.parse(b)) / 86_400_000));
 
 const AMOUNT_SLACK_CENTS = 2;
+/** days between a receipt and the payment the matcher proposes it for */
+export const MATCH_DAYS = 2;
+// #712: a card payment abroad is booked at the bank's own rate, not the ECB reference, mostly with a surcharge on top
+/** how far under the receipt's converted total its payment may lie: a bank rate a little kinder than the reference */
+export const FOREIGN_UNDER = 0.02;
+/** how far over it: the bank's margin on the rate plus a card surcharge */
+export const FOREIGN_OVER = 0.05;
+
+/** a missing currency on either side is taken to be the other side's */
+export const inOtherCurrency = (receipt: { currency?: string }, currency: string | undefined): boolean =>
+  !!receipt.currency && !!currency && receipt.currency !== currency;
+
+/** what a receipt asks of a payment in one currency: the amounts that may hold it, and its total in that currency */
+export interface ReceiptAsk {
+  cents: number;
+  low: number;
+  high: number;
+  /** through the receipt day's rate: never to the cent, the band is all there is */
+  converted: boolean;
+}
+
+/** null when the receipt is in another currency and no rate is known: it asks nothing it can be told by */
+export function receiptAsk(receipt: Pick<MatchableReceipt, 'date' | 'totalCents' | 'currency'>, currency: string | undefined, convert?: ConvertOnDay): ReceiptAsk | null {
+  const total = receipt.totalCents;
+  const from = receipt.currency;
+  if (!from || !currency || from === currency) return { cents: total, low: total - AMOUNT_SLACK_CENTS, high: total + AMOUNT_SLACK_CENTS, converted: false };
+  const cents = convert?.(total, from, currency, receipt.date) ?? null;
+  if (cents === null || cents <= 0) return null;
+  return { cents, low: Math.ceil(cents * (1 - FOREIGN_UNDER)), high: Math.floor(cents * (1 + FOREIGN_OVER)), converted: true };
+}
+
+/** the payment's cost is what the receipt says: to the cent in its own currency, inside the band through a rate */
+export const settles = (ask: ReceiptAsk | null, costCents: number): boolean =>
+  !!ask && (ask.converted ? costCents >= ask.low && costCents <= ask.high : costCents === ask.cents);
+
+const within = (ask: ReceiptAsk | null, costCents: number): boolean => !!ask && costCents >= ask.low && costCents <= ask.high;
+
+type AskIn = (currency: string | undefined) => ReceiptAsk | null;
+
+/** one ask per currency the payments come in: a rate is looked up once per receipt, not once per payment */
+function asksOf(receipt: MatchableReceipt, convert?: ConvertOnDay): AskIn {
+  const memo = new Map<string, ReceiptAsk | null>();
+  return (currency) => {
+    const key = currency ?? '';
+    let ask = memo.get(key);
+    if (ask === undefined) {
+      ask = receiptAsk(receipt, currency, convert);
+      memo.set(key, ask);
+    }
+    return ask;
+  };
+}
+
+const dayNumber = (date: string): number => Math.round(Date.parse(date) / 86_400_000);
+
+type DatedPayment = Pick<TxView, 'date' | 'currency' | 'amountCents' | 'deleted'>;
+type DatedReceipt = Pick<MatchableReceipt, 'date' | 'currency'>;
+
+function outgoingCurrenciesByDay(payments: readonly DatedPayment[]): Map<number, Set<string>> {
+  const byDay = new Map<number, Set<string>>();
+  for (const tx of payments) {
+    if (tx.deleted !== 0 || tx.amountCents >= 0 || !tx.currency) continue;
+    const day = dayNumber(tx.date);
+    byDay.set(day, (byDay.get(day) ?? new Set()).add(tx.currency));
+  }
+  return byDay;
+}
+
+function meetsOtherCurrency(receipt: DatedReceipt, byDay: ReadonlyMap<number, ReadonlySet<string>>, windowDays: number): boolean {
+  const day = dayNumber(receipt.date);
+  for (let offset = -windowDays; offset <= windowDays; offset++) {
+    for (const currency of byDay.get(day + offset) ?? []) if (currency !== receipt.currency) return true;
+  }
+  return false;
+}
+
+/** the days of the receipts in another currency than a payment near them: only those need their day's rate */
+export function foreignReceiptDays(receipts: readonly DatedReceipt[], payments: readonly DatedPayment[], windowDays: number): string[] {
+  const foreign = receipts.filter((receipt) => !!receipt.currency);
+  if (foreign.length === 0) return [];
+  const byDay = outgoingCurrenciesByDay(payments);
+  return [...new Set(foreign.filter((receipt) => meetsOtherCurrency(receipt, byDay, windowDays)).map((receipt) => receipt.date))];
+}
 
 // R5: when the receipt's account tail matches at least one candidate the others drop out;
 // when none matches (store cards vs IBAN tails vary) nobody is excluded
@@ -59,40 +147,56 @@ function applyPaymentFilter(
   return hits.length > 0 ? hits : candidates;
 }
 
-/** design rule: amount ± 2 cents, date ± 2 days, merchant as tiebreaker */
-export function matchCandidates(
-  receipt: MatchableReceipt,
-  txs: readonly TxView[],
-  tailOf?: AccountTailOf,
-): TxView[] {
+function candidatesBy(receipt: MatchableReceipt, txs: readonly TxView[], askIn: AskIn, tailOf?: AccountTailOf): TxView[] {
   const base = txs
     .filter(
       (tx) =>
         tx.deleted === 0 &&
         tx.txType === 'expense' &&
-        Math.abs(-tx.amountCents - receipt.totalCents) <= AMOUNT_SLACK_CENTS &&
-        dayDiff(tx.date, receipt.date) <= 2,
+        within(askIn(tx.currency), -tx.amountCents) &&
+        dayDiff(tx.date, receipt.date) <= MATCH_DAYS,
     )
-    .sort((a, b) => scoreOf(receipt, b) - scoreOf(receipt, a));
+    .sort((a, b) => scoreOf(receipt, b, askIn) - scoreOf(receipt, a, askIn));
   return applyPaymentFilter(receipt, base, tailOf);
 }
 
+/** design rule: amount ± 2 cents (another currency: the rate band), date ± 2 days, merchant as tiebreaker */
+export function matchCandidates(
+  receipt: MatchableReceipt,
+  txs: readonly TxView[],
+  tailOf?: AccountTailOf,
+  convert?: ConvertOnDay,
+): TxView[] {
+  return candidatesBy(receipt, txs, asksOf(receipt, convert), tailOf);
+}
+
+/** the payments of one currency, cheapest first, whose cost lies inside the ask */
+function costsWithin(rows: readonly TxView[], ask: ReceiptAsk | null): TxView[] {
+  if (!ask) return [];
+  let lo = 0;
+  let hi = rows.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (-rows[mid].amountCents < ask.low) lo = mid + 1;
+    else hi = mid;
+  }
+  const near: TxView[] = [];
+  for (let at = lo; at < rows.length && -rows[at].amountCents <= ask.high; at++) near.push(rows[at]);
+  return near;
+}
+
 // #554: a lookup by cost instead of walking every row (receipts x rows grew with every month of history);
-// hands back exactly the rows matchCandidates' amount rule lets through
-export function expensesByCost(txs: readonly TxView[]): (totalCents: number) => TxView[] {
-  const byCost = new Map<number, TxView[]>();
+// hands back exactly the rows matchCandidates' amount rule lets through, per currency the payments come in
+export function expensesByCost(txs: readonly TxView[]): (receipt: MatchableReceipt, convert?: ConvertOnDay) => TxView[] {
+  const byCurrency = new Map<string, TxView[]>();
   for (const tx of txs) {
     if (tx.deleted !== 0 || tx.txType !== 'expense') continue;
-    const bucket = byCost.get(-tx.amountCents);
-    if (bucket) bucket.push(tx);
-    else byCost.set(-tx.amountCents, [tx]);
+    const rows = byCurrency.get(tx.currency);
+    if (rows) rows.push(tx);
+    else byCurrency.set(tx.currency, [tx]);
   }
-  return (totalCents) => {
-    const near: TxView[] = [];
-    const last = Math.floor(totalCents + AMOUNT_SLACK_CENTS);
-    for (let cost = Math.ceil(totalCents - AMOUNT_SLACK_CENTS); cost <= last; cost++) near.push(...(byCost.get(cost) ?? []));
-    return near;
-  };
+  for (const rows of byCurrency.values()) rows.sort((a, b) => b.amountCents - a.amountCents);
+  return (receipt, convert) => [...byCurrency].flatMap(([currency, rows]) => costsWithin(rows, receiptAsk(receipt, currency, convert)));
 }
 
 type NamedReceipt = Pick<MatchableReceipt, 'source' | 'merchant'>;
@@ -125,43 +229,66 @@ const merchantHit = (receipt: NamedReceipt, tx: PaymentText): boolean => receipt
 
 /** how well a receipt fits a payment: the cents between them, the days between them, and whose shop it is */
 export interface ReceiptFit {
+  /** in the payment's currency; a receipt in another currency with no rate known is as far as can be */
   gapCents: number;
   days: number;
   party: ReceiptParty;
+  /** the payment is what the receipt says (see `settles`) */
+  fits: boolean;
+  /** compared through the receipt day's rate */
+  converted: boolean;
 }
 
+const UNKNOWN_GAP = Number.MAX_SAFE_INTEGER;
+
 export const receiptFit = (
-  receipt: NamedReceipt & Pick<MatchableReceipt, 'date' | 'totalCents'>,
-  tx: PaymentText & Pick<TxView, 'date' | 'amountCents'>,
-): ReceiptFit => ({
-  gapCents: Math.abs(receipt.totalCents - Math.abs(tx.amountCents)),
-  days: dayDiff(tx.date, receipt.date),
-  party: receiptParty(receipt, tx),
-});
+  receipt: NamedReceipt & Pick<MatchableReceipt, 'date' | 'totalCents' | 'currency'>,
+  tx: PaymentText & Pick<TxView, 'date' | 'amountCents'> & { currency?: string },
+  convert?: ConvertOnDay,
+): ReceiptFit => {
+  const ask = receiptAsk(receipt, tx.currency, convert);
+  const cost = Math.abs(tx.amountCents);
+  return {
+    gapCents: ask ? Math.abs(ask.cents - cost) : UNKNOWN_GAP,
+    days: dayDiff(tx.date, receipt.date),
+    party: receiptParty(receipt, tx),
+    fits: settles(ask, cost),
+    converted: !!ask?.converted,
+  };
+};
 
 const PARTY_RANK: Record<ReceiptParty, number> = { same: 0, unknown: 1, other: 2 };
 
-/** best first: the amount to the cent, then the shop, then how near the amount and the day are */
+/** best first: the amount as the receipt says it — to the cent before through a rate, whose band is wide — then the
+ *  shop, then how near the amount and the day are */
 export const compareFits = (a: ReceiptFit, b: ReceiptFit): number =>
-  Number(a.gapCents !== 0) - Number(b.gapCents !== 0) || PARTY_RANK[a.party] - PARTY_RANK[b.party] || a.gapCents - b.gapCents || a.days - b.days;
+  Number(!a.fits) - Number(!b.fits) ||
+  Number(a.fits && a.converted) - Number(b.fits && b.converted) ||
+  PARTY_RANK[a.party] - PARTY_RANK[b.party] ||
+  a.gapCents - b.gapCents ||
+  a.days - b.days;
 
-function scoreOf(receipt: MatchableReceipt, tx: TxView): number {
+const isExact = (ask: ReceiptAsk | null, tx: TxView): boolean => !!ask && !ask.converted && -tx.amountCents === ask.cents;
+
+function scoreOf(receipt: MatchableReceipt, tx: TxView, askIn: AskIn): number {
   const merchant = merchantHit(receipt, tx) ? 2 : 0;
-  const exact = -tx.amountCents === receipt.totalCents ? 1 : 0;
+  const exact = isExact(askIn(tx.currency), tx) ? 1 : 0;
   return merchant + exact + (2 - dayDiff(tx.date, receipt.date)) * 0.1;
 }
 
-// auto-attach only a rung-1 SINGLE (exact amount, date within 2 days, merchant fingerprint);
-// the rest stays for a manual pick
+// auto-attach only a rung-1 SINGLE (exact amount, date within 2 days, merchant fingerprint); the rest stays for a manual
+// pick. #712: through a rate only where no payment in the receipt's own currency is near, and then still one alone
 export function bestMatch(
   receipt: MatchableReceipt,
   txs: readonly TxView[],
   takenTxIds: ReadonlySet<string>,
   tailOf?: AccountTailOf,
+  convert?: ConvertOnDay,
 ): string | null {
-  const rung1 = matchCandidates(receipt, txs, tailOf).filter(
-    (tx) => !takenTxIds.has(tx.id) && -tx.amountCents === receipt.totalCents && merchantHit(receipt, tx),
-  );
+  const askIn = asksOf(receipt, convert);
+  const open = candidatesBy(receipt, txs, askIn, tailOf).filter((tx) => !takenTxIds.has(tx.id) && merchantHit(receipt, tx));
+  const own = open.filter((tx) => !askIn(tx.currency)?.converted);
+  const rung1 = own.length > 0 ? own.filter((tx) => isExact(askIn(tx.currency), tx)) : open;
   return rung1.length === 1 ? rung1[0].id : null;
 }
 
@@ -172,13 +299,14 @@ export interface CandidateLadder {
   more: TxView[];
 }
 
-export function candidateLadder(receipt: MatchableReceipt, txs: readonly TxView[]): CandidateLadder {
-  const primary = matchCandidates(receipt, txs).slice(0, 8);
+export function candidateLadder(receipt: MatchableReceipt, txs: readonly TxView[], convert?: ConvertOnDay): CandidateLadder {
+  const askIn = asksOf(receipt, convert);
+  const primary = candidatesBy(receipt, txs, askIn).slice(0, 8);
   const seen = new Set(primary.map((tx) => tx.id));
   const expenses = txs
     .filter((tx) => tx.deleted === 0 && tx.txType === 'expense' && !seen.has(tx.id))
     .sort((a, b) => b.date.localeCompare(a.date));
-  const sameAmount = expenses.filter((tx) => -tx.amountCents === receipt.totalCents);
+  const sameAmount = expenses.filter((tx) => settles(askIn(tx.currency), -tx.amountCents));
   const sameAmountIds = new Set(sameAmount.map((tx) => tx.id));
   const latest = expenses.filter((tx) => !sameAmountIds.has(tx.id));
   return { primary, more: [...sameAmount, ...latest].slice(0, 12) };
