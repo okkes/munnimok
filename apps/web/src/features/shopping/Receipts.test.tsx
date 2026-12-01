@@ -330,11 +330,12 @@ describe('Receipts (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('catpicker-sweets'));
     expect((await screen.findByTestId('receiptcats-cat-1')).textContent).toBe('Eating out › Treats');
     expect(screen.getByTestId('receiptcats-left').textContent).toContain('15.88');
-    expect(screen.getByTestId('receiptcats-rest').textContent).toContain('Other');
+    // #711: the rest sits under Groceries › Other, which reads as its main
+    expect(screen.getByTestId('receiptcats-rest').textContent).toContain('Groceries');
     fireEvent.click(screen.getByTestId('receiptcats-apply'));
 
     await waitFor(() => expect(screen.getByTestId('tx-detail-categories').textContent).toMatch(/Treats.*7\.22/));
-    expect(screen.getByTestId('tx-detail-categories').textContent).toMatch(/Other.*15\.88/);
+    expect(screen.getByTestId('tx-detail-categories').textContent).toMatch(/Groceries.*15\.88/);
     await waitFor(async () => {
       const stored = await repo.store.get('receiptLink', link.id);
       expect(stored?.picks).toEqual({ dm101: [{ line: 1, catId: 'sweets', amountCents: 722 }] });
@@ -721,6 +722,20 @@ describe('Receipts (demo identity)', () => {
     await screen.findByTestId('screen-receipts');
     await waitFor(() => expect(document.querySelector('[data-testid^="receipt-row-"]')).toBeTruthy());
     expect(screen.queryByTestId('receipts-to-check')).toBeNull();
+  }, 20_000);
+
+  it('#712: a receipt in pounds is printed in pounds beside its euro payment — asking, and once attached', async () => {
+    const txId = await openFirstTx();
+    const { db, repo } = await demoRepo();
+    const GBP = 'rcp2:harbour:demo_conn_harbour:g1';
+    const feed = await seedShopReceipt(repo, 'demo_conn_harbour', 'harbour', GBP, { totalCents: 2400, currency: 'GBP', merchant: 'Harbour Deli' });
+    await seedLink(repo, GBP, feed, { proposedTxId: txId });
+    db.close();
+    await screen.findByTestId('receipt-proposal', {}, { timeout: 5000 });
+    expect(screen.getByTestId('receipt-proposal-open').textContent).toContain('£24.00');
+    fireEvent.click(screen.getByTestId('receipt-proposal-accept'));
+    await screen.findByTestId('receipt-card', {}, { timeout: 5000 });
+    expect(screen.getByTestId('receipt-card-total').textContent).toBe('£24.00');
   }, 20_000);
 
   it('a match to check opens the receipt and the transaction it fits, so the answer is not a guess (user ss 2026-10-05)', async () => {

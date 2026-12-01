@@ -577,6 +577,40 @@ describe('Planning (demo identity)', () => {
     expect(screen.getByTestId('plan-segment-expenses').textContent).toMatch(/Needs/);
   }, 20_000);
 
+  it('#692: with a last plan to carry over, a new sandbox asks how it begins and the start screen offers the carry-over after Start over', async () => {
+    const previous = monthStart(-1);
+    await seedDemo(async (repo) => {
+      const last = planId(DEMO_SPACE_ID, 'actual', previous);
+      await repo.upsert('plan', DEMO_SPACE_ID, last, { kind: 'actual', periodStart: previous });
+      await repo.upsert('planSubject', DEMO_SPACE_ID, 'carry_housing', { planId: last, segment: 'expenses', order: 0, name: 'Housing', catIds: ['housing'], targetCents: 50_000, fundedCents: 50_000 });
+    });
+    renderApp('/planning');
+    await screen.findByTestId('plan-header');
+    await screen.findByText('Housing');
+
+    fireEvent.click(screen.getByTestId('plan-menu'));
+    fireEvent.click(await screen.findByTestId('plan-menu-sandbox'));
+    await screen.findByTestId('plan-sandbox-from');
+    expect(screen.getByTestId('plan-sandbox-from-plan').textContent).toMatch(/Copy of this plan/);
+    fireEvent.click(screen.getByTestId('plan-sandbox-from-rollover'));
+    await screen.findByTestId('plan-sandbox-strip');
+    await waitFor(() => expect(screen.getByTestId('plan-mode-sandbox').getAttribute('aria-pressed')).toBe('true'));
+    await screen.findByText('Housing');
+    fireEvent.click(screen.getByTestId('plan-sandbox-discard'));
+    fireEvent.click(await screen.findByTestId('plan-sandbox-discard-confirm-confirm'));
+    await waitFor(() => expect(screen.queryByTestId('plan-sandbox-strip')).toBeNull(), { timeout: 5000 });
+
+    fireEvent.click(screen.getByTestId('plan-menu'));
+    fireEvent.click(await screen.findByTestId('plan-menu-startOver'));
+    fireEvent.click(await screen.findByTestId('plan-startover-confirm-confirm'));
+    await screen.findByTestId('plan-start');
+    expect(screen.getByTestId('plan-start-rollover').textContent).toMatch(/Carry over from .+With what was set aside before/);
+    expect(screen.getByTestId('plan-start-last').textContent).toMatch(/With nothing set aside yet/);
+    fireEvent.click(screen.getByTestId('plan-start-rollover'));
+    await screen.findByTestId('plan-header');
+    expect(await screen.findByText('Housing')).toBeTruthy();
+  }, 30_000);
+
   it('an event joins the plan from its own segment; its target spreads the estimate — or the person’s own total — over the periods until it starts (#504)', async () => {
     await seedDemo(async (repo) => {
       await repo.upsert('event', DEMO_SPACE_ID, 'evt_plan', { name: 'Ski trip', from: `${monthStart(2).slice(0, 8)}10`, budgetCents: 90_000 });

@@ -12,6 +12,37 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '5.35.0',
+    date: '2026-12-01',
+    items: [
+      {
+        en: 'A photographed receipt in another currency (a bill in pounds, paid in euros) is now matched to its payment through that day’s exchange rate, and its lines are carried over to the amount you paid.',
+        nl: 'Een gefotografeerde bon in een andere valuta (een rekening in ponden, betaald in euro’s) wordt nu via de wisselkoers van die dag aan de betaling gekoppeld, en de regels worden omgerekend naar het bedrag dat je betaalde.',
+        tr: 'Başka para biriminde fotoğraflanan bir fiş (sterlin cinsinden, euro ile ödenmiş bir hesap) artık o günün döviz kuruyla ödemesiyle eşleştiriliyor ve satırları ödediğin tutara göre uyarlanıyor.',
+      },
+      {
+        en: 'Eating out has a new category, Tips & Service Charge. A receipt photo files a tip or a service-charge line there by itself.',
+        nl: 'Horeca heeft een nieuwe categorie: Fooi & Servicekosten. Een foto van een bon zet een fooi of een regel servicekosten daar vanzelf onder.',
+        tr: 'Dışarıda yeme içme altında yeni bir kategori var: Bahşiş & Servis ücreti. Bir fiş fotoğrafı, bahşiş ya da servis ücreti satırını kendiliğinden oraya koyar.',
+      },
+      {
+        en: 'A payment split over several categories now shows each category with its main: “Meat · Groceries”. A main’s “Other” is shown as the main itself, so “Groceries” instead of “Other”.',
+        nl: 'Een betaling die over meerdere categorieën is verdeeld toont nu bij elke categorie de hoofdcategorie: “Vlees · Boodschappen”. “Overig” van een hoofdcategorie wordt als de hoofdcategorie zelf getoond: “Boodschappen” in plaats van “Overig”.',
+        tr: 'Birkaç kategoriye bölünmüş bir ödeme artık her kategoriyi ana kategorisiyle gösterir: “Et · Market”. Bir ana kategorinin “Diğer”i ana kategorinin kendisi olarak gösterilir: “Diğer” yerine “Market”.',
+      },
+      {
+        en: 'Planning: after Start over the start screen offers “Carry over from …”: the last plan’s subjects with what was set aside before, as a new period begins by itself. A new sandbox can begin that way too, or as a copy of your plan.',
+        nl: 'Plannen: na “Opnieuw beginnen” biedt het startscherm “Overnemen uit …”: de onderwerpen van het vorige plan met wat eerder opzij is gezet, zoals een nieuwe periode vanzelf begint. Een nieuwe zandbak kan ook zo beginnen, of als kopie van je plan.',
+        tr: 'Planlama: “Baştan başla”dan sonra başlangıç ekranı “… döneminden devral” seçeneğini sunar: son planın konuları, önceden ayrılanla birlikte; yeni bir dönemin kendiliğinden başladığı gibi. Yeni bir deneme de böyle başlayabilir ya da planının kopyası olarak.',
+      },
+      {
+        en: 'Planning: when Spread out and Catch up ask for the same amount, the Funding plan no longer offers a choice. It says Spread out, on pace.',
+        nl: 'Plannen: vragen Verdelen en Inhalen hetzelfde bedrag, dan biedt het Spaarplan geen keuze meer. Er staat Verdelen, op schema.',
+        tr: 'Planlama: Yay ve Arayı kapat aynı tutarı istediğinde Biriktirme planı artık seçim sunmaz. Yay yazar; plana uygun.',
+      },
+    ],
+  },
+  {
     version: '5.34.1',
     date: '2026-11-30',
     items: [

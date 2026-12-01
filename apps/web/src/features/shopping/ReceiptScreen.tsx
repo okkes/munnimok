@@ -6,6 +6,7 @@ import { useCanEdit } from '@/app/useCanEdit';
 import { useQuery } from '@/db/useQuery';
 import { useReceiptFile } from '@/application/receiptFiles';
 import { useReceiptOps } from '@/application/receipts';
+import { useReceiptConverter } from '@/application/receiptMatching';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { connectorsAvailable, useStoreConnMetas } from '@/application/connections';
 import { globalAsEntry, includedFeeds, joinReceipt, linkAsEntry, paymentsHolding } from '@/application/receiptLinks';
@@ -14,7 +15,7 @@ import { myScansFeedId } from '@/application/storeFeed';
 import { receiptLinkId } from '@/domain/feedIds';
 import { useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
-import { candidateLadder, parseReceiptText } from '@/domain/storeReceipts';
+import { candidateLadder, parseReceiptText, rateDaysOf } from '@/domain/storeReceipts';
 import { apiFetch, getApiCapabilities } from '@/lib/api';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
@@ -92,6 +93,7 @@ export function ReceiptScreen({
 
   const receipt = entry?.data ?? null;
   const picture = useReceiptFile(receipt?.imageId);
+  const convert = useReceiptConverter(rateDaysOf(receipt, space?.currency, scope === 'space'));
   const feedId = receipt?.spaceId;
   // #648: a receipt is put on a payment only in a space that holds it or reads the feed it lives in
   const inSpace = useQuery(store, async () => !feedId || feedId === spaceId || (await includedFeeds(store, spaceId)).has(feedId), [spaceId, feedId]);
@@ -123,7 +125,7 @@ export function ReceiptScreen({
     .filter((tx): tx is SpaceTx => !!tx);
   // opened from one of its transactions while others hold it too: the delete lets go of that one only
   const detachOne = !!contextTxId && linkedIds.length > 1 && linkedIds.includes(contextTxId);
-  const ladder = receipt && scope === 'space' ? candidateLadder(receipt, txs ?? []) : { primary: [], more: [] };
+  const ladder = receipt && scope === 'space' ? candidateLadder(receipt, txs ?? [], convert) : { primary: [], more: [] };
   const candidates = () => (showMore ? [...ladder.primary, ...ladder.more] : ladder.primary);
   const photo = photoKind(entry, spaceId);
   const photoBorn = photo === 'born';

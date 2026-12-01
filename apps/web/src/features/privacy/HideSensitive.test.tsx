@@ -12,6 +12,7 @@ import { useInsightText } from '@/features/insights/insightText';
 import { hashPin, writeLockConfig } from '@/features/lock/lock';
 import { HlcClock } from '@/sync/hlc';
 import { renderApp, renderWithData } from '@/test/harness';
+import { pinMidMonth } from '@/test/pinDay';
 import { MASK, useHideSensitive } from './sensitive';
 
 const state = () => screen.getByTestId('settings-hide-sensitive-state').textContent;
@@ -31,6 +32,8 @@ async function seed(write: (repo: Repo) => Promise<void>) {
 }
 
 describe('hide sensitive figures (#530)', () => {
+  afterEach(() => vi.useRealTimers());
+
   beforeEach(() => {
     localStorage.clear();
     sessionStorage.clear();
@@ -159,6 +162,8 @@ describe('hide sensitive figures (#530)', () => {
   }, 20_000);
 
   it('the change against the period before keeps its percentage to spending — beside a hidden amount it would be half the answer', async () => {
+    // the demo is laid out from today: on the first days of a month this period has nothing to show yet
+    pinMidMonth();
     useHideSensitive.getState().set(true);
     renderApp('/periods');
     await waitFor(() => expect(screen.getByTestId('periods-value-income').textContent).toBe(MASK), { timeout: 5000 });

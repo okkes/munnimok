@@ -7,6 +7,7 @@ import { requestReviewSuggestions, suggestionFor, useReviewSuggestions } from '@
 import type { ReviewSuggestion, ReviewSuggestions } from '@/application/reviewSuggestions';
 import { fileRememberedCounter, storyBasis } from '@/domain/reviewSuggest';
 import { linkAsEntry, useProposedMatches, useTxReceiptEntry } from '@/application/receiptLinks';
+import { useReceiptConverter } from '@/application/receiptMatching';
 import { useAttachableReceipts } from '@/application/connections';
 import { useReceiptOps } from '@/application/receipts';
 import { applyPick, attachedElsewhere, candidatesFor, describeTxFor, dropAttached, suggestionsFor } from '@/features/shopping/receiptPick';
@@ -48,7 +49,8 @@ import { loanRemainingCents } from '@/domain/debts';
 import { useData } from '@/app/data';
 import { logActivity } from '@/application/activity';
 import { pairWithExistingRow, releasePeerLeg } from '@/application/counterPair';
-import { catName, useCategories } from '@/features/categories/useCategories';
+import { CatSaid } from '@/features/categories/CatSaid';
+import { catParts, useCategories } from '@/features/categories/useCategories';
 import { fmtCents } from '@/lib/money';
 import { cleanBankText, orDefaultLabel, txTitle } from '@/lib/text';
 import { HelpButton } from '@/features/help/HelpButton';
@@ -434,7 +436,7 @@ function receiptRowFor(
   t: ReturnType<typeof useLang>['t'],
 ): { face: string; receipt?: ReceiptRow; asks: boolean } {
   const { attached, proposal, stage, auto } = state;
-  const name = (r: ReceiptRow) => `${r.merchant ?? partyName(r.source)} · ${fmtCents(r.totalCents, currency, lang)}`;
+  const name = (r: ReceiptRow) => `${r.merchant ?? partyName(r.source)} · ${fmtCents(r.totalCents, r.currency ?? currency, lang)}`;
   const none = { face: t('review.receiptNone'), asks: false };
   if (stage.kind === 'picked') return { face: name(stage.receipt), receipt: stage.receipt, asks: true };
   if (stage.kind === 'none') return none;
@@ -544,7 +546,7 @@ function sliceStory(
   return {
     label: typed ? (slice.label ?? t('split.partN', { n: index + 1 })) : undefined,
     type: slice.txType && slice.txType !== rowType ? slice.txType : undefined,
-    spread: slice.cats?.length ? slice.cats.map((c) => catName(cats.byId(c.catId), t)).join(' · ') : undefined,
+    spread: slice.cats?.length ? slice.cats.map((c) => catParts(cats.byId(c.catId), cats, t).name).join(' · ') : undefined,
   };
 }
 
@@ -618,7 +620,9 @@ function CardCategoryRows({
         color={cats.byId(catId).color ?? cats.byId(cats.byId(catId).parentId ?? '').color ?? 'var(--m-ink-3)'}
       />
       <span className="min-w-0 flex-1">
-        <span className="block truncate">{catName(cats.byId(catId), t)}</span>
+        <span className="block truncate">
+          <CatSaid said={catParts(cats.byId(catId), cats, t)} />
+        </span>
       </span>
       <span className="m-num text-[12px] text-ink-2">{fmtCents(amountCents, currency, lang)}</span>
       <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />
@@ -640,10 +644,7 @@ function CardCategoryRows({
           <span className="min-w-0 flex-1 truncate">
             {single || draft?.catId ? (
               <>
-                {catName(singleCat, t)}
-                {singleCat.parentId && (
-                  <span className="text-[12px] font-normal text-ink-4"> · {catName(cats.byId(singleCat.parentId), t)}</span>
-                )}
+                <CatSaid said={catParts(singleCat, cats, t)} />
                 {spread && <span className="block truncate text-[11px] font-normal text-ink-4">{spread}</span>}
               </>
             ) : (
@@ -836,7 +837,7 @@ export function ReviewPartDeck({
               </span>
               <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">
                 {partLabel(slice, i)}
-                <span className="text-[11px] font-normal text-ink-4"> · {catName(sliceCat, t)}</span>
+                <span className="text-[11px] font-normal text-ink-4"> · {catParts(sliceCat, cats, t).name}</span>
               </span>
               <span className="m-num text-[12px] text-ink-2">{fmtCents(slice.amountCents, tx.currency, lang)}</span>
             </button>
@@ -889,10 +890,7 @@ export function ReviewPartDeck({
                 <Icon name={rowCat.icon} size={18} color={rowColor ?? 'var(--m-ink-3)'} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate">
-                    {catName(rowCat, t)}
-                    {!entry && rowCat.parentId && (
-                      <span className="text-[12px] font-normal text-ink-4"> · {catName(cats.byId(rowCat.parentId), t)}</span>
-                    )}
+                    <CatSaid said={catParts(rowCat, cats, t)} />
                   </span>
                 </span>
                 <span className="m-num text-[12px] font-normal text-ink-2">
@@ -1186,7 +1184,7 @@ function BulkTxPeek({ tx }: Readonly<{ tx: SpaceTx }>) {
         {new Date(tx.date).toLocaleDateString(LOCALES[lang], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
       </p>
       <div className="overflow-hidden rounded-card border border-line bg-surface">
-        {factRow(t('screen.categories'), catName(cat, t), cat.icon, catColor)}
+        {factRow(t('screen.categories'), catParts(cat, cats, t).name, cat.icon, catColor)}
         {factRow(t('tx.type'), t(`tx.type.${tx.txType}`), TX_TYPE_VISUAL[tx.txType].icon, TX_TYPE_VISUAL[tx.txType].color)}
         {account && factRow(t('txform.account'), account.name, 'bank-outline')}
         {tx.counterIban && factRow(t('tx.counterparty'), tx.counterIban, 'swap-horizontal')}
@@ -1614,9 +1612,10 @@ export function ReviewScreen() {
     [attachedReceipt, receiptProposals, tx?.id],
   );
   // the suggestions come from the unmatched receipts, never one taken off this transaction (#496)
+  const convertReceipt = useReceiptConverter();
   const receiptCandidates = useMemo(
-    () => (tx ? candidatesFor(tx, attachableReceipts, receiptProposal?.receiptId) : []),
-    [tx, attachableReceipts, receiptProposal?.receiptId],
+    () => (tx ? candidatesFor(tx, attachableReceipts, receiptProposal?.receiptId, convertReceipt) : []),
+    [tx, attachableReceipts, receiptProposal?.receiptId, convertReceipt],
   );
   // a receipt that lands while the card is up joins it: the card only checks the prepared best fit is still free (#565)
   const preparedReceiptId = suggestionFor(suggestions, tx)?.receiptId ?? suggestion?.receiptId;
@@ -2249,7 +2248,7 @@ export function ReviewScreen() {
               >
                 <span className="truncate">
                   {draft?.catId && !draft.splits?.length && spreadRowCount <= 1
-                    ? t('review.confirmAs', { name: catName(cat, t) })
+                    ? t('review.confirmAs', { name: catParts(cat, cats, t).name })
                     : t('review.confirm')}
                 </span>
               </Button>

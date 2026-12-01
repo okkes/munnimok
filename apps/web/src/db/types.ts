@@ -744,6 +744,9 @@ export interface PlanRow extends SyncEnvelope {
   /** #692: started by hand on its own period (the first plan, or after Start over): nothing set aside in earlier
    *  periods rolls into it — only a plan a new period carried over by itself keeps that money */
   fresh?: 0 | 1;
+  /** #692: a sandbox laid out as the period's carry-over: what earlier periods set aside rolls into it, also where
+   *  the period's own plan was started by hand; making it the plan takes that along */
+  rolled?: 0 | 1;
 }
 
 // one subject of a plan (#128): an expense subject is the person's own (a main claims its subs, later ones too,

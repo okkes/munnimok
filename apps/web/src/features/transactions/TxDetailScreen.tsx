@@ -21,7 +21,7 @@ import { settleSpaceReimbursements } from '@/application/catalogMaintenance';
 import { countPreAnchorTx, overpaidByPayment } from '@/application/loanBalance';
 import { MoneyMovement } from './MoneyMovement';
 import { isLiability } from '@/features/accounts/accountTypes';
-import { catName, useCategories } from '@/features/categories/useCategories';
+import { catName, catParts, useCategories } from '@/features/categories/useCategories';
 import { fmtCents } from '@/lib/money';
 import { cleanBankText, humanizeBankKeys, orDefaultLabel, txTitle } from '@/lib/text';
 import { SearchableTitle } from './TitleSearch';
@@ -123,13 +123,15 @@ function CategorySlices({
       {parts.map((slice, i) => {
         const rowCat = slice ? cats.byId(slice.catId) : fallbackCat;
         const rowColor = slice ? (rowCat.color ?? cats.byId(rowCat.parentId ?? '').color) : fallbackColor;
-        const parentName = rowCat.parentId ? catName(cats.byId(rowCat.parentId), t) : t(`tx.type.${tx.txType}`);
+        // #711: a main's catch-all reads as the main, so the line under it says the type as it does for a main
+        const said = catParts(rowCat, cats, t);
+        const parentName = said.main ?? t(`tx.type.${tx.txType}`);
         const partLabel = slice?.label ?? (multi ? `${txTitle(tx)} – ${t('split.partN', { n: i + 1 })}` : undefined);
         const partType = slice?.txType && slice.txType !== tx.txType ? slice.txType : undefined;
         // a spread part lists its real categories, not the settled bookkeeping (#228)
         const realSliceCats = slice?.cats?.filter((c) => c.catId !== REIMBURSED_ID);
         const spreadNames = realSliceCats?.length
-          ? realSliceCats.map((c) => catName(cats.byId(c.catId), t)).join(' · ')
+          ? realSliceCats.map((c) => catParts(cats.byId(c.catId), cats, t).name).join(' · ')
           : undefined;
         const openPartId = partTargetId(multi, slice, !!onOpenPart);
         return (
@@ -141,9 +143,9 @@ function CategorySlices({
           >
             <Icon name={rowCat.icon} size={20} color={rowColor ?? 'var(--m-ink-3)'} />
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[15px] text-ink">{multi ? partLabel : catName(rowCat, t)}</span>
+              <span className="block truncate text-[15px] text-ink">{multi ? partLabel : said.name}</span>
               <span className="block truncate text-[11px] text-ink-4">
-                {multi ? (spreadNames ?? catName(rowCat, t)) : parentName}
+                {multi ? (spreadNames ?? said.name) : parentName}
                 {partType && (
                   <span className="text-accent-deep" data-testid={`tx-detail-part-type-${slice?.id ?? i}`}>
                     {' '}· {t(`tx.type.${partType}`)}
@@ -1111,7 +1113,7 @@ function PartSiblingRows({
             <Icon name={sliceCat.icon} size={16} color="var(--m-ink-3)" />
             <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">
               {orDefaultLabel(slice.label, `${txTitle(tx)} – ${t('split.partN', { n: i + 1 })}`)}
-              <span className="text-[11px] font-normal text-ink-4"> · {catName(sliceCat, t)}</span>
+              <span className="text-[11px] font-normal text-ink-4"> · {catParts(sliceCat, cats, t).name}</span>
             </span>
             <span className="m-num text-[12px] text-ink-2">{fmtCents(partNetCents(slice), tx.currency, lang)}</span>
             {!self && <Icon name="chevron-right" size={14} color="var(--m-ink-4)" />}
@@ -1305,6 +1307,7 @@ function PartDetailBody({
         {(partRealCats.length ? partRealCats : [null]).map((entry, i) => {
           const rowCat = cats.byId(entry?.catId ?? part.catId);
           const rowColor = rowCat.color ?? cats.byId(rowCat.parentId ?? '').color;
+          const said = catParts(rowCat, cats, t);
           return (
             <button
               key={entry ? `${entry.catId}-${i}` : 'single'}
@@ -1314,10 +1317,8 @@ function PartDetailBody({
             >
               <Icon name={rowCat.icon} size={20} color={rowColor ?? 'var(--m-ink-3)'} />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[15px] text-ink">{catName(rowCat, t)}</span>
-                {!entry && rowCat.parentId && (
-                  <span className="block truncate text-[11px] text-ink-4">{catName(cats.byId(rowCat.parentId), t)}</span>
-                )}
+                <span className="block truncate text-[15px] text-ink">{said.name}</span>
+                {said.main && <span className="block truncate text-[11px] text-ink-4">{said.main}</span>}
               </span>
               <span className="m-num text-[13px] text-ink-2">
                 {fmtCents(entry ? entry.amountCents : partNetCents(part), tx.currency, lang)}

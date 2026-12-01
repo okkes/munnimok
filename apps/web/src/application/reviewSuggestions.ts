@@ -14,6 +14,7 @@ import { isPaypalAccount, isPaypalFunding } from '@/domain/paypal';
 import { predictTx } from '@/domain/predictCategory';
 import { canBeRecurringCost, recurringAmountMatches } from '@/domain/recurring';
 import { storyBasis, suggestDraft } from '@/domain/reviewSuggest';
+import { expensesByCost, foreignReceiptDays } from '@/domain/storeReceipts';
 import { withCategory } from '@/domain/reviewDraft';
 import type { DraftCatalog, ReviewDraft } from '@/domain/reviewDraft';
 import { EXPECTED_REIMBURSE_ID, specialCatType } from '@/domain/categories';
@@ -22,13 +23,14 @@ import { measure } from '@/lib/perf';
 import type { SyncEnvelope } from '@/sync/merge';
 import type { AccountRow, AccountType, RecurringRow } from '@/db/types';
 import { cardRowGates } from '@/features/review/cardRows';
-import { autoReceiptFor } from '@/features/review/reviewReceipt';
+import { AUTO_DAYS, autoReceiptFor } from '@/features/review/reviewReceipt';
+import type { ForeignMoney } from '@/features/review/reviewReceipt';
 import { candidatesFor } from '@/features/shopping/receiptPick';
 import { attachableReceiptsOf } from './connections';
 import type { AttachableReceipts } from './connections';
 import { buildSpaceMerchantMemory, memoViews } from './prediction';
 import type { SpaceViews } from './prediction';
-import { createMatchScheduler } from './receiptMatching';
+import { createMatchScheduler, receiptConverter } from './receiptMatching';
 import type { MatchScheduler } from './receiptMatching';
 
 // #565: every row waiting in the review — and every reserved charge — gets its whole suggestion when it lands, so
@@ -50,7 +52,7 @@ export interface ReviewSuggestion {
 export type ReviewSuggestions = Record<string, ReviewSuggestion>;
 
 /** bumped whenever the stored shape or the rules change — an older map is simply prepared again */
-const VERSION = 6;
+const VERSION = 7;
 const keyFor = (spaceId: string) => `reviewSuggest:${spaceId}`;
 const FINGERPRINT_KEY = 'reviewSuggest:fingerprint';
 
@@ -95,9 +97,21 @@ export async function prepareSpaceSuggestions(store: StorageBackend, spaceId: st
   const typeOf = new Map(accounts.map((a) => [a.id, a.type]));
   const liveRecurrings = recurrings.filter((r) => r.deleted === 0 && r.active === 1 && !!r.merchantKey);
   const liveEvents = new Set(events.filter((e) => e.deleted === 0 && e.archived !== 1).map((e) => e.id));
+  const foreign = await foreignMoney(store, receipts, queue, await views(spaceId));
 
-  const ctx: RowContext = { memory, cats, accounts, allAccounts, typeOf, liveRecurrings, liveEvents, receipts, proposed, rederive };
+  const ctx: RowContext = { memory, cats, accounts, allAccounts, typeOf, liveRecurrings, liveEvents, receipts, proposed, rederive, foreign };
   return Object.fromEntries(queue.map((tx) => [tx.id, suggestRow(tx, ctx)]));
+}
+
+/** #712: the rates a receipt in another currency is told by, and the payments of the space it could fit as well;
+ *  undefined while no open receipt is in another currency than a waiting payment near it */
+async function foreignMoney(store: StorageBackend, receipts: AttachableReceipts, queue: readonly SpaceTx[], all: readonly SpaceTx[]): Promise<ForeignMoney | undefined> {
+  const open = receipts.rows.filter((row) => !receipts.attachedTo.has(row.id));
+  const days = foreignReceiptDays(open, queue, AUTO_DAYS);
+  if (days.length === 0) return undefined;
+  const convert = await receiptConverter(store, days);
+  const near = expensesByCost(all.filter((tx) => !receipts.heldTxIds.has(tx.id)));
+  return { convert, paymentsNear: (receipt) => near(receipt, convert) };
 }
 
 interface RowContext {
@@ -111,6 +125,7 @@ interface RowContext {
   receipts: AttachableReceipts;
   proposed: ReadonlySet<string | undefined>;
   rederive: (row: SpaceTx) => SpaceTx;
+  foreign?: ForeignMoney;
 }
 
 /** the matched recurring's category on an unsplit draft (expected reimbursement, its one allowed override, stays) */
@@ -173,7 +188,7 @@ function suggestRow(row: SpaceTx, ctx: RowContext): ReviewSuggestion {
   // the recurring cost owns its category (user rule 2026-07-28) — the card opens filed by it
   const draft = withRecurringCategory(composed, recurring, ctx.cats);
   const needsReceipt = !ctx.receipts.heldTxIds.has(tx.id) && !ctx.proposed.has(tx.id);
-  const receipt = needsReceipt ? autoReceiptFor(tx, candidatesFor(tx, ctx.receipts)) : null;
+  const receipt = needsReceipt ? autoReceiptFor(tx, candidatesFor(tx, ctx.receipts, undefined, ctx.foreign?.convert), ctx.foreign) : null;
   const eventId = prediction?.eventId && ctx.liveEvents.has(prediction.eventId) ? prediction.eventId : undefined;
   return {
     // of the row as it is stored: that is what the card is asked for

@@ -151,6 +151,22 @@ describe('categorise by receipt', () => {
     ]);
   });
 
+  it('#712: the lines of a receipt in another currency are carried over to the payment, so every amount is the payment’s money', async () => {
+    // the receipt's £100 paid €117: the person files euros, not pounds
+    const onApply = open({ receiptCents: 10_000, netCents: 11_700 });
+    await screen.findByTestId('receiptcats-sheet');
+    expect(text('receiptcats-amount-0')).toContain('31.91');
+    fireEvent.click(screen.getByTestId('receiptcats-select-open'));
+    fireEvent.click(screen.getByTestId('receiptcats-categorise'));
+    fireEvent.click(screen.getByTestId('picker-pick'));
+    expect(text('receiptcats-placed')).toContain('117.00');
+    expect(text('receiptcats-left')).toContain('0.00');
+    fireEvent.click(screen.getByTestId('receiptcats-amount-0'));
+    expect(text('receiptcats-printed-0')).toContain('35.10');
+    fireEvent.click(screen.getByTestId('receiptcats-apply'));
+    expect(onApply.mock.calls[0][0].reduce((sum, pick) => sum + pick.amountCents, 0)).toBe(11_700);
+  });
+
   it('it reopens on the picks the transaction stands on; a line worth nothing is left out of them; a receipt without paid lines says so', async () => {
     const onApply = open({
       initial: [

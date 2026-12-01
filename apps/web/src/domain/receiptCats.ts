@@ -1,5 +1,7 @@
 import type { ReceiptItem, ReceiptPick, TxSplit, TxSplitCat, TxType } from '@/db/types';
 import { REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType } from './categories';
+import { inOtherCurrency, receiptAsk, settles } from './storeReceipts';
+import type { ConvertOnDay } from './storeReceipts';
 import { largestRemainder } from './txSlices';
 
 export interface ReceiptLine {
@@ -26,6 +28,20 @@ export function receiptLines(items: readonly ReceiptItem[] | undefined): Receipt
   );
   const paid = owed > 0 ? largestRemainder(costs.map(({ own }) => own), owed, owed - off) : costs.map(() => 0);
   return costs.map(({ item, index }, at) => ({ index, name: item.name, printedCents: item.totalCents, paidCents: paid[at] }));
+}
+
+// #712: a receipt in another currency than its payment is carried over in proportion — what its lines leave of the
+// receipt they leave of the payment too, so the parts and the rest add up to the payment to the cent
+export function linesInPayment(lines: readonly ReceiptLine[], receiptCents: number, paymentCents: number): ReceiptLine[] {
+  const named = lines.reduce((sum, line) => sum + line.paidCents, 0);
+  const base = receiptCents > 0 ? receiptCents : named;
+  if (base <= 0) return [...lines];
+  const paid = largestRemainder([...lines.map((line) => line.paidCents), Math.max(0, base - named)], base, paymentCents);
+  return lines.map((line, at) => ({
+    ...line,
+    paidCents: paid[at],
+    printedCents: paid[at] + Math.round(((line.printedCents - line.paidCents) * paymentCents) / base),
+  }));
 }
 
 /** a cent, for a shop's own rounding */
@@ -81,13 +97,15 @@ export function suggestedCat(item: Pick<ReceiptItem, 'name' | 'catId'>, memory: 
   return item.catId && known(item.catId) ? item.catId : undefined;
 }
 
+/** `lines` are the items' own unless they were carried over into another currency */
 export function suggestedPicks(
   items: readonly ReceiptItem[] | undefined,
   memory: ItemMemory,
   known: (catId: string) => boolean,
+  lines: readonly ReceiptLine[] = receiptLines(items),
 ): ReceiptPick[] {
   const picks: ReceiptPick[] = [];
-  for (const line of receiptLines(items)) {
+  for (const line of lines) {
     const catId = suggestedCat((items ?? [])[line.index], memory, known);
     if (catId) picks.push({ line: line.index, catId, amountCents: line.paidCents });
   }
@@ -128,6 +146,7 @@ export function txMoneyOf(tx: { amountCents: number; catId?: string; cats?: read
 
 export interface FilingPayment {
   amountCents: number;
+  currency?: string;
   txType: TxType;
   catId?: string;
   cats?: readonly TxSplitCat[];
@@ -135,19 +154,38 @@ export interface FilingPayment {
   linkedAccountId?: string;
 }
 
+export interface FilingReceipt {
+  totalCents: number;
+  items?: readonly ReceiptItem[];
+  /** absent = the payment's own */
+  currency?: string;
+  /** the day whose rate a receipt in another currency is compared by */
+  date?: string;
+}
+
+/** the receipt's lines in the payment's money, when the receipt says the payment's amount — to the cent, or through
+ *  its day's rate inside the band the matcher allows */
+function linesForPayment(receipt: FilingReceipt, currency: string | undefined, netCents: number, convert?: ConvertOnDay): ReceiptLine[] | null {
+  if (!inOtherCurrency(receipt, currency)) return receipt.totalCents === netCents ? receiptLines(receipt.items) : null;
+  const ask = receipt.date ? receiptAsk({ ...receipt, date: receipt.date }, currency, convert) : null;
+  return settles(ask, netCents) ? linesInPayment(receiptLines(receipt.items), receipt.totalCents, netCents) : null;
+}
+
 // #567: a receipt stating the payment's own amount files it by its lines; a payment with a story of its own
 // (parts, spread, counterparty, money paid back) is left alone; lines nobody can name need the payment's own category
 export function receiptFiling(
   payment: FilingPayment,
-  receipt: { totalCents: number; items?: readonly ReceiptItem[] } | null | undefined,
+  receipt: FilingReceipt | null | undefined,
   memory: ItemMemory,
   known: (catId: string) => boolean,
+  convert?: ConvertOnDay,
 ): { cats: TxSplitCat[]; picks: ReceiptPick[] } | null {
   if (!receipt || payment.amountCents >= 0 || payment.txType !== 'expense') return null;
   if (payment.cats?.length || payment.splits?.length || payment.linkedAccountId) return null;
   const netCents = Math.abs(payment.amountCents);
-  if (receipt.totalCents !== netCents) return null;
-  const picks = suggestedPicks(receipt.items, memory, known);
+  const lines = linesForPayment(receipt, payment.currency, netCents, convert);
+  if (!lines) return null;
+  const picks = suggestedPicks(receipt.items, memory, known, lines);
   const rest = netCents - picksTotal(picks);
   if (picks.length === 0 || rest < 0) return null;
   const { restCatId } = txMoneyOf(payment);

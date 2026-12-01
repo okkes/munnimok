@@ -42,6 +42,12 @@ describe('built-in catalog integrity (generated file)', () => {
     expect(kids.every((c) => c.parentId === 'consumption' && !c.hidden)).toBe(true);
   });
 
+  it('#710: tips and service charges are a sub of Eating out, listed before its catch-all', () => {
+    const ids = childrenOf('consumption').map((c) => c.id);
+    expect(ids).toContain('tips');
+    expect(ids.indexOf('tips')).toBeLessThan(ids.indexOf('consumptionOther'));
+  });
+
   it('visible parents all have children (no orphan groups)', () => {
     for (const parent of BUILTIN_CATEGORIES.filter((c) => c.isParent && !c.hidden)) {
       expect(childrenOf(parent.id).length, parent.id).toBeGreaterThan(0);

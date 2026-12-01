@@ -34,7 +34,19 @@ export function StartPlanCard({ model, ops, currency }: Readonly<{ model: Planni
         </div>
       </div>
       <div className="mt-3 overflow-hidden rounded-card border border-line">
-        {model.pastPlans.length > 0 && <Row icon="history" title={t('plan.start.last')} testId="plan-start-last" onClick={() => void start({ kind: 'last' })} />}
+        {/* #692: after Start over the period can still be had as it would have begun by itself */}
+        {model.rollable && (
+          <Row
+            icon="calendar-arrow-right"
+            title={t('plan.start.rollover', { period: periodLabel(model.periodOf(model.pastPlans[0]), lang) })}
+            sub={t('plan.start.rolloverSub')}
+            testId="plan-start-rollover"
+            onClick={() => void start({ kind: 'rollover' })}
+          />
+        )}
+        {model.pastPlans.length > 0 && (
+          <Row icon="history" title={t('plan.start.last')} sub={t('plan.start.lastSub')} testId="plan-start-last" onClick={() => void start({ kind: 'last' })} />
+        )}
         {model.blueprints.map((blueprint) => (
           <Row
             key={blueprint.id}

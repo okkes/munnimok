@@ -276,7 +276,7 @@ describe('ReviewScreen (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('part-cat-0'));
     fireEvent.click(await screen.findByTestId('catpicker-groceries'));
     fireEvent.click(screen.getByTestId('part-cat-save'));
-    await waitFor(() => expect(screen.getByTestId('review-category-chip').textContent).toContain('Other · Groceries'));
+    await waitFor(() => expect(screen.getByTestId('review-category-chip').textContent).toBe('Groceries'));
     fireEvent.click(screen.getByTestId('review-confirm-btn'));
     const db = new MunniDB('munni_demo');
     await waitFor(async () => {
@@ -328,6 +328,29 @@ describe('ReviewScreen (demo identity)', () => {
       expect(link?.proposedTxId ?? null).toBeNull();
     });
     db.close();
+  }, 20_000);
+
+  it('#712: a receipt in pounds asks on a euro card in pounds', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revgbp'), { trackOutbox: false });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'rg1', {
+      accountId: 'demo_main', date: '2026-01-01', amountCents: -3060, currency: 'EUR', merchant: 'HARBOUR DELI LONDON', needsReview: 1,
+    });
+    const { demoReceiptFeedId } = await import('@/application/storeFeed');
+    const { receiptLinkId, storeConnLinkId } = await import('@/domain/feedIds');
+    const feed = demoReceiptFeedId('demo_conn_harbour');
+    const RG = 'rcp2:harbour:demo_conn_harbour:rg';
+    await seedRepo.upsert('storeConnLink', DEMO_SPACE_ID, storeConnLinkId(DEMO_SPACE_ID, 'demo_conn_harbour'), { instanceId: 'demo_conn_harbour', store: 'harbour', displayName: 'Harbour Deli', feedSpaceId: feed });
+    await seedRepo.upsert('receipt', feed, RG, { source: 'harbour', instanceId: 'demo_conn_harbour', date: '2026-01-01', totalCents: 2400, currency: 'GBP', merchant: 'Harbour Deli' });
+    await seedRepo.upsert('receiptLink', DEMO_SPACE_ID, receiptLinkId(DEMO_SPACE_ID, RG), { receiptId: RG, feedSpaceId: feed, auto: 0, proposedTxId: 'rg1' });
+    seed.close();
+    cleanup();
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('£24.00'), { timeout: 5000 });
   }, 20_000);
 
   it('#228 feedback: counter-FIRST from the card row — the pick fills the special category by itself', async () => {
@@ -1514,7 +1537,7 @@ describe('ReviewScreen (own-account transfers)', () => {
     fireEvent.click(await screen.findByTestId('part-cat-0'));
     fireEvent.click(await screen.findByTestId('catpicker-groceries'));
     fireEvent.click(screen.getByTestId('part-cat-save'));
-    await waitFor(() => expect(screen.getByTestId('review-category-chip').textContent).toContain('Other · Groceries'));
+    await waitFor(() => expect(screen.getByTestId('review-category-chip').textContent).toBe('Groceries'));
   }, 15_000);
 });
 
@@ -1614,8 +1637,10 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     await screen.findByTestId('review-card');
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('suggested'), { timeout: 5000 });
     // the beans as the person filed beans before, the cable under what the card suggested anyway
-    await waitFor(() => expect(screen.getByTestId('review-cats').textContent).toMatch(/Coffee/));
-    expect(screen.getByTestId('review-cats').textContent).toMatch(/Other/);
+    // #711: each row says its main too, and the rest under Groceries › Other reads as Groceries
+    await waitFor(() => expect(screen.getByTestId('review-cats').textContent).toMatch(/Coffee & Cafés · Eating out/));
+    expect(screen.getByTestId('review-cats').textContent).toMatch(/Groceries/);
+    expect(screen.getByTestId('review-cats').textContent).not.toMatch(/Other/);
 
     fireEvent.click(screen.getByTestId('review-confirm-btn'));
     const db = new MunniDB('munni_demo');

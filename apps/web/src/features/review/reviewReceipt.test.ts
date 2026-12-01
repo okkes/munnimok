@@ -53,3 +53,37 @@ describe('the receipt a review card picks by itself (#650)', () => {
     expect(autoReceiptFor(payment({ amountCents: 9776 }), [receipt('ah', {})])).toBeNull();
   });
 });
+
+describe('#712: a receipt in another currency on a review card', () => {
+  /** a made-up day's rate: a pound is 1.20 euro; £23.50 is €28.20, a payment from €27.64 to €29.61 fits */
+  const convert = (cents: number, from: string, to: string) => (from === 'GBP' && to === 'EUR' ? Math.round((cents * 120) / 100) : null);
+  const deli = (id: string, partial: Partial<ReceiptRow> = {}) =>
+    receipt(id, { source: 'photo', merchant: 'Harbour Deli', totalCents: 2350, currency: 'GBP', date: '2026-11-14', ...partial });
+  const paid = (id: string, amountCents = -2850, date = '2026-11-15') => ({ id, date, amountCents, currency: 'EUR', merchant: 'HARBOUR DELI LONDON' });
+  /** the space's payments the receipt could fit: here the card's own, and whatever else is named */
+  const foreign = (...others: ReturnType<typeof paid>[]) => ({ convert, paymentsNear: () => [paid('card'), ...others] });
+
+  it('is picked through its day’s rate when it is the one receipt and the card the one payment it fits', () => {
+    expect(autoReceiptFor(paid('card'), [deli('r')], foreign())?.id).toBe('r');
+    // no rate known: nothing to tell it by
+    expect(autoReceiptFor(paid('card'), [deli('r')])).toBeNull();
+    expect(autoReceiptFor(paid('card'), [deli('r')], { ...foreign(), convert: () => null })).toBeNull();
+  });
+
+  it('never by its bare number, and never where a second payment or a second receipt fits as well', () => {
+    expect(autoReceiptFor(paid('card', -2350), [deli('r')], foreign())).toBeNull();
+    expect(autoReceiptFor(paid('card'), [deli('r')], foreign(paid('other', -2900, '2026-11-16')))).toBeNull();
+    // a payment out of the window is no rival
+    expect(autoReceiptFor(paid('card'), [deli('r')], foreign(paid('other', -2900, '2026-12-20')))?.id).toBe('r');
+    expect(autoReceiptFor(paid('card'), [deli('a'), deli('b', { totalCents: 2400 })], foreign())).toBeNull();
+  });
+
+  it('a receipt in the payment’s own currency, or in none, goes by the cent as ever — and before one through a rate', () => {
+    const own = receipt('own', { source: 'photo', merchant: 'Harbour Deli', totalCents: 2850, currency: 'EUR', date: '2026-11-14' });
+    expect(autoReceiptFor(paid('card'), [deli('r'), own], foreign())?.id).toBe('own');
+    expect(autoReceiptFor(paid('card'), [{ ...own, currency: undefined }], foreign())?.id).toBe('own');
+    // also where only the foreign one names the shop: to the cent is told apart from a band, so the photo is picked as ever
+    const unnamed = receipt('unnamed', { source: 'photo', totalCents: 2850, currency: 'EUR', date: '2026-11-15' });
+    expect(autoReceiptFor(paid('card'), [deli('r'), unnamed], foreign())?.id).toBe('unnamed');
+  });
+});

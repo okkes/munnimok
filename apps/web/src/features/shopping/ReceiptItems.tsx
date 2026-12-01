@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useLang } from '@/i18n';
-import { catName, useCategories } from '@/features/categories/useCategories';
+import { catParts, useCategories } from '@/features/categories/useCategories';
 import { fmtCents } from '@/lib/money';
 import { Icon } from '@/ui/Icon';
 import type { ReceiptItem } from '@/db/types';
@@ -13,8 +13,8 @@ export function useCatPath(): (catId: string) => { icon: string; color: string; 
   return (catId) => {
     const cat = cats.byId(catId);
     const parent = cat.parentId ? cats.byId(cat.parentId) : undefined;
-    const label = parent && !cat.isOther ? `${catName(parent, t)} › ${catName(cat, t)}` : catName(parent ?? cat, t);
-    return { icon: cat.icon, color: cat.color ?? parent?.color ?? 'var(--m-ink-3)', label };
+    const said = catParts(cat, cats, t);
+    return { icon: cat.icon, color: cat.color ?? parent?.color ?? 'var(--m-ink-3)', label: said.main ? `${said.main} › ${said.name}` : said.name };
   };
 }
 

@@ -5,7 +5,7 @@ import { useSpaceAccount } from '@/application/transactions';
 import { useEvents } from '@/application/events';
 import type { TxSplit } from '@/db/types';
 import { partNetCents } from '@/domain/reimbursement';
-import { catName, useCategories } from '@/features/categories/useCategories';
+import { catParts, useCategories } from '@/features/categories/useCategories';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { cleanBankText, txTitle } from '@/lib/text';
 import { Icon } from '@/ui/Icon';
@@ -62,7 +62,7 @@ function TxPeekBody({ tx, part }: Readonly<{ tx: SpaceTx; part?: TxSplit }>) {
         {new Date(tx.date).toLocaleDateString(LOCALES[lang], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
       </p>
       <div className="overflow-hidden rounded-card border border-line bg-surface">
-        {factRow(t('screen.categories'), catName(cat, t), cat.icon, catColor)}
+        {factRow(t('screen.categories'), catParts(cat, cats, t).name, cat.icon, catColor)}
         {factRow(t('tx.type'), t(`tx.type.${txType}`), TX_TYPE_VISUAL[txType].icon, TX_TYPE_VISUAL[txType].color)}
         {account && factRow(t('txform.account'), account.name, 'bank-outline')}
         {tx.counterIban && factRow(t('tx.counterparty'), tx.counterIban, 'swap-horizontal')}

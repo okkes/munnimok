@@ -4,6 +4,7 @@ import type { ReceiptOps } from '@/application/receipts';
 import type { ReceiptRow } from '@/db/types';
 import type { SpaceTx } from '@/db/joined';
 import { compareFits, receiptFit } from '@/domain/storeReceipts';
+import type { ConvertOnDay } from '@/domain/storeReceipts';
 import { LOCALES } from '@/i18n';
 import type { Lang } from '@/i18n';
 import { partyName } from '@/features/connectors/logos';
@@ -13,12 +14,13 @@ import { txTitle } from '@/lib/text';
 // neutral module: the review's helpers and the detail's section both import it without a cycle through the components
 
 /** what a receipt is told by against a payment */
-export type ReceiptTx = Pick<SpaceTx, 'date' | 'amountCents' | 'merchant' | 'description'>;
+export type ReceiptTx = Pick<SpaceTx, 'date' | 'amountCents' | 'merchant' | 'description'> & Partial<Pick<SpaceTx, 'currency'>>;
 
 // #650: the amount alone put another shop's receipt first when it happened to cost nearly the same
-export function rankForTx(tx: ReceiptTx, receipts: readonly ReceiptRow[]): ReceiptRow[] {
+// #712: a receipt in another currency is ranked by its day's rate, never by its bare number
+export function rankForTx(tx: ReceiptTx, receipts: readonly ReceiptRow[], convert?: ConvertOnDay): ReceiptRow[] {
   return receipts
-    .map((receipt) => ({ receipt, fit: receiptFit(receipt, tx) }))
+    .map((receipt) => ({ receipt, fit: receiptFit(receipt, tx, convert) }))
     .sort((a, b) => compareFits(a.fit, b.fit))
     .map(({ receipt }) => receipt);
 }
@@ -36,12 +38,13 @@ export function candidatesFor(
   tx: ReceiptTx & Pick<SpaceTx, 'id'>,
   inventory: AttachableReceipts | undefined,
   excludeId?: string,
+  convert?: ConvertOnDay,
 ): ReceiptRow[] {
   if (!inventory) return [];
   const open = inventory.rows.filter(
     (row) => !inventory.attachedTo.has(row.id) && row.id !== excludeId && !inventory.rejectedFor.get(row.id)?.includes(tx.id),
   );
-  return rankForTx(tx, open);
+  return rankForTx(tx, open, convert);
 }
 
 /** the picker's suggestions: the attached receipt first and one more (#496), else the best three (#542) */

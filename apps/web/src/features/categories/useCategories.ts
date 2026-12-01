@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useQuery } from '@/db/useQuery';
-import { buildCatalog, visibleCategoryRows } from '@/domain/catalog';
+import { buildCatalog, isOtherSub, visibleCategoryRows } from '@/domain/catalog';
 import type { Cat, Catalog } from '@/domain/catalog';
 import type { CatalogDoc } from '@/domain/catalogDoc';
 import { CATALOG_BASELINE } from '@/generated/catalogBaseline';
@@ -15,6 +15,14 @@ export type { Cat, Catalog } from '@/domain/catalog';
 export function catName(cat: Cat, t: TFunc): string {
   // operator-published names (catalog document) win over the bundled key
   return cat.names?.[getCurrentLang()] ?? cat.name ?? (cat.nameKey ? t(cat.nameKey as TranslationKey) : cat.id);
+}
+
+/** #711: how a category reads on a row that has room for its main. A main's catch-all is the main alone: "Other"
+ *  says nothing by itself, and "Other · Groceries" says no more than "Groceries" */
+export function catParts(cat: Cat, cats: Pick<Catalog, 'byId'>, t: TFunc): { name: string; main?: string } {
+  if (!cat.parentId) return { name: catName(cat, t) };
+  const main = catName(cats.byId(cat.parentId), t);
+  return isOtherSub(cat) ? { name: main } : { name: catName(cat, t), main };
 }
 
 // categories created in a personal space are user-scoped (visible in all the user's personal spaces);

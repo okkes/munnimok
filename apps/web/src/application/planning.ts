@@ -66,6 +66,8 @@ export function useCategoryAvailability(active: boolean): ReadonlyMap<string, Ca
 export type PlanStart =
   | { kind: 'empty' }
   | { kind: 'last' }
+  /** #692: the last plan carried over, as a new period does by itself: what was set aside before rolls in again */
+  | { kind: 'rollover' }
   | { kind: 'blueprint'; id: string }
   | { kind: 'recommendation'; nameOf: (catId: string) => string; incomeCents: number | null };
 
@@ -122,7 +124,8 @@ export interface PlanningOps {
   repairBlueprint: (blueprintId: string) => Promise<void>;
   renameBlueprint: (blueprintId: string, name: string) => Promise<void>;
   deleteBlueprint: (blueprintId: string) => Promise<void>;
-  createSandbox: () => Promise<string>;
+  /** `rollover` (#692): not a copy of the plan but the last plan carried over, as the period would have started */
+  createSandbox: (from?: 'plan' | 'rollover') => Promise<string>;
   resetSandbox: () => Promise<void>;
   finalizeSandbox: () => Promise<void>;
   deleteSandbox: () => Promise<void>;
@@ -371,12 +374,14 @@ export function buildOps(store: StorageBackend, repo: Repo, spaceId: string, tod
       const model = await fresh();
       const id = planId(spaceId, 'actual', period.start);
       const latest = model.pastPlans.find((p) => p.periodStart! < period.start);
-      const source = from.kind === 'last' ? latest : model.blueprints.find((b) => from.kind === 'blueprint' && b.id === from.id);
+      const fromLast = from.kind === 'last' || from.kind === 'rollover';
+      const source = fromLast ? latest : model.blueprints.find((b) => from.kind === 'blueprint' && b.id === from.id);
       let rows: LaidRow[] = [];
       if (source) rows = carriedRows(model, source, period, id);
       else if (from.kind === 'recommendation') rows = recommendedRows(model, period, from, id);
-      // a period ahead is started early, not started over: what rolls into it once it is the current one stays
-      await layOut(model, period, rows, source ?? latest, period.start <= model.period.start);
+      // a period ahead is started early, not started over: what rolls into it once it is the current one stays;
+      // a carry-over asked for by hand is the carry-over, so it keeps what was set aside before
+      await layOut(model, period, rows, source ?? latest, from.kind !== 'rollover' && period.start <= model.period.start);
       act('planStart');
       return id;
     },
@@ -644,12 +649,23 @@ export function buildOps(store: StorageBackend, repo: Repo, spaceId: string, tod
       act('planBlueprint');
     },
 
-    createSandbox: async () => {
+    createSandbox: async (from = 'plan') => {
       const model = await fresh();
       if (!model.plan) throw new Error('no plan');
       const id = planId(spaceId, 'sandbox', model.period.start);
-      await repo.upsert('plan', spaceId, id, { ...planFields('sandbox', model.period.start, model.segmentsOf(model.plan)), oneOffs: model.plan.oneOffs ?? [] });
-      await copyWithFunding(id, model.subjectsOf(model.plan));
+      const last = from === 'rollover' && model.rollable ? model.pastPlans[0] : null;
+      // the id is the period's: `rolled` is written either way, or a sandbox made again would keep the last one's
+      if (last) {
+        await repo.upsert('plan', spaceId, id, { ...planFields('sandbox', model.period.start, model.segmentsOf(last)), rolled: 1 });
+        for (const row of carriedRows(model, last, model.period, id)) await write(row.id, row.fields);
+      } else {
+        await repo.upsert('plan', spaceId, id, {
+          ...planFields('sandbox', model.period.start, model.segmentsOf(model.plan)),
+          oneOffs: model.plan.oneOffs ?? [],
+          rolled: 0,
+        });
+        await copyWithFunding(id, model.subjectsOf(model.plan));
+      }
       act('planSandbox');
       return id;
     },
@@ -659,7 +675,7 @@ export function buildOps(store: StorageBackend, repo: Repo, spaceId: string, tod
       if (!model.plan || !model.sandbox) return;
       await removeSubjects(model.subjectsOf(model.sandbox));
       await copyWithFunding(model.sandbox.id, model.subjectsOf(model.plan));
-      await repo.upsert('plan', spaceId, model.sandbox.id, { segments: model.segmentsOf(model.plan), oneOffs: model.plan.oneOffs ?? [] });
+      await repo.upsert('plan', spaceId, model.sandbox.id, { segments: model.segmentsOf(model.plan), oneOffs: model.plan.oneOffs ?? [], rolled: 0 });
       act('planSandbox');
     },
 
@@ -669,7 +685,12 @@ export function buildOps(store: StorageBackend, repo: Repo, spaceId: string, tod
       const sandboxSubjects = model.subjectsOf(model.sandbox);
       await removeSubjects(model.subjectsOf(model.plan));
       await copyWithFunding(model.plan.id, sandboxSubjects);
-      await repo.upsert('plan', spaceId, model.plan.id, { segments: model.segmentsOf(model.sandbox), oneOffs: model.sandbox.oneOffs ?? [] });
+      await repo.upsert('plan', spaceId, model.plan.id, {
+        segments: model.segmentsOf(model.sandbox),
+        oneOffs: model.sandbox.oneOffs ?? [],
+        // a sandbox laid out as the carry-over makes the plan one: its figures counted what rolled over
+        ...(model.sandbox.rolled === 1 ? { fresh: 0 as const } : {}),
+      });
       await removeSubjects(sandboxSubjects);
       await repo.remove('plan', spaceId, model.sandbox.id);
       act('planSandbox');
