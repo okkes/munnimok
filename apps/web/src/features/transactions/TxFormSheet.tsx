@@ -22,7 +22,7 @@ import type { BankRowRef } from '@/application/entryLink';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { setSpaceAddAccountIntent } from '@/features/spaces/spaceAccountsHandoff';
 import { applyHistoryMove } from '@/application/historyStart';
-import { catName, useCategories } from '@/features/categories/useCategories';
+import { catName, catParts, useCategories } from '@/features/categories/useCategories';
 import { localToday, useRecurrings } from '@/application/recurring';
 import { fmtCents, parseCents } from '@/lib/money';
 import { wouldOverpayCents } from '@/application/loanBalance';
@@ -223,8 +223,8 @@ function FormCategoryRow({
       <Icon name={cat.icon} size={20} color={cat.color ?? cats.byId(cat.parentId).color} />
       <span className="flex-1">
         {stagedCats && stagedCats.length > 1
-          ? stagedCats.map((entry) => catName(cats.byId(entry.catId), t)).join(' · ')
-          : catName(cat, t)}
+          ? stagedCats.map((entry) => catParts(cats.byId(entry.catId), cats, t).name).join(' · ')
+          : catParts(cat, cats, t).name}
       </span>
       <Icon name="chevron-right" size={18} color="var(--m-ink-4)" />
     </button>

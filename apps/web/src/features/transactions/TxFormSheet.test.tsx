@@ -84,7 +84,8 @@ describe('TxFormSheet (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('part-cat-0'));
     fireEvent.click(await screen.findByTestId('catpicker-groceries'));
     fireEvent.click(await screen.findByTestId('part-cat-save'));
-    await waitFor(() => expect(screen.getByTestId('txform-category').textContent).toContain('Other'));
+    // #711: Groceries › Other reads as its main
+    await waitFor(() => expect(screen.getByTestId('txform-category').textContent).toContain('Groceries'));
 
     fireEvent.click(screen.getByTestId('txform-save'));
     // generous timeout: coverage instrumentation slows the liveQuery round-trip
@@ -93,7 +94,7 @@ describe('TxFormSheet (demo identity)', () => {
         const detail = screen.getByTestId('screen-tx-detail');
         expect(detail.textContent).toContain('Bakker Bart');
         expect(screen.getByTestId('tx-detail-amount').textContent).toContain('12.34');
-        expect(detail.textContent).toContain('Other');
+        expect(screen.getByTestId('tx-detail-category-row').textContent).toBe('GroceriesExpense€12.34');
       },
       { timeout: 5000 },
     );

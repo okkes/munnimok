@@ -4,7 +4,7 @@ import { MoreRows, PAGE_ROWS } from '@/ui/MoreRows';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
-import { catName, useCategories } from '@/features/categories/useCategories';
+import { catParts, useCategories } from '@/features/categories/useCategories';
 import { REIMBURSED_ID } from '@/domain/categories';
 import { orDefaultLabel, txTitle } from '@/lib/text';
 import { EMPTY_FILTERS, FilterSheet, countActive } from './FilterSheet';
@@ -160,7 +160,7 @@ function TxPartGroupRows({
                     {orDefaultLabel(part.label, `${txTitle(tx)} – ${t('split.partN', { n: i + 1 })}`)}
                   </span>
                   <span className="flex items-center gap-1.5 text-[12px] text-ink-3">
-                    <span className="truncate">{catName(partCat, t)}</span>
+                    <span className="truncate">{catParts(partCat, cats, t).name}</span>
                     {i === 0 && tx.needsReview === 1 && (
                       <span className="shrink-0 rounded-full bg-warning-soft px-1.5 py-0.5 text-[10px] font-semibold text-warning">
                         {t('tx.unreviewed')}
