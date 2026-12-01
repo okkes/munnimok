@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DexieBackend } from '@/db/backend';
 import { DEMO_TXS } from '@/db/demo-data';
 import { Repo } from '@/db/repo';
@@ -9,6 +9,7 @@ import { MunniDB } from '@/db/schema';
 import { DEMO_SPACE_ID, isoDaysAgo } from '@/db/seed';
 import { inPeriod, periodHistory } from '@/domain/periods';
 import { HlcClock } from '@/sync/hlc';
+import { pinMidMonth } from '@/test/pinDay';
 import { renderApp } from '@/test/harness';
 
 // /€[1-9]/ (not /€\d/) so the assertion cannot pass on the €0.00 that
@@ -19,6 +20,7 @@ describe('Overview (demo identity)', () => {
     sessionStorage.clear();
     indexedDB.deleteDatabase('munni_demo');
   });
+  afterEach(() => vi.useRealTimers());
 
   it('home shows the four period tiles with money values', async () => {
     renderApp('/home');
@@ -110,6 +112,8 @@ describe('Overview (demo identity)', () => {
   }, 25_000);
 
   it('user ss 2026-10-06: a category detour keeps the unfolded group and the scroll offset; Home forgets them', async () => {
+    // the demo is laid out from today: on the first days of a month this period has nothing to show yet
+    pinMidMonth();
     renderApp('/overview/expense');
     await screen.findByTestId('screen-overview');
     await waitFor(() => expect(screen.getByTestId('overview-total').textContent).toMatch(/€[1-9]/));
