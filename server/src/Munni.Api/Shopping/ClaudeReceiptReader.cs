@@ -23,10 +23,10 @@ public sealed class ClaudeReceiptReader(AnthropicClient client) : IReceiptReader
 
         - Money is in cents, as whole numbers: 12.50 is 1250.
         - lines: every line of the purchase, in the order printed. Leave out subtotals, VAT summaries, payment, change and loyalty-point lines.
-        - kind: "item" for a product; "discount" for a discount, bonus or coupon line, with total_cents the amount it takes off as a positive number; "deposit" for a deposit such as statiegeld; "fee" for a bag, service or delivery charge.
+        - kind: "item" for a product; "discount" for a discount, bonus or coupon line, with total_cents the amount it takes off as a positive number; "deposit" for a deposit such as statiegeld; "fee" for a bag, service or delivery charge and for a tip.
         - quantity and unit_cents when the receipt shows them (2 x 1.99, or 0.456 kg at 2.99 per kg gives quantity 0.456 and unit_cents 299); otherwise null.
         - total_cents: what the line adds to the receipt.
-        - category_id: for an item, the id from the category list that fits it best; null when none fits or the line is not an item. Use only ids from the list.
+        - category_id: for an item, the id from the category list that fits it best; null when none fits or the line is not an item. One fee has a category: a tip, or the service charge on the bill of a café, a bar or a restaurant, is "tips" when the list has that id. Use only ids from the list.
         - The kind of shop decides between categories that fit the same product. Tell it from the receipt itself: its name, its header, what it sells. What a supermarket, a market, a bakery, a butcher, a liquor shop or any other shop sells to take home belongs to the groceries group (ids that start with "grocery", and "groceries" for what fits none of them). What a café, a bar, a restaurant, a canteen or a takeaway serves belongs to the eating-out group ("breakfast", "sweets", "restaurants", "takeout", "lunchWork", "coffee", "alcohol", "consumptionOther"). A beer on a bar's receipt is "alcohol"; a crate of beer from the supermarket is the groceries group's alcoholic drinks. Coffee served in a café is "coffee"; a pack of coffee from a shop is the groceries group's coffee.
         - merchant: the shop's name as a person would say it. date: the day of the purchase as yyyy-mm-dd. currency: the ISO code when the receipt shows a currency (the euro sign is EUR). total_cents: the total that was paid.
         - A field the receipt does not show is null. If the photos show no receipt, return an empty lines array.
@@ -82,7 +82,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client) : IReceiptReader
         """
         You are given the names of the lines of shop receipts, numbered from 0, with the shop they come from, and a list of categories. For every line return the id of the category that fits it best.
 
-        - Use only ids from the category list. null when no category fits, or when the line is not a product (a discount, a deposit, a fee, a subtotal).
+        - Use only ids from the category list. null when no category fits, or when the line is not a product (a discount, a deposit, a fee, a subtotal). One exception: a tip, or the service charge of a café, a bar or a restaurant, is "tips" when the list has that id.
         - Return exactly one entry per line, in the order given, with the line's number as index.
         - The kind of shop decides between categories that fit the same product. What a supermarket, a market, a bakery, a butcher, a liquor shop or any other shop sells to take home belongs to the groceries group (ids that start with "grocery", and "groceries" for what fits none of them). What a café, a bar, a restaurant, a canteen or a takeaway serves belongs to the eating-out group ("breakfast", "sweets", "restaurants", "takeout", "lunchWork", "coffee", "alcohol", "consumptionOther").
         """;

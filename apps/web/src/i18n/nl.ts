@@ -162,6 +162,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'cat.alcohol': 'Bars & Uitgaan',
   'cat.tobacco': 'Tabak',
   'cat.lunchWork': 'Eten op het werk',
+  'cat.tips': 'Fooi & Servicekosten',
   'cat.consumptionOther': 'Overig',
   'cat.grocery': 'Boodschappen',
   'cat.groceryAlcohol': 'Alcoholische dranken',

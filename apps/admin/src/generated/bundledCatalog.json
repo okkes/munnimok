@@ -4,6 +4,7 @@
    "id": "general",
    "nameKey": "cat.general",
    "icon": "help-circle-outline",
+   "color": "#8A94A6",
    "isParent": true,
    "hidden": true,
    "txTypes": [
@@ -22,6 +23,7 @@
    "parentId": "general",
    "nameKey": "cat.uncategorized",
    "icon": "help-circle-outline",
+   "color": "#8A94A6",
    "hidden": true,
    "txTypes": [
     "expense",
@@ -35,11 +37,33 @@
    "direction": "both"
   },
   {
-   "id": "income",
-   "nameKey": "cat.income",
-   "icon": "cash-plus",
-   "color": "#27AE60",
+   "id": "reimbursement",
+   "nameKey": "cat.reimbursement",
+   "icon": "cash-refund",
+   "color": "#16A085",
    "isParent": true,
+   "txTypes": [
+    "expense",
+    "income"
+   ],
+   "direction": "both"
+  },
+  {
+   "id": "reimbursed",
+   "parentId": "reimbursement",
+   "nameKey": "cat.reimbursed",
+   "icon": "check-decagram-outline",
+   "txTypes": [
+    "expense",
+    "income"
+   ],
+   "direction": "both"
+  },
+  {
+   "id": "reimburse",
+   "parentId": "reimbursement",
+   "nameKey": "cat.reimburse",
+   "icon": "cash-refund",
    "positive": true,
    "txTypes": [
     "income"
@@ -47,10 +71,11 @@
    "direction": "credit"
   },
   {
-   "id": "reimburse",
-   "parentId": "income",
-   "nameKey": "cat.reimburse",
-   "icon": "cash-refund",
+   "id": "income",
+   "nameKey": "cat.income",
+   "icon": "cash-plus",
+   "color": "#27AE60",
+   "isParent": true,
    "positive": true,
    "txTypes": [
     "income"
@@ -102,6 +127,17 @@
    "direction": "credit"
   },
   {
+   "id": "giftReceived",
+   "parentId": "income",
+   "nameKey": "cat.giftReceived",
+   "icon": "gift-open-outline",
+   "positive": true,
+   "txTypes": [
+    "income"
+   ],
+   "direction": "credit"
+  },
+  {
    "id": "incomeOther",
    "parentId": "income",
    "nameKey": "cat.incomeOther",
@@ -131,13 +167,34 @@
    "txTypes": [
     "saving"
    ],
-   "direction": "credit"
+   "direction": "both"
   },
   {
    "id": "savingDeposit",
    "parentId": "saving",
    "nameKey": "cat.savingDeposit",
    "icon": "bank-plus",
+   "txTypes": [
+    "saving"
+   ],
+   "direction": "both"
+  },
+  {
+   "id": "savingInterest",
+   "parentId": "saving",
+   "nameKey": "cat.savingInterest",
+   "icon": "percent-outline",
+   "positive": true,
+   "txTypes": [
+    "saving"
+   ],
+   "direction": "credit"
+  },
+  {
+   "id": "savingFees",
+   "parentId": "saving",
+   "nameKey": "cat.savingFees",
+   "icon": "cash-minus",
    "txTypes": [
     "saving"
    ],
@@ -297,6 +354,198 @@
    "direction": "debit"
   },
   {
+   "id": "grocery",
+   "nameKey": "cat.grocery",
+   "icon": "cart-outline",
+   "color": "#7CB342",
+   "isParent": true,
+   "txTypes": [
+    "expense"
+   ],
+   "direction": "debit"
+  },
+  {
+   "id": "groceryAlcohol",
+   "parentId": "grocery",
+   "nameKey": "cat.groceryAlcohol",
+   "icon": "bottle-wine-outline",
+   "txTypes": [
+    "expense"
+   ],
+   "direction": "debit"
+  },
+  {
+   "id": "groceryBread",
+   "parentId": "grocery",
+   "nameKey": "cat.groceryBread",
+   "icon": "baguette",
+   "txTypes": [
+    "expense"
+   ],
+   "direction": "debit"
+  },
+  {
+   "id": "groceryBreakfast",
+   "parentId": "grocery",
+   "nameKey": "cat.groceryBreakfast",
+   "icon": "egg-fried",
+   "txTypes": [
+    "expense"
+   ],
+   "direction": "debit"
+  },
+  {
+   "id": "groceryCooking",
+   "parentId": "grocery",
+   "nameKey": "cat.groceryCooking",
+   "icon": "shaker-outline",
+   "txTypes": [
+    "expense"
+   ],
+   "direction": "debit"
+  },
+  {
+   "id": "groceryCoffee",
+   "parentId": "grocery",
+   "nameKey": "cat.groceryCoffee",
+   "icon": "coffee-maker-outline",
+   "txTypes": [
+    "expense"
+   ],
+   "direction": "debit"
+  },
+  {
+   "id": "groceryDairy",
+   "parentId": "grocery",
+   "nameKey": "cat.groceryDairy",
+   "icon": "cheese",
+   "txTypes": [
+    "expense"
+   ],
+   "direction": "debit"
+  },
+  {
+   "id": "groceryDrinks",
+   "parentId": "grocery",
+   "nameKey": "cat.groceryDrinks",
+   "icon": "bottle-soda-outline",
+   "txTypes": [
+    "expense"
+   ],
+   "direction": "debit"
+  },
+  {
+   "id": "groceryFish",
+   "parentId": "grocery",
+   "nameKey": "cat.groceryFish",
+   "icon": "fish",
+   "txTypes": [
+    "expense"
+   ],
+   "direction": "debit"
+  },
+  {
+   "id": "groceryFruit",
+   "parentId": "grocery",
+   "nameKey": "cat.groceryFruit",
+   "icon": "food-apple-outline",
+   "txTypes": [
+    "expense"
+   ],
+   "direction": "debit"
+  },
+  {
+   "id": "groceryHousehold",
+   "parentId": "grocery",
+   "nameKey": "cat.groceryHousehold",
+   "icon": "spray-bottle",
+   "txTypes": [
+    "expense"
+   ],
+   "direction": "debit"
+  },
+  {
+   "id": "groceryMealKits",
+   "parentId": "grocery",
+   "nameKey": "cat.groceryMealKits",
+   "icon": "package-variant-closed",
+   "txTypes": [
+    "expense"
+   ],
+   "direction": "debit"
+  },
+  {
+   "id": "groceryMeat",
+   "parentId": "grocery",
+   "nameKey": "cat.groceryMeat",
+   "icon": "food-steak",
+   "txTypes": [
+    "expense"
+   ],
+   "direction": "debit"
+  },
+  {
+   "id": "groceryReadyMeals",
+   "parentId": "grocery",
+   "nameKey": "cat.groceryReadyMeals",
+   "icon": "microwave",
+   "txTypes": [
+    "expense"
+   ],
+   "direction": "debit"
+  },
+  {
+   "id": "grocerySnacks",
+   "parentId": "grocery",
+   "nameKey": "cat.grocerySnacks",
+   "icon": "cookie-outline",
+   "txTypes": [
+    "expense"
+   ],
+   "direction": "debit"
+  },
+  {
+   "id": "groceryToiletries",
+   "parentId": "grocery",
+   "nameKey": "cat.groceryToiletries",
+   "icon": "lotion-outline",
+   "txTypes": [
+    "expense"
+   ],
+   "direction": "debit"
+  },
+  {
+   "id": "tobacco",
+   "parentId": "grocery",
+   "nameKey": "cat.tobacco",
+   "icon": "smoking",
+   "txTypes": [
+    "expense"
+   ],
+   "direction": "debit"
+  },
+  {
+   "id": "groceryVegetables",
+   "parentId": "grocery",
+   "nameKey": "cat.groceryVegetables",
+   "icon": "carrot",
+   "txTypes": [
+    "expense"
+   ],
+   "direction": "debit"
+  },
+  {
+   "id": "groceries",
+   "parentId": "grocery",
+   "nameKey": "cat.groceries",
+   "icon": "cart-variant",
+   "isOther": true,
+   "txTypes": [
+    "expense"
+   ],
+   "direction": "debit"
+  },
+  {
    "id": "consumption",
    "nameKey": "cat.consumption",
    "icon": "food-outline",
@@ -308,20 +557,20 @@
    "direction": "debit"
   },
   {
-   "id": "groceries",
+   "id": "breakfast",
    "parentId": "consumption",
-   "nameKey": "cat.groceries",
-   "icon": "cart-variant",
+   "nameKey": "cat.breakfast",
+   "icon": "bread-slice-outline",
    "txTypes": [
     "expense"
    ],
    "direction": "debit"
   },
   {
-   "id": "breakfast",
+   "id": "sweets",
    "parentId": "consumption",
-   "nameKey": "cat.breakfast",
-   "icon": "bread-slice-outline",
+   "nameKey": "cat.sweets",
+   "icon": "candy-outline",
    "txTypes": [
     "expense"
    ],
@@ -348,30 +597,10 @@
    "direction": "debit"
   },
   {
-   "id": "sweets",
+   "id": "lunchWork",
    "parentId": "consumption",
-   "nameKey": "cat.sweets",
-   "icon": "candy-outline",
-   "txTypes": [
-    "expense"
-   ],
-   "direction": "debit"
-  },
-  {
-   "id": "alcohol",
-   "parentId": "consumption",
-   "nameKey": "cat.alcohol",
-   "icon": "glass-cocktail",
-   "txTypes": [
-    "expense"
-   ],
-   "direction": "debit"
-  },
-  {
-   "id": "tobacco",
-   "parentId": "consumption",
-   "nameKey": "cat.tobacco",
-   "icon": "smoking",
+   "nameKey": "cat.lunchWork",
+   "icon": "silverware-fork-knife",
    "txTypes": [
     "expense"
    ],
@@ -388,10 +617,20 @@
    "direction": "debit"
   },
   {
-   "id": "lunchWork",
+   "id": "alcohol",
    "parentId": "consumption",
-   "nameKey": "cat.lunchWork",
-   "icon": "silverware-fork-knife",
+   "nameKey": "cat.alcohol",
+   "icon": "glass-cocktail",
+   "txTypes": [
+    "expense"
+   ],
+   "direction": "debit"
+  },
+  {
+   "id": "tips",
+   "parentId": "consumption",
+   "nameKey": "cat.tips",
+   "icon": "hand-coin-outline",
    "txTypes": [
     "expense"
    ],
@@ -554,6 +793,16 @@
    "parentId": "entertainment",
    "nameKey": "cat.outdoor",
    "icon": "hiking",
+   "txTypes": [
+    "expense"
+   ],
+   "direction": "debit"
+  },
+  {
+   "id": "activities",
+   "parentId": "entertainment",
+   "nameKey": "cat.activities",
+   "icon": "ferris-wheel",
    "txTypes": [
     "expense"
    ],
@@ -1008,7 +1257,7 @@
   },
   {
    "id": "expenseReimburse",
-   "parentId": "extra",
+   "parentId": "reimbursement",
    "nameKey": "cat.expenseReimburse",
    "icon": "cash-refund",
    "txTypes": [
@@ -1061,6 +1310,16 @@
    "parentId": "extra",
    "nameKey": "cat.fee",
    "icon": "credit-card-check-outline",
+   "txTypes": [
+    "expense"
+   ],
+   "direction": "debit"
+  },
+  {
+   "id": "interest",
+   "parentId": "extra",
+   "nameKey": "cat.interest",
+   "icon": "percent-outline",
    "txTypes": [
     "expense"
    ],
@@ -1209,16 +1468,6 @@
    "direction": "both"
   },
   {
-   "id": "lendMoney",
-   "parentId": "debt",
-   "nameKey": "cat.lendMoney",
-   "icon": "hand-coin-outline",
-   "txTypes": [
-    "debtPayment"
-   ],
-   "direction": "debit"
-  },
-  {
    "id": "loanRepayment",
    "parentId": "debt",
    "nameKey": "cat.loanRepayment",
@@ -1226,13 +1475,33 @@
    "txTypes": [
     "debtPayment"
    ],
+   "direction": "both"
+  },
+  {
+   "id": "debtBorrowed",
+   "parentId": "debt",
+   "nameKey": "cat.debtBorrowed",
+   "icon": "bank-transfer-in",
+   "txTypes": [
+    "debtPayment"
+   ],
+   "direction": "both"
+  },
+  {
+   "id": "debtInterest",
+   "parentId": "debt",
+   "nameKey": "cat.debtInterest",
+   "icon": "percent-outline",
+   "txTypes": [
+    "debtPayment"
+   ],
    "direction": "debit"
   },
   {
-   "id": "creditCardPayment",
+   "id": "debtFees",
    "parentId": "debt",
-   "nameKey": "cat.creditCardPayment",
-   "icon": "credit-card-clock-outline",
+   "nameKey": "cat.debtFees",
+   "icon": "cash-minus",
    "txTypes": [
     "debtPayment"
    ],
@@ -1287,6 +1556,37 @@
    "txTypes": [
     "investment"
    ],
+   "direction": "both"
+  },
+  {
+   "id": "investWithdraw",
+   "parentId": "investment",
+   "nameKey": "cat.investWithdraw",
+   "icon": "bank-remove",
+   "txTypes": [
+    "investment"
+   ],
+   "direction": "both"
+  },
+  {
+   "id": "investDividend",
+   "parentId": "investment",
+   "nameKey": "cat.investDividend",
+   "icon": "cash-plus",
+   "positive": true,
+   "txTypes": [
+    "investment"
+   ],
+   "direction": "credit"
+  },
+  {
+   "id": "investFees",
+   "parentId": "investment",
+   "nameKey": "cat.investFees",
+   "icon": "cash-minus",
+   "txTypes": [
+    "investment"
+   ],
    "direction": "debit"
   },
   {
@@ -1309,6 +1609,41 @@
     "adjustment"
    ],
    "direction": "both"
+  },
+  {
+   "id": "funding",
+   "nameKey": "cat.funding",
+   "icon": "hand-coin",
+   "color": "#16A085",
+   "isParent": true,
+   "txTypes": [
+    "expense",
+    "income",
+    "funding"
+   ],
+   "direction": "both"
+  },
+  {
+   "id": "fundingOut",
+   "parentId": "funding",
+   "nameKey": "cat.fundingOut",
+   "icon": "bank-transfer-out",
+   "txTypes": [
+    "expense",
+    "funding"
+   ],
+   "direction": "debit"
+  },
+  {
+   "id": "fundingIn",
+   "parentId": "funding",
+   "nameKey": "cat.fundingIn",
+   "icon": "bank-transfer-in",
+   "txTypes": [
+    "income",
+    "funding"
+   ],
+   "direction": "credit"
   }
  ],
  "keywords": [
@@ -1633,7 +1968,13 @@
    "catId": "alcohol",
    "keywords": [
     "bier",
-    "wijn",
+    "wijn"
+   ]
+  },
+  {
+   "lang": "nl",
+   "catId": "groceryAlcohol",
+   "keywords": [
     "sterke drank",
     "slijterij",
     "gall & gall",
@@ -1667,7 +2008,13 @@
     "espresso",
     "coffee",
     "kiosk",
-    "koffie",
+    "koffie"
+   ]
+  },
+  {
+   "lang": "nl",
+   "catId": "groceryCoffee",
+   "keywords": [
     "nespresso",
     "douwe egberts",
     "senseo"

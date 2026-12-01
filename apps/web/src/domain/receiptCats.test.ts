@@ -72,6 +72,18 @@ describe('receipt lines as categories', () => {
     expect(suggestedPicks(undefined, memory, known)).toEqual([]);
   });
 
+  it('#710: a fee the reader gave a category (a service charge) is a pick like any line; a fee without one stays with the rest', () => {
+    const bill: ReceiptItem[] = [
+      { name: 'Set menu', totalCents: 4400, catId: 'restaurants' },
+      { name: 'Service charge 12.5%', totalCents: 550, kind: 'fee', catId: 'tips' },
+      { name: 'Bag', totalCents: 25, kind: 'fee' },
+    ];
+    expect(suggestedPicks(bill, new Map(), known)).toEqual([
+      { line: 0, catId: 'restaurants', amountCents: 4400 },
+      { line: 1, catId: 'tips', amountCents: 550 },
+    ]);
+  });
+
   it('the picks make the transaction’s categories: one entry per category, the rest under the transaction’s own', () => {
     const picks = [
       { line: 0, catId: 'groceries', amountCents: 2727 },
