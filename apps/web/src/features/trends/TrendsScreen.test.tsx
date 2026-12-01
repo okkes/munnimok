@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { pinMidMonth } from '@/test/pinDay';
 import { renderApp } from '@/test/harness';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
@@ -26,6 +27,7 @@ describe('TrendsScreen (demo identity)', () => {
     sessionStorage.clear();
     indexedDB.deleteDatabase('munni_demo');
   });
+  afterEach(() => vi.useRealTimers());
 
   it('settings reaches trends; the built-in card charts the periods with numbers, the other tabs render', async () => {
     renderApp('/settings');
@@ -155,6 +157,8 @@ describe('TrendsScreen (demo identity)', () => {
   }, 20_000);
 
   it('#455: a graph can leave out what cashed-out goals bought — the card says so and those rows stop counting', async () => {
+    // the demo is laid out from today: on the first days of a month this period has nothing to show yet
+    pinMidMonth();
     // a goal that names today's coffee (dm102) as what it bought, written once the boot chain has settled
     const first = renderApp('/trends');
     await screen.findByTestId('trends-cat-chart');
@@ -245,6 +249,8 @@ describe('TrendsScreen (demo identity)', () => {
   }, 20_000);
 
   it('#510: vs last period reads any day — the tip names both periods, the callout and the list follow, Escape goes back to today', async () => {
+    // the demo is laid out from today: on the first days of a month this period has nothing to show yet
+    pinMidMonth();
     renderApp('/trends');
     await screen.findByTestId('trends-cat-chart');
     fireEvent.click(screen.getByTestId('trends-graph-view-compare-all'));
