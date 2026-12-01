@@ -15,7 +15,7 @@ import { myScansFeedId } from '@/application/storeFeed';
 import { receiptLinkId } from '@/domain/feedIds';
 import { useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
-import { candidateLadder, inOtherCurrency, parseReceiptText } from '@/domain/storeReceipts';
+import { candidateLadder, parseReceiptText, rateDaysOf } from '@/domain/storeReceipts';
 import { apiFetch, getApiCapabilities } from '@/lib/api';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
@@ -93,7 +93,7 @@ export function ReceiptScreen({
 
   const receipt = entry?.data ?? null;
   const picture = useReceiptFile(receipt?.imageId);
-  const convert = useReceiptConverter(receipt && scope === 'space' && inOtherCurrency(receipt, space?.currency) ? [receipt.date] : []);
+  const convert = useReceiptConverter(rateDaysOf(receipt, space?.currency, scope === 'space'));
   const feedId = receipt?.spaceId;
   // #648: a receipt is put on a payment only in a space that holds it or reads the feed it lives in
   const inSpace = useQuery(store, async () => !feedId || feedId === spaceId || (await includedFeeds(store, spaceId)).has(feedId), [spaceId, feedId]);

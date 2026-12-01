@@ -7,9 +7,11 @@ import {
   compareFits,
   expensesByCost,
   foreignReceiptDays,
+  foreignTotal,
   inOtherCurrency,
   matchCandidates,
   parseReceiptText,
+  rateDaysOf,
   receiptAsk,
   receiptFit,
   receiptParty,
@@ -232,6 +234,18 @@ describe('#712: a receipt in another currency', () => {
     const ladder = candidateLadder(deli, txs, POUND);
     expect(ladder.primary.map((t) => t.id)).toEqual(['near']);
     expect(ladder.more.map((t) => t.id)).toEqual(['far-band', 'far-bare']);
+  });
+
+  it('only a receipt in another currency needs its day’s rate, and only it has a total to carry over', () => {
+    const pounds = { date: '2026-11-14', totalCents: 2350, currency: 'GBP' };
+    expect(rateDaysOf(pounds, 'EUR')).toEqual(['2026-11-14']);
+    expect(rateDaysOf(pounds, 'GBP')).toEqual([]);
+    expect(rateDaysOf(pounds, 'EUR', false)).toEqual([]);
+    expect(rateDaysOf({ date: '2026-11-14' }, 'EUR')).toEqual([]);
+    expect(rateDaysOf(null, 'EUR')).toEqual([]);
+    expect(foreignTotal(pounds, 'EUR')).toBe(2350);
+    expect(foreignTotal(pounds, 'GBP')).toBeUndefined();
+    expect(foreignTotal(null, 'EUR')).toBeUndefined();
   });
 });
 

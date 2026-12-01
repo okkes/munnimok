@@ -62,6 +62,14 @@ export const FOREIGN_OVER = 0.05;
 export const inOtherCurrency = (receipt: { currency?: string }, currency: string | undefined): boolean =>
   !!receipt.currency && !!currency && receipt.currency !== currency;
 
+/** the day whose rate a receipt is compared by against money in `currency`: none where it is in that currency, or not asked */
+export const rateDaysOf = (receipt: { date: string; currency?: string } | null | undefined, currency: string | undefined, asked = true): string[] =>
+  asked && receipt && inOtherCurrency(receipt, currency) ? [receipt.date] : [];
+
+/** a receipt's total where it is in another currency than the payment: its lines are then carried over in proportion */
+export const foreignTotal = (receipt: { totalCents: number; currency?: string } | null | undefined, currency: string | undefined): number | undefined =>
+  receipt && inOtherCurrency(receipt, currency) ? receipt.totalCents : undefined;
+
 /** what a receipt asks of a payment in one currency: the amounts that may hold it, and its total in that currency */
 export interface ReceiptAsk {
   cents: number;
