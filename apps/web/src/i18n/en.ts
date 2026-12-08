@@ -3271,6 +3271,7 @@ export const en = {
   'plan.fund.chipTarget': 'Target',
   'plan.fund.chipSpent': 'Spent',
   'plan.fund.fill': 'Fill to target',
+  'plan.fund.fillSpent': 'Fill to spent',
   'plan.fund.empty': 'Back to pool',
   'plan.fund.snooze': 'Skip this period',
   'plan.fund.unsnooze': 'Count it this period',
