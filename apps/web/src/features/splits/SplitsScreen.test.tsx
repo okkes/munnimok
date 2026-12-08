@@ -542,8 +542,15 @@ describe('Splits', () => {
     // the bond is the event's own fact: two events name this split, and one lets go again
     expect(text('split-event-row')).toContain('Not linked to an event');
     fireEvent.click(screen.getByTestId('split-event-row'));
-    // #537: an archived event says so and comes after the running ones; the eye shows which event it was before it is ticked
+    // #537: an archived event waits behind one row; unfolded it says so and comes after the running ones; the eye shows
+    // which event it was before it is ticked
     await screen.findByTestId('split-event-ev-rome');
+    expect(screen.queryByTestId('split-event-ev-ski')).toBeNull();
+    const fold = screen.getByTestId('split-event-archived-toggle');
+    expect(fold.textContent).toBe('Show archived events (1)');
+    fireEvent.click(fold);
+    expect(fold.textContent).toBe('Hide archived events');
+    expect(fold.getAttribute('aria-expanded')).toBe('true');
     expect(text('split-event-ev-ski-archived')).toBe('Archived');
     expect(screen.queryByTestId('split-event-ev-rome-archived')).toBeNull();
     const listed = [...screen.getByTestId('split-events-sheet').querySelectorAll('[data-testid$="-row"]')].map((row) => row.getAttribute('data-testid'));
@@ -557,13 +564,44 @@ describe('Splits', () => {
     await waitFor(() => expect(text('split-event-row')).toBe('Rome weekend, Ski week'));
     const check = new MunniDB(USER_TEST_DB);
     expect((await check.events.get('ev-ski'))?.splitId).toBe(ID);
+    // folded again, the ticked archived event stays in view, and with nothing left behind it the row goes
+    fireEvent.click(fold);
+    expect(screen.getByTestId('split-event-ev-ski').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByTestId('split-event-archived-toggle')).toBeNull();
     fireEvent.click(screen.getByTestId('split-event-ev-ski'));
     await waitFor(() => expect(text('split-event-row')).toBe('Rome weekend'));
     expect((await check.events.get('ev-ski'))?.splitId ?? null).toBeNull();
+    // unticked, it keeps its place instead of vanishing under the finger
+    await waitFor(() => expect(screen.getByTestId('split-event-ev-ski').getAttribute('aria-pressed')).toBe('false'));
     check.close();
     fireEvent.click(screen.getByTestId('split-events-done'));
     // nothing of this goes to the server: it is the space's own
     expect(sent('attach')).toHaveLength(0);
+  }, 15_000);
+
+  it('the events sheet opens with an archived event that is already linked in view, the other archived ones folded below it (#537)', async () => {
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed'), { trackOutbox: false });
+    await repo.upsert('event', 's-user', 'ev-lake', { name: 'Lake cabin', archived: 1, splitId: ID });
+    await repo.upsert('event', 's-user', 'ev-fair', { name: 'Village fair', archived: 1 });
+    await repo.upsert('event', 's-user', 'ev-dunes', { name: 'Dune walk', archived: 1 });
+    db.close();
+    const { api } = server();
+    renderAppAsUser(`/splits/${ID}`, { api });
+    await waitFor(() => expect(text('split-event-row')).toBe('Lake cabin'));
+    fireEvent.click(screen.getByTestId('split-event-row'));
+    expect((await screen.findByTestId('split-event-ev-lake')).getAttribute('aria-pressed')).toBe('true');
+    expect(text('split-event-ev-lake-archived')).toBe('Archived');
+    expect(screen.queryByTestId('split-event-ev-fair')).toBeNull();
+    const fold = screen.getByTestId('split-event-archived-toggle');
+    expect(fold.textContent).toBe('Show archived events (2)');
+    fireEvent.click(fold);
+    const sheet = screen.getByTestId('split-events-sheet');
+    const order = [...sheet.querySelectorAll('[data-testid$="-row"], [data-testid="split-event-archived-toggle"]')].map((node) => node.getAttribute('data-testid'));
+    expect(order).toEqual(['split-event-ev-lake-row', 'split-event-archived-toggle', 'split-event-ev-dunes-row', 'split-event-ev-fair-row']);
+    fireEvent.click(fold);
+    expect(screen.queryByTestId('split-event-ev-fair')).toBeNull();
+    expect(screen.getByTestId('split-event-ev-lake')).toBeTruthy();
   }, 15_000);
 
   it('a split and its event are compared both ways: add the payment that is missing in one, or ignore it for good', async () => {

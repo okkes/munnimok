@@ -42,12 +42,6 @@ export function paidOffYear(account: Pick<AccountRow, 'archived' | 'fieldVersion
   return Number.isFinite(at) ? new Date(at).getFullYear() : null;
 }
 
-/** #693: what was paid back beyond what the loan owed — its balance stands above zero. A card is left out: it may
- *  hold a credit (a refund, a payment ahead of the statement) and that is no mistake */
-export function loanOverpaidCents(account: Pick<AccountRow, 'type' | 'balanceCents'>): number {
-  return account.type === 'credit' ? 0 : Math.max(0, knownCents(account.balanceCents));
-}
-
 /** one movement of a loan's balance: above zero pays it down, below zero borrows more */
 export interface LoanStep {
   id: string;
@@ -55,11 +49,26 @@ export interface LoanStep {
   deltaCents: number;
 }
 
-/** #693: the payments that went past zero, each with the part of it that was too much — read back from today's
- *  balance, newest first, until the loan stood at or below zero again */
-export function overpayingSteps(balanceCents: number, steps: readonly LoanStep[]): Map<string, number> {
+/** #693: where a loan stands, above zero paid back too much (below zero it owes) */
+export function loanStandingCents(loan: Pick<AccountRow, 'source' | 'balanceCents'>, steps: readonly LoanStep[]): number {
+  const balance = knownCents(loan.balanceCents);
+  // a manual balance never moved for a row dated on or before its balance date, yet money borrowed then is owed: it
+  // stands no higher than its rows add up to from nothing owed. A bank's balance is the bank's, its rows may start late
+  if (loan.source !== 'manual') return balance;
+  return Math.min(balance, steps.reduce((sum, step) => sum + step.deltaCents, 0));
+}
+
+/** #693: what was paid back beyond what the loan owed. A card is left out: it may hold a credit (a refund, a payment
+ *  ahead of the statement) and that is no mistake */
+export function loanOverpaidCents(loan: Pick<AccountRow, 'type' | 'source' | 'balanceCents'>, steps: readonly LoanStep[]): number {
+  return loan.type === 'credit' ? 0 : Math.max(0, loanStandingCents(loan, steps));
+}
+
+/** #693: the payments that went past zero, each with the part of it that was too much — read back from where the
+ *  loan stands, newest first, until it stood at or below zero again */
+export function overpayingSteps(standingCents: number, steps: readonly LoanStep[]): Map<string, number> {
   const out = new Map<string, number>();
-  let after = balanceCents;
+  let after = standingCents;
   for (const step of [...steps].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id))) {
     if (after <= 0) break;
     if (step.deltaCents > 0) out.set(step.id, Math.min(after, step.deltaCents));

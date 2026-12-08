@@ -249,7 +249,8 @@ describe('RecurringScreen (demo identity)', () => {
     await screen.findByTestId('screen-recurring-suggestions');
     const card = await screen.findByTestId('recsuggest-card-netflix com');
     expect(card.textContent).toContain('NETFLIX.COM');
-    expect(card.querySelectorAll('[data-testid^="recsuggest-tx-"]')).toHaveLength(4);
+    // the card can stand before the last seeded payment has reached it
+    await waitFor(() => expect(screen.getByTestId('recsuggest-card-netflix com').querySelectorAll('[data-testid^="recsuggest-tx-"]')).toHaveLength(4));
 
     fireEvent.click(screen.getByTestId('recurring-dismiss-netflix com'));
     // the demo data may yield suggestions of its own — only Netflix must go

@@ -10,6 +10,7 @@ import {
   paidOffYear,
   loanProgress,
   loanRemainingCents,
+  loanStandingCents,
   monthlyPaymentCents,
   nextDebtPaymentDate,
   overpayingSteps,
@@ -49,16 +50,46 @@ describe('loan math (v2: the account IS the debt)', () => {
   });
 
   it('#693: a loan whose balance stands above zero was paid back too much; a card holding a credit was not', () => {
-    expect(loanOverpaidCents(account({ balanceCents: 70_000 }))).toBe(70_000);
-    expect(loanOverpaidCents(account({ type: 'mortgage', balanceCents: 5 }))).toBe(5);
-    expect(loanOverpaidCents(account({ balanceCents: -35_000 }))).toBe(0);
-    expect(loanOverpaidCents(account({ balanceCents: 0 }))).toBe(0);
-    expect(loanOverpaidCents(account({ type: 'credit', balanceCents: 12_000 }))).toBe(0);
+    // borrowed 800, paid back 1,500
+    const paidPast = [
+      { id: 'borrow', date: '2026-11-12', deltaCents: -80_000 },
+      { id: 'pay', date: '2026-11-24', deltaCents: 150_000 },
+    ];
+    expect(loanOverpaidCents(account({ balanceCents: 70_000 }), paidPast)).toBe(70_000);
+    expect(loanOverpaidCents(account({ type: 'mortgage', balanceCents: 5 }), paidPast)).toBe(5);
+    expect(loanOverpaidCents(account({ balanceCents: -35_000 }), paidPast)).toBe(0);
+    expect(loanOverpaidCents(account({ balanceCents: 0 }), paidPast)).toBe(0);
+    expect(loanOverpaidCents(account({ type: 'credit', balanceCents: 12_000 }), paidPast)).toBe(0);
     // a bank that states no balance for the account says nothing of the kind
-    expect(loanOverpaidCents(account({ balanceCents: undefined as never }))).toBe(0);
+    expect(loanOverpaidCents(account({ balanceCents: undefined as never }), paidPast)).toBe(0);
+    // a balance above zero with no payment behind it is no payment that was too much
+    expect(loanOverpaidCents(account({ balanceCents: 70_000 }), [])).toBe(0);
+    // the bank keeps a fetched loan's balance, however little of its history came along
+    expect(loanOverpaidCents(account({ source: 'connector', balanceCents: 70_000 }), [])).toBe(70_000);
   });
 
-  it('#693: the payments that went past zero, each with the part that was too much — read back from the balance', () => {
+  it('#693: money borrowed on or before the day the balance was typed never moved it, and was owed all the same', () => {
+    // created owing nothing; 700 and 500 borrowed by its first day left the balance at 0, then 600 paid back twice
+    const steps = [
+      { id: 'borrow-a', date: '2026-10-28', deltaCents: -70_000 },
+      { id: 'borrow-b', date: '2026-11-01', deltaCents: -50_000 },
+      { id: 'repay-a', date: '2026-11-10', deltaCents: 60_000 },
+      { id: 'repay-b', date: '2026-11-24', deltaCents: 60_000 },
+    ];
+    expect(loanStandingCents(account({ balanceCents: 120_000 }), steps)).toBe(0);
+    expect(loanOverpaidCents(account({ balanceCents: 120_000 }), steps)).toBe(0);
+    // before the repayments it owed what it borrowed
+    expect(loanStandingCents(account({ balanceCents: 0 }), steps.slice(0, 2))).toBe(-120_000);
+    // paid back 200 more than it borrowed: that much, on the repayment that crossed zero
+    const more = [...steps.slice(0, 3), { id: 'repay-b', date: '2026-11-24', deltaCents: 80_000 }];
+    const over = loanOverpaidCents(account({ balanceCents: 140_000 }), more);
+    expect(over).toBe(20_000);
+    expect([...overpayingSteps(over, more)]).toEqual([['repay-b', 20_000]]);
+    // the balance stays the answer where it says less: a loan typed with what it owed, its drawdown never linked
+    expect(loanStandingCents(account({ balanceCents: -30_000 }), steps.slice(2))).toBe(-30_000);
+  });
+
+  it('#693: the payments that went past zero, each with the part that was too much — read back from where the loan stands', () => {
     // borrowed 800, then paid back 750 twice on one day: the loan stands 700 above zero, and one payment carries all of it
     const steps = [
       { id: 'borrow', date: '2026-11-12', deltaCents: -80_000 },

@@ -1,6 +1,6 @@
 import { isLiability } from '@/features/accounts/accountTypes';
 import { writeTxTransform } from '@/db/joined';
-import { loanOverpaidCents, loanRemainingCents, overpayingSteps } from '@/domain/debts';
+import { loanOverpaidCents, loanRemainingCents, loanStandingCents, overpayingSteps } from '@/domain/debts';
 import type { LoanStep } from '@/domain/debts';
 import { isMintedLeg, txMetaId } from '@/domain/feedIds';
 import type { StorageBackend } from '@/db/backend';
@@ -43,18 +43,33 @@ export function loanStepOf(tx: LoanRow, loan: Pick<AccountRow, 'id' | 'balanceAs
   return { id: tx.id, date: tx.date, deltaCents: loanDelta(tx) };
 }
 
+type OverpayLoan = Pick<AccountRow, 'id' | 'type' | 'source' | 'balanceCents' | 'balanceAsOf'>;
+
+const loanStepsOf = (loan: OverpayLoan, txs: readonly LoanRow[]): LoanStep[] => txs.flatMap((tx) => loanStepOf(tx, loan) ?? []);
+
+/** #693: what a loan was paid back beyond what it owed, by its balance and its own rows — `txs` may be the whole space */
+export function loanOverpaidOf(loan: OverpayLoan, txs: readonly LoanRow[]): number {
+  return loanOverpaidCents(loan, loanStepsOf(loan, txs));
+}
+
+/** #693: what a loan still owes by its balance and its own rows: what it borrowed counts, whatever its date */
+export function loanOwedOf(loan: OverpayLoan, txs: readonly LoanRow[]): number {
+  return loanRemainingCents({ balanceCents: loanStandingCents(loan, loanStepsOf(loan, txs)) });
+}
+
 /** #693: per payment, the part of it that went beyond what the loan owed — empty while the loan owes something or nothing */
-export function overpaidByPayment(loan: Pick<AccountRow, 'id' | 'type' | 'balanceCents' | 'balanceAsOf'>, txs: readonly LoanRow[]): Map<string, number> {
-  if (loanOverpaidCents(loan) === 0) return new Map();
-  return overpayingSteps(loan.balanceCents, txs.flatMap((tx) => loanStepOf(tx, loan) ?? []));
+export function overpaidByPayment(loan: OverpayLoan, txs: readonly LoanRow[]): Map<string, number> {
+  const steps = loanStepsOf(loan, txs);
+  const over = loanOverpaidCents(loan, steps);
+  return over === 0 ? new Map() : overpayingSteps(over, steps);
 }
 
 /** #693: what a payment about to be linked to a loan pays beyond what the loan still owes; 0 where the link moves
  *  nothing (a loan the bank keeps, a row its mirror already carried, one older than the balance date) */
-export function wouldOverpayCents(loan: Pick<AccountRow, 'id' | 'type' | 'source' | 'balanceCents' | 'balanceAsOf'>, tx: LinkableTx): number {
+export function wouldOverpayCents(loan: OverpayLoan, tx: LinkableTx, txs: readonly LoanRow[]): number {
   if (loan.source !== 'manual' || !isLiability(loan.type) || loan.type === 'credit') return 0;
   if (tx.transferPeerId || tx.amountCents >= 0 || !countsTowardLoan(loan, tx)) return 0;
-  return Math.max(0, loanDelta(tx) - loanRemainingCents(loan));
+  return Math.max(0, loanDelta(tx) - loanOwedOf(loan, txs));
 }
 
 async function adjustableLoan(store: StorageBackend, accountId: string | undefined): Promise<AccountRow | null> {

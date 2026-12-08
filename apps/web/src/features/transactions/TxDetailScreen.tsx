@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { useQuery } from '@/db/useQuery';
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { useLgViewport } from '@/lib/viewport';
-import { useSpaceAccount, useSpaceAccounts, useSpaceTransaction, useSpaceTransactions, useTxTransform } from '@/application/transactions';
+import { useSpaceAccount, useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransaction, useSpaceTransactions, useTxTransform } from '@/application/transactions';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { RecurringFormSheet, formFromTx } from '@/features/recurring/RecurringFormSheet';
 import { EventFormSheet } from '@/features/events/EventsScreen';
@@ -1641,10 +1641,11 @@ function DetailAccountBlock({
   const loanCount = readOnly ? null : loanCountOffer(tx, account, linkedAccount, peer);
   // #693: this payment took its loan past zero — said on the payment and on the loan's own leg of it
   const loanSide = [linkedAccount, account].find((candidate) => candidate?.type === 'loan' || candidate?.type === 'mortgage');
-  const ledger = useSpaceTransactions();
+  // every row of the loan, as its page reads them: one borrowed before the space's start is still owed
+  const ledger = useSpaceHistoryTransactions(!!loanSide);
   const overpaid = useMemo(() => {
-    if (!loanSide) return 0;
-    const by = overpaidByPayment(loanSide, ledger ?? []);
+    if (!loanSide || !ledger) return 0;
+    const by = overpaidByPayment(loanSide, ledger);
     return by.get(tx.id) ?? (tx.transferPeerId ? by.get(tx.transferPeerId) : undefined) ?? 0;
   }, [loanSide, ledger, tx.id, tx.transferPeerId]);
   // one-shot with a busy latch: the liveQuery re-emit that hides the offer trails the write; a double-tap applied the delta twice

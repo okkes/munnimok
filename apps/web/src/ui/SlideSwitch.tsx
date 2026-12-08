@@ -32,6 +32,7 @@ export function SlideSwitch({
   className,
   testId,
   still = stillMotion(),
+  heightEases = 'always',
 }: Readonly<{
   viewKey: string;
   index: number;
@@ -40,6 +41,9 @@ export function SlideSwitch({
   testId?: string;
   /** the new view stands at once, nothing slides: reduced motion, and the tests of the screens that use it */
   still?: boolean;
+  /** 'switch': the box eases only while a view slides and follows its content at once otherwise — for views made of
+   *  cards that ease their own heights, which a second easing box would trail and clip */
+  heightEases?: 'always' | 'switch';
 }>) {
   const [shown, setShown] = useState({ key: viewKey, index });
   const [leaving, setLeaving] = useState<Leaving | null>(null);
@@ -59,9 +63,11 @@ export function SlideSwitch({
   }, [leaving]);
 
   return (
-    <AutoHeight className={className} testId={testId}>
+    <AutoHeight className={className} testId={testId} ease={heightEases === 'always' || leaving !== null}>
       {/* the clip holds only while a view moves: at rest a chart's focus ring and hover marks may reach past the box */}
-      <div className={`relative ${leaving ? 'overflow-x-clip' : ''}`} data-sliding={leaving ? 'true' : undefined}>
+      {/* flow-root: the leaving view is absolute and keeps its top margin inside; the arriving one's must not escape, or the
+          two stand a margin apart */}
+      <div className={`relative flow-root ${leaving ? 'overflow-x-clip' : ''}`} data-sliding={leaving ? 'true' : undefined}>
         {leaving && (
           <div key={leaving.key} aria-hidden inert className="m-slide-out pointer-events-none absolute inset-x-0 top-0" style={shift(leaving.toLeft, false)}>
             {leaving.node}

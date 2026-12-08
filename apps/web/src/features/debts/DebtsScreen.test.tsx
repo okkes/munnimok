@@ -64,11 +64,21 @@ describe('Debts (demo identity)', () => {
     await leg('borrow693', isoDayOffset(-14), -80_000);
     await leg('pay693a', isoDayOffset(-2), 75_000);
     await leg('pay693b', isoDayOffset(-2), 75_000);
+    // created owing nothing: what it borrowed by the day it was made never moved its balance, the repayments after did
+    await repo.upsert('account', 'demo_space', 'even693', { name: 'Loan from family', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 120_000, balanceAsOf: isoDayOffset(-10) });
+    const evenLeg = (id: string, date: string, cents: number) =>
+      repo.upsert('transaction', 'demo_space', id, { accountId: 'even693', date, amountCents: cents, currency: 'EUR', merchant: 'Family', needsReview: 0, catId: 'uncategorized' });
+    await evenLeg('even-borrow-a', isoDayOffset(-12), -70_000);
+    await evenLeg('even-borrow-b', isoDayOffset(-10), -50_000);
+    await evenLeg('even-repay-a', isoDayOffset(-5), 60_000);
+    await evenLeg('even-repay-b', isoDayOffset(-3), 60_000);
     seed.close();
     cleanup();
 
     renderApp('/debts');
     expect((await screen.findByTestId('debt-overpaid-loan693', {}, { timeout: 8000 })).textContent).toBe('Paid back €700.00 too much');
+    // borrowed 1,200 and paid back 1,200: nothing was too much
+    expect(screen.queryByTestId('debt-overpaid-even693')).toBeNull();
     fireEvent.click(screen.getByTestId('debt-card-loan693'));
     expect((await screen.findByTestId('debtdetail-overpaid')).textContent).toMatch(/^Paid back €700\.00 too much.*add up to more than it owed/);
     // one of the two payments of that day carries the whole excess; the other and the draw carry none
@@ -83,6 +93,12 @@ describe('Debts (demo identity)', () => {
     renderApp('/transactions/pay693a');
     await screen.findByTestId('tx-detail-account-row', {}, { timeout: 8000 });
     expect(screen.queryByTestId('tx-detail-loan-overpaid')).toBeNull();
+
+    cleanup();
+    renderApp('/debts/even693');
+    await screen.findByTestId('tx-row-even-repay-b', {}, { timeout: 8000 });
+    expect(screen.queryByTestId('debtdetail-overpaid')).toBeNull();
+    expect(document.querySelector('[data-testid^="debtdetail-over-"]')).toBeNull();
   }, 30_000);
 
   it('the Debts + mints a loan account carrying the whole story', async () => {
