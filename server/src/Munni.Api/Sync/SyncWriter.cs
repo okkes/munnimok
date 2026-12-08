@@ -78,6 +78,37 @@ public sealed class SyncWriter(AppDbContext db)
     }
 }
 
+/// <summary>What a device may stamp a change with. The newest stamp wins for good, so a stamp has to be one the app
+/// could have written: "~~~~" outranked every change that came after it, and a stamp from a far year did the same
+/// and pulled every device's clock there with it.</summary>
+public static partial class ClientHlc
+{
+    /// a wrong time zone or a device that has not set its clock yet stays inside this; a made-up year does not
+    public static readonly TimeSpan Ahead = TimeSpan.FromHours(48);
+
+    private const int WallWidth = 9;
+
+    // a trailing "~" is the app's own "right behind that stamp" (the data folds write it)
+    [System.Text.RegularExpressions.GeneratedRegex("^[0-9a-z]{9}-[0-9a-z]{4}-[A-Za-z0-9_.:-]{1,40}~*$")]
+    private static partial System.Text.RegularExpressions.Regex Shape();
+
+    /// <summary>The stamp as it is kept: unchanged when the app could have written it now, otherwise this moment.
+    /// Never a refusal: a refused op stays in the device's outbox and blocks everything queued behind it.</summary>
+    public static string Admit(string hlc, DateTimeOffset now)
+    {
+        var nowMs = now.ToUnixTimeMilliseconds();
+        if (!Shape().IsMatch(hlc)) return ServerHlc.Encode(nowMs, 0);
+        long wall = 0;
+        foreach (var c in hlc.AsSpan(0, WallWidth)) wall = wall * 36 + (c <= '9' ? c - '0' : c - 'a' + 10);
+        if (wall <= nowMs + (long)Ahead.TotalMilliseconds) return hlc;
+        // the device's own counter and name stay, so its changes of one push keep their order
+        return string.Concat(ServerHlc.Encode(nowMs, 0).AsSpan(0, WallWidth), hlc.AsSpan(WallWidth));
+    }
+
+    public static List<SyncOpDto> Admit(IReadOnlyList<SyncOpDto> ops, DateTimeOffset now) =>
+        [.. ops.Select(op => Admit(op.Hlc, now) is var kept && kept == op.Hlc ? op : op with { Hlc = kept })];
+}
+
 public static class ServerHlc
 {
     public const string DeviceId = "server";

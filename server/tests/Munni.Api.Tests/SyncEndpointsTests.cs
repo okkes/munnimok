@@ -294,6 +294,56 @@ public class SyncEndpointsTests : IClassFixture<SyncApiFactory>
     [InlineData(new[] { 10, 10, 10 }, 3)]
     public void A_page_takes_what_fits_and_always_its_first(int[] sizes, int expected) =>
         Assert.Equal(expected, SyncEndpoints.Fitting(sizes, 100));
+
+    private static string StampAt(DateTimeOffset when, string device) =>
+        string.Concat(ServerHlc.Encode(when.ToUnixTimeMilliseconds(), 0).AsSpan(0, 14), "-", device);
+
+    /// <summary>#668: the newest stamp wins for good. A stamp the app cannot write ("~~~~"), or one from a far year,
+    /// used to outrank every change made after it, the owner's included.</summary>
+    [Theory]
+    [InlineData("~~~~~~~~~~~~~~~~")]
+    [InlineData("zzzzzzzzz-zzzz-devM")]
+    [InlineData("000001765190000123:0000:devM")]
+    public async Task A_made_up_stamp_does_not_outrank_what_is_written_after_it(string forged)
+    {
+        var spaceId = $"space_{Guid.NewGuid():N}";
+        var owner = ClientFor($"stamp-owner-{Guid.NewGuid():N}");
+        var written = StampAt(DateTimeOffset.UtcNow.AddMinutes(-5), "devA");
+        await owner.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("devA", [Op(spaceId, "c1", "name", "original", written)]));
+
+        var poisoned = await owner.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("devM", [Op(spaceId, "c1", "name", "forged", forged)]));
+        // taken, as a change made now: a refusal would block the device's whole outbox
+        Assert.Equal(HttpStatusCode.OK, poisoned.StatusCode);
+
+        var later = StampAt(DateTimeOffset.UtcNow.AddSeconds(5), "devA");
+        await owner.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("devA", [Op(spaceId, "c1", "name", "repaired", later)]));
+
+        var row = Assert.Single((await owner.GetFromJsonAsync<BootstrapResponse>($"/sync/{spaceId}/bootstrap"))!.Rows);
+        Assert.Equal("repaired", row.Data.Deserialize<Dictionary<string, string>>()!["name"]);
+        // what other devices are handed carries no stamp ahead of this clock's reach either
+        var pulled = await owner.GetFromJsonAsync<PullResponse>($"/sync/{spaceId}/pull?since=0");
+        var limit = StampAt(DateTimeOffset.UtcNow.Add(ClientHlc.Ahead), "~");
+        Assert.All(pulled!.Ops, op => Assert.True(string.CompareOrdinal(op.Hlc, limit) < 0, op.Hlc));
+    }
+
+    [Fact]
+    public void A_stamp_the_app_wrote_is_kept_as_it_is()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var own = StampAt(now, "a1b2c3d4e5f6");
+        Assert.Equal(own, ClientHlc.Admit(own, now));
+        // the app's "right behind that stamp", and a device whose clock runs a day ahead
+        Assert.Equal(own + "~", ClientHlc.Admit(own + "~", now));
+        var ahead = StampAt(now.AddHours(24), "a1b2c3d4e5f6");
+        Assert.Equal(ahead, ClientHlc.Admit(ahead, now));
+        Assert.Equal(ServerHlc.Floor, ClientHlc.Admit(ServerHlc.Floor, now));
+
+        // past what a clock can be off by: this moment, with the device's own counter and name
+        var far = string.Concat(StampAt(now.AddDays(400), "x").AsSpan(0, 9), "-00a7-a1b2c3d4e5f6");
+        var kept = ClientHlc.Admit(far, now);
+        Assert.EndsWith("-00a7-a1b2c3d4e5f6", kept);
+        Assert.Equal(ServerHlc.Encode(now.ToUnixTimeMilliseconds(), 0)[..9], kept[..9]);
+    }
 }
 
 public class SyncApiFactory : WebApplicationFactory<Program>
