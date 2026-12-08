@@ -89,6 +89,7 @@ public static class ConnectorPlatform
 
         services.AddSingleton<ConnectorAuth>();
         services.AddScoped<AgentAuth>();
+        services.AddSingleton<EnrollmentThrottle>();
         services.AddSingleton<ConnectorAuthFilter>();
         services.AddSingleton<AdminScopeFilter>();
         services.AddSingleton<AgentAuthFilter>();

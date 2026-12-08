@@ -30,10 +30,11 @@ internal static class AgentApiEndpoints
         root.MapPost("/agent/v1/enroll", (
             EnrollRequest request,
             AgentAuth auth,
+            EnrollmentThrottle throttle,
             ConnectorDbContext db,
             IOptions<ConnectorOptions> options,
             TimeProvider time,
-            CancellationToken ct) => EnrollAsync(request, auth, db, options, time, ct))
+            CancellationToken ct) => EnrollAsync(request, auth, throttle, db, options, time, ct))
         .AddEndpointFilter<ConnectorExceptionFilter>();
 
         var agents = root.MapGroup("/agent/v1")
@@ -129,12 +130,13 @@ internal static class AgentApiEndpoints
     private static async Task<ConnectorJsonResult<EnrollResponse>> EnrollAsync(
         EnrollRequest request,
         AgentAuth auth,
+        EnrollmentThrottle throttle,
         ConnectorDbContext db,
         IOptions<ConnectorOptions> options,
         TimeProvider time,
         CancellationToken ct)
     {
-        var enrollment = await auth.RedeemEnrollmentAsync(request.Code, ct);
+        var enrollment = await throttle.RedeemAsync(() => auth.RedeemEnrollmentAsync(request.Code, ct));
         var token = AgentAuth.NewToken();
         var now = time.GetUtcNow();
 

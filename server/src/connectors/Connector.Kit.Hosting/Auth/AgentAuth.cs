@@ -101,19 +101,23 @@ public sealed class AgentAuth(ConnectorDbContext db, IOptions<ConnectorOptions> 
         await db.SaveChangesAsync(ct);
     }
 
+    /// one conditional update, never a copy read first: after a read, agents presenting one code at once each see it unused
+    /// and all enroll
     public async Task<EnrollmentRow> RedeemEnrollmentAsync(string code, CancellationToken ct)
     {
         var hash = Sign(code);
-        var row = await db.Enrollments.FirstOrDefaultAsync(e => e.CodeHash == hash, ct);
+        var now = time.GetUtcNow();
 
-        if (row is null || row.RedeemedAt is not null || row.ExpiresAt <= time.GetUtcNow())
+        var redeemed = await db.Enrollments
+            .Where(e => e.CodeHash == hash && e.RedeemedAt == null && e.ExpiresAt > now)
+            .ExecuteUpdateAsync(s => s.SetProperty(e => e.RedeemedAt, (DateTimeOffset?)now), ct);
+
+        if (redeemed != 1)
         {
             throw ConnectorException.InvalidRequest("enrollment code is unknown, used or expired");
         }
 
-        row.RedeemedAt = time.GetUtcNow();
-        await db.SaveChangesAsync(ct);
-        return row;
+        return await db.Enrollments.AsNoTracking().SingleAsync(e => e.CodeHash == hash, ct);
     }
 
     public static string NewToken() =>

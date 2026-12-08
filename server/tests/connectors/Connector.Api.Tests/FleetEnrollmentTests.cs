@@ -1,3 +1,4 @@
+using Connector.Kit.Errors;
 using Connector.Kit.Hosting;
 using Connector.Kit.Hosting.Auth;
 using Microsoft.Extensions.DependencyInjection;
@@ -37,6 +38,30 @@ public sealed class FleetEnrollmentTests(ShopApiFactory factory)
         await RedeemAsync(code);
 
         await Assert.ThrowsAnyAsync<Exception>(() => RedeemAsync(code));
+    }
+
+    // pooled replicas start together after a deploy and all present the one standing code
+    [Fact]
+    public async Task Replicas_redeeming_one_seeding_at_the_same_moment_enroll_only_one_of_them()
+    {
+        var code = $"AGNT-RACE-{Guid.NewGuid():N}"[..24];
+        await SeedAsync(code);
+
+        var outcomes = await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ =>
+        {
+            await Task.Yield();
+            try
+            {
+                await RedeemAsync(code);
+                return true;
+            }
+            catch (ConnectorException)
+            {
+                return false;
+            }
+        }));
+
+        Assert.Single(outcomes, redeemed => redeemed);
     }
 
     [Fact]
