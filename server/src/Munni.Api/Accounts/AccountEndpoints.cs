@@ -54,7 +54,8 @@ public static class AccountEndpoints
         var existing = await db.FeedSpaces.FindAsync(request.FeedSpaceId);
         if (existing is not null)
         {
-            if (existing.OwnerUserId == me)
+            // a co-owner's own consent covers the account (#240): their import lands in the joint feed, not a private copy
+            if (await FeedAccess.IsFeedOwner(db, me, existing.Id))
                 return Results.Ok(new RegisterFeedResponse(existing.Id, true));
 
             // an ORPHANED feed (owner row gone) is claimable, else re-importing after a wipe 409s forever on one's own IBAN.
