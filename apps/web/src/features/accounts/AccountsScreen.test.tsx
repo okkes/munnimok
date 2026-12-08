@@ -1310,11 +1310,16 @@ describe('AccountsScreen (demo identity)', () => {
       },
     });
     await screen.findByTestId('screen-accounts');
+    // the preview decides its ticks from the accounts the screen knows when the file is picked
+    await screen.findAllByText('ING Betaal');
     const input = screen.getByTestId('accounts-import-input') as HTMLInputElement;
     Object.defineProperty(input, 'files', { value: [new File([CAMT_FIXTURE], 'statement.xml', { type: 'text/xml' })] });
     fireEvent.change(input);
     // a statement for a bank-fed account starts unticked: the person opts in
-    fireEvent.click(await screen.findByTestId('import-select-0'));
+    const tick = (await screen.findByTestId('import-select-0')) as HTMLInputElement;
+    expect(tick.checked).toBe(false);
+    fireEvent.click(tick);
+    await waitFor(() => expect(tick.checked).toBe(true));
     fireEvent.click(screen.getByTestId('import-run'));
 
     await screen.findByTestId('import-result', {}, { timeout: 10_000 });
