@@ -355,7 +355,6 @@ public static partial class ConnectorRelayEndpoints
         HttpContext http,
         ConnectorRelay relay,
         ConnectorDisconnector disconnector,
-        IValidator<ConnectorDisconnectRequest> validator,
         CancellationToken ct)
     {
         if (request?.Bundle is { Length: > ConnectorLoginRequest.BundleMaximumLength })
@@ -363,6 +362,7 @@ public static partial class ConnectorRelayEndpoints
             return Results.BadRequest(new { error = "bundle too large" });
         }
         // the body may be empty, which the shared validation filter refuses
+        var validator = http.RequestServices.GetRequiredService<IValidator<ConnectorDisconnectRequest>>();
         if (request is not null && await validator.ValidateAsync(request, ct) is { IsValid: false } invalid)
         {
             return Results.ValidationProblem(invalid.ToDictionary());

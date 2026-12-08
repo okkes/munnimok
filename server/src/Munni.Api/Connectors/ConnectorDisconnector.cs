@@ -75,8 +75,8 @@ public sealed class ConnectorDisconnector(ConnectorRelay relay, ILogger<Connecto
         return forgotten;
     }
 
-    // an ended sign-in took its binding along, so only the connection id the app names still reaches its references;
-    // a connection bound under any session is one the person may still use
+    // an ended sign-in took its binding along, so only the connection id the app names still reaches its references,
+    // and a connection bound under any session is one the person may still use
     public async Task<int> ForgetConnectionAsync(Guid userId, string provider, string connectionId, CancellationToken ct = default)
     {
         if (await relay.Db.ConnectorSessions.AnyAsync(s => s.UserId == userId && s.ConnectionId == connectionId, ct)) return 0;
