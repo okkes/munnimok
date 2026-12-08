@@ -572,7 +572,7 @@ describe('Splits', () => {
     await waitFor(() => expect(text('split-event-row')).toBe('Rome weekend'));
     expect((await check.events.get('ev-ski'))?.splitId ?? null).toBeNull();
     // unticked, it keeps its place instead of vanishing under the finger
-    expect(screen.getByTestId('split-event-ev-ski').getAttribute('aria-pressed')).toBe('false');
+    await waitFor(() => expect(screen.getByTestId('split-event-ev-ski').getAttribute('aria-pressed')).toBe('false'));
     check.close();
     fireEvent.click(screen.getByTestId('split-events-done'));
     // nothing of this goes to the server: it is the space's own
