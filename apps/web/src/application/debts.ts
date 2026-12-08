@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useSpaceAccounts } from './transactions';
 import { visibleAccounts } from '@/db/joined';
-import { isDebtTracked, loanOverpaidCents, loanProgress, loanRemainingCents, paidOffYear } from '@/domain/debts';
+import { isDebtTracked, loanProgress, loanRemainingCents, paidOffYear } from '@/domain/debts';
 import { isRetiredDefault } from '@/domain/defaultAccounts';
 import type { StorageBackend } from '@/db/backend';
 import type { AccountRow } from '@/db/types';
@@ -26,8 +26,6 @@ export interface LoanStatus {
   account: AccountRow;
   remainingCents: number;
   progress: number;
-  /** #693: what was paid back beyond what it owed */
-  overpaidCents: number;
   /** #697: the year it was marked paid off; null while open (or unknown) */
   paidOffYear: number | null;
 }
@@ -44,7 +42,6 @@ export function useLoanStatuses(): LoanStatus[] | undefined {
         account,
         remainingCents,
         progress: loanProgress(account, remainingCents),
-        overpaidCents: loanOverpaidCents(account),
         paidOffYear: paidOffYear(account),
       };
     });
