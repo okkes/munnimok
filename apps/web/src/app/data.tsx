@@ -26,6 +26,7 @@ import { LOGTO_WIPE_KEY, clearStaleLogtoState } from '@/lib/authState';
 import { clearQueryCache } from '@/db/useQuery';
 import { forgetNavCache } from '@/features/navigation/navCache';
 import { adoptedStoreKeys } from '@/features/auth/offlineProfiles';
+import { markDeviceDisconnected } from '@/features/auth/deviceDisconnected';
 import { identityKey, useSession } from './session';
 import type { Identity } from './session';
 import { useEvicted } from './evicted';
@@ -645,6 +646,8 @@ async function wipeRevokedDevice(identity: Identity): Promise<void> {
   await destroyIdentityData(identity);
   // the next sign-in here is a new device to the server: the old id stays refused
   forgetDeviceId();
+  // only once the erase held: the sign-in screen tells the person their data here is gone
+  markDeviceDisconnected();
   globalThis.location.assign('/#/login');
 }
 
