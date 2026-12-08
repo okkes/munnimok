@@ -1811,6 +1811,8 @@ export const en = {
   'events.archivedPill': 'Archived',
   'events.peek': 'Preview event',
   'events.peekTotal': '{amount} · {n} payments',
+  'events.showArchived': 'Show archived events ({n})',
+  'events.hideArchived': 'Hide archived events',
   'events.addTxs': 'Add',
   'events.linkedOne': 'Linked',
   'events.linkedMany': '{n} linked',

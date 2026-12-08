@@ -1813,6 +1813,8 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'events.archivedPill': 'Arşivlendi',
   'events.peek': 'Etkinliği önizle',
   'events.peekTotal': '{amount} · {n} ödeme',
+  'events.showArchived': 'Arşivlenen etkinlikleri göster ({n})',
+  'events.hideArchived': 'Arşivlenen etkinlikleri gizle',
   'events.addTxs': 'Ekle',
   'events.linkedOne': 'Bağlantılı',
   'events.linkedMany': '{n} bağlantılı',
