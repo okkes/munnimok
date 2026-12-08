@@ -84,6 +84,8 @@ internal static class SplitRules
         picture.StartsWith("data:image/", StringComparison.Ordinal) || (picture.StartsWith("/events/", StringComparison.Ordinal) && picture.Length <= 64);
     /// <summary>A receipt photo is stored as the app took it (2048 px JPEG).</summary>
     public const int MaxReceiptLength = 3_000_000;
+    /// a trillion of the currency's units: beyond any real shared expense, even in the weakest currencies, and far from a long's end
+    public const long MaxEntryCents = 100_000_000_000_000;
     public static readonly TimeSpan DeleteCountdown = TimeSpan.FromDays(7);
 
     public static bool IsDay(string? value) =>
@@ -144,7 +146,8 @@ internal static class SplitRules
         switch (request.ShareMode)
         {
             case "percent":
-                if (given.Count == 0 || given.Any(s => s.Pct is null or < 0) || given.Sum(s => s.Pct ?? 0m) != 100m) return ([], "", "percentages must add up to 100");
+                // each capped before the sum: two near decimal's end overflow it
+                if (given.Count == 0 || given.Any(s => s.Pct is null or < 0 or > 100) || given.Sum(s => s.Pct ?? 0m) != 100m) return ([], "", "percentages must add up to 100");
                 return (PercentShares(request.AmountCents, given), "percent", null);
             case "exact":
                 if (given.Count == 0 || given.Any(s => s.Cents < 0) || given.Sum(s => s.Cents) != request.AmountCents) return ([], "", "shares must add up");
@@ -158,10 +161,11 @@ internal static class SplitRules
 
     public static string? EntryError(EntryRequest request)
     {
-        if (request.AmountCents <= 0 || string.IsNullOrWhiteSpace(request.Description) || request.Description.Length > 120) return "invalid entry";
+        if (request.AmountCents is <= 0 or > MaxEntryCents || request.Shares?.Any(s => s.Cents > MaxEntryCents) == true) return "invalid entry";
+        if (string.IsNullOrWhiteSpace(request.Description) || request.Description.Length > 120) return "invalid entry";
         if (request.Kind is not (SplitWords.Expense or SplitWords.Payment)) return "invalid kind";
         if (!IsDay(request.Date)) return "invalid date";
-        if (request.OriginalCurrency is not null && (!IsCurrency(request.OriginalCurrency) || request.OriginalCents is null or <= 0)) return "invalid original amount";
+        if (request.OriginalCurrency is not null && (!IsCurrency(request.OriginalCurrency) || request.OriginalCents is null or <= 0 or > MaxEntryCents)) return "invalid original amount";
         // an empty text is the word for "take the photo off"
         if (request.Receipt is { Length: > 0 } photo && (photo.Length > MaxReceiptLength || !photo.StartsWith("data:image/", StringComparison.Ordinal))) return "invalid receipt";
         return null;
@@ -231,12 +235,12 @@ internal static class SplitStore
     public static async Task<string?> NameOfAsync(AppDbContext db, Guid userId, CancellationToken ct) =>
         (await db.Users.FindAsync([userId], ct))?.DisplayName;
 
-    public static Dictionary<Guid, long> Balances(IEnumerable<SplitEntry> entries) =>
+    public static Dictionary<Guid, Int128> Balances(IEnumerable<SplitEntry> entries) =>
         SplitSettlement.Balances(entries.Select(e => (e.PaidByUserId, e.AmountCents, (IReadOnlyList<SplitShareDto>)SplitRules.SharesOf(e))));
 
     public static SplitSummaryDto Summary(Split split, SplitMember me, int memberCount, IReadOnlyCollection<SplitEntry> entries) =>
         new(split.Id, split.Name, split.Currency, split.Status, me.Role, me.State, split.Picture,
             split.StartDate, split.EndDate, me.AttachedSpaceId, me.AttachedEventId, memberCount, entries.Count,
-            entries.Where(e => e.Kind == SplitWords.Expense).Sum(e => e.AmountCents),
-            Balances(entries).GetValueOrDefault(me.UserId), split.DeleteAt);
+            SplitSettlement.Saturated(entries.Where(e => e.Kind == SplitWords.Expense).Aggregate(Int128.Zero, (total, e) => total + e.AmountCents)),
+            SplitSettlement.Saturated(Balances(entries).GetValueOrDefault(me.UserId)), split.DeleteAt);
 }

@@ -77,7 +77,7 @@ internal static class SplitSettleEndpoints
         var owner = await SplitStore.NameOfAsync(db, me.UserId, ct);
         foreach (var member in await db.SplitMembers.Where(m => m.SplitId == splitId && m.UserId != me.UserId).Select(m => m.UserId).ToListAsync(ct))
         {
-            await push.NotifySplitAsync([member], "settled", split, owner, balances.GetValueOrDefault(member), ct);
+            await push.NotifySplitAsync([member], "settled", split, owner, SplitSettlement.Saturated(balances.GetValueOrDefault(member)), ct);
         }
         return Results.Ok(new { id = splitId, status = split.Status });
     }

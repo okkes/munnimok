@@ -121,6 +121,8 @@ internal static class SplitInviteEndpoints
     private static async Task<IResult> AcceptAsync(string token, AcceptInviteRequest? request, AppDbContext db, PushNotifier push, HttpContext http, TimeProvider time, CancellationToken ct)
     {
         var me = http.GetUserId();
+        // the use count is read and written under one hold per link: parallel accepts each passed the check before any saved
+        using var held = await KeyedLock.AcquireAsync($"split-link:{token}", ct);
         var found = await LinkAsync(db, token, time, ct);
         if (found is null) return Results.NotFound();
         var (link, split, works) = found.Value;
