@@ -109,6 +109,18 @@ export async function releaseAccountReferences(
   return released;
 }
 
+/** what a row that names `fromAccountId` (itself or in a part) holds once it names `toAccountId`; null when it names neither */
+function repointedFields(row: StoredRow, fromAccountId: string, toAccountId: string): TxTransformFields | null {
+  const splits = splitsOf(row) ?? [];
+  const rowHit = linkedOf(row) === fromAccountId;
+  const partHit = splits.some((part) => part.linkedAccountId === fromAccountId);
+  if (!rowHit && !partHit) return null;
+  const fields: TxTransformFields = {};
+  if (rowHit) fields.linkedAccountId = toAccountId;
+  if (partHit) fields.splits = splits.map((part) => (part.linkedAccountId === fromAccountId ? { ...part, linkedAccountId: toAccountId } : part));
+  return fields;
+}
+
 /** #238: an account merged into another hands every reference over (row, part, recurring); the review state stays */
 export async function repointAccountReferences(
   store: StorageBackend,
@@ -119,13 +131,8 @@ export async function repointAccountReferences(
 ): Promise<number> {
   let moved = 0;
   for (const row of await storedRows(store, spaceId)) {
-    const splits = splitsOf(row) ?? [];
-    const rowHit = linkedOf(row) === fromAccountId;
-    const partHit = splits.some((part) => part.linkedAccountId === fromAccountId);
-    if (!rowHit && !partHit) continue;
-    const fields: TxTransformFields = {};
-    if (rowHit) fields.linkedAccountId = toAccountId;
-    if (partHit) fields.splits = splits.map((part) => (part.linkedAccountId === fromAccountId ? { ...part, linkedAccountId: toAccountId } : part));
+    const fields = repointedFields(row, fromAccountId, toAccountId);
+    if (!fields) continue;
     await writeTxTransform(
       repo,
       {

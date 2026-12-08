@@ -338,6 +338,12 @@ async function importTargetAccountId(store: StorageBackend, feedId: string, iban
   return bankOwnsCanonical ? importAccountId(iban) : canonicalId;
 }
 
+/** a file kept beside the bank's account says whether the Accounts merge offer can take its rows */
+const withMergeOffer = (attachment: Attachment, stmt: ParsedStatement): Attachment & Pick<ImportPlanAccount, 'mergeable'> =>
+  attachment.besideName === undefined
+    ? attachment
+    : { ...attachment, mergeable: stmt.entries.some((entry) => isImportedRow({ importRef: entry.ref })) };
+
 // raw facts go once into the account's feed space; the space gets the txMeta overlay, an accountLink only if attached (#204)
 async function importIntoFeeds(
   repo: Repo,
@@ -390,8 +396,7 @@ async function importIntoFeeds(
       accountId,
       accountName: account?.name ?? `Bank · ${iban.slice(-4)}`,
       isNew: !account,
-      ...attachment,
-      ...(attachment.besideName === undefined ? {} : { mergeable: stmt.entries.some((entry) => isImportedRow({ importRef: entry.ref })) }),
+      ...withMergeOffer(attachment, stmt),
       txCount,
     });
   }
