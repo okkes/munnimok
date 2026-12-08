@@ -2,6 +2,7 @@ using System.Threading.RateLimiting;
 using Sentry.AspNetCore;
 using FluentValidation;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -150,6 +151,8 @@ else
 }
 // operator routes (/admin, /control, the catalog publish): the token must carry the `admin` scope
 builder.Services.AddAuthorizationBuilder()
+    // signed in unless a route says AllowAnonymous: a new endpoint is never public because its author forgot a line
+    .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
     .AddPolicy(AdminScope.Policy, policy => policy
         .RequireAuthenticatedUser()
         .RequireAssertion(context => AdminScope.HasAdminScope(context.User)))
@@ -223,6 +226,8 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     await SpaceErasure.SweepAsync(migrated, app.Logger, CancellationToken.None);
 }
 
+app.UseSecurityHeaders();
+
 // handled errors keep their CORS headers — unhandled exceptions wipe the
 // response and the browser misreports them as CORS failures
 app.UseExceptionHandler(errorApp => errorApp.Run(async http =>
@@ -242,8 +247,12 @@ app.Use(async (http, next) =>
     await UserResolution.ResolveUser(http, db, () => next(http));
 });
 
-app.MapOpenApi();
-app.MapScalarApiReference(options => options.WithTitle("munni API"));
+// every deployed environment runs as Production: there the full route list would be a map for whoever asks
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi().AllowAnonymous();
+    app.MapScalarApiReference(options => options.WithTitle("munni API")).AllowAnonymous();
+}
 
 app.MapGet("/health", () => Results.Ok(new
 {
@@ -269,7 +278,7 @@ app.MapGet("/health", () => Results.Ok(new
         // invitation-only sign-up: the web app closes its own sign-up door and points at the invitation
         inviteOnly = app.Configuration.GetValue<bool>(AdminInvitationEndpoints.InviteOnlyKey),
     },
-}));
+})).AllowAnonymous();
 app.MapSync();
 app.MapDevices();
 app.MapSocial();

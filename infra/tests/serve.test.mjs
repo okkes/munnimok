@@ -169,7 +169,7 @@ test('services (#560): every service of a platform with the address to open — 
   assert.equal(byKey.admin.url, 'http://localhost:8381');
   assert.equal(byKey.lab.url, 'http://localhost:8388');
   assert.equal(byKey.api.url, 'http://localhost:8382/health');
-  assert.equal(byKey.apiDocs.url, 'http://localhost:8382/scalar', 'a page of a service worth its own link');
+  assert.equal(byKey.apiDocs, undefined, 'no API reference link: this computer\'s environments run the api as Production too');
   assert.equal(byKey.logtoAdmin.name, 'Logto console');
   assert.equal(byKey.connector, undefined, 'no control plane host where the environment runs no connectors');
 
