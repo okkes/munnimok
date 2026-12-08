@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
 import { useLang } from '@/i18n';
 import { useData } from '@/app/data';
@@ -156,6 +157,8 @@ function DeviceRowText({ device, label, mine }: Readonly<Pick<RowProps, 'device'
 
 function RowActions({ device, mine, onRename, onRevoke }: Readonly<Pick<RowProps, 'device' | 'mine' | 'onRename' | 'onRevoke'>>) {
   const { t } = useLang();
+  // a disconnected device erases itself on its next connection and signs in again as a new one: its name has no use left
+  if (device.revoked) return null;
   return (
     <>
       <button
@@ -166,7 +169,7 @@ function RowActions({ device, mine, onRename, onRevoke }: Readonly<Pick<RowProps
       >
         <Icon name="pencil-outline" size={17} />
       </button>
-      {!mine && !device.revoked && (
+      {!mine && (
         <button
           aria-label={t('devices.disconnect')}
           data-testid={`device-revoke-${device.id}`}
@@ -211,6 +214,31 @@ function DeviceRow(props: Readonly<RowProps>) {
       {platformIcon}
       <DeviceRowText device={device} label={props.label} mine={mine} />
       {!selecting && <RowActions {...props} />}
+    </div>
+  );
+}
+
+// the fold is the screen's state, not the list's: a refresh leaves it as it was
+function DisconnectedFold({ count, children }: Readonly<{ count: number; children: ReactNode }>) {
+  const { t } = useLang();
+  const [open, setOpen] = useState(false);
+  if (count === 0) return null;
+  return (
+    <div className="mt-3" data-testid="devices-disconnected">
+      <button
+        data-testid="devices-disconnected-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="m-tap flex w-full items-center gap-2 border-none bg-transparent px-1 py-1.5 text-left text-[12px] font-medium text-ink-4"
+      >
+        <Icon name={open ? 'chevron-up' : 'chevron-down'} size={14} />
+        {open ? t('devices.hideDisconnected') : t('devices.showDisconnected', { n: count })}
+      </button>
+      {open && (
+        <div className="mt-1.5 overflow-hidden rounded-card border border-line bg-surface" data-testid="devices-disconnected-list">
+          {children}
+        </div>
+      )}
     </div>
   );
 }
@@ -321,6 +349,24 @@ export function DevicesScreen() {
   };
 
   const bulk = bulkCopy(t, select.chosen.length);
+  const live = (devices ?? []).filter((device) => !device.revoked);
+  const gone = (devices ?? []).filter((device) => device.revoked);
+  const row = (device: DeviceDto) => (
+    <DeviceRow
+      key={device.id}
+      device={device}
+      label={displayNames.get(device.id) ?? logName(device)}
+      mine={device.id === myId}
+      selecting={select.selecting}
+      selected={select.chosen.includes(device.id)}
+      onToggle={() => select.toggle(device.id)}
+      onRename={() => {
+        setRenaming(device);
+        setName(logName(device));
+      }}
+      onRevoke={() => setRevoking(device)}
+    />
+  );
 
   return (
     <div className="m-fade flex h-full flex-col" data-testid="screen-devices">
@@ -350,24 +396,10 @@ export function DevicesScreen() {
           </output>
         )}
         <div className="overflow-hidden rounded-card border border-line bg-surface" data-testid="devices-list">
-          {(devices ?? []).map((device) => (
-            <DeviceRow
-              key={device.id}
-              device={device}
-              label={displayNames.get(device.id) ?? logName(device)}
-              mine={device.id === myId}
-              selecting={select.selecting}
-              selected={select.chosen.includes(device.id)}
-              onToggle={() => select.toggle(device.id)}
-              onRename={() => {
-                setRenaming(device);
-                setName(logName(device));
-              }}
-              onRevoke={() => setRevoking(device)}
-            />
-          ))}
-          {devices?.length === 0 && <div className="px-4 py-6 text-center text-[12px] text-ink-4">—</div>}
+          {live.map(row)}
+          {devices !== null && live.length === 0 && <div className="px-4 py-6 text-center text-[12px] text-ink-4">—</div>}
         </div>
+        <DisconnectedFold count={gone.length}>{gone.map(row)}</DisconnectedFold>
       </div>
 
       {select.selecting && (

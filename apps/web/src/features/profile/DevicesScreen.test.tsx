@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { USER_TEST_DB, renderAppAsUser } from '@/test/harness';
 import { getDeviceId } from '@/db/device';
@@ -47,6 +47,8 @@ describe('DevicesScreen (logged-in devices)', () => {
     expect(screen.getByTestId('device-this')).toBeTruthy();
     expect(screen.queryByTestId(`device-revoke-${getDeviceId()}`)).toBeNull();
     expect(screen.getByTestId(`device-revoke-${otherDevice.id}`)).toBeTruthy();
+    // nothing disconnected, nothing to fold
+    expect(screen.queryByTestId('devices-disconnected-toggle')).toBeNull();
 
     fireEvent.click(screen.getByTestId(`device-rename-${otherDevice.id}`));
     const input = (await screen.findByTestId('device-name-input', {}, { timeout: 5000 })) as HTMLInputElement;
@@ -133,6 +135,49 @@ describe('DevicesScreen (logged-in devices)', () => {
     expect(screen.getByTestId(`device-row-${otherDevice.id}`)).toBeTruthy();
   }, 20_000);
 
+  it('folds the disconnected devices away behind one row, and a refresh leaves the fold as it was (#685)', async () => {
+    let calls = 0;
+    renderAppAsUser('/devices', {
+      api: {
+        'GET /me/devices': () => {
+          calls += 1;
+          return [
+            { ...otherDevice, id: getDeviceId(), platform: 'web' },
+            otherDevice,
+            { ...otherDevice, id: 'gone-a', revoked: true },
+            { ...otherDevice, id: 'gone-b', platform: 'ios', revoked: true },
+            ...(calls > 1 ? [{ ...otherDevice, id: 'gone-c', revoked: true }] : []),
+          ];
+        },
+      },
+    });
+
+    const toggle = await screen.findByTestId('devices-disconnected-toggle', {}, { timeout: 5000 });
+    expect(toggle.textContent).toBe('Show disconnected devices (2)');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByTestId('device-row-gone-a')).toBeNull();
+    expect(within(screen.getByTestId('devices-list')).getByTestId(`device-row-${otherDevice.id}`)).toBeTruthy();
+
+    fireEvent.click(toggle);
+    const folded = await screen.findByTestId('devices-disconnected-list', {}, { timeout: 5000 });
+    expect(within(folded).getByTestId('device-row-gone-b').textContent).toContain('Disconnected');
+    expect(screen.getByTestId('devices-disconnected-toggle').textContent).toBe('Hide disconnected devices');
+    // it erases itself on its next connection: no rename, no second disconnect
+    expect(screen.queryByTestId('device-rename-gone-a')).toBeNull();
+    expect(screen.queryByTestId('device-revoke-gone-a')).toBeNull();
+
+    await waitFor(() => expect(screen.queryByTestId('devices-refreshing')).toBeNull(), { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('devices-refresh'));
+    // the refreshed list lands in the fold that stayed open
+    await waitFor(() => expect(within(screen.getByTestId('devices-disconnected-list')).getByTestId('device-row-gone-c')).toBeTruthy(), {
+      timeout: 5000,
+    });
+    expect(screen.getByTestId('devices-disconnected-toggle').getAttribute('aria-expanded')).toBe('true');
+
+    fireEvent.click(screen.getByTestId('devices-disconnected-toggle'));
+    await waitFor(() => expect(screen.queryByTestId('devices-disconnected-list')).toBeNull(), { timeout: 5000 });
+  }, 20_000);
+
   it('selects every other device but never this one, and the confirmation names the count (#685)', async () => {
     const revoked = new Set<string>();
     renderAppAsUser('/devices', {
@@ -149,9 +194,13 @@ describe('DevicesScreen (logged-in devices)', () => {
       },
     });
 
-    fireEvent.click(await screen.findByTestId('devices-select', {}, { timeout: 5000 }));
+    // unfolded, the disconnected one is in view and still never ticks
+    fireEvent.click(await screen.findByTestId('devices-disconnected-toggle', {}, { timeout: 5000 }));
+    await screen.findByTestId('device-row-gone-c', {}, { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('devices-select'));
     await screen.findByTestId('devices-selected-count', {}, { timeout: 5000 });
     expect(screen.queryByTestId(`device-tick-${getDeviceId()}`)).toBeNull();
+    expect(screen.getByTestId('device-row-gone-c').getAttribute('aria-pressed')).toBeNull();
     expect(screen.queryByTestId('device-tick-gone-c')).toBeNull();
     expect(screen.getByTestId(`device-row-${getDeviceId()}`).getAttribute('role')).toBeNull();
     expect(screen.queryByTestId('device-revoke-phone-a')).toBeNull();
@@ -166,9 +215,16 @@ describe('DevicesScreen (logged-in devices)', () => {
     expect(body.textContent).toContain('erased the next time it connects');
 
     fireEvent.click(screen.getByTestId('devices-bulk-confirm-confirm'));
-    // every one went: select mode ends and the rows read as disconnected
+    // every one went: select mode ends and the rows move to the disconnected ones, the fold still open
     await waitFor(() => expect(screen.queryByTestId('devices-bulk-disconnect')).toBeNull(), { timeout: 5000 });
-    await waitFor(() => expect(screen.getByTestId('device-row-phone-b').textContent).toContain('Disconnected'), { timeout: 5000 });
+    await waitFor(
+      () =>
+        expect(within(screen.getByTestId('devices-disconnected-list')).getByTestId('device-row-phone-b').textContent).toContain(
+          'Disconnected',
+        ),
+      { timeout: 5000 },
+    );
+    expect(within(screen.getByTestId('devices-list')).queryByTestId('device-row-phone-a')).toBeNull();
     expect([...revoked].sort()).toEqual(['phone-a', 'phone-b']);
   }, 20_000);
 
@@ -198,7 +254,9 @@ describe('DevicesScreen (logged-in devices)', () => {
 
     const result = await screen.findByTestId('devices-bulk-result', {}, { timeout: 5000 });
     expect(result.textContent).toContain('Disconnected 2 of 3');
-    await waitFor(() => expect(screen.getByTestId('device-row-phone-a').textContent).toContain('Disconnected'), { timeout: 5000 });
+    // the two that went fold away with the disconnected ones
+    await waitFor(() => expect(screen.getByTestId('devices-disconnected-toggle').textContent).toContain('(2)'), { timeout: 5000 });
+    expect(within(screen.getByTestId('devices-list')).queryByTestId('device-row-phone-a')).toBeNull();
     expect(screen.getByTestId('devices-selected-count').textContent).toBe('1 selected');
     expect(screen.getByTestId('device-row-phone-b').getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByTestId('devices-bulk-disconnect').textContent).toContain('(1)');

@@ -13,6 +13,7 @@ import { DexieBackend } from '@/db/backend';
 import { writeTxTransform } from '@/db/joined';
 import { defaultAccountId, retireDefaultAccounts } from '@/application/defaultAccounts';
 import { settlePristineLoans } from '@/application/loanBalance';
+import { wasDeviceDisconnected } from '@/features/auth/deviceDisconnected';
 import { mirrorTxId } from '@/domain/feedIds';
 import type { Op } from '@/sync/merge';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
@@ -165,6 +166,8 @@ describe('DataProvider startup (local-first)', () => {
         await waitFor(() => expect(held.unsubscribe).toHaveBeenCalled());
         expect(useSession.getState().identity).toBeNull();
         expect(askedToForget(fetchMock)).toBe(false);
+        // a sign-out of one's own leaves the sign-in screen nothing to explain
+        expect(wasDeviceDisconnected()).toBe(false);
       } finally {
         held.remove();
       }
@@ -182,12 +185,15 @@ describe('DataProvider startup (local-first)', () => {
         await screen.findByTestId('screen-home', {}, { timeout: 5000 });
         const { getDeviceId } = await import('@/db/device');
         const disconnected = getDeviceId();
+        expect(wasDeviceDisconnected()).toBe(false);
         globalThis.dispatchEvent(new CustomEvent('munni:device-revoked'));
         await waitFor(() => expect(held.unsubscribe).toHaveBeenCalled());
         await waitFor(() => expect(assign).toHaveBeenCalledWith('/#/login'));
         expect(askedToForget(fetchMock)).toBe(false);
         // #685: the server refuses the disconnected id for good — the next sign-in here comes as a new device
         expect(getDeviceId()).not.toBe(disconnected);
+        // #685: the sign-in screen it lands on (the page may reload on the way) learns why
+        expect(wasDeviceDisconnected()).toBe(true);
       } finally {
         assign.mockRestore();
         held.remove();
