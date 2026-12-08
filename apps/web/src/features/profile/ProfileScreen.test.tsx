@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readSessionIdentity } from '@/app/session';
 import { MunniDB } from '@/db/schema';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
+import { Avatar } from './ProfileScreen';
 
 // demo identity is fully local: profile edits must not touch the network
 const fetchSpy = vi.fn(() => Promise.reject(new Error('network disabled in test')));
@@ -172,4 +173,17 @@ describe('ProfileScreen (user identity, scripted server)', () => {
     await screen.findByText('Saved');
     expect(screen.queryByTestId('profile-save-refused')).toBeNull();
   }, 15_000);
+});
+
+describe('Avatar — a preset another person wrote', () => {
+  it('wears the preset colour only when it is a plain colour, so nothing in it is ever fetched', () => {
+    render(<Avatar picture="cat|#E67E22" />);
+    expect(screen.getByTestId('profile-avatar').getAttribute('style')).toContain('#E67E22');
+    cleanup();
+
+    render(<Avatar picture="cat|url(https://tracker.example/p.png) 0 0 / 1px #0000" />);
+    const style = screen.getByTestId('profile-avatar').getAttribute('style') ?? '';
+    expect(style).not.toContain('url(');
+    expect(style).not.toContain('tracker.example');
+  });
 });

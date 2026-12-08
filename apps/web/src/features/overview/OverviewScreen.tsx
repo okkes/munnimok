@@ -1,3 +1,4 @@
+import { ownPicture } from '@/lib/image';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@/db/useQuery';
 import { useNavigate, useParams } from '@tanstack/react-router';
@@ -164,8 +165,8 @@ export function OverviewScreen() {
                 onClick={() => void navigate({ to: '/goals/$goalId', params: { goalId: goal.id } })}
                 className="m-tap mt-2 flex w-full items-center gap-3 border-t border-line-2 bg-transparent pt-2 text-left"
               >
-                {goal.picture ? (
-                  <img src={goal.picture} alt="" className="h-9 w-9 shrink-0 rounded-xl object-cover" />
+                {ownPicture(goal.picture) ? (
+                  <img src={ownPicture(goal.picture)} alt="" className="h-9 w-9 shrink-0 rounded-xl object-cover" />
                 ) : (
                   <Tile icon={goal.icon ?? 'flag-outline'} />
                 )}

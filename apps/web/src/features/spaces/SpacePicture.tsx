@@ -1,3 +1,4 @@
+import { ownPicture } from '@/lib/image';
 import type { SpaceRow } from '@/db/types';
 import { focusStyle } from '@/lib/imageFocus';
 import { Picture } from '@/ui/Picture';
@@ -6,7 +7,7 @@ import { Picture } from '@/ui/Picture';
 export function SpacePicture({ space, className }: Readonly<{ space: Pick<SpaceRow, 'picture' | 'pictureFocus'>; className: string }>) {
   return (
     <span className={`inline-block shrink-0 overflow-hidden rounded-full ${className}`} data-testid="space-picture">
-      <Picture src={space.picture ?? ''} className="h-full w-full object-cover" style={focusStyle(space.pictureFocus)} />
+      <Picture src={ownPicture(space.picture) ?? ''} className="h-full w-full object-cover" style={focusStyle(space.pictureFocus)} />
     </span>
   );
 }
