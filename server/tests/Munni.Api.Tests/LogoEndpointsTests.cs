@@ -59,11 +59,12 @@ public class LogoApiFactory : WebApplicationFactory<Program>
 // #678: the search runs on the server with the secret key; a client only ever sees the publishable token
 public class LogoEndpointsTests
 {
-    private static HttpClient ClientFor(LogoApiFactory factory)
+    private static HttpClient ClientFor(LogoApiFactory factory, string? scope = null)
     {
         var client = factory.CreateClient();
-        client.DefaultRequestHeaders.Add("X-User-Sub", "logo-user");
+        client.DefaultRequestHeaders.Add("X-User-Sub", scope is null ? "logo-user" : "logo-operator");
         client.DefaultRequestHeaders.Add("X-Munni-Device", "test-device");
+        if (scope is not null) client.DefaultRequestHeaders.Add("X-User-Scope", scope);
         return client;
     }
 
@@ -83,7 +84,7 @@ public class LogoEndpointsTests
 
         var health = await client.GetFromJsonAsync<JsonElement>("/health");
         Assert.True(health.GetProperty("capabilities").GetProperty("logos").GetBoolean());
-        var verdict = await client.GetStringAsync("/logos/health");
+        var verdict = await ClientFor(factory, "admin").GetStringAsync("/logos/health");
         Assert.DoesNotContain("sk_test_secret", verdict);
         Assert.DoesNotContain("pk_test_public", verdict);
         Assert.Equal("ok", JsonSerializer.Deserialize<JsonElement>(verdict).GetProperty("search").GetString());
@@ -100,7 +101,7 @@ public class LogoEndpointsTests
         var health = await client.GetFromJsonAsync<JsonElement>("/health");
         Assert.False(health.GetProperty("capabilities").GetProperty("logos").GetBoolean());
 
-        var verdict = await client.GetStringAsync("/logos/health");
+        var verdict = await ClientFor(factory, "admin").GetStringAsync("/logos/health");
         Assert.DoesNotContain("sk_swapped_secret", verdict);
         var read = JsonSerializer.Deserialize<JsonElement>(verdict);
         Assert.True(read.GetProperty("publicLooksSwapped").GetBoolean());
@@ -115,9 +116,18 @@ public class LogoEndpointsTests
         var client = ClientFor(factory);
 
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/logos/search?q=streamo")).StatusCode);
-        var read = await client.GetFromJsonAsync<JsonElement>("/logos/health");
+        var read = await ClientFor(factory, "admin").GetFromJsonAsync<JsonElement>("/logos/health");
         Assert.False(read.GetProperty("configured").GetBoolean());
         Assert.StartsWith("unconfigured", read.GetProperty("search").GetString());
+    }
+
+    [Fact]
+    public async Task Only_an_operator_reads_which_keys_are_set()
+    {
+        await using var factory = new LogoApiFactory { SecretKey = "", PublicToken = "" };
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await ClientFor(factory).GetAsync("/logos/health")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await ClientFor(factory, "admin").GetAsync("/logos/health")).StatusCode);
     }
 
     [Theory]

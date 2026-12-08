@@ -20,6 +20,22 @@ public class PushSubscriptionRow
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
+/// <summary>The server posts to a web-push endpoint on every notification: one naming any other host than a browser's
+/// push service would make it reach whatever the caller points it at, inside the network included.</summary>
+public static class WebPushServices
+{
+    private static readonly string[] Hosts = ["fcm.googleapis.com", "push.services.mozilla.com", "notify.windows.com", "push.apple.com"];
+
+    public static bool IsKnown(string? endpoint) =>
+        Uri.TryCreate(endpoint, UriKind.Absolute, out var uri)
+        && uri.Scheme == Uri.UriSchemeHttps
+        && uri.IsDefaultPort
+        && Hosts.Any(host => uri.IdnHost.Equals(host, StringComparison.OrdinalIgnoreCase) || uri.IdnHost.EndsWith("." + host, StringComparison.OrdinalIgnoreCase));
+
+    /// fcm rows hold a device token, not an address: the routing sender takes them to Google's API
+    public static bool MaySend(PushSubscriptionRow subscription) => subscription.Kind == "fcm" || IsKnown(subscription.Endpoint);
+}
+
 public interface IPushSender
 {
     /// <returns>false when the subscription is gone (410/404) and should be deleted</returns>
@@ -154,8 +170,16 @@ public sealed class PushNotifier(AppDbContext db, IPushSender sender, ILogger<Pu
         if (subscriptions.Count == 0) return 0;
 
         var json = JsonSerializer.Serialize(payload);
+        var tried = 0;
         foreach (var subscription in subscriptions)
         {
+            // a row stored before the rule may name any host: it goes the way a row its push service let go of goes
+            if (!WebPushServices.MaySend(subscription))
+            {
+                db.PushSubscriptions.Remove(subscription);
+                continue;
+            }
+            tried++;
             try
             {
                 if (!await sender.SendAsync(subscription, json, ct))
@@ -170,6 +194,6 @@ public sealed class PushNotifier(AppDbContext db, IPushSender sender, ILogger<Pu
             }
         }
         await db.SaveChangesAsync(ct);
-        return subscriptions.Count;
+        return tried;
     }
 }

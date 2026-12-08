@@ -325,7 +325,7 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
         const string sub = "told-by-space";
         var (_, userId) = await ConnectAsync(sub, "conn-told");
         using var client = factory.ClientFor(sub);
-        var endpoint = $"https://push.test/{sub}";
+        var endpoint = $"https://fcm.googleapis.com/fcm/send/{sub}";
         Assert.True((await client.PostAsJsonAsync("/me/push-subscriptions", new Munni.Api.Push.SubscribeRequest(endpoint, "p", "a"))).IsSuccessStatusCode);
 
         using var scope = factory.Services.CreateScope();

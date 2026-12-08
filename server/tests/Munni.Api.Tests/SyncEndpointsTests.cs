@@ -376,10 +376,12 @@ public class SyncApiFactory : WebApplicationFactory<Program>
 internal sealed class FakeGeoLookupHandler : HttpMessageHandler
 {
     public static int Calls;
+    public static readonly System.Collections.Concurrent.ConcurrentQueue<Uri> Asked = new();
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         Interlocked.Increment(ref Calls);
+        Asked.Enqueue(request.RequestUri!);
         return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
         {
             Content = new StringContent("""{"success":true,"country_code":"NL"}""", System.Text.Encoding.UTF8, "application/json"),
