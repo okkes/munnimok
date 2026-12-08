@@ -308,8 +308,10 @@ own row stays the truth for custody.
 ## Removing a connection
 
 The party is told first (`DELETE /connectors/{provider}/sessions/{id}`
-with the bundle when this device holds it; the relay drops its binding
-either way), then the connection's unattached receipts in the store
+with the bundle when this device holds it, and always the connection id,
+so the relay finds the connection's accounts even when an ended sign-in
+left it no binding; the relay drops its binding either way), then the
+connection's unattached receipts in the store
 feed, the `storeConn` row and every `storeConnLink` are tombstoned, the
 device row and custody are forgotten, and the E2EE ciphertext is
 removed. Attached receipts stay with their transactions (they are

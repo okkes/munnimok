@@ -219,8 +219,8 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     await ReceiptFeeds.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // #536: accounts fetched before the party's own type was stamped get it from the type they were seeded with
     await Munni.Api.Accounts.PartyTypeRepair.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
-    // #238: a connection removed in the hub left its account references, and their reserved rows never settled
-    await Munni.Api.Connectors.RemovedConnectionRepair.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
+    // #238: the account references a removal by an older app, or one that never reached the relay, left behind — every start
+    await Munni.Api.Connectors.RemovedConnectionSweep.SweepAsync(migrated, app.Logger, CancellationToken.None);
     // #615: the spaces deleted before the server erased anything, and an erase a restart cut short — every start
     await SpaceErasure.SweepAsync(migrated, app.Logger, CancellationToken.None);
 }

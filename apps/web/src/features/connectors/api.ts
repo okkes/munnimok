@@ -231,12 +231,18 @@ export const connectorApi = {
     return { running: status === 202, job };
   },
 
-  /** always removes the binding; signs out at the party when a bundle rides along */
-  async disconnect(provider: string, sessionId: string, bundle?: string): Promise<{ loggedOut: boolean; jobId?: string; reason?: string }> {
+  /** always removes the binding; signs out at the party when a bundle rides along. The connection id reaches what a
+   *  connection whose sign-in had ended left on the relay: that sign-in took its binding along */
+  async disconnect(
+    provider: string,
+    sessionId: string,
+    bundle?: string,
+    connectionId?: string,
+  ): Promise<{ loggedOut: boolean; jobId?: string; reason?: string }> {
     return (
       await call<{ loggedOut: boolean; jobId?: string; reason?: string }>(`/${provider}/sessions/${sessionId}`, {
         method: 'DELETE',
-        body: JSON.stringify(bundle ? { bundle } : {}),
+        body: JSON.stringify({ ...(bundle ? { bundle } : {}), ...(connectionId ? { connectionId } : {}) }),
       })
     ).body;
   },

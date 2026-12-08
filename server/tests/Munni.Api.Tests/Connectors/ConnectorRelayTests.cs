@@ -333,6 +333,70 @@ public class ConnectorRelayTests(ConnectorApiFactory factory) : IClassFixture<Co
     }
 
     [Fact]
+    public async Task Removing_a_connection_whose_sign_in_had_ended_forgets_it_by_the_connection_the_app_names()
+    {
+        const string sub = "remove-ended";
+        const string connectionId = "conn-ended";
+        const string iban = "NL12MOCK0000000104";
+        using var owner = factory.ClientFor(sub);
+        var (sessionId, _, userId) = await BankWithReservedRowAsync(owner, sub, connectionId, iban, "E-1");
+        // an ended sign-in drops its binding, while the connection waits in the app to be signed in again
+        factory.Write(db => db.ConnectorSessions.RemoveRange(db.ConnectorSessions.Where(s => s.Id == sessionId)));
+        int References() => factory.Read(db => db.ConnectorAccountRefs.Count(a => a.UserId == userId && a.ConnectionId == connectionId));
+
+        // an app that names no connection is answered as before, and nothing of the connection is found
+        using (var unnamed = await owner.DeleteAsync($"/connectors/{MockBank}/sessions/{sessionId}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, unnamed.StatusCode);
+            Assert.Equal(1, References());
+        }
+        using (var malformed = Removal(sessionId, "conn ended/../x"))
+        using (var refused = await owner.SendAsync(malformed))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        }
+
+        using var removal = Removal(sessionId, connectionId);
+        using var response = await owner.SendAsync(removal);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.NotNull((await response.Content.ReadFromJsonAsync<JsonObject>())!["loggedOut"]);
+        Assert.Equal(0, References());
+        var reserved = ImportIds.TransactionId(iban, "pending:E-1");
+        Assert.True(factory.Read(db => db.EntityRows.Single(r => r.Entity == "transaction" && r.EntityId == reserved).Deleted));
+        Assert.False(factory.Read(db => db.ConnectorPendingTxs.Any(p => p.EntityId == reserved)));
+    }
+
+    [Fact]
+    public async Task A_named_connection_that_is_somebody_elses_or_still_bound_is_left_alone()
+    {
+        using var owner = factory.ClientFor("named-owner");
+        using var stranger = factory.ClientFor("named-stranger");
+        var (endedSession, _, ownerId) = await BankWithReservedRowAsync(owner, "named-owner", "conn-named-ended", "NL12MOCK0000000105", "N-1");
+        factory.Write(db => db.ConnectorSessions.RemoveRange(db.ConnectorSessions.Where(s => s.Id == endedSession)));
+        var (oldSession, _, _) = await BankWithReservedRowAsync(owner, "named-owner", "conn-named-bound", "NL12MOCK0000000106", "N-2");
+        // signed in again: the connection is bound under a newer session, the old session id still in a device's hands
+        var (_, again) = await LoginAsync(owner, MockBank, "conn-named-bound");
+        Assert.NotEqual(oldSession, again["sessionId"]!.GetValue<string>());
+        int References(string connectionId) => factory.Read(db => db.ConnectorAccountRefs.Count(a => a.UserId == ownerId && a.ConnectionId == connectionId));
+
+        // the party answers "no such session" to the stranger, which reads as ended: only the caller's own references may follow
+        using (var removal = Removal(endedSession, "conn-named-ended"))
+        using (var foreign = await stranger.SendAsync(removal))
+        {
+            Assert.Equal("unsupported_resource", (await foreign.Content.ReadFromJsonAsync<JsonObject>())!["error"]!["code"]!.GetValue<string>());
+            Assert.Equal(1, References("conn-named-ended"));
+        }
+        using (var removal = Removal(oldSession, "conn-named-bound"))
+        using (var stale = await owner.SendAsync(removal))
+        {
+            Assert.Equal(HttpStatusCode.OK, stale.StatusCode);
+            Assert.Equal(1, References("conn-named-bound"));
+        }
+        Assert.False(factory.Read(db => db.EntityRows.Single(r => r.Entity == "transaction" && r.EntityId == ImportIds.TransactionId("NL12MOCK0000000105", "pending:N-1")).Deleted));
+        Assert.False(factory.Read(db => db.EntityRows.Single(r => r.Entity == "transaction" && r.EntityId == ImportIds.TransactionId("NL12MOCK0000000106", "pending:N-2")).Deleted));
+    }
+
+    [Fact]
     public async Task The_binding_tables_hold_ids_and_state_only()
     {
         // write-path scan: no persisted field may carry a bundle, input or credential, except the household-agent pointer (§5.5),
@@ -443,6 +507,24 @@ public class ConnectorRelayTests(ConnectorApiFactory factory) : IClassFixture<Co
         if (session is not null) body["session"] = session.DeepClone();
         return body;
     }
+
+    /// <summary>A bank connection whose one account carries one reserved row the connection tracks.</summary>
+    private async Task<(string SessionId, string Bundle, Guid UserId)> BankWithReservedRowAsync(
+        HttpClient client, string sub, string connectionId, string iban, string reference)
+    {
+        var (_, view) = await LoginAsync(client, MockBank, connectionId);
+        var userId = factory.Read(db => db.Users.Single(u => u.Sub == sub).Id);
+        var accountId = $"acc_{reference}";
+        using var scope = factory.Services.CreateScope();
+        var ingest = scope.ServiceProvider.GetRequiredService<ConnectorIngest>();
+        await ingest.IngestAsync(userId, MockBank, "Mock", connectionId, "account", [BankAccount(accountId, iban)], CancellationToken.None);
+        var landed = await ingest.IngestAsync(userId, MockBank, "Mock", connectionId, "transaction", [Reserved(accountId, reference)], CancellationToken.None);
+        await ingest.SettlePendingAsync(userId, MockBank, connectionId, [accountId], landed.PendingRows, CancellationToken.None);
+        return (view["sessionId"]!.GetValue<string>(), view["bundle"]!.GetValue<string>(), userId);
+    }
+
+    private static HttpRequestMessage Removal(string sessionId, string connectionId) =>
+        new(HttpMethod.Delete, $"/connectors/{MockBank}/sessions/{sessionId}") { Content = JsonContent.Create(new { connectionId }) };
 
     private static JsonObject BankAccount(string id, string iban) =>
         new() { ["id"] = id, ["external_id"] = iban, ["iban"] = iban, ["display_name"] = "Betaal", ["currency"] = "EUR", ["type"] = "current" };

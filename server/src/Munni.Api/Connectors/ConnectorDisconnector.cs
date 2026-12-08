@@ -70,11 +70,25 @@ public sealed class ConnectorDisconnector(ConnectorRelay relay, ILogger<Connecto
     {
         ArgumentNullException.ThrowIfNull(session);
         relay.Db.ConnectorSessions.Remove(session);
+        var forgotten = await ForgetReferencesAsync(session.UserId, session.Provider, session.ConnectionId, ct);
+        await relay.Db.SaveChangesAsync(ct);
+        return forgotten;
+    }
+
+    // an ended sign-in took its binding along, so only the connection id the app names still reaches its references;
+    // a connection bound under any session is one the person may still use
+    public async Task<int> ForgetConnectionAsync(Guid userId, string provider, string connectionId, CancellationToken ct = default)
+    {
+        if (await relay.Db.ConnectorSessions.AnyAsync(s => s.UserId == userId && s.ConnectionId == connectionId, ct)) return 0;
+        return await ForgetReferencesAsync(userId, provider, connectionId, ct);
+    }
+
+    private async Task<int> ForgetReferencesAsync(Guid userId, string provider, string connectionId, CancellationToken ct)
+    {
         var refs = await relay.Db.ConnectorAccountRefs
-            .Where(a => a.UserId == session.UserId && a.Provider == session.Provider && a.ConnectionId == session.ConnectionId)
+            .Where(a => a.UserId == userId && a.Provider == provider && a.ConnectionId == connectionId)
             .ToListAsync(ct);
         await ForgetAsync(refs, ct);
-        await relay.Db.SaveChangesAsync(ct);
         return refs.Count;
     }
 

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
+using FluentValidation;
 using Microsoft.AspNetCore.Cors;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
@@ -27,7 +28,8 @@ public sealed record ConnectorLoginRequest(
 
 public sealed record ConnectorAnswerRequest(string ChallengeId, string? Value = null);
 
-public sealed record ConnectorDisconnectRequest(string? Bundle = null);
+// ConnectionId: the app's own connection, which an ended sign-in no longer leaves a binding to find it by
+public sealed record ConnectorDisconnectRequest(string? Bundle = null, string? ConnectionId = null);
 
 public sealed record ConnectorEnrollmentRequest(string Name);
 
@@ -353,11 +355,17 @@ public static partial class ConnectorRelayEndpoints
         HttpContext http,
         ConnectorRelay relay,
         ConnectorDisconnector disconnector,
+        IValidator<ConnectorDisconnectRequest> validator,
         CancellationToken ct)
     {
         if (request?.Bundle is { Length: > ConnectorLoginRequest.BundleMaximumLength })
         {
             return Results.BadRequest(new { error = "bundle too large" });
+        }
+        // the body may be empty, which the shared validation filter refuses
+        if (request is not null && await validator.ValidateAsync(request, ct) is { IsValid: false } invalid)
+        {
+            return Results.ValidationProblem(invalid.ToDictionary());
         }
 
         var userId = http.GetUserId();
@@ -367,11 +375,12 @@ public static partial class ConnectorRelayEndpoints
             Body = new WireDisconnect(request?.Bundle),
         }, ct);
 
-        var row = await OwnedAsync(relay.Db, userId, provider, sessionId);
         // the connection's account references go with the binding, or their reserved rows never settle
-        if (row is not null && (reply.IsSuccess || reply.Error?.Code is "unsupported_resource" or "session_expired"))
+        if (reply.IsSuccess || reply.Error?.Code is "unsupported_resource" or "session_expired")
         {
-            await disconnector.ForgetSessionAsync(row, ct);
+            var row = await OwnedAsync(relay.Db, userId, provider, sessionId);
+            if (row is not null) await disconnector.ForgetSessionAsync(row, ct);
+            else if (request?.ConnectionId is { } connectionId) await disconnector.ForgetConnectionAsync(userId, provider, connectionId, ct);
         }
 
         return reply.IsSuccess ? Results.Json(ConnectorJson.ToCamel(reply.Object)) : Relay(http, reply);

@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using Munni.Api.Accounts;
 using Munni.Api.Connectors;
 using Munni.Api.Data;
@@ -8,12 +8,24 @@ using Munni.Api.Sync;
 
 namespace Munni.Api.Tests.Connectors;
 
-// a connection removed in the hub kept its account references, so the reserved rows they tracked never settled
-public class RemovedConnectionRepairTests
+// a removal an old app made, or one that never reached the relay, leaves the connection's account references behind
+public class RemovedConnectionSweepTests
 {
     private static readonly Guid Person = Guid.NewGuid();
     private static readonly Guid Stranger = Guid.NewGuid();
     private const string Connections = "feed-connections";
+
+    private sealed class CapturingLogger : ILogger
+    {
+        public List<(LogLevel Level, string Message)> Lines { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Lines.Add((logLevel, formatter(state, exception)));
+    }
 
     private static AppDbContext Db() =>
         new(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase($"removed-{Guid.NewGuid():N}").Options);
@@ -71,10 +83,11 @@ public class RemovedConnectionRepairTests
     }
 
     [Fact]
-    public async Task Only_references_of_a_connection_the_person_removed_and_nothing_binds_are_settled_once()
+    public async Task Only_references_of_a_connection_the_person_removed_and_nothing_binds_are_settled_at_every_start()
     {
         using var db = Db();
         var ct = CancellationToken.None;
+        var log = new CapturingLogger();
         await ListedAsync(db, "conn-removed", removed: true);
         await ListedAsync(db, "conn-expired", removed: false);
         await ListedAsync(db, "conn-bound", removed: true);
@@ -90,9 +103,13 @@ public class RemovedConnectionRepairTests
         await ReferenceAsync(db, "acc_unnamed", Person, null, "feed-n");
         await ReferenceAsync(db, "acc_stranger", Stranger, "conn-elsewhere", "feed-s", tracks: "res-stranger");
 
-        var counts = await RemovedConnectionRepair.RunOnceAsync(db, NullLogger.Instance, ct);
+        var counts = await RemovedConnectionSweep.SweepAsync(db, log, ct);
 
-        Assert.Equal(new RemovedConnectionCounts(Forgotten: 2, Reserved: 2, Tombstoned: 1, Unproven: 3), counts);
+        Assert.Equal(new RemovedConnectionCounts(Forgotten: 2, Reserved: 2, Tombstoned: 1, Unproven: 3, StillBound: 1), counts);
+        Assert.True(await db.ConnectorSessions.AnyAsync(s => s.Id == "ses_bound", ct));
+        var line = Assert.Single(log.Lines);
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.DoesNotContain("conn-", line.Message, StringComparison.Ordinal);
         var left = await db.ConnectorAccountRefs.Select(a => a.Id).OrderBy(id => id).ToListAsync(ct);
         Assert.Equal(["acc_bound", "acc_expired_x", "acc_stranger", "acc_unlisted", "acc_unnamed"], left);
         bool Deleted(string id) => db.EntityRows.Single(r => r.Entity == "transaction" && r.EntityId == id).Deleted;
@@ -108,9 +125,22 @@ public class RemovedConnectionRepairTests
         }
         Assert.False((await db.EntityRows.SingleAsync(r => r.Entity == "storeConn" && r.EntityId == "conn-expired", ct)).Deleted);
 
+        // a removal that never reached the relay is settled at the next start
         await ReferenceAsync(db, "acc_removed_later", Person, "conn-removed", "feed-l", tracks: "res-later");
-        Assert.Null(await RemovedConnectionRepair.RunOnceAsync(db, NullLogger.Instance, ct));
-        Assert.True(await db.ConnectorAccountRefs.AnyAsync(a => a.Id == "acc_removed_later", ct));
-        Assert.False(Deleted("res-later"));
+        Assert.Equal(new RemovedConnectionCounts(1, 1, 1, 3, 1), await RemovedConnectionSweep.SweepAsync(db, log, ct));
+        Assert.False(await db.ConnectorAccountRefs.AnyAsync(a => a.Id == "acc_removed_later", ct));
+        Assert.True(Deleted("res-later"));
+    }
+
+    [Fact]
+    public async Task A_start_with_nothing_to_settle_or_count_says_nothing()
+    {
+        using var db = Db();
+        var log = new CapturingLogger();
+        await ListedAsync(db, "conn-expired", removed: false);
+        await ReferenceAsync(db, "acc_expired", Person, "conn-expired", "feed-e", tracks: "res-expired");
+
+        Assert.Equal(new RemovedConnectionCounts(0, 0, 0, 1, 0), await RemovedConnectionSweep.SweepAsync(db, log, CancellationToken.None));
+        Assert.Empty(log.Lines);
     }
 }
