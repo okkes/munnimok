@@ -17,15 +17,17 @@ public static class FeedDeletion
     {
         var me = http.GetUserId();
         var feed = await db.FeedSpaces.FindAsync(feedSpaceId);
-        if (feed is null) return Results.NotFound();
+
+        // deleting is for accounts you brought in: your feed or your co-ownership (#240); anyone else's answers as one
+        // that does not exist, since a feed id derives from an IBAN and a 403 would confirm the IBAN is known
+        if (feed is null || (feed.OwnerUserId != me && !await db.FeedOwners.AnyAsync(o => o.FeedSpaceId == feedSpaceId && o.UserId == me)))
+        {
+            return Results.NotFound();
+        }
 
         // #240: attachments whose mirror the space tombstoned are dead: dropped BEFORE judging who else uses it,
         // or a mis-stamped AttachedBy keeps an orphan undeletable
         await FeedJanitor.RemoveDeadAttachmentsAsync(db, feedSpaceId);
-        var coOwner = await db.FeedOwners.AnyAsync(o => o.FeedSpaceId == feedSpaceId && o.UserId == me);
-
-        // deleting is for accounts you brought in: your feed or your co-ownership (#240)
-        if (feed.OwnerUserId != me && !coOwner) return Results.Forbid();
 
         // 1: my consent first, so fetches stop and nothing resurrects; the session ends at the party with its last account (§15)
         if (http.RequestServices.GetService<Connectors.ConnectorDisconnector>() is { } connectors)

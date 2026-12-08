@@ -58,8 +58,9 @@ public static class SocialEndpoints
 
     private static async Task<IResult> GetGeoAsync(HttpContext ctx, IHttpClientFactory httpFactory)
     {
-        var ip = ctx.Request.Headers["X-Forwarded-For"].FirstOrDefault()?.Split(',')[0].Trim();
-        if (string.IsNullOrEmpty(ip)) ip = ctx.Connection.RemoteIpAddress?.ToString();
+        // the header is the caller's to write and lands in the lookup's URL: only an address goes there, spelled canonically
+        var forwarded = ctx.Request.Headers["X-Forwarded-For"].FirstOrDefault()?.Split(',')[0].Trim();
+        var ip = System.Net.IPAddress.TryParse(forwarded, out var address) ? address.ToString() : ctx.Connection.RemoteIpAddress?.ToString();
         if (string.IsNullOrEmpty(ip) || ip == "127.0.0.1" || ip == "::1") return Results.Ok(new { country = (string?)null });
         if (GeoCache.TryGetValue(ip, out var cached)) return Results.Ok(new { country = cached });
         string? country = null;

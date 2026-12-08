@@ -32,7 +32,7 @@ public class PushTests : IClassFixture<SyncApiFactory>
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var client = ClientFor($"push-{suffix}");
-        var endpoint = $"https://push.example/{suffix}";
+        var endpoint = $"https://fcm.googleapis.com/fcm/send/{suffix}";
 
         var create = await client.PostAsJsonAsync("/me/push-subscriptions", new SubscribeRequest(endpoint, "p256", "auth1"));
         Assert.True(create.IsSuccessStatusCode);
@@ -80,7 +80,7 @@ public class PushTests : IClassFixture<SyncApiFactory>
         Assert.Null(row.P256dh);
 
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/me/push-subscriptions",
-            new SubscribeRequest("https://push.example/nokeys"))).StatusCode);
+            new SubscribeRequest("https://fcm.googleapis.com/fcm/send/nokeys"))).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/me/push-subscriptions",
             new SubscribeRequest(token, Kind: "carrier-pigeon"))).StatusCode);
     }
@@ -91,7 +91,7 @@ public class PushTests : IClassFixture<SyncApiFactory>
         var web = new FakeSender();
         var fcm = new FakeSender();
         var router = new RoutingPushSender(web, fcm);
-        var webRow = new PushSubscriptionRow { Id = Guid.NewGuid(), UserId = Guid.NewGuid(), Endpoint = "https://p/w", P256dh = "k", Auth = "a" };
+        var webRow = new PushSubscriptionRow { Id = Guid.NewGuid(), UserId = Guid.NewGuid(), Endpoint = "https://fcm.googleapis.com/fcm/send/w", P256dh = "k", Auth = "a" };
         var fcmRow = new PushSubscriptionRow { Id = Guid.NewGuid(), UserId = Guid.NewGuid(), Kind = "fcm", Endpoint = "tok-1" };
 
         Assert.True(await router.SendAsync(webRow, "{}", CancellationToken.None));
@@ -119,7 +119,7 @@ public class PushTests : IClassFixture<SyncApiFactory>
         Assert.True(none.IsSuccessStatusCode);
         Assert.Equal(0, (await none.Content.ReadFromJsonAsync<TestResult>())!.Sent);
 
-        await client.PostAsJsonAsync("/me/push-subscriptions", new SubscribeRequest($"https://push.example/t-{suffix}", "p", "a", Lang: "nl"));
+        await client.PostAsJsonAsync("/me/push-subscriptions", new SubscribeRequest($"https://fcm.googleapis.com/fcm/send/t-{suffix}", "p", "a", Lang: "nl"));
         await client.PostAsJsonAsync("/me/push-subscriptions", new SubscribeRequest($"fcm-{suffix}", Kind: "fcm"));
         var both = await client.PostAsync("/me/push-subscriptions/test", null);
         Assert.Equal(2, (await both.Content.ReadFromJsonAsync<TestResult>())!.Sent);
@@ -133,15 +133,67 @@ public class PushTests : IClassFixture<SyncApiFactory>
 
     private sealed class FakeSender : IPushSender
     {
-        public List<(Guid UserId, string Payload)> Sent { get; } = [];
+        public List<(Guid UserId, string Payload, string Endpoint)> Sent { get; } = [];
         public HashSet<string> DeadEndpoints { get; } = [];
 
         public Task<bool> SendAsync(PushSubscriptionRow subscription, string payload, CancellationToken ct)
         {
             if (DeadEndpoints.Contains(subscription.Endpoint)) return Task.FromResult(false);
-            Sent.Add((subscription.UserId, payload));
+            Sent.Add((subscription.UserId, payload, subscription.Endpoint));
             return Task.FromResult(true);
         }
+    }
+
+    [Fact]
+    public async Task A_web_push_endpoint_is_taken_only_from_a_browsers_push_service()
+    {
+        string[] refused =
+        [
+            "https://127.0.0.1:8443/x", "https://169.254.169.254/latest/meta-data", "https://postgres:5432/x", "https://[::1]/x",
+            "https://push.example.test/x", "https://fcm.googleapis.com.attacker.example.test/x", "https://notfcm.googleapis.com/x",
+            "https://fcm.googleapis.com:8443/fcm/send/x",
+        ];
+        string[] taken =
+        [
+            "https://fcm.googleapis.com/fcm/send/x", "https://updates.push.services.mozilla.com/wpush/v2/x",
+            "https://wns2-am3p.notify.windows.com/w/?token=x", "https://web.push.apple.com/x",
+        ];
+        var client = ClientFor($"push-host-{Guid.NewGuid():N}");
+
+        foreach (var endpoint in refused)
+        {
+            var response = await client.PostAsJsonAsync("/me/push-subscriptions", new SubscribeRequest(endpoint, "p", "a"));
+            Assert.True(response.StatusCode == HttpStatusCode.BadRequest, endpoint);
+        }
+        foreach (var endpoint in taken)
+        {
+            var response = await client.PostAsJsonAsync("/me/push-subscriptions", new SubscribeRequest($"{endpoint}-{Guid.NewGuid():N}", "p", "a"));
+            Assert.True(response.IsSuccessStatusCode, endpoint);
+        }
+    }
+
+    [Fact]
+    public async Task A_stored_row_naming_another_host_is_never_sent_to_and_is_dropped()
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var user = new User { Id = Guid.NewGuid(), Sub = $"foreign-{suffix}" };
+        db.Users.Add(user);
+        var foreign = $"https://169.254.169.254/{suffix}";
+        db.PushSubscriptions.AddRange(
+            new PushSubscriptionRow { Id = Guid.NewGuid(), UserId = user.Id, Endpoint = foreign, P256dh = "k", Auth = "a" },
+            new PushSubscriptionRow { Id = Guid.NewGuid(), UserId = user.Id, Endpoint = $"https://fcm.googleapis.com/fcm/send/{suffix}", P256dh = "k", Auth = "a" },
+            new PushSubscriptionRow { Id = Guid.NewGuid(), UserId = user.Id, Kind = "fcm", Endpoint = $"fcm-token-{suffix}" });
+        await db.SaveChangesAsync();
+
+        var sender = new FakeSender();
+        var tried = await new PushNotifier(db, sender, NullLogger<PushNotifier>.Instance).NotifyTestAsync(user.Id, null, CancellationToken.None);
+
+        Assert.Equal(2, tried);
+        Assert.Equal(2, sender.Sent.Count);
+        Assert.DoesNotContain(sender.Sent, s => s.Endpoint == foreign);
+        Assert.False(await db.PushSubscriptions.AnyAsync(s => s.Endpoint == foreign));
     }
 
     [Fact]
@@ -165,8 +217,8 @@ public class PushTests : IClassFixture<SyncApiFactory>
         await bob.PutAsJsonAsync("/me", new UpdateMeRequest("Bob"));
         var aliceId = (await alice.GetFromJsonAsync<MeResponse>("/me"))!.UserId;
         var bobId = (await bob.GetFromJsonAsync<MeResponse>("/me"))!.UserId;
-        await alice.PostAsJsonAsync("/me/push-subscriptions", new SubscribeRequest($"https://p/{suffix}/alice", "p", "a"));
-        await bob.PostAsJsonAsync("/me/push-subscriptions", new SubscribeRequest($"https://p/{suffix}/bob", "p", "a"));
+        await alice.PostAsJsonAsync("/me/push-subscriptions", new SubscribeRequest($"https://fcm.googleapis.com/fcm/send/{suffix}/alice", "p", "a"));
+        await bob.PostAsJsonAsync("/me/push-subscriptions", new SubscribeRequest($"https://fcm.googleapis.com/fcm/send/{suffix}/bob", "p", "a"));
 
         Assert.True((await alice.PostAsJsonAsync("/friends/requests", new SendFriendRequest(bobId))).IsSuccessStatusCode);
         var sent = Assert.Single(sender.Sent);
@@ -221,7 +273,7 @@ public class PushTests : IClassFixture<SyncApiFactory>
         await bob.PutAsJsonAsync("/me", new UpdateMeRequest("Bob"));
         var aliceId = (await alice.GetFromJsonAsync<MeResponse>("/me"))!.UserId;
         var bobId = (await bob.GetFromJsonAsync<MeResponse>("/me"))!.UserId;
-        await bob.PostAsJsonAsync("/me/push-subscriptions", new SubscribeRequest($"https://p/{suffix}/bobm", "p", "a"));
+        await bob.PostAsJsonAsync("/me/push-subscriptions", new SubscribeRequest($"https://fcm.googleapis.com/fcm/send/{suffix}/bobm", "p", "a"));
 
         var spaceId = $"space_mem_{suffix}";
         using (var scope = factory.Services.CreateScope())
@@ -350,12 +402,12 @@ public class PushTests : IClassFixture<SyncApiFactory>
         db.Spaces.Add(new Space { Id = spaceId });
         db.SpaceMembers.Add(new SpaceMember { SpaceId = spaceId, UserId = userA.Id, Role = SpaceRoles.Owner });
         db.SpaceMembers.Add(new SpaceMember { SpaceId = spaceId, UserId = userB.Id, Role = SpaceRoles.Reader });
-        db.PushSubscriptions.Add(new PushSubscriptionRow { Id = Guid.NewGuid(), UserId = userA.Id, Endpoint = $"https://p/{suffix}/a", P256dh = "k", Auth = "a" });
-        db.PushSubscriptions.Add(new PushSubscriptionRow { Id = Guid.NewGuid(), UserId = userB.Id, Endpoint = $"https://p/{suffix}/b-dead", P256dh = "k", Auth = "a" });
+        db.PushSubscriptions.Add(new PushSubscriptionRow { Id = Guid.NewGuid(), UserId = userA.Id, Endpoint = $"https://fcm.googleapis.com/fcm/send/{suffix}/a", P256dh = "k", Auth = "a" });
+        db.PushSubscriptions.Add(new PushSubscriptionRow { Id = Guid.NewGuid(), UserId = userB.Id, Endpoint = $"https://fcm.googleapis.com/fcm/send/{suffix}/b-dead", P256dh = "k", Auth = "a" });
         await db.SaveChangesAsync();
 
         var sender = new FakeSender();
-        sender.DeadEndpoints.Add($"https://p/{suffix}/b-dead");
+        sender.DeadEndpoints.Add($"https://fcm.googleapis.com/fcm/send/{suffix}/b-dead");
         await new PushNotifier(db, sender, NullLogger<PushNotifier>.Instance)
             .NotifyNewTransactionsAsync(spaceId, 3, CancellationToken.None);
 
@@ -380,7 +432,7 @@ public class PushTests : IClassFixture<SyncApiFactory>
         db.Spaces.Add(new Space { Id = spaceId });
         db.SpaceMembers.Add(new SpaceMember { SpaceId = spaceId, UserId = owner.Id, Role = SpaceRoles.Owner });
         db.EntityRows.Add(new EntityRow { SpaceId = spaceId, Entity = "space", EntityId = spaceId, Deleted = true, DataJson = """{"name":"Old household"}""", FieldVersionsJson = "{}" });
-        db.PushSubscriptions.Add(new PushSubscriptionRow { Id = Guid.NewGuid(), UserId = owner.Id, Endpoint = $"https://p/{suffix}/gone", P256dh = "k", Auth = "a" });
+        db.PushSubscriptions.Add(new PushSubscriptionRow { Id = Guid.NewGuid(), UserId = owner.Id, Endpoint = $"https://fcm.googleapis.com/fcm/send/{suffix}/gone", P256dh = "k", Auth = "a" });
         await db.SaveChangesAsync();
 
         var sender = new FakeSender();
@@ -410,8 +462,8 @@ public class PushTests : IClassFixture<SyncApiFactory>
         var bob = ClientIn(factory, $"sn-b-{suffix}");
         var aliceId = (await alice.GetFromJsonAsync<MeResponse>("/me"))!.UserId;
         var bobId = (await bob.GetFromJsonAsync<MeResponse>("/me"))!.UserId;
-        await alice.PostAsJsonAsync("/me/push-subscriptions", new SubscribeRequest($"https://p/{suffix}/alice", "p", "a"));
-        await bob.PostAsJsonAsync("/me/push-subscriptions", new SubscribeRequest($"https://p/{suffix}/bob", "p", "a"));
+        await alice.PostAsJsonAsync("/me/push-subscriptions", new SubscribeRequest($"https://fcm.googleapis.com/fcm/send/{suffix}/alice", "p", "a"));
+        await bob.PostAsJsonAsync("/me/push-subscriptions", new SubscribeRequest($"https://fcm.googleapis.com/fcm/send/{suffix}/bob", "p", "a"));
 
         var spaceId = $"space_sn_{suffix}";
         using (var scope = factory.Services.CreateScope())
@@ -464,8 +516,8 @@ public class PushTests : IClassFixture<SyncApiFactory>
         db.Spaces.Add(new Space { Id = spaceId });
         db.SpaceMembers.Add(new SpaceMember { SpaceId = spaceId, UserId = owner.Id, Role = SpaceRoles.Owner });
         db.SpaceMembers.Add(new SpaceMember { SpaceId = spaceId, UserId = quiet.Id, Role = SpaceRoles.Contributor, Notify = false });
-        db.PushSubscriptions.Add(new PushSubscriptionRow { Id = Guid.NewGuid(), UserId = owner.Id, Endpoint = $"https://p/{suffix}/o", P256dh = "k", Auth = "a" });
-        db.PushSubscriptions.Add(new PushSubscriptionRow { Id = Guid.NewGuid(), UserId = quiet.Id, Endpoint = $"https://p/{suffix}/q", P256dh = "k", Auth = "a" });
+        db.PushSubscriptions.Add(new PushSubscriptionRow { Id = Guid.NewGuid(), UserId = owner.Id, Endpoint = $"https://fcm.googleapis.com/fcm/send/{suffix}/o", P256dh = "k", Auth = "a" });
+        db.PushSubscriptions.Add(new PushSubscriptionRow { Id = Guid.NewGuid(), UserId = quiet.Id, Endpoint = $"https://fcm.googleapis.com/fcm/send/{suffix}/q", P256dh = "k", Auth = "a" });
         await db.SaveChangesAsync();
 
         var sender = new FakeSender();
@@ -492,7 +544,7 @@ public class PushTests : IClassFixture<SyncApiFactory>
         using var factory = _factory.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IPushSender>(sender)));
         var client = ClientIn(factory, $"tp-{suffix}");
         var me = (await client.GetFromJsonAsync<MeResponse>("/me"))!.UserId;
-        await client.PostAsJsonAsync("/me/push-subscriptions", new SubscribeRequest($"https://p/{suffix}/tp", "p", "a"));
+        await client.PostAsJsonAsync("/me/push-subscriptions", new SubscribeRequest($"https://fcm.googleapis.com/fcm/send/{suffix}/tp", "p", "a"));
         var spaceId = $"space_tp_{suffix}";
         using (var scope = factory.Services.CreateScope())
         {

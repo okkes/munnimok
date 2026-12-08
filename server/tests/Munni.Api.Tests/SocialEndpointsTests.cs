@@ -55,6 +55,41 @@ public class SocialEndpointsTests : IClassFixture<SyncApiFactory>
     }
 
     [Fact]
+    public async Task Geo_looks_up_only_an_address_and_writes_it_the_canonical_way()
+    {
+        var junk = ClientFor($"geo3-{Guid.NewGuid():N}");
+        junk.DefaultRequestHeaders.Add("X-Forwarded-For", "tracker.example.test/x?y=");
+        Assert.Equal(JsonValueKind.Null, (await junk.GetFromJsonAsync<JsonElement>("/geo")).GetProperty("country").ValueKind);
+        Assert.DoesNotContain(FakeGeoLookupHandler.Asked, uri => uri.AbsoluteUri.Contains("tracker"));
+
+        var group = Random.Shared.Next(1, 0xffff);
+        var spelled = ClientFor($"geo4-{Guid.NewGuid():N}");
+        spelled.DefaultRequestHeaders.Add("X-Forwarded-For", $"2001:0DB8:0000:0000:0000:0000:{group:X4}:0001, 10.0.0.1");
+        Assert.Equal("NL", (await spelled.GetFromJsonAsync<JsonElement>("/geo")).GetProperty("country").GetString());
+        Assert.Contains(FakeGeoLookupHandler.Asked, uri => uri.AbsolutePath == $"/2001:db8::{group:x}:1");
+    }
+
+    [Fact]
+    public async Task A_profile_picture_is_a_photo_the_app_made_or_a_preset_never_an_address()
+    {
+        var client = ClientFor($"pic-{Guid.NewGuid():N}");
+
+        foreach (var outside in new[]
+                 {
+                     "https://tracker.example.test/p.png", "//tracker.example.test/p.png", "data:image/svg+xml;base64,PHN2Zy8+",
+                     "cat|url(https://tracker.example.test/p)", "cat|#E67E22/*", "javascript:alert(1)",
+                 })
+        {
+            Assert.True((await client.PutAsJsonAsync("/me", new UpdateMeRequest("Pic", outside))).StatusCode == HttpStatusCode.BadRequest, outside);
+        }
+        foreach (var made in new[] { "data:image/jpeg;base64,/9j/4AAQ", "data:image/png;base64,iVBORw0KGgo=", "data:image/webp;base64,UklGRg==", "cat|#E67E22", "account-outline|#08372b" })
+        {
+            Assert.True((await client.PutAsJsonAsync("/me", new UpdateMeRequest("Pic", made))).IsSuccessStatusCode, made);
+            Assert.Equal(made, (await client.GetFromJsonAsync<MeResponse>("/me"))!.Picture);
+        }
+    }
+
+    [Fact]
     public async Task DisplayCurrency_sets_uppercases_and_clears_with_the_empty_sentinel()
     {
         var client = ClientFor($"fx-{Guid.NewGuid():N}");

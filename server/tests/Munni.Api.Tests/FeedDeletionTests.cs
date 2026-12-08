@@ -120,11 +120,29 @@ public class FeedDeletionTests : IClassFixture<FeedsApiFactory>
     {
         var iban = $"NL{Random.Shared.Next(10, 99)}STRG{Random.Shared.Next(1000000, 9999999)}0";
         var feed = ImportIds.FeedSpaceId(iban);
-        var alice = ClientFor($"alice_{Guid.NewGuid():N}");
+        var aliceSub = $"alice_{Guid.NewGuid():N}";
+        var alice = ClientFor(aliceSub);
         var mallory = ClientFor($"mallory_{Guid.NewGuid():N}");
-
         await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, iban));
-        Assert.Equal(HttpStatusCode.Forbidden, (await mallory.DeleteAsync($"/me/feeds/{feed}")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await mallory.DeleteAsync($"/me/feeds/{ImportIds.FeedSpaceId("NL00NOPE0000000000")}")).StatusCode);
+        // a dead attachment only its owner's delete may sweep
+        var spaceId = $"space_{Guid.NewGuid():N}";
+        var linkId = Guid.NewGuid();
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.SpaceAccountLinks.Add(new SpaceAccountLink { Id = linkId, SpaceId = spaceId, FeedSpaceId = feed, AccountId = ImportIds.AccountId(iban), AttachedBy = await UserIdAsync(aliceSub), HistoryFrom = "2026-01-01", Type = "checking" });
+            db.EntityRows.Add(new EntityRow { SpaceId = spaceId, Entity = "accountLink", EntityId = ImportIds.AccountLinkId(spaceId, feed), Deleted = true, DataJson = "{}", FieldVersionsJson = "{}" });
+            await db.SaveChangesAsync();
+        }
+
+        var known = await mallory.DeleteAsync($"/me/feeds/{feed}");
+        var unknown = await mallory.DeleteAsync($"/me/feeds/{ImportIds.FeedSpaceId("NL00NOPE0000000000")}");
+
+        // someone else's account answers exactly like one nobody has: the IBAN behind a feed id stays unconfirmed
+        Assert.Equal(HttpStatusCode.NotFound, known.StatusCode);
+        Assert.Equal(unknown.StatusCode, known.StatusCode);
+        Assert.Equal(await unknown.Content.ReadAsStringAsync(), await known.Content.ReadAsStringAsync());
+        using var verify = _factory.Services.CreateScope();
+        Assert.True(await verify.ServiceProvider.GetRequiredService<AppDbContext>().SpaceAccountLinks.AnyAsync(l => l.Id == linkId));
     }
 }
