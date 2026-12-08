@@ -212,9 +212,10 @@ test('the manifest: an environment that runs connectors owns its seal key, enrol
   // Convert.FromBase64String on the control plane: standard base64 of 32 bytes
   assert.match(generateValue('CONNECTOR_SEAL_KEY_K1'), /^[A-Za-z0-9+/]{43}=$/);
   assert.equal(Buffer.from(generateValue('CONNECTOR_ENROLLMENT_HMAC'), 'base64').length, 32);
-  assert.match(generateValue('CONNECTOR_FLEET_CODE'), /^AGNT-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/);
+  // a standing code lives for years: 256 random bits, where a person's hand-typed one-time code has 40 for 15 minutes
+  assert.match(generateValue('CONNECTOR_FLEET_CODE'), /^AGNT-[0-9a-f]{64}$/);
   assert.match(generateValue('CONNECTOR_SUBJECT_SALT'), /^[A-Za-z0-9_-]{43}$/, 'a salt is any 32-byte token');
-  assert.match(generateValue('CONNECTOR_PRIVATE_CODE'), /^AGNT-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/, 'a private-slot code in the control plane\'s own shape (#420 A2)');
+  assert.match(generateValue('CONNECTOR_PRIVATE_CODE'), /^AGNT-[0-9a-f]{64}$/, 'a private-slot code as long-lived as the fleet\'s (#420 A2)');
   assert.notEqual(generateValue('CONNECTOR_PRIVATE_CODE'), generateValue('CONNECTOR_FLEET_CODE'));
 });
 

@@ -70,6 +70,29 @@ public sealed class AgentHostTests
         Assert.Contains(box.Log.Lines, line => line.Contains("enrollment was rejected", StringComparison.Ordinal));
     }
 
+    // the control plane pauses every enrollment once wrong codes from anyone spend its budget: a fleet agent starting then
+    // must wait it out, not retire for good
+    [Fact]
+    public async Task A_control_plane_pausing_enrollments_is_waited_out_not_taken_as_a_verdict()
+    {
+        using var box = new Box();
+        var attempts = 0;
+        box.Intercept = request =>
+        {
+            if (!Ends(request, "/enroll")) return null;
+            return Interlocked.Increment(ref attempts) == 1 ? new HttpResponseMessage(HttpStatusCode.TooManyRequests) : null;
+        };
+        var host = box.Build(code: "AGNT-NEW-0001");
+
+        await host.StartAsync(CancellationToken.None);
+        await Box.WaitUntil(() => box.Log.Lines.Any(line => line.Contains("enrolled as agt_new", StringComparison.Ordinal)));
+        await host.StopAsync(CancellationToken.None);
+
+        Assert.Equal(2, attempts);
+        Assert.Contains(box.Log.Lines, line => line.Contains("pausing enrollments", StringComparison.Ordinal));
+        Assert.False(box.Lifetime.Stopped);
+    }
+
     [Fact]
     public async Task A_control_plane_that_is_down_at_start_up_is_retried_until_it_answers()
     {

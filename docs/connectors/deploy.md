@@ -222,7 +222,7 @@ may read is in [lab.md](lab.md).
 the control plane and its agents and tagged by role; only an adapter that
 threw, a party whose site changed or a reconciliation that failed is an
 event — a refusal the person can act on never is);
-per platform, generated — `CONNECTOR_FLEET_CODE` (`AGNT-XXXX-XXXX`),
+per platform, generated — `CONNECTOR_FLEET_CODE` (`AGNT-` and 64 hex digits, 256 random bits),
 mirrored into every environment. `deploy-nas.yml` passes each by name.
 
 **The wizard**: the environment form's *Connectors* tick and its *pooled
