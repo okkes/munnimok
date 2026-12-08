@@ -220,4 +220,130 @@ public class SocialEndpointsTests : IClassFixture<SyncApiFactory>
         Assert.Equal(HttpStatusCode.Forbidden,
             (await mallory.PostAsJsonAsync($"/spaces/{spaceId}/invites", new SendSpaceInvite(malloryId, "contributor", null))).StatusCode);
     }
+
+    private async Task<string?> RoleInAsync(string spaceId, Guid userId)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        return (await db.SpaceMembers.FirstOrDefaultAsync(m => m.SpaceId == spaceId && m.UserId == userId))?.Role;
+    }
+
+    /// <summary>#668: a request is taken up once. Its second yes used to put a removed member back, with the role it carried.</summary>
+    [Fact]
+    public async Task A_member_who_was_removed_stays_out_when_the_old_request_is_accepted_again()
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var alice = ClientFor($"rej-a-{suffix}");
+        var mallory = ClientFor($"rej-m-{suffix}");
+        var aliceId = await UserIdOf(alice);
+        var malloryId = await UserIdOf(mallory);
+        var spaceId = $"space_rej_{suffix}";
+        await SeedSpaceWithOwnerAsync(spaceId, aliceId);
+
+        await alice.PostAsJsonAsync("/friends/requests", new SendFriendRequest(malloryId, SpaceId: spaceId, Role: "owner", SpaceName: "Home"));
+        var request = Assert.Single((await mallory.GetFromJsonAsync<FriendsResponse>("/friends"))!.ReceivedPending);
+        Assert.True((await mallory.PostAsync($"/friends/requests/{request.Id}/accept", null)).IsSuccessStatusCode);
+        Assert.Equal(SpaceRoles.Owner, await RoleInAsync(spaceId, malloryId));
+
+        Assert.True((await alice.DeleteAsync($"/spaces/{spaceId}/members/{malloryId}")).IsSuccessStatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await mallory.GetAsync($"/sync/{spaceId}/pull?since=0")).StatusCode);
+
+        // answered like any repeated tap; what matters is that it opens nothing
+        Assert.True((await mallory.PostAsync($"/friends/requests/{request.Id}/accept", null)).IsSuccessStatusCode);
+
+        Assert.Null(await RoleInAsync(spaceId, malloryId));
+        Assert.Equal(HttpStatusCode.Forbidden, (await mallory.GetAsync($"/sync/{spaceId}/pull?since=0")).StatusCode);
+        // still friends: only the way into the space is spent
+        Assert.Contains((await alice.GetFromJsonAsync<FriendsResponse>("/friends"))!.Friends, f => f.UserId == malloryId);
+    }
+
+    /// <summary>#668: an invitation is worth what its sender may do when it is taken up. A removed owner's invitations
+    /// used to let their invitee in afterwards, as owner.</summary>
+    [Theory]
+    [InlineData("removed")]
+    [InlineData("stepped down")]
+    public async Task What_an_owner_sent_admits_nobody_once_that_owner_is_no_owner(string how)
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var alice = ClientFor($"inv-a-{suffix}");
+        var bob = ClientFor($"inv-b-{suffix}");
+        var eve = ClientFor($"inv-e-{suffix}");
+        var frank = ClientFor($"inv-f-{suffix}");
+        var aliceId = await UserIdOf(alice);
+        var bobId = await UserIdOf(bob);
+        var eveId = await UserIdOf(eve);
+        var frankId = await UserIdOf(frank);
+        var spaceId = $"space_inv_{suffix}";
+        await SeedSpaceWithOwnerAsync(spaceId, aliceId, (bobId, SpaceRoles.Owner));
+
+        // bob's two open doors: an invitation to a friend, and a friend request that carries the space
+        await bob.PostAsJsonAsync("/friends/requests", new SendFriendRequest(eveId));
+        var friendship = Assert.Single((await eve.GetFromJsonAsync<FriendsResponse>("/friends"))!.ReceivedPending);
+        await eve.PostAsync($"/friends/requests/{friendship.Id}/accept", null);
+        Assert.True((await bob.PostAsJsonAsync($"/spaces/{spaceId}/invites", new SendSpaceInvite(eveId, "owner", "Home"))).IsSuccessStatusCode);
+        var invite = Assert.Single((await eve.GetFromJsonAsync<List<SpaceInviteDto>>("/me/invites"))!);
+        await bob.PostAsJsonAsync("/friends/requests", new SendFriendRequest(frankId, SpaceId: spaceId, Role: "owner", SpaceName: "Home"));
+        var carried = Assert.Single((await frank.GetFromJsonAsync<FriendsResponse>("/friends"))!.ReceivedPending);
+
+        var gone = how == "removed"
+            ? await alice.DeleteAsync($"/spaces/{spaceId}/members/{bobId}")
+            : await alice.PutAsJsonAsync($"/spaces/{spaceId}/members/{bobId}/role", new ChangeRoleRequest("reader", "Home"));
+        Assert.True(gone.IsSuccessStatusCode);
+
+        Assert.Empty((await eve.GetFromJsonAsync<List<SpaceInviteDto>>("/me/invites"))!);
+        Assert.Equal(HttpStatusCode.NotFound, (await eve.PostAsync($"/spaces/invites/{invite.Id}/accept", null)).StatusCode);
+        Assert.Null(await RoleInAsync(spaceId, eveId));
+
+        // the friend request itself stands; the space it carried does not
+        Assert.True((await frank.PostAsync($"/friends/requests/{carried.Id}/accept", null)).IsSuccessStatusCode);
+        Assert.Null(await RoleInAsync(spaceId, frankId));
+    }
+
+    /// <summary>#668: an invitation written before, taken up after: the check is at the door, not only in the clean-up.</summary>
+    [Fact]
+    public async Task An_invitation_whose_sender_lost_the_space_is_refused_at_the_door()
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var alice = ClientFor($"door-a-{suffix}");
+        var eve = ClientFor($"door-e-{suffix}");
+        var aliceId = await UserIdOf(alice);
+        var eveId = await UserIdOf(eve);
+        var formerOwner = Guid.NewGuid();
+        var spaceId = $"space_door_{suffix}";
+        await SeedSpaceWithOwnerAsync(spaceId, aliceId);
+        var inviteId = Guid.NewGuid();
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.SpaceInvites.Add(new SpaceInvite { Id = inviteId, SpaceId = spaceId, FromUserId = formerOwner, ToUserId = eveId, Role = SpaceRoles.Owner, Status = "pending" });
+            await db.SaveChangesAsync();
+        }
+
+        Assert.Equal(HttpStatusCode.NotFound, (await eve.PostAsync($"/spaces/invites/{inviteId}/accept", null)).StatusCode);
+        Assert.Null(await RoleInAsync(spaceId, eveId));
+        Assert.Empty((await eve.GetFromJsonAsync<List<SpaceInviteDto>>("/me/invites"))!);
+    }
+
+    /// <summary>#668: two owners who step each other down in the same instant each passed the check; the space had no owner left.</summary>
+    [Fact]
+    public async Task Two_owners_stepping_each_other_down_at_once_leave_the_space_an_owner()
+    {
+        for (var round = 0; round < 25; round++)
+        {
+            var suffix = Guid.NewGuid().ToString("N")[..8];
+            var alice = ClientFor($"own-a-{suffix}");
+            var bob = ClientFor($"own-b-{suffix}");
+            var aliceId = await UserIdOf(alice);
+            var bobId = await UserIdOf(bob);
+            var spaceId = $"space_own_{suffix}";
+            await SeedSpaceWithOwnerAsync(spaceId, aliceId, (bobId, SpaceRoles.Owner));
+
+            await Task.WhenAll(
+                alice.PutAsJsonAsync($"/spaces/{spaceId}/members/{bobId}/role", new ChangeRoleRequest("reader", null)),
+                bob.PutAsJsonAsync($"/spaces/{spaceId}/members/{aliceId}/role", new ChangeRoleRequest("reader", null)));
+
+            var roles = new[] { await RoleInAsync(spaceId, aliceId), await RoleInAsync(spaceId, bobId) };
+            Assert.Single(roles, role => role == SpaceRoles.Owner);
+        }
+    }
 }
