@@ -352,6 +352,7 @@ public static partial class ConnectorRelayEndpoints
         [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ConnectorDisconnectRequest? request,
         HttpContext http,
         ConnectorRelay relay,
+        ConnectorDisconnector disconnector,
         CancellationToken ct)
     {
         if (request?.Bundle is { Length: > ConnectorLoginRequest.BundleMaximumLength })
@@ -367,10 +368,10 @@ public static partial class ConnectorRelayEndpoints
         }, ct);
 
         var row = await OwnedAsync(relay.Db, userId, provider, sessionId);
+        // the connection's account references go with the binding, or their reserved rows never settle
         if (row is not null && (reply.IsSuccess || reply.Error?.Code is "unsupported_resource" or "session_expired"))
         {
-            relay.Db.ConnectorSessions.Remove(row);
-            await relay.Db.SaveChangesAsync(ct);
+            await disconnector.ForgetSessionAsync(row, ct);
         }
 
         return reply.IsSuccess ? Results.Json(ConnectorJson.ToCamel(reply.Object)) : Relay(http, reply);

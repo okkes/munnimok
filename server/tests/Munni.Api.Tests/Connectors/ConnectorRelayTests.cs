@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Munni.Api.Connectors;
 using Munni.Api.Data;
 using Munni.Api.Accounts;
@@ -278,6 +279,60 @@ public class ConnectorRelayTests(ConnectorApiFactory factory) : IClassFixture<Co
     }
 
     [Fact]
+    public async Task Removing_a_connection_settles_the_reserved_rows_it_tracked_and_forgets_its_accounts()
+    {
+        const string sub = "remove-settles";
+        const string connectionId = "conn-removed";
+        const string shared = "NL12MOCK0000000101";
+        const string own = "NL12MOCK0000000102";
+        using var owner = factory.ClientFor(sub);
+        using var partner = factory.ClientFor("remove-settles-partner");
+        using var stranger = factory.ClientFor("remove-settles-stranger");
+        var (_, view) = await LoginAsync(owner, MockBank, connectionId);
+        var sessionId = view["sessionId"]!.GetValue<string>();
+        Assert.True((await partner.GetAsync("/connectors")).IsSuccessStatusCode);
+        var userId = factory.Read(db => db.Users.Single(u => u.Sub == sub).Id);
+        var partnerId = factory.Read(db => db.Users.Single(u => u.Sub == "remove-settles-partner").Id);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var ingest = scope.ServiceProvider.GetRequiredService<ConnectorIngest>();
+            var ct = CancellationToken.None;
+            await ingest.IngestAsync(userId, MockBank, "Mock", connectionId, "account", [BankAccount("acc_rm_shared", shared), BankAccount("acc_rm_own", own)], ct);
+            var landed = await ingest.IngestAsync(userId, MockBank, "Mock", connectionId, "transaction", [Reserved("acc_rm_shared", "S-1"), Reserved("acc_rm_own", "O-1")], ct);
+            await ingest.SettlePendingAsync(userId, MockBank, connectionId, ["acc_rm_shared", "acc_rm_own"], landed.PendingRows, ct);
+            // the partner's own consent reaches the shared account: a live reference that can take its reserved row over
+            await ingest.IngestAsync(partnerId, MockBank, "Mock", "conn-partner", "account", [BankAccount("acc_rm_partner", shared)], ct);
+        }
+        var sharedReserved = ImportIds.TransactionId(shared, "pending:S-1");
+        var ownReserved = ImportIds.TransactionId(own, "pending:O-1");
+        bool Deleted(string id) => factory.Read(db => db.EntityRows.Single(r => r.Entity == "transaction" && r.EntityId == id).Deleted);
+        List<string> TrackedBy(string id) => factory.Read(db => db.ConnectorPendingTxs.Where(p => p.EntityId == id).Select(p => p.AccountRefId).ToList());
+        async Task<List<string>> ListedAsync() =>
+            [.. (await owner.GetFromJsonAsync<JsonArray>("/connectors/accounts"))!.Where(a => a!["connectionId"]!.GetValue<string>() == connectionId).Select(a => a!["accountId"]!.GetValue<string>())];
+        Assert.Equal(2, (await ListedAsync()).Count);
+
+        using var refused = await stranger.DeleteAsync($"/connectors/{MockBank}/sessions/{sessionId}");
+        Assert.NotEqual(HttpStatusCode.OK, refused.StatusCode);
+        Assert.Equal(2, factory.Read(db => db.ConnectorAccountRefs.Count(a => a.UserId == userId && a.ConnectionId == connectionId)));
+
+        using var request = new HttpRequestMessage(HttpMethod.Delete, $"/connectors/{MockBank}/sessions/{sessionId}")
+        {
+            Content = JsonContent.Create(new { bundle = view["bundle"]!.GetValue<string>() }),
+        };
+        using var response = await owner.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.NotNull((await response.Content.ReadFromJsonAsync<JsonObject>())!["loggedOut"]);
+
+        Assert.False(factory.Read(db => db.ConnectorAccountRefs.Any(a => a.UserId == userId && a.ConnectionId == connectionId)));
+        Assert.Empty(await ListedAsync());
+        Assert.False(Deleted(sharedReserved));
+        Assert.Equal(["acc_rm_partner"], TrackedBy(sharedReserved));
+        Assert.True(Deleted(ownReserved));
+        Assert.Empty(TrackedBy(ownReserved));
+    }
+
+    [Fact]
     public async Task The_binding_tables_hold_ids_and_state_only()
     {
         // write-path scan: no persisted field may carry a bundle, input or credential, except the household-agent pointer (§5.5),
@@ -388,6 +443,20 @@ public class ConnectorRelayTests(ConnectorApiFactory factory) : IClassFixture<Co
         if (session is not null) body["session"] = session.DeepClone();
         return body;
     }
+
+    private static JsonObject BankAccount(string id, string iban) =>
+        new() { ["id"] = id, ["external_id"] = iban, ["iban"] = iban, ["display_name"] = "Betaal", ["currency"] = "EUR", ["type"] = "current" };
+
+    private static JsonObject Reserved(string account, string reference) => new()
+    {
+        ["id"] = $"txn_{reference}",
+        ["external_id"] = $"pending:{reference}",
+        ["account_id"] = account,
+        ["booked_at"] = "2026-10-06",
+        ["amount"] = new JsonObject { ["value"] = -1300L, ["currency"] = "EUR" },
+        ["counterparty"] = new JsonObject { ["name"] = "Corner shop" },
+        ["description"] = "Corner shop",
+    };
 
     private static async Task<(HttpStatusCode Status, JsonObject View)> LoginAsync(HttpClient client, string provider, string connectionId)
     {

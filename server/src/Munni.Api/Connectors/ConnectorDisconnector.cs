@@ -62,12 +62,20 @@ public sealed class ConnectorDisconnector(ConnectorRelay relay, ILogger<Connecto
         var session = await relay.Db.ConnectorSessions.FirstOrDefaultAsync(s => s.Id == sessionId, ct);
         if (session is null) return null;
         var (party, error) = await EndAsync(session, ct);
+        return new SessionDisconnectOutcome(party, error, await ForgetSessionAsync(session, ct));
+    }
+
+    // for a caller that already had the party end the session: a second sign-out there would only be refused
+    public async Task<int> ForgetSessionAsync(ConnectorSession session, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        relay.Db.ConnectorSessions.Remove(session);
         var refs = await relay.Db.ConnectorAccountRefs
             .Where(a => a.UserId == session.UserId && a.Provider == session.Provider && a.ConnectionId == session.ConnectionId)
             .ToListAsync(ct);
         await ForgetAsync(refs, ct);
         await relay.Db.SaveChangesAsync(ct);
-        return new SessionDisconnectOutcome(party, error, refs.Count);
+        return refs.Count;
     }
 
     private async Task<(string Party, string? Error)> EndAsync(ConnectorSession session, CancellationToken ct)
