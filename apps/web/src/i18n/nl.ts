@@ -1001,6 +1001,8 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'common.back': 'Terug',
   'common.cancel': 'Annuleren',
   'common.or': 'of',
+  'common.month': 'Maand',
+  'common.year': 'Jaar',
   'settings.currency': 'Valuta',
   'settings.currencySub': 'Bepaalt hoe bedragen worden weergegeven',
   'settings.changeLanguage': 'Taal',

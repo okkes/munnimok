@@ -999,6 +999,8 @@ export const en = {
   'common.back': 'Back',
   'common.cancel': 'Cancel',
   'common.or': 'or',
+  'common.month': 'Month',
+  'common.year': 'Year',
   'settings.currency': 'Currency',
   'settings.currencySub': 'Affects how amounts are displayed',
   'settings.changeLanguage': 'Language',
