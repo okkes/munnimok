@@ -261,7 +261,8 @@ const SERVICE_INFO = {
   web: { name: 'munni app', what: 'the app people use' },
   admin: { name: 'Admin portal', what: 'users, invitations, bank connections' },
   lab: { name: 'Lab', what: 'the connector workbench: parties, agents, the test bench' },
-  api: { name: 'API', what: 'the sync API — its health', path: '/health', extras: [{ key: 'apiDocs', name: 'API docs', what: 'the API reference', path: '/scalar' }] },
+  // no link to the API reference: the api serves it only in Development, and every environment here runs as Production
+  api: { name: 'API', what: 'the sync API — its health', path: '/health' },
   connector: { name: 'Connector control plane', what: 'where household agents dial in — its health', path: '/v1/health' },
   logto: { name: 'Logto', what: 'the sign-in endpoint — its OpenID configuration', path: '/oidc/.well-known/openid-configuration' },
   logtoAdmin: { name: 'Logto console', what: 'the sign-in admin console' },
@@ -272,10 +273,9 @@ const SERVICE_INFO = {
 };
 
 export function stackServices(stack) {
-  return Object.entries(stack.urls).flatMap(([key, base]) => {
+  return Object.entries(stack.urls).map(([key, base]) => {
     const info = SERVICE_INFO[key] ?? { name: key, what: '' };
-    const own = { key, name: info.name, what: info.what, url: `${base}${info.path ?? ''}` };
-    return [own, ...(info.extras ?? []).map((x) => ({ key: x.key, name: x.name, what: x.what, url: `${base}${x.path}` }))];
+    return { key, name: info.name, what: info.what, url: `${base}${info.path ?? ''}` };
   });
 }
 

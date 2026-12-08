@@ -372,10 +372,14 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
         using var logo = await client.GetAsync($"/connectors/{Consent}/options/institution/{Token(MockBankConsentAdapter.Institution)}/logo");
         Assert.Equal(HttpStatusCode.OK, logo.StatusCode);
         Assert.Equal("image/png", logo.Content.Headers.ContentType?.MediaType);
-        Assert.Contains("immutable", logo.Headers.CacheControl?.ToString());
+        Assert.Equal("public, max-age=2592000, immutable", logo.Headers.CacheControl?.ToString());
+        Assert.Equal("nosniff", Assert.Single(logo.Headers.GetValues("X-Content-Type-Options")));
         // #655: a plain image tag names no origin, and what the browser keeps of its answer serves the CORS read too
         Assert.Equal("*", Assert.Single(logo.Headers.GetValues("Access-Control-Allow-Origin")));
         Assert.False(logo.Headers.Contains("Vary"));
+        // an image tag sends no token: the logo stays open while everything else asks who is calling
+        using var tagFetch = await factory.CreateClient().GetAsync($"/connectors/{Consent}/options/institution/{Token(MockBankConsentAdapter.Institution)}/logo");
+        Assert.Equal(HttpStatusCode.OK, tagFetch.StatusCode);
         using var asked = new HttpRequestMessage(HttpMethod.Get, $"/connectors/{Consent}/options/institution/{Token(MockBankConsentAdapter.Institution)}/logo");
         asked.Headers.Add("Origin", "https://app.mock.invalid");
         using var crossOrigin = await client.SendAsync(asked);
