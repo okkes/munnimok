@@ -455,14 +455,14 @@ export function useConnectionOps(): ConnectionOps {
       const device = await storage.connectorConnGet(connectionId);
       if (device?.sessionId) {
         const bundle = await readBundle(storage, connectionId);
-        await connectorApi.disconnect(device.provider, device.sessionId, bundle).catch((err: unknown) => {
+        await connectorApi.disconnect(device.provider, device.sessionId, bundle, connectionId).catch((err: unknown) => {
           if (!(err instanceof ConnectorError)) throw err;
         });
       } else if (connectorsAvailable()) {
         // made on another device: end the relay's binding by connection id without a bundle (that custody is not ours to hand over);
         // a relay that is away or knows nothing of it leaves the rows here to be removed anyway
         const binding = (await connectorApi.sessions().catch(() => [] as BindingView[])).find((row) => row.connectionId === connectionId);
-        if (binding) await connectorApi.disconnect(binding.provider, binding.sessionId).catch(() => undefined);
+        if (binding) await connectorApi.disconnect(binding.provider, binding.sessionId, undefined, connectionId).catch(() => undefined);
       }
       // #648: the receipts live in the connection's own feed and go with it — off every payment they were on, in
       // every space; the server erases the feed and tells the other members' devices

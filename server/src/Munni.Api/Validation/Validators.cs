@@ -208,6 +208,7 @@ public sealed class ConnectorDisconnectRequestValidator : AbstractValidator<Conn
     public ConnectorDisconnectRequestValidator()
     {
         RuleFor(r => r.Bundle).MaximumLength(Connectors.ConnectorLoginRequest.BundleMaximumLength);
+        RuleFor(r => r.ConnectionId).MaximumLength(ConnectionIds.MaxLength).Matches(ConnectionIds.Pattern).When(r => r.ConnectionId is not null);
     }
 }
 
