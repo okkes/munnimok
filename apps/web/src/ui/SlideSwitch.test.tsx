@@ -11,9 +11,9 @@ afterEach(() => {
 
 const VIEWS = ['periods', 'compare', 'breakdown'];
 
-function Card({ view, still }: Readonly<{ view: string; still?: boolean }>) {
+function Card({ view, still, heightEases }: Readonly<{ view: string; still?: boolean; heightEases?: 'always' | 'switch' }>) {
   return (
-    <SlideSwitch viewKey={view} index={VIEWS.indexOf(view)} testId="box" still={still}>
+    <SlideSwitch viewKey={view} index={VIEWS.indexOf(view)} testId="box" still={still} heightEases={heightEases}>
       <p data-testid={`view-${view}`}>{view}</p>
     </SlideSwitch>
   );
@@ -37,6 +37,8 @@ describe('SlideSwitch (#540: a card’s views change like pages scrolled sideway
     expect(entering.style.getPropertyValue('--m-slide-x')).toMatch(/^calc\(100%/);
     // the box clips sideways only while a view moves
     expect(entering.parentElement?.getAttribute('data-sliding')).toBe('true');
+    // the arriving view's top margin stays inside, where the absolute leaving view keeps its own: they slide level
+    expect(entering.parentElement?.className).toContain('flow-root');
 
     act(() => {
       vi.advanceTimersByTime(300);
@@ -60,6 +62,27 @@ describe('SlideSwitch (#540: a card’s views change like pages scrolled sideway
     const before = screen.getByTestId('view-periods');
     rerender(<Card view="compare" still={false} />);
     expect(screen.getByTestId('view-periods')).toBe(before);
+  });
+
+  it('a box of cards eases its height only while a view slides; between switches it follows the cards at once', () => {
+    vi.useFakeTimers();
+    const { rerender } = render(<Card view="periods" still={false} heightEases="switch" />);
+    const box = screen.getByTestId('box');
+    expect(box.style.transition).toBe('');
+    rerender(<Card view="compare" still={false} heightEases="switch" />);
+    expect(box.style.transition).toContain('height');
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(box.style.transition).toBe('');
+
+    rerender(<Card view="breakdown" still heightEases="switch" />);
+    expect(box.style.transition).toBe('');
+  });
+
+  it('a card eases every height change, switch or not', () => {
+    render(<Card view="periods" still={false} />);
+    expect(screen.getByTestId('box').style.transition).toContain('height');
   });
 
   it('standing still, the new view simply replaces the old one', () => {

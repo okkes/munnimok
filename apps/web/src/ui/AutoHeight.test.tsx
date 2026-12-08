@@ -59,6 +59,21 @@ describe('AutoHeight (#540: the next card never jumps)', () => {
     expect(box.style.overflow).toBe('');
   });
 
+  it('told not to ease, it follows its content at once and never clips', () => {
+    const observer = drivenObserver();
+    observer.resize(120);
+    render(
+      <AutoHeight testId="follow" ease={false}>
+        <p>content</p>
+      </AutoHeight>,
+    );
+    const box = screen.getByTestId('follow');
+    expect(box.style.transition).toBe('');
+    observer.resize(300);
+    expect(box.style.height).toBe('300px');
+    expect(box.style.overflow).toBe('');
+  });
+
   it('where nothing measures it is a plain box', () => {
     vi.stubGlobal('ResizeObserver', undefined);
     render(
