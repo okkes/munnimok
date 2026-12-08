@@ -19,6 +19,8 @@ import { apiFeedGateway, fetchMyFeedIds } from './feedGateway';
 import { setSpaceAttachIntent } from './openHandoff';
 import { importCamtStatements, statementCoverageEnd } from './importCamt';
 import type { ImportResult } from './importCamt';
+import { isImportedRow } from '@/domain/reconcile';
+import type { AccountRow } from '@/db/types';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
@@ -122,10 +124,16 @@ export function StatementImportFlow({
   const activeSpace = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
   // IBAN matching spans every account the device knows (both pools)
   const allAccounts = useQuery(store, async () => (await store.allRows('account')).filter((a) => a.deleted === 0), []);
-  const byIban = useMemo(
-    () => new Map((allAccounts ?? []).filter((a) => a.iban).map((a) => [a.iban!.replace(/\s/g, '').toUpperCase(), a])),
-    [allAccounts],
-  );
+  // #238: a file kept beside a bank-connected account shares its IBAN: the bank's row speaks for the IBAN
+  const byIban = useMemo(() => {
+    const map = new Map<string, AccountRow>();
+    for (const account of allAccounts ?? []) {
+      if (!account.iban) continue;
+      const iban = account.iban.replace(/\s/g, '').toUpperCase();
+      if (map.get(iban)?.source !== 'connector') map.set(iban, account);
+    }
+    return map;
+  }, [allAccounts]);
 
   const selectedStatements = useMemo(() => (importPreview ?? []).filter((_, i) => !excluded.has(i)), [importPreview, excluded]);
   const toggleStatement = (index: number) => {
@@ -244,6 +252,8 @@ export function StatementImportFlow({
     setNoneBlocked(false);
     if (fileRef.current) fileRef.current.value = '';
   };
+
+  const unattached = (importResult?.accounts ?? []).filter((a) => a.attached === false && a.besideName === undefined);
 
   const importLabel =
     (importPreview?.length ?? 0) > 1
@@ -385,6 +395,8 @@ export function StatementImportFlow({
                     {fedBy(stmt) && (
                       <span className="block text-[11px] leading-snug text-warning" data-testid={`import-fed-${i}`}>
                         {t('import.fedBy', { party: fedBy(stmt) ?? '' })}
+                        {/* the merge pairs rows by the parser's own references: a CAMT file carries the bank's */}
+                        {stmt.entries.some((entry) => isImportedRow({ importRef: entry.ref })) && ` ${t('import.fedByMerge')}`}
                       </span>
                     )}
                     {/* an old export imports fine and silently misses everything after it: warn BEFORE the import */}
@@ -461,8 +473,20 @@ export function StatementImportFlow({
                 </p>
               );
             })()}
+            {/* #238: attaching a file kept beside the bank's account would take the space's place of the bank's */}
+            {importResult.accounts
+              .filter((a) => a.besideName !== undefined)
+              .map((a) => (
+                <div key={a.accountId} className="w-full rounded-card border border-line bg-surface px-4 py-3 text-left" data-testid="import-beside-note">
+                  <p className="text-[13px] font-medium text-ink">{t('import.besideTitle')}</p>
+                  <p className="mt-0.5 text-[12px] leading-relaxed text-ink-3">
+                    {t('import.besideBody', { name: a.besideName ?? '' })}
+                    {a.mergeable && ` ${t('import.besideMerge')}`}
+                  </p>
+                </div>
+              ))}
             {/* #204: the account is global and NOT attached: say so and door into the explicit attach flow */}
-            {importResult.accounts.some((a) => a.attached === false) && (
+            {unattached.length > 0 && (
               <div className="w-full rounded-card border border-accent/40 bg-accent-soft/30 px-4 py-3 text-left" data-testid="import-unattached-note">
                 <p className="text-[13px] font-medium text-ink">{t('import.notAttachedTitle')}</p>
                 <p className="mt-0.5 text-[12px] leading-relaxed text-ink-3">{t('import.notAttachedBody')}</p>
@@ -474,7 +498,6 @@ export function StatementImportFlow({
                   className="mt-2 w-full"
                   data-testid="import-goto-attach"
                   onClick={() => {
-                    const unattached = importResult.accounts.filter((a) => a.attached === false);
                     setSpaceAttachIntent(unattached.length === 1 ? unattached[0].accountId : undefined);
                     closeImport();
                     void navigate({ to: '/spaces/$spaceId/accounts', params: { spaceId } });

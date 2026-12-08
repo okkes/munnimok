@@ -839,13 +839,15 @@ describe('Connections hub (signed-in user)', () => {
       seed.close();
     }
     let loggedOut = false;
+    let named: unknown;
     const erased: string[] = [];
     renderAppAsUser('/connections', {
       api: {
         ...catalogue,
         ...granting(feed),
-        [`DELETE /connectors/${PROVIDER}/sessions/ses_1`]: () => {
+        [`DELETE /connectors/${PROVIDER}/sessions/ses_1`]: (body) => {
           loggedOut = true;
+          named = (body as { connectionId?: string }).connectionId;
           return { loggedOut: true };
         },
         [`DELETE /me/feeds/${feed}`]: () => {
@@ -864,6 +866,8 @@ describe('Connections hub (signed-in user)', () => {
     fireEvent.click(screen.getByTestId('conn-remove-confirm'));
     await waitFor(() => expect(screen.queryByTestId('conn-card-c-dead')).toBeNull());
     expect(loggedOut).toBe(true);
+    // #238: a sign-in that ended left no binding on the relay; the connection id is what finds its accounts there
+    expect(named).toBe('c-dead');
     const db = await userDb();
     await waitFor(async () => {
       expect(await db.connectorConns.toArray()).toHaveLength(0);
@@ -890,14 +894,16 @@ describe('Connections hub (signed-in user)', () => {
     seed.close();
 
     let ended = 0;
+    let sent: unknown;
     renderAppAsUser('/connections', {
       api: {
         ...catalogue,
         'GET /connectors/sessions': () => [
           { sessionId: 'ses_other', provider: PROVIDER, connectionId: 'c-elsewhere', state: 'active', createdAt: '2026-09-01T00:00:00Z', lastSeenAt: '2026-09-01T00:00:00Z', scheduled: false },
         ],
-        [`DELETE /connectors/${PROVIDER}/sessions/ses_other`]: () => {
+        [`DELETE /connectors/${PROVIDER}/sessions/ses_other`]: (body) => {
           ended += 1;
+          sent = body;
           return { loggedOut: false };
         },
       },
@@ -911,6 +917,8 @@ describe('Connections hub (signed-in user)', () => {
     fireEvent.click(screen.getByTestId('conn-remove-confirm'));
     await waitFor(() => expect(screen.queryByTestId('conn-card-c-elsewhere')).toBeNull());
     await waitFor(() => expect(ended).toBe(1));
+    // no bundle: that custody is not this device's to hand over
+    expect(sent).toEqual({ connectionId: 'c-elsewhere' });
     const db = await userDb();
     await waitFor(async () => {
       expect((await db.storeConns.toArray()).every((c) => c.deleted === 1)).toBe(true);

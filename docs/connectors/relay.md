@@ -91,7 +91,7 @@ An unconfigured one is simply absent — never a stand-in.
 | `POST …/jobs/{jobId}/answer` | `{ challengeId, value }` |
 | `POST …/jobs/{jobId}/collect` | `{ bundle, since?, until? }` (the window the sync asked with) once the job succeeded: ingests its page, acknowledges it, then walks on to the resources after the job's — each pass may become a job of its own, answered as 202 with THAT job's view, to follow and collect in turn; 200 with the view, `ingested` (the walk's total) and `complete` once the walk is done; 202 with the job's own view while it still runs. The walk used to end at the collect (2026-10-04: a bank's accounts pass outran its window and the transactions were never asked for) |
 | `POST …/jobs/{jobId}/artifacts/share`, `DELETE …/jobs/{jobId}/artifacts` | #441 L1: the person's answer to "report this failure?". A session or job view whose `artifactsJobId` is set says a failed run left a picture that waits on them; yes relays the share under their subject and answers `{ jobId, expiresAt }`, no deletes it (204). Both close the open question on the binding: the relay's scheduler records a failed run's `artifactsJobId` on the row (`PendingArtifactsJobId`) and `GET /sessions` carries it, so the hub can ask for a run nobody was there for |
-| `DELETE /connectors/{provider}/sessions/{sessionId}` | `{ bundle? }` → `{ loggedOut, jobId?, reason? }`; the binding row is removed. Reaches the control plane row or no row: a caller must always be able to remove a connection |
+| `DELETE /connectors/{provider}/sessions/{sessionId}` | `{ bundle?, connectionId? }` → `{ loggedOut, jobId?, reason? }`; once the party ended the session (or no longer had it) the caller's binding row is removed with the connection's account references, and the reserved rows they tracked go to another live reference of the account or are tombstoned (`ConnectorDisconnector`). Without a binding row — a sign-in that ended took it along — the `connectionId` the app names finds the caller's own references of that connection, unless the caller still has a binding for it under another session. Reaches the control plane with a binding row or without one: a caller must always be able to remove a connection |
 | `GET /connectors/private-agents/mine`, `POST /connectors/private-agents/requests`, `DELETE …/requests/{requestId}`, `DELETE /connectors/private-agents/mine` | hosted private agents (#420 A2): the caller's standing `{ offered, free, request?, agent? }` — whether the environment hosts any slot, how many are free, their latest request (`pending`, `approved`, `denied`, `withdrawn`, `released`), the slot bound to them; a request (asking twice is one request; refused where no slot exists or one is already theirs); withdrawing a pending request; giving the slot back (it wipes its profiles before the next person). `DELETE /connectors/agents/{agentId}` on a hosted agent gives it back too — munni's container is never revoked by a user |
 | `GET /connectors/agents`, `POST /connectors/agents/enrollment`, `DELETE /connectors/agents/{agentId}`, `GET …/{agentId}/profiles` | the caller's household agents; enrollment answers `{ code, expiresAt, controlPlaneUrl, composeCommand }` — the one line beside `deploy/connectors/household-agent.yml` |
 
@@ -187,6 +187,15 @@ account leaves its consent — the consent ends at the party when that was
 its last account, and lives on for the others otherwise, the account left
 where the party lists it (`ConnectorAccountRef.Excluded`) until the person
 connects it again. Deleting the munni account ends every consent.
+
+A removal an older app made, or one that never reached the relay, is
+settled at every start (`RemovedConnectionSweep`): only the references
+whose connection the person's own feed holds as removed (its `storeConn`
+row tombstoned, no live row of it anywhere) and that no binding names. A
+binding alone proves nothing either way — an ended sign-in drops it while
+the connection waits to be signed in again. A connection removed in the
+app whose binding still stands is left as it is and counted in the start's
+log line, which carries counts only.
 
 ## Events
 

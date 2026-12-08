@@ -13,6 +13,7 @@ import { Flag, langFlagCode } from '@/ui/Flag';
 import { Logo } from '@/ui/Logo';
 import { Sheet } from '@/ui/Sheet';
 import { callbackUri } from './logto';
+import { clearDeviceDisconnected, wasDeviceDisconnected } from './deviceDisconnected';
 import { addOfflineProfile, listOfflineProfiles } from './offlineProfiles';
 import { MINA_EXPR } from '@/features/mina/assets';
 
@@ -189,6 +190,47 @@ function LangPill() {
         </div>
       </Sheet>
     </>
+  );
+}
+
+// #685: the wipe of a device disconnected elsewhere lands here; said once, the note is spent on arrival
+// a step of /login like the offline sub-screens: the back button closes it
+function DisconnectedNotice() {
+  const { t } = useLang();
+  const [open, setOpen] = useState(wasDeviceDisconnected);
+  useEffect(() => {
+    clearDeviceDisconnected();
+  }, []);
+  useEffect(() => {
+    if (!open) return;
+    window.history.pushState({ munniLogin: 'disconnected' }, '');
+    const onPop = () => setOpen(false);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [open]);
+  const dismiss = () => {
+    setOpen(false);
+    window.history.back();
+  };
+  return (
+    <Sheet
+      open={open}
+      onOpenChange={(next) => !next && dismiss()}
+      title={t('login.disconnectedTitle')}
+      size="compact"
+      footer={
+        <Button className="w-full" data-testid="login-disconnected-done" onClick={dismiss}>
+          {t('action.done')}
+        </Button>
+      }
+    >
+      {open && (
+        <div className="flex flex-col gap-3 pt-1" data-testid="login-disconnected">
+          <p className="text-[14px] leading-relaxed text-ink-2">{t('login.disconnectedBody')}</p>
+          <p className="text-[14px] leading-relaxed text-ink-2">{t('login.disconnectedAgain')}</p>
+        </div>
+      )}
+    </Sheet>
   );
 }
 
@@ -461,6 +503,7 @@ export function LoginScreen() {
           {t('login.terms')}
         </p>
       </div>
+      <DisconnectedNotice />
     </div>
   );
 }

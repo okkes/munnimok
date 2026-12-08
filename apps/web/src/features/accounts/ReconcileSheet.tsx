@@ -2,7 +2,7 @@ import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useEffect, useState } from 'react';
 import { useLang } from '@/i18n';
 import { useData } from '@/app/data';
-import { applyMerge, applyReconcile } from '@/application/reconcile';
+import { MergeNeedsConnection, applyMerge, applyReconcile } from '@/application/reconcile';
 import type { ReconcileResult } from '@/application/reconcile';
 import type { ReconcilePlan } from '@/domain/reconcile';
 import type { TransactionRow } from '@/db/types';
@@ -41,14 +41,14 @@ export function ReconcileSheet({
   merge?: { importedAccountId: string; bankAccountId: string };
 }>) {
   const { t, lang } = useLang();
-  const { store, repo, spaceId } = useData();
+  const { store, repo, spaceId, engine } = useData();
   const [plan, setPlan] = useState<ReconcilePlan | null>(null);
   const [ignored, setIgnored] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ReconcileResult | null>(null);
   // #311: the (usually long) match list starts folded so the mismatch section is in reach
   const [matchesOpen, setMatchesOpen] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<'server' | 'other' | null>(null);
   // #311: nothing auto-matches: the sheet first asks whether the two sources are the same account
   const [step, setStep] = useState<'ask' | 'review'>('ask');
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
@@ -58,7 +58,7 @@ export function ReconcileSheet({
     setResult(null);
     setIgnored(new Set());
     setMatchesOpen(false);
-    setFailed(false);
+    setFailed(null);
     setStep('ask');
     setProgress(null);
     void (async () => {
@@ -84,18 +84,18 @@ export function ReconcileSheet({
   const confirm = async () => {
     if (!plan || busy) return;
     setBusy(true);
-    setFailed(false);
+    setFailed(null);
     setProgress(null);
     try {
       const tick = (done: number, total: number) => setProgress({ done, total });
       setResult(
         merge
-          ? await applyMerge(store, repo, spaceId, merge, plan, ignored, tick)
+          ? await applyMerge(store, repo, spaceId, merge, plan, ignored, { onProgress: tick, syncing: !!engine })
           : await applyReconcile(store, repo, spaceId, plan, ignored, tick),
       );
-    } catch {
+    } catch (err) {
       // dying silently read as "nothing happens" (#311)
-      setFailed(true);
+      setFailed(err instanceof MergeNeedsConnection ? 'server' : 'other');
     } finally {
       setBusy(false);
       setProgress(null);
@@ -233,7 +233,7 @@ export function ReconcileSheet({
 
           {failed && (
             <p className="rounded-card bg-negative-soft px-3 py-2 text-[12px] text-ink" data-testid="reconcile-failed">
-              {t('reconcile.failed')}
+              {t(failed === 'server' ? 'reconcile.mergeNeedsServer' : 'reconcile.failed')}
             </p>
           )}
           {busy && progress && (

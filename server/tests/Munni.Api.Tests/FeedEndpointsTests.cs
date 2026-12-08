@@ -113,6 +113,41 @@ public class FeedEndpointsTests : IClassFixture<FeedsApiFactory>
     }
 
     [Fact]
+    public async Task A_co_owner_registering_the_feed_is_answered_as_its_owner_while_a_stranger_still_conflicts()
+    {
+        var feed = FeedId();
+        var aliceSub = $"alice_{Guid.NewGuid():N}";
+        var bobSub = $"bob_{Guid.NewGuid():N}";
+        var alice = ClientFor(aliceSub);
+        var bob = ClientFor(bobSub);
+        var mallory = ClientFor($"mallory_{Guid.NewGuid():N}");
+        var request = new RegisterFeedRequest(feed, "NL12MOCK0000000103");
+
+        Assert.Equal(HttpStatusCode.OK, (await alice.PostAsJsonAsync("/feeds", request)).StatusCode);
+        // bob's own consent reached the same account: the bank ingest made him a co-owner and an owner member (#240)
+        await bob.GetAsync("/me/spaces");
+        var bobId = await UserIdAsync(bobSub);
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.FeedOwners.Add(new FeedOwner { FeedSpaceId = feed, UserId = bobId });
+            db.SpaceMembers.Add(new SpaceMember { SpaceId = feed, UserId = bobId, Role = SpaceRoles.Owner });
+            await db.SaveChangesAsync();
+        }
+
+        var registered = await bob.PostAsJsonAsync("/feeds", request);
+        Assert.Equal(HttpStatusCode.OK, registered.StatusCode);
+        Assert.Equal(new RegisterFeedResponse(feed, true), await registered.Content.ReadFromJsonAsync<RegisterFeedResponse>());
+        var push = await bob.PostAsJsonAsync($"/sync/{feed}/push", new PushRequest("dev1", [Op(feed)]));
+        Assert.True(push.IsSuccessStatusCode, await push.Content.ReadAsStringAsync());
+
+        Assert.Equal(HttpStatusCode.Conflict, (await mallory.PostAsJsonAsync("/feeds", request)).StatusCode);
+        var aliceId = await UserIdAsync(aliceSub);
+        using var verify = _factory.Services.CreateScope();
+        Assert.Equal(aliceId, (await verify.ServiceProvider.GetRequiredService<AppDbContext>().FeedSpaces.SingleAsync(f => f.Id == feed)).OwnerUserId);
+    }
+
+    [Fact]
     public async Task Attachment_derives_member_read_access_and_discovery()
     {
         var feed = FeedId();
