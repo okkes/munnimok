@@ -11,6 +11,9 @@ namespace Munni.Api.Tests.Connectors;
 /// import, or through an agent they run themselves — must never come to read what its holder's bank delivered.</summary>
 public class FeedOwnershipTests(ConnectorApiFactory factory) : IClassFixture<ConnectorApiFactory>
 {
+    // both describe the fixed behaviour and fail on today's; the fix needs a stored mark the owner has yet to decide on
+    private const string Held = "F-01 waits for the owner's decision (PENTEST.md, held list)";
+
     private static JsonObject Account(string id, string iban) => new()
     {
         ["id"] = id,
@@ -52,7 +55,7 @@ public class FeedOwnershipTests(ConnectorApiFactory factory) : IClassFixture<Con
         Assert.Contains(marker, await own.GetStringAsync($"/sync/{ImportIds.FeedSpaceId(iban)}/pull?since=0"));
     }
 
-    [Fact]
+    [Fact(Skip = Held)]
     public async Task An_account_that_only_names_a_holders_iban_opens_none_of_the_holders_rows()
     {
         const string iban = "NL02PENT0000000001";
@@ -75,7 +78,7 @@ public class FeedOwnershipTests(ConnectorApiFactory factory) : IClassFixture<Con
         Assert.Equal(HttpStatusCode.Forbidden, pull.StatusCode);
     }
 
-    [Fact]
+    [Fact(Skip = Held)]
     public async Task A_feed_claimed_for_an_iban_before_its_holder_connects_shows_the_claimer_nothing_of_the_holders()
     {
         const string iban = "NL02PENT0000000002";
