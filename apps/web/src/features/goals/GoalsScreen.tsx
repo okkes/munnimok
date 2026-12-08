@@ -1,5 +1,5 @@
 import { ScrollRow } from '@/ui/ScrollRow';
-import { downscaleImage } from '@/lib/image';
+import { downscaleImage, ownPicture } from '@/lib/image';
 import { usePictureSource } from '@/ui/PictureSource';
 import { attachScrollMemory } from '@/lib/scrollMemory';
 import { useEffect, useRef, useState } from 'react';
@@ -415,8 +415,8 @@ export function GoalsScreen() {
                 className={`m-tap w-full rounded-card border border-line bg-surface p-4 text-left ${goal.archived === 1 ? 'opacity-60' : ''}`}
               >
                 <div className="flex items-center gap-3">
-                  {goal.picture ? (
-                    <img src={goal.picture} alt="" className="h-10 w-10 shrink-0 rounded-xl object-cover" />
+                  {ownPicture(goal.picture) ? (
+                    <img src={ownPicture(goal.picture)} alt="" className="h-10 w-10 shrink-0 rounded-xl object-cover" />
                   ) : (
                     <Tile icon={goal.icon ?? 'flag-outline'} />
                   )}
