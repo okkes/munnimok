@@ -221,6 +221,8 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     await Munni.Api.Accounts.PartyTypeRepair.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // #238: the account references a removal by an older app, or one that never reached the relay, left behind — every start
     await Munni.Api.Connectors.RemovedConnectionSweep.SweepAsync(migrated, app.Logger, CancellationToken.None);
+    // #238: a statement import's link beside the bank-fed account of the same feed and space goes, once per database
+    await Munni.Api.Accounts.TwinLinkRepair.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // #615: the spaces deleted before the server erased anything, and an erase a restart cut short — every start
     await SpaceErasure.SweepAsync(migrated, app.Logger, CancellationToken.None);
 }

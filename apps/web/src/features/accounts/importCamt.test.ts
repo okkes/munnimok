@@ -376,6 +376,30 @@ describe('importCamtStatements', () => {
     expect(rows.every((tx) => tx.accountId === importAccountId(iban))).toBe(true);
   });
 
+  it('#238: a file for a bank-connected account the space shows stays beside it — the space keeps the bank account', async () => {
+    const attached: string[] = [];
+    const gateway = {
+      register: async (id: string) => id,
+      attach: async (_s: string, _f: string, accountId: string) => {
+        attached.push(accountId);
+      },
+    };
+    const iban = 'NL69INGB0123456789';
+    const feedId = feedSpaceId(iban);
+    await repo.upsert('space', 's1', 's1', { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month' });
+    await repo.upsert('account', feedId, canonicalAccountId(iban), {
+      name: 'Mijn ING', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 500, iban,
+    });
+    await repo.upsert('accountLink', 's1', accountLinkId('s1', feedId), {
+      feedSpaceId: feedId, accountId: canonicalAccountId(iban), historyFrom: '2026-01-01',
+    });
+
+    const result = await importCamtStatements(repo, new DexieBackend(db), 's1', [statement()], gateway);
+    expect(result.accounts[0]).toMatchObject({ accountId: importAccountId(iban), attached: false, besideName: 'Mijn ING' });
+    expect((await db.accountLinks.get(accountLinkId('s1', feedId)))?.accountId).toBe(canonicalAccountId(iban));
+    expect(attached).toEqual([]);
+  });
+
   it('#311 r4: with no bank row the canonical id stays the import’s (nothing changes for pure imports)', async () => {
     const gateway = { register: async (id: string) => id, attach: async () => undefined };
     await repo.upsert('space', 's1', 's1', { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month' });
