@@ -10,6 +10,7 @@ import { defaultFamilyFor } from '@/domain/defaultAccounts';
 import { matchCounterAccount } from '@/domain/counterClue';
 import type { ClueAccount } from '@/domain/counterClue';
 import { movementCatFor } from '@/domain/txType';
+import { isImportedRow } from '@/domain/reconcile';
 import { walletForAutoLink } from '@/application/defaultAccounts';
 import { visibleAccounts, writeTxTransform } from '@/db/joined';
 import { DEFAULT_HISTORY_MONTHS, isoMonthsAgo } from '@/features/spaces/spaceDefaults';
@@ -27,6 +28,10 @@ export interface ImportPlanAccount {
   isNew: boolean;
   /** #204: whether this space already carries the account (imports never attach); absent on the merged offline path */
   attached?: boolean;
+  /** #238: the name of the account this space shows for the same bank account — the file was kept beside it */
+  besideName?: string;
+  /** whether the Accounts merge offer can take this file's rows: it pairs rows by the parser's own references */
+  mergeable?: boolean;
   txCount: number;
 }
 
@@ -290,7 +295,10 @@ async function importMerged(
   return { imported, skipped, accounts };
 }
 
+type Attachment = Pick<ImportPlanAccount, 'attached' | 'besideName'>;
+
 // #204: importing never attaches: joining a space is an explicit step; only an already attached account refreshes its link
+// #238: a space shows one account per bank account — a link naming another one (the bank's) is never taken over
 async function refreshExistingAttachment(
   repo: Repo,
   store: StorageBackend,
@@ -298,11 +306,16 @@ async function refreshExistingAttachment(
   spaceId: string,
   feedId: string,
   accountId: string,
-): Promise<boolean> {
+  iban: string,
+): Promise<Attachment> {
   const linkId = accountLinkId(spaceId, feedId);
   const existingLink = await store.get('accountLink', linkId);
-  if (existingLink?.deleted !== 0) return false;
-  if (existingLink.archived) return false;
+  if (existingLink?.deleted !== 0) return { attached: false };
+  if (existingLink.accountId !== accountId) {
+    const shown = await store.get('account', existingLink.accountId);
+    return { attached: false, besideName: existingLink.displayName || shown?.name || `Bank · ${iban.slice(-4)}` };
+  }
+  if (existingLink.archived) return { attached: false };
   const historyFrom =
     existingLink.historyFrom ?? (await store.get('space', spaceId))?.historyStartDate ?? isoMonthsAgo(DEFAULT_HISTORY_MONTHS);
   // the link's own type, else the account row's: the server keeps a type on every link
@@ -314,7 +327,7 @@ async function refreshExistingAttachment(
     historyFrom,
     ...(type ? { type } : {}),
   });
-  return true;
+  return { attached: true };
 }
 
 /** #311: a bank-fed row owning the canonical `acct:{iban}` id makes the import keep its own account */
@@ -370,14 +383,15 @@ async function importIntoFeeds(
       onProgress?.(imported + skipped);
     }
 
-    const attached = await refreshExistingAttachment(repo, store, feeds, spaceId, feedId, accountId);
+    const attachment = await refreshExistingAttachment(repo, store, feeds, spaceId, feedId, accountId, iban);
 
     accounts.push({
       iban: stmt.iban,
       accountId,
       accountName: account?.name ?? `Bank · ${iban.slice(-4)}`,
       isNew: !account,
-      attached,
+      ...attachment,
+      ...(attachment.besideName === undefined ? {} : { mergeable: stmt.entries.some((entry) => isImportedRow({ importRef: entry.ref })) }),
       txCount,
     });
   }

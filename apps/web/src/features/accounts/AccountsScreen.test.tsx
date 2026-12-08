@@ -1282,6 +1282,46 @@ describe('AccountsScreen (demo identity)', () => {
     expect(screen.getByTestId('import-attach-target').textContent).toContain('"Personal"');
   }, 20_000);
 
+  it('#238: a file for the bank-connected account the space shows says it was kept beside it — no attach door', async () => {
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const { accountLinkId, canonicalAccountId, feedSpaceId } = await import('@/domain/feedIds');
+    const iban = 'NL69INGB0123456789';
+    const feed = feedSpaceId(iban);
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('account', feed, canonicalAccountId(iban), {
+      name: 'ING Betaal', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 5000, iban,
+    });
+    await repo.upsert('accountLink', 's-user', accountLinkId('s-user', feed), { feedSpaceId: feed, accountId: canonicalAccountId(iban), historyFrom: '2026-01-01' });
+    db.close();
+
+    renderAppAsUser('/accounts', {
+      spaces: [{ id: 's-user', name: 'Personal' }],
+      api: {
+        'GET /health': () => ({ status: 'ok', capabilities: {}, protocol: CLIENT_PROTOCOL, minClientProtocol: 1 }),
+        'GET /me/spaces': () => ['s-user', feed],
+        'GET /me/feeds': () => [{ feedSpaceId: feed }],
+        'GET /spaces/s-user/accounts': () => [{ id: 'srv-1', feedSpaceId: feed, accountId: canonicalAccountId(iban), historyFrom: '2026-01-01', type: 'checking' }],
+        'POST /feeds': () => ({}),
+      },
+    });
+    await screen.findByTestId('screen-accounts');
+    const input = screen.getByTestId('accounts-import-input') as HTMLInputElement;
+    Object.defineProperty(input, 'files', { value: [new File([CAMT_FIXTURE], 'statement.xml', { type: 'text/xml' })] });
+    fireEvent.change(input);
+    // a statement for a bank-fed account starts unticked: the person opts in
+    fireEvent.click(await screen.findByTestId('import-select-0'));
+    fireEvent.click(screen.getByTestId('import-run'));
+
+    await screen.findByTestId('import-result', {}, { timeout: 10_000 });
+    expect((await screen.findByTestId('import-beside-note')).textContent).toContain('ING Betaal');
+    expect(screen.queryByTestId('import-unattached-note')).toBeNull();
+  }, 20_000);
+
   it('#279: deleting a global account sweeps member-space overlays and legacy own rows', async () => {
     indexedDB.deleteDatabase(USER_TEST_DB);
     const { MunniDB } = await import('@/db/schema');
