@@ -39,6 +39,16 @@ export function scopeIds(catalog: CatalogLookup, catIds: readonly string[] | nul
   return ids;
 }
 
+/** #531: the built-in card's chosen accounts that still exist; with none left it reads every account again rather than
+ *  nothing. Accounts not loaded yet (undefined) keep the choice, so the card never flashes every account first */
+export function chosenAccountIds(chosen: readonly string[] | null | undefined, accounts: readonly { id: string }[] | undefined): string[] | null {
+  if (!chosen || chosen.length === 0) return null;
+  if (!accounts) return [...chosen];
+  const live = new Set(accounts.map((account) => account.id));
+  const kept = chosen.filter((id) => live.has(id));
+  return kept.length > 0 ? kept : null;
+}
+
 // #211: container parts, per-part spreads and the row's `cats` count toward their actual category
 // the settled `reimbursed` value is not spending
 function* scopedSlices(tx: TxView, ids: ReadonlySet<string> | null): Generator<{ catId: string; cents: number }> {

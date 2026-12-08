@@ -72,6 +72,18 @@ export function useTrendGraphOps(space: SpaceRow | undefined): GraphOps<TrendGra
   };
 }
 
+/** #531: the built-in card's accounts, a field of its own on the space row; logged as an edit of that card by its name */
+export function useAllExpensesOps(): { setAccounts: (ids: readonly string[] | null, name: string) => Promise<void> } {
+  const { store, repo, spaceId } = useData();
+  return {
+    setAccounts: async (ids, name) => {
+      // every account is the absence of a list — accounts added later join by themselves
+      await repo.upsert('space', spaceId, spaceId, { allExpensesAccountIds: ids ? [...ids] : null });
+      void logActivity(store, repo, spaceId, 'trendGraphEdit', name);
+    },
+  };
+}
+
 export function useRecurringGraphOps(space: SpaceRow | undefined): GraphOps<RecurringGraphDraft> {
   const { store, repo, spaceId } = useData();
   const current = space?.recurringGraphs ?? [];

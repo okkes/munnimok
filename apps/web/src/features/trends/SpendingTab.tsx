@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
@@ -6,15 +6,17 @@ import { useSpaceAccounts } from '@/application/transactions';
 import type { SpaceAccount, SpaceTx } from '@/application/transactions';
 import type { SpaceRow } from '@/db/types';
 import type { Period } from '@/domain/periods';
+import { chosenAccountIds } from '@/domain/trends';
 import type { InSpaceCurrency } from '@/domain/trends';
 import { useCategories } from '@/features/categories/useCategories';
 import type { Catalog } from '@/features/categories/useCategories';
 import { Icon } from '@/ui/Icon';
 import { accountsText } from './AccountTicks';
 import { GraphEditorSheet } from './GraphEditorSheet';
+import type { EditableGraph } from './GraphEditorSheet';
 import { SpendingCard } from './SpendingCard';
 import type { GraphDef } from './SpendingCard';
-import { useTrendGraphOps } from './useTrendGraphs';
+import { useAllExpensesOps, useTrendGraphOps } from './useTrendGraphs';
 import type { TrendGraph } from './useTrendGraphs';
 
 const ACCENT = 'var(--m-accent)';
@@ -28,6 +30,27 @@ function colorOf(cats: Catalog, catId: string): string {
 function graphDef(cats: Catalog, graph: TrendGraph): GraphDef {
   const face = graph.catIds.length === 1 ? { icon: cats.byId(graph.catIds[0]).icon, color: colorOf(cats, graph.catIds[0]) } : { icon: 'chart-bar', color: ACCENT };
   return { id: graph.id, name: graph.name, catIds: graph.catIds, accountIds: graph.accountIds ?? null, skipGoalSpending: graph.skipGoalSpending === true, ...face };
+}
+
+function EditButton({ testId, onClick }: Readonly<{ testId: string; onClick: () => void }>) {
+  const { t } = useLang();
+  return (
+    <button
+      data-testid={testId}
+      aria-label={t('action.edit')}
+      onClick={onClick}
+      className="m-tap flex h-8 w-8 items-center justify-center border-none bg-transparent text-ink-3"
+    >
+      <Icon name="pencil-outline" size={17} />
+    </button>
+  );
+}
+
+interface EditorState {
+  open: boolean;
+  /** what the sheet opened on — the built-in card is a snapshot taken at the tap, so a re-render never resets the ticks */
+  graph: EditableGraph | null;
+  builtIn: boolean;
 }
 
 export function SpendingTab({
@@ -52,12 +75,17 @@ export function SpendingTab({
   const { t } = useLang();
   const { spaceId } = useData();
   const cats = useCategories();
-  const accounts = useSpaceAccounts() ?? NO_ACCOUNTS;
-  const [editor, setEditor] = useState<{ open: boolean; graph: TrendGraph | null }>({ open: false, graph: null });
+  const loadedAccounts = useSpaceAccounts();
+  const accounts = loadedAccounts ?? NO_ACCOUNTS;
+  const [editor, setEditor] = useState<EditorState>({ open: false, graph: null, builtIn: false });
   const canEdit = useCanEdit(); // #505: the graphs are the space's
   const ops = useTrendGraphOps(space);
+  const allOps = useAllExpensesOps();
 
-  const builtIn: GraphDef = { id: 'all', name: t('trends.allExpenses'), catIds: null, accountIds: null, icon: 'shape-outline', color: ACCENT };
+  // #531: the built-in card may be narrowed to some accounts — a gone one drops out, every view and the door follow
+  const chosen = space?.allExpensesAccountIds;
+  const builtInAccounts = useMemo(() => chosenAccountIds(chosen, loadedAccounts), [chosen, loadedAccounts]);
+  const builtIn: GraphDef = { id: 'all', name: t('trends.allExpenses'), catIds: null, accountIds: builtInAccounts, icon: 'shape-outline', color: ACCENT };
   const shared = { periods, labels, txs, today, currency, spaceId, fmt, inSpace };
 
   return (
@@ -70,7 +98,20 @@ export function SpendingTab({
         header={
           <div className="flex items-center gap-3" data-testid="trends-cat-head">
             <Icon name={builtIn.icon} size={19} color="var(--m-ink-3)" />
-            <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-ink">{builtIn.name}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[14px] font-semibold text-ink">{builtIn.name}</span>
+              {builtInAccounts && (
+                <span className="block truncate text-[11px] text-ink-4" data-testid="trends-cat-accounts">
+                  {accountsText(accounts, builtInAccounts)}
+                </span>
+              )}
+            </span>
+            {canEdit && (
+              <EditButton
+                testId="trends-graph-edit-all"
+                onClick={() => setEditor({ open: true, graph: { id: builtIn.id, name: builtIn.name, accountIds: builtInAccounts ?? undefined }, builtIn: true })}
+              />
+            )}
           </div>
         }
       />
@@ -98,16 +139,7 @@ export function SpendingTab({
                     </span>
                   )}
                 </span>
-                {canEdit && (
-                  <button
-                    data-testid={`trends-graph-edit-${graph.id}`}
-                    aria-label={t('action.edit')}
-                    onClick={() => setEditor({ open: true, graph })}
-                    className="m-tap flex h-8 w-8 items-center justify-center border-none bg-transparent text-ink-3"
-                  >
-                    <Icon name="pencil-outline" size={17} />
-                  </button>
-                )}
+                {canEdit && <EditButton testId={`trends-graph-edit-${graph.id}`} onClick={() => setEditor({ open: true, graph, builtIn: false })} />}
               </div>
             }
           />
@@ -116,7 +148,7 @@ export function SpendingTab({
       {canEdit && (
         <button
           data-testid="trends-graph-new"
-          onClick={() => setEditor({ open: true, graph: null })}
+          onClick={() => setEditor({ open: true, graph: null, builtIn: false })}
           className="m-tap mt-4 flex w-full items-center justify-center gap-2 rounded-card border border-dashed border-line bg-transparent py-3 text-[13px] font-semibold text-accent-deep"
         >
           <Icon name="plus" size={16} />
@@ -128,12 +160,19 @@ export function SpendingTab({
         open={editor.open}
         onOpenChange={(open) => setEditor((prev) => ({ ...prev, open }))}
         initial={editor.graph}
+        builtIn={editor.builtIn}
         onSave={(draft) => {
-          setEditor({ open: false, graph: null });
+          if (editor.builtIn) {
+            // the sheet keeps its built-in face while it slides away
+            setEditor((prev) => ({ ...prev, open: false }));
+            void allOps.setAccounts(draft.accountIds, builtIn.name);
+            return;
+          }
+          setEditor({ open: false, graph: null, builtIn: false });
           void ops.save(draft);
         }}
         onDelete={(id) => {
-          setEditor({ open: false, graph: null });
+          setEditor({ open: false, graph: null, builtIn: false });
           void ops.remove(id);
         }}
       />
