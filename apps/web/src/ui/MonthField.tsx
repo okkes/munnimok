@@ -59,23 +59,27 @@ export function MonthField({ value, min, label, onPick, testId }: Readonly<{ val
     if (picked !== value) onPick(picked);
   };
   return (
-    <div role="group" aria-label={label} data-testid={testId} className="mt-1 grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-2">
-      <Pick testId={`${testId}-month`} label={t('common.month')} value={parts.month} onChange={(month) => change({ ...parts, month })}>
-        <option value="">{t('common.month')}</option>
-        {MONTHS.map((month, i) => (
-          <option key={month} value={month} disabled={parts.year === first.year && month < first.month} className="text-ink">
-            {new Date(2026, i, 1).toLocaleDateString(LOCALES[lang], { month: 'long' })}
-          </option>
-        ))}
-      </Pick>
-      <Pick testId={`${testId}-year`} label={t('common.year')} value={parts.year} onChange={(year) => change({ ...parts, year })}>
-        <option value="">{t('common.year')}</option>
-        {Array.from({ length: YEARS_AHEAD + 1 }, (_, i) => String(firstYear + i)).map((year) => (
-          <option key={year} value={year} className="text-ink">
-            {year}
-          </option>
-        ))}
-      </Pick>
-    </div>
+    <fieldset data-testid={testId} className="m-0 mt-1 min-w-0 border-0 p-0">
+      <legend className="sr-only">{label}</legend>
+      {/* the grid sits inside: a fieldset is not a grid container in every engine */}
+      <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-2">
+        <Pick testId={`${testId}-month`} label={t('common.month')} value={parts.month} onChange={(month) => change({ ...parts, month })}>
+          <option value="">{t('common.month')}</option>
+          {MONTHS.map((month, i) => (
+            <option key={month} value={month} disabled={parts.year === first.year && month < first.month} className="text-ink">
+              {new Date(2026, i, 1).toLocaleDateString(LOCALES[lang], { month: 'long' })}
+            </option>
+          ))}
+        </Pick>
+        <Pick testId={`${testId}-year`} label={t('common.year')} value={parts.year} onChange={(year) => change({ ...parts, year })}>
+          <option value="">{t('common.year')}</option>
+          {Array.from({ length: YEARS_AHEAD + 1 }, (_, i) => String(firstYear + i)).map((year) => (
+            <option key={year} value={year} className="text-ink">
+              {year}
+            </option>
+          ))}
+        </Pick>
+      </div>
+    </fieldset>
   );
 }
