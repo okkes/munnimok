@@ -109,10 +109,12 @@ export function SplitEventsSection({ detail, onAddToSplit }: Readonly<{ detail: 
         </div>
       )}
 
-      <Sheet open={open} onOpenChange={setOpen} title={t('splits.events.cap')} size="tall">
+      {/* steady: unfolding the archived events scrolls inside the dialog on desktop too, it never grows or shrinks */}
+      <Sheet open={open} onOpenChange={setOpen} title={t('splits.events.cap')} size="tall" steady>
         <div className="flex flex-col gap-3 pt-1" data-testid="split-events-sheet">
           <p className="text-[12px] leading-snug text-ink-4">{t('splits.events.hint')}</p>
-          {/* #537: the list every event picker shows — archived ones say so, the eye unfolds an event before it is ticked */}
+          {/* #537: the list every event picker shows; here the archived ones fold away behind one row, while the one-event
+              pickers keep them in line with their label */}
           <div className={`${CARD} px-3`}>
             <EventPickList
               events={all?.events ?? []}
@@ -121,6 +123,7 @@ export function SplitEventsSection({ detail, onAddToSplit }: Readonly<{ detail: 
               testIdPrefix="split-event-"
               variant="multi"
               subOf={severalSpaces ? (event) => all?.spaces.get(event.spaceId) : undefined}
+              foldArchived
             />
             {all?.events.length === 0 && <div className="py-6 text-center text-[13px] text-ink-4">{t('splits.events.empty')}</div>}
           </div>

@@ -121,7 +121,7 @@ function OverlapNote({ overlap, model, canEdit, ops }: Readonly<{ overlap: Overl
   );
 }
 
-/** amounts worth a tap that the three actions do not already offer: what it spent, and an expense subject's history */
+/** an expense subject's history: amounts the three actions do not offer */
 function AmountChips({
   view,
   model,
@@ -132,8 +132,6 @@ function AmountChips({
 }: Readonly<{ view: SubjectView; model: PlanningModel; fmt: MoneyFmt; currency: string; selectedCents: number | null; onPick: (cents: number) => void }>) {
   const { t } = useLang();
   const chips: AmountSuggestion[] = [];
-  // #670: also once it holds MORE than it spent — a funded subject goes back to what it used in one tap
-  if (view.realizedCents > 0 && view.realizedCents !== view.fundedCents) chips.push({ id: 'spent', label: t('plan.fund.chipSpent'), cents: view.realizedCents });
   if (view.subject.segment === 'expenses') {
     const estimate = model.estimate(subjectFamily(view.subject, model.data.catalog));
     if (estimate.lastCents !== null) chips.push({ id: 'last', label: t('plan.subject.estimateLast'), cents: estimate.lastCents });
@@ -384,6 +382,9 @@ export function SubjectScreen({
   const second = secondFigure(parts);
   const toAllocate = model.toAllocateOf(plan);
   const needsMoney = view.status === 'overspent' || shortfallCents(view) > 0;
+  // spent past its target (or with none), filling to the target would leave the spending unfunded
+  const fillToSpent = view.realizedCents > Math.max(0, target ?? 0);
+  const fillTo = fillToSpent ? view.realizedCents : target;
 
   const save = () => {
     if (typed === null) return;
@@ -477,10 +478,10 @@ export function SubjectScreen({
               <ActionTile icon="undo-variant" label={t('plan.fund.empty')} testId="plan-fund-empty" disabled={amount === 0} onClick={() => setDraft(centsText(0))} />
               <ActionTile
                 icon="bullseye"
-                label={t('plan.fund.fill')}
+                label={t(fillToSpent ? 'plan.fund.fillSpent' : 'plan.fund.fill')}
                 testId="plan-fund-fill"
-                disabled={target === null || target <= 0 || amount === target}
-                onClick={() => setDraft(centsText(target))}
+                disabled={fillTo === null || fillTo <= 0 || amount === fillTo}
+                onClick={() => setDraft(centsText(fillTo))}
               />
               {/* while the pool still has money the pool pays: taking from another subject is for when it is empty */}
               <ActionTile icon="swap-horizontal" label={t('plan.cover.title')} testId="plan-fund-cover" disabled={toAllocate > 0 || !needsMoney} onClick={() => setCoverOpen(true)} />

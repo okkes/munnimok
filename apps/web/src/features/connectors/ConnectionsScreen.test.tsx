@@ -1093,8 +1093,9 @@ describe('Connections hub (signed-in user)', () => {
       },
       { timeout: 5000 },
     );
+    // the range is read from the fetched rows, which can land after the accounts are listed
+    await waitFor(() => expect(screen.getByTestId('conn-range-c-ing').textContent).toContain('2024'));
     expect(screen.getByTestId('conn-range-c-paypal').textContent).not.toContain('2024');
-    expect(screen.getByTestId('conn-range-c-ing').textContent).toContain('2024');
     // the co-owned account another person's connection fetched last is still the viewer's own connection's: never "not fetched any more"
     expect(screen.queryByTestId('conn-uncovered-acc-asn')).toBeNull();
   }, 15_000);
