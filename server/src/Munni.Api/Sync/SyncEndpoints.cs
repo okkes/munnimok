@@ -107,7 +107,7 @@ public static class SyncEndpoints
             owner = Social.SpaceRoles.IsOwner(membership.Role);
         }
 
-        var ops = SpaceErasure.Admitted(request.Ops, spaceId, owner);
+        var ops = ClientHlc.Admit(SpaceErasure.Admitted(request.Ops, spaceId, owner), DateTimeOffset.UtcNow);
         var writer = new SyncWriter(db);
         var (lastSeq, accepted) = await writer.ApplyAsync(space, userId, ops);
         // #648: a removed photo takes what it held out of the log too
