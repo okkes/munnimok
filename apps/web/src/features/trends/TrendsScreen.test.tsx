@@ -12,6 +12,16 @@ import { MunniDB } from '@/db/schema';
 import { HlcClock } from '@/sync/hlc';
 import { compactMoney, recallGraphView, rememberGraphView, truncateLabel } from './format';
 
+// a slide stands still under test; the one test that follows where the views go turns the motion on
+const motion = vi.hoisted(() => ({ on: false }));
+vi.mock('@/ui/SlideSwitch', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/ui/SlideSwitch')>();
+  const { createElement } = await import('react');
+  return {
+    SlideSwitch: (props: Parameters<typeof actual.SlideSwitch>[0]) => createElement(actual.SlideSwitch, motion.on ? { ...props, still: false } : props),
+  };
+});
+
 async function readSpace() {
   const db = new MunniDB('munni_demo');
   try {
@@ -27,7 +37,40 @@ describe('TrendsScreen (demo identity)', () => {
     sessionStorage.clear();
     indexedDB.deleteDatabase('munni_demo');
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    motion.on = false;
+  });
+
+  it('the top tabs slide like a card’s views: a tab further right comes in from the right; the old view is gone once it has left, and a quick tap back never mounts a view twice (#540)', async () => {
+    renderApp('/trends');
+    await screen.findByTestId('trends-cat-chart');
+    const box = screen.getByTestId('trends-views');
+    const leaving = () => box.querySelector<HTMLElement>('.m-slide-out');
+    const arriving = () => box.querySelector<HTMLElement>('.m-slide-in');
+    motion.on = true;
+
+    fireEvent.click(screen.getByTestId('trends-view-networth'));
+    expect(leaving()?.contains(screen.getByTestId('trends-cat-chart'))).toBe(true);
+    expect(leaving()?.getAttribute('aria-hidden')).toBe('true');
+    expect(leaving()?.style.getPropertyValue('--m-slide-x')).toContain('-100%');
+    expect(arriving()?.contains(screen.getByTestId('trends-worth-chart'))).toBe(true);
+    expect(arriving()?.style.getPropertyValue('--m-slide-x')).toMatch(/^calc\(100%/);
+    // the page never scrolls sideways: the views are clipped at the screen's content edge while they move
+    expect(box.querySelector('[data-sliding="true"]')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByTestId('trends-cat-chart')).toBeNull());
+    expect(box.querySelector('[data-sliding]')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('trends-view-cashflow'));
+    expect(leaving()?.contains(screen.getByTestId('trends-worth-chart'))).toBe(true);
+    expect(leaving()?.style.getPropertyValue('--m-slide-x')).toMatch(/^calc\(100%/);
+    expect(arriving()?.style.getPropertyValue('--m-slide-x')).toContain('-100%');
+    fireEvent.click(screen.getByTestId('trends-view-networth'));
+    expect(screen.getAllByTestId('trends-worth-chart')).toHaveLength(1);
+    await waitFor(() => expect(box.querySelector('[data-sliding]')).toBeNull());
+    expect(screen.getAllByTestId('trends-worth-chart')).toHaveLength(1);
+    expect(screen.queryByTestId('trends-flow-card')).toBeNull();
+  }, 15_000);
 
   it('settings reaches trends; the built-in card charts the periods with numbers, the other tabs render', async () => {
     renderApp('/settings');
