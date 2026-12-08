@@ -1,11 +1,16 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import type { ReceiptLinkRow, TransactionRow, TxMetaRow } from '@/db/types';
+import { historyTransactions, writeTxTransform } from '@/db/joined';
+import type { SpaceTx } from '@/db/joined';
+import type { AccountLinkRow, ReceiptLinkRow, TransactionRow, TxMetaRow } from '@/db/types';
 import { txMetaId } from '@/domain/feedIds';
 import { reconcilePlan } from '@/domain/reconcile';
 import type { ReconcileMatch, ReconcilePlan } from '@/domain/reconcile';
+import { moveServerAttachment } from './accountAttach';
+import { repointAccountReferences } from './accountRelease';
 import { logActivity } from './activity';
 import { isLinkedTo, linkedTxIds } from './receiptLinks';
+import { handStoryOver } from './reservedCarry';
 
 // the connection is the truth: matched imports hand their edits to the truth row (unless opted out),
 // then every judged import inside the coverage is deleted; pre-coverage history survives
@@ -32,52 +37,46 @@ export async function buildMergePlan(
   return reconcilePlan(rows);
 }
 
-const OPINION_FIELDS = [
-  'catId',
-  'needsReview',
-  'notes',
-  'titleOverride',
-  'cats',
-  'splits',
-  'reimbursements',
-  'linkedAccountId',
-  'recurringId',
-  'eventId',
-] as const;
+/** what a space holds on a row: the row itself when it is the space's own, else its overlay */
+async function storyIn(store: StorageBackend, spaceId: string, row: TransactionRow): Promise<TxMetaRow | TransactionRow | undefined> {
+  if (row.spaceId === spaceId) return row;
+  const meta = await store.get('txMeta', txMetaId(spaceId, row.id));
+  return meta?.deleted === 0 ? meta : undefined;
+}
 
-const pickOpinions = (source: Partial<TxMetaRow> & Partial<TransactionRow>) => {
-  const out: Record<string, unknown> = {};
-  for (const field of OPINION_FIELDS) {
-    const value = (source as Record<string, unknown>)[field];
-    if (value !== undefined) out[field] = value;
-  }
-  return out;
-};
+type SpaceViews = (spaceId: string) => Promise<SpaceTx[]>;
 
-async function migrateMatch(store: StorageBackend, repo: Repo, match: ReconcileMatch, spaceIds: string[]): Promise<void> {
-  const direct = pickOpinions(match.imported);
-  if (Object.keys(direct).length > 0) {
-    await repo.upsert('transaction', match.linked.spaceId, match.linked.id, direct);
-  }
-  for (const spaceId of spaceIds) {
-    const metas = (await store.bySpace('txMeta', spaceId)).filter((m) => m.deleted === 0 && m.txId === match.imported.id);
-    for (const meta of metas) {
-      await repo.upsert('txMeta', spaceId, txMetaId(spaceId, match.linked.id), {
-        txId: match.linked.id,
-        ...pickOpinions(meta),
-      });
+// the whole history, not the dated view: a pair or a refund before the space's start still names the import
+function spaceViews(store: StorageBackend): SpaceViews {
+  const views = new Map<string, Promise<SpaceTx[]>>();
+  return (spaceId) => {
+    let view = views.get(spaceId);
+    if (!view) {
+      view = historyTransactions(store, spaceId);
+      views.set(spaceId, view);
     }
+    return view;
+  };
+}
+
+// #238: the shared hand-over moves the story with its counter legs, pairs and references (a raw copy lost them)
+async function migrateMatch(store: StorageBackend, repo: Repo, match: ReconcileMatch, spaceIds: string[], views: SpaceViews): Promise<void> {
+  const { imported, linked } = match;
+  for (const spaceId of spaceIds) {
+    // before the hand-over: a receipt naming both rows keeps one of them
+    for (const link of (await store.bySpace('receiptLink', spaceId)).filter((l) => l.deleted === 0 && isLinkedTo(l, imported.id))) {
+      await repo.upsert('receiptLink', spaceId, link.id, repointedLink(link, imported.id, linked.id));
+    }
+    const story = await storyIn(store, spaceId, imported);
+    const before = await storyIn(store, spaceId, linked);
     // the import's review verdict travels: an import never reviewed (no overlay, an explicit 1, or one silent about review)
     // must not come out reviewed because the bank row wore a prediction overlay claiming 0; the category may stay (#311)
-    const importedUnreviewed = !metas.some((m) => m.needsReview === 0);
-    if (importedUnreviewed) {
-      const linkedMeta = await store.get('txMeta', txMetaId(spaceId, match.linked.id));
-      if (linkedMeta?.deleted === 0 && linkedMeta?.needsReview === 0) {
-        await repo.upsert('txMeta', spaceId, txMetaId(spaceId, match.linked.id), { txId: match.linked.id, needsReview: 1 });
-      }
-    }
-    for (const link of (await store.bySpace('receiptLink', spaceId)).filter((l) => l.deleted === 0 && isLinkedTo(l, match.imported.id))) {
-      await repo.upsert('receiptLink', spaceId, link.id, repointedLink(link, match.imported.id, match.linked.id));
+    const needsReview = story?.needsReview === 0 ? 0 : 1;
+    const toFeedSpaceId = linked.spaceId === spaceId ? undefined : linked.spaceId;
+    await handStoryOver(store, repo, spaceId, { from: imported, story, to: linked, toFeedSpaceId, needsReview }, await views(spaceId));
+    const after = await storyIn(store, spaceId, linked);
+    if ((story || before?.needsReview === 0) && (after?.needsReview ?? 1) !== needsReview) {
+      await writeTxTransform(repo, { id: linked.id, spaceId, feedSpaceId: toFeedSpaceId, needsReview }, { needsReview });
     }
   }
 }
@@ -156,10 +155,11 @@ export async function applyReconcile(
   const step = () => onProgress?.(++done, total);
 
   const replacements = new Map<string, string | null>();
+  const views = spaceViews(store);
   let migrated = 0;
   for (const match of plan.matches) {
     if (!ignoredImportedIds.has(match.imported.id)) {
-      await migrateMatch(store, repo, match, spaceIds);
+      await migrateMatch(store, repo, match, spaceIds, views);
       migrated++;
     }
     replacements.set(match.imported.id, match.linked.id);
@@ -183,6 +183,28 @@ export interface MergeResult extends ReconcileResult {
   moved: number;
 }
 
+export interface MergeOptions {
+  onProgress?: (done: number, total: number) => void;
+  /** an identity whose spaces the server attaches accounts to */
+  syncing?: boolean;
+}
+
+/** the server could not move a space's attachment over: nothing was merged */
+export class MergeNeedsConnection extends Error {
+  constructor(cause: unknown) {
+    super('the merge needs the server', { cause });
+    this.name = 'MergeNeedsConnection';
+  }
+}
+
+async function linksNaming(store: StorageBackend, spaceIds: readonly string[], accountId: string): Promise<AccountLinkRow[]> {
+  const links: AccountLinkRow[] = [];
+  for (const spaceId of spaceIds) {
+    links.push(...(await store.bySpace('accountLink', spaceId)).filter((l) => l.deleted === 0 && l.accountId === accountId));
+  }
+  return links;
+}
+
 /** explicit MERGE of a statement-imported account into its bank twin (#311): surviving pre-coverage history MOVES,
  *  space links repoint, the imported account retires */
 export async function applyMerge(
@@ -192,22 +214,29 @@ export async function applyMerge(
   pair: { importedAccountId: string; bankAccountId: string },
   plan: ReconcilePlan,
   ignoredImportedIds: ReadonlySet<string>,
-  onProgress?: (done: number, total: number) => void,
+  { onProgress, syncing = false }: MergeOptions = {},
 ): Promise<MergeResult> {
+  const spaceIds = await writableSpaceIds(store, repo);
+  const links = await linksNaming(store, spaceIds, pair.importedAccountId);
+  // #238: every start reads a space's attachment back from the server, so it moves there first: offline, nothing changes
+  if (syncing) {
+    try {
+      for (const link of links) await moveServerAttachment(store, link, pair.bankAccountId);
+    } catch (err) {
+      throw new MergeNeedsConnection(err);
+    }
+  }
   const result = await applyReconcile(store, repo, activeSpaceId, plan, ignoredImportedIds, onProgress);
   let moved = 0;
   for (const row of plan.kept) {
     await repo.upsert('transaction', row.spaceId, row.id, { accountId: pair.bankAccountId });
     moved++;
   }
+  // a pair, a split part or a recurring naming the imported account would be let go (and sent back to review) once it is gone
+  for (const spaceId of spaceIds) await repointAccountReferences(store, repo, spaceId, pair.importedAccountId, pair.bankAccountId);
   // links share their id across the pair; only the accountId fact changes hands
-  for (const spaceId of await writableSpaceIds(store, repo)) {
-    const links = (await store.bySpace('accountLink', spaceId)).filter(
-      (l) => l.deleted === 0 && l.accountId === pair.importedAccountId,
-    );
-    for (const link of links) {
-      await repo.upsert('accountLink', spaceId, link.id, { accountId: pair.bankAccountId });
-    }
+  for (const link of links) {
+    await repo.upsert('accountLink', link.spaceId, link.id, { accountId: pair.bankAccountId });
   }
   const imported = await store.get('account', pair.importedAccountId);
   if (imported?.deleted === 0) await repo.remove('account', imported.spaceId, imported.id);

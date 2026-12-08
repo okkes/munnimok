@@ -4,6 +4,7 @@ import {
   balanceProjection,
   cashflowSeries,
   categorySeries,
+  chosenAccountIds,
   cumulativeByDay,
   dailyBalanceSeries,
   dayIndexOf,
@@ -299,6 +300,22 @@ describe('recurringsOnAccounts (#531)', () => {
     ];
     expect(recurringsOnAccounts([gym, rent, fresh], txs, ['a1']).map((r) => r.id)).toEqual(['gym']);
     expect(recurringsOnAccounts([gym, rent, fresh], txs, ['sav', 'old-bank']).map((r) => r.id)).toEqual(['rent']);
+  });
+});
+
+describe('chosenAccountIds (#531: the built-in card’s accounts)', () => {
+  const accounts = [{ id: 'checking' }, { id: 'card' }];
+
+  it('keeps the chosen accounts that still exist; nothing chosen, or none of them left, reads every account', () => {
+    expect(chosenAccountIds(['card', 'closed'], accounts)).toEqual(['card']);
+    expect(chosenAccountIds(['closed'], accounts)).toBeNull();
+    expect(chosenAccountIds([], accounts)).toBeNull();
+    expect(chosenAccountIds(null, accounts)).toBeNull();
+    expect(chosenAccountIds(undefined, accounts)).toBeNull();
+  });
+
+  it('while the accounts are still loading the choice stands as stored', () => {
+    expect(chosenAccountIds(['card', 'closed'], undefined)).toEqual(['card', 'closed']);
   });
 });
 

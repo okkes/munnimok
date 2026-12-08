@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readSessionIdentity } from '@/app/session';
 import { renderApp } from '@/test/harness';
+import { markDeviceDisconnected, wasDeviceDisconnected } from './deviceDisconnected';
 
 // Local-first law also applies to demo/offline sign-in: zero network.
 const fetchSpy = vi.fn(() => Promise.reject(new Error('network disabled in test')));
@@ -163,6 +164,36 @@ describe('LoginScreen', () => {
     await screen.findByTestId('login-demo-btn');
     expect(screen.getByTestId('login-offline-btn')).toBeTruthy();
     expect(screen.queryByTestId('login-signin-btn')).toBeNull();
+  });
+
+  it('a device disconnected from another device is told why on arrival, and only once (#685)', async () => {
+    markDeviceDisconnected();
+    renderApp('/login', { signedIn: false });
+    const notice = await screen.findByTestId('login-disconnected');
+    expect(notice.textContent).toContain('disconnected this one, so munni’s data on it has been erased');
+    expect(notice.textContent).toContain('Your account and synced data stay safe');
+    expect(notice.textContent).toContain('You can sign in again here');
+    // spent on arrival: the next visit has nothing to say
+    expect(wasDeviceDisconnected()).toBe(false);
+
+    fireEvent.click(screen.getByTestId('login-disconnected-done'));
+    await waitFor(() => expect(screen.queryByTestId('login-disconnected')).toBeNull());
+    expect(screen.getByTestId('login-demo-btn')).toBeTruthy();
+
+    cleanup();
+    renderApp('/login', { signedIn: false });
+    await screen.findByTestId('login-demo-btn');
+    expect(screen.queryByTestId('login-disconnected')).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('the back button closes the disconnect notice like its Done (#685)', async () => {
+    markDeviceDisconnected();
+    renderApp('/login', { signedIn: false });
+    await screen.findByTestId('login-disconnected');
+    fireEvent.popState(window);
+    await waitFor(() => expect(screen.queryByTestId('login-disconnected')).toBeNull());
+    expect(screen.getByTestId('screen-login')).toBeTruthy();
   });
 
   it('an existing offline profile is offered on the next visit and keeps its data', async () => {

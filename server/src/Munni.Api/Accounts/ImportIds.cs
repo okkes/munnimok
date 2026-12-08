@@ -13,6 +13,8 @@ public static class ImportIds
     /// #311: the bank's OWN row when a statement import already owns the canonical id;
     /// separate accounts until the user merges them
     public static string BankAccountId(string iban) => V5($"acct:{Normalize(iban)}:bank").ToString();
+    /// #311: a statement import's own row when the bank's row already owns the canonical id (written by the app only)
+    public static string ImportAccountId(string iban) => V5($"acct:{Normalize(iban)}:import").ToString();
     public static string TransactionId(string iban, string reference) => V5($"tx:{Normalize(iban)}:{reference}").ToString();
     /// <summary>sync-space id of a bank account's feed (matches client feedIds.ts)</summary>
     public static string FeedSpaceId(string iban) => V5($"feed:{Normalize(iban)}").ToString();

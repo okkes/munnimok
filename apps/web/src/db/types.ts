@@ -56,6 +56,9 @@ export interface SpaceRow extends SyncEnvelope {
   // custom trend graphs: a name + the (sub)categories charted (a main covers its subs); one LWW field on the space row;
   // #531: `accountIds` narrows a graph to those accounts, absent = every account (later ones too)
   trendGraphs?: { id: string; name: string; catIds: string[]; accountIds?: string[]; /** #455: what goals bought stays out */ skipGoalSpending?: boolean }[];
+  /** #531: the accounts the built-in "All expenses" card reads, beside the list (never a graph in it); absent or null =
+   *  every account (null, not undefined, clears it — JSON drops an undefined field on the way to the server) */
+  allExpensesAccountIds?: string[] | null;
   /** #531: the Cash flow tab's graphs: a balance line over the named accounts; an LWW list like trendGraphs */
   cashflowGraphs?: { id: string; name: string; accountIds: string[] }[];
   /** #690: the Recurring tab's graphs: the year chart over the recurring costs a graph leaves in — an absent `kinds` reads
