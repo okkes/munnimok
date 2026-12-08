@@ -109,6 +109,41 @@ export async function releaseAccountReferences(
   return released;
 }
 
+/** #238: an account merged into another hands every reference over (row, part, recurring); the review state stays */
+export async function repointAccountReferences(
+  store: StorageBackend,
+  repo: Repo,
+  spaceId: string,
+  fromAccountId: string,
+  toAccountId: string,
+): Promise<number> {
+  let moved = 0;
+  for (const row of await storedRows(store, spaceId)) {
+    const splits = splitsOf(row) ?? [];
+    const rowHit = linkedOf(row) === fromAccountId;
+    const partHit = splits.some((part) => part.linkedAccountId === fromAccountId);
+    if (!rowHit && !partHit) continue;
+    const fields: TxTransformFields = {};
+    if (rowHit) fields.linkedAccountId = toAccountId;
+    if (partHit) fields.splits = splits.map((part) => (part.linkedAccountId === fromAccountId ? { ...part, linkedAccountId: toAccountId } : part));
+    await writeTxTransform(
+      repo,
+      {
+        id: row.raw.id,
+        spaceId: row.spaceId,
+        feedSpaceId: row.meta ? row.raw.spaceId : undefined,
+        needsReview: row.meta ? row.meta.needsReview : row.raw.needsReview,
+      },
+      fields,
+    );
+    moved++;
+  }
+  for (const rec of await store.bySpace('recurring', spaceId)) {
+    if (rec.deleted === 0 && rec.linkedAccountId === fromAccountId) await repo.upsert('recurring', spaceId, rec.id, { linkedAccountId: toAccountId });
+  }
+  return moved;
+}
+
 // accounts positively lost: row deleted, or the space's attachment deleted with none live; an account this device
 // does not know is left alone, its attachment may not have arrived
 async function lostAccountIds(store: StorageBackend, spaceId: string, named: ReadonlySet<string>): Promise<Set<string>> {

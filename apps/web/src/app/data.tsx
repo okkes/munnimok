@@ -150,6 +150,10 @@ async function bootHeals(store: StorageBackend, upkeep: Repo, confirmed: boolean
   // #546: the retired family defaults leave their spaces; a default pulled later retires on the next boot
   const { retireDefaultAccounts } = await import('@/application/defaultAccounts');
   if (confirmed) await retireDefaultAccounts(store, upkeep);
+  // #238: a link a merge left on the deleted import account goes back to the live account of the same IBAN — before #544
+  // judges which accounts a space lost
+  const { reattachMergedAccounts } = await import('@/application/accountAttach');
+  if (confirmed) await reattachMergedAccounts(store, upkeep);
   // #544: rows still naming an account their space lost let go of it
   const { repairDanglingCounterparties } = await import('@/application/accountRelease');
   if (confirmed) await repairDanglingCounterparties(store, upkeep);

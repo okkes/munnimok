@@ -744,6 +744,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'reconcile.sideImported': 'İçe aktarılan dosya',
   'reconcile.sideLinked': 'Bankadan',
   'reconcile.failed': 'Bu işlem tamamlanamadı — hiçbir şey değişmedi. Tekrar deneyin; sorun sürerse bize bildirin.',
+  'reconcile.mergeNeedsServer': 'Sunucu alanınızı banka hesabına geçiremedi, bu yüzden hiçbir şey birleştirilmedi. Bağlantınızı kontrol edip tekrar deneyin.',
   'reconcile.mismatched': 'Banka verilerinde yok · {n}',
   'reconcile.mismatchSub': 'Bu içe aktarılan satırların kapsanan pencere içinde banka karşılığı yok ve silinecek',
   'reconcile.kept': '{n} daha eski içe aktarılan satır kalır (banka kapsamasından önce)',

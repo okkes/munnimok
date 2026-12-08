@@ -1,12 +1,31 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
-import { txMetaId } from '@/domain/feedIds';
+import { visibleTransactions, writeTxTransform } from '@/db/joined';
+import { accountLinkId, mirrorTxId, txMetaId } from '@/domain/feedIds';
+import type { ServerSpaceLink } from '@/features/accounts/feedGateway';
+import type { AccountType } from '@/db/types';
+import { reconcileSpaceLinks } from './accountAttach';
+import { repairDanglingCounterparties } from './accountRelease';
 import { applyMerge, applyReconcile, buildMergePlan, buildReconcilePlan } from './reconcile';
+
+// the server's attachments, as the merge leaves them for the next start to read
+const server = vi.hoisted(() => ({ links: [] as (ServerSpaceLink & { spaceId: string })[] }));
+vi.mock('@/features/accounts/feedGateway', () => ({
+  fetchSpaceLinks: vi.fn(async (spaceId: string) => server.links.filter((l) => l.spaceId === spaceId)),
+  attachAccount: vi.fn(async (spaceId: string, feedSpaceId: string, accountId: string, historyFrom?: string, type?: AccountType) => {
+    if (server.links.some((l) => l.spaceId === spaceId && l.feedSpaceId === feedSpaceId && l.accountId === accountId)) return;
+    server.links.push({ id: `srv-${spaceId}-${accountId}`, spaceId, feedSpaceId, accountId, historyFrom: historyFrom ?? '', type: type ?? 'checking' });
+  }),
+  detachAccount: vi.fn(async (spaceId: string, id: string) => {
+    const at = server.links.findIndex((l) => l.spaceId === spaceId && l.id === id);
+    if (at >= 0) server.links.splice(at, 1);
+  }),
+}));
 
 const FEED = 'feed-1';
 const SPACE = 'space-1';
@@ -166,5 +185,91 @@ describe('applyReconcile (linked is the truth)', () => {
     expect((await store.get('accountLink', `link-${READ}`))?.accountId).toBe('IA');
     expect((await store.get('receiptLink', 'rcpt-read'))?.txId).toBe('MI1');
     expect((await store.outboxAll()).some((op) => op.spaceId === READ)).toBe(false);
+  });
+});
+
+describe('#238: a merge sticks', () => {
+  const stores: DexieBackend[] = [];
+  afterEach(async () => {
+    for (const s of stores.splice(0)) await s.destroy();
+    server.links.splice(0);
+  });
+
+  const PAIR = { importedAccountId: 'IA', bankAccountId: 'BA' };
+
+  // a real feed has no space row; the space attaches the imported account, on the server too
+  async function merged() {
+    const store = new DexieBackend(new MunniDB(`munni_rec238_${Math.random().toString(36).slice(2)}`));
+    stores.push(store);
+    const repo = new Repo(store, new HlcClock('m238'), { trackOutbox: false });
+    await repo.upsert('space', SPACE, SPACE, { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month' });
+    await repo.upsert('account', FEED, 'BA', { name: 'Bank', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0, iban: 'NL01' });
+    await repo.upsert('account', FEED, 'IA', { name: 'Import', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0, iban: 'NL01' });
+    await repo.upsert('account', SPACE, 'SAV', { name: 'Savings', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 100_000 });
+    await repo.upsert('account', SPACE, 'WAL', { name: 'Wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    const bank = { accountId: 'BA', currency: 'EUR', needsReview: 1 as const };
+    const imp = { ...bank, accountId: 'IA' };
+    await repo.upsert('transaction', FEED, 'ML0', { ...bank, date: '2026-06-01', amountCents: -100, merchant: 'X', importRef: 'REF-M0' });
+    await repo.upsert('transaction', FEED, 'ML1', { ...bank, date: '2026-06-10', amountCents: -1200, merchant: 'SHELL', importRef: 'REF-M1' });
+    await repo.upsert('transaction', FEED, 'ML5', { ...bank, date: '2026-06-15', amountCents: -5000, merchant: 'Spaarrekening', importRef: 'REF-M5' });
+    await repo.upsert('transaction', FEED, 'ML9', { ...bank, date: '2026-06-20', amountCents: -200, merchant: 'Y', importRef: 'REF-M9' });
+    await repo.upsert('transaction', FEED, 'MI1', { ...imp, date: '2026-06-10', amountCents: -1200, merchant: 'Shell station', importRef: 'ing:m:1' });
+    await repo.upsert('transaction', FEED, 'MI3', { ...imp, date: '2023-01-05', amountCents: -700, merchant: 'Naar sparen', importRef: 'ing:m:3' });
+    await repo.upsert('transaction', FEED, 'MI5', { ...imp, date: '2026-06-15', amountCents: -5000, merchant: 'Spaarrekening', importRef: 'ing:m:5' });
+    await repo.upsert('accountLink', SPACE, accountLinkId(SPACE, FEED), { feedSpaceId: FEED, accountId: 'IA', historyFrom: '2020-01-01', type: 'checking' });
+    server.links.push({ id: 'srv-ia', spaceId: SPACE, feedSpaceId: FEED, accountId: 'IA', historyFrom: '2020-01-01', type: 'checking' });
+
+    const feedRow = (id: string) => ({ id, spaceId: SPACE, feedSpaceId: FEED, needsReview: 0 as const });
+    await writeTxTransform(repo, feedRow('MI1'), { catId: 'transport', needsReview: 0 });
+    // transfers to the savings account: each mints its counter leg there, naming the imported account
+    await writeTxTransform(repo, feedRow('MI5'), { catId: 'savingDeposit', linkedAccountId: 'SAV', needsReview: 0 });
+    await writeTxTransform(repo, feedRow('MI3'), { catId: 'savingDeposit', linkedAccountId: 'SAV', needsReview: 0 });
+    // the wallet's cash went into the imported account, whole and as one part of a split
+    const cash = { accountId: 'WAL', currency: 'EUR', needsReview: 0 as const, catId: 'transferOut' };
+    await repo.upsert('transaction', SPACE, 'R1', { ...cash, date: '2026-06-11', amountCents: -2000, merchant: 'Storting', linkedAccountId: 'IA' });
+    await repo.upsert('transaction', SPACE, 'R2', {
+      ...cash, date: '2026-06-12', amountCents: -500, merchant: 'Markt',
+      splits: [{ id: 'p1', catId: 'transferOut', amountCents: 300, linkedAccountId: 'IA' }, { id: 'p2', catId: 'groceries', amountCents: 200 }],
+    });
+    await repo.upsert('recurring', SPACE, 'REC', { name: 'Sparen', catId: 'transferOut', amountCents: 5000, every: 'month', dueDay: 15, active: 1, linkedAccountId: 'IA' });
+
+    const plan = (await buildMergePlan(store, 'IA', 'BA'))!;
+    await applyMerge(store, repo, SPACE, PAIR, plan, new Set(), { syncing: true });
+    return { store, repo };
+  }
+
+  it('the next start reads the bank account from the server and the space keeps it, rows included', async () => {
+    const { store, repo } = await merged();
+    expect(server.links.map((l) => l.accountId)).toEqual(['BA']);
+
+    await reconcileSpaceLinks(store, repo, SPACE);
+    expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('BA');
+    const ids = (await visibleTransactions(store, SPACE)).filter((tx) => tx.feedSpaceId === FEED).map((tx) => tx.id);
+    expect(ids).toEqual(expect.arrayContaining(['ML1', 'ML5', 'MI3']));
+  });
+
+  it('a transfer pair and every reference to the imported account move to the bank account', async () => {
+    const { store } = await merged();
+    // the matched row's pair: the bank row carries the link and mints its own leg, the import's leg goes
+    expect(await store.get('txMeta', txMetaId(SPACE, 'ML5'))).toMatchObject({ linkedAccountId: 'SAV', transferPeerId: mirrorTxId('ML5'), needsReview: 0 });
+    expect(await store.get('transaction', mirrorTxId('ML5'))).toMatchObject({ accountId: 'SAV', linkedAccountId: 'BA', transferPeerId: 'ML5', deleted: 0 });
+    expect((await store.get('transaction', mirrorTxId('MI5')))?.deleted).toBe(1);
+    // its two legs' share of the savings balance: the swap moves nothing
+    expect((await store.get('account', 'SAV'))?.balanceCents).toBe(105_700);
+    // the moved row keeps its pair, whose leg now names the bank account
+    expect(await store.get('transaction', 'MI3')).toMatchObject({ accountId: 'BA', deleted: 0 });
+    expect(await store.get('transaction', mirrorTxId('MI3'))).toMatchObject({ linkedAccountId: 'BA', transferPeerId: 'MI3', deleted: 0 });
+    expect((await store.get('transaction', 'R1'))?.linkedAccountId).toBe('BA');
+    expect((await store.get('transaction', 'R2'))?.splits?.find((p) => p.id === 'p1')?.linkedAccountId).toBe('BA');
+    expect((await store.get('recurring', 'REC'))?.linkedAccountId).toBe('BA');
+  });
+
+  it('nothing the merge moved goes back to the review at the next start', async () => {
+    const { store, repo } = await merged();
+    await repairDanglingCounterparties(store, repo);
+    expect(await store.get('transaction', 'R1')).toMatchObject({ linkedAccountId: 'BA', needsReview: 0 });
+    expect(await store.get('transaction', 'R2')).toMatchObject({ needsReview: 0 });
+    expect(await store.get('txMeta', txMetaId(SPACE, 'MI3'))).toMatchObject({ linkedAccountId: 'SAV', needsReview: 0 });
+    expect(await store.get('transaction', mirrorTxId('MI3'))).toMatchObject({ linkedAccountId: 'BA', needsReview: 0 });
   });
 });
