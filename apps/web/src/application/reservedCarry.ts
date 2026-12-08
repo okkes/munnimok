@@ -4,7 +4,7 @@ import { spaceAccountLinks, visibleTransactions, writeTxTransform } from '@/db/j
 import type { SpaceTx, TxTransformFields } from '@/db/joined';
 import type { TransactionRow, TxMetaRow, TxReimbursement, TxSplit } from '@/db/types';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
-import { mirrorTxId, partMirrorSourceId } from '@/domain/feedIds';
+import { mirrorTxId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
 import { TWIN_DAYS_AFTER, TWIN_DAYS_BEFORE, pairReservedWithBooked } from '@/domain/reservedTwin';
 import { scaleCatsTo } from '@/domain/txSlices';
 import { cursorKey } from '@/sync/drain';
@@ -68,7 +68,7 @@ function cappedLinks(links: readonly TxReimbursement[], targetAbs: number): TxRe
 type AmountBoundFields = Pick<TxTransformFields, 'cats' | 'splits' | 'reimbursements'>;
 
 /** category split, parts and links are resized onto the booked amount when it differs from the hold (S3776) */
-function amountBoundFields(meta: TxMetaRow, same: boolean, targetAbs: number): AmountBoundFields {
+function amountBoundFields(meta: Story, same: boolean, targetAbs: number): AmountBoundFields {
   const fields: AmountBoundFields = {};
   if (meta.cats?.length) {
     const cats = same ? meta.cats : scaleCatsTo(meta.cats, targetAbs);
@@ -83,8 +83,14 @@ function amountBoundFields(meta: TxMetaRow, same: boolean, targetAbs: number): A
 const withoutOwnLegs = (parts: readonly TxSplit[], holdId: string): TxSplit[] =>
   parts.map((part) => (part.id && part.transferPeerId === mirrorTxId(partMirrorSourceId(holdId, part.id)) ? { ...part, transferPeerId: undefined } : part));
 
+/** the opinions a space holds on a row: a feed row's overlay, or the space's own row itself */
+export type Story = Pick<
+  TxMetaRow,
+  'catId' | 'cats' | 'splits' | 'notes' | 'titleOverride' | 'eventId' | 'splitRef' | 'recurringId' | 'linkedAccountId' | 'reimbursements' | 'autoFill' | 'transferPeerId'
+>;
+
 /** the review flag stays the booked row's own */
-export function carriedFields(meta: TxMetaRow, reserved: TransactionRow, booked: TransactionRow): TxTransformFields {
+export function carriedFields(meta: Story, reserved: TransactionRow, booked: TransactionRow): TxTransformFields {
   const bound = amountBoundFields(meta, reserved.amountCents === booked.amountCents, Math.abs(booked.amountCents));
   const { cats, reimbursements } = bound;
   const splits = bound.splits && withoutOwnLegs(bound.splits, reserved.id);
@@ -114,7 +120,7 @@ const mirrorSourceOf = (row: TransactionRow) => ({
   merchant: row.merchant,
 });
 
-async function retireHoldLegs(store: StorageBackend, repo: Repo, raw: TransactionRow, meta: TxMetaRow): Promise<void> {
+async function retireHoldLegs(store: StorageBackend, repo: Repo, raw: TransactionRow, meta: Story): Promise<void> {
   if (meta.linkedAccountId) await removeMirrorForDeletedSource(store, repo, mirrorSourceOf(raw), meta.linkedAccountId).catch(() => undefined);
   const sign = raw.amountCents < 0 ? -1 : 1;
   for (const part of meta.splits ?? []) {
@@ -130,15 +136,26 @@ async function repointEntries(store: StorageBackend, repo: Repo, spaceId: string
   }
 }
 
+const names = (row: Pick<TxMetaRow, 'reimbursements' | 'transferPeerId'>, txId: string): boolean =>
+  row.transferPeerId === txId || !!row.reimbursements?.some((link) => link.txId === txId);
+
+// the view is a snapshot: a pass handing several rows over has written since, so what moves is what the row holds now
+async function heldNow(store: StorageBackend, spaceId: string, row: SpaceTx): Promise<TxMetaRow | TransactionRow | undefined> {
+  const now = row.feedSpaceId ? await store.get('txMeta', txMetaId(spaceId, row.id)) : await store.get('transaction', row.id);
+  return now?.deleted === 0 ? now : undefined;
+}
+
 export async function repointReferences(store: StorageBackend, repo: Repo, spaceId: string, viewed: readonly SpaceTx[], fromId: string, toId: string) {
-  for (const row of viewed) {
+  for (const seen of viewed) {
     // the hold's own minted leg is retired, never re-pointed
-    if (row.id === fromId || row.id === mirrorTxId(fromId) || row.deleted !== 0) continue;
+    if (seen.id === fromId || seen.id === mirrorTxId(fromId) || seen.deleted !== 0 || !names(seen, fromId)) continue;
+    const row = await heldNow(store, spaceId, seen);
+    if (!row) continue;
     const links = row.reimbursements ?? [];
     const repointed = links.some((link) => link.txId === fromId);
     const peered = row.transferPeerId === fromId;
     if (!repointed && !peered) continue;
-    await writeTxTransform(repo, row, {
+    await writeTxTransform(repo, { ...seen, needsReview: row.needsReview }, {
       ...(repointed ? { reimbursements: links.map((link) => (link.txId === fromId ? { ...link, txId: toId } : link)) } : {}),
       ...(peered ? { transferPeerId: toId } : {}),
     });
@@ -197,26 +214,40 @@ interface Carry extends GoneHold {
   twinMeta: TxMetaRow | undefined;
 }
 
-async function carryOnto(store: StorageBackend, repo: Repo, spaceId: string, carry: Carry, viewed: readonly SpaceTx[]): Promise<void> {
-  const { raw, feedSpaceId, meta, twin, twinMeta } = carry;
-  if (meta) {
-    // a real other leg (never the hold's own minted one) pairs with the twin
-    const ownMirror = mirrorTxId(raw.id);
-    const peerId = [meta.transferPeerId, viewed.find((row) => row.transferPeerId === raw.id && row.deleted === 0)?.id].find(
+/** one row's story in a space moving to the row that takes its place (a booking, a merge's bank row) */
+export interface StoryHandover {
+  from: TransactionRow;
+  /** what the space holds on `from`: its overlay, or `from` itself when it is the space's own row */
+  story: (Story & { id: string }) | undefined;
+  to: TransactionRow;
+  /** the feed `to` comes from; absent for the space's own row */
+  toFeedSpaceId?: string;
+  /** the review state `to` keeps */
+  needsReview: 0 | 1;
+}
+
+export async function handStoryOver(store: StorageBackend, repo: Repo, spaceId: string, handover: StoryHandover, viewed: readonly SpaceTx[]): Promise<void> {
+  const { from, story, to, toFeedSpaceId, needsReview } = handover;
+  if (story) {
+    // a real other leg (never the row's own minted one) pairs with its successor
+    const ownMirror = mirrorTxId(from.id);
+    const peerId = [story.transferPeerId, viewed.find((row) => row.transferPeerId === from.id && row.deleted === 0)?.id].find(
       (id) => !!id && id !== ownMirror,
     );
-    const fields = { ...carriedFields(meta, raw, twin), ...(peerId ? { transferPeerId: peerId } : {}) };
+    const fields = { ...carriedFields(story, from, to), ...(peerId ? { transferPeerId: peerId } : {}) };
     if (Object.keys(fields).length > 0) {
-      await writeTxTransform(
-        repo,
-        { id: twin.id, spaceId, feedSpaceId, needsReview: twinMeta?.needsReview ?? 1, amountCents: twin.amountCents, date: twin.date },
-        fields,
-      );
+      await writeTxTransform(repo, { id: to.id, spaceId, feedSpaceId: toFeedSpaceId, needsReview, amountCents: to.amountCents, date: to.date }, fields);
     }
   }
-  await repointReferences(store, repo, spaceId, viewed, raw.id, twin.id);
-  // the hold's own counter legs go; the twin minted its own above
-  await retire(store, repo, spaceId, raw, meta);
+  await repointReferences(store, repo, spaceId, viewed, from.id, to.id);
+  // its own counter legs go; the successor minted its own above
+  if (story) await retireHoldLegs(store, repo, from, story);
+  if (story && from.spaceId !== spaceId) await repo.remove('txMeta', spaceId, story.id);
+}
+
+async function carryOnto(store: StorageBackend, repo: Repo, spaceId: string, carry: Carry, viewed: readonly SpaceTx[]): Promise<void> {
+  const { raw, feedSpaceId, meta, twin, twinMeta } = carry;
+  await handStoryOver(store, repo, spaceId, { from: raw, story: meta, to: twin, toFeedSpaceId: feedSpaceId, needsReview: twinMeta?.needsReview ?? 1 }, viewed);
 }
 
 async function retire(store: StorageBackend, repo: Repo, spaceId: string, raw: TransactionRow, meta: TxMetaRow | undefined): Promise<void> {

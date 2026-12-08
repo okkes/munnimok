@@ -5,8 +5,8 @@ import { MunniDB } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { accountLinkId } from '@/domain/feedIds';
-import { detachFeedFromSpace, reconcileSpaceLinks } from './accountAttach';
-import { fetchSpaceLinks } from '@/features/accounts/feedGateway';
+import { detachFeedFromSpace, reattachMergedAccounts, reconcileSpaceLinks } from './accountAttach';
+import { attachAccount, detachAccount, fetchSpaceLinks } from '@/features/accounts/feedGateway';
 
 vi.mock('@/features/accounts/feedGateway', () => ({
   fetchSpaceLinks: vi.fn(async () => []),
@@ -95,6 +95,27 @@ describe('reconcileSpaceLinks', () => {
     vi.mocked(fetchSpaceLinks).mockResolvedValue([{ id: 'srv-gone', feedSpaceId: 'feedA', accountId: 'gone', historyFrom: '2026-01-01', type: 'checking' }]);
 
     expect(await reconcileSpaceLinks(store, repo, SPACE)).toBe(0);
+    expect((await store.get('accountLink', accountLinkId(SPACE, 'feedA')))?.accountId).toBe('bank');
+  });
+
+  it('#238: a device whose merge never reached the server gets the bank account back, and the server follows', async () => {
+    const { store, repo } = await makeStore();
+    vi.mocked(attachAccount).mockClear();
+    vi.mocked(detachAccount).mockClear();
+    await repo.upsert('account', 'feedA', 'bank', { name: 'Bank', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0, iban: 'NL01 ' });
+    await repo.upsert('account', 'feedA', 'merged', { name: 'File', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0, iban: 'nl01' });
+    await repo.remove('account', 'feedA', 'merged');
+    // the start before this fix mirrored the server's link to the merged-away account back over the bank's
+    await repo.upsert('accountLink', SPACE, accountLinkId(SPACE, 'feedA'), { feedSpaceId: 'feedA', accountId: 'merged', historyFrom: '2025-03-01', type: 'checking', archived: 0 });
+
+    expect(await reattachMergedAccounts(store, repo)).toBe(1);
+    expect((await store.get('accountLink', accountLinkId(SPACE, 'feedA')))?.accountId).toBe('bank');
+    expect(await reattachMergedAccounts(store, repo)).toBe(0);
+
+    vi.mocked(fetchSpaceLinks).mockResolvedValue([{ id: 'srv-merged', feedSpaceId: 'feedA', accountId: 'merged', historyFrom: '2025-03-01', type: 'checking' }]);
+    await reconcileSpaceLinks(store, repo, SPACE);
+    expect(attachAccount).toHaveBeenCalledWith(SPACE, 'feedA', 'bank', '2025-03-01', 'checking');
+    expect(detachAccount).toHaveBeenCalledWith(SPACE, 'srv-merged');
     expect((await store.get('accountLink', accountLinkId(SPACE, 'feedA')))?.accountId).toBe('bank');
   });
 

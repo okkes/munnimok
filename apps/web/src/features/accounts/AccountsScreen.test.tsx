@@ -1433,6 +1433,44 @@ describe('reconcile suggestion (master plan: linked is the truth)', () => {
     expect((await check.transactions.get('RI3'))?.deleted).toBe(0);
     check.close();
   }, 20_000);
+
+  it('#238: a merge the server cannot take says so and changes nothing — the space keeps the imported account', async () => {
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    const account = { type: 'checking' as const, currency: 'EUR', balanceCents: 0, iban: 'NL69INGB0123456789' };
+    await repo.upsert('account', 'feed-1', 'bank-1', { ...account, name: 'ING Betaal', source: 'connector' });
+    await repo.upsert('account', 'feed-1', 'file-1', { ...account, name: 'ING export', source: 'camt053' });
+    const raw = { currency: 'EUR', needsReview: 1 as const };
+    await repo.upsert('transaction', 'feed-1', 'B1', { ...raw, accountId: 'bank-1', date: '2026-06-01', amountCents: -100, merchant: 'X', importRef: 'REF-1' });
+    await repo.upsert('transaction', 'feed-1', 'F1', { ...raw, accountId: 'file-1', date: '2025-06-01', amountCents: -700, merchant: 'OLD', importRef: 'ing:x:1' });
+    await repo.upsert('accountLink', 's-user', 'link-1', { feedSpaceId: 'feed-1', accountId: 'file-1', historyFrom: '2020-01-01' });
+    db.close();
+
+    renderAppAsUser('/accounts', {
+      spaces: [{ id: 's-user', name: 'Personal' }],
+      api: {
+        'GET /health': () => ({ status: 'ok', capabilities: {}, protocol: CLIENT_PROTOCOL, minClientProtocol: 1 }),
+        'GET /me/spaces': () => ['s-user', 'feed-1'],
+        'GET /me/feeds': () => [{ feedSpaceId: 'feed-1' }],
+        'GET /spaces/s-user/accounts': () => [{ id: 'srv-1', feedSpaceId: 'feed-1', accountId: 'file-1', historyFrom: '2020-01-01', type: 'checking' }],
+      },
+    });
+    fireEvent.click(await screen.findByTestId('account-reconcile-file-1', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('reconcile-ask-go', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('reconcile-confirm', {}, { timeout: 5000 }));
+
+    expect((await screen.findByTestId('reconcile-failed', {}, { timeout: 5000 })).textContent).toContain('could not switch your space');
+    const check = new MunniDB(USER_TEST_DB);
+    expect((await check.accounts.get('file-1'))?.deleted).toBe(0);
+    expect(await check.transactions.get('F1')).toMatchObject({ accountId: 'file-1', deleted: 0 });
+    expect((await check.accountLinks.get('link-1'))?.accountId).toBe('file-1');
+    check.close();
+  }, 20_000);
 });
 
 describe('import batches (master plan IB)', () => {

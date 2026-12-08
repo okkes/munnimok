@@ -742,6 +742,7 @@ export const en = {
   'reconcile.sideImported': 'Imported file',
   'reconcile.sideLinked': 'From the bank',
   'reconcile.failed': 'That didn’t go through — nothing was changed. Try again, and if it keeps failing, tell us.',
+  'reconcile.mergeNeedsServer': 'The server could not switch your space over to the bank account, so nothing was merged. Check your connection and try again.',
   'reconcile.mismatched': 'Not in the bank data · {n}',
   'reconcile.mismatchSub': 'These imported rows have no bank counterpart inside the covered window and will be deleted',
   'reconcile.kept': '{n} older imported rows stay (before the bank coverage)',
