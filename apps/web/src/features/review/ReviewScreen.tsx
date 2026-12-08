@@ -1,6 +1,6 @@
 import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useSpaceAccount, useSpaceAccounts, useSpaceTransactions, useTxTransform } from '@/application/transactions';
+import { useSpaceAccount, useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransactions, useTxTransform } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import { useReviewedSettle } from './useReviewedSettle';
 import { requestReviewSuggestions, suggestionFor, useReviewSuggestions } from '@/application/reviewSuggestions';
@@ -44,8 +44,7 @@ import { cardRowGates } from './cardRows';
 import { canBeRecurringCost } from '@/domain/recurring';
 import { LOCALES, useLang } from '@/i18n';
 import type { Lang, TFunc } from '@/i18n';
-import { overpaidByPayment, wouldOverpayCents } from '@/application/loanBalance';
-import { loanRemainingCents } from '@/domain/debts';
+import { loanOwedOf, overpaidByPayment, wouldOverpayCents } from '@/application/loanBalance';
 import { useData } from '@/app/data';
 import { logActivity } from '@/application/activity';
 import { pairWithExistingRow, releasePeerLeg } from '@/application/counterPair';
@@ -551,7 +550,8 @@ function sliceStory(
 }
 
 /** #693: the card's payment is more than the loan it names still owes — said before the card is confirmed, because
- *  confirming is what moves the loan. A card filed in parts says nothing: no part is the whole payment */
+ *  confirming is what moves the loan. A card filed in parts says nothing: no part is the whole payment. Nothing is
+ *  said until the loan's rows are read: without them a borrowing its balance never counted would read as not owed */
 function loanOverNote(
   t: TFunc,
   lang: Lang,
@@ -560,16 +560,16 @@ function loanOverNote(
   draft: ReviewDraft | null,
   rows: readonly SpaceTx[] | undefined,
 ): string | undefined {
-  if (!loan || draft?.linkedAccountId !== loan.id || draft.splits?.length || draft.cats?.length) return undefined;
+  if (!loan || !rows || draft?.linkedAccountId !== loan.id || draft.splits?.length || draft.cats?.length) return undefined;
   // #565: a payment munni linked when it landed has moved the loan already — the card says what it did, not what it would do
   if (tx.linkedAccountId === loan.id) {
-    const steps = overpaidByPayment(loan, rows ?? []);
+    const steps = overpaidByPayment(loan, rows);
     const beyond = steps.get(tx.id) ?? (tx.transferPeerId ? steps.get(tx.transferPeerId) : undefined) ?? 0;
     return beyond > 0 ? t('tx.loanOverpaid', { amount: fmtCents(beyond, tx.currency, lang), name: loan.name }) : undefined;
   }
-  const over = wouldOverpayCents(loan, tx);
+  const over = wouldOverpayCents(loan, tx, rows);
   if (over <= 0) return undefined;
-  return t('tx.loanWouldOverpay', { amount: fmtCents(over, tx.currency, lang), name: loan.name, owed: fmtCents(loanRemainingCents(loan), tx.currency, lang) });
+  return t('tx.loanWouldOverpay', { amount: fmtCents(over, tx.currency, lang), name: loan.name, owed: fmtCents(loanOwedOf(loan, rows), tx.currency, lang) });
 }
 
 /** the settled Reimbursed slice is not a part and keeps its own row either way */
@@ -1654,6 +1654,8 @@ export function ReviewScreen() {
   // a loan/mortgage counterparty makes it a DEBT payment: the account IS the loan, so the recurring row retires —
   // a payoff transfer is not a recurring cost
   const isLoanCounter = loanCounterOf(draftCounter) !== undefined;
+  // #693: every row of the loan, as its page reads them — one borrowed before the space's start is still owed
+  const loanRows = useSpaceHistoryTransactions(isLoanCounter);
   const counterAcct = spaceAccounts?.find((a) => a.id === draft?.linkedAccountId);
   const counterBankFed = (counterAcct?.source ?? 'manual') !== 'manual';
   const peerFaceRow = useMemo(
@@ -2119,7 +2121,7 @@ export function ReviewScreen() {
                   onOpenCategories={() => setCatsOpen(true)}
                   onEditCounter={counterRowDoors.onEdit}
                   counterRequired={counterRequired}
-                  counterNote={loanOverNote(t, lang, counterAcct, tx, draft, allTxs)}
+                  counterNote={loanOverNote(t, lang, counterAcct, tx, draft, loanRows)}
                   counterTx={counterTxRow}
                 />
                 <FormBlockerNote show={catRequired && !catChosen} text={t('review.catRequired')} testId="review-cat-required" className="px-4 pb-2" />

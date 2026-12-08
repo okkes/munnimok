@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
-import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactions';
+import { useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import { useEvents } from '@/application/events';
 import { EventPickList } from '@/features/events/EventPickList';
@@ -25,8 +25,7 @@ import { applyHistoryMove } from '@/application/historyStart';
 import { catName, catParts, useCategories } from '@/features/categories/useCategories';
 import { localToday, useRecurrings } from '@/application/recurring';
 import { fmtCents, parseCents } from '@/lib/money';
-import { wouldOverpayCents } from '@/application/loanBalance';
-import { loanRemainingCents } from '@/domain/debts';
+import { loanOwedOf, wouldOverpayCents } from '@/application/loanBalance';
 import { cleanBankText } from '@/lib/text';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { Chip } from '@/ui/primitives';
@@ -786,7 +785,7 @@ function useStagedReimbursements(args: {
 }
 
 /** #693: a new payment larger than what its loan still owes says so before it is saved — an entry being edited
- *  already sits in that balance, and a balance correction pays nobody */
+ *  already sits in that balance, and a balance correction pays nobody. Nothing is said until the loan's rows are read */
 function loanOverNoteFor(
   t: TFunc,
   lang: Lang,
@@ -797,16 +796,17 @@ function loanOverNoteFor(
     cents: number | null;
     date: string;
     loan: (Parameters<typeof wouldOverpayCents>[0] & { name: string; currency: string }) | undefined;
+    rows: readonly SpaceTx[] | undefined;
   },
 ): string | undefined {
-  const { loan, cents } = entry;
-  if (entry.editing || entry.adjustment || !entry.isExpense || !loan || !cents) return undefined;
-  const over = wouldOverpayCents(loan, { amountCents: -cents, date: entry.date });
+  const { loan, cents, rows } = entry;
+  if (entry.editing || entry.adjustment || !entry.isExpense || !loan || !cents || !rows) return undefined;
+  const over = wouldOverpayCents(loan, { amountCents: -cents, date: entry.date }, rows);
   if (over <= 0) return undefined;
   return t('tx.loanWouldOverpay', {
     amount: fmtCents(over, loan.currency, lang),
     name: loan.name,
-    owed: fmtCents(loanRemainingCents(loan), loan.currency, lang),
+    owed: fmtCents(loanOwedOf(loan, rows), loan.currency, lang),
   });
 }
 
@@ -913,7 +913,9 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const adjustDelta = adjustDeltaFor(adjustment, adjustTarget, cents, adjustBase, isExpense);
   const adjustNoop = adjustTarget && adjustDelta === 0;
   const counterMissing = movementCounterMissing(adjustment, catId, linkedAccountId);
-  const loanOverNote = loanOverNoteFor(t, lang, { editing: !!tx, adjustment, isExpense, cents, date, loan: linkedAccount });
+  // #693: what the loan still owes reads its own rows too; only a new payment asks
+  const loanRows = useSpaceHistoryTransactions(!tx && !adjustment && (linkedAccount?.type === 'loan' || linkedAccount?.type === 'mortgage'));
+  const loanOverNote = loanOverNoteFor(t, lang, { editing: !!tx, adjustment, isExpense, cents, date, loan: linkedAccount, rows: loanRows });
   const zeroCounts = landsOnBalance(adjustment, adjustTarget);
   const noAmount = amountMissing(cents, zeroCounts);
   const formCurrency = accounts?.find((a) => a.id === effectiveAccount)?.currency ?? 'EUR';

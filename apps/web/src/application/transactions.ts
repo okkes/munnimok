@@ -38,10 +38,16 @@ export function useSpaceAccount(accountId: string | undefined): SpaceAccount | u
   );
 }
 
-/** the full stored history, date gates lifted: recurring detection needs the pre-start tail */
-export function useSpaceHistoryTransactions(): SpaceTx[] | undefined {
+/** the full stored history, date gates lifted: recurring detection needs the pre-start tail; `active` false reads nothing */
+export function useSpaceHistoryTransactions(active = true): SpaceTx[] | undefined {
   const { store, spaceId } = useData();
-  return useQuery(store, async () => historyTransactions(store, spaceId), [spaceId], undefined, `spaceHistTx:${spaceId}`);
+  return useQuery(
+    store,
+    async () => (active ? historyTransactions(store, spaceId) : undefined),
+    [spaceId, active],
+    undefined,
+    active ? `spaceHistTx:${spaceId}` : undefined,
+  );
 }
 
 export function useSpaceTransaction(txId: string): SpaceTx | undefined {
