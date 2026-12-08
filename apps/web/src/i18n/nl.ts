@@ -3273,6 +3273,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'plan.fund.chipTarget': 'Doel',
   'plan.fund.chipSpent': 'Uitgegeven',
   'plan.fund.fill': 'Vul tot doelbedrag',
+  'plan.fund.fillSpent': 'Vul tot uitgegeven bedrag',
   'plan.fund.empty': 'Terug naar pot',
   'plan.fund.snooze': 'Deze periode overslaan',
   'plan.fund.unsnooze': 'Deze periode meetellen',
