@@ -1813,6 +1813,8 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'events.archivedPill': 'Gearchiveerd',
   'events.peek': 'Evenement bekijken',
   'events.peekTotal': '{amount} · {n} betalingen',
+  'events.showArchived': 'Gearchiveerde evenementen tonen ({n})',
+  'events.hideArchived': 'Gearchiveerde evenementen verbergen',
   'events.addTxs': 'Toevoegen',
   'events.linkedOne': 'Gekoppeld',
   'events.linkedMany': '{n} gekoppeld',
