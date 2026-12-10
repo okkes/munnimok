@@ -37,6 +37,7 @@ public sealed class ConnectorSyncService(
     private const string ResourceField = "resource";
     private const string CompleteField = "complete";
     private const string OldestField = "oldest";
+    private const string RanOnField = "ran_on";
     private const string DayFormat = "yyyy-MM-dd";
     private const string NoTicket = "resume answered without a ticket";
 
@@ -137,7 +138,8 @@ public sealed class ConnectorSyncService(
     private async Task LandPageAsync(SyncRun run, string resourceId, string shape, JsonObject page, CancellationToken ct)
     {
         var landed = await ingest.IngestAsync(
-            run.UserId, run.Provider, run.ProviderName, run.Request.ConnectionId, shape, page["data"] as JsonArray ?? [], ct);
+            new ConnectorFetch(run.UserId, run.Provider, run.ProviderName, run.Request.ConnectionId, page.Text(RanOnField)),
+            shape, page["data"] as JsonArray ?? [], ct);
         run.Landed = run.Landed.Plus(landed.Counts);
         run.Touched.UnionWith(landed.TouchedSpaces);
         run.Pending.AddRange(landed.PendingRows);
@@ -313,7 +315,8 @@ public sealed class ConnectorSyncService(
         if (shape is null || page.Job["data"] is not JsonArray data || data.Count == 0) return null;
 
         var landed = await ingest.IngestAsync(
-            page.UserId, page.Provider, page.Manifest?.Text("name") ?? page.Provider, page.ConnectionId, shape, data, ct);
+            new ConnectorFetch(page.UserId, page.Provider, page.Manifest?.Text("name") ?? page.Provider, page.ConnectionId, page.Job.Text(RanOnField)),
+            shape, data, ct);
         Wake(landed.TouchedSpaces);
         return landed;
     }

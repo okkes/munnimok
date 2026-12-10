@@ -15,7 +15,7 @@ npm run open:ios -w @munni/native       # Xcode (macOS only; pod install runs th
 
 Shell builds must point at the hosted stack (the webview's own origin is
 localhost): set `VITE_API_URL`, `VITE_PUBLIC_ORIGIN` (e.g.
-`https://munni.okkes.synology.me`) and the `VITE_LOGTO_*` vars before
+`https://munni.yourname.example.com`) and the `VITE_LOGTO_*` vars before
 `sync`. CI (`.github/workflows/native-android.yml`) reads them from
 repository variables `NATIVE_*` and uploads a debug APK.
 

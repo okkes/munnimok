@@ -239,6 +239,7 @@ public sealed class FetchRunner(
                     Complete = settled.Complete,
                     Notes = Infrastructure.ConnectorJson.DeserializeOr<IReadOnlyList<string>>(settled.NotesJson, []),
                     Session = rotated is null ? null : new SessionBundle { Bundle = rotated, Rotated = true },
+                    RanOn = await RunPlace.OfJobAsync(db, options.Value, settled, ct),
                 });
             }
 

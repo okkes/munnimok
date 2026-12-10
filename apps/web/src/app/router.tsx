@@ -250,8 +250,12 @@ const reviewRoute = createRoute({
   path: '/review',
   component: ReviewScreen,
   // #132: a new-transactions notification opens the ANNOUNCED space; the id rides the hash query so cold starts carry it
-  validateSearch: (search: Record<string, unknown>): { space?: string } =>
-    typeof search.space === 'string' && search.space.length > 0 ? { space: search.space } : {},
+  validateSearch: (search: Record<string, unknown>): { space?: string; reimb?: string; part?: string } => ({
+    ...(typeof search.space === 'string' && search.space.length > 0 ? { space: search.space } : {}),
+    // the reimbursement picker over the card is a history entry of its own: back returns to the card as it was
+    ...(String(search.reimb) === '1' ? { reimb: '1' } : {}),
+    ...(typeof search.part === 'string' && search.part.length > 0 ? { part: search.part } : {}),
+  }),
 });
 /** #527/#528: the hubs' deep links — a party to connect (as a connection to sign in again), a connection or a no-longer-fetched account to bring into view */
 const hubSearch = (search: Record<string, unknown>): { connect?: string; reconnect?: string; connection?: string; uncovered?: string } => {

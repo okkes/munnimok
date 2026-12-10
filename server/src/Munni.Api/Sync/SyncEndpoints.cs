@@ -110,6 +110,7 @@ public static class SyncEndpoints
         var ops = ClientHlc.Admit(SpaceErasure.Admitted(request.Ops, spaceId, owner), DateTimeOffset.UtcNow);
         var writer = new SyncWriter(db);
         var (lastSeq, accepted) = await writer.ApplyAsync(space, userId, ops);
+        await Accounts.AccountSourceBook.RecordImportsAsync(db, spaceId, userId, ops, DateTimeOffset.UtcNow, CancellationToken.None);
         // #648: a removed photo takes what it held out of the log too
         await ReceiptFilePurge.DropContentAsync(db, spaceId, ops);
         // #615: out of reach in the same save as the delete itself; the rows go right after it

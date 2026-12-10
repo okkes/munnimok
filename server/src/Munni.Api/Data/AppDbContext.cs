@@ -19,6 +19,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<PushSubscriptionRow> PushSubscriptions => Set<PushSubscriptionRow>();
     public DbSet<FeedSpace> FeedSpaces => Set<FeedSpace>();
     public DbSet<FeedOwner> FeedOwners => Set<FeedOwner>();
+    public DbSet<AccountSource> AccountSources => Set<AccountSource>();
     public DbSet<SpaceAccountLink> SpaceAccountLinks => Set<SpaceAccountLink>();
     public DbSet<SpaceStoreLink> SpaceStoreLinks => Set<SpaceStoreLink>();
     public DbSet<AppSetting> AppSettings => Set<AppSetting>();
@@ -116,6 +117,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         modelBuilder.Entity<FeedOwner>(e =>
         {
             e.HasKey(x => new { x.FeedSpaceId, x.UserId });
+            e.HasIndex(x => x.UserId);
+        });
+        modelBuilder.Entity<AccountSource>(e =>
+        {
+            e.HasKey(x => x.Id);
+            // a file source has no connection: two of them for one holder and account are one source
+            e.HasIndex(x => new { x.FeedSpaceId, x.AccountEntityId, x.UserId, x.Provider, x.ConnectionId }).IsUnique().AreNullsDistinct(false);
             e.HasIndex(x => x.UserId);
         });
         modelBuilder.Entity<SpaceAccountLink>(e =>

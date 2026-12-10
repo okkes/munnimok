@@ -2016,7 +2016,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'reimb.allExpenses': 'Alle open uitgaven',
   'txform.manualOnly': 'Deze ruimte heeft nog geen rekening om een transactie op te boeken.',
   'txform.bankNote': 'Je bank vult deze rekening. Je invoer telt hier mee tot de transactie van de bank zelf binnenkomt — munni koppelt de twee dan, zodat het één keer telt.',
-  'txform.bankHelp': 'Dit is afstemmen: jij typt wat je uitgaf, de bank bevestigt het later. Meestal koppelt munni de twee vanzelf (zelfde bedrag, binnen twee dagen). Kijk af en toe naar de invoer met ‘nog niet bij de bank’: koppel die met de hand, of verwijder wat de bank nooit liet zien. Je invoer bestaat alleen in deze ruimte; andere ruimtes en het saldo van de bank zien hem nooit.',
+  'txform.bankHelp': 'Dit is afstemmen: jij typt wat je uitgaf, de bank bevestigt het later. Meestal koppelt munni de twee vanzelf (zelfde bedrag, binnen drie dagen; twee weken op een ING-creditcard). Kijk af en toe naar de invoer met ‘nog niet bij de bank’: koppel die met de hand, of verwijder wat de bank nooit liet zien. Je invoer bestaat alleen in deze ruimte; andere ruimtes en het saldo van de bank zien hem nooit.',
   'txform.futureDate': 'Kies vandaag of een eerdere datum — invoer op een bankrekening kan niet in de toekomst liggen.',
   'txform.inBalance': 'Tel mee in het saldo van deze rekening',
   'txform.inBalanceSub': 'Alleen in deze ruimte, tot de bank de transactie laat zien.',
@@ -3557,4 +3557,8 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'reimb.linkedBefore': '{amount} eerder gekoppeld',
   'reimb.totalError': 'Samen is dat meer dan de {max} die over is',
   'reimb.ofMax': 'van {max}',
+  'split.receiptAllParts': 'Bonnetje · alle delen',
+  'split.receiptWholeNote': 'Een bonnetje hoort bij de hele betaling: elk deel toont hetzelfde.',
+  'review.reimbStaged': '{n} gekozen · {amount} — gekoppeld bij bevestigen',
+  'review.reimbLinked': '{n} gekoppeld · {amount}',
 };

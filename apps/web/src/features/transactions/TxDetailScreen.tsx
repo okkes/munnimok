@@ -1124,8 +1124,8 @@ function PartSiblingRows({
   );
 }
 
-// write-through: the split is already complete; container-only facts (notes, reimbursements, receipts, delete)
-// stay on the whole transaction (#126)
+// write-through: the split is already complete; a part keeps its own note and reimbursements, the payment's receipt
+// is shown on every part, and delete stays on the whole transaction
 function PartDetailBody({
   tx,
   part,
@@ -1428,6 +1428,12 @@ function PartDetailBody({
         ))}
         {partLinks.length === 0 && givenLinks.length === 0 && <div className="px-4 py-3" />}
       </div>
+
+      {/* a receipt is linked to the payment, never to a part: every part shows the one receipt, its lines file no part */}
+      <ReceiptSection tx={tx} />
+      <p className="mt-1 px-1 text-[11px] leading-snug text-ink-4" data-testid="tx-part-receipt-note">
+        {t('split.receiptWholeNote')}
+      </p>
 
       {/* a deliberate duplicate of the parent's bank facts: no trip to the container needed (#199) */}
       <DetailFacts tx={tx} givenOut={givenOutFor(tx, allTxs)} />

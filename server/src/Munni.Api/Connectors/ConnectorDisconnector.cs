@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Munni.Api.Accounts;
 
 namespace Munni.Api.Connectors;
 
@@ -134,6 +135,7 @@ public sealed class ConnectorDisconnector(ConnectorRelay relay, ILogger<Connecto
     private async Task ForgetAsync(List<ConnectorAccountRef> refs, CancellationToken ct)
     {
         if (refs.Count == 0) return;
+        await AccountSourceBook.RetireAsync(relay.Db, refs, relay.Time.GetUtcNow(), ct);
         // the reserved rows they tracked go to another live reference of the account, or are
         // tombstoned: nothing would ever settle them once the bank books them (#508)
         await PendingHandover.HandOverAsync(relay.Db, refs, ct);
