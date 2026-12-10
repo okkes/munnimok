@@ -6,7 +6,7 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import { itemsFromRead, readReceiptPhotos, receiptAiChoice, setReceiptAiChoice, takeFreshPhoto, useFreshPhoto } from './receiptAi';
-import type { ReadCategory, ReceiptReadReply } from './receiptAi';
+import type { ReadCategory, ReadReceipt, ReceiptReadReply } from './receiptAi';
 
 export interface ReceiptReadOutcome {
   items: ReceiptItem[];
@@ -60,7 +60,90 @@ export function ReceiptAiConsentSheet({
   );
 }
 
-// reading again replaces the reader's lines
+const outcomeOf = (receipt: ReadReceipt): ReceiptReadOutcome => ({
+  items: itemsFromRead(receipt),
+  reconciled: receipt.reconciled,
+  totalCents: receipt.totalCents,
+  ...(receipt.currency ? { currency: receipt.currency } : {}),
+  ...(receipt.merchant ? { merchant: receipt.merchant } : {}),
+  ...(receipt.date ? { date: receipt.date } : {}),
+});
+
+/** what a reading that came to nothing says; nothing for one that worked */
+function useReadFailure(reply: ReceiptReadReply | null): string | undefined {
+  const { t, lang } = useLang();
+  if (!reply || reply.state === 'ok') return undefined;
+  const when = reply.until ? new Date(reply.until).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'long' }) : '';
+  const note: Partial<Record<ReceiptReadReply['state'], string>> = {
+    limited: t('receipt.ai.limited', { when }),
+    capped: t('receipt.ai.capped', { when }),
+    unreadable: t('receipt.ai.unreadable'),
+    unavailable: t('receipt.ai.unavailable'),
+  };
+  return note[reply.state];
+}
+
+export interface ReceiptReading {
+  busy: boolean;
+  reply: ReceiptReadReply | null;
+  failure: string | undefined;
+  read: (images: readonly string[]) => Promise<void>;
+}
+
+/** shared with the retake (#721), which reads the pictures it has just stored rather than the ones on screen */
+export function useReceiptReading(onRead: (outcome: ReceiptReadOutcome) => Promise<void>): ReceiptReading {
+  const categories = useReadCategories();
+  const [busy, setBusy] = useState(false);
+  const [reply, setReply] = useState<ReceiptReadReply | null>(null);
+  const reading = useRef(false);
+  const failure = useReadFailure(reply);
+  const read = async (images: readonly string[]) => {
+    if (reading.current) return;
+    reading.current = true;
+    setBusy(true);
+    setReply(null);
+    try {
+      const answer = await readReceiptPhotos(images, categories);
+      setReply(answer);
+      if (answer.state === 'ok' && answer.receipt) await onRead(outcomeOf(answer.receipt));
+    } finally {
+      reading.current = false;
+      setBusy(false);
+    }
+  };
+  return { busy, reply, failure, read };
+}
+
+/** #721: a reading takes the place of lines a person may have corrected by hand — said before it happens */
+export function ReplaceReadingAsk({
+  testIdPrefix,
+  body,
+  yesLabel,
+  inCard = false,
+  busy = false,
+  onYes,
+  onNo,
+}: Readonly<{ testIdPrefix: string; body: string; yesLabel: string; inCard?: boolean; busy?: boolean; onYes: () => void; onNo: () => void }>) {
+  const { t } = useLang();
+  return (
+    <div
+      className={`flex flex-col gap-2 text-left ${inCard ? 'border-t border-line-2 px-4 py-3' : 'rounded-card border border-line bg-surface p-3'}`}
+      data-testid={`${testIdPrefix}-ask`}
+    >
+      <p className="text-[13px] font-semibold text-ink">{t('receipt.replace.title')}</p>
+      <p className="text-[12px] leading-snug text-ink-3">{body}</p>
+      <div className="flex gap-2">
+        <Button variant="outline" size="sm" className="flex-1" data-testid={`${testIdPrefix}-no`} disabled={busy} onClick={onNo}>
+          {t('action.cancel')}
+        </Button>
+        <Button size="sm" className="flex-1" data-testid={`${testIdPrefix}-yes`} disabled={busy} onClick={onYes}>
+          {yesLabel}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 // #648: `freshId` names a photo taken a moment ago — with the standing order on, it is read without the button
 export function ReceiptAiRead({
   images,
@@ -79,39 +162,14 @@ export function ReceiptAiRead({
   /** the card's door stands beside the receipt screen's in a desktop window: each keeps its own ids */
   testIdPrefix?: string;
 }>) {
-  const { t, lang } = useLang();
-  const categories = useReadCategories();
+  const { t } = useLang();
   const [asking, setAsking] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [reply, setReply] = useState<ReceiptReadReply | null>(null);
+  const [confirming, setConfirming] = useState(false);
   // the person's say, mirrored so the off-switch shows and hides without a reload
   const [agreed, setAgreed] = useState(() => receiptAiChoice() === 'yes');
-  const reading = useRef(false);
+  const { busy, reply, failure: failed, read: readImages } = useReceiptReading(onRead);
   const fresh = useFreshPhoto(freshId);
-
-  const read = async () => {
-    if (reading.current) return;
-    reading.current = true;
-    setBusy(true);
-    setReply(null);
-    try {
-      const answer = await readReceiptPhotos(images, categories);
-      setReply(answer);
-      if (answer.state === 'ok' && answer.receipt) {
-        await onRead({
-          items: itemsFromRead(answer.receipt),
-          reconciled: answer.receipt.reconciled,
-          totalCents: answer.receipt.totalCents,
-          ...(answer.receipt.currency ? { currency: answer.receipt.currency } : {}),
-          ...(answer.receipt.merchant ? { merchant: answer.receipt.merchant } : {}),
-          ...(answer.receipt.date ? { date: answer.receipt.date } : {}),
-        });
-      }
-    } finally {
-      reading.current = false;
-      setBusy(false);
-    }
-  };
+  const read = () => readImages(images);
 
   // the mark is taken once, so a second look at the same receipt reads nothing by itself
   useEffect(() => {
@@ -120,20 +178,18 @@ export function ReceiptAiRead({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fresh, freshId, images.length]);
 
-  const start = () => {
+  const go = () => {
+    setConfirming(false);
     if (receiptAiChoice() === 'yes') void read();
     else setAsking(true);
   };
+  // #721: reading again replaces lines a person may have corrected: asked first
+  const start = () => {
+    if (hasItems) setConfirming(true);
+    else go();
+  };
 
   const doorLabel = t(hasItems ? 'receipt.ai.readAgain' : 'receipt.ai.read');
-  const when = reply?.until ? new Date(reply.until).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'long' }) : '';
-  const note: Partial<Record<ReceiptReadReply['state'], string>> = {
-    limited: t('receipt.ai.limited', { when }),
-    capped: t('receipt.ai.capped', { when }),
-    unreadable: t('receipt.ai.unreadable'),
-    unavailable: t('receipt.ai.unavailable'),
-  };
-  const failed = reply && reply.state !== 'ok' ? note[reply.state] : undefined;
 
   return (
     <>
@@ -151,6 +207,16 @@ export function ReceiptAiRead({
         <Button variant="outline" className="w-full" data-testid={`${testIdPrefix}-read`} disabled={busy} onClick={start}>
           {busy ? t('receipt.ai.busy') : doorLabel}
         </Button>
+      )}
+      {confirming && !busy && (
+        <ReplaceReadingAsk
+          testIdPrefix={`${testIdPrefix}-again`}
+          body={t('receipt.replace.again')}
+          yesLabel={t('receipt.ai.readAgain')}
+          inCard={variant === 'row'}
+          onYes={go}
+          onNo={() => setConfirming(false)}
+        />
       )}
       {failed && (
         <p
