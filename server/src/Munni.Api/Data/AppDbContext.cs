@@ -37,6 +37,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<ConnectorSession> ConnectorSessions => Set<ConnectorSession>();
     public DbSet<ConnectorAccountRef> ConnectorAccountRefs => Set<ConnectorAccountRef>();
     public DbSet<ConnectorPendingTx> ConnectorPendingTxs => Set<ConnectorPendingTx>();
+    public DbSet<BankFetchDay> BankFetchDays => Set<BankFetchDay>();
     public DbSet<Munni.Api.Lab.LabSession> LabSessions => Set<Munni.Api.Lab.LabSession>();
 
     public DbSet<Munni.Api.Lab.LabRetentionRun> LabRetentionRuns => Set<Munni.Api.Lab.LabRetentionRun>();
@@ -69,6 +70,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasIndex(x => x.AgentId);
         });
         modelBuilder.Entity<ConnectorPendingTx>(e => e.HasKey(x => new { x.AccountRefId, x.EntityId }));
+        modelBuilder.Entity<BankFetchDay>(e =>
+        {
+            e.HasKey(x => new { x.Provider, x.AccountRef, x.Day });
+            // the scheduler prunes past days
+            e.HasIndex(x => x.Day);
+        });
         modelBuilder.Entity<User>(e =>
         {
             e.HasKey(x => x.Id);

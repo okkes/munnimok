@@ -7,7 +7,7 @@ import { DexieBackend } from '@/db/backend';
 import { HlcClock } from '@/sync/hlc';
 import { receiptFileId } from '@/domain/feedIds';
 import type { ReceiptLinkRow, ReceiptRow } from '@/db/types';
-import { IMAGE_SLOT, documentSlot, readReceiptFile, splitReceiptFiles, writeReceiptPhoto } from './receiptFiles';
+import { IMAGE_SLOT, MAX_RECEIPT_PICTURES, documentSlot, readReceiptFile, receiptImageIds, splitReceiptFiles, writeReceiptPhoto, writeReceiptPhotos } from './receiptFiles';
 import { spaceReceipts, writeReceiptLink } from './receiptLinks';
 
 const FEED = 'feed-stores';
@@ -53,6 +53,27 @@ describe('what a receipt holds is kept apart from it (#630)', () => {
     expect(linked.documents?.[1]).toMatchObject({ kind: 'invoice', mime: 'application/pdf', filename: 'factuur-1.pdf' });
     expect(await readReceiptFile(backend, linked.documents?.[1].fileId)).toBe(`${PDF}1`);
     expect(await backend.bySpace('receiptFile', SPACE)).toEqual([]);
+  });
+});
+
+describe('a long receipt photographed in parts (#722)', () => {
+  it('keeps its first picture where one picture always stood and the rest in order beside it, six at most', async () => {
+    const parts = Array.from({ length: MAX_RECEIPT_PICTURES + 1 }, (_, index) => `${PHOTO}${index}`);
+
+    const fields = await writeReceiptPhotos(repo, SPACE, 'scan-1', parts);
+
+    expect(fields.imageId).toBe(receiptFileId('scan-1', IMAGE_SLOT));
+    const ids = receiptImageIds(fields);
+    expect(ids).toHaveLength(MAX_RECEIPT_PICTURES);
+    expect(await Promise.all(ids.map((id) => readReceiptFile(backend, id)))).toEqual(parts.slice(0, MAX_RECEIPT_PICTURES));
+  });
+
+  it('a single picture is stored as it always was, so receipts kept before need nothing', async () => {
+    const fields = await writeReceiptPhotos(repo, SPACE, 'scan-2', [PHOTO]);
+
+    expect(fields).toEqual({ imageId: receiptFileId('scan-2', IMAGE_SLOT) });
+    expect(receiptImageIds({ imageId: fields.imageId })).toEqual([fields.imageId]);
+    expect(receiptImageIds(null)).toEqual([]);
   });
 });
 

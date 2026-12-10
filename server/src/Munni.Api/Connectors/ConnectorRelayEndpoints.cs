@@ -31,6 +31,8 @@ public sealed record ConnectorAnswerRequest(string ChallengeId, string? Value = 
 // ConnectionId: the app's own connection, which an ended sign-in no longer leaves a binding to find it by
 public sealed record ConnectorDisconnectRequest(string? Bundle = null, string? ConnectionId = null);
 
+public sealed record ConnectorCustodyRequest(string ConnectionId, string Bundle);
+
 public sealed record ConnectorEnrollmentRequest(string Name);
 
 // ids and state, nothing a bundle rides in; Scheduled: the relay keeps a household-agent bundle and syncs it itself (§5.5)
@@ -193,7 +195,7 @@ public static partial class ConnectorRelayEndpoints
     }
 
     private static async Task<IResult> Login(
-        string provider, ConnectorLoginRequest request, HttpContext http, ConnectorRelay relay, ConnectorOptions options, CancellationToken ct)
+        string provider, ConnectorLoginRequest request, HttpContext http, ConnectorRelay relay, ConnectorOptions options, ConnectorScheduleService schedule, CancellationToken ct)
     {
         var userId = http.GetUserId();
         // a stand-in party this environment does not offer is no party a person may sign in to (#526)
@@ -226,12 +228,13 @@ public static partial class ConnectorRelayEndpoints
         var view = reply.Object;
         var sessionId = view.Text(SessionIdField) ?? throw new InvalidOperationException("the connector answered a login without a session id");
         var row = await BindAsync(relay.Db, userId, provider, request.ConnectionId, view, relay.Time, ct);
-        await KeepAsync(relay, provider, row, view, ct);
+        await KeepAsync(relay, schedule, provider, row, view, ct);
         FollowWhileRunning(relay.Bridge, userId, subject, provider, sessionId, view);
         return Results.Json(ConnectorJson.ToCamel(view), statusCode: (int)reply.Status);
     }
 
-    private static async Task<IResult> GetSession(string provider, string sessionId, HttpContext http, ConnectorRelay relay, CancellationToken ct)
+    private static async Task<IResult> GetSession(
+        string provider, string sessionId, HttpContext http, ConnectorRelay relay, ConnectorScheduleService schedule, CancellationToken ct)
     {
         var userId = http.GetUserId();
         var row = await OwnedAsync(relay.Db, userId, provider, sessionId);
@@ -242,7 +245,7 @@ public static partial class ConnectorRelayEndpoints
         if (!reply.IsSuccess) return await RelayOrForgetAsync(http, relay.Db, row, reply, ct);
 
         await TouchAsync(relay.Db, row, reply.Object, relay.Time, ct);
-        await KeepAsync(relay, provider, row, reply.Object, ct);
+        await KeepAsync(relay, schedule, provider, row, reply.Object, ct);
         FollowWhileRunning(relay.Bridge, userId, subject, provider, sessionId, reply.Object);
         return Results.Json(ConnectorJson.ToCamel(reply.Object));
     }
@@ -519,14 +522,23 @@ public static partial class ConnectorRelayEndpoints
     internal static bool KeepsBundle(JsonObject? manifest) =>
         manifest?.Text("secret_custody") is "agent" or "server";
 
+    // server custody is the open-banking aggregators, whose banks allow a handful of fetches per account a day:
+    // the relay's schedule alone fetches such a party and counts every run (BankFetchBudget)
+    internal static bool FetchedByServer(JsonObject? manifest) =>
+        manifest?.Text("secret_custody") is "server";
+
     /// <summary>The single delivery of a bundle, kept when — and only when — the provider's custody says the agent holds the secret.</summary>
-    private static async Task KeepAsync(ConnectorRelay relay, string provider, ConnectorSession row, JsonObject view, CancellationToken ct)
+    private static async Task KeepAsync(
+        ConnectorRelay relay, ConnectorScheduleService schedule, string provider, ConnectorSession row, JsonObject view, CancellationToken ct)
     {
         if (view.Text("bundle") is not { Length: > 0 } bundle) return;
-        if (!KeepsBundle(await relay.Catalogue.ProviderAsync(relay.Client, provider, ct))) return;
+        var manifest = await relay.Catalogue.ProviderAsync(relay.Client, provider, ct);
+        if (!KeepsBundle(manifest)) return;
         row.KeptBundle = bundle;
         row.LastScheduleError = null;
         await relay.Db.SaveChangesAsync(ct);
+        // the app does not fetch such a party: its first fetch is the scheduler's, now rather than within the hour
+        if (FetchedByServer(manifest)) schedule.Wake();
     }
 
     /// <summary>Records the state the connector reported; a session the connector no longer keeps is forgotten here too.</summary>

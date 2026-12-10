@@ -1040,6 +1040,51 @@ describe('Connections hub (signed-in user)', () => {
     expect(screen.queryByTestId('conn-name-input')).toBeNull();
   }, 20_000);
 
+  it('a bank its aggregator fetches has no Sync now: the card says when munni last fetched it and that it does so every night, on any device', async () => {
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const { storeFeedId } = await import('@/domain/feedIds');
+    const db = await userDb();
+    const backend = new DexieBackend(db);
+    const repo = new Repo(backend, new HlcClock('t'), { trackOutbox: false });
+    const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+    for (const id of ['c-here', 'c-there', 'c-new']) {
+      await repo.upsert('storeConn', storeFeedId(USER_TEST_SUB), id, { store: 'enablebanking', kind: 'bank', displayName: `Bank ${id}`, connectedAt: '2026-09-01', status: 'ok' });
+    }
+    // this device holds the first consent; the second was made on another device, so nothing here holds it
+    await backend.connectorConnPut({ id: 'c-here', provider: 'enablebanking', bundle: 'sb_v1.eb', sessionId: 'ses-here', state: 'active', refreshedAt: '2026-09-01T00:00:00Z', lastSyncAt: ago(5) });
+    await repo.upsert('account', 's-user', 'acc-there', { name: 'Betaalrekening', type: 'checking', source: 'connector', provider: 'enablebanking', connectionId: 'c-there', currency: 'EUR', balanceCents: 0, lastSyncedAt: ago(3) });
+    db.close();
+    const eb = manifestOf({ id: 'enablebanking', name: 'Enable Banking', kind: 'bank', secretCustody: 'server', unattendedFetch: true });
+    const binding = (connectionId: string, lastScheduledSyncAt: string | null) => ({
+      sessionId: `ses-${connectionId}`,
+      provider: 'enablebanking',
+      connectionId,
+      state: 'active',
+      createdAt: '2026-09-01T00:00:00Z',
+      lastSeenAt: '2026-09-01T00:00:00Z',
+      scheduled: true,
+      lastScheduledSyncAt,
+      lastScheduleError: null,
+    });
+    renderAppAsUser('/accounts', {
+      api: {
+        'GET /connectors/providers': () => catalogueOf(eb),
+        'GET /connectors/sessions': () => [binding('c-here', ago(2)), binding('c-there', null), binding('c-new', null)],
+        'POST /connectors/enablebanking/sync': () => envelope(409, 'fetched_by_server'),
+      },
+    });
+    const nightly = 'fetched automatically every night';
+    await waitFor(() => expect(screen.getByTestId('conn-state-c-here').textContent).toBe(`Last fetched 2 hours ago · ${nightly}`), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('conn-state-c-there').textContent).toBe(`Last fetched 3 hours ago · ${nightly}`));
+    expect(screen.getByTestId('conn-state-c-new').textContent).toBe(`Not fetched yet · ${nightly}`);
+    for (const id of ['c-here', 'c-there', 'c-new']) {
+      expect(screen.queryByTestId(`conn-sync-${id}`)).toBeNull();
+      expect(screen.queryByTestId(`conn-signin-${id}`)).toBeNull();
+    }
+  }, 15_000);
+
   it('#527: Connected services holds the shops and registries — a bank connection is managed on All accounts', async () => {
     const { Repo } = await import('@/db/repo');
     const { DexieBackend } = await import('@/db/backend');

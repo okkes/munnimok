@@ -10,7 +10,7 @@ import { logActivity } from './activity';
 import { storeConnLinkId } from '@/domain/feedIds';
 import { ConnectorError, connectorApi } from '@/features/connectors/api';
 import { forgetConnection, keepBundle, readBundle } from '@/features/connectors/bundles';
-import { settleQuestion, syncConnection } from '@/features/connectors/connectorSync';
+import { handOverCustody, settleQuestion, syncConnection } from '@/features/connectors/connectorSync';
 import type { SyncOptions, SyncReport } from '@/features/connectors/connectorSync';
 import type { BindingView, ProviderManifest, SessionView } from '@/features/connectors/types';
 import { fetchMyFeedIds } from '@/features/accounts/feedGateway';
@@ -544,6 +544,7 @@ export function useConnectionKeepAlive(): void {
     void (async () => {
       // E2EE sync (opt-in): adopt fresher sibling bundles first, publish what this device rotated afterwards
       await pullConnections(storage).catch(() => undefined);
+      await handOverCustody(storage).catch(() => undefined);
       await syncDue(storage, repo, KEEP_ALIVE_MS, { engine });
       await pushAllConnections(storage).catch(() => undefined);
     })().catch(() => undefined); // best-effort: a closed db or offline hop must not throw

@@ -405,7 +405,7 @@ public class ConnectorRelayTests(ConnectorApiFactory factory) : IClassFixture<Co
             .Where(e => e.ClrType.Namespace == typeof(ConnectorSession).Namespace)
             .Select(e => e.ClrType)
             .ToList());
-        Assert.Equal(3, entities.Count);   // sessions, account references, the pending mirror (§15)
+        Assert.Equal(4, entities.Count);   // sessions, account references, the pending mirror (§15), the banks' fetch counts
         foreach (var property in entities.SelectMany(e => e.GetProperties()).Where(p => p.Name != nameof(ConnectorSession.KeptBundle)))
         {
             Assert.DoesNotMatch("(?i)bundle|input|credential|secret|token|password", property.Name);
@@ -419,6 +419,10 @@ public class ConnectorRelayTests(ConnectorApiFactory factory) : IClassFixture<Co
             // Identity (#491) is the party's opaque hash naming an account across consents — a reference like the rest
             ["AccountEntityId", "AccountRef", "ConnectionId", "Currency", "Excluded", "ExternalId", "FeedSpaceId", "Id", "Identity", "Provider", "SeenAt", "UserId"],
             typeof(ConnectorAccountRef).GetProperties().Select(p => p.Name).Order().ToArray());
+        Assert.Equal(
+            // counts only, never whose
+            ["AccountRef", "Count", "Day", "Provider"],
+            typeof(BankFetchDay).GetProperties().Select(p => p.Name).Order().ToArray());
     }
 
     [Fact]

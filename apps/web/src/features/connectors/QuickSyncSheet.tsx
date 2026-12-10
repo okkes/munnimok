@@ -19,8 +19,9 @@ import { kindIcon, partyLogo } from './logos';
 import { errorKey } from './manifestForm';
 import { resultStillFresh, useSyncActivity } from './syncActivity';
 import type { JobView } from './types';
-import { CATALOGUE_META_KEY, refreshCatalogueCache, useCatalogue } from './useCatalogue';
-import type { Cached } from './useCatalogue';
+import { CATALOGUE_META_KEY } from './catalogueCache';
+import type { Cached } from './catalogueCache';
+import { refreshCatalogueCache, useCatalogue } from './useCatalogue';
 
 export function QuickSyncButton() {
   const { t } = useLang();

@@ -4,7 +4,7 @@ import { useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { useQuery } from '@/db/useQuery';
-import { useReceiptFile } from '@/application/receiptFiles';
+import { receiptImageIds, useReceiptFiles } from '@/application/receiptFiles';
 import { useReceiptOps } from '@/application/receipts';
 import { useReceiptConverter } from '@/application/receiptMatching';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
@@ -22,8 +22,10 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { TxRow } from '@/ui/TxRow';
 import { ReceiptAiRead } from './ReceiptAiRead';
+import { ReceiptRetake } from './ReceiptRetake';
 import { CategoriseDoor, PhotoCleanupDoor, ShareScansDoor } from './ReceiptDoors';
 import { uncategorisedNames } from '@/domain/receiptCats';
+import { useReadListKey } from './useCategoriser';
 import { ReceiptFacts } from './ReceiptFacts';
 import { keepRead } from './keepRead';
 import { useFileByReceipt } from './useFileByReceipt';
@@ -90,9 +92,12 @@ export function ReceiptScreen({
   const [ocrState, setOcrState] = useState<'idle' | 'busy' | 'failed'>('idle');
   // #567: where the environment has a vision model read receipts, that takes the old text reading's place
   const aiReader = useQuery(store, async () => (await getApiCapabilities()).receiptAi === true, [spaceId]) === true;
+  const listKey = useReadListKey();
 
   const receipt = entry?.data ?? null;
-  const picture = useReceiptFile(receipt?.imageId);
+  const pictureIds = receiptImageIds(receipt);
+  const pictures = useReceiptFiles(pictureIds);
+  const picture = pictures?.[0];
   const convert = useReceiptConverter(rateDaysOf(receipt, space?.currency, scope === 'space'));
   const feedId = receipt?.spaceId;
   // #648: a receipt is put on a payment only in a space that holds it or reads the feed it lives in
@@ -135,8 +140,8 @@ export function ReceiptScreen({
   // a scan of mine looked at from a space that does not read my scans: it is shared before it is used there
   const unshared = scope === 'space' && inSpace === false && !!receipt && receipt.spaceId === myScansFeedId();
   const deletes = mayRemove({ linked: entry?.kind === 'link', mine, spaceLocked, outside: scope === 'global' || spaceOwn || inSpace === false });
-  const photoRemovable = photo !== null && mine && !!receipt?.imageId && !!receipt.items?.length;
-  const toCategorise = !!receipt && receipt.source !== 'photo' && mine && aiReader && uncategorisedNames(receipt).length > 0;
+  const photoRemovable = photo !== null && mine && pictureIds.length > 0 && !!receipt?.items?.length;
+  const toCategorise = !!receipt && receipt.source !== 'photo' && mine && aiReader && uncategorisedNames(receipt, listKey).length > 0;
 
   const readItems = async () => {
     if (!picture || !receipt) return;
@@ -273,14 +278,16 @@ export function ReceiptScreen({
                 )}
               </>
             )}
-            {readable && aiReader && picture && (
+            {readable && aiReader && pictures && pictures.length > 0 && (
               <ReceiptAiRead
-                images={[picture]}
+                images={pictures}
                 hasItems={!!receipt.items?.length}
                 freshId={entry.linkId ?? receipt.id}
                 onRead={(outcome) => keepRead(receiptOps, fileByReceipt, entry, outcome)}
               />
             )}
+            {/* a key of its own: the body beside it is keyed by the receipt's id */}
+            {readable && <ReceiptRetake key={`retake:${receipt.id}`} entry={entry} aiReader={aiReader} />}
             {scope === 'space' && photoBorn && !spaceLocked && !aiReader && !receipt.items?.length && connectorsAvailable() && (
               <>
                 <Button variant="outline" className="w-full" data-testid="receipt-read-items" disabled={ocrState === 'busy'} onClick={() => void readItems()}>
@@ -295,7 +302,7 @@ export function ReceiptScreen({
             )}
             {toCategorise && <CategoriseDoor key={receipt.id} receipt={receipt} />}
             {photoRemovable && <PhotoCleanupDoor key={receipt.id} receipt={receipt} />}
-            {photo !== null && !receipt.imageId && (
+            {photo !== null && pictureIds.length === 0 && (
               <p className="px-1 text-[11px] leading-snug text-ink-4" data-testid="receipt-photo-gone">
                 {t('receipt.photo.gone')}
               </p>

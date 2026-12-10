@@ -1,14 +1,15 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import type { ReceiptRow } from '@/db/types';
-import { itemKey, uncategorisedNames } from '@/domain/receiptCats';
+import { answersFor, answersWith, itemKey, uncategorisedNames } from '@/domain/receiptCats';
 import { decodeHlc } from '@/sync/hlc';
 import { myReceiptFeeds } from './storeFeed';
 
 // #648: the lines of a receipt a shop handed over carry no category. Their owner has a reader suggest one per line
 // NAME and keeps the answers on the receipt (`itemCats`, apart from `items`, which the shop's next fetch rewrites).
-// A name asked about once is never sent again: every receipt of that shop takes what is already known, and only
-// names nobody asked about go out — one shop per call, since the kind of shop decides between categories
+// A name that found a category is never sent again, and "none fits" stands as long as the category list it was said
+// for: every receipt of that shop takes what is already known, and only the rest goes out — one shop per call, since
+// the kind of shop decides between categories
 
 /** names per call: what the API takes in one request */
 export const MAX_NAMES = 200;
@@ -34,14 +35,17 @@ export interface CategoriseAnswer {
 /** the reader as this module needs it: a category id (or null) per name, in the order asked */
 export type AskCategories = (merchant: string, names: string[]) => Promise<CategoriseAnswer>;
 
-/** what the owner's receipts of one shop already learned, by line name; '' = asked, none fits */
-async function learned(store: StorageBackend): Promise<Map<string, Map<string, string>>> {
+/** what the owner's receipts of one shop already learned for this list, by line name; '' = none fits. A category one
+ *  receipt found outweighs another's "none fits" */
+async function learned(store: StorageBackend, listKey: string): Promise<Map<string, Map<string, string>>> {
   const byShop = new Map<string, Map<string, string>>();
   for (const feedId of await myReceiptFeeds(store)) {
     for (const receipt of await store.bySpace('receipt', feedId)) {
       if (receipt.deleted !== 0 || !receipt.itemCats) continue;
       const known = byShop.get(receipt.source) ?? new Map<string, string>();
-      for (const [key, catId] of Object.entries(receipt.itemCats)) known.set(key, catId);
+      for (const [key, catId] of answersFor(receipt, listKey)) {
+        if (catId !== '' || !known.has(key)) known.set(key, catId);
+      }
       byShop.set(receipt.source, known);
     }
   }
@@ -54,21 +58,21 @@ interface Pending {
   keys: string[];
 }
 
-/** the fetched receipts this identity may write that still have line names nobody asked about */
-const pendingOf = (repo: Repo, receipts: readonly ReceiptRow[]): Pending[] =>
+/** the fetched receipts this identity may write that still have line names to ask about for this list */
+const pendingOf = (repo: Repo, receipts: readonly ReceiptRow[], listKey: string): Pending[] =>
   receipts
     .filter((receipt) => receipt.deleted === 0 && receipt.source !== 'photo' && repo.canWrite(receipt.spaceId))
-    .map((receipt) => ({ receipt, names: uncategorisedNames(receipt) }))
+    .map((receipt) => ({ receipt, names: uncategorisedNames(receipt, listKey) }))
     .map((entry) => ({ ...entry, keys: [...new Set(entry.names.map(itemKey))] }))
     .filter((entry) => entry.keys.length > 0);
 
 /** each receipt takes what is known about its own lines; answers how many learned something */
-async function keepKnown(repo: Repo, batch: readonly Pending[], known: ReadonlyMap<string, string>): Promise<number> {
+async function keepKnown(repo: Repo, batch: readonly Pending[], known: ReadonlyMap<string, string>, listKey: string): Promise<number> {
   let written = 0;
   for (const { receipt, keys } of batch) {
     const found = Object.fromEntries(keys.filter((key) => known.has(key)).map((key) => [key, known.get(key) ?? '']));
     if (Object.keys(found).length === 0) continue;
-    await repo.upsert('receipt', receipt.spaceId, receipt.id, { itemCats: { ...receipt.itemCats, ...found } });
+    await repo.upsert('receipt', receipt.spaceId, receipt.id, answersWith(receipt, found, listKey));
     written += 1;
   }
   return written;
@@ -83,14 +87,15 @@ function spellings(batch: readonly Pending[]): Map<string, string> {
   return spelled;
 }
 
-/** one call at most: the first shop that has names nobody asked about; receipts whose names are all known are filled without one */
-export async function categoriseReceipts(store: StorageBackend, repo: Repo, receipts: readonly ReceiptRow[], ask: AskCategories): Promise<CategoriseOutcome> {
-  const pending = pendingOf(repo, receipts);
+/** one call at most: the first shop that has names to ask about; receipts whose names are all known are filled without
+ *  one. `listKey` names the category list `ask` offers (`readerListKey`) */
+export async function categoriseReceipts(store: StorageBackend, repo: Repo, receipts: readonly ReceiptRow[], ask: AskCategories, listKey: string): Promise<CategoriseOutcome> {
+  const pending = pendingOf(repo, receipts, listKey);
   if (pending.length === 0) return { state: 'none', receipts: 0, more: false };
 
   const source = pending[0].receipt.source;
   const batch = pending.filter((entry) => entry.receipt.source === source);
-  const known = (await learned(store)).get(source) ?? new Map<string, string>();
+  const known = (await learned(store, listKey)).get(source) ?? new Map<string, string>();
   const spelled = spellings(batch);
   const unknown = [...spelled.keys()].filter((key) => !known.has(key));
   const asked = unknown.slice(0, MAX_NAMES);
@@ -102,7 +107,7 @@ export async function categoriseReceipts(store: StorageBackend, repo: Repo, rece
     }
     asked.forEach((key, index) => known.set(key, reply.categories?.[index] ?? ''));
   }
-  return { state: 'ok', receipts: await keepKnown(repo, batch, known), more: unknown.length > asked.length || pending.length > batch.length };
+  return { state: 'ok', receipts: await keepKnown(repo, batch, known, listKey), more: unknown.length > asked.length || pending.length > batch.length };
 }
 
 /** the receipts a shop handed over on or after a day (yyyy-mm-dd): told by when the row was first written, since a

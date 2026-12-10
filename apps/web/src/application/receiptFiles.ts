@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
 import { importOpId, receiptFileId } from '@/domain/feedIds';
@@ -12,12 +13,42 @@ import type { ReceiptDocument, ReceiptLinkRow, ReceiptRow } from '@/db/types';
 export const IMAGE_SLOT = 'image';
 export const documentSlot = (index: number): string => `doc:${index}`;
 
+/** #722: the pictures one receipt holds at most — a long receipt in parts; the API reads no more at once */
+export const MAX_RECEIPT_PICTURES = 6;
+
+/** the first picture keeps the slot a single photo always had */
+const pictureSlot = (index: number): string => (index === 0 ? IMAGE_SLOT : `${IMAGE_SLOT}:${index}`);
+
 /** the photo of a receipt or link that is about to be written; answers the id the row names */
-export async function writeReceiptPhoto(repo: Repo, spaceId: string, ownerId: string, dataUrl: string): Promise<string> {
-  const id = receiptFileId(ownerId, IMAGE_SLOT);
+export async function writeReceiptPhoto(repo: Repo, spaceId: string, ownerId: string, dataUrl: string, slot = IMAGE_SLOT): Promise<string> {
+  const id = receiptFileId(ownerId, slot);
   await repo.upsert('receiptFile', spaceId, id, { ownerId, dataUrl });
   return id;
 }
+
+export interface ReceiptPictureFields {
+  imageId: string;
+  /** absent for a single picture: such a receipt is written as it always was */
+  moreImageIds?: string[];
+}
+
+/** a receipt's pictures, in order, as files of its space; answers the fields that name them.
+ *  `slotOf` names fresh slots for pictures that replace others: the old files can then go */
+export async function writeReceiptPhotos(
+  repo: Repo,
+  spaceId: string,
+  ownerId: string,
+  dataUrls: readonly string[],
+  slotOf: (index: number) => string = pictureSlot,
+): Promise<ReceiptPictureFields> {
+  const ids: string[] = [];
+  for (const [index, dataUrl] of dataUrls.slice(0, MAX_RECEIPT_PICTURES).entries()) ids.push(await writeReceiptPhoto(repo, spaceId, ownerId, dataUrl, slotOf(index)));
+  return ids.length > 1 ? { imageId: ids[0], moreImageIds: ids.slice(1) } : { imageId: ids[0] };
+}
+
+/** a receipt's pictures, in order */
+export const receiptImageIds = (receipt: Pick<ReceiptRow, 'imageId' | 'moreImageIds'> | null | undefined): string[] =>
+  receipt ? [receipt.imageId, ...(receipt.moreImageIds ?? [])].filter((id): id is string => !!id) : [];
 
 /** what a file holds; null when it is not (yet) on this device */
 export async function readReceiptFile(store: StorageBackend, fileId: string | undefined): Promise<string | null> {
@@ -30,6 +61,33 @@ export async function readReceiptFile(store: StorageBackend, fileId: string | un
 export function useReceiptFile(fileId: string | undefined): string | null | undefined {
   const { store } = useData();
   return useQuery(store, () => readReceiptFile(store, fileId), [fileId]);
+}
+
+export interface ReceiptPicture {
+  id: string;
+  src: string;
+}
+
+/** #722: the pictures of these ids that are on this device, in order; undefined until exactly these were read — a reader
+ *  handed the pictures of a moment ago would read the receipt's old ones */
+export function useReceiptPictures(ids: readonly string[]): ReceiptPicture[] | undefined {
+  const { store } = useData();
+  const key = ids.join('|');
+  const loaded = useQuery(
+    store,
+    async () => ({ key, pictures: await Promise.all(ids.map(async (id) => ({ id, src: await readReceiptFile(store, id) }))) }),
+    [key],
+  );
+  return useMemo(
+    () => (loaded?.key === key ? loaded.pictures.filter((picture): picture is ReceiptPicture => !!picture.src) : undefined),
+    [loaded, key],
+  );
+}
+
+/** what the pictures hold, for a reader */
+export function useReceiptFiles(ids: readonly string[]): string[] | undefined {
+  const pictures = useReceiptPictures(ids);
+  return useMemo(() => pictures?.map((picture) => picture.src), [pictures]);
 }
 
 /** a row as builds before #630 wrote it: the photo and each invoice inside the row itself */
