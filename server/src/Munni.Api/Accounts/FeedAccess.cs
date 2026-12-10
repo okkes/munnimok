@@ -95,7 +95,7 @@ public static class FeedAccess
         return owned.Union(coOwned).Union(attached).Union(included).ToList();
     }
 
-    private sealed record LinkReach(string FeedSpaceId, Guid AttachedBy, bool Archived, long? ArchivedAtSeq)
+    internal sealed record LinkReach(string FeedSpaceId, Guid AttachedBy, bool Archived, long? ArchivedAtSeq)
     {
         // an attachment reads no further than its attacher may: archived, where its member left; capped, where they were
         public long Cap(IReadOnlyDictionary<(string, Guid), long> attachers)
@@ -105,7 +105,7 @@ public static class FeedAccess
         }
     }
 
-    private static async Task<Dictionary<(string, Guid), long>> AttacherCapsAsync(AppDbContext db, List<LinkReach> links)
+    internal static async Task<Dictionary<(string, Guid), long>> AttacherCapsAsync(AppDbContext db, List<LinkReach> links)
     {
         if (links.Count == 0) return [];
         var feeds = links.Select(l => l.FeedSpaceId).Distinct().ToList();

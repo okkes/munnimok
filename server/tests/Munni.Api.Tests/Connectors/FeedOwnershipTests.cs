@@ -207,6 +207,43 @@ public class FeedOwnershipTests(ConnectorApiFactory factory) : IClassFixture<Con
         Assert.Contains("holder-row-attach", await claimer.GetStringAsync($"/sync/{feedId}/pull?since=0"));
     }
 
+    // each way a person reaches a feed is judged by itself: what they held before the cap stays theirs whatever its
+    // date, a space they only read hands them the rest from its date on, and writing a space of their own adds nothing
+    [Fact]
+    public async Task A_capped_holder_who_only_reads_a_space_of_the_verified_holder_reads_from_that_spaces_date_and_keeps_what_they_held()
+    {
+        const string iban = "NL00TEST0000000306";
+        var feedId = ImportIds.FeedSpaceId(iban);
+        var claimerSub = "feed-claimer-date";
+        var claimerId = await UserAsync(claimerSub);
+        using var claimer = factory.ClientFor(claimerSub);
+        await RegisterAsync(claimer, iban);
+        var held = Imported(feedId, "claimer-row-date") with { Fields = new() { ["date"] = JsonSerializer.SerializeToElement("2025-03-01"), ["description"] = JsonSerializer.SerializeToElement("claimer-row-date") } };
+        Assert.True((await claimer.PostAsJsonAsync($"/sync/{feedId}/push", new PushRequest("dev1", [held]))).IsSuccessStatusCode);
+        var own = $"space_{Guid.NewGuid():N}";
+        await SpaceAsync(claimer, own);
+        Assert.True((await claimer.PostAsJsonAsync($"/spaces/{own}/accounts", new AttachAccountRequest(feedId, ImportIds.AccountId(iban), "2020-01-01"))).IsSuccessStatusCode);
+
+        var holderId = await UserAsync("feed-holder-date");
+        await HolderConnectsAsync("feed-holder-date", holderId, iban, "holder-row-date");
+        var household = $"space_{Guid.NewGuid():N}";
+        using var holder = factory.ClientFor("feed-holder-date");
+        await SpaceAsync(holder, household);
+        Assert.True((await holder.PostAsJsonAsync($"/spaces/{household}/accounts", new AttachAccountRequest(feedId, ImportIds.AccountId(iban), "2026-12-01"))).IsSuccessStatusCode);
+        factory.Write(db => db.SpaceMembers.Add(new SpaceMember { SpaceId = household, UserId = claimerId, Role = SpaceRoles.Reader }));
+
+        var body = await claimer.GetStringAsync($"/sync/{feedId}/pull?since=0");
+        Assert.Contains("claimer-row-date", body);
+        Assert.DoesNotContain("holder-row-date", body);
+        var head = (await claimer.GetFromJsonAsync<List<SpaceHead>>("/sync/heads"))!.Single(h => h.SpaceId == feedId);
+        Assert.Equal(("2026-12-01", true), (head.ReadableFrom, head.ReadsOlder));
+        Assert.Equal(HttpStatusCode.NoContent, (await claimer.GetAsync($"/sync/{feedId}/bootstrap")).StatusCode);
+
+        // the space's date moved before the holder's row: that row comes, by the space's way
+        Assert.True((await holder.PostAsJsonAsync($"/spaces/{household}/accounts", new AttachAccountRequest(feedId, ImportIds.AccountId(iban), "2026-11-01"))).IsSuccessStatusCode);
+        Assert.Contains("holder-row-date", await claimer.GetStringAsync($"/sync/{feedId}/pull?since=0"));
+    }
+
     // the owner's earlier ruling: their source is retired, never erased, and the account stays theirs to read
     [Fact]
     public async Task A_holder_who_removed_their_own_verified_connection_keeps_reading_the_joint_account()
