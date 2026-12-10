@@ -46,6 +46,18 @@ used in, one primary action, and the manage door.
 | `awaiting_input` | the party has a question | Sync now (answers it) |
 | the last refusal was `rate_limited` | the party asked for a pause | Sync now |
 
+A bank behind an open-banking aggregator (`secretCustody: server`:
+Enable Banking, GoCardless — `fetchedByServer`) is fetched by the relay's
+scheduler alone (#238), so its card reads the same on every device and
+never offers *Sync now*. The line is *last fetched {when} · fetched
+automatically every night* — the latest of the binding's
+`lastScheduledSyncAt`, the fetched accounts' `lastSyncedAt` and this
+device's last sync — or *not fetched yet · …*, or the schedule's last
+error; a question, a block or a consent to renew from the relay's binding
+still wins. The only action is *Reconnect*, and only when the consent has
+really ended (the binding says so, the relay keeps none, or the
+connection is `expired`) — never because this device lacks the consent.
+
 The catalogue sheet lists what the relay serves (`GET /connectors/providers`,
 cached in the identity's meta store with its ETag): shops for now, by name,
 searchable; *needs your own computer* for `agent.class: byo`, *use the
@@ -142,7 +154,22 @@ Triggers: *Sync now*; app open (after adopting fresher bundles from the
 E2EE sync, connections not synced for twelve hours); every clean sync
 cycle of the engine (fresh bank transactions just landed — connections
 not synced for fifteen minutes). Only rows that are `active` with a
-bundle in custody are tried.
+bundle in custody are tried. These are munni's own connectors: they have
+no daily cap.
+
+**A bank behind an aggregator is never fetched from a device (#238).**
+Its banks allow as few as four fetches per account a day, which the
+relay's scheduler spends (relay.md, "Scheduled syncs"): `syncConnection`
+answers `server` without a call for a party whose cached manifest says
+`secretCustody: server`, whatever asked — Sync now, app open, the
+fifteen-minute cycle, the first sync after a sign-in, older history. A
+device that never read the catalogue asks anyway and the relay refuses it
+`fetched_by_server` (409), which is taken as that answer — no failure, no
+bell, the consent kept. At app open, before the due syncs,
+`handOverCustody` sends a consent only this device holds to
+`POST /connectors/{provider}/custody` once (the relay keeps none for that
+connection); nothing is fetched, and a device holding no such consent
+asks nothing.
 
 ## Matching (`application/receiptMatching.ts`)
 
