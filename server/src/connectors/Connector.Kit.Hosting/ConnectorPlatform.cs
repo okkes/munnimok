@@ -22,6 +22,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Munni.Network;
 using Scalar.AspNetCore;
 
 namespace Connector.Kit.Hosting;
@@ -210,6 +211,9 @@ public static class ConnectorPlatform
     public static WebApplication UseConnectorPlatform(this WebApplication app)
     {
         ArgumentNullException.ThrowIfNull(app);
+
+        // the caller's address, from the environment's own proxy only: the enrollment door counts guesses by it
+        app.UseTrustedProxies(app.Configuration, app.Logger);
 
         using var scope = app.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ConnectorDbContext>();

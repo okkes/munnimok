@@ -50,6 +50,8 @@ class InMemoryServer implements SyncBackend {
   rejectedSpaces = new Set<string>(); // 400s (a poisoned op) — never 403
   /** the pull (and the heads) answer with this status instead (429: the server's pause, 500: a fault) */
   pullStatus: number | null = null;
+  /** a push answers with this status instead */
+  pushStatus: number | null = null;
   retryAfterMs: number | undefined = undefined;
   headsCalls = 0;
   pulledSpaces: string[] = [];
@@ -62,6 +64,7 @@ class InMemoryServer implements SyncBackend {
   async push(spaceId: string, _clientId: string, ops: Op[]): Promise<PushResult> {
     this.pushAttempts.push(spaceId);
     this.denied(spaceId);
+    if (this.pushStatus !== null) throw new SyncHttpError(this.pushStatus, this.retryAfterMs);
     if (this.readerSpaces.has(spaceId)) throw new SyncHttpError(403);
     if (this.rejectedSpaces.has(spaceId)) throw new SyncHttpError(400);
     if (this.maxOpsPerPush !== null && ops.length > this.maxOpsPerPush) throw new SyncHttpError(413);
@@ -455,6 +458,38 @@ describe('SyncEngine', () => {
     expect(server.headsCalls).toBe(heads + 1);
     expect(await a.db.outbox.count()).toBe(0);
     expect(a.engine.getStatus()).toBe('idle');
+  });
+
+  it('a push the server asks to pause (429) keeps every queued write, signs nobody out, and the writes land once the pause is over', async () => {
+    let w = 1_000_000;
+    let now = 0;
+    const a = device('devA', () => ++w, server, () => now);
+    dbs.push(a.db);
+    await a.repo.upsert('space', 's1', 's1', { name: 'Paced', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await a.engine.syncAll();
+    for (const n of [1, 2, 3]) await a.repo.upsert('account', 's1', `acc-${n}`, { name: `Account ${n}` });
+    const queued = await a.db.outbox.count();
+    expect(queued).toBeGreaterThan(0);
+    vi.mocked(reportError).mockClear();
+
+    server.pushStatus = 429;
+    server.retryAfterMs = 20_000;
+    await a.engine.syncAll();
+    expect(await a.db.outbox.count()).toBe(queued);
+    expect(a.engine.getStatus()).toBe('offline');
+    expect(reportError).not.toHaveBeenCalled();
+
+    server.pushStatus = null;
+    now += 21_000;
+    await a.engine.syncAll();
+    expect(await a.db.outbox.count()).toBe(0);
+    expect(a.engine.getStatus()).toBe('idle');
+
+    let wb = 2_000_000;
+    const b = device('devB', () => ++wb, server);
+    dbs.push(b.db);
+    await b.engine.syncAll();
+    expect((await b.db.accounts.toArray()).map((row) => row.name).sort()).toEqual(['Account 1', 'Account 2', 'Account 3']);
   });
 
   it('#569: a trigger that meets a running round is folded into one more round after it, never dropped', async () => {

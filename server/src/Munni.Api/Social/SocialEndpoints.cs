@@ -56,12 +56,21 @@ public static class SocialEndpoints
     /// IP to ISO country for the onboarding default: cached per IP, fails open to null (the client keeps its own default)
     private static readonly ConcurrentDictionary<string, string?> GeoCache = new();
 
+    // a local or private address names no country, and sent to the vendor it would describe this network instead
+    private static readonly System.Net.IPNetwork[] NotLookedUp =
+    [
+        System.Net.IPNetwork.Parse("127.0.0.0/8"), System.Net.IPNetwork.Parse("10.0.0.0/8"),
+        System.Net.IPNetwork.Parse("172.16.0.0/12"), System.Net.IPNetwork.Parse("192.168.0.0/16"),
+        System.Net.IPNetwork.Parse("169.254.0.0/16"), System.Net.IPNetwork.Parse("100.64.0.0/10"),
+        System.Net.IPNetwork.Parse("::1/128"), System.Net.IPNetwork.Parse("fc00::/7"), System.Net.IPNetwork.Parse("fe80::/10"),
+    ];
+
     private static async Task<IResult> GetGeoAsync(HttpContext ctx, IHttpClientFactory httpFactory)
     {
-        // the header is the caller's to write and lands in the lookup's URL: only an address goes there, spelled canonically
-        var forwarded = ctx.Request.Headers["X-Forwarded-For"].FirstOrDefault()?.Split(',')[0].Trim();
-        var ip = System.Net.IPAddress.TryParse(forwarded, out var address) ? address.ToString() : ctx.Connection.RemoteIpAddress?.ToString();
-        if (string.IsNullOrEmpty(ip) || ip == "127.0.0.1" || ip == "::1") return Results.Ok(new { country = (string?)null });
+        // the address the environment's own proxy saw (TrustedProxies), never one the caller wrote; it lands in the lookup's URL
+        var address = Munni.Network.TrustedProxies.CallerOf(ctx);
+        if (address is null || NotLookedUp.Any(network => network.Contains(address))) return Results.Ok(new { country = (string?)null });
+        var ip = address.ToString();
         if (GeoCache.TryGetValue(ip, out var cached)) return Results.Ok(new { country = cached });
         string? country = null;
         try

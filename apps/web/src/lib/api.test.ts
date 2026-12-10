@@ -159,6 +159,33 @@ describe('dead-session handling (401 → retry → the sign-in banner)', () => {
     resetSessionExpiryForTests();
   });
 
+  it('a 429 is the server asking for a pause: handed back once, untried again, and the session is not touched', async () => {
+    const { resetAuthExpiryGuard, apiFetch } = await import('./api');
+    resetAuthExpiryGuard();
+    const { isSessionExpired, resetSessionExpiryForTests } = await import('@/app/sessionExpiry');
+    resetSessionExpiryForTests();
+    const { setAccessTokenGetter, signalAuthReady } = await import('@/app/authToken');
+    signalAuthReady();
+    setAccessTokenGetter(async () => 'a-real-token');
+    const { useSession } = await import('@/app/session');
+    localStorage.setItem('munni_session', JSON.stringify({ kind: 'user', sub: 'paced-user' }));
+    useSession.setState({ identity: { kind: 'user', sub: 'paced-user' } });
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      calls.push('call');
+      return new Response('', { status: 429, headers: { 'Retry-After': '10' } });
+    }));
+
+    const res = await apiFetch('/me');
+    expect(res.status).toBe(429);
+    expect(res.headers.get('Retry-After')).toBe('10');
+    expect(calls).toHaveLength(1);
+    expect(isSessionExpired()).toBe(false);
+    expect(useSession.getState().identity).not.toBeNull();
+    setAccessTokenGetter(null);
+    resetSessionExpiryForTests();
+  });
+
   it('a 401 without a bearer never forces a logout (cold-start boot race)', async () => {
     // requests fired before the token getter exists carry no bearer: those 401s must not wipe the session
     const { resetAuthExpiryGuard, apiFetch } = await import('./api');

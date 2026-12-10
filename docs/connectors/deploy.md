@@ -153,7 +153,12 @@ see its README): an environment with `features.connectors` gets
   agent's own token; the health route alone is anonymous and carries no
   data. It is published on purpose, not hidden on the private network:
   household agents have to reach it from home, and a token-protected host is
-  the honest way to do that;
+  the honest way to do that. The control plane and the api both believe a
+  forwarded address only from the environment's own proxy (`TrustedProxies`:
+  `gateway` on the NAS, where DSM's proxy reaches the published port through
+  the container's default gateway; `family-tls` in LAN mode; nothing on plain
+  localhost), so the enrollment door counts wrong codes per caller and the
+  api's limits are per caller;
 - **the api's relay settings** `Connectors:*` — the in-network base url,
   the audience, the subject salt, the machine app the Logto module writes
   back (until then the relay stays off and the api says why), and the

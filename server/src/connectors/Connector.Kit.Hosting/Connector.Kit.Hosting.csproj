@@ -34,6 +34,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- one rule for whose forwarded address is believed, compiled into the munni API too -->
+    <Compile Include="..\..\Shared\TrustedProxies.cs" Link="Shared\TrustedProxies.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- no test project of its own: tested through Connector.Api.Tests, which also reaches its pure decisions directly -->
     <InternalsVisibleTo Include="Connector.Api.Tests" />
   </ItemGroup>

@@ -414,8 +414,10 @@ public class SyncApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("Auth:TestMode", "true");
         builder.UseSetting("Db:AutoMigrate", "false");
         builder.UseSetting("environment", "Development");
+        builder.UseSetting("TrustedProxies:0", RateLimitedApiFactory.Proxy);
         builder.ConfigureServices(services =>
         {
+            services.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, PeerAddress>();
             // strip the Npgsql registration entirely (EF 10 also registers IDbContextOptionsConfiguration)
             foreach (var d in services
                          .Where(d =>

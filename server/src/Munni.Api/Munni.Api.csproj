@@ -31,6 +31,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- one rule for whose forwarded address is believed, compiled into the control plane too -->
+    <Compile Include="..\Shared\TrustedProxies.cs" Link="Shared\TrustedProxies.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Munni.Api.Tests" />
   </ItemGroup>
 

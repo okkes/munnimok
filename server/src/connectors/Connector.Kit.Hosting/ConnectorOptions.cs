@@ -31,8 +31,11 @@ public sealed class ConnectorOptions
     /// per-stack key; a development default is minted in memory
     public string? EnrollmentHmacKey { get; set; }
 
-    /// wrong enrollment codes taken per window from every caller together: behind the proxy all callers are one address
+    /// wrong enrollment codes taken per window from one caller (by the address the environment's proxy saw)
     public int EnrollmentFailuresPerWindow { get; set; } = 10;
+
+    /// and from every caller together: many addresses guessing at once still meet this ceiling
+    public int EnrollmentFailuresPerWindowEveryone { get; set; } = 60;
 
     /// subjects whose agents are the operator's fleet and serve every user; every other agent serves only who enrolled it
     /// operator config, not agent-declared: AgentClass is self-declared and rewritten each heartbeat
