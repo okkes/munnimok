@@ -392,6 +392,9 @@ public class SyncEndpointsTests : IClassFixture<SyncApiFactory>
         Assert.Equal(own, ClientHlc.Admit(own, now));
         // the app's "right behind that stamp", and a device whose clock runs a day ahead
         Assert.Equal(own + "~", ClientHlc.Admit(own + "~", now));
+        // a write derived from the row it replaces, and one derived from that in turn
+        Assert.Equal(own + "~0k3f9zq", ClientHlc.Admit(own + "~0k3f9zq", now));
+        Assert.Equal(own + "~~1b7x2mc", ClientHlc.Admit(own + "~~1b7x2mc", now));
         var ahead = StampAt(now.AddHours(24), "a1b2c3d4e5f6");
         Assert.Equal(ahead, ClientHlc.Admit(ahead, now));
         Assert.Equal(ServerHlc.Floor, ClientHlc.Admit(ServerHlc.Floor, now));

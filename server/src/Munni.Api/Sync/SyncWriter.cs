@@ -88,8 +88,9 @@ public static partial class ClientHlc
 
     private const int WallWidth = 9;
 
-    // a trailing "~" is the app's own "right behind that stamp" (the data folds write it)
-    [System.Text.RegularExpressions.GeneratedRegex("^[0-9a-z]{9}-[0-9a-z]{4}-[A-Za-z0-9_.:-]{1,40}~*$")]
+    // what follows a "~" is the app's own "right behind that stamp": the data folds write the bare mark, a write
+    // derived from the row it replaces adds a fingerprint. It orders stamps of one moment only, so it outranks nothing later
+    [System.Text.RegularExpressions.GeneratedRegex("^[0-9a-z]{9}-[0-9a-z]{4}-[A-Za-z0-9_.:-]{1,40}(~[0-9a-z~]*)?$")]
     private static partial System.Text.RegularExpressions.Regex Shape();
 
     /// <summary>The stamp as it is kept: unchanged when the app could have written it now, otherwise this moment.
