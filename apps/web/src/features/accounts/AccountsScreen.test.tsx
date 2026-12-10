@@ -1268,7 +1268,7 @@ describe('AccountsScreen (demo identity)', () => {
         // the fixture's feed must stay reachable or the engine purges it
         'GET /me/spaces': () => ['s-user', feedSpaceId('NL69INGB0123456789')],
         'GET /me/feeds': () => [],
-        'POST /feeds': () => ({}),
+        'POST /feeds': () => ({ feedSpaceId: feedSpaceId('NL69INGB0123456789'), owned: true }),
       },
     });
     await screen.findByTestId('screen-accounts');
@@ -1306,7 +1306,7 @@ describe('AccountsScreen (demo identity)', () => {
         'GET /me/spaces': () => ['s-user', feed],
         'GET /me/feeds': () => [{ feedSpaceId: feed }],
         'GET /spaces/s-user/accounts': () => [{ id: 'srv-1', feedSpaceId: feed, accountId: canonicalAccountId(iban), historyFrom: '2026-01-01', type: 'checking' }],
-        'POST /feeds': () => ({}),
+        'POST /feeds': () => ({ feedSpaceId: feed, owned: true }),
       },
     });
     await screen.findByTestId('screen-accounts');
