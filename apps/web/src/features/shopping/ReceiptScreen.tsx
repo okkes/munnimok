@@ -25,6 +25,7 @@ import { ReceiptAiRead } from './ReceiptAiRead';
 import { ReceiptRetake } from './ReceiptRetake';
 import { CategoriseDoor, PhotoCleanupDoor, ShareScansDoor } from './ReceiptDoors';
 import { uncategorisedNames } from '@/domain/receiptCats';
+import { useReadListKey } from './useCategoriser';
 import { ReceiptFacts } from './ReceiptFacts';
 import { keepRead } from './keepRead';
 import { useFileByReceipt } from './useFileByReceipt';
@@ -91,6 +92,7 @@ export function ReceiptScreen({
   const [ocrState, setOcrState] = useState<'idle' | 'busy' | 'failed'>('idle');
   // #567: where the environment has a vision model read receipts, that takes the old text reading's place
   const aiReader = useQuery(store, async () => (await getApiCapabilities()).receiptAi === true, [spaceId]) === true;
+  const listKey = useReadListKey();
 
   const receipt = entry?.data ?? null;
   const pictureIds = receiptImageIds(receipt);
@@ -139,7 +141,7 @@ export function ReceiptScreen({
   const unshared = scope === 'space' && inSpace === false && !!receipt && receipt.spaceId === myScansFeedId();
   const deletes = mayRemove({ linked: entry?.kind === 'link', mine, spaceLocked, outside: scope === 'global' || spaceOwn || inSpace === false });
   const photoRemovable = photo !== null && mine && pictureIds.length > 0 && !!receipt?.items?.length;
-  const toCategorise = !!receipt && receipt.source !== 'photo' && mine && aiReader && uncategorisedNames(receipt).length > 0;
+  const toCategorise = !!receipt && receipt.source !== 'photo' && mine && aiReader && uncategorisedNames(receipt, listKey).length > 0;
 
   const readItems = async () => {
     if (!picture || !receipt) return;

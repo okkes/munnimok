@@ -540,6 +540,9 @@ export interface ReceiptRow extends SyncEnvelope {
   /** #648: the category a reader suggested per line NAME of a fetched receipt ('' = asked, none fits), kept apart
    *  from `items` because the shop's next fetch rewrites those; its owner's to write like the rest of the receipt */
   itemCats?: Record<string, string>;
+  /** the category lists (by `readerListKey`, newest first) every '' in `itemCats` was said for: under another list
+   *  those names are asked again. Absent = said before lists were told apart */
+  itemCatsFor?: string[];
 }
 
 export type ConnectorSessionState =

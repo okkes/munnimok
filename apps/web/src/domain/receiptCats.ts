@@ -92,7 +92,7 @@ export interface ReaderEntry {
   path: readonly Cat[];
 }
 
-// #724: a main as a whole is its catch-all — what pickers file and rows show as the main itself — so the reader gets it
+// a main as a whole is its catch-all — what pickers file and rows show as the main itself — so the reader gets it
 // under the main's own name, never the main's id (no picker offers that one); a product is never munni's bookkeeping
 export function readerCategories(cats: Pick<Catalog, 'parents' | 'childrenOf'>): ReaderEntry[] {
   const entries: ReaderEntry[] = [];
@@ -105,10 +105,55 @@ export function readerCategories(cats: Pick<Catalog, 'parents' | 'childrenOf'>):
   return entries;
 }
 
-/** the product lines of a receipt that nobody asked a category for yet */
-export function uncategorisedNames(receipt: { items?: ReceiptItem[]; itemCats?: Record<string, string> }): string[] {
-  const asked = receipt.itemCats ?? {};
-  return (receipt.items ?? []).filter((item) => !item.kind && !item.catId && item.totalCents > 0 && !(itemKey(item.name) in asked)).map((item) => item.name);
+/** bumped when what the reader is told about its list changes: every "none fits" said before is then asked again */
+const READER_LIST_VERSION = 1;
+
+function hash32(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.codePointAt(i) ?? 0;
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+// built-in categories count by id alone, so devices in other languages agree on the key; the person's own by their
+// name too, since a renamed one reads as another category to the reader. A fixed order: a locale's would split devices
+export function readerListKey(entries: readonly ReaderEntry[]): string {
+  const said = entries.map((entry) => `${entry.id}=${entry.path.map((cat) => (cat.custom ? `${cat.id}:${cat.name ?? ''}` : cat.id)).join('/')}`);
+  return hash32([READER_LIST_VERSION, ...said.sort((a, b) => (a < b ? -1 : Number(a > b)))].join('\n'));
+}
+
+/** a receipt's answers per line name ('' = none fits) and the lists every '' was said for */
+interface KeptAnswers {
+  itemCats?: Readonly<Record<string, string>>;
+  itemCatsFor?: readonly string[];
+}
+
+const saidNone = (cats: Readonly<Record<string, string>>, key: string): boolean => Object.hasOwn(cats, key) && cats[key] === '';
+
+/** the answers that stand for this list: every category, and "none fits" only where it was said for it */
+export function answersFor(receipt: KeptAnswers, listKey: string): [string, string][] {
+  const holds = receipt.itemCatsFor?.includes(listKey) ?? false;
+  return Object.entries(receipt.itemCats ?? {}).filter(([, catId]) => catId !== '' || holds);
+}
+
+/** enough for the spaces a person moves between, each with lists of its own */
+const MAX_LISTS = 4;
+
+/** a receipt's answers with what was found for this list; a "none fits" of another list not said again goes, so it is asked again */
+export function answersWith(receipt: KeptAnswers, found: Readonly<Record<string, string>>, listKey: string): { itemCats: Record<string, string>; itemCatsFor: string[] } {
+  const before = receipt.itemCats ?? {};
+  // a "none fits" new to the receipt was said for this list alone
+  const fresh = Object.entries(found).some(([key, catId]) => catId === '' && !saidNone(before, key));
+  const lists = fresh ? [] : (receipt.itemCatsFor ?? []).filter((key) => key !== listKey);
+  return { itemCats: { ...Object.fromEntries(answersFor(receipt, listKey)), ...found }, itemCatsFor: [listKey, ...lists].slice(0, MAX_LISTS) };
+}
+
+/** the product lines of a receipt to ask a category for: nobody asked yet, or "none fits" was said for another list */
+export function uncategorisedNames(receipt: KeptAnswers & { items?: readonly ReceiptItem[] }, listKey: string): string[] {
+  const standing = new Set(answersFor(receipt, listKey).map(([key]) => key));
+  return (receipt.items ?? []).filter((item) => !item.kind && !item.catId && item.totalCents > 0 && !standing.has(itemKey(item.name))).map((item) => item.name);
 }
 
 /** #567: what the person chose before outranks the reader's guess; a category that is gone suggests nothing */

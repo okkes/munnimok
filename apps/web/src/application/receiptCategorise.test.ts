@@ -43,6 +43,10 @@ async function receipt(feed: string, id: string, source: string, items: ReceiptI
 const answering = (byName: Record<string, string | null>) =>
   vi.fn<AskCategories>(async (_merchant, names) => ({ state: 'ok', categories: names.map((name) => byName[name] ?? null), until: null }));
 
+/** the category list the reader is asked with, as its key; another key is another list */
+const LIST = 'list-a';
+const stored = async (id: string): Promise<ReceiptRow> => (await store.get('receipt', id))!;
+
 describe('#648: categories for the lines of fetched receipts', () => {
   it('only product lines that have no category yet are asked about, with the shop named; the answers are kept by line name', async () => {
     const row = await receipt(AH, 'r1', 'ah', [
@@ -54,7 +58,7 @@ describe('#648: categories for the lines of fetched receipts', () => {
     ]);
     const ask = answering({ 'Halfvolle  Melk': 'groceryDairy', Brood: 'groceries' });
 
-    const outcome = await categoriseReceipts(store, repo, [row], ask);
+    const outcome = await categoriseReceipts(store, repo, [row], ask, LIST);
 
     expect(ask).toHaveBeenCalledTimes(1);
     expect(ask).toHaveBeenCalledWith('Albert Heijn', ['Halfvolle  Melk', 'Brood']);
@@ -67,23 +71,65 @@ describe('#648: categories for the lines of fetched receipts', () => {
     const row = await receipt(AH, 'r-new', 'ah', [{ name: 'MELK', totalCents: 129 }]);
     const ask = answering({});
 
-    const outcome = await categoriseReceipts(store, repo, [row], ask);
+    const outcome = await categoriseReceipts(store, repo, [row], ask, LIST);
 
     expect(ask).not.toHaveBeenCalled();
     expect(outcome).toMatchObject({ state: 'ok', receipts: 1 });
     expect((await store.get('receipt', 'r-new'))?.itemCats).toEqual({ melk: 'groceryDairy' });
   });
 
-  it('a name the reader found no category for is remembered as asked, and never sent again', async () => {
+  it('a name the reader found no category for is remembered as asked with that list, and never sent again while the list stands', async () => {
     const row = await receipt(AH, 'r1', 'ah', [{ name: 'Cadeaukaart', totalCents: 1000 }]);
     const ask = answering({ Cadeaukaart: null });
 
-    await categoriseReceipts(store, repo, [row], ask);
-    expect((await store.get('receipt', 'r1'))?.itemCats).toEqual({ cadeaukaart: '' });
+    await categoriseReceipts(store, repo, [row], ask, LIST);
+    expect(await stored('r1')).toMatchObject({ itemCats: { cadeaukaart: '' }, itemCatsFor: [LIST] });
 
-    const again = await categoriseReceipts(store, repo, [(await store.get('receipt', 'r1'))!], ask);
+    const again = await categoriseReceipts(store, repo, [await stored('r1')], ask, LIST);
     expect(again).toEqual({ state: 'none', receipts: 0, more: false });
     expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it('#724: a changed list asks a "none fits" name again, once; a name that found a category is never asked again', async () => {
+    const row = await receipt(AH, 'r1', 'ah', [
+      { name: 'Bean Jar', totalCents: 199 },
+      { name: 'Steak Pack', totalCents: 499 },
+    ]);
+    await categoriseReceipts(store, repo, [row], answering({ 'Steak Pack': 'groceryMeat' }), LIST);
+
+    // a category was added since: only the name nothing fitted goes out again
+    const later = answering({ 'Bean Jar': 'groceryCooking' });
+    expect(await categoriseReceipts(store, repo, [await stored('r1')], later, 'list-b')).toEqual({ state: 'ok', receipts: 1, more: false });
+    expect(later).toHaveBeenCalledWith('Albert Heijn', ['Bean Jar']);
+    expect((await stored('r1')).itemCats).toEqual({ 'bean jar': 'groceryCooking', 'steak pack': 'groceryMeat' });
+
+    expect(await categoriseReceipts(store, repo, [await stored('r1')], later, 'list-c')).toEqual({ state: 'none', receipts: 0, more: false });
+    expect(later).toHaveBeenCalledTimes(1);
+  });
+
+  it('#724: "none fits" said under two lists holds for both — moving between two spaces’ lists asks nothing more', async () => {
+    const row = await receipt(AH, 'r1', 'ah', [{ name: 'Gift Card', totalCents: 1000 }]);
+    const ask = answering({});
+    await categoriseReceipts(store, repo, [row], ask, LIST);
+    await categoriseReceipts(store, repo, [await stored('r1')], ask, 'list-b');
+    expect(await stored('r1')).toMatchObject({ itemCats: { 'gift card': '' }, itemCatsFor: ['list-b', LIST] });
+
+    expect(await categoriseReceipts(store, repo, [await stored('r1')], ask, LIST)).toEqual({ state: 'none', receipts: 0, more: false });
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it('#724: a "none fits" kept before lists were told apart is asked once, and the shop’s other receipts take the answer', async () => {
+    await receipt(AH, 'r-old', 'ah', [{ name: 'Crumb Tart', totalCents: 499 }], { itemCats: { 'crumb tart': '' } });
+    const row = await receipt(AH, 'r-new', 'ah', [{ name: 'CRUMB TART', totalCents: 499 }], { itemCats: { 'crumb tart': '' } });
+    const ask = answering({ 'Crumb Tart': 'groceries' });
+
+    const outcome = await categoriseReceipts(store, repo, [await stored('r-old'), row], ask, LIST);
+
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(ask).toHaveBeenCalledWith('Albert Heijn', ['Crumb Tart']);
+    expect(outcome).toEqual({ state: 'ok', receipts: 2, more: false });
+    expect((await stored('r-old')).itemCats).toEqual({ 'crumb tart': 'groceries' });
+    expect((await stored('r-new')).itemCats).toEqual({ 'crumb tart': 'groceries' });
   });
 
   it('one shop per call: the other shop waits, and the outcome says there is more', async () => {
@@ -91,13 +137,13 @@ describe('#648: categories for the lines of fetched receipts', () => {
     const jumbo = await receipt(JUMBO, 'r-jumbo', 'jumbo', [{ name: 'Kaas', totalCents: 499 }]);
     const ask = answering({ Melk: 'groceryDairy', Kaas: 'groceryDairy' });
 
-    const first = await categoriseReceipts(store, repo, [ah, jumbo], ask);
+    const first = await categoriseReceipts(store, repo, [ah, jumbo], ask, LIST);
     expect(first).toEqual({ state: 'ok', receipts: 1, more: true });
     expect(ask).toHaveBeenCalledWith('Albert Heijn', ['Melk']);
     expect((await store.get('receipt', 'r-jumbo'))?.itemCats).toBeUndefined();
 
     const rows = await Promise.all(['r-ah', 'r-jumbo'].map(async (id) => (await store.get('receipt', id))!));
-    const second = await categoriseReceipts(store, repo, rows, ask);
+    const second = await categoriseReceipts(store, repo, rows, ask, LIST);
     expect(second).toEqual({ state: 'ok', receipts: 1, more: false });
     expect(ask).toHaveBeenLastCalledWith('Jumbo', ['Kaas']);
   });
@@ -107,7 +153,7 @@ describe('#648: categories for the lines of fetched receipts', () => {
     const row = await receipt(AH, 'r-long', 'ah', items);
     const ask = answering({});
 
-    const outcome = await categoriseReceipts(store, repo, [row], ask);
+    const outcome = await categoriseReceipts(store, repo, [row], ask, LIST);
 
     expect(ask.mock.calls[0][1]).toHaveLength(MAX_NAMES);
     expect(ask.mock.calls[0][1][0]).toBe('Product 0');
@@ -119,7 +165,7 @@ describe('#648: categories for the lines of fetched receipts', () => {
     const row = await receipt(AH, 'r1', 'ah', [{ name: 'Melk', totalCents: 129 }]);
     const ask = vi.fn<AskCategories>(async () => ({ state: 'limited', categories: null, until: '2026-11-25T00:00:00Z' }));
 
-    const outcome = await categoriseReceipts(store, repo, [row], ask);
+    const outcome = await categoriseReceipts(store, repo, [row], ask, LIST);
 
     expect(outcome).toEqual({ state: 'limited', receipts: 0, more: true, until: '2026-11-25T00:00:00Z' });
     expect((await store.get('receipt', 'r1'))?.itemCats).toBeUndefined();
@@ -130,7 +176,7 @@ describe('#648: categories for the lines of fetched receipts', () => {
     const theirs = await receipt(THEIRS, 'r-theirs', 'ah', [{ name: 'Brood', totalCents: 199 }]);
     const ask = answering({ Melk: 'groceryDairy', Brood: 'groceries' });
 
-    expect(await categoriseReceipts(store, repo, [photo, theirs], ask)).toEqual({ state: 'none', receipts: 0, more: false });
+    expect(await categoriseReceipts(store, repo, [photo, theirs], ask, LIST)).toEqual({ state: 'none', receipts: 0, more: false });
     expect(ask).not.toHaveBeenCalled();
   });
 
