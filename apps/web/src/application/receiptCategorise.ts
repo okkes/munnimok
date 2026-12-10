@@ -39,15 +39,15 @@ export interface CategoriseAnswer {
 export type AskCategories = (merchant: string, names: string[]) => Promise<CategoriseAnswer>;
 
 /** what the owner's receipts of one shop already learned for this list, by line name; '' = none fits. A category one
- *  receipt found outweighs another's "none fits" */
-async function learned(store: StorageBackend, listKey: string): Promise<Map<string, Map<string, string>>> {
+ *  receipt found outweighs another's "none fits"; one this space does not have is no answer here */
+async function learned(store: StorageBackend, list: ReaderList): Promise<Map<string, Map<string, string>>> {
   const byShop = new Map<string, Map<string, string>>();
   for (const feedId of await myReceiptFeeds(store)) {
     for (const receipt of await store.bySpace('receipt', feedId)) {
       if (receipt.deleted !== 0 || !receipt.itemCats) continue;
       const known = byShop.get(receipt.source) ?? new Map<string, string>();
-      for (const [key, catId] of answersFor(receipt, listKey)) {
-        if (catId !== '' || !known.has(key)) known.set(key, catId);
+      for (const [key, catId] of answersFor(receipt, list.key)) {
+        if (catId === '' ? !known.has(key) : list.has(catId)) known.set(key, catId);
       }
       byShop.set(receipt.source, known);
     }
@@ -128,24 +128,32 @@ function spellings(batch: readonly Pending[]): Map<string, string> {
 
 const refused = (reply: CategoriseAnswer): CategoriseOutcome => ({ state: reply.state === 'ok' ? 'unavailable' : reply.state, receipts: 0, more: true, until: reply.until });
 
+/** the category list `ask` offers, as the space asking has it */
+export interface ReaderList {
+  /** `readerListKey` of the list */
+  key: string;
+  /** whether the space has a category: another space's own one is no answer here */
+  has: (catId: string) => boolean;
+}
+
 /** one call at most: the first shop that has names to ask about; receipts whose names are all known are filled without
- *  one. `listKey` names the category list `ask` offers (`readerListKey`); with `waitUnanswered` (the passes nobody
- *  tapped for) a name the reader lately gave no answer for is left out */
+ *  one. With `waitUnanswered` (the passes nobody tapped for) a name the reader lately gave no answer for is left out */
 export async function categoriseReceipts(
   store: StorageBackend,
   repo: Repo,
   receipts: readonly ReceiptRow[],
   ask: AskCategories,
-  listKey: string,
+  list: ReaderList,
   waitUnanswered = false,
 ): Promise<CategoriseOutcome> {
+  const listKey = list.key;
   const waiting = new Set(waitUnanswered ? (await lately(store, listKey)).map(([name]) => name) : []);
   const pending = pendingOf(repo, receipts, listKey, waiting);
   if (pending.length === 0) return { state: 'none', receipts: 0, more: false };
 
   const source = pending[0].receipt.source;
   const batch = pending.filter((entry) => entry.receipt.source === source);
-  const known = (await learned(store, listKey)).get(source) ?? new Map<string, string>();
+  const known = (await learned(store, list)).get(source) ?? new Map<string, string>();
   const spelled = spellings(batch);
   const unknown = [...spelled.keys()].filter((key) => !known.has(key));
   const asked = unknown.slice(0, MAX_NAMES);
