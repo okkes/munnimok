@@ -5,10 +5,11 @@ import { MunniDB } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { accountLinkId } from '@/domain/feedIds';
-import { detachFeedFromSpace, reattachMergedAccounts, reconcileSpaceLinks } from './accountAttach';
-import { attachAccount, detachAccount, fetchSpaceLinks } from '@/features/accounts/feedGateway';
+import { attachOnceSpaceArrived, detachFeedFromSpace, reattachMergedAccounts, reconcileSpaceLinks } from './accountAttach';
+import { AttachRefused, attachAccount, detachAccount, fetchSpaceLinks } from '@/features/accounts/feedGateway';
 
-vi.mock('@/features/accounts/feedGateway', () => ({
+vi.mock('@/features/accounts/feedGateway', async () => ({
+  AttachRefused: (await vi.importActual<typeof import('@/features/accounts/feedGateway')>('@/features/accounts/feedGateway')).AttachRefused,
   fetchSpaceLinks: vi.fn(async () => []),
   attachAccount: vi.fn(),
   detachAccount: vi.fn(),
@@ -151,5 +152,64 @@ describe('reconcileSpaceLinks', () => {
 
     await expect(detachFeedFromSpace(store, repo, SPACE, 'feedA', 'accA')).rejects.toThrow();
     expect((await store.bySpace('accountLink', SPACE)).filter((l) => l.deleted === 0)).toHaveLength(1);
+  });
+});
+
+describe('attachOnceSpaceArrived', () => {
+  const engineThat = (reaches: boolean) => ({ catchUp: vi.fn(async () => reaches) });
+
+  it('an attach the server takes is asked once, with no waiting', async () => {
+    const engine = engineThat(true);
+    const attach = vi.fn(async () => undefined);
+    const onWait = vi.fn();
+    await attachOnceSpaceArrived(engine, attach, onWait);
+    expect(attach).toHaveBeenCalledTimes(1);
+    expect(onWait).not.toHaveBeenCalled();
+    expect(engine.catchUp).not.toHaveBeenCalled();
+  });
+
+  it('a space the server has not heard of yet: says it waits, lets the round carry the space over, then asks once more', async () => {
+    const engine = engineThat(true);
+    const order: string[] = [];
+    const attach = vi
+      .fn<() => Promise<void>>()
+      .mockImplementationOnce(async () => {
+        order.push('refused');
+        throw new AttachRefused(403);
+      })
+      .mockImplementationOnce(async () => {
+        order.push('taken');
+      });
+    engine.catchUp.mockImplementation(async () => {
+      order.push('round');
+      return true;
+    });
+    await attachOnceSpaceArrived(engine, attach, () => order.push('waiting'));
+    expect(order).toEqual(['refused', 'waiting', 'round', 'taken']);
+  });
+
+  it('a round that did not reach its end leaves the refusal standing: nothing is asked twice', async () => {
+    const attach = vi.fn<() => Promise<void>>().mockRejectedValue(new AttachRefused(403));
+    await expect(attachOnceSpaceArrived(engineThat(false), attach, () => undefined)).rejects.toBeInstanceOf(AttachRefused);
+    expect(attach).toHaveBeenCalledTimes(1);
+  });
+
+  it('a second refusal after the round is the answer', async () => {
+    const attach = vi.fn<() => Promise<void>>().mockRejectedValue(new AttachRefused(403));
+    await expect(attachOnceSpaceArrived(engineThat(true), attach, () => undefined)).rejects.toBeInstanceOf(AttachRefused);
+    expect(attach).toHaveBeenCalledTimes(2);
+  });
+
+  it('any other failure, or a device that does not sync, is not waited for', async () => {
+    const engine = engineThat(true);
+    const down = vi.fn<() => Promise<void>>().mockRejectedValue(new AttachRefused(500));
+    await expect(attachOnceSpaceArrived(engine, down, () => undefined)).rejects.toMatchObject({ status: 500 });
+    const offline = vi.fn<() => Promise<void>>().mockRejectedValue(new TypeError('Failed to fetch'));
+    await expect(attachOnceSpaceArrived(engine, offline, () => undefined)).rejects.toBeInstanceOf(TypeError);
+    expect(engine.catchUp).not.toHaveBeenCalled();
+
+    const refused = vi.fn<() => Promise<void>>().mockRejectedValue(new AttachRefused(403));
+    await expect(attachOnceSpaceArrived(null, refused, () => undefined)).rejects.toBeInstanceOf(AttachRefused);
+    expect(refused).toHaveBeenCalledTimes(1);
   });
 });

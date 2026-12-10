@@ -26,6 +26,14 @@ export async function fetchMyFeedIds(): Promise<ReadonlySet<string>> {
   return new Set(feeds.map((f) => f.feedSpaceId));
 }
 
+/** the server's answer to an attach it did not take */
+export class AttachRefused extends Error {
+  constructor(readonly status: number) {
+    super(`attach failed (${status})`);
+    this.name = 'AttachRefused';
+  }
+}
+
 /** server first; the link keeps the gate and the space's account type and answers them on every later read */
 export async function attachAccount(
   spaceId: string,
@@ -38,7 +46,7 @@ export async function attachAccount(
     method: 'POST',
     body: JSON.stringify({ feedSpaceId, accountId, historyFrom: historyFrom || undefined, type }),
   });
-  if (!res.ok) throw new Error(`attach failed (${res.status})`);
+  if (!res.ok) throw new AttachRefused(res.status);
 }
 
 /** false when the server refused it: the space keeps the account */
