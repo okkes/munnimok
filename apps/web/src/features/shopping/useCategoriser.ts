@@ -4,6 +4,7 @@ import { connectorsAvailable } from '@/application/connections';
 import { categoriseReceipts, handedOverSince, myFetchedReceipts } from '@/application/receiptCategorise';
 import type { CategoriseOutcome } from '@/application/receiptCategorise';
 import type { ReceiptRow } from '@/db/types';
+import { hasCategory } from '@/domain/catalog';
 import { readerCategories, readerListKey } from '@/domain/receiptCats';
 import { useCategories } from '@/features/categories/useCategories';
 import { useReadCategories } from './ReceiptAiRead';
@@ -20,11 +21,13 @@ export function useReadListKey(): string {
 export function useCategoriser(): (receipts: readonly ReceiptRow[], waitUnanswered?: boolean) => Promise<CategoriseOutcome> {
   const { store, repo } = useData();
   const categories = useReadCategories();
+  const cats = useCategories();
   const listKey = useReadListKey();
+  const list = useMemo(() => ({ key: listKey, has: (catId: string) => hasCategory(cats, catId) }), [listKey, cats]);
   return useCallback(
     (receipts, waitUnanswered = false) =>
-      categoriseReceipts(store, repo, receipts, (merchant, names) => categoriseLines(merchant, names, categories), listKey, waitUnanswered),
-    [store, repo, categories, listKey],
+      categoriseReceipts(store, repo, receipts, (merchant, names) => categoriseLines(merchant, names, categories), list, waitUnanswered),
+    [store, repo, categories, list],
   );
 }
 
