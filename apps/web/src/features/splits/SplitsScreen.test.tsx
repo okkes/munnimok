@@ -498,7 +498,7 @@ describe('Splits', () => {
     expect(sent('leave')).toHaveLength(1);
   }, 25_000);
 
-  it('a contributor sees the split and its people but none of an owner’s doors; someone who left only reads; a split that is gone says so', async () => {
+  it('a contributor sees the split and its people but none of an owner’s doors; taken out, the split leaves the list and its page says it is gone', async () => {
     const { api, state } = server({ split: { role: 'contributor' }, members: [member(ME, 'Me'), member(ANNA, 'Anna', 'owner')], requests: null, friendInvites: null });
     renderAppAsUser(`/splits/${ID}`, { api });
     await screen.findByTestId('split-actions');
@@ -509,17 +509,15 @@ describe('Splits', () => {
     expect(screen.queryByTestId('split-invite-panel')).toBeNull();
     expect(screen.queryByTestId(`split-remove-${ANNA}`)).toBeNull();
 
-    state.split.state = 'left';
-    cleanup();
-    renderAppAsUser(`/splits/${ID}`, { api });
-    expect((await screen.findByTestId('split-former-note')).textContent).toContain('You left this split');
-    expect(screen.queryByTestId('split-add-entry')).toBeNull();
-    expect(screen.queryByTestId('split-leave')).toBeNull();
-
+    // the server answers someone taken out as it answers for a split that is deleted
     state.gone = true;
     cleanup();
     renderAppAsUser(`/splits/${ID}`, { api });
     expect((await screen.findByTestId('split-gone')).textContent).toContain('no longer exists');
+    cleanup();
+    renderAppAsUser('/splits', { api });
+    await screen.findByTestId('splits-empty');
+    expect(screen.queryByTestId(`split-row-${ID}`)).toBeNull();
   }, 15_000);
 
   it('an owner changes the split’s facts; its currency stands once something was entered; it is linked to several regular events', async () => {

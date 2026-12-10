@@ -174,11 +174,12 @@ internal static class SplitRules
 
 internal static class SplitStore
 {
-    /// The single authorization gate: 404 for everyone without a membership row, never 403. Someone who left or was removed
-    /// still reads (they may owe or be owed). An event whose deletion countdown ran out is gone the moment anyone looks.
+    /// The single authorization gate: 404 for everyone who is not an active member, never 403. Someone who left or was
+    /// removed reads nothing of it from that moment, past or new; their row stays only for the others' arithmetic.
+    /// An event whose deletion countdown ran out is gone the moment anyone looks.
     public static async Task<(Split? Split, SplitMember? Me)> GateAsync(AppDbContext db, string splitId, Guid userId, TimeProvider time, CancellationToken ct)
     {
-        var me = await db.SplitMembers.FirstOrDefaultAsync(m => m.SplitId == splitId && m.UserId == userId, ct);
+        var me = await db.SplitMembers.FirstOrDefaultAsync(m => m.SplitId == splitId && m.UserId == userId && m.State == SplitWords.Active, ct);
         if (me is null) return (null, null);
         var split = await db.Splits.FindAsync([splitId], ct);
         if (split is null) return (null, null);

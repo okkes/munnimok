@@ -218,7 +218,7 @@ public class SplitMember
     public required string SplitId { get; set; }
     public Guid UserId { get; set; }
     public required string Role { get; set; } // owner | contributor
-    // someone who went stays in the arithmetic of what they took part in and still reads the event
+    // someone who went stays in the arithmetic of what they took part in, and reads nothing of the event any more
     public string State { get; set; } = "active";
     public DateTimeOffset? LeftAt { get; set; }
     // the member's OWN space; personal, only ever shown to them

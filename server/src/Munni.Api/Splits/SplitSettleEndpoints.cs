@@ -73,9 +73,9 @@ internal static class SplitSettleEndpoints
         await CloseDoorsAsync(db, splitId, time, ct);
         await db.SaveChangesAsync(ct);
 
-        // each is told their own figure: what they get (+) or pay (−); someone who left is told too
+        // each is told their own figure: what they get (+) or pay (−); someone who went reads nothing of the event any more
         var owner = await SplitStore.NameOfAsync(db, me.UserId, ct);
-        foreach (var member in await db.SplitMembers.Where(m => m.SplitId == splitId && m.UserId != me.UserId).Select(m => m.UserId).ToListAsync(ct))
+        foreach (var member in (await SplitStore.ActiveMemberIdsAsync(db, splitId, ct)).Where(id => id != me.UserId))
         {
             await push.NotifySplitAsync([member], "settled", split, owner, SplitSettlement.Saturated(balances.GetValueOrDefault(member)), ct);
         }
@@ -132,7 +132,8 @@ internal static class SplitSettleEndpoints
         await db.SaveChangesAsync(ct);
         if (request.Paid)
         {
-            var others = new[] { payment.FromUserId, payment.ToUserId }.Where(id => id != me.UserId).ToList();
+            var active = await SplitStore.ActiveMemberIdsAsync(db, splitId, ct);
+            var others = new[] { payment.FromUserId, payment.ToUserId }.Where(id => id != me.UserId && active.Contains(id)).ToList();
             await push.NotifySplitAsync(others, "payment-paid", split, await SplitStore.NameOfAsync(db, me.UserId, ct), payment.AmountCents, ct);
         }
         return Results.Ok(new { id = splitId, status = split.Status });

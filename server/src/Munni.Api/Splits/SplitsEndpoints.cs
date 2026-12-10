@@ -29,7 +29,7 @@ public static class SplitsEndpoints
     private static async Task<IResult> ListAsync(AppDbContext db, HttpContext http, TimeProvider time, CancellationToken ct)
     {
         var me = http.GetUserId();
-        var mine = await db.SplitMembers.Where(m => m.UserId == me).ToListAsync(ct);
+        var mine = await db.SplitMembers.Where(m => m.UserId == me && m.State == SplitWords.Active).ToListAsync(ct);
         var ids = mine.Select(m => m.SplitId).ToList();
         var splits = await db.Splits.Where(s => ids.Contains(s.Id)).ToListAsync(ct);
         // an event whose deletion countdown ran out is gone the moment anyone looks
@@ -131,7 +131,7 @@ public static class SplitsEndpoints
     {
         var (split, me) = await SplitStore.GateAsync(db, splitId, http.GetUserId(), time, ct);
         if (split is null || me is null) return Results.NotFound();
-        var deleted = me.IsActive() && await SplitStore.LeaveAsync(db, me, time.GetUtcNow(), ct);
+        var deleted = await SplitStore.LeaveAsync(db, me, time.GetUtcNow(), ct);
         return Results.Ok(new { id = splitId, deleted });
     }
 
