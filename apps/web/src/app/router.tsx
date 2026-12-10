@@ -336,8 +336,17 @@ const receiptDetailRoute = createRoute({
     from: typeof search.from === 'string' ? search.from : undefined,
   }),
 });
-// #648: the app icon's "Scan a receipt" (munni://scan, the installed web app's shortcut)
-const receiptScanRoute = createRoute({ getParentRoute: () => appRoute, path: '/scan', component: ReceiptScanScreen });
+// #648: the app icon's "Scan a receipt" (munni://scan, the installed web app's shortcut); `at` marks each arrival, so
+// landing on an open scan screen opens the camera again
+const receiptScanRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/scan',
+  component: ReceiptScanScreen,
+  validateSearch: (search: Record<string, unknown>): { at?: string } => {
+    const at = searchText(search.at);
+    return at ? { at } : {};
+  },
+});
 const connectionReceiptsRoute = createRoute({ getParentRoute: () => appRoute, path: '/connections/receipts', component: ConnectionReceiptsScreen });
 function ConnectionReceipt() {
   const { receiptId } = connectionReceiptDetailRoute.useParams();

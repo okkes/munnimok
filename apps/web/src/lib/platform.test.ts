@@ -133,6 +133,61 @@ describe('platform seam', () => {
     expect(assign).toHaveBeenLastCalledWith('/#/review');
   });
 
+  it('#723: a quick action whose event reached no page (the shell reloaded the last screen instead) is followed from the launch url, once', async () => {
+    localStorage.clear();
+    const listeners: Record<string, (data: never) => void> = {};
+    const assign = vi.fn();
+    Object.defineProperty(globalThis, 'location', { value: { assign }, configurable: true });
+    setCapacitor({
+      isNativePlatform: () => true,
+      Plugins: {
+        App: {
+          addListener: (event: string, cb: (data: never) => void) => (listeners[event] = cb),
+          getLaunchUrl: () => Promise.resolve({ url: 'munni://scan?at=1001' }),
+        },
+      },
+    });
+    initDeepLinks();
+    await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/#/scan?at=1001'));
+
+    // the same quick action told once more (a retained event), or read again after another reload: followed once only
+    listeners.appUrlOpen({ url: 'munni://scan?at=1001' } as never);
+    initDeepLinks();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(assign).toHaveBeenCalledTimes(1);
+
+    // a new quick action is followed; the review and transactions targets land without the stamp, as before
+    listeners.appUrlOpen({ url: 'munni://review?at=1002' } as never);
+    expect(assign).toHaveBeenLastCalledWith('/#/review');
+    // a launch url without a stamp (a sign-in's return, an older shell) is never replayed
+    assign.mockClear();
+    setCapacitor({
+      isNativePlatform: () => true,
+      Plugins: { App: { addListener: () => undefined, getLaunchUrl: () => Promise.resolve({ url: 'munni://auth-callback?code=x' }) } },
+    });
+    initDeepLinks();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('#723: the scan shortcut lands as a new arrival every time, also on a scan screen that is already open', () => {
+    localStorage.clear();
+    const listeners: Record<string, (data: never) => void> = {};
+    const assign = vi.fn();
+    Object.defineProperty(globalThis, 'location', { value: { assign }, configurable: true });
+    setCapacitor({ isNativePlatform: () => true, Plugins: { App: { addListener: (event: string, cb: (data: never) => void) => (listeners[event] = cb) } } });
+    initDeepLinks();
+    const now = vi.spyOn(Date, 'now');
+    now.mockReturnValueOnce(5001);
+    listeners.appUrlOpen({ url: 'munni://scan' } as never);
+    now.mockReturnValueOnce(5002);
+    listeners.appUrlOpen({ url: 'munni://scan' } as never);
+    expect(assign.mock.calls).toEqual([['/#/scan?at=5001'], ['/#/scan?at=5002']]);
+    now.mockRestore();
+  });
+
   it('asks the browser to persist storage on web, never on native', async () => {
     const persist = vi.fn().mockResolvedValue(true);
     Object.defineProperty(navigator, 'storage', { value: { persist }, configurable: true });

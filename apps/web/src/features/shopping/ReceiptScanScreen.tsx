@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { useNavigate } from '@tanstack/react-router';
+import { useNavigate, useSearch } from '@tanstack/react-router';
 import { useLang } from '@/i18n';
 import { isNativeApp, takeNativePhoto } from '@/lib/platform';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -13,13 +13,15 @@ export function ReceiptScanScreen() {
   const { t } = useLang();
   const navigate = useNavigate();
   const { busy, refused, keep } = useScanKeeper({ replace: true });
-  const opened = useRef(false);
+  // #723: each use of the shortcut is an arrival of its own, also onto this screen while it is open
+  const { at = '' } = useSearch({ strict: false }) as { at?: string };
+  const opened = useRef<string | null>(null);
 
   useEffect(() => {
-    if (opened.current || !isNativeApp()) return;
-    opened.current = true;
+    if (opened.current === at || !isNativeApp()) return;
+    opened.current = at;
     void takeNativePhoto('CAMERA').then((file) => file && keep(file));
-  }, [keep]);
+  }, [keep, at]);
 
   // opened from the icon there is nothing to go back to
   const back = () => (window.history.length > 1 ? window.history.back() : void navigate({ to: '/' }));
