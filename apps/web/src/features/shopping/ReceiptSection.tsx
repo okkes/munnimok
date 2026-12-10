@@ -5,7 +5,7 @@ import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { useQuery } from '@/db/useQuery';
 import { receiptImageIds, useReceiptFiles } from '@/application/receiptFiles';
-import { useReceiptOps } from '@/application/receipts';
+import { isTwin, useReceiptOps } from '@/application/receipts';
 import { useItemMemory, useProposedMatches, useTxReceiptEntry } from '@/application/receiptLinks';
 import { useAttachableReceipts } from '@/application/connections';
 import { useReceiptConverter } from '@/application/receiptMatching';
@@ -25,7 +25,7 @@ import type { ReceiptReadOutcome } from './ReceiptAiRead';
 import { ReceiptCatsSheet } from './ReceiptCatsSheet';
 import { ReceiptShotsStep, useKeepLabel, useReceiptShots } from './ReceiptShots';
 import { ReceiptItems } from './ReceiptItems';
-import { keepRead } from './keepRead';
+import { DuplicateNote, TwinNote, useDuplicateKeeper } from './ReceiptDuplicate';
 import { markFreshPhoto, receiptPhotoCleanup } from './receiptAi';
 import { ReceiptPickSheet, ReceiptProposalCard } from './ReceiptPickSheet';
 import { applyPick, attachedElsewhere, candidatesFor, describeTxFor, dropAttached, suggestionsFor } from './receiptPick';
@@ -144,8 +144,13 @@ export function ReceiptSection({
   const shots = useReceiptShots();
   const doneLabel = useKeepLabel();
   // pictures not kept are let go with the sheet
+  const [twin, setTwin] = useState<ReceiptRow | null>(null);
+  const [dupNote, setDupNote] = useState<'same' | 'updated' | null>(null);
   const openAttach = (open: boolean) => {
-    if (!open) shots.clear();
+    if (!open) {
+      shots.clear();
+      setTwin(null);
+    }
     setAttachOpen(open);
   };
   const [busy, setBusy] = useState(false);
@@ -188,13 +193,27 @@ export function ReceiptSection({
   const onFiles = async (files: File[]) => {
     setBusy(true);
     try {
-      markFreshPhoto(await receiptOps.attachPhoto(tx, files));
+      const kept = await receiptOps.attachPhoto(tx, files);
+      // #726: a picture kept before stores nothing; the sheet says which receipt holds it
+      if (isTwin(kept)) {
+        shots.clear();
+        setTwin(kept.twinOf);
+        return;
+      }
+      markFreshPhoto(kept);
       // taken from Change, the photo replaces the attached receipt — its link is in before the old one goes
       if (entry) await dropAttached(receiptOps, entry, tx.id);
       openAttach(false);
     } finally {
       setBusy(false);
     }
+  };
+
+  const dup = useDuplicateKeeper(entry, (_kept, updated) => setDupNote(updated ? 'updated' : 'same'), 'receipt-card-dup');
+  const pick = (row: ReceiptRow | null) => {
+    openAttach(false);
+    if (row) attached(applyPick(receiptOps, tx.id, entry ?? null, row));
+    else void applyPick(receiptOps, tx.id, entry ?? null, row);
   };
 
   if (entry === undefined) return null;
@@ -236,9 +255,15 @@ export function ReceiptSection({
           onOpen={() => openReceipt(receipt.id)}
           onChange={() => setAttachOpen(true)}
           onCategorise={categorisable ? () => setCatsOpen(true) : undefined}
-          onRead={aiReader && canEdit && entry && receiptOps.canEdit(entry.data) ? (outcome) => keepRead(receiptOps, fileByReceipt, entry, outcome) : undefined}
+          onRead={aiReader && canEdit && entry && receiptOps.canEdit(entry.data) ? dup.keep : undefined}
           freshId={entry?.linkId}
         />
+      )}
+      {dup.panel && <div className="mt-2">{dup.panel}</div>}
+      {dupNote && (
+        <div className="mt-2">
+          <DuplicateNote updated={dupNote === 'updated'} testId="receipt-card-dup-note" onClose={() => setDupNote(null)} />
+        </div>
       )}
       <ReceiptCatsSheet
         open={catsOpen}
@@ -278,12 +303,9 @@ export function ReceiptSection({
           void receiptOps.rejectMatch(link);
           openAttach(false);
         }}
-        onPick={(row) => {
-          openAttach(false);
-          if (row) attached(applyPick(receiptOps, tx.id, entry, row));
-          else void applyPick(receiptOps, tx.id, entry, row);
-        }}
+        onPick={pick}
       >
+        {twin && <TwinNote twin={twin} testIdPrefix="receipt" onUse={twin.id !== receipt?.id && all.some((row) => row.id === twin.id) ? () => pick(twin) : undefined} />}
         <ReceiptShotsStep
           testIdPrefix="receipt"
           shots={shots}

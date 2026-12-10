@@ -314,6 +314,22 @@ public class ReceiptReadEndpointsTests
         Assert.Null(ReceiptReadCheck.Normalize(new ReadReceipt("Shop", null, null, 100, []), categories));
     }
 
+    /// <summary>#726: the time and the receipt's own number tell two equal purchases apart; what is neither is left out.</summary>
+    [Fact]
+    public void The_time_and_the_receipt_number_are_kept_only_when_they_are_one()
+    {
+        ReadCategory[] none = [];
+        ReadLine[] lines = [new("Melk", 1, 129, 129, "item", null)];
+        var read = ReceiptReadCheck.Normalize(new ReadReceipt("Shop", "2026-11-12", "EUR", 129, lines, "14:32:10", " 0042 / 1187 "), none)!;
+        Assert.Equal(("14:32", "0042/1187"), (read.Time, read.Number));
+        var vague = ReceiptReadCheck.Normalize(new ReadReceipt("Shop", null, null, 129, lines, "afternoon", "no number"), none)!;
+        Assert.Null(vague.Time);
+        Assert.Null(vague.Number);
+
+        var parsed = ClaudeReceiptReader.Parse("""{"merchant":"AH","date":"2026-11-12","time":"09:05","receipt_number":"T-7781","currency":"EUR","total_cents":129,"lines":[]}""")!;
+        Assert.Equal(("09:05", "T-7781"), (parsed.Time, parsed.Number));
+    }
+
     /// <summary>#710: a restaurant's service charge is a fee and a category of its own; no other line that is not a product is one.</summary>
     [Fact]
     public void A_fee_may_name_a_category_and_a_discount_or_a_deposit_may_not()

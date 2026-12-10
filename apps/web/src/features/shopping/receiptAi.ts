@@ -26,6 +26,9 @@ export interface ReadReceipt {
   totalCents: number;
   lines: ReadLine[];
   reconciled: boolean;
+  /** #726: hh:mm and the receipt's own number, when printed (absent from a server that does not read them yet) */
+  time?: string | null;
+  number?: string | null;
 }
 
 /**
