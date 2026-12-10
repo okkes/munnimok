@@ -204,6 +204,35 @@ const autoGrowNotes = (el: HTMLTextAreaElement): void => {
   el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
 };
 
+/** the card's note and each part's: one line that grows while typed */
+function CardNotesRow({
+  value,
+  testId,
+  className,
+  onChange,
+  onBlur,
+}: Readonly<{ value: string; testId: string; className: string; onChange: (value: string) => void; onBlur?: (value: string) => void }>) {
+  const { t } = useLang();
+  return (
+    <div className={`flex w-full items-start gap-2.5 py-2.5 ${className}`}>
+      <Icon name="note-text-outline" size={18} color="var(--m-ink-3)" style={{ marginTop: 8 }} />
+      <textarea
+        data-testid={testId}
+        value={value}
+        onChange={(e) => {
+          onChange(e.target.value);
+          autoGrowNotes(e.currentTarget);
+        }}
+        onBlur={onBlur ? (e) => onBlur(e.target.value) : undefined}
+        placeholder={t('tx.notesPlaceholder')}
+        rows={1}
+        className="min-w-0 flex-1 resize-none rounded-input border border-line bg-surface px-3 py-2 text-[14px] leading-snug text-ink outline-none placeholder:text-ink-4"
+      />
+      <span className="text-[11px] text-ink-4" style={{ marginTop: 10 }}>{t('tx.notes')}</span>
+    </div>
+  );
+}
+
 /** near-monthly = every gap 25–35 days; anything else stays unguessed */
 export function guessCadence(dates: readonly string[]): RecurringEvery | undefined {
   const stamps = [...new Set(dates)].sort((a, b) => a.localeCompare(b)).map((d) => Date.parse(d));
@@ -2164,21 +2193,7 @@ export function ReviewScreen() {
                 <EntryReviewRow tx={tx} />
 
                 {!multiPart && (
-                  <div className="flex w-full items-start gap-2.5 px-4 py-2.5">
-                    <Icon name="note-text-outline" size={18} color="var(--m-ink-3)" style={{ marginTop: 8 }} />
-                    <textarea
-                      data-testid="review-notes"
-                      value={noteDraft ?? tx.notes ?? ''}
-                      onChange={(e) => {
-                        setNoteDraft(e.target.value);
-                        autoGrowNotes(e.currentTarget);
-                      }}
-                      placeholder={t('tx.notesPlaceholder')}
-                      rows={1}
-                      className="min-w-0 flex-1 resize-none rounded-input border border-line bg-surface px-3 py-2 text-[14px] leading-snug text-ink outline-none placeholder:text-ink-4"
-                    />
-                    <span className="text-[11px] text-ink-4" style={{ marginTop: 10 }}>{t('tx.notes')}</span>
-                  </div>
+                  <CardNotesRow testId="review-notes" className="px-4" value={noteDraft ?? tx.notes ?? ''} onChange={setNoteDraft} />
                 )}
 
               </div>

@@ -98,6 +98,56 @@ export interface PickedLink {
   cents: number;
 }
 
+/** the part target lives on the expense side: an expense anchor's own part is the link's partId, the credit part rides
+ *  the pick; a credit anchor's own part is the creditPartId (#197) */
+export function linkEntriesFor(anchor: SpaceTx, anchorPartId: string | undefined, picks: readonly PickedLink[]): LinkEntry[] {
+  const anchorIsExpense = anchor.amountCents < 0;
+  return picks.map((pick) =>
+    anchorIsExpense
+      ? { expense: anchor, credit: pick.row, cents: pick.cents, partId: anchorPartId, creditPartId: pick.creditPartId }
+      : { expense: pick.row, credit: anchor, cents: pick.cents, partId: pick.partId, creditPartId: anchorPartId },
+  );
+}
+
+/** what was picked and waits to be written: each with its amount and an × to take it out */
+export function StagedLinkRows({
+  staged,
+  currency,
+  testIdPrefix,
+  indentCls,
+  onUnstage,
+}: Readonly<{
+  staged: readonly PickedLink[];
+  currency: string;
+  testIdPrefix: string;
+  /** lines the name up under the row's own text */
+  indentCls: string;
+  onUnstage: (key: string) => void;
+}>) {
+  const { t, lang } = useLang();
+  return (
+    <>
+      {staged.map((link) => (
+        <div
+          key={link.key}
+          className={`flex items-center gap-2 border-t border-line-2 py-1.5 pr-1 text-[13px] text-ink-2 ${indentCls}`}
+          data-testid={`${testIdPrefix}-staged-${link.row.id}`}
+        >
+          <span className="min-w-0 flex-1 truncate">{cleanBankText(link.row.merchant)}</span>
+          <span className="m-num shrink-0">{fmtCents(link.cents, currency, lang)}</span>
+          <IconButton
+            label={t('txform.reimbUnstage', { name: cleanBankText(link.row.merchant) })}
+            testId={`${testIdPrefix}-unstage-${link.row.id}`}
+            onClick={() => onUnstage(link.key)}
+          >
+            <Icon name="close" size={16} color="var(--m-ink-4)" />
+          </IconButton>
+        </div>
+      ))}
+    </>
+  );
+}
+
 const keyOf = (rowId: string, partId?: string, creditPartId?: string): string => `${rowId}|${partId ?? ''}|${creditPartId ?? ''}`;
 const amountTestId = (key: string): string => `reimb-amount-${key.split('|').filter(Boolean).join('-')}`;
 const centsOf = (pick: Pick): number => Math.max(0, parseCents(pick.text) ?? 0);
@@ -114,17 +164,9 @@ export function ReimburseLinkScreen() {
   const allTxs = useSpaceTransactions();
   const tx = useMemo(() => allTxs?.find((row) => row.id === txId), [allTxs, txId]);
   const { linkMany } = useReimburseLinks(allTxs);
-  const anchorIsExpense = (tx?.amountCents ?? 0) < 0;
   const link = (picks: readonly PickedLink[]) => {
     if (!tx) return;
-    // the part target lives on the expense side: an expense anchor takes ?part, the credit part rides the pick;
-    // a credit anchor's own part page takes ?part (#197)
-    const entries: LinkEntry[] = picks.map((pick) =>
-      anchorIsExpense
-        ? { expense: tx, credit: pick.row, cents: pick.cents, partId, creditPartId: pick.creditPartId }
-        : { expense: pick.row, credit: tx, cents: pick.cents, partId: pick.partId, creditPartId: partId },
-    );
-    linkMany(entries);
+    linkMany(linkEntriesFor(tx, partId, picks));
     // replace, not back: back from the detail must not resurface a stale picker
     void navigate({ to: '/transactions/$txId', params: { txId }, search: partId ? { part: partId } : {}, replace: true });
   };
