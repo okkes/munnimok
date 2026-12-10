@@ -5,13 +5,29 @@ using Munni.Api.Data;
 
 namespace Munni.Api.Connectors;
 
-// hourly; syncs every session whose bundle the relay keeps (a household agent's pointer, an open-banking consent)
-// on the provider's own interval (docs/connectors/relay.md)
+// hourly, and at once when a consent was kept; syncs every session whose bundle the relay keeps (a household agent's
+// pointer, an open-banking consent) on the provider's own interval (docs/connectors/relay.md)
 public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, TimeProvider time, ILogger<ConnectorScheduleService> logger) : BackgroundService
 {
     internal TimeSpan JobPatience { get; set; } = TimeSpan.FromMinutes(10);
 
     internal TimeSpan JobPoll { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>The first cycle waits for the api to finish starting.</summary>
+    internal TimeSpan StartDelay { get; set; } = TimeSpan.FromMinutes(2);
+
+    internal TimeSpan Cadence { get; set; } = TimeSpan.FromHours(1);
+
+    private readonly SemaphoreSlim _wake = new(0, 1);
+    private readonly Lock _wakeGate = new();
+    private int _wakes;
+    private int _cycles;
+
+    /// <summary>Cycles asked for ahead of the hour.</summary>
+    internal int Wakes => Volatile.Read(ref _wakes);
+
+    /// <summary>Cycles the loop ran.</summary>
+    internal int Cycles => Volatile.Read(ref _cycles);
 
     /// <summary>A rate-limited refusal without a retry-after: the party's day, as the api's fetch service stood down.</summary>
     internal static readonly TimeSpan RateLimitStandDown = TimeSpan.FromHours(12);
@@ -29,14 +45,33 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
 
     private sealed record Pass(string? Since, string? Until, string Trigger);
 
+    private sealed record Cycle(ConnectorRelay Relay, ConnectorSyncService Sync, int RunsPerDay);
+
+    /// <summary>Asks for a cycle now: a party the relay alone fetches waits on it for its first fetch.</summary>
+    public void Wake()
+    {
+        lock (_wakeGate)
+        {
+            _wakes++;
+            if (_wake.CurrentCount == 0) _wake.Release();
+        }
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromHours(1));
-        await Task.Delay(TimeSpan.FromMinutes(2), stoppingToken);
-        do
+        await Task.Delay(StartDelay, stoppingToken);
+        while (!stoppingToken.IsCancellationRequested)
         {
             await CycleAsync(stoppingToken);
-        } while (await timer.WaitForNextTickAsync(stoppingToken));
+            Interlocked.Increment(ref _cycles);
+            await _wake.WaitAsync(Cadence, stoppingToken);
+        }
+    }
+
+    public override void Dispose()
+    {
+        _wake.Dispose();
+        base.Dispose();
     }
 
     internal async Task CycleAsync(CancellationToken stoppingToken)
@@ -86,7 +121,12 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
     {
         using var scope = scopeFactory.CreateScope();
         var relay = scope.ServiceProvider.GetRequiredService<ConnectorRelay>();
-        var sync = scope.ServiceProvider.GetRequiredService<ConnectorSyncService>();
+        var cycle = new Cycle(
+            relay,
+            scope.ServiceProvider.GetRequiredService<ConnectorSyncService>(),
+            (scope.ServiceProvider.GetService<ConnectorOptions>() ?? new ConnectorOptions()).BankRunsPerDay);
+        // two days back: a bank day ahead of UTC or behind it stays countable
+        await BankFetchBudget.PruneAsync(relay.Db, DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime).AddDays(-2), ct);
         var due = await relay.Db.ConnectorSessions
             .Where(s => s.KeptBundle != null && s.State == "active")
             .OrderBy(s => s.LastScheduledSyncAt)
@@ -95,11 +135,61 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
         foreach (var row in due)
         {
             var manifest = await relay.Catalogue.ProviderAsync(relay.Client, row.Provider, ct);
-            if (manifest is null || !IsDue(row, manifest, await ZoneOfAsync(relay.Db, row, manifest, ct))) continue;
-            ran++;
-            await RunAsync(relay, sync, row, ct);
+            if (manifest is null) continue;
+            var zone = await ZoneOfAsync(relay.Db, row, manifest, ct);
+            var started = ConnectorRelayEndpoints.FetchedByServer(manifest)
+                ? await BudgetedAsync(cycle, row, manifest, zone, ct)
+                : await UnbudgetedAsync(cycle, row, manifest, zone, ct);
+            if (started) ran++;
         }
         return ran;
+    }
+
+    private async Task<bool> UnbudgetedAsync(Cycle cycle, ConnectorSession row, JsonObject manifest, TimeZoneInfo zone, CancellationToken ct)
+    {
+        if (!IsDue(row, manifest, zone)) return false;
+        await RunAsync(cycle, row, null, ct);
+        return true;
+    }
+
+    // a party whose banks allow a handful of fetches a day: one run a night; the older history a run of its own, after
+    // that night's and only while half the day is left, so a reconnect still has slots; nothing past the day's budget
+    private async Task<bool> BudgetedAsync(Cycle cycle, ConnectorSession row, JsonObject manifest, TimeZoneInfo zone, CancellationToken ct)
+    {
+        var now = time.GetUtcNow();
+        var day = BankFetchBudget.DayOf(now, zone);
+        var due = IsDue(row, manifest, zone);
+        if (!due && !BackfillWaits(row, day, zone)) return false;
+        var spent = await BankFetchBudget.SpentAsync(cycle.Relay.Db, row, day, ct);
+        if (!due)
+        {
+            if (spent * 2 >= cycle.RunsPerDay) return false;
+            await BackfillRunAsync(cycle, row, day, ct);
+            return true;
+        }
+        if (spent >= cycle.RunsPerDay)
+        {
+            row.ScheduleNotBefore = BankFetchBudget.NextDay(now, zone);
+            await cycle.Relay.Db.SaveChangesAsync(ct);
+            logger.LogWarning(
+                "a scheduled fetch of {Provider} waits for the bank's next day: {Spent} of {Limit} runs spent", row.Provider, spent, cycle.RunsPerDay);
+            return false;
+        }
+        await RunAsync(cycle, row, day, ct);
+        return true;
+    }
+
+    // after the night's own run of the same bank day: an older pass never spends a day's slots before that night does
+    private bool BackfillWaits(ConnectorSession row, DateOnly day, TimeZoneInfo zone) =>
+        row is { BackfillUntil: not null, LastScheduleError: null, LastScheduledSyncAt: { } last }
+        && (row.ScheduleNotBefore is not { } notBefore || time.GetUtcNow() >= notBefore)
+        && BankFetchBudget.DayOf(last, zone) == day;
+
+    private async Task BackfillRunAsync(Cycle cycle, ConnectorSession row, DateOnly day, CancellationToken ct)
+    {
+        await BackfillAsync(cycle.Sync, row, cycle.Relay.Minter.For(row.UserId), ct);
+        await BankFetchBudget.CountAsync(cycle.Relay.Db, row, day, ct);
+        await cycle.Relay.Db.SaveChangesAsync(ct);
     }
 
     // a session that never ran is due at once; catch-up: a restart in the preferred hour used to cost a whole night
@@ -131,14 +221,31 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
         return BankZones.ZoneFor(iban ?? manifest.Text("country"));
     }
 
-    private async Task RunAsync(ConnectorRelay relay, ConnectorSyncService sync, ConnectorSession row, CancellationToken ct)
+    /// <summary>The night's run; <paramref name="day"/> is the bank day it counts on, null for a party without a daily budget.</summary>
+    private async Task RunAsync(Cycle cycle, ConnectorSession row, DateOnly? day, CancellationToken ct)
     {
-        var subject = relay.Minter.For(row.UserId);
+        var subject = cycle.Relay.Minter.For(row.UserId);
         var since = row.LastScheduledSyncAt is { } last
             ? DateOnly.FromDateTime(last.UtcDateTime).AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             : null;
         row.LastScheduledSyncAt = time.GetUtcNow();
         row.ScheduleNotBefore = null;
+        await MainPassAsync(cycle.Sync, row, subject, since, ct);
+
+        if (day is { } counted)
+        {
+            await BankFetchBudget.CountAsync(cycle.Relay.Db, row, counted, ct);
+        }
+        // one pass over older history per run, after a run that went through (#460)
+        else if (row is { BackfillUntil: not null, State: "active", KeptBundle: not null, LastScheduleError: null })
+        {
+            await BackfillAsync(cycle.Sync, row, subject, ct);
+        }
+        await cycle.Relay.Db.SaveChangesAsync(ct);
+    }
+
+    private async Task MainPassAsync(ConnectorSyncService sync, ConnectorSession row, string subject, string? since, CancellationToken ct)
+    {
         try
         {
             var pass = new Pass(since, null, ScheduleTrigger);
@@ -172,13 +279,6 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
             logger.LogError(ex, "scheduled connector sync of {Provider} failed", row.Provider);
             row.LastScheduleError = InternalCode;
         }
-
-        // one pass over older history per run, after a run that went through (#460)
-        if (row is { BackfillUntil: not null, State: "active", KeptBundle: not null, LastScheduleError: null })
-        {
-            await BackfillAsync(sync, row, subject, ct);
-        }
-        await relay.Db.SaveChangesAsync(ct);
     }
 
     private sealed record PassEnd(

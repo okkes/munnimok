@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
@@ -18,7 +17,6 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
 {
     private const string Consent = MockBankConsentAdapter.ProviderId;
     private const string Admin = "openid profile admin";
-    private const string ReturnUrl = "https://app.test/gc-callback";
 
     [Fact]
     public async Task A_consent_is_kept_by_the_relay_and_the_scheduler_fetches_it_without_a_device_in_the_banks_hour()
@@ -574,43 +572,8 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
         Assert.Empty(TrackedBy(lastId));
     }
 
-    private async Task<(string SessionId, Guid UserId)> ConnectAsync(string sub, string connectionId)
-    {
-        using var client = factory.ClientFor(sub);
-        using var response = await client.PostAsJsonAsync($"/connectors/{Consent}/login", new
-        {
-            connectionId,
-            inputs = new Dictionary<string, string> { ["country"] = "NL", ["institution"] = MockBankConsentAdapter.Institution },
-            config = new Dictionary<string, string> { ["return_url"] = ReturnUrl },
-        });
-        var view = await response.Content.ReadFromJsonAsync<JsonObject>();
-        Assert.True(response.StatusCode is HttpStatusCode.OK or HttpStatusCode.Accepted, view!.ToJsonString());
-        var sessionId = view["sessionId"]!.GetValue<string>();
-
-        var awaiting = await AwaitStateAsync(client, sessionId, "awaiting_input");
-        var challenge = Assert.IsType<JsonObject>(awaiting["challenge"]);
-        Assert.Equal("redirect", challenge["type"]!.GetValue<string>());
-        Assert.Equal(ReturnUrl + "*", challenge["returnPattern"]!.GetValue<string>());
-        var code = challenge["code"]!.GetValue<string>();
-        using var answered = await client.PostAsJsonAsync($"/connectors/{Consent}/login/{sessionId}/answer",
-            new { challengeId = challenge["id"]!.GetValue<string>(), value = $"{ReturnUrl}?ref={code}" });
-        Assert.True(answered.IsSuccessStatusCode, await answered.Content.ReadAsStringAsync());
-        await AwaitStateAsync(client, sessionId, "active");
-        return (sessionId, factory.Read(db => db.Users.Single(u => u.Sub == sub).Id));
-    }
-
-    private static async Task<JsonObject> AwaitStateAsync(HttpClient client, string sessionId, string state)
-    {
-        JsonObject? last = null;
-        for (var i = 0; i < 150; i++)
-        {
-            last = await client.GetFromJsonAsync<JsonObject>($"/connectors/{Consent}/login/{sessionId}");
-            if (last!["state"]?.GetValue<string>() == state) return last;
-            await Task.Delay(100);
-        }
-        Assert.Fail($"session never reached '{state}': {last?.ToJsonString()}");
-        throw new UnreachableException();
-    }
+    private Task<(string SessionId, Guid UserId)> ConnectAsync(string sub, string connectionId) =>
+        ConsentConnect.ConnectAsync(factory, sub, connectionId);
 
     private async Task PatchAsync(string sessionId, Action<ConnectorSession> patch)
     {

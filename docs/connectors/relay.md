@@ -17,6 +17,7 @@ one stream the app already holds. This page is written from that code.
 | `M2mAppId`, `M2mAppSecret`, `Audience` | Production transport: a Logto machine-to-machine application minting a client-credentials token for the connector's audience (`Auth:Authority` names the issuer). Required when `DevKey` is empty. The token is minted once and reused until a minute before it expires. |
 | `AgentPublicUrl` | Where a household agent dials in from the outside, as the platform publishes it. Absent, enrollment answers a code with no address and the app says household agents are not offered here. |
 | `LoginsPerHour`, `SyncsPerHour` | Per-user budgets on the two calls that reach a party (defaults 20 and 60 since 5.7.1: four connections syncing on every app open spent twelve within the hour), on top of the connector's own per-provider interval. |
+| `BankRunsPerDay` | #238: the fetch runs a party fetched by the relay alone (server custody: the open-banking aggregators) may make per account and bank day — connect, nightly and older history together (default 4, as few as such banks allow). The API test host raises it, as its stand-in banks hand everyone the same IBANs. |
 | `TimeoutSeconds` | One call's ceiling (default 60; a fetch waits at most 25 s at the control plane before it answers 202). |
 | `OfferFixtures` | Whether the app's catalogue offers the platform's stand-in parties (`fixture` manifests, the mocks; #526). Off by default: `GET /connectors/providers` leaves them out and a login to one answers `unsupported_resource`. The lab's bench reaches them through its own door either way; the API test host turns it on. |
 
@@ -106,7 +107,10 @@ the accounts it reaches — so the relay keeps those bundles
 followed through every rotation) and `ConnectorScheduleService` drives
 them the way the api's own open-banking service once did:
 
-- an hourly tick over every kept and active session; a session runs when
+- an hourly tick over every kept and active session — and one at once
+  when the relay keeps a server-custody consent (#238: the app never
+  fetches such a party, so its first fetch is this one; the loop starts
+  two minutes after the api); a session runs when
   the provider fetches unattended, its own `min_interval_seconds` has
   passed since the last scheduled run, no `retryAfterSeconds` a
   `rate_limited` refusal set stands (`ScheduleNotBefore`; a refusal without
@@ -131,11 +135,27 @@ them the way the api's own open-banking service once did:
   that went through, ONE pass over it follows, declared as
   `X-Connector-Trigger: backfill` — the control plane holds those to the
   party's interval on a clock of their own, so a party sees the schedule's
-  pass and one older pass per interval (an open-banking consent: two
-  unattended reads a night where PSD2 allows four). Its refusals leave the
+  pass and one older pass per interval. Its refusals leave the
   backfill for the next run; only one the person must act on touches the
-  session. The app does the same right away while the person is there
-  (attended: up to ten passes a sync, see client.md);
+  session. For client and agent custody the app does the same right away
+  while the person is there (attended: up to ten passes a sync, see
+  client.md);
+- a server-custody party (#238: Enable Banking, GoCardless — their banks
+  allow as few as four fetches per account a day, and GoCardless counts
+  every endpoint) is fetched by this scheduler alone and within a budget:
+  every run — the one at connect, the night's, an older pass — counts once
+  for every account the connection reaches on the bank's calendar day
+  (`BankFetchDays`: provider, account reference, day, count; the bank's
+  zone as above, as no party states its window; days past are pruned). A
+  night makes ONE run; the older pass is a run of its own in a later tick,
+  only after that night's run of the same bank day and only while the most
+  any of its accounts spent is under half of `BankRunsPerDay` — so it never
+  takes the slots a reconnect needs and never runs in a day before that
+  day's night. A night whose accounts already spent the day's budget waits
+  for the bank's next midnight (`ScheduleNotBefore`) and logs the counts,
+  never the person or the account. A run calls each bank endpoint once:
+  the details while unlearned, the balance with the accounts, the
+  transactions (adapters.md);
 - a refusal the person must act on (`session_expired`,
   `invalid_credentials`, `mfa_failed`, `consent_expired`,
   `unsupported_resource`, `agent_revoked`) drops the kept bundle and marks
