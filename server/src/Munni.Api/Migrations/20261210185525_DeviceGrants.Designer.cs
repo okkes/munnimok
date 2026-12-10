@@ -12,7 +12,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace Munni.Api.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20261210165157_DeviceGrants")]
+    [Migration("20261210185525_DeviceGrants")]
     partial class DeviceGrants
     {
         /// <inheritdoc />
@@ -20,10 +20,70 @@ namespace Munni.Api.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
+
+            modelBuilder.Entity("Munni.Api.Accounts.AccountSource", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AccountEntityId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ConnectionId")
+                        .HasColumnType("text");
+
+                    b.Property<DateOnly?>("CountsFrom")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly?>("CountsUntil")
+                        .HasColumnType("date");
+
+                    b.Property<string>("FeedSpaceId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("LastFetchAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Proof")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("ProvenAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("FeedSpaceId", "AccountEntityId", "UserId", "Provider", "ConnectionId")
+                        .IsUnique();
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("FeedSpaceId", "AccountEntityId", "UserId", "Provider", "ConnectionId"), false);
+
+                    b.ToTable("AccountSources");
+                });
 
             modelBuilder.Entity("Munni.Api.Accounts.FeedOwner", b =>
                 {
@@ -35,6 +95,9 @@ namespace Munni.Api.Migrations
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<long?>("ReadCapSeq")
+                        .HasColumnType("bigint");
 
                     b.HasKey("FeedSpaceId", "UserId");
 
@@ -141,6 +204,27 @@ namespace Munni.Api.Migrations
                         .IsUnique();
 
                     b.ToTable("SpaceStoreLinks");
+                });
+
+            modelBuilder.Entity("Munni.Api.Connectors.BankFetchDay", b =>
+                {
+                    b.Property<string>("Provider")
+                        .HasColumnType("text");
+
+                    b.Property<string>("AccountRef")
+                        .HasColumnType("text");
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date");
+
+                    b.Property<int>("Count")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Provider", "AccountRef", "Day");
+
+                    b.HasIndex("Day");
+
+                    b.ToTable("BankFetchDays");
                 });
 
             modelBuilder.Entity("Munni.Api.Connectors.ConnectorAccountRef", b =>
