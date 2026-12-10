@@ -60,6 +60,7 @@ omitted.
 | `GET /canaries`, `PUT /providers/{id}/canary`, `DELETE /providers/{id}/canary` | the operator's own connections that prove a provider still works |
 | `POST /canaries/{id}/run` | #441 L1: the canary now, not on its next due minute — the view names the job to follow; refused while its last run is still in flight or the provider is paused |
 | `GET /jobs`, `GET /jobs/{jobId}` | #441 L1: the history, newest first, narrowed by `provider`, `subject`, `session`, `agent` (#441 L4: the machine that ran it, kept on the row as `agent_id` after the lease ends — the inline runner is `agt_inline`), `state`, `kind`, `trigger` (`user`, `schedule`, `lab`, `canary`, `none`), `code`, `since`, `before` and `limit` (100, up to 500; `truncated` says when the limit cut the list); every column that says what happened — the progress, attempts, the agent, the error with its operator detail, the notes, the validated params and config, what it left behind (`artifacts`: `none`, `pending`, `retained`, with `dom_digest` and `has_screenshot` once retained) — and none of the ones that say what was typed: inputs and material have no field on this view |
+| `POST /sessions/ran-on` | `session_ids` (at most 500) → `{ sessions: [{ session_id, ran_on? }] }`, every asked session once: `own_machine` when any of its succeeded runs was on a machine a person enrolled, `environment` when every one was the platform's own, absent when none tells (no succeeded run, a machine whose enrolment names nobody, an unknown session). For a consumer placing runs it collected before results carried `ran_on` (see Records) |
 | `GET /jobs/{jobId}/artifacts/screenshot` | the picture a failed run left, once retained (PNG, never cached); `unsupported_resource` while pending, once declined, or when none was taken |
 | `GET /jobs/{jobId}/trace`, `GET /jobs/{jobId}/trace/digest`, `DELETE /jobs/{jobId}/trace` | #441 L3: a run's recording — the trace as JSON (`entries[]` with `seq`, `at_ms`, `kind` ∈ navigation/request/response/console/dom/note, `via` ∈ browser/http, method, url, status, `resource_type`, `content_type`, size, `headers[]`, a text body cut at 64 KiB, a document snapshot cut at 256 KiB; `cookies[]` as name, domain, path, flags, expiry, `value_length` and `value_hash` — never a value; `truncated`/`dropped` when the book ran out of room), `digest.md` as `text/markdown` (pages, the calls worth reading with the shape of every JSON answer, forms by field name, the jar, the console), and the delete (204, 404). Every header, field and query value whose name says secret reads `«redacted:n»`; every value the run was handed as a credential or session material is masked wherever it appeared. Kept `ArtifactRetentionDays` (30), then swept; `trace` on the job view summarises it |
 | `GET /health` | per-provider health off the month's jobs: windows `24h`, `7d`, `30d` with outcomes, open runs, failures by code, runs by trigger and the people affected (distinct sessions of people's runs that failed — lab and canary runs are the operator's); the last success and failure, sessions by state, the canary's last word, the reports to read and the pictures still waiting on a person |
@@ -133,7 +134,13 @@ it, and a challenge nobody answered fails the job `mfa_timeout`.
 ## Records
 
 A fetch page is `{ resource, data: { items: [...] }, cursor, complete, notes,
-session? }`. Items are the kit's normalisation records, one shape per
+session?, ran_on? }`. `ran_on` says where the run ran, read off how its machine
+was enrolled and never off the class an agent declares on its heartbeats:
+`environment` (the control plane's inline runner, the operator's fleet, a
+hosted private slot) or `own_machine` (an agent a person enrolled with their own
+code); absent when the run reached no machine or the machine's enrolment names
+nobody. A job view carries the same field for its job, a session view for the
+session's latest run. Items are the kit's normalisation records, one shape per
 resource as the catalogue's `returns` says: `account`, `transaction`,
 `receipt` (lines, totals, an optional invoice document), `credit_registration`
 (BKR), `student_debt` (DUO). Their schemas are in the OpenAPI document under
