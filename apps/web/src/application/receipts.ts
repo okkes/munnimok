@@ -46,6 +46,12 @@ async function dropFiles(repo: Repo, spaceId: string, fileIds: readonly string[]
   }
 }
 
+/** the parts after the first, as the receipt names them: one picture where there were several clears the field */
+function morePictures(next: string[] | undefined, before: string[] | undefined): Pick<ReceiptRow, 'moreImageIds'> {
+  if (next) return { moreImageIds: next };
+  return before ? { moreImageIds: null as never } : {};
+}
+
 export interface ReceiptOps {
   /** resolves to the id of the link that ties the new receipt (the space's own) to the payment */
   attachPhoto: (tx: Pick<SpaceTx, 'id' | 'date' | 'merchant' | 'amountCents'>, pictures: ReceiptPictures) => Promise<string>;
@@ -61,6 +67,9 @@ export interface ReceiptOps {
   ) => Promise<void>;
   /** #648: the pictures go, the receipt and its lines stay — on every device, and out of the server's log */
   removePhoto: (receipt: ReceiptRef) => Promise<void>;
+  /** #721: new pictures take the old ones' place; the receipt, its links and what was read stay until a reading
+   *  replaces it. Answers the pictures as stored, for that reading */
+  replacePhotos: (receipt: ReceiptRef, pictures: ReceiptPictures) => Promise<string[]>;
   /** #567: kept so the sheet reopens as it was left and the next receipt learns from it */
   setPicks: (linkId: string, txId: string, picks: ReceiptPick[]) => Promise<void>;
   /** a receipt attached elsewhere is attached here as well; the other transactions keep it */
@@ -144,9 +153,24 @@ export function useReceiptOps(): ReceiptOps {
       const fileIds = receiptImageIds(row);
       if (fileIds.length === 0) return;
       await repo.batch(async () => {
-        await repo.upsert('receipt', receipt.spaceId, receipt.id, { imageId: null as never, ...(row?.moreImageIds ? { moreImageIds: null as never } : {}) });
+        await repo.upsert('receipt', receipt.spaceId, receipt.id, { imageId: null as never, ...morePictures(undefined, row?.moreImageIds) });
         await dropFiles(repo, receipt.spaceId, fileIds);
       });
+    },
+    replacePhotos: async (receipt, pictures) => {
+      const row = await store.get('receipt', receipt.id);
+      const images = await storedPictures(pictures);
+      if (row?.deleted !== 0 || images.length === 0) return [];
+      const before = receiptImageIds(row);
+      // under new names: the old files are emptied and removed (out of the server's log), never written over
+      const take = repo.newId();
+      await repo.batch(async () => {
+        const fields = await writeReceiptPhotos(repo, receipt.spaceId, receipt.id, images, (index) => `image:${take}:${index}`);
+        await repo.upsert('receipt', receipt.spaceId, receipt.id, { imageId: fields.imageId, ...morePictures(fields.moreImageIds, row.moreImageIds) });
+        await dropFiles(repo, receipt.spaceId, before);
+      });
+      void logActivity(store, repo, spaceId, 'receiptRetake', row.merchant);
+      return images;
     },
     setPicks: async (linkId, txId, picks) => {
       const link = await store.get('receiptLink', linkId);

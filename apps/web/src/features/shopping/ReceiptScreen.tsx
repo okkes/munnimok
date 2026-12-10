@@ -22,6 +22,7 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { TxRow } from '@/ui/TxRow';
 import { ReceiptAiRead } from './ReceiptAiRead';
+import { ReceiptRetake } from './ReceiptRetake';
 import { CategoriseDoor, PhotoCleanupDoor, ShareScansDoor } from './ReceiptDoors';
 import { uncategorisedNames } from '@/domain/receiptCats';
 import { ReceiptFacts } from './ReceiptFacts';
@@ -283,6 +284,8 @@ export function ReceiptScreen({
                 onRead={(outcome) => keepRead(receiptOps, fileByReceipt, entry, outcome)}
               />
             )}
+            {/* a key of its own: the body beside it is keyed by the receipt's id */}
+            {readable && <ReceiptRetake key={`retake:${receipt.id}`} entry={entry} aiReader={aiReader} />}
             {scope === 'space' && photoBorn && !spaceLocked && !aiReader && !receipt.items?.length && connectorsAvailable() && (
               <>
                 <Button variant="outline" className="w-full" data-testid="receipt-read-items" disabled={ocrState === 'busy'} onClick={() => void readItems()}>

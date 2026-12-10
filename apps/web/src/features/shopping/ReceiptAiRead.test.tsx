@@ -88,6 +88,7 @@ describe('reading a receipt photo', () => {
     for (const [answer, text] of outcomes) {
       read.mockResolvedValueOnce(reply(answer));
       fireEvent.click(button);
+      fireEvent.click(await screen.findByTestId('receipt-ai-again-yes'));
       await waitFor(() => expect(screen.getByTestId('receipt-ai-note').getAttribute('data-state')).toBe(answer.state));
       expect(screen.getByTestId('receipt-ai-note').textContent).toMatch(text);
     }
@@ -100,6 +101,7 @@ describe('reading a receipt photo', () => {
     expect(screen.queryByTestId('receipt-ai-on')).toBeNull();
     const reads = read.mock.calls.length;
     fireEvent.click(button);
+    fireEvent.click(await screen.findByTestId('receipt-ai-again-yes'));
     expect(await screen.findByTestId('receipt-ai-ask')).toBeTruthy();
     expect(read.mock.calls).toHaveLength(reads);
   });
@@ -185,6 +187,25 @@ describe('reading a receipt photo', () => {
     fireEvent.click(await screen.findByTestId('card-read'));
     expect((await screen.findByTestId('card-note')).getAttribute('data-state')).toBe('unreadable');
     expect(screen.queryByTestId('receipt-ai-on')).toBeNull();
+  });
+
+  it('#721: reading again says first that it replaces the lines and what was corrected by hand; Cancel sends nothing', async () => {
+    receiptAi.setReceiptAiChoice('yes');
+    const read = vi.spyOn(receiptAi, 'readReceiptPhotos').mockResolvedValue(reply({}));
+    const onRead = vi.fn(async () => undefined);
+    renderWithData(<ReceiptAiRead variant="row" testIdPrefix="card" images={[PHOTO]} hasItems onRead={onRead} />);
+
+    fireEvent.click(await screen.findByTestId('card-read'));
+    expect(screen.getByTestId('card-again-ask').textContent).toMatch(/Replace what was read\?.*corrections you made by hand go too/);
+    fireEvent.click(screen.getByTestId('card-again-no'));
+    expect(screen.queryByTestId('card-again-ask')).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('card-read'));
+    fireEvent.click(screen.getByTestId('card-again-yes'));
+    await waitFor(() => expect(onRead).toHaveBeenCalledTimes(1));
+    expect(read.mock.calls[0][0]).toEqual([PHOTO]);
+    expect(screen.queryByTestId('card-again-ask')).toBeNull();
   });
 
   it('#648: a long receipt folds inside a transaction: the first lines, then all of them on a tap', async () => {
