@@ -65,7 +65,11 @@ history. The account record names its `institution` — the lookup's own
 value — so a consumer shows the same logo on the account row. GoCardless
 also answers the operator's inventory (every consent on the aggregator
 account, with the environment that made it) and reports its per-account
-daily budget as the party's quota. A pass over older history (#460) sends
+daily budget as the party's quota. Both parties count each endpoint per
+account per day (as few as four), so a pass calls each one once: the
+details while unlearned, the balance with the `accounts` resource only,
+the transactions with `transactions` (whose accounts carry no balance; the
+consumer keeps the last one). A pass over older history (#460) sends
 its `until` as `date_to` to both and leaves today's pending rows out;
 Enable Banking's continuation walk stops at ten pages, and a walk stopped
 there with a page still offered is reported partial rather than whole.

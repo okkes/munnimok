@@ -219,7 +219,7 @@ public sealed class GoCardlessAdapterTests
     }.ToMaterial();
 
     [Fact]
-    public async Task A_fetch_reads_details_once_balances_always_and_keeps_the_identities_the_ingest_keys_on()
+    public async Task A_fetch_reads_details_once_the_balance_with_the_accounts_only_and_keeps_the_identities_the_ingest_keys_on()
     {
         var wire = Wire();
         using var ctx = new FakeJobContext(wire) { Material = Consent(detailed: false) };
@@ -257,8 +257,9 @@ public sealed class GoCardlessAdapterTests
         Assert.True(transactions.Complete);
         Assert.Contains(next.Notes, n => n.Contains("1 row(s)", StringComparison.Ordinal));
         Assert.Null(transactions.RefreshedMaterial);
+        Assert.Null(Assert.Single(transactions.Accounts).Balance);
         Assert.Equal(1, wire.Count("GET", "/accounts/acc1/details/"));
-        Assert.Equal(2, wire.Count("GET", "/accounts/acc1/balances/"));
+        Assert.Equal(1, wire.Count("GET", "/accounts/acc1/balances/"));
 
         var quota = Assert.Single(next.Quotas);
         Assert.Equal(4, quota.Limit);
@@ -329,7 +330,7 @@ public sealed class GoCardlessAdapterTests
         Assert.Equal(["int2", "txid1", "pending:p1"], transactions.Transactions.Select(t => t.ExternalId));
         Assert.Null(Assert.Single(transactions.Accounts).Balance);
         Assert.True(transactions.Complete);
-        Assert.Equal(2, limited.Count("GET", "/accounts/acc1/balances/"));
+        Assert.Equal(1, limited.Count("GET", "/accounts/acc1/balances/"));
     }
 
     [Fact]
