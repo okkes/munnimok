@@ -83,6 +83,14 @@ describe('reconcilePlan (linked is the truth, in-between dates only)', () => {
     expect(tied.mismatched.map((r) => r.importRef)).toEqual(['ing:t']);
   });
 
+  it('identical payments pair as many as the file holds: two file rows against three alike bank rows keep both stories', () => {
+    const flank = [row({ importRef: 'REF-0', date: '2026-05-01', amountCents: -1 }), row({ importRef: 'REF-9', date: '2026-07-01', amountCents: -1 })];
+    const alike = (id: string, importRef: string) => row({ id, importRef, date: '2026-06-05', amountCents: -350, merchant: 'PARKING' });
+    const plan = reconcilePlan([...flank, alike('b3', 'REF-P3'), alike('b1', 'REF-P1'), alike('b2', 'REF-P2'), alike('f2', 'ing:p2'), alike('f1', 'ing:p1')]);
+    expect(plan.matches.map((m) => [m.imported.id, m.linked.id])).toEqual([['f2', 'b2'], ['f1', 'b1']]);
+    expect(plan.mismatched).toEqual([]);
+  });
+
   it('an ING card’s rows may lie two weeks apart', () => {
     const rows = [
       row({ importRef: 'REF-0', date: '2026-05-01', amountCents: -1 }),

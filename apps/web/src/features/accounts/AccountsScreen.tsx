@@ -16,6 +16,7 @@ import { takeAccountOpenHandoff } from './openHandoff';
 import { BANK_KINDS, ConnectionHub } from '@/features/connectors/ConnectionsScreen';
 import { takeCatalogueIntent } from '@/features/connectors/catalogueIntent';
 import { useQuery } from '@/db/useQuery';
+import { isShownRow } from '@/db/joined';
 import { AddAccountChooser } from './AddAccountChooser';
 import { institutionLogoUrl } from './useInstitutionLogos';
 import { useLang } from '@/i18n';
@@ -582,7 +583,7 @@ export function AccountsScreen() {
     const { isImportedRow, isLinkedRow } = await import('@/domain/reconcile');
     const byAccount = new Map<string, { linked: boolean; imported: number }>();
     for (const tx of await store.allRows('transaction')) {
-      if (tx.deleted !== 0 || !tx.importRef) continue;
+      if (!isShownRow(tx) || !tx.importRef) continue;
       const entry = byAccount.get(tx.accountId) ?? { linked: false, imported: 0 };
       if (isLinkedRow(tx)) entry.linked = true;
       else if (isImportedRow(tx)) entry.imported++;

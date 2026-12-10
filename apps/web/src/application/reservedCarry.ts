@@ -1,6 +1,6 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import { spaceAccountLinks, visibleTransactions } from '@/db/joined';
+import { isShownRow, spaceAccountLinks, visibleTransactions } from '@/db/joined';
 import type { SpaceTx } from '@/db/joined';
 import type { TransactionRow, TxMetaRow } from '@/db/types';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
@@ -49,7 +49,7 @@ async function feedRows(store: StorageBackend, spaceId: string): Promise<{ gone:
     for (const row of await store.bySpace('transaction', link.feedSpaceId)) {
       if (row.accountId !== link.accountId) continue;
       if (row.pending === 1 && row.deleted === 1) gone.set(row.id, { raw: row });
-      else if (row.pending !== 1 && row.deleted === 0) booked.set(row.accountId, [...(booked.get(row.accountId) ?? []), row]);
+      else if (row.pending !== 1 && isShownRow(row)) booked.set(row.accountId, [...(booked.get(row.accountId) ?? []), row]);
     }
   }
   return { gone, booked };
