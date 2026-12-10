@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Munni.Api.Accounts;
+using Munni.Api.Auth;
 using Munni.Api.Connectors;
 using Munni.Api.Push;
 using Munni.Api.Social;
@@ -25,6 +26,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<AppSetting> AppSettings => Set<AppSetting>();
     public DbSet<ConnectionSyncDevice> ConnectionSyncDevices => Set<ConnectionSyncDevice>();
     public DbSet<UserDevice> UserDevices => Set<UserDevice>();
+    public DbSet<RevokedGrant> RevokedGrants => Set<RevokedGrant>();
     public DbSet<ConnectionCipher> ConnectionCiphers => Set<ConnectionCipher>();
     public DbSet<Split> Splits => Set<Split>();
     public DbSet<SplitMember> SplitMembers => Set<SplitMember>();
@@ -99,6 +101,15 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         {
             // the same physical device can serve several accounts
             e.HasKey(x => new { x.UserId, x.Id });
+            e.Property(x => x.GrantId).HasMaxLength(DeviceGrants.MaxIdLength);
+            e.Property(x => x.SessionUid).HasMaxLength(DeviceGrants.MaxIdLength);
+        });
+        modelBuilder.Entity<RevokedGrant>(e =>
+        {
+            e.HasKey(x => x.GrantId);
+            e.Property(x => x.GrantId).HasMaxLength(DeviceGrants.MaxIdLength);
+            e.Property(x => x.SessionUid).HasMaxLength(DeviceGrants.MaxIdLength);
+            e.HasIndex(x => x.EndedAt);
         });
         modelBuilder.Entity<Friendship>(e =>
         {
@@ -335,6 +346,23 @@ public class UserDevice
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset LastSeenAt { get; set; }
     public DateTimeOffset? RevokedAt { get; set; }
+    /// <summary>the sign-in service's grant the device last called with (the token's munni_grant claim)</summary>
+    public string? GrantId { get; set; }
+    /// <summary>the sign-in service's session that authorised that grant (the token's munni_session claim)</summary>
+    public string? SessionUid { get; set; }
+}
+
+// a disconnected device's grant: refused at the api at once, ended at the sign-in service when it answers
+public class RevokedGrant
+{
+    public required string GrantId { get; set; }
+    public Guid UserId { get; set; }
+    public string? SessionUid { get; set; }
+    public DateTimeOffset RevokedAt { get; set; }
+    /// <summary>when the sign-in service confirmed the grant and its session are gone; null = still to be retried</summary>
+    public DateTimeOffset? EndedAt { get; set; }
+    public int Attempts { get; set; }
+    public DateTimeOffset? RetryAt { get; set; }
 }
 
 // public key plus the Connection Sync Key wrapped to it (null until another device approves)

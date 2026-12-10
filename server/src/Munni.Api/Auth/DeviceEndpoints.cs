@@ -14,7 +14,7 @@ public sealed record DeviceDto(
 public sealed record RenameDeviceRequest(string Name);
 
 // disconnect = wipe: a revoked device wipes itself on its next request.
-// enforcement and last-seen stamping live in UserResolution.TouchDeviceAsync
+// enforcement and last-seen stamping live in UserResolution.TouchDeviceAsync and DeviceGrants.AdmitAsync
 public static class DeviceEndpoints
 {
     public static void MapDevices(this IEndpointRouteBuilder app)
@@ -44,12 +44,22 @@ public static class DeviceEndpoints
         return Results.Ok();
     }
 
-    private static async Task<IResult> Revoke(string deviceId, AppDbContext db, HttpContext http)
+    // the device's sign-in ends with it: its grant is refused here at once and ended at the sign-in service in the background
+    private static async Task<IResult> Revoke(string deviceId, AppDbContext db, HttpContext http, GrantRevocationSignal signal, TimeProvider time)
     {
         var device = await db.UserDevices.FindAsync(http.GetUserId(), deviceId);
         if (device is null) return Results.NotFound();
-        device.RevokedAt ??= DateTimeOffset.UtcNow; // idempotent
+        var now = time.GetUtcNow();
+        device.RevokedAt ??= now; // idempotent
+        if (device.GrantId is { } grant && !IsCallersOtherSignIn(http, deviceId, grant))
+            await DeviceGrants.RecordAsync(db, device.UserId, grant, device.SessionUid, now);
         await db.SaveChangesAsync();
+        signal.Nudge();
         return Results.Ok();
     }
+
+    // a stale row of this very browser (its device id was reset) shares the caller's grant: ending it would sign the caller out
+    private static bool IsCallersOtherSignIn(HttpContext http, string deviceId, string grant) =>
+        DeviceGrants.Read(http.User)?.GrantId == grant
+        && !string.Equals(http.Request.Headers["X-Munni-Device"].FirstOrDefault(), deviceId, StringComparison.Ordinal);
 }
