@@ -121,6 +121,7 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string; bare?: Tra
   receiptDelete: { key: 'act.receiptDelete', icon: 'receipt-text-remove-outline', bare: 'act.receiptDeleteBare' },
   receiptRetake: { key: 'act.receiptRetake', icon: 'camera-retake-outline', bare: 'act.receiptRetakeBare' },
   receiptScan: { key: 'act.receiptScan', icon: 'camera-outline', bare: 'act.receiptScanBare' },
+  receiptRescan: { key: 'act.receiptRescan', icon: 'content-duplicate', bare: 'act.receiptRescanBare' },
   spaceEdit: { key: 'act.spaceEdit', icon: 'cog-outline' },
   spaceShare: { key: 'act.spaceShare', icon: 'share-variant-outline' },
   memberInvite: { key: 'act.memberInvite', icon: 'account-plus-outline' },

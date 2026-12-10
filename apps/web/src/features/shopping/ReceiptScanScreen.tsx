@@ -5,6 +5,7 @@ import { isNativeApp, takeNativePhoto } from '@/lib/platform';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Icon } from '@/ui/Icon';
 import { useScanKeeper } from './ReceiptQuickAdd';
+import { TwinNote } from './ReceiptDuplicate';
 import { ReceiptShotsStep, useKeepLabel, useReceiptShots } from './ReceiptShots';
 
 // #648: where the app icon's "Scan a receipt" lands (munni://scan, the installed web app's shortcut): the camera at
@@ -14,7 +15,7 @@ export function ReceiptScanScreen() {
   const navigate = useNavigate();
   const shots = useReceiptShots();
   const doneLabel = useKeepLabel();
-  const { busy, refused, keep } = useScanKeeper({ replace: true });
+  const { busy, refused, twin, keep, openTwin } = useScanKeeper({ replace: true, onTwin: shots.clear });
   // #723: each use of the shortcut is an arrival of its own, also onto this screen while it is open
   const { at = '' } = useSearch({ strict: false }) as { at?: string };
   const opened = useRef<string | null>(null);
@@ -45,6 +46,11 @@ export function ReceiptScanScreen() {
         <div className="flex w-full max-w-sm flex-col gap-3">
           <ReceiptShotsStep testIdPrefix="receipt-scan" shots={shots} busy={busy} doneLabel={doneLabel} onDone={(files) => void keep(files)} />
         </div>
+        {twin && (
+          <div className="w-full max-w-sm">
+            <TwinNote twin={twin} testIdPrefix="receipt-scan" onOpen={() => openTwin(twin)} />
+          </div>
+        )}
         {refused && (
           <p className="max-w-sm text-[12px] leading-snug text-negative" data-testid="receipt-scan-refused">
             {t('receipt.quick.offline')}

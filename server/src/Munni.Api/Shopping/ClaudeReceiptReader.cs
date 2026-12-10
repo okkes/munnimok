@@ -33,6 +33,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client) : IReceiptReader
         - A line name is often short, upper case or abbreviated, sometimes a brand alone. Categorise the product it stands for; a brand alone by what that brand mostly sells.
         - The kind of shop decides between categories that fit the same product. Tell it from the receipt itself: its name, its header, what it sells. What a supermarket, a market, a bakery, a butcher, a liquor shop or any other shop sells to take home belongs to the groceries main ("groceries" is that main as a whole; the ids of its subcategories mostly start with "grocery"). What a café, a bar, a restaurant, a canteen or a takeaway serves belongs to the eating-out main ("consumptionOther" is that main as a whole; its subcategories include "breakfast", "sweets", "restaurants", "takeout", "lunchWork", "coffee" and "alcohol"). A beer on a bar's receipt is "alcohol"; a crate of beer from the supermarket is the groceries main's alcoholic drinks. Coffee served in a café is "coffee"; a pack of coffee from a shop is the groceries main's coffee.
         - merchant: the shop's name as a person would say it. date: the day of the purchase as yyyy-mm-dd. currency: the ISO code when the receipt shows a currency (the euro sign is EUR). total_cents: the total that was paid.
+        - time: the time of the purchase as hh:mm. receipt_number: the receipt's, ticket's or transaction's own number as printed (not a phone, VAT, store or loyalty-card number).
         - A field the receipt does not show is null. If the photos show no receipt, return an empty lines array.
         """;
 
@@ -41,10 +42,12 @@ public sealed class ClaudeReceiptReader(AnthropicClient client) : IReceiptReader
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["merchant", "date", "currency", "total_cents", "lines"],
+          "required": ["merchant", "date", "time", "receipt_number", "currency", "total_cents", "lines"],
           "properties": {
             "merchant": { "type": ["string", "null"] },
             "date": { "type": ["string", "null"] },
+            "time": { "type": ["string", "null"] },
+            "receipt_number": { "type": ["string", "null"] },
             "currency": { "type": ["string", "null"] },
             "total_cents": { "type": ["integer", "null"] },
             "lines": {
@@ -80,7 +83,9 @@ public sealed class ClaudeReceiptReader(AnthropicClient client) : IReceiptReader
         [property: JsonPropertyName("date")] string? Date,
         [property: JsonPropertyName("currency")] string? Currency,
         [property: JsonPropertyName("total_cents")] int? TotalCents,
-        [property: JsonPropertyName("lines")] List<AnswerLine>? Lines);
+        [property: JsonPropertyName("lines")] List<AnswerLine>? Lines,
+        [property: JsonPropertyName("time")] string? Time = null,
+        [property: JsonPropertyName("receipt_number")] string? Number = null);
 
     private const string CategoriseInstructions =
         """
@@ -250,7 +255,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client) : IReceiptReader
             var answer = JsonSerializer.Deserialize<Answer>(json);
             if (answer is null) return null;
             var lines = (answer.Lines ?? []).Select(l => new ReadLine(l.Name, l.Quantity, l.UnitCents, l.TotalCents, l.Kind, l.CategoryId)).ToList();
-            return new ReadReceipt(answer.Merchant, answer.Date, answer.Currency, answer.TotalCents, lines);
+            return new ReadReceipt(answer.Merchant, answer.Date, answer.Currency, answer.TotalCents, lines, answer.Time, answer.Number);
         }
         catch (JsonException)
         {
