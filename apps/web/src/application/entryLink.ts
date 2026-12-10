@@ -44,7 +44,7 @@ export async function unlinkEntry(store: StorageBackend, repo: Repo, spaceId: st
   const bankId = entry.bankTxId;
   if (!bankId) return;
   if (bank) {
-    const before: StoryState = { ...(entry.bankBefore ?? {}), needsReview: entry.bankBefore?.needsReview ?? 1 };
+    const before: StoryState = { ...entry.bankBefore, needsReview: entry.bankBefore?.needsReview ?? 1 };
     await uncarry(store, repo, { spaceId, fromId: entry.id, toId: bank.raw.id, before, wrote: [...STORY_KEYS, 'needsReview'] });
   }
   await repo.upsert('transaction', spaceId, entry.id, {

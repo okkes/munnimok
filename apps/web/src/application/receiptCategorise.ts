@@ -38,6 +38,12 @@ export interface CategoriseAnswer {
 /** the reader as this module needs it: a category id (or null) per name, in the order asked */
 export type AskCategories = (merchant: string, names: string[]) => Promise<CategoriseAnswer>;
 
+function learnFrom(known: Map<string, string>, receipt: ReceiptRow, list: ReaderList): void {
+  for (const [key, catId] of answersFor(receipt, list.key)) {
+    if (catId === '' ? !known.has(key) : list.has(catId)) known.set(key, catId);
+  }
+}
+
 /** what the owner's receipts of one shop already learned for this list, by line name; '' = none fits. A category one
  *  receipt found outweighs another's "none fits"; one this space does not have is no answer here */
 async function learned(store: StorageBackend, list: ReaderList): Promise<Map<string, Map<string, string>>> {
@@ -46,9 +52,7 @@ async function learned(store: StorageBackend, list: ReaderList): Promise<Map<str
     for (const receipt of await store.bySpace('receipt', feedId)) {
       if (receipt.deleted !== 0 || !receipt.itemCats) continue;
       const known = byShop.get(receipt.source) ?? new Map<string, string>();
-      for (const [key, catId] of answersFor(receipt, list.key)) {
-        if (catId === '' ? !known.has(key) : list.has(catId)) known.set(key, catId);
-      }
+      learnFrom(known, receipt, list);
       byShop.set(receipt.source, known);
     }
   }

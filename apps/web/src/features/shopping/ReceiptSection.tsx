@@ -25,7 +25,7 @@ import type { ReceiptReadOutcome } from './ReceiptAiRead';
 import { ReceiptCatsSheet } from './ReceiptCatsSheet';
 import { ReceiptShotsStep, useKeepLabel, useReceiptShots } from './ReceiptShots';
 import { ReceiptItems } from './ReceiptItems';
-import { DuplicateNote, TwinNote, useDuplicateKeeper } from './ReceiptDuplicate';
+import { DuplicateNote, OfferedTwinNote, useDuplicateKeeper } from './ReceiptDuplicate';
 import { markFreshPhoto, receiptPhotoCleanup } from './receiptAi';
 import { ReceiptPickSheet, ReceiptProposalCard } from './ReceiptPickSheet';
 import { applyPick, attachedElsewhere, candidatesFor, describeTxFor, dropAttached, suggestionsFor } from './receiptPick';
@@ -305,7 +305,7 @@ export function ReceiptSection({
         }}
         onPick={pick}
       >
-        {twin && <TwinNote twin={twin} testIdPrefix="receipt" onUse={twin.id !== receipt?.id && all.some((row) => row.id === twin.id) ? () => pick(twin) : undefined} />}
+        {twin && <OfferedTwinNote twin={twin} testIdPrefix="receipt" attachedId={receipt?.id} offered={all} onUse={() => pick(twin)} />}
         <ReceiptShotsStep
           testIdPrefix="receipt"
           shots={shots}

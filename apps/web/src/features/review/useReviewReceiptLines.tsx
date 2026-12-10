@@ -62,8 +62,8 @@ function LinesSheet({
 }
 
 export interface ReviewReceiptLines {
-  /** the card filed by its receipt's lines by hand, while nothing staged since outranks it */
-  handFiled: ReceiptFiled | null;
+  /** the card filed by its receipt's lines: by hand while nothing staged since outranks it, else because the receipt says the card's own amount */
+  filed: ReceiptFiled | null;
   /** the door under the card's receipt row; nothing where the lines cannot file this card */
   door: ReactNode;
   sheet: ReactNode;
@@ -84,7 +84,7 @@ export function useReviewReceiptLines(args: {
   autoFiled: ReceiptFiled | null;
   /** the settled slice a spread keeps aside, re-attached on stage */
   settledEntry: TxSplitCat | undefined;
-  /** the card's categories are the person's to edit and tell one story (not split, not owned by a recurring cost) */
+  /** the card's categories are the person's to edit; a split card is never filed by the payment's lines, whoever asks */
   mayFile: boolean;
   cats: Catalog;
   ops: Pick<ReceiptOps, 'canEdit' | 'removePhoto'>;
@@ -103,7 +103,7 @@ export function useReviewReceiptLines(args: {
   const storedPicks = entry?.data.id === receipt?.id ? entry?.picks?.[tx?.id ?? ''] : undefined;
   const initial = handFiled?.picks ?? args.autoFiled?.picks ?? (picksStand(storedPicks, receipt?.items, money.held) ? (storedPicks ?? []) : []);
   const files =
-    args.mayFile && !!tx && !!base && !!receipt && tx.amountCents < 0 && base.txType === 'expense' && !base.linkedAccountId &&
+    args.mayFile && !args.base?.splits?.length && !!tx && !!base && !!receipt && tx.amountCents < 0 && base.txType === 'expense' && !base.linkedAccountId &&
     receiptLines(receipt.items).length > 0 && money.netCents > 0;
 
   const apply = (picks: ReceiptPick[]) => {
@@ -132,7 +132,7 @@ export function useReviewReceiptLines(args: {
     ) : null;
 
   return {
-    handFiled,
+    filed: handFiled ?? args.autoFiled,
     door,
     sheet,
     reset: () => {

@@ -168,7 +168,7 @@ function shortcutHash(route: string, params: URLSearchParams, stamp: string | nu
   params.delete('at');
   if (ARRIVAL_TARGETS.has(route)) params.set('at', stamp ?? String(Date.now()));
   const query = params.toString();
-  return `/#${route}${query ? `?${query}` : ''}`;
+  return query ? `/#${route}?${query}` : `/#${route}`;
 }
 
 /** the hash route an app path (not a callback) opens; null for a quick action already followed */

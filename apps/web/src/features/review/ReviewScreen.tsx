@@ -17,7 +17,7 @@ import { applyPick, attachedElsewhere, candidatesFor, describeTxFor, dropAttache
 import { ReceiptPickSheet } from '@/features/shopping/ReceiptPickSheet';
 import { ReceiptPeekSheet } from '@/features/shopping/ReceiptPeekSheet';
 import { ReceiptShotsStep, useReceiptShots } from '@/features/shopping/ReceiptShots';
-import { TwinNote } from '@/features/shopping/ReceiptDuplicate';
+import { OfferedTwinNote } from '@/features/shopping/ReceiptDuplicate';
 import { BulkReceiptQueue } from '@/features/shopping/BulkReceiptQueue';
 import { receiptsToVerify } from '@/features/shopping/receiptWalk';
 import { partyName } from '@/features/connectors/logos';
@@ -765,7 +765,7 @@ export function ReviewPartDeck({
   onOpenValues,
   onSplits,
   onPickExisting,
-  partRows,
+  renderPartRows,
 }: Readonly<{
   splits: readonly TxSplit[] | undefined;
   /** the container's type: what untyped parts inherit */
@@ -782,7 +782,7 @@ export function ReviewPartDeck({
   /** a part pointed at an existing row: the screen may warn (bulk turns off) before `stage` runs (#237) */
   onPickExisting?: (stage: () => void) => void;
   /** rows only the host can answer (the payment's receipt, a part's reimbursements): they stand above the note */
-  partRows?: (part: TxSplit, index: number) => ReactNode;
+  renderPartRows?: (part: TxSplit, index: number) => ReactNode;
 }>) {
   const { t, lang } = useLang();
   const cats = useCategories();
@@ -1005,7 +1005,7 @@ export function ReviewPartDeck({
             <span className="text-[11px] text-ink-4">{t('events.linkTitle')}</span>
             {partGates.event && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
           </button>
-          {partRows?.(active, openIdx)}
+          {renderPartRows?.(active, openIdx)}
           <CardNotesRow
             testId={`deck-notes-${openIdx}`}
             className="border-t border-line-2 px-3"
@@ -1502,6 +1502,16 @@ const askDefaultFamily = (catId: string | null): DefaultFamily | undefined =>
 const askCounterTypes = (catId: string | null): readonly AccountType[] | undefined =>
   (catId ? counterTypesFor(catId) : undefined) ?? undefined;
 
+type Cats = ReturnType<typeof useCategories>;
+
+const familyColor = (cats: Cats, cat: ReturnType<Cats['byId']>) => (cat.parentId ? cats.byId(cat.parentId).color : cat.color);
+
+/** a prediction's reason is said only while the card still shows, untouched, what was predicted */
+const standingSuggestion = <S extends { source?: unknown; predictedCatId?: string | null }>(
+  suggestion: S | null | undefined,
+  card: { shown: boolean; staged: boolean; catId: string | null | undefined },
+): S | undefined => (card.shown && !card.staged && !!suggestion?.source && suggestion.predictedCatId === card.catId ? suggestion : undefined);
+
 export function ReviewScreen() {
   const { t, lang } = useLang();
   const { store, repo, spaceId } = useData();
@@ -1718,13 +1728,12 @@ export function ReviewScreen() {
     entry: receiptEntry,
     autoFiled: receiptFiled,
     settledEntry: linesBase?.cats?.find((e) => e.catId === REIMBURSED_ID),
-    mayFile: canEdit && !linesBase?.splits?.length,
+    mayFile: canEdit,
     cats,
     ops: receiptOps,
     onFiled: () => setStagedDraft(null),
   });
-  // filed by the receipt's lines, by hand or because the receipt says the card's own amount
-  const filed = lines.handFiled ?? receiptFiled;
+  const { filed } = lines;
   const draft = stagedDraft ?? filed?.draft ?? spreadDraft;
   const receiptRow = tx ? receiptRowFor({ attached: attachedReceipt, proposal: receiptProposal, stage: receiptStage, auto: autoReceipt }, tx.currency, lang, t) : null;
   const lookAtReceipt = (receipt: ReceiptRow) => {
@@ -1780,7 +1789,7 @@ export function ReviewScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [predictedEventId, tx?.id]);
   const cat = cats.byId(draft?.catId);
-  const parentColor = cat.parentId ? cats.byId(cat.parentId).color : cat.color;
+  const parentColor = familyColor(cats, cat);
   const multiPart = (draft?.splits?.filter((s) => s.catId !== REIMBURSED_ID).length ?? 0) > 1;
   const reimbs = useReviewReimbursements({
     tx,
@@ -1933,8 +1942,7 @@ export function ReviewScreen() {
     setStagedDraft,
   });
 
-  const showReason = !!tx && !stagedDraft && !!suggestion?.source && suggestion.predictedCatId === draft?.catId;
-  const reasonLine = cardReason(!!filed, showReason ? suggestion : undefined, t);
+  const reasonLine = cardReason(!!filed, standingSuggestion(suggestion, { shown: !!tx, staged: !!stagedDraft, catId: draft?.catId }), t);
 
   // the cats editor spreads the NET money: a settled `reimbursed` entry is held aside, re-attached on stage (#211)
   const spreadRowCount = draft?.cats?.filter((e) => e.catId !== REIMBURSED_ID).length ?? 0;
@@ -2333,7 +2341,7 @@ export function ReviewScreen() {
                 onOpenValues={() => setSplitOpen(true)}
                 onSplits={(next) => setStagedDraft(withSplits(draft, next))}
                 onPickExisting={(stage) => stageWithBulkWarning(similar.length, stage, setPickWarn)}
-                partRows={(part, index) => (
+                renderPartRows={(part, index) => (
                   <>
                     {/* a part links its own reimbursements; a part stored without an id has nothing a link could name */}
                     {part.id && reimbs.card && (
@@ -2551,17 +2559,15 @@ export function ReviewScreen() {
           onPick={(row) => { setReceiptStage(row ? { kind: 'picked', receipt: row } : { kind: 'none' }); setReceiptPickOpen(false); }}
         >
           {receiptTwin && (
-            <TwinNote
+            <OfferedTwinNote
               twin={receiptTwin}
               testIdPrefix="review-receipt"
-              onUse={
-                receiptTwin.id !== attachedReceipt?.id && (attachableReceipts?.rows ?? []).some((row) => row.id === receiptTwin.id)
-                  ? () => {
-                      setReceiptStage({ kind: 'picked', receipt: receiptTwin });
-                      setReceiptPickOpen(false);
-                    }
-                  : undefined
-              }
+              attachedId={attachedReceipt?.id}
+              offered={attachableReceipts?.rows}
+              onUse={() => {
+                setReceiptStage({ kind: 'picked', receipt: receiptTwin });
+                setReceiptPickOpen(false);
+              }}
             />
           )}
           <ReceiptShotsStep

@@ -117,11 +117,14 @@ function hash32(text: string): string {
   return (hash >>> 0).toString(36);
 }
 
+const saidOf = (cat: Cat): string => (cat.custom ? `${cat.id}:${cat.name ?? ''}` : cat.id);
+
 // built-in categories count by id alone, so devices in other languages agree on the key; the person's own by their
 // name too, since a renamed one reads as another category to the reader. A fixed order: a locale's would split devices
 export function readerListKey(entries: readonly ReaderEntry[]): string {
-  const said = entries.map((entry) => `${entry.id}=${entry.path.map((cat) => (cat.custom ? `${cat.id}:${cat.name ?? ''}` : cat.id)).join('/')}`);
-  return hash32([READER_LIST_VERSION, ...said.sort((a, b) => (a < b ? -1 : Number(a > b)))].join('\n'));
+  const said = entries.map((entry) => `${entry.id}=${entry.path.map(saidOf).join('/')}`);
+  said.sort((a, b) => (a < b ? -1 : Number(a > b)));
+  return hash32([READER_LIST_VERSION, ...said].join('\n'));
 }
 
 /** a receipt's answers per line name ('' = none fits) and the lists every '' was said for */
