@@ -5,6 +5,7 @@ import { useSpaceAccount, useSpaceAccounts, useSpaceHistoryTransactions, useSpac
 import type { SpaceTx } from '@/application/transactions';
 import { useReviewedSettle } from './useReviewedSettle';
 import { ReviewReimbRow, useReviewReimbursements } from './ReviewReimbursements';
+import { useReviewReceiptLines } from './useReviewReceiptLines';
 import { requestReviewSuggestions, suggestionFor, useReviewSuggestions } from '@/application/reviewSuggestions';
 import type { ReviewSuggestion, ReviewSuggestions } from '@/application/reviewSuggestions';
 import { fileRememberedCounter, storyBasis } from '@/domain/reviewSuggest';
@@ -1697,7 +1698,23 @@ export function ReviewScreen() {
     [receiptStage, attachedReceipt, receiptProposal, autoReceipt],
   );
   const receiptFiled = useReceiptFiled(tx, spreadDraft, stagedDraft, filingReceipt, cats);
-  const draft = stagedDraft ?? receiptFiled?.draft ?? spreadDraft;
+  const linesBase = stagedDraft ?? spreadDraft;
+  const lines = useReviewReceiptLines({
+    tx,
+    base: linesBase,
+    staged: stagedDraft,
+    receipt: filingReceipt,
+    entry: receiptEntry,
+    autoFiled: receiptFiled,
+    settledEntry: linesBase?.cats?.find((e) => e.catId === REIMBURSED_ID),
+    mayFile: canEdit && !linesBase?.splits?.length,
+    cats,
+    ops: receiptOps,
+    onFiled: () => setStagedDraft(null),
+  });
+  // filed by the receipt's lines, by hand or because the receipt says the card's own amount
+  const filed = lines.handFiled ?? receiptFiled;
+  const draft = stagedDraft ?? filed?.draft ?? spreadDraft;
   const receiptRow = tx ? receiptRowFor({ attached: attachedReceipt, proposal: receiptProposal, stage: receiptStage, auto: autoReceipt }, tx.currency, lang, t) : null;
   const lookAtReceipt = (receipt: ReceiptRow) => {
     setReceiptLook(receipt);
@@ -1787,7 +1804,7 @@ export function ReviewScreen() {
   const draftCats = draft?.cats;
   const similar = useMemo(() => {
     // a filing made from this card's receipt is this payment's alone: similar payments have receipts of their own
-    if (!tx || !queue || receiptFiled) return [] as SpaceTx[];
+    if (!tx || !queue || filed) return [] as SpaceTx[];
     const key = merchantKey(tx.merchant);
     const mustMatchAmount =
       (!!draftSplits?.length && !splitsArePct(draftSplits)) ||
@@ -1804,7 +1821,7 @@ export function ReviewScreen() {
         merchantKey(item.merchant) === key &&
         (!mustMatchAmount || item.amountCents === tx.amountCents),
     );
-  }, [tx, queue, draftSplits, draftCats, skipped, receiptFiled]);
+  }, [tx, queue, draftSplits, draftCats, skipped, filed]);
 
   // runs during render (prev-id ref), not in an effect: a late flush could undo input that landed right after the card swap
   useFreshCardReset(tx?.id, () => {
@@ -1827,6 +1844,7 @@ export function ReviewScreen() {
     setPickWarn(null);
     setCounterTxOpen(false);
     reimbs.reset();
+    lines.reset();
     eventTouched.current = false;
   });
   // the pick is bound to ITS counter account: re-picking or detaching the counterparty drops it
@@ -1900,7 +1918,7 @@ export function ReviewScreen() {
   });
 
   const showReason = !!tx && !stagedDraft && !!suggestion?.source && suggestion.predictedCatId === draft?.catId;
-  const reasonLine = cardReason(!!receiptFiled, showReason ? suggestion : undefined, t);
+  const reasonLine = cardReason(!!filed, showReason ? suggestion : undefined, t);
 
   // the cats editor spreads the NET money: a settled `reimbursed` entry is held aside, re-attached on stage (#211)
   const spreadRowCount = draft?.cats?.filter((e) => e.catId !== REIMBURSED_ID).length ?? 0;
@@ -1975,7 +1993,8 @@ export function ReviewScreen() {
       if (plan.reject) await receiptOps.rejectMatch(plan.reject);
       await applyPick(receiptOps, tx.id, receiptEntry ?? null, plan.receipt);
     }
-    await keepFiledPicks(receiptOps, spaceId, tx.id, receiptFiled, { receiptId: attachedReceipt?.id, linkId: receiptEntry?.linkId });
+    await keepFiledPicks(receiptOps, spaceId, tx.id, filed, { receiptId: attachedReceipt?.id, linkId: receiptEntry?.linkId });
+    await lines.settlePhoto();
   };
 
   /** the counter queue first: the receipt walk then takes the siblings it settled (#268, #495) */
@@ -2254,6 +2273,8 @@ export function ReviewScreen() {
                     onAsk={() => setReceiptPickOpen(true)}
                   />
                 )}
+                {/* a recurring cost owns the card's one category: its lines cannot spread it */}
+                {!multiPart && !recurringAllowedCats && lines.door}
                 <EntryReviewRow tx={tx} />
 
                 {!multiPart && (
@@ -2516,6 +2537,7 @@ export function ReviewScreen() {
           <ReceiptCaptureRungs testIdPrefix="review-receipt" busy={receiptBusy} onFile={(file) => void attachReceiptPhoto(file)} />
         </ReceiptPickSheet>
       )}
+      {lines.sheet}
       <ReceiptPeekSheet
         open={receiptLookOpen}
         onOpenChange={setReceiptLookOpen}

@@ -1680,6 +1680,86 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     expect(screen.getByTestId('review-cats').textContent).toMatch(/Groceries/);
   }, 25_000);
 
+  it('the card is filed by its receipt’s lines by hand, as on the transaction page: staged on the card, reopened on the picks, written by the confirm', async () => {
+    await seedShopsAndCard();
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revlines'), { trackOutbox: false });
+    const { receiptLinkId } = await import('@/domain/feedIds');
+    // lines nobody filed before: nothing files the card by itself
+    await seedRepo.upsert('receipt', AMZ_FEED, AMAZON, { items: [{ name: 'Bureaulamp', totalCents: 3956 }, { name: 'Notitieboek', totalCents: 2000 }] });
+    seed.close();
+
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('suggested'), { timeout: 5000 });
+    expect(screen.getByTestId('review-cats').textContent).not.toMatch(/Coffee/);
+
+    fireEvent.click(await screen.findByTestId('review-receipt-categorise'));
+    await screen.findByTestId('receiptcats-sheet');
+    fireEvent.click(screen.getByTestId('receiptcats-tick-0'));
+    fireEvent.click(screen.getByTestId('receiptcats-categorise'));
+    fireEvent.click((await screen.findAllByTestId('catpicker-coffee')).at(-1)!);
+    await waitFor(() => expect(screen.getByTestId('receiptcats-cat-0').textContent).toContain('Coffee'));
+    fireEvent.click(screen.getByTestId('receiptcats-apply'));
+    await waitFor(() => expect(screen.getByTestId('review-cats').textContent).toMatch(/Coffee/));
+    expect(screen.getByTestId('review-cats').textContent).toMatch(/Groceries/);
+
+    fireEvent.click(screen.getByTestId('review-receipt-categorise'));
+    await waitFor(() => expect(screen.getByTestId('receiptcats-cat-0').textContent).toContain('Coffee'));
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    const db = new MunniDB('munni_demo');
+    expect((await db.transactions.get('ra1'))?.cats ?? null).toBeNull();
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+    await waitFor(async () => {
+      const tx = await db.transactions.get('ra1');
+      expect(tx?.needsReview).toBe(0);
+      expect(tx?.cats?.map(({ catId, amountCents }) => ({ catId, amountCents }))).toEqual([
+        { catId: 'coffee', amountCents: 3956 },
+        { catId: 'groceries', amountCents: 2000 },
+      ]);
+      const link = await db.receiptLinks.get(receiptLinkId(DEMO_SPACE_ID, AMAZON));
+      expect(link?.txId).toBe('ra1');
+      expect(link?.picks).toEqual({ ra1: [{ line: 0, catId: 'coffee', amountCents: 3956 }] });
+    }, { timeout: 8000 });
+    db.close();
+  }, 25_000);
+
+  it('a photo whose lines filed the card goes with the confirm where the person asked for that, as on the transaction page', async () => {
+    await seedShopsAndCard();
+    const { setReceiptPhotoCleanup } = await import('@/features/shopping/receiptAi');
+    setReceiptPhotoCleanup('verified');
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revphoto'), { trackOutbox: false });
+    const { receiptLinkId } = await import('@/domain/feedIds');
+    await seedRepo.upsert('receiptFile', DEMO_SPACE_ID, 'file-ra1', { dataUrl: 'data:image/png;base64,AAAA' });
+    await seedRepo.upsert('receipt', DEMO_SPACE_ID, 'photo-ra1', {
+      source: 'photo', date: '2026-01-10', totalCents: 5956, imageId: 'file-ra1',
+      items: [{ name: 'Koffiebonen', totalCents: 3956 }, { name: 'Brood', totalCents: 2000 }],
+    });
+    await seedRepo.upsert('receiptLink', DEMO_SPACE_ID, receiptLinkId(DEMO_SPACE_ID, 'photo-ra1'), { receiptId: 'photo-ra1', feedSpaceId: DEMO_SPACE_ID, txId: 'ra1', auto: 0 });
+    seed.close();
+
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    fireEvent.click(await screen.findByTestId('review-receipt-categorise', {}, { timeout: 5000 }));
+    await screen.findByTestId('receiptcats-sheet');
+    fireEvent.click(screen.getByTestId('receiptcats-tick-0'));
+    fireEvent.click(screen.getByTestId('receiptcats-categorise'));
+    fireEvent.click((await screen.findAllByTestId('catpicker-coffee')).at(-1)!);
+    fireEvent.click(await screen.findByTestId('receiptcats-apply'));
+    await waitFor(() => expect(screen.getByTestId('review-cats').textContent).toMatch(/Coffee/));
+
+    const db = new MunniDB('munni_demo');
+    expect((await db.receipts.get('photo-ra1'))?.imageId).toBe('file-ra1');
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+    await waitFor(async () => {
+      expect((await db.transactions.get('ra1'))?.needsReview).toBe(0);
+      expect((await db.receipts.get('photo-ra1'))?.imageId ?? null).toBeNull();
+    }, { timeout: 8000 });
+    db.close();
+  }, 25_000);
+
   async function attachAmazonToCard() {
     const seed = new MunniDB('munni_demo');
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revatt'), { trackOutbox: false });
