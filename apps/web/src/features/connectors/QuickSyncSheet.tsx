@@ -64,7 +64,8 @@ export function QuickSyncButton() {
       await refreshCatalogueCache(store, cached);
     })().catch(() => undefined);
   }, [store, unknown]);
-  if (!state?.due) return null;
+  // an open sheet outlives the last need: it is the sheet that says nothing needs the person any more
+  if (!state?.due && !open) return null;
   return (
     <>
       <IconButton label={t('quicksync.open')} testId="home-quick-sync" onClick={() => setOpen(true)}>
