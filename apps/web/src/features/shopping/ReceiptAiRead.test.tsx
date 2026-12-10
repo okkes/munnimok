@@ -9,6 +9,7 @@ import { ReceiptAiRead } from './ReceiptAiRead';
 import { ReceiptBody } from './ReceiptBody';
 import { ReceiptItems } from './ReceiptItems';
 import * as receiptAi from './receiptAi';
+import * as categoriser from './useCategoriser';
 import type { ReadReceipt, ReceiptReadReply } from './receiptAi';
 
 const PHOTO = 'data:image/jpeg;base64,ZmFrZQ==';
@@ -151,6 +152,40 @@ describe('reading a receipt photo', () => {
     renderWithData(<ReceiptBody receipt={{ ...row, totalCents: 398 }} currency="EUR" />);
     await screen.findByTestId(/item-cat-0$/);
     expect(screen.queryByTestId(/unreconciled$/)).toBeNull();
+  });
+
+  it('#724: lines the reader found no category for are told apart under the receipt, with where to pick one', async () => {
+    vi.spyOn(categoriser, 'useReadListKey').mockReturnValue('list-a');
+    const row = {
+      id: 'r2',
+      spaceId: 'demo_space',
+      source: 'mock',
+      date: '2026-11-12',
+      totalCents: 1397,
+      merchant: 'Shop',
+      items: [
+        { name: 'Steak Pack', totalCents: 499, catId: 'groceryMeat' },
+        { name: 'Bean Jar', totalCents: 199 },
+        { name: 'Crumb Tart', totalCents: 799 },
+        { name: 'Tart Bonus', totalCents: -100 },
+      ],
+      itemCats: { 'steak pack': 'groceryMeat', 'bean jar': '', 'crumb tart': '' },
+      itemCatsFor: ['list-a'],
+      deleted: 0,
+      fieldVersions: {},
+    } as unknown as ReceiptRow;
+    renderWithData(<ReceiptBody receipt={row} currency="EUR" />);
+    expect((await screen.findByTestId('receipt-none-fits')).textContent).toBe('No category fits 2 lines. Pick one for them under Apply categories on the transaction.');
+
+    cleanup();
+    renderWithData(<ReceiptBody receipt={{ ...row, itemCats: { 'steak pack': 'groceryMeat', 'bean jar': '', 'crumb tart': 'groceries' } }} currency="EUR" />);
+    expect((await screen.findByTestId('receipt-none-fits')).textContent).toBe('No category fits 1 line. Pick one for it under Apply categories on the transaction.');
+
+    // said for another list: it is asked again, so nothing is told yet
+    cleanup();
+    renderWithData(<ReceiptBody receipt={{ ...row, itemCatsFor: ['list-b'] }} currency="EUR" />);
+    await screen.findByTestId('receipt-item-cat-0');
+    expect(screen.queryByTestId('receipt-none-fits')).toBeNull();
   });
 
   it('#648: the standing order reads a photo taken a moment ago without the button, once; a no to the reader ends the order', async () => {

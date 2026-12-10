@@ -3,7 +3,7 @@ import { LOCALES, useLang } from '@/i18n';
 import type { TFunc } from '@/i18n';
 import { receiptImageIds, useReceiptFile, useReceiptPictures } from '@/application/receiptFiles';
 import type { ReceiptPicture } from '@/application/receiptFiles';
-import { linesDisagree } from '@/domain/receiptCats';
+import { linesDisagree, noneFitLines } from '@/domain/receiptCats';
 import { partyName } from '@/features/connectors/logos';
 import { fmtCents } from '@/lib/money';
 import { Icon } from '@/ui/Icon';
@@ -11,6 +11,7 @@ import { Sheet } from '@/ui/Sheet';
 import { ImageZoomView } from './ImageZoomView';
 import { PdfView } from './PdfView';
 import { ReceiptItems } from './ReceiptItems';
+import { useReadListKey } from './useCategoriser';
 import type { ReceiptDocument, ReceiptRow } from '@/db/types';
 
 export const receiptTitle = (receipt: ReceiptRow, t: TFunc): string => {
@@ -93,6 +94,8 @@ export function ReceiptBody({
   };
   const id = (suffix: string): string => `${testIdPrefix}-${suffix}`;
   const pictures = useReceiptPictures(receiptImageIds(receipt)) ?? NO_PICTURES;
+  const listKey = useReadListKey();
+  const noneFit = noneFitLines(receipt, listKey);
   const money = (cents: number) => fmtCents(cents, currency, lang);
   const fmtDate = (iso: string) => new Date(iso).toLocaleDateString(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -159,6 +162,11 @@ export function ReceiptBody({
           {linesDisagree(receipt) && (
             <p className="mt-1 px-1 text-[11px] text-ink-4" data-testid={id('unreconciled')}>
               {t('receipt.unreconciled')}
+            </p>
+          )}
+          {noneFit > 0 && (
+            <p className="mt-1 px-1 text-[11px] leading-snug text-ink-4" data-testid={id('none-fits')}>
+              {t(noneFit === 1 ? 'receipt.noneFitsOne' : 'receipt.noneFitsN', { n: noneFit })}
             </p>
           )}
         </div>

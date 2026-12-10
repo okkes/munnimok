@@ -3491,6 +3491,8 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'receipt.itemsTitle': 'Artikelen',
   'receipt.linkedTitle': 'Transactie',
   'receipt.unreconciled': 'De regels van de partij tellen niet op tot het totaal.',
+  'receipt.noneFitsOne': 'Bij 1 regel past geen categorie. Kies er zelf een via Categorieën toepassen bij de transactie.',
+  'receipt.noneFitsN': 'Bij {n} regels past geen categorie. Kies er zelf een via Categorieën toepassen bij de transactie.',
   'receipt.attachedTo': 'Gekoppeld aan {tx}',
   'receipt.attachedToN': 'Gekoppeld aan {n} transacties',
   'receipt.linkedTitleN': 'Transacties',

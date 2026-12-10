@@ -3491,6 +3491,8 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'receipt.itemsTitle': 'Kalemler',
   'receipt.linkedTitle': 'İşlem',
   'receipt.unreconciled': 'Tarafın kalemleri toplamına eşit değil.',
+  'receipt.noneFitsOne': '1 satıra uyan bir kategori yok. İşlemdeki Kategorileri uygula ile ona bir kategori seç.',
+  'receipt.noneFitsN': '{n} satıra uyan bir kategori yok. İşlemdeki Kategorileri uygula ile onlara bir kategori seç.',
   'receipt.attachedTo': '{tx} işlemine bağlı',
   'receipt.attachedToN': '{n} işleme bağlı',
   'receipt.linkedTitleN': 'İşlemler',
