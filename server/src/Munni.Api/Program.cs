@@ -1,9 +1,7 @@
-using System.Threading.RateLimiting;
 using Sentry.AspNetCore;
 using FluentValidation;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Scalar.AspNetCore;
@@ -23,6 +21,7 @@ using Munni.Api.Shopping;
 using Munni.Api.Social;
 using Munni.Api.Splits;
 using Munni.Api.Sync;
+using Munni.Network;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -173,35 +172,9 @@ builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
     p.WithOrigins(corsOrigins).AllowAnyHeader().AllowAnyMethod()
         .WithExposedHeaders("x-jumbo-token", "X-Live-Sequence", "X-Live-Size", "X-Live-Origin", "Retry-After")));
 
-// abuse guard per user (per IP before auth): the global bucket, the streamed login's own, and a much harder
-// social-mutations policy; tests run with TestMode and effectively unlimited defaults unless RateLimits keys are set
-var unlimitedForTests = builder.Configuration.GetValue<bool>("Auth:TestMode") ? int.MaxValue : (int?)null;
-var globalTokens = builder.Configuration.GetValue<int?>("RateLimits:GlobalTokens") ?? unlimitedForTests ?? 600;
-var globalRefillPer10S = builder.Configuration.GetValue<int?>("RateLimits:GlobalRefillPer10s") ?? unlimitedForTests ?? 60;
-var socialPerMinute = builder.Configuration.GetValue<int?>("RateLimits:SocialPerMinute") ?? unlimitedForTests ?? 30;
-var liveTokens = builder.Configuration.GetValue<int?>("RateLimits:LiveTokens") ?? unlimitedForTests ?? 1500;
-var liveRefillPer10S = builder.Configuration.GetValue<int?>("RateLimits:LiveRefillPer10s") ?? unlimitedForTests ?? 400;
-// the pushed live view (#429) is one request per login: what is bounded is how often one opens
-var liveStreamOpens = builder.Configuration.GetValue<int?>("RateLimits:LiveStreamOpens") ?? unlimitedForTests ?? 20;
-var liveStreamOpensPer10S = builder.Configuration.GetValue<int?>("RateLimits:LiveStreamOpensPer10s") ?? unlimitedForTests ?? 5;
-var rateBudgets = new RateLimitBudgets(globalTokens, globalRefillPer10S, liveTokens, liveRefillPer10S, liveStreamOpens, liveStreamOpensPer10S);
-builder.Services.AddRateLimiter(options =>
-{
-    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.OnRejected = (ctx, _) =>
-    {
-        ctx.HttpContext.Response.Headers.RetryAfter = "10";
-        return ValueTask.CompletedTask;
-    };
-    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(http => ApiRateLimits.PartitionFor(http, rateBudgets));
-    options.AddPolicy(Munni.Api.Social.SocialEndpoints.MutationsPolicy, http =>
-        RateLimitPartition.GetFixedWindowLimiter(ApiRateLimits.KeyFor(http), _ => new FixedWindowRateLimiterOptions
-        {
-            PermitLimit = socialPerMinute,
-            Window = TimeSpan.FromMinutes(1),
-            QueueLimit = 0,
-        }));
-});
+// budgets per caller (ApiRateLimits), with a harder social-mutations policy; test hosts run unthrottled unless a test
+// sets RateLimits keys
+builder.Services.AddApiRateLimits(builder.Configuration);
 
 var app = builder.Build();
 
@@ -245,6 +218,9 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     // a feed a verified holder shares with holders nobody verified: theirs stops where the bank's began, once per database
     await Munni.Api.Accounts.FeedReadCapFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
 }
+
+// the caller's address, from the environment's own proxy only (TrustedProxies), before anything reads it
+app.UseTrustedProxies(app.Configuration, app.Logger);
 
 app.UseSecurityHeaders();
 

@@ -1,67 +1,98 @@
+using System.Net;
 using Connector.Kit.Errors;
 using Microsoft.Extensions.Options;
+using Munni.Network;
 
 namespace Connector.Kit.Hosting.Auth;
 
-/// one budget for everybody, since behind the proxy every caller has the same address; a fixed window, so a right code
-/// is refused for at most one window whatever anybody else guessed
+/// per caller (the address the environment's proxy saw), so one guesser pauses nobody else, and for every caller together;
+/// fixed windows, so a right code is refused for at most one window whatever anybody else guessed
 public sealed class EnrollmentThrottle(IOptions<ConnectorOptions> options, TimeProvider time)
 {
+    private const string Everyone = "*";
+
+    // past this many callers, windows that ended are dropped: a sweep of addresses must not grow the table for ever
+    private const int RememberedCallers = 4096;
+
     private readonly Lock _gate = new();
-    private DateTimeOffset _windowEnds = DateTimeOffset.MinValue;
-    private int _spent;
+    private readonly Dictionary<string, Window> _windows = new(StringComparer.Ordinal);
 
     /// an attempt spends its share before the code is checked and a redeemed code gives it back: counting only after
     /// the check would let a burst of parallel guesses all pass before the first of them had failed
-    public async Task<T> RedeemAsync<T>(Func<Task<T>> redeem)
+    public async Task<T> RedeemAsync<T>(IPAddress? caller, Func<Task<T>> redeem)
     {
         ArgumentNullException.ThrowIfNull(redeem);
 
-        var window = Spend();
+        var spent = Spend(TrustedProxies.BudgetKeyOf(caller));
         try
         {
             var redeemed = await redeem();
-            GiveBack(window);
+            GiveBack(spent);
             return redeemed;
         }
         catch (Exception ex) when (ex is not ConnectorException)
         {
             // cancelled or a database that did not answer: no verdict on the code, so no guess either
-            GiveBack(window);
+            GiveBack(spent);
             throw;
         }
     }
 
-    private DateTimeOffset Spend()
+    private Window[] Spend(string caller)
     {
         var now = time.GetUtcNow();
         lock (_gate)
         {
-            if (now >= _windowEnds)
-            {
-                _windowEnds = now.AddSeconds(options.Value.Timeouts.EnrollmentFailureWindowSeconds);
-                _spent = 0;
-            }
+            Forget(now);
+            Window[] windows =
+            [
+                Current(caller, now, options.Value.EnrollmentFailuresPerWindow),
+                Current(Everyone, now, options.Value.EnrollmentFailuresPerWindowEveryone),
+            ];
 
-            if (_spent >= options.Value.EnrollmentFailuresPerWindow)
+            if (Array.Find(windows, w => w.Spent >= w.Limit) is { } full)
             {
                 throw new ConnectorException(ErrorCode.RateLimited, "too many wrong enrollment codes in this window")
                 {
-                    RetryAfterSeconds = Math.Max(1, (int)Math.Ceiling((_windowEnds - now).TotalSeconds)),
+                    RetryAfterSeconds = Math.Max(1, (int)Math.Ceiling((full.Ends - now).TotalSeconds)),
                 };
             }
 
-            _spent++;
-            return _windowEnds;
+            foreach (var window in windows) window.Spent++;
+            return windows;
         }
     }
 
-    private void GiveBack(DateTimeOffset window)
+    private Window Current(string key, DateTimeOffset now, int limit)
+    {
+        if (_windows.TryGetValue(key, out var window) && now < window.Ends) return window;
+
+        window = new Window(now.AddSeconds(options.Value.Timeouts.EnrollmentFailureWindowSeconds), limit);
+        _windows[key] = window;
+        return window;
+    }
+
+    private void Forget(DateTimeOffset now)
+    {
+        if (_windows.Count < RememberedCallers) return;
+        foreach (var key in _windows.Where(w => w.Value.Ends <= now).Select(w => w.Key).ToList()) _windows.Remove(key);
+    }
+
+    // a window that has ended is no longer in the table, so giving back to it changes nothing
+    private void GiveBack(Window[] windows)
     {
         lock (_gate)
         {
-            // a window that has ended took its count with it
-            if (window == _windowEnds && _spent > 0) _spent--;
+            foreach (var window in windows.Where(w => w.Spent > 0)) window.Spent--;
         }
+    }
+
+    private sealed class Window(DateTimeOffset ends, int limit)
+    {
+        public DateTimeOffset Ends { get; } = ends;
+
+        public int Limit { get; } = limit;
+
+        public int Spent { get; set; }
     }
 }

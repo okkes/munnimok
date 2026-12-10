@@ -408,6 +408,16 @@ function pgadminServers(shared) {
   return JSON.stringify({ Servers: servers }, null, 2);
 }
 
+/** the only peer whose X-Forwarded-For the api and the control plane believe: DSM's proxy reaches the published ports
+ * through the container's default gateway, LAN mode's is the family Caddy, plain localhost has none */
+export function trustedProxies(s) {
+  if (s.delivery === 'synology') return ['gateway'];
+  if (s.delivery === 'docker' && s.lan) return ['family-tls'];
+  return [];
+}
+
+const trustedProxyLines = (s) => trustedProxies(s).map((p, i) => `\n      TrustedProxies__${i}: ${p}`).join('');
+
 function corsOrigins(s) {
   const origins = [s.urls.web, s.urls.admin, s.urls.lab];
   if (s.delivery === 'docker' && s.lan) origins.push(`http://localhost:${s.ports.web}`, `http://localhost:${s.ports.admin}`, `http://localhost:${s.ports.lab}`);
@@ -554,7 +564,7 @@ ${corsOrigins(s).map((o, i) => `      Cors__Origins__${i}: ${o}`).join('\n')}
       Sentry__TracesSampleRate: "${s.tracing.sampleRate}"
       Logto__M2mAppId: \${LOGTO_M2M_APP_ID:-}
       Logto__M2mAppSecret: \${LOGTO_M2M_APP_SECRET:-}
-      BUILD_NUMBER: \${TAG}
+      BUILD_NUMBER: \${TAG}${trustedProxyLines(s)}
       Ocr__BaseUrl: http://ocr:8884${s.features.connectors ? `
       # the connector relay (#367): the control plane in-network, its audience, the machine app the logto module
       # writes back (until then the relay stays off and the api says why), the subject salt, the address household agents dial
@@ -662,7 +672,7 @@ function connectorService(s) {
       # crash reports (2026-10-05): the connector project of this environment, shared with its agents
       Sentry__Dsn: \${CONNECTOR_SENTRY_DSN:-}
       Sentry__TracesSampleRate: "${s.tracing.sampleRate}"
-      BUILD_NUMBER: \${TAG}
+      BUILD_NUMBER: \${TAG}${trustedProxyLines(s)}
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/v1/health >/dev/null || exit 1"]
       interval: 10s

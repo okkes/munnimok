@@ -41,9 +41,8 @@ public class SocialEndpointsTests : IClassFixture<SyncApiFactory>
     [Fact]
     public async Task Geo_resolves_public_addresses_and_caches_per_ip()
     {
-        var client = ClientFor($"geo2-{Guid.NewGuid():N}");
-        var ip = $"83.84.{Random.Shared.Next(1, 250)}.{Random.Shared.Next(1, 250)}";
-        client.DefaultRequestHeaders.Add("X-Forwarded-For", ip);
+        var ip = $"203.0.113.{Random.Shared.Next(1, 250)}";
+        var client = ThroughProxy($"geo2-{Guid.NewGuid():N}", ip);
 
         var res = await client.GetFromJsonAsync<JsonElement>("/geo");
         Assert.Equal("NL", res.GetProperty("country").GetString());
@@ -54,19 +53,35 @@ public class SocialEndpointsTests : IClassFixture<SyncApiFactory>
         Assert.Equal(before, FakeGeoLookupHandler.Calls);
     }
 
+    // the header used to be read by the endpoint itself, first entry first: the caller's own word picked the lookup
     [Fact]
-    public async Task Geo_looks_up_only_an_address_and_writes_it_the_canonical_way()
+    public async Task Geo_looks_up_only_the_address_the_proxy_saw_written_the_canonical_way()
     {
-        var junk = ClientFor($"geo3-{Guid.NewGuid():N}");
-        junk.DefaultRequestHeaders.Add("X-Forwarded-For", "tracker.example.test/x?y=");
+        var junk = ThroughProxy($"geo3-{Guid.NewGuid():N}", "tracker.example.test/x?y=");
         Assert.Equal(JsonValueKind.Null, (await junk.GetFromJsonAsync<JsonElement>("/geo")).GetProperty("country").ValueKind);
         Assert.DoesNotContain(FakeGeoLookupHandler.Asked, uri => uri.AbsoluteUri.Contains("tracker"));
 
         var group = Random.Shared.Next(1, 0xffff);
-        var spelled = ClientFor($"geo4-{Guid.NewGuid():N}");
-        spelled.DefaultRequestHeaders.Add("X-Forwarded-For", $"2001:0DB8:0000:0000:0000:0000:{group:X4}:0001, 10.0.0.1");
+        var forged = $"192.0.2.{Random.Shared.Next(1, 250)}";
+        var spelled = ThroughProxy($"geo4-{Guid.NewGuid():N}", $"{forged}, 2001:0DB8:0000:0000:0000:0000:{group:X4}:0001");
         Assert.Equal("NL", (await spelled.GetFromJsonAsync<JsonElement>("/geo")).GetProperty("country").GetString());
         Assert.Contains(FakeGeoLookupHandler.Asked, uri => uri.AbsolutePath == $"/2001:db8::{group:x}:1");
+        Assert.DoesNotContain(FakeGeoLookupHandler.Asked, uri => uri.AbsolutePath == $"/{forged}");
+
+        // from a peer that is not the proxy, the header is ignored and a private peer is asked about nowhere
+        var direct = ClientFor($"geo5-{Guid.NewGuid():N}");
+        direct.DefaultRequestHeaders.Add(PeerAddress.Header, "172.18.0.1");
+        direct.DefaultRequestHeaders.Add("X-Forwarded-For", forged);
+        Assert.Equal(JsonValueKind.Null, (await direct.GetFromJsonAsync<JsonElement>("/geo")).GetProperty("country").ValueKind);
+        Assert.DoesNotContain(FakeGeoLookupHandler.Asked, uri => uri.AbsolutePath == "/172.18.0.1" || uri.AbsolutePath == $"/{forged}");
+    }
+
+    private HttpClient ThroughProxy(string sub, string forwardedFor)
+    {
+        var client = ClientFor(sub);
+        client.DefaultRequestHeaders.Add(PeerAddress.Header, RateLimitedApiFactory.Proxy);
+        client.DefaultRequestHeaders.Add("X-Forwarded-For", forwardedFor);
+        return client;
     }
 
     [Fact]

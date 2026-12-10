@@ -144,6 +144,22 @@ describe('syncConnection — one pass through the relay', () => {
     expect(await readInbox(backend)).toHaveLength(1);
   });
 
+  it("munni's own limit (a bare 429 with Retry-After) is a pause to wait out like a party's: no failure in the bell, the session untouched", async () => {
+    localStorage.setItem('munni_session', JSON.stringify({ kind: 'user', sub: 'paced-user', testAuth: true }));
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 429, headers: { 'Retry-After': '10' } }));
+    try {
+      const waited = await syncConnection(backend, repo, CONN);
+
+      expect(waited).toMatchObject({ status: 'wait', retryAfterSeconds: 10 });
+      expect(waited.error).toMatchObject({ code: 'rate_limited', userAction: 'wait' });
+      expect(await readInbox(backend)).toHaveLength(0);
+      expect((await backend.connectorConnGet(CONN))?.state).toBe('active');
+      expect(await readBundle(backend, CONN)).toBe('sb_v1.old');
+    } finally {
+      localStorage.removeItem('munni_session');
+    }
+  });
+
   it('a fetch that became a job is followed to its end and collected — the poll keeps a rotated bundle', async () => {
     vi.spyOn(connectorApi, 'sync').mockResolvedValue({ accepted: true, job: job({ state: 'running' }) });
     vi.spyOn(connectorApi, 'job').mockResolvedValue(job({ state: 'succeeded', complete: true, session: { bundle: 'sb_v1.rotated', rotated: true } }));

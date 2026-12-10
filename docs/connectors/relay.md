@@ -63,12 +63,16 @@ An unconfigured one is simply absent — never a stand-in.
   (404) for a session that is not yours, `provider_unavailable` (503) when the
   control plane cannot be reached.
 - **The live view has buckets of its own** (`ApiRateLimits`): the frame
-  poll and the input batches ride `RateLimits:LiveTokens` /
-  `LiveRefillPer10s` (1500 / 400), the pushed stream's OPENS ride
-  `RateLimits:LiveStreamOpens` / `LiveStreamOpensPer10s` (20 / 5) — one
+  poll and the input batches ride `RateLimits:Live:Tokens` /
+  `RefillPer10s` (1500 / 400), the pushed stream's OPENS ride
+  `RateLimits:LiveStream:Tokens` / `RefillPer10s` (20 / 5) — one
   stream is one request for a whole login, so what is bounded is how often
   one opens (a reconnect after a dropped network), each open holding a
-  stream to the control plane. Neither touches the global bucket.
+  stream to the control plane. Neither touches the person's other budgets.
+  Starting a sign-in or a fetch (`POST …/login`, `POST …/sync`) rides the
+  person's budget for costly calls (`RateLimits:Costly`, 30 / 5); a bare
+  `429` from that limit reads in the app as `rate_limited` with its
+  `Retry-After`, never as a failure.
 
 ## Routes (`/connectors`, signed-in user)
 

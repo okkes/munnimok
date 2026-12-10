@@ -28,13 +28,14 @@ internal static class AgentApiEndpoints
         // Enrollment authenticates with the one-time code itself, so it sits
         // outside the token filter. Everything else is behind it.
         root.MapPost("/agent/v1/enroll", (
+            HttpContext http,
             EnrollRequest request,
             AgentAuth auth,
             EnrollmentThrottle throttle,
             ConnectorDbContext db,
             IOptions<ConnectorOptions> options,
             TimeProvider time,
-            CancellationToken ct) => EnrollAsync(request, auth, throttle, db, options, time, ct))
+            CancellationToken ct) => EnrollAsync(http, request, auth, throttle, db, options, time, ct))
         .AddEndpointFilter<ConnectorExceptionFilter>();
 
         var agents = root.MapGroup("/agent/v1")
@@ -128,6 +129,7 @@ internal static class AgentApiEndpoints
     }
 
     private static async Task<ConnectorJsonResult<EnrollResponse>> EnrollAsync(
+        HttpContext http,
         EnrollRequest request,
         AgentAuth auth,
         EnrollmentThrottle throttle,
@@ -136,7 +138,8 @@ internal static class AgentApiEndpoints
         TimeProvider time,
         CancellationToken ct)
     {
-        var enrollment = await throttle.RedeemAsync(() => auth.RedeemEnrollmentAsync(request.Code, ct));
+        var enrollment = await throttle.RedeemAsync(
+            Munni.Network.TrustedProxies.CallerOf(http), () => auth.RedeemEnrollmentAsync(request.Code, ct));
         var token = AgentAuth.NewToken();
         var now = time.GetUtcNow();
 

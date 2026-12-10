@@ -209,6 +209,35 @@ test('environment stack on nas: env-suffixed services with plain in-stack aliase
   assert.match(staging.env, /^TAG=dev$/m);
 });
 
+// both read the caller's address for their limits: one that believed any X-Forwarded-For would let a caller choose it
+test('the api and the control plane believe a forwarded address only from the environment\'s own proxy: DSM\'s through the container\'s gateway on the NAS, the family Caddy in LAN mode, nobody on plain localhost', () => {
+  const trustedOf = (svc) => Object.entries(envOf(svc)).filter(([k]) => k.startsWith('TrustedProxies__')).map(([k, v]) => `${k}=${v}`);
+  const lclValues = { POSTGRES_PASSWORD: 'pg', CONNECTOR_SEAL_KEY_K1: 'seal', CONNECTOR_ENROLLMENT_HMAC: 'hmac', CONNECTOR_SUBJECT_SALT: 'salt', CONNECTOR_FLEET_CODE: 'AGNT-AAAA-BBBB' };
+  fx.writeEnv('nas', { env: 'staging', slot: 1, channel: 'dev', features: { android: true, connectors: true } });
+  fx.writeEnv('lcl', { env: 'dev', slot: 1, channel: 'dev', features: { connectors: true } });
+  try {
+    const nas = render('munni-nas-staging').compose;
+    assert.deepEqual(trustedOf(block(nas, 'api-staging')), ['TrustedProxies__0=gateway']);
+    assert.deepEqual(trustedOf(block(nas, 'connector-staging')), ['TrustedProxies__0=gateway']);
+
+    const plain = render('munni-lcl-dev', lclValues).compose;
+    assert.deepEqual(trustedOf(block(plain, 'api-dev')), [], 'browsers reach the published port straight');
+    assert.deepEqual(trustedOf(block(plain, 'connector-dev')), []);
+
+    fx.lanOn('192.168.1.50');
+    try {
+      const lan = render('munni-lcl-dev', lclValues).compose;
+      assert.deepEqual(trustedOf(block(lan, 'api-dev')), ['TrustedProxies__0=family-tls']);
+      assert.deepEqual(trustedOf(block(lan, 'connector-dev')), ['TrustedProxies__0=family-tls']);
+    } finally {
+      fx.lanOff();
+    }
+  } finally {
+    fx.writeEnv('nas', { env: 'staging', slot: 1, channel: 'dev', features: { android: true } });
+    fx.writeEnv('lcl', { env: 'dev', slot: 1, channel: 'dev' });
+  }
+});
+
 test('environment stack: features.inviteOnly reaches the api as Auth__InviteOnly — the policy itself lives in Logto (Bootstrap), the api only reports it (user 2026-10-07)', () => {
   fx.writeEnv('nas', { env: 'staging', slot: 1, channel: 'dev', features: { android: true, inviteOnly: true } });
   try {
