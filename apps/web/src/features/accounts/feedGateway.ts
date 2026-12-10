@@ -3,7 +3,7 @@ import type { AccountType } from '@/db/types';
 import type { FeedGateway } from './importCamt';
 
 // the server names the feed an import writes into: the IBAN's own, or the caller's copy when someone else holds the
-// account — an IBAN proves nothing, and the answer never says which it is (security F-01, F-14)
+// account — an IBAN proves nothing, and the answer never says which it is
 export function apiFeedGateway(): FeedGateway {
   return {
     async register(accountRef) {

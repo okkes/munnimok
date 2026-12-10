@@ -415,7 +415,7 @@ describe('importCamtStatements', () => {
     expect(result.accounts[0].accountId).toBe(canonicalAccountId('NL69INGB0123456789'));
   });
 
-  // F-01: the server names the feed; where someone else holds the IBAN it is the importer's own copy, and every row in
+  // the server names the feed; where someone else holds the IBAN it is the importer's own copy, and every row in
   // it carries the copy's id, so a device that also reads the shared feed (an attached household account) keeps both
   it('imports into the feed the server names, and in the person’s own copy under ids that carry it', async () => {
     const iban = 'NL69INGB0123456789';

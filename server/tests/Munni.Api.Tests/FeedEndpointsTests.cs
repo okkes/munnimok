@@ -70,7 +70,7 @@ public class FeedEndpointsTests : IClassFixture<FeedsApiFactory>
         Assert.Equal(HttpStatusCode.Forbidden, push.StatusCode);
     }
 
-    // F-14: nobody learns from the answer that someone else holds the IBAN; F-01: nobody else is steered into that feed
+    // nobody learns from the answer that someone else holds the IBAN, and nobody else is steered into that feed
     [Fact]
     public async Task Registration_makes_the_caller_owner_and_is_idempotent_and_steers_anyone_else_to_their_own_copy()
     {
