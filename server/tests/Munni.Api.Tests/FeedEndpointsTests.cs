@@ -409,10 +409,9 @@ public class FeedEndpointsTests : IClassFixture<FeedsApiFactory>
     [Fact]
     public async Task A_reader_obtains_a_feed_from_the_earliest_date_of_their_spaces_and_whoever_may_write_one_of_them_obtains_it_whole()
     {
-        var feed = FeedId();
         var ownerSub = $"owner_{Guid.NewGuid():N}";
         var alice = ClientFor(ownerSub);
-        await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, "NL00TEST0123456781"));
+        var feed = (await RegisterAsync(alice, NewAccount().Iban)).FeedSpaceId;
         var november = await SpaceWithFeedAsync(alice, feed, "2026-11-01");
         var september = await SpaceWithFeedAsync(alice, feed, "2026-09-01");
         var october = await SpaceWithFeedAsync(alice, feed, "2026-10-01");
@@ -445,10 +444,9 @@ public class FeedEndpointsTests : IClassFixture<FeedsApiFactory>
     [Fact]
     public async Task A_reader_pulls_and_bootstraps_no_transaction_dated_before_their_date_nor_any_change_of_one_and_follows_the_date_as_it_moves()
     {
-        var feed = FeedId();
         var ownerSub = $"owner_{Guid.NewGuid():N}";
         var alice = ClientFor(ownerSub);
-        await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, "NL00TEST0123456782"));
+        var feed = (await RegisterAsync(alice, NewAccount().Iban)).FeedSpaceId;
         await alice.PostAsJsonAsync($"/sync/{feed}/push", new PushRequest("dev1",
         [
             Op(feed),
@@ -493,9 +491,8 @@ public class FeedEndpointsTests : IClassFixture<FeedsApiFactory>
     [Fact]
     public async Task A_page_holding_only_rows_before_a_readers_date_is_read_past_so_the_pull_never_stops_short()
     {
-        var feed = FeedId();
         var alice = ClientFor($"owner_{Guid.NewGuid():N}");
-        await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, "NL00TEST0123456783"));
+        var feed = (await RegisterAsync(alice, NewAccount().Iban)).FeedSpaceId;
         // each older row is larger than half a page, so each fills a page of its own
         var note = new string('x', SyncEndpoints.PullPageChars * 6 / 10);
         var ops = Enumerable.Range(1, 3)
@@ -511,6 +508,32 @@ public class FeedEndpointsTests : IClassFixture<FeedsApiFactory>
 
         Assert.Equal("tx-new", Assert.Single(page!.Ops).EntityId);
         Assert.Equal(page.LatestSeq, page.NextSince);
+    }
+
+    // each way to a feed is judged by itself: a space kept up to the point its attacher left gives nothing later, a
+    // space only read gives nothing before its date, and the two never add up to the whole feed
+    [Fact]
+    public async Task What_an_archived_attachment_kept_and_what_a_read_spaces_date_gives_never_add_up_to_the_whole_feed()
+    {
+        var ownerSub = $"owner_{Guid.NewGuid():N}";
+        var memberSub = $"member_{Guid.NewGuid():N}";
+        var alice = ClientFor(ownerSub);
+        var bob = ClientFor(memberSub);
+        var feed = (await RegisterAsync(alice, NewAccount().Iban)).FeedSpaceId;
+        await alice.PostAsJsonAsync($"/sync/{feed}/push", new PushRequest("dev1", [Op(feed), TxOp(feed, "tx-kept", new() { ["date"] = Json("2025-03-01") })]));
+        var left = await SpaceWithFeedAsync(alice, feed, "2020-01-01");
+        await AddMemberAsync(left, memberSub);
+        Assert.True((await alice.DeleteAsync($"/spaces/{left}/members/{await UserIdAsync(ownerSub)}")).IsSuccessStatusCode);
+        await alice.PostAsJsonAsync($"/sync/{feed}/push", new PushRequest("dev1",
+        [
+            TxOp(feed, "tx-old-later", new() { ["date"] = Json("2025-04-01") }, "000000200-0000-dev"),
+            TxOp(feed, "tx-new", new() { ["date"] = Json("2026-11-20") }, "000000200-0000-dev"),
+        ]));
+        var read = await SpaceWithFeedAsync(alice, feed, "2026-11-01");
+        await AddMemberAsync(read, memberSub, SpaceRoles.Reader);
+
+        Assert.Equal(["acct1", "tx-kept", "tx-new"], await PulledIdsAsync(bob, feed));
+        Assert.Equal(HttpStatusCode.NoContent, (await bob.GetAsync($"/sync/{feed}/bootstrap")).StatusCode);
     }
 
     private static SyncOpDto TxOp(string feed, string entityId, Dictionary<string, JsonElement> fields, string hlc = "000000100-0000-dev") =>

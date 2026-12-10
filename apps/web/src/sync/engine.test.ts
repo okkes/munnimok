@@ -84,6 +84,8 @@ class InMemoryServer implements SyncBackend {
   pullCalls = 0;
   /** a feed the device's identity obtains only from a date: no transaction row dated before it is sent, nor any op of one */
   readableFrom = new Map<string, string>();
+  /** a feed the identity also reads another way, up to this point in its log: nothing up to it is held back */
+  readsWholeUpTo = new Map<string, number>();
   private hidden(spaceId: string, entity: string, entityId: string): boolean {
     const from = this.readableFrom.get(spaceId);
     const date = this.state.get(`${entity}:${entityId}`)?.date;
@@ -97,7 +99,7 @@ class InMemoryServer implements SyncBackend {
     this.pulledSpaces.push(spaceId);
     const all = this.ops.filter((o) => o.seq > since && o.spaceId === spaceId);
     const read = all.slice(0, this.pageSize);
-    const page = read.filter((o) => !this.hidden(spaceId, o.entity, o.entityId));
+    const page = read.filter((o) => o.seq <= (this.readsWholeUpTo.get(spaceId) ?? 0) || !this.hidden(spaceId, o.entity, o.entityId));
     this.opsServed += page.length;
     const nextSince = read.length > 0 ? read.at(-1)!.seq : since;
     return {
@@ -149,6 +151,7 @@ class InMemoryServer implements SyncBackend {
       latestSeq: Math.max(0, ...this.ops.filter((o) => o.spaceId === spaceId).map((o) => o.seq)),
       role: this.readerSpaces.has(spaceId) ? 'reader' : 'owner',
       ...(this.readableFrom.has(spaceId) ? { readableFrom: this.readableFrom.get(spaceId) } : {}),
+      ...(this.readsWholeUpTo.has(spaceId) ? { readsOlder: true } : {}),
     }));
   }
 }
@@ -913,6 +916,30 @@ describe('SyncEngine', () => {
     server.readableFrom.delete('feed-1');
     await b.engine.syncAll();
     expect(await b.db.transactions.get('tx-old')).toBeDefined();
+  });
+
+  it('a device that reads a feed’s older rows another way keeps those when a date arrives, and gets nothing older past them', async () => {
+    let wa = 1_000_000;
+    let wb = 2_000_000;
+    const a = device('devA', () => ++wa, server);
+    const b = device('devB', () => ++wb, server);
+    dbs.push(a.db, b.db);
+    await a.repo.upsert('account', 'feed-1', 'acc-1', { name: 'Shared ING' });
+    await a.repo.upsert('transaction', 'feed-1', 'tx-held', { accountId: 'acc-1', date: '2025-03-01', amountCents: -1200 });
+    await a.engine.syncAll();
+    await b.engine.syncAll();
+    const heldUpTo = (await server.heads()).find((h) => h.spaceId === 'feed-1')?.latestSeq ?? 0;
+    await a.repo.upsert('transaction', 'feed-1', 'tx-old-later', { accountId: 'acc-1', date: '2025-04-01', amountCents: -800 });
+    await a.repo.upsert('transaction', 'feed-1', 'tx-new', { accountId: 'acc-1', date: '2026-11-20', amountCents: -3400 });
+    await a.engine.syncAll();
+
+    server.readableFrom.set('feed-1', '2026-11-01');
+    server.readsWholeUpTo.set('feed-1', heldUpTo);
+    await b.engine.syncAll();
+
+    expect((await b.db.transactions.get('tx-held'))?.amountCents).toBe(-1200);
+    expect(await b.db.transactions.get('tx-new')).toBeDefined();
+    expect(await b.db.transactions.get('tx-old-later')).toBeUndefined();
   });
 
   it('the first date a device hears for a feed fetches it again once: an older app never followed a date that moved earlier', async () => {

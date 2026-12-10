@@ -120,8 +120,9 @@ public class StoreLinkEndpointsTests : IClassFixture<FeedsApiFactory>
         var readerSub = $"reader_{Guid.NewGuid():N}";
         var reader = ClientFor(readerSub);
         await AddMemberAsync(spaceId, readerSub, SpaceRoles.Reader);
-        var membersFeed = FeedId();
-        Assert.True((await member.PostAsJsonAsync("/feeds", new RegisterFeedRequest(membersFeed, "STORE:" + Guid.NewGuid().ToString("N")))).IsSuccessStatusCode);
+        var membersRef = "STORE:" + Guid.NewGuid().ToString("N");
+        var membersFeed = ImportIds.PersonalFeedSpaceId(membersRef, memberSub);
+        Assert.True((await member.PostAsJsonAsync("/feeds", new RegisterFeedRequest(membersFeed, membersRef))).IsSuccessStatusCode);
         await owner.PostAsJsonAsync($"/spaces/{spaceId}/stores", new AttachStoreRequest(feed));
         await member.PostAsJsonAsync($"/spaces/{spaceId}/stores", new AttachStoreRequest(membersFeed));
 

@@ -8,6 +8,8 @@ export interface ReadableHead {
   spaceId: string;
   /** absent or null: the whole feed (a server older than the date names none, and sends everything) */
   readableFrom?: string | null;
+  /** rows before the date are still read another way: the server sends them, whatever their date */
+  readsOlder?: boolean;
 }
 
 /** null: this device never heard a date (an app older than the dates, or a fresh store) */
@@ -32,12 +34,16 @@ export async function followReadableFrom(store: StorageBackend, heads: readonly 
   const next: Record<string, string> = {};
   for (const head of heads) if (head.readableFrom) next[head.spaceId] = head.readableFrom;
   if (stored && sameDates(held, next)) return;
-  for (const { spaceId } of heads) {
+  for (const { spaceId, readsOlder } of heads) {
     const was = held[spaceId] ?? null;
     const now = next[spaceId] ?? null;
     if (now === was && stored !== null) continue;
-    const moreToFetch = stored === null ? now !== null : earlier(now, was);
-    if (now !== null && (stored === null || !earlier(now, was))) await dropBefore(store, spaceId, now);
+    let moreToFetch = stored === null ? now !== null : earlier(now, was);
+    if (now !== null && (stored === null || !earlier(now, was))) {
+      const dropped = await dropBefore(store, spaceId, now);
+      // the older rows this identity still reads another way went with the rest: the server sends those again
+      if (dropped > 0 && readsOlder) moreToFetch = true;
+    }
     if (moreToFetch) await fetchAgain(store, spaceId);
   }
   await store.metaPut(READABLE_FROM_KEY, next);
@@ -50,10 +56,11 @@ async function fetchAgain(store: StorageBackend, spaceId: string): Promise<void>
   });
 }
 
-async function dropBefore(store: StorageBackend, spaceId: string, date: string): Promise<void> {
+async function dropBefore(store: StorageBackend, spaceId: string, date: string): Promise<number> {
   const older = (await store.bySpace('transaction', spaceId)).filter((t) => !!t.date && t.date < date);
-  if (older.length === 0) return;
+  if (older.length === 0) return 0;
   await store.transact(['transaction'], async () => {
     for (const row of older) await store.deleteRow('transaction', row.id);
   });
+  return older.length;
 }

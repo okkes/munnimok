@@ -20,7 +20,7 @@ public sealed record BootstrapResponse(List<BootstrapRow> Rows, long LatestSeq, 
 /// where one space stands: its head as the caller may pull it (capped for an archived feed) and the caller's role
 /// (#505: a device refuses its own writes where it may only read); a feed reached only through an attachment reads "reader".
 /// ReadableFrom: a date moves in another space than the feed, so the feed's head never tells a device it moved
-public sealed record SpaceHead(string SpaceId, long LatestSeq, string Role, string? ReadableFrom = null);
+public sealed record SpaceHead(string SpaceId, long LatestSeq, string Role, string? ReadableFrom = null, bool ReadsOlder = false);
 
 public static class SyncEndpoints
 {
@@ -54,7 +54,7 @@ public static class SyncEndpoints
         var userId = http.GetUserId();
         var roles = await db.SpaceMembers.Where(m => m.UserId == userId).ToDictionaryAsync(m => m.SpaceId, m => m.Role, StringComparer.Ordinal);
         var feedCaps = await Accounts.FeedAccess.ReadCapsAsync(db, userId);
-        var readableFrom = await Accounts.ReadableFrom.AllAsync(db, userId);
+        var reaches = await Accounts.ReadableFrom.AllAsync(db, userId);
         var memberIds = roles.Keys.ToList();
         var feeds = (await db.FeedSpaces.Where(f => memberIds.Contains(f.Id)).Select(f => f.Id).ToListAsync()).ToHashSet(StringComparer.Ordinal);
         // a feed's membership grants nothing by itself: what its holders and attachments read is what it shows
@@ -65,9 +65,10 @@ public static class SyncEndpoints
             var reach = feedCaps.TryGetValue(id, out var feedCap) ? feedCap : long.MaxValue;
             var member = roles.TryGetValue(id, out var role) && reach == long.MaxValue;
             // a feed read whole carries no date, so the date only ever reaches someone who reads through a space
+            var dated = reaches.GetValueOrDefault(id);
             return new SpaceHead(
                 id, Math.Min(lastSeqs.GetValueOrDefault(id), reach), member ? role! : Social.SpaceRoles.Reader,
-                readableFrom.GetValueOrDefault(id));
+                dated?.From, dated?.ReadsOlder ?? false);
         }).ToList();
         return Results.Ok(heads);
     }
@@ -143,22 +144,22 @@ public static class SyncEndpoints
     private static async Task<IResult> Pull(string spaceId, long since, AppDbContext db, HttpContext http)
     {
         if (await ReadCapAsync(spaceId, db, http.GetUserId()) is not { } cap) return await DeniedAsync(spaceId, db, Results.Forbid());
-        var readableFrom = await ReadableFromAsync(spaceId, db, http.GetUserId());
+        var reach = await ReachAsync(spaceId, db, http.GetUserId());
 
         var space = await db.Spaces.FindAsync(spaceId);
-        var (ops, nextSince) = await PageAsync(db, spaceId, since, cap, readableFrom);
+        var (ops, nextSince) = await PageAsync(db, spaceId, since, cap, reach);
         var dtos = ops.Select(o => new SyncOpDto(
             o.OpId, o.SpaceId, o.Entity, o.EntityId,
             JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(o.PayloadJson) ?? new(),
             o.Hlc, o.Deleted)).ToList();
         // archived readers must not chase a cursor beyond their cap
-        return Results.Ok(new PullResponse(dtos, Math.Min(space?.LastSeq ?? 0, cap), Math.Min(nextSince, cap), readableFrom));
+        return Results.Ok(new PullResponse(dtos, Math.Min(space?.LastSeq ?? 0, cap), Math.Min(nextSince, cap), reach?.From));
     }
 
     // the sizes first (#630): a photo or an invoice is one op, and a page of a thousand of them is no download —
     // so the database hands over no more than the page that is sent. A page whose rows are all before the reader's date
     // is read past: an empty answer tells a device it has reached the head
-    private static async Task<(List<SyncOpRow> Ops, long NextSince)> PageAsync(AppDbContext db, string spaceId, long since, long cap, string? readableFrom)
+    private static async Task<(List<SyncOpRow> Ops, long NextSince)> PageAsync(AppDbContext db, string spaceId, long since, long cap, Accounts.FeedReach? reach)
     {
         var from = since;
         while (true)
@@ -171,7 +172,7 @@ public static class SyncEndpoints
                 .OrderBy(o => o.Seq)
                 .ToListAsync();
             if (ops.Count == 0) return ([], from);
-            var shown = readableFrom is null ? ops : await Accounts.ReadableFrom.ShownAsync(db, spaceId, ops, readableFrom);
+            var shown = reach is null ? ops : await Accounts.ReadableFrom.ShownAsync(db, spaceId, ops, reach);
             if (shown.Count > 0) return (shown, ops[^1].Seq);
             from = ops[^1].Seq;
         }
@@ -234,7 +235,10 @@ public static class SyncEndpoints
         // rows as they stand cannot be cut off at the point a capped reader reads up to: that reader is told there is
         // no snapshot for them, and pulls the capped history from its start
         if (cap != long.MaxValue) return Results.NoContent();
-        var readableFrom = await ReadableFromAsync(spaceId, db, http.GetUserId());
+        var reach = await ReachAsync(spaceId, db, http.GetUserId());
+        // the same where no one way of theirs reads everything the others do: which way reads a row hangs on where it sits in the log
+        if (reach is { Mixed: true }) return Results.NoContent();
+        var readableFrom = reach?.From;
 
         (string Entity, string EntityId)? last = null;
         if (!string.IsNullOrEmpty(after))
@@ -277,7 +281,7 @@ public static class SyncEndpoints
     }
 
     // only a feed is read from a date, and only by someone who reaches it through spaces they merely read
-    private static async Task<string?> ReadableFromAsync(string spaceId, AppDbContext db, Guid userId) =>
+    private static async Task<Accounts.FeedReach?> ReachAsync(string spaceId, AppDbContext db, Guid userId) =>
         await Accounts.FeedAccess.IsFeedAsync(db, spaceId) ? await Accounts.ReadableFrom.OfAsync(db, userId, spaceId) : null;
 
     private static async Task StreamEvents(AppDbContext db, SpaceEventBroadcaster events, HttpContext http)

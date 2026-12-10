@@ -172,8 +172,8 @@ public class SpaceRolesTests : IClassFixture<SyncApiFactory>
 
         async Task<(string Feed, AccountLinkDto Link)> Attached(HttpClient holder, string iban)
         {
-            var feed = FeedId();
-            await holder.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, iban));
+            using var registered = await holder.PostAsJsonAsync("/feeds", new RegisterFeedRequest(null, iban));
+            var feed = (await registered.Content.ReadFromJsonAsync<RegisterFeedResponse>())!.FeedSpaceId;
             var link = await (await holder.PostAsJsonAsync($"/spaces/{spaceId}/accounts", new AttachAccountRequest(feed, $"acct-{feed[..8]}", "2026-01-01")))
                 .Content.ReadFromJsonAsync<AccountLinkDto>();
             return (feed, link!);
