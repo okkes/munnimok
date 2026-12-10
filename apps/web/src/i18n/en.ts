@@ -3489,6 +3489,8 @@ export const en = {
   'receipt.itemsTitle': 'Items',
   'receipt.linkedTitle': 'Transaction',
   'receipt.unreconciled': 'The party’s line items do not add up to its total.',
+  'receipt.noneFitsOne': 'No category fits 1 line. Pick one for it under Apply categories on the transaction.',
+  'receipt.noneFitsN': 'No category fits {n} lines. Pick one for them under Apply categories on the transaction.',
   'receipt.attachedTo': 'Attached to {tx}',
   'receipt.attachedToN': 'Attached to {n} transactions',
   'receipt.linkedTitleN': 'Transactions',

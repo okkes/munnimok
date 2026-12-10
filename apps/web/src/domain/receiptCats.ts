@@ -150,10 +150,19 @@ export function answersWith(receipt: KeptAnswers, found: Readonly<Record<string,
   return { itemCats: { ...Object.fromEntries(answersFor(receipt, listKey)), ...found }, itemCatsFor: [listKey, ...lists].slice(0, MAX_LISTS) };
 }
 
+/** a product line without a category of its own: a discount, a deposit or a fee is never one to categorise */
+const openProduct = (item: ReceiptItem): boolean => !item.kind && !item.catId && item.totalCents > 0;
+
 /** the product lines of a receipt to ask a category for: nobody asked yet, or "none fits" was said for another list */
 export function uncategorisedNames(receipt: KeptAnswers & { items?: readonly ReceiptItem[] }, listKey: string): string[] {
   const standing = new Set(answersFor(receipt, listKey).map(([key]) => key));
-  return (receipt.items ?? []).filter((item) => !item.kind && !item.catId && item.totalCents > 0 && !standing.has(itemKey(item.name))).map((item) => item.name);
+  return (receipt.items ?? []).filter((item) => openProduct(item) && !standing.has(itemKey(item.name))).map((item) => item.name);
+}
+
+/** the product lines the reader found no category for in this list — asking again would not change them */
+export function noneFitLines(receipt: KeptAnswers & { items?: readonly ReceiptItem[] }, listKey: string): number {
+  const none = new Set(answersFor(receipt, listKey).flatMap(([key, catId]) => (catId === '' ? [key] : [])));
+  return (receipt.items ?? []).filter((item) => openProduct(item) && none.has(itemKey(item.name))).length;
 }
 
 /** #567: what the person chose before outranks the reader's guess; a category that is gone suggests nothing */
