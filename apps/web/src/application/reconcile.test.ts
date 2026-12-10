@@ -9,6 +9,7 @@ import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import { accountLinkId, mirrorTxId, txMetaId } from '@/domain/feedIds';
 import type { ServerSpaceLink } from '@/features/accounts/feedGateway';
 import type { AccountType } from '@/db/types';
+import { writeMark } from '@/domain/autoFill';
 import { reconcileSpaceLinks } from './accountAttach';
 import { repairDanglingCounterparties } from './accountRelease';
 import { applyMerge, applyReconcile, buildMergePlan, buildReconcilePlan } from './reconcile';
@@ -62,30 +63,90 @@ describe('applyReconcile (linked is the truth)', () => {
     const { store, repo } = await seeded();
     const plan = (await buildReconcilePlan(store, 'acct-1'))!;
     expect(plan.matches.map((m) => [m.imported.id, m.linked.id])).toEqual([['I1', 'L2']]);
-    expect(plan.mismatched.map((r) => r.id)).toEqual(['I2']);
+    // the bank lacks I2, but a refund names it: somebody's work, so it stays
+    expect(plan.mismatched).toEqual([]);
+    expect(plan.guarded.map((r) => r.id)).toEqual(['I2']);
     expect(plan.kept.map((r) => r.id).sort((a, b) => a.localeCompare(b))).toEqual(['I3']);
 
     const result = await applyReconcile(store, repo, SPACE, plan, new Set());
-    expect(result).toEqual({ migrated: 1, removed: 2 });
+    expect(result).toEqual({ migrated: 1, removed: 1, guarded: 1 });
 
     const meta = await store.get('txMeta', txMetaId(SPACE, 'L2'));
     expect(meta).toMatchObject({ txId: 'L2', catId: 'transport', notes: 'tank beurt' });
     expect((await store.get('receiptLink', 'rcpt-1'))?.txId).toBe('L2');
     expect(await store.get('receiptLink', 'rcpt-2')).toMatchObject({ txId: 'L1', alsoTxIds: ['L2'] });
     expect((await store.get('transaction', 'I1'))?.deleted).toBe(1);
-    expect((await store.get('transaction', 'I2'))?.deleted).toBe(1);
+    expect((await store.get('transaction', 'I2'))?.deleted).toBe(0);
     expect((await store.get('transaction', 'I3'))?.deleted).toBe(0);
     const salary = await store.get('txMeta', txMetaId(SPACE, 'L3'));
-    expect(salary?.reimbursements).toEqual([{ txId: 'L2', amountCents: 100 }]);
+    expect(salary?.reimbursements).toEqual([{ txId: 'I2', amountCents: 500 }, { txId: 'L2', amountCents: 100 }]);
   });
 
   it('an ignored match still falls as a duplicate, but keeps its edits to itself', async () => {
     const { store, repo } = await seeded();
     const plan = (await buildReconcilePlan(store, 'acct-1'))!;
     const result = await applyReconcile(store, repo, SPACE, plan, new Set(['I1']));
-    expect(result).toEqual({ migrated: 0, removed: 2 });
+    expect(result).toEqual({ migrated: 0, removed: 1, guarded: 1 });
     expect(await store.get('txMeta', txMetaId(SPACE, 'L2'))).toBeUndefined();
     expect((await store.get('transaction', 'I1'))?.deleted).toBe(1);
+  });
+
+  async function unmatchedWork() {
+    const store = new DexieBackend(new MunniDB(`munni_rec_${Math.random().toString(36).slice(2)}`));
+    stores.push(store);
+    const repo = new Repo(store, new HlcClock('rec-work'), { trackOutbox: false });
+    await repo.upsert('space', SPACE, SPACE, { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month' });
+    await repo.upsert('account', FEED, 'BA', { name: 'Bank', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', FEED, 'IA', { name: 'Import', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', SPACE, 'wallet', { name: 'Wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('accountLink', SPACE, 'link-w', { feedSpaceId: FEED, accountId: 'IA', historyFrom: '2020-01-01' });
+    const bank = { accountId: 'BA', currency: 'EUR', needsReview: 0 as const, merchant: 'EDGE' };
+    await repo.upsert('transaction', FEED, 'B0', { ...bank, date: '2026-06-01', amountCents: -100, importRef: 'REF-0' });
+    await repo.upsert('transaction', FEED, 'B9', { ...bank, date: '2026-06-30', amountCents: -200, importRef: 'REF-9' });
+    // none of these is at the bank; all but the last two carry somebody's work
+    const work: [string, Record<string, unknown>][] = [
+      ['W-cat', { catId: 'groceries', needsReview: 0 }],
+      ['W-note', { notes: 'for the trip' }],
+      ['W-split', { splits: [{ id: 'p1', catId: 'groceries', amountCents: 1001 }] }],
+      ['W-event', { eventId: 'ev' }],
+      ['W-recurring', { recurringId: 'rec' }],
+      ['W-counter', { linkedAccountId: 'wallet' }],
+      ['W-refunds', { reimbursements: [{ txId: 'B0', amountCents: 50 }] }],
+      ['W-receipt', {}],
+      ['N-fill', { catId: 'groceries', autoFill: writeMark(['c'], { catId: 'groceries' }) }],
+      ['N-none', {}],
+    ];
+    for (const [k, [id, meta]] of work.entries()) {
+      await repo.upsert('transaction', FEED, id, { accountId: 'IA', currency: 'EUR', needsReview: 1, merchant: id, date: '2026-06-10', amountCents: -(1001 + k), importRef: `ing:w:${k}` });
+      if (Object.keys(meta).length > 0) await repo.upsert('txMeta', SPACE, txMetaId(SPACE, id), { txId: id, needsReview: 1, ...meta } as never);
+    }
+    await repo.upsert('receiptLink', SPACE, 'rcpt-w', { receiptId: 'photo-w', feedSpaceId: SPACE, txId: 'W-receipt' });
+    return { store, repo, worked: work.slice(0, 8).map(([id]) => id) };
+  }
+
+  it('a row the bank does not have is never deleted while it carries somebody’s work; munni’s own fill is not work', async () => {
+    const { store, repo, worked } = await unmatchedWork();
+    // the bank's rows sit on another account here: plan the pair, then reconcile it without the merge
+    const pairPlan = (await buildMergePlan(store, 'IA', 'BA'))!;
+    expect(pairPlan.guarded.map((r) => r.id).sort((a, b) => a.localeCompare(b))).toEqual([...worked].sort((a, b) => a.localeCompare(b)));
+    expect(pairPlan.mismatched.map((r) => r.id).sort((a, b) => a.localeCompare(b))).toEqual(['N-fill', 'N-none']);
+
+    // a note written after the plan was read counts too
+    await repo.upsert('txMeta', SPACE, txMetaId(SPACE, 'N-none'), { txId: 'N-none', needsReview: 1, notes: 'just now' });
+    const result = await applyReconcile(store, repo, SPACE, pairPlan, new Set());
+    expect(result).toEqual({ migrated: 0, removed: 1, guarded: 9 });
+    for (const id of [...worked, 'N-none']) expect((await store.get('transaction', id))?.deleted).toBe(0);
+    expect((await store.get('transaction', 'N-fill'))?.deleted).toBe(1);
+  });
+
+  it('a merge keeps the worked rows on the imported account, keeps that account while it holds them, and says so', async () => {
+    const { store, repo, worked } = await unmatchedWork();
+    const plan = (await buildMergePlan(store, 'IA', 'BA'))!;
+    const result = await applyMerge(store, repo, SPACE, { importedAccountId: 'IA', bankAccountId: 'BA' }, plan, new Set());
+    expect(result).toMatchObject({ removed: 2, guarded: 8 });
+    for (const id of worked) expect(await store.get('transaction', id)).toMatchObject({ accountId: 'IA', deleted: 0 });
+    expect((await store.get('account', 'IA'))?.deleted).toBe(0);
+    expect((await store.get('accountLink', 'link-w'))?.accountId).toBe('BA');
   });
 
   it('#311 r2 (user): an UNREVIEWED import never comes out reviewed — the bank row’s prediction overlay loses its review claim, keeps its category', async () => {
@@ -200,10 +261,12 @@ describe('applyReconcile (linked is the truth)', () => {
     const plan = (await buildMergePlan(store, 'IA', 'BA'))!;
     const result = await applyMerge(store, repo, SPACE, { importedAccountId: 'IA', bankAccountId: 'BA' }, plan, new Set());
 
-    expect(result).toMatchObject({ migrated: 1, removed: 2, moved: 1 });
+    // the refund the read-only space holds on MI2 is its writers' work: the row and so its account stay
+    expect(result).toMatchObject({ migrated: 1, removed: 1, moved: 1, guarded: 1 });
     expect((await store.get('txMeta', txMetaId(SPACE, 'ML1')))?.catId).toBe('transport');
     expect((await store.get('accountLink', `link-${SPACE}`))?.accountId).toBe('BA');
-    expect((await store.get('account', 'IA'))?.deleted).toBe(1);
+    expect((await store.get('transaction', 'MI2'))?.deleted).toBe(0);
+    expect((await store.get('account', 'IA'))?.deleted).toBe(0);
     // nothing was written where the person only reads: its rows are its writers' to move
     expect(await store.get('txMeta', txMetaId(READ, 'ML1'))).toBeUndefined();
     expect((await store.get('accountLink', `link-${READ}`))?.accountId).toBe('IA');

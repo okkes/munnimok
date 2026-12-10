@@ -2,7 +2,9 @@ import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import { historyTransactions } from '@/db/joined';
 import type { SpaceTx } from '@/db/joined';
-import type { AccountLinkRow, AccountRow, ReceiptLinkRow, TransactionRow } from '@/db/types';
+import type { AccountLinkRow, AccountRow, ReceiptLinkRow, TransactionRow, TxMetaRow } from '@/db/types';
+import { opinionBeforeFill } from '@/domain/autoFill';
+import { mirrorTxId } from '@/domain/feedIds';
 import { reconcilePlan } from '@/domain/reconcile';
 import type { ReconcileMatch, ReconcilePlan } from '@/domain/reconcile';
 import { isIngCardRow } from '@/domain/rowMatch';
@@ -20,10 +22,48 @@ async function rowsOf(store: StorageBackend, accountIds: readonly string[]): Pro
   return (await store.allRows('transaction')).filter((t) => t.deleted === 0 && ids.has(t.accountId));
 }
 
+type Worked = Pick<TxMetaRow, 'catId' | 'cats' | 'linkedAccountId' | 'recurringId' | 'eventId' | 'autoFill' | 'notes' | 'titleOverride' | 'splits' | 'reimbursements' | 'splitRef' | 'transferPeerId'>;
+
+/** a person's work, not munni's: what a fill wrote while it still stands, and the counter leg a link minted, are neither */
+function holdsWork(story: Worked, rowId: string): boolean {
+  const own = opinionBeforeFill(story);
+  if (own.catId || own.cats || own.linkedAccountId || own.recurringId || own.eventId) return true;
+  const paired = !!story.transferPeerId && story.transferPeerId !== mirrorTxId(rowId);
+  return paired || !!(story.notes || story.titleOverride || story.splits?.length || story.reimbursements?.length || story.splitRef);
+}
+
+async function refundedIds(store: StorageBackend, ids: ReadonlySet<string>): Promise<string[]> {
+  const named: string[] = [];
+  for (const entity of ['txMeta', 'transaction'] as const) {
+    for (const row of await store.allRows(entity)) {
+      if (row.deleted === 0) named.push(...(row.reimbursements ?? []).map((link) => link.txId).filter((id) => ids.has(id)));
+    }
+  }
+  return named;
+}
+
+/** the rows somebody worked on in any space: an own row holds its work itself, a feed row in each space's overlay;
+ *  a receipt on it or a refund naming it counts too */
+export async function rowsWithWork(store: StorageBackend, rows: readonly TransactionRow[]): Promise<Set<string>> {
+  const ids = new Set(rows.map((row) => row.id));
+  const worked = new Set(rows.filter((row) => holdsWork(row, row.id)).map((row) => row.id));
+  for (const meta of await store.allRows('txMeta')) {
+    if (meta.deleted === 0 && ids.has(meta.txId) && holdsWork(meta, meta.txId)) worked.add(meta.txId);
+  }
+  for (const link of await store.allRows('receiptLink')) {
+    if (link.deleted === 0) for (const id of linkedTxIds(link)) if (ids.has(id)) worked.add(id);
+  }
+  for (const id of await refundedIds(store, ids)) worked.add(id);
+  return worked;
+}
+
 async function planOf(store: StorageBackend, accountIds: readonly string[], rows: readonly TransactionRow[]): Promise<ReconcilePlan> {
   const accounts = new Map<string, AccountRow | undefined>();
   for (const id of new Set(accountIds)) accounts.set(id, await store.get('account', id));
-  return reconcilePlan(rows, { wide: (row) => isIngCardRow(row, accounts.get(row.accountId)) });
+  const plan = reconcilePlan(rows, { wide: (row) => isIngCardRow(row, accounts.get(row.accountId)) });
+  // a row the bank does not have but somebody worked on is not the bank's to drop
+  const worked = await rowsWithWork(store, plan.mismatched);
+  return { ...plan, mismatched: plan.mismatched.filter((row) => !worked.has(row.id)), guarded: plan.mismatched.filter((row) => worked.has(row.id)) };
 }
 
 /** one plan across every involved account: a same-IBAN pair feeds both accounts' rows in */
@@ -126,6 +166,8 @@ async function repointReimbursements(
 export interface ReconcileResult {
   migrated: number;
   removed: number;
+  /** unmatched rows kept because somebody worked on them */
+  guarded: number;
 }
 
 /** the live spaces whose rows this identity may move — one it only reads keeps its own, for its writers to settle */
@@ -141,7 +183,10 @@ export async function applyReconcile(
   onProgress?: (done: number, total: number) => void,
 ): Promise<ReconcileResult> {
   const spaceIds = await writableSpaceIds(store, repo);
-  const toDelete = [...plan.matches.map((m) => m.imported), ...plan.mismatched];
+  // asked again: work done since the plan was read is kept too
+  const worked = await rowsWithWork(store, plan.mismatched);
+  const dropped = plan.mismatched.filter((row) => !worked.has(row.id));
+  const toDelete = [...plan.matches.map((m) => m.imported), ...dropped];
   const total = plan.matches.length + 1 + toDelete.length;
   let done = 0;
   const step = () => onProgress?.(++done, total);
@@ -157,7 +202,7 @@ export async function applyReconcile(
     replacements.set(match.imported.id, match.linked.id);
     step();
   }
-  for (const row of plan.mismatched) replacements.set(row.id, null);
+  for (const row of dropped) replacements.set(row.id, null);
   await repointReimbursements(store, repo, spaceIds, replacements);
   step();
 
@@ -168,7 +213,7 @@ export async function applyReconcile(
   }
 
   void logActivity(store, repo, activeSpaceId, 'reconcile', `${migrated}/${toDelete.length}`);
-  return { migrated, removed: toDelete.length };
+  return { migrated, removed: toDelete.length, guarded: plan.guarded.length + worked.size };
 }
 
 export interface MergeResult extends ReconcileResult {
@@ -230,7 +275,9 @@ export async function applyMerge(
   for (const link of links) {
     await repo.upsert('accountLink', link.spaceId, link.id, { accountId: pair.bankAccountId });
   }
+  // a row kept for somebody's work stays on the imported account: the account stays while it holds one
   const imported = await store.get('account', pair.importedAccountId);
-  if (imported?.deleted === 0) await repo.remove('account', imported.spaceId, imported.id);
+  const holdsRows = (await rowsOf(store, [pair.importedAccountId])).length > 0;
+  if (imported?.deleted === 0 && !holdsRows) await repo.remove('account', imported.spaceId, imported.id);
   return { ...result, moved };
 }
