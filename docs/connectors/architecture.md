@@ -207,7 +207,7 @@ Three separate things, on purpose:
 | Agents | enrollment codes are minted per subject (a household agent serves only that subject) or for the fleet; per-agent tokens are stored hashed; revocation kills the token and marks the profiles unhealthy; an agent that learns it is revoked wipes its profiles. |
 | Catalogue | both sides digest the manifests they registered; an agent whose digest differs is leased nothing and shown as stale. |
 | Secrets in flight | bundles and inputs pass through memory; the live-view routes log no HTTP bodies; no bundle over a stream. |
-| Secrets at rest | none for client-custody providers; the bundle key ring and the enrollment HMAC key are the environment's, rotated by key id. |
+| Secrets at rest | none for client-custody providers; the bundle key ring and the enrollment HMAC key are the environment's, rotated by key id. While a run is live, what the person typed (its sign-in inputs, its session material, a challenge's answer) rests in the job and challenge rows sealed (`rs_v1`, AES-256-GCM under a key derived from the bundle ring, bound to table, column, row and parent): opened only where a run is handed its work, cleared when the run ends; a start seals any row an older build left as typed. A value sealed under a kid since retired fails its run with `session_expired`. |
 
 What this does not address, so nobody assumes otherwise: a compromised
 consumer holds the machine credentials and can drive any user's *live*

@@ -1,4 +1,3 @@
-using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -16,9 +15,6 @@ public sealed class SealedBundleCodec
     // cb_v1 keeps credential and session bundles apart: same key, algorithm and AAD, so a mixed-up one would decrypt and
     // then fail deserialising; Open checks the prefix first and refuses the wrong kind as malformed
     private const string CredentialPrefix = "cb_v1";
-
-    private const int NonceBytes = 12;
-    private const int TagBytes = 16;
 
     private readonly IBundleKeyRing _keys;
     private readonly TimeProvider _time;
@@ -45,15 +41,10 @@ public sealed class SealedBundleCodec
 
         var (kid, key) = _keys.Current;
         var plaintext = JsonSerializer.SerializeToUtf8Bytes(payload, BundleJson.Options);
-        var nonce = RandomNumberGenerator.GetBytes(NonceBytes);
-        var ciphertext = new byte[plaintext.Length];
-        var tag = new byte[TagBytes];
-
-        using var gcm = new AesGcm(key, TagBytes);
-        gcm.Encrypt(nonce, plaintext, ciphertext, tag, AssociatedData(binding));
+        var sealedBundle = SealedEnvelope.Seal(prefix, kid, key, plaintext, AssociatedData(binding));
         CryptographicOperations.ZeroMemory(plaintext);
 
-        return string.Join('.', prefix, kid, B64(nonce), B64(ciphertext), B64(tag));
+        return sealedBundle;
     }
 
     // every rejection (unknown kid, malformed, AAD mismatch, expiry) is SessionExpired so a probing caller learns nothing
@@ -63,40 +54,8 @@ public sealed class SealedBundleCodec
     private T Open<T>(string bundle, BundleBinding binding, string prefix)
         where T : ISealedPayload
     {
-        if (string.IsNullOrWhiteSpace(bundle)) throw ConnectorException.SessionExpired("empty bundle");
-
-        var parts = bundle.Split('.');
-        if (parts.Length != 5 || parts[0] != prefix) throw ConnectorException.SessionExpired("malformed bundle");
-
-        if (!_keys.TryGet(parts[1], out var key)) throw ConnectorException.SessionExpired("unknown key id");
-
-        byte[] nonce, ciphertext, tag;
-        try
-        {
-            nonce = UnB64(parts[2]);
-            ciphertext = UnB64(parts[3]);
-            tag = UnB64(parts[4]);
-        }
-        catch (FormatException)
-        {
-            throw ConnectorException.SessionExpired("malformed bundle encoding");
-        }
-
-        if (nonce.Length != NonceBytes || tag.Length != TagBytes)
-        {
-            throw ConnectorException.SessionExpired("malformed bundle envelope");
-        }
-
-        var plaintext = new byte[ciphertext.Length];
-        try
-        {
-            using var gcm = new AesGcm(key, TagBytes);
-            gcm.Decrypt(nonce, ciphertext, tag, plaintext, AssociatedData(binding));
-        }
-        catch (CryptographicException)
-        {
-            throw ConnectorException.SessionExpired("bundle failed authentication");
-        }
+        var plaintext = SealedEnvelope.Open(
+            bundle, prefix, kid => _keys.TryGet(kid, out var key) ? key : null, AssociatedData(binding), "bundle");
 
         T payload;
         try
@@ -119,10 +78,6 @@ public sealed class SealedBundleCodec
 
     private static byte[] AssociatedData(BundleBinding b) =>
         Encoding.UTF8.GetBytes($"{b.ProviderId}|{b.Subject}|{b.ManifestVersion}");
-
-    private static string B64(ReadOnlySpan<byte> bytes) => Base64Url.EncodeToString(bytes);
-
-    private static byte[] UnB64(string value) => Base64Url.DecodeFromChars(value);
 }
 
 /// <summary>Who a bundle is for. Every field is authenticated, none is secret.</summary>

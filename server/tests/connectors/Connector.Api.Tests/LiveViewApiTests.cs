@@ -557,17 +557,25 @@ public sealed class LiveViewApiTests(ShopApiFactory factory)
             Assert.Equal(HttpStatusCode.OK, frame.StatusCode);
         }
 
+        // the sealed columns are read as a run would be handed them: a keystroke stored sealed is still a keystroke at rest
+        var secrets = factory.Services.GetRequiredService<RowSecrets>();
+        var opened = Db.Read(factory, db => new
+        {
+            Answers = db.Challenges.Where(c => c.AnswerValue != null).AsEnumerable().Count(c => secrets.OpenAnswer(c).Contains(typed, StringComparison.Ordinal)),
+            Jobs = db.Jobs.Where(j => j.InputsJson != null || j.MaterialJson != null).AsEnumerable().Count(j =>
+                secrets.OpenInputs(j).Values.Any(v => v.Contains(typed, StringComparison.Ordinal))
+                || (secrets.OpenMaterial(j)?.StorageState?.Contains(typed, StringComparison.Ordinal) ?? false)),
+        });
+
+        Assert.Equal(0, opened.Answers);
+        Assert.Equal(0, opened.Jobs);
+
         var stored = Db.Read(factory, db => new
         {
             Images = db.Challenges.Count(c => c.ImageBytes != null),
-            Text = db.Challenges
-                .Where(c => c.AnswerValue != null && c.AnswerValue.Contains(typed))
-                .Concat(db.Challenges.Where(c => c.PayloadJson.Contains(typed)))
-                .Count(),
+            Text = db.Challenges.Count(c => c.PayloadJson.Contains(typed)),
             Jobs = db.Jobs.Count(j =>
-                (j.InputsJson != null && j.InputsJson.Contains(typed))
-                || (j.MaterialJson != null && j.MaterialJson.Contains(typed))
-                || j.ParamsJson.Contains(typed)
+                j.ParamsJson.Contains(typed)
                 || j.ConfigJson.Contains(typed)
                 || (j.ErrorDetail != null && j.ErrorDetail.Contains(typed))),
             Sessions = db.Sessions.Count(s =>

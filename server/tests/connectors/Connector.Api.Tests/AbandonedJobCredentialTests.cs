@@ -25,7 +25,7 @@ public sealed class AbandonedJobCredentialTests(ShopApiFactory factory)
     {
         var jobId = await QueueLoginAsync();
 
-        Assert.Contains(Password, await ColumnAsync(jobId, j => j.InputsJson), StringComparison.Ordinal);
+        Assert.Equal(Password, Db.InputsOf(factory, await JobAsync(jobId))["password"]);
 
         await BackdateAsync(jobId, TimeSpan.FromHours(2));
         Assert.Equal(1, await SweepAsync());
@@ -52,7 +52,7 @@ public sealed class AbandonedJobCredentialTests(ShopApiFactory factory)
         var job = await JobAsync(jobId);
 
         Assert.Equal(JobState.Queued, job.State);
-        Assert.Contains(Password, job.InputsJson!, StringComparison.Ordinal);
+        Assert.Equal(Password, Db.InputsOf(factory, job)["password"]);
     }
 
     [Fact]
@@ -69,7 +69,7 @@ public sealed class AbandonedJobCredentialTests(ShopApiFactory factory)
         var job = await JobAsync(jobId);
 
         Assert.Equal(JobState.Leased, job.State);
-        Assert.Contains(Password, job.InputsJson!, StringComparison.Ordinal);
+        Assert.Equal(Password, Db.InputsOf(factory, job)["password"]);
     }
 
     private async Task<string> QueueLoginAsync()
@@ -145,7 +145,4 @@ public sealed class AbandonedJobCredentialTests(ShopApiFactory factory)
 
         return await db.Jobs.AsNoTracking().SingleAsync(j => j.Id == jobId);
     }
-
-    private async Task<string> ColumnAsync(string jobId, Func<JobRow, string?> read) =>
-        read(await JobAsync(jobId))!;
 }
