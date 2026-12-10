@@ -18,7 +18,7 @@ public sealed class BankBudgetApiFactory : ConnectorApiFactory
 }
 
 /// <summary>
-/// #238: a party whose banks allow a handful of fetches per account a day is fetched by the relay's scheduler alone,
+/// A party whose banks allow a handful of fetches per account a day is fetched by the relay's scheduler alone,
 /// which counts every run on the bank's own day (Amsterdam for the stand-in aggregator's Dutch accounts).
 /// Every test starts alone: the scheduler runs whatever session is due, and the stand-in hands everyone the same IBANs.
 /// </summary>

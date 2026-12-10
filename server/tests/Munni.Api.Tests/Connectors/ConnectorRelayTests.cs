@@ -420,7 +420,7 @@ public class ConnectorRelayTests(ConnectorApiFactory factory) : IClassFixture<Co
             ["AccountEntityId", "AccountRef", "ConnectionId", "Currency", "Excluded", "ExternalId", "FeedSpaceId", "Id", "Identity", "Provider", "SeenAt", "UserId"],
             typeof(ConnectorAccountRef).GetProperties().Select(p => p.Name).Order().ToArray());
         Assert.Equal(
-            // #238: counts only, never whose
+            // counts only, never whose
             ["AccountRef", "Count", "Day", "Provider"],
             typeof(BankFetchDay).GetProperties().Select(p => p.Name).Order().ToArray());
     }
