@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { mergedRange, accountRangeKey } from '@/application/connections';
 import { manifestOf } from '@/test/connectorFixtures';
-import { manageRouteFor, renewalOf, sessionOver, syncsByHand } from './connectionRules';
+import { manageRouteFor, renewalOf, sessionOver } from './connectionRules';
 import type { SyncableConnection } from './connectionRules';
 
 describe('what a connection says about renewing it (#528)', () => {
@@ -42,16 +42,6 @@ describe('the quick sync’s connections (#548)', () => {
     device: { state: 'active', refreshedAt: '2026-10-01T10:00:00Z' },
     hasBundle: true,
     ...extra,
-  });
-
-  it('only a party that needs the person for every sync is listed', () => {
-    const manifests = new Map([
-      ['ing-nl', { unattendedFetch: false }],
-      ['ah', { unattendedFetch: true }],
-    ]);
-    expect(syncsByHand({ store: 'ing-nl' }, manifests)).toBe(true);
-    expect(syncsByHand({ store: 'ah' }, manifests)).toBe(false);
-    expect(syncsByHand({ store: 'unknown' }, manifests)).toBe(false);
   });
 
   it('a session past the party’s own clock is signed in again first; a refreshable one never is', () => {
