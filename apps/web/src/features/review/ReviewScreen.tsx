@@ -1,5 +1,6 @@
 import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useSpaceAccount, useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransactions, useTxTransform } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import { useReviewedSettle } from './useReviewedSettle';
@@ -422,24 +423,41 @@ function pairReleasePlan(
   return { releasePeer, pairNew };
 }
 
-function ReviewReceiptRow({ row, onLook, onAsk }: Readonly<{ row: ReturnType<typeof receiptRowFor>; onLook: (receipt: ReceiptRow) => void; onAsk: () => void }>) {
+function ReviewReceiptRow({
+  row,
+  onLook,
+  onAsk,
+  testIdPrefix = 'review-receipt',
+  label,
+  inDeck = false,
+}: Readonly<{
+  row: ReturnType<typeof receiptRowFor>;
+  onLook: (receipt: ReceiptRow) => void;
+  onAsk: () => void;
+  testIdPrefix?: string;
+  label?: string;
+  /** a split part's card: its rows are ruled and sit closer to the edge */
+  inDeck?: boolean;
+}>) {
   const { t } = useLang();
   const { receipt } = row;
+  const edge = inDeck ? 'pl-3' : 'pl-4';
+  const end = inDeck ? 'pr-3' : 'pr-4';
   return (
-    <div className="flex items-center">
+    <div className={`flex items-center${inDeck ? ' border-t border-line-2' : ''}`}>
       <button
-        data-testid="review-receipt-row"
+        data-testid={`${testIdPrefix}-row`}
         onClick={onAsk}
-        className={`m-tap flex min-w-0 flex-1 items-center gap-2.5 border-none bg-transparent py-2.5 pl-4 text-left text-[14px] text-ink ${receipt ? 'pr-1' : 'pr-4'}`}
+        className={`m-tap flex min-w-0 flex-1 items-center gap-2.5 border-none bg-transparent py-2.5 ${edge} text-left text-[14px] text-ink ${receipt ? 'pr-1' : end}`}
       >
         <Icon name="receipt-text-outline" size={18} color={row.asks ? 'var(--m-accent-deep)' : 'var(--m-ink-3)'} />
         <span className={`min-w-0 flex-1 truncate ${receipt || row.asks ? '' : 'text-ink-4'}`}>{row.face}</span>
-        <span className="text-[11px] text-ink-4">{t('receipt.title')}</span>
+        <span className="text-[11px] text-ink-4">{label ?? t('receipt.title')}</span>
         {!receipt && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
       </button>
       {receipt && (
         <button
-          data-testid="review-receipt-look"
+          data-testid={`${testIdPrefix}-look`}
           aria-label={t('review.receiptView')}
           onClick={() => onLook(receipt)}
           className="m-tap mr-2 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-none bg-transparent"
@@ -742,6 +760,7 @@ export function ReviewPartDeck({
   onOpenValues,
   onSplits,
   onPickExisting,
+  partRows,
 }: Readonly<{
   splits: readonly TxSplit[] | undefined;
   /** the container's type: what untyped parts inherit */
@@ -757,6 +776,8 @@ export function ReviewPartDeck({
   onSplits: (next: TxSplit[]) => void;
   /** a part pointed at an existing row: the screen may warn (bulk turns off) before `stage` runs (#237) */
   onPickExisting?: (stage: () => void) => void;
+  /** rows only the host can answer (the payment's receipt, a part's reimbursements): they stand above the note */
+  partRows?: (part: TxSplit, index: number, gates: { event: boolean }) => ReactNode;
 }>) {
   const { t, lang } = useLang();
   const cats = useCategories();
@@ -979,6 +1000,18 @@ export function ReviewPartDeck({
             <span className="text-[11px] text-ink-4">{t('events.linkTitle')}</span>
             {partGates.event && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
           </button>
+          {partRows?.(active, openIdx, { event: partGates.event })}
+          <CardNotesRow
+            testId={`deck-notes-${openIdx}`}
+            className="border-t border-line-2 px-3"
+            value={active.notes ?? ''}
+            onChange={(value) => patchPart(openIdx, { notes: value || undefined })}
+            // a whitespace-only note settles back to none on blur, as the part's own page does
+            onBlur={(value) => {
+              const trimmed = value.trim();
+              if (trimmed !== value) patchPart(openIdx, { notes: trimmed || undefined });
+            }}
+          />
         </div>
       </div>
 
@@ -1917,7 +1950,7 @@ export function ReviewScreen() {
   };
 
   const settleReceipt = async () => {
-    if (!tx || multiPart) return;
+    if (!tx) return;
     const plan = receiptSettlement(receiptStage, attachedReceipt, receiptProposal, autoReceipt);
     if (plan.kind === 'accept') await receiptOps.acceptMatch(plan.proposal);
     else if (plan.kind === 'reject') await receiptOps.rejectMatch(plan.proposal);
@@ -2232,6 +2265,19 @@ export function ReviewScreen() {
                 onOpenValues={() => setSplitOpen(true)}
                 onSplits={(next) => setStagedDraft(withSplits(draft, next))}
                 onPickExisting={(stage) => stageWithBulkWarning(similar.length, stage, setPickWarn)}
+                // a receipt proves the whole payment: every part shows the one receipt, and a pick on any part is the payment's
+                partRows={(_part, index) =>
+                  receiptRow && (
+                    <ReviewReceiptRow
+                      row={receiptRow}
+                      onLook={lookAtReceipt}
+                      onAsk={() => setReceiptPickOpen(true)}
+                      testIdPrefix={`deck-receipt-${index}`}
+                      label={t('split.receiptAllParts')}
+                      inDeck
+                    />
+                  )
+                }
               />
             )}
 

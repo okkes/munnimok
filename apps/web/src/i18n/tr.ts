@@ -3557,4 +3557,6 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'reimb.linkedBefore': '{amount} daha önce bağlandı',
   'reimb.totalError': 'Toplamı kalan {max} tutarını aşıyor',
   'reimb.ofMax': '/ {max}',
+  'split.receiptAllParts': 'Fiş · tüm parçalar',
+  'split.receiptWholeNote': 'Fiş ödemenin tamamına aittir: her parça aynı fişi gösterir.',
 };

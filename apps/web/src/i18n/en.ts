@@ -3555,6 +3555,8 @@ export const en = {
   'reimb.linkedBefore': '{amount} linked before',
   'reimb.totalError': 'Together that is more than the {max} left',
   'reimb.ofMax': 'of {max}',
+  'split.receiptAllParts': 'Receipt · all parts',
+  'split.receiptWholeNote': 'A receipt belongs to the whole payment: every part shows the same one.',
 } as const;
 
 export type TranslationKey = keyof typeof en;
