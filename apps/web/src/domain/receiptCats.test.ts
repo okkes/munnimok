@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ReceiptItem } from '@/db/types';
+import type { CategoryRow, ReceiptItem } from '@/db/types';
+import { buildCatalog } from './catalog';
 import {
   categorisedItems,
   itemKey,
@@ -8,6 +9,7 @@ import {
   linesInPayment,
   picksSpread,
   picksStand,
+  readerCategories,
   receiptFiling,
   receiptLines,
   suggestedCat,
@@ -269,5 +271,46 @@ describe('receipt lines as categories', () => {
     ];
     expect(uncategorisedNames({ items, itemCats: { 'cadeau kaart': '' } })).toEqual(['Melk', 'Brood']);
     expect(uncategorisedNames({})).toEqual([]);
+  });
+});
+
+const customRow = (over: Partial<CategoryRow> & Pick<CategoryRow, 'id'>): CategoryRow => ({
+  spaceId: 's1',
+  icon: 'tag-outline',
+  color: '',
+  txType: 'expense',
+  sortOrder: 0,
+  builtin: 0,
+  deleted: 0,
+  fieldVersions: {},
+  ...over,
+});
+
+describe('#724: the categories the reader may answer with', () => {
+  const catalog = buildCatalog(
+    [
+      customRow({ id: 'c-craft', name: 'Workshop', isParent: 1 }),
+      customRow({ id: 'c-wood', parentId: 'c-craft', name: 'Wood' }),
+      customRow({ id: 'c-craft-other', parentId: 'c-craft', name: 'Other', isOther: 1 }),
+      customRow({ id: 'c-presents', name: 'Presents', isParent: 1 }),
+    ],
+    false,
+  );
+  const offered = new Map(readerCategories(catalog).map((entry) => [entry.id, entry.path.map((cat) => cat.id)]));
+
+  it('a main that has subcategories is offered as a whole — its catch-all, under the main’s own name — before its subcategories', () => {
+    expect(offered.get('groceries')).toEqual(['grocery']);
+    expect(offered.get('groceryMeat')).toEqual(['grocery', 'groceryMeat']);
+    expect(offered.get('c-craft-other')).toEqual(['c-craft']);
+    expect(offered.get('c-wood')).toEqual(['c-craft', 'c-wood']);
+    const ids = [...offered.keys()];
+    expect(ids.indexOf('groceries')).toBeLessThan(ids.indexOf('groceryAlcohol'));
+    // a main without subcategories is itself; the main's own id is never a second name for its catch-all
+    expect(offered.get('c-presents')).toEqual(['c-presents']);
+    expect(offered.has('grocery')).toBe(false);
+  });
+
+  it('only spending is offered, and never one of munni’s bookkeeping families', () => {
+    for (const id of ['salary', 'reimbursed', 'expenseReimburse', 'fundingOut', 'transferOut']) expect(offered.has(id)).toBe(false);
   });
 });

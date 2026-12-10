@@ -55,8 +55,10 @@ describe('reading a receipt photo', () => {
     expect(receiptAi.receiptAiChoice()).toBe('yes');
     const [images, categories] = read.mock.calls[0];
     expect(images).toEqual([PHOTO]);
-    // every sub under its main, so the reader can tell a grocery from a restaurant
-    expect(categories.find((c) => c.id === 'groceries')?.name).toBe('Groceries › Other');
+    // every sub under its main, so the reader can tell a grocery from a restaurant; a main as a whole by its own name
+    const named = (id: string) => categories.find((c) => c.id === id)?.name;
+    expect(named('groceryMeat')).toBe('Groceries › Meat');
+    expect(named('groceries')).toBe('Groceries');
     expect(onRead).toHaveBeenCalledWith({
       reconciled: true,
       totalCents: 879,

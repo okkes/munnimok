@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { LOCALES, useLang } from '@/i18n';
 import type { ReceiptItem } from '@/db/types';
+import { readerCategories } from '@/domain/receiptCats';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
@@ -21,15 +22,7 @@ export interface ReceiptReadOutcome {
 export function useReadCategories(): ReadCategory[] {
   const { t } = useLang();
   const cats = useCategories();
-  return useMemo(() => {
-    const out: ReadCategory[] = [];
-    for (const main of cats.parents.filter((parent) => parent.txTypes.includes('expense'))) {
-      const subs = cats.childrenOf(main.id);
-      if (subs.length === 0) out.push({ id: main.id, name: catName(main, t) });
-      for (const sub of subs) out.push({ id: sub.id, name: `${catName(main, t)} › ${catName(sub, t)}` });
-    }
-    return out;
-  }, [cats, t]);
+  return useMemo(() => readerCategories(cats).map((entry) => ({ id: entry.id, name: entry.path.map((cat) => catName(cat, t)).join(' › ') })), [cats, t]);
 }
 
 /** #567: the one-time notice naming where a photo goes; "no" is remembered */
