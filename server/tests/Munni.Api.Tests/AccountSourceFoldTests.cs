@@ -11,6 +11,7 @@ namespace Munni.Api.Tests;
 // connection stamped on the account row, else legacy
 public class AccountSourceFoldTests
 {
+    private static readonly string[] AskedSessions = ["ses-conn-munni", "ses-conn-own", "ses-conn-untold"];
     private const string Shared = "NL00TEST0000000001";
     private const string Imported = "NL00TEST0000000002";
     private const string Dropped = "NL00TEST0000000003";
@@ -132,7 +133,7 @@ public class AccountSourceFoldTests
         var census = await AccountSourceFold.FoldAsync(db, Places(asked), NullLogger.Instance, default);
 
         // an open-banking consent needs no machine to vouch for it
-        Assert.Equal(new[] { "ses-conn-munni", "ses-conn-own", "ses-conn-untold" }, asked.Order(StringComparer.Ordinal));
+        Assert.Equal(AskedSessions, asked.Order(StringComparer.Ordinal));
         var sources = await db.AccountSources.ToListAsync();
         Assert.Equal(10, sources.Count);
         Assert.Equal(9, census.Recorded);

@@ -113,11 +113,9 @@ public static class SyncEndpoints
         }
         else
         {
-            var membership = await db.SpaceMembers.FirstOrDefaultAsync(m => m.SpaceId == spaceId && m.UserId == userId);
-            if (membership is null) return Results.Forbid();
-            if (!Social.SpaceRoles.CanWrite(membership.Role)) return Social.SpaceRoles.ReadOnly();
-            if (!await Accounts.FeedAccess.MayWriteAsync(db, userId, spaceId)) return Social.SpaceRoles.ReadOnly();
-            owner = Social.SpaceRoles.IsOwner(membership.Role);
+            var (refused, isOwner) = await WriterAsync(db, spaceId, userId);
+            if (refused is not null) return refused;
+            owner = isOwner;
         }
 
         var ops = ClientHlc.Admit(SpaceErasure.Admitted(request.Ops, spaceId, owner), DateTimeOffset.UtcNow);
@@ -131,14 +129,26 @@ public static class SyncEndpoints
         if (erase) await SpaceErasure.SealAsync(db, spaceId);
         await db.SaveChangesAsync();
         if (erase) await SpaceErasure.EraseRowsAsync(db, spaceId);
-        // a removal the relay never heard of (the server was out of reach) arrives as the person's tombstoned connection row
-        var removedConnections = ops.Where(o => o.Deleted && o.Entity == ReceiptFeeds.StoreConnEntity).Select(o => o.EntityId).ToList();
-        if (connectors is not null && removedConnections.Count > 0)
-        {
-            await Connectors.RemovedConnectionSweep.EndRemovedAsync(db, connectors, removedConnections, CancellationToken.None);
-        }
+        await EndRemovedConnectionsAsync(db, connectors, ops);
         if (accepted > 0) events.Publish(spaceId);
         return Results.Ok(new PushResponse(lastSeq, accepted, request.Ops.Count - accepted));
+    }
+
+    private static async Task<(IResult? Refused, bool Owner)> WriterAsync(AppDbContext db, string spaceId, Guid userId)
+    {
+        var membership = await db.SpaceMembers.FirstOrDefaultAsync(m => m.SpaceId == spaceId && m.UserId == userId);
+        if (membership is null) return (Results.Forbid(), false);
+        if (!Social.SpaceRoles.CanWrite(membership.Role)) return (Social.SpaceRoles.ReadOnly(), false);
+        if (!await Accounts.FeedAccess.MayWriteAsync(db, userId, spaceId)) return (Social.SpaceRoles.ReadOnly(), false);
+        return (null, Social.SpaceRoles.IsOwner(membership.Role));
+    }
+
+    // a removal the relay never heard of (the server was out of reach) arrives as the person's tombstoned connection row
+    private static async Task EndRemovedConnectionsAsync(AppDbContext db, Connectors.ConnectorDisconnector? connectors, List<SyncOpDto> ops)
+    {
+        var removed = ops.Where(o => o.Deleted && o.Entity == ReceiptFeeds.StoreConnEntity).Select(o => o.EntityId).ToList();
+        if (connectors is null || removed.Count == 0) return;
+        await Connectors.RemovedConnectionSweep.EndRemovedAsync(db, connectors, removed, CancellationToken.None);
     }
 
     private static async Task<IResult> Pull(string spaceId, long since, AppDbContext db, HttpContext http)

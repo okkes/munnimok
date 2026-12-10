@@ -66,12 +66,7 @@ public static class AccountEndpoints
         var existing = await db.FeedSpaces.FindAsync(feedId);
         if (existing is not null) return Results.Ok(new RegisterFeedResponse(feedId, true));
 
-        db.FeedSpaces.Add(new FeedSpace { Id = feedId, OwnerUserId = me, AccountRef = isAccount ? accountRef : request.AccountRef });
-        if (await db.Spaces.FindAsync(feedId) is null)
-            db.Spaces.Add(new Space { Id = feedId });
-        // owner membership lets the existing push path accept raw writes
-        if (!await db.SpaceMembers.AnyAsync(m => m.SpaceId == feedId && m.UserId == me))
-            db.SpaceMembers.Add(new SpaceMember { SpaceId = feedId, UserId = me, Role = SpaceRoles.Owner });
+        await AddFeedAsync(db, me, feedId, isAccount ? accountRef : request.AccountRef);
         // only a statement import registers a bank account's feed, and into a feed it creates it writes the account's first row
         if (isAccount)
         {
@@ -80,6 +75,16 @@ public static class AccountEndpoints
         }
         await db.SaveChangesAsync();
         return Results.Ok(new RegisterFeedResponse(feedId, true));
+    }
+
+    private static async Task AddFeedAsync(AppDbContext db, Guid me, string feedId, string accountRef)
+    {
+        db.FeedSpaces.Add(new FeedSpace { Id = feedId, OwnerUserId = me, AccountRef = accountRef });
+        if (await db.Spaces.FindAsync(feedId) is null)
+            db.Spaces.Add(new Space { Id = feedId });
+        // owner membership lets the existing push path accept raw writes
+        if (!await db.SpaceMembers.AnyAsync(m => m.SpaceId == feedId && m.UserId == me))
+            db.SpaceMembers.Add(new SpaceMember { SpaceId = feedId, UserId = me, Role = SpaceRoles.Owner });
     }
 
     /// <summary>Nobody holds the IBAN's feed yet, or the caller does uncapped: a co-owner's import lands in the joint feed.</summary>

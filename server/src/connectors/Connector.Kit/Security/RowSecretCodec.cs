@@ -4,8 +4,8 @@ using System.Text;
 
 namespace Connector.Kit.Security;
 
-// the key is the bundle ring's (never in the database) derived for this one use, so a stored value never opens as a bundle;
-// the AAD names table, column, row and parent, so a value copied into another row or column fails authentication
+// the key is the bundle ring's (never in the database) derived for this one use, so a stored value never opens as a
+// bundle; the AAD names table, column, row and parent, so a value copied into another row or column fails authentication
 public sealed class RowSecretCodec(IBundleKeyRing keys)
 {
     public const string Prefix = "rs_v1";

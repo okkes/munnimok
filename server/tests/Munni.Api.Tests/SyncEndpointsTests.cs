@@ -20,6 +20,7 @@ public sealed class MovesMegabytes
 [Collection(MovesMegabytes.Name)]
 public class SyncEndpointsTests : IClassFixture<SyncApiFactory>
 {
+    private static readonly string[] WroteCategory = ["catId"];
     private readonly SyncApiFactory _factory;
 
     public SyncEndpointsTests(SyncApiFactory factory) => _factory = factory;
@@ -123,7 +124,7 @@ public class SyncEndpointsTests : IClassFixture<SyncApiFactory>
                 ["carryBefore"] = JsonSerializer.SerializeToElement(new
                 {
                     before = new { notes = "bank note" },
-                    wrote = new[] { "catId" },
+                    wrote = WroteCategory,
                     moved = new { rows = Array.Empty<object>(), receiptLinks = new[] { new { id = "rcpt", first = true, also = false, asked = false } }, entries = Array.Empty<string>() },
                 }),
             },
