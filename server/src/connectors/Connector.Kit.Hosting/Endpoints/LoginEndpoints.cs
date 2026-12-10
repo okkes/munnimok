@@ -172,7 +172,7 @@ internal static class LoginEndpoints
         RequireConsent(platform, request.Consent);
         RequestContext.RequireSubjectAgreement(http, request.Subject);
         await interval.RequireElapsedAsync(
-            RequestContext.TriggerOf(http), manifest, request.Subject, JobKind.Login, resourceId: null, ct);
+            RequestContext.TriggerOf(http), manifest, request.Subject, JobKind.Login, resourceId: null, sessionId: null, ct);
 
         var inputs = ValidatedInputs(sessions, manifest, request);
 
