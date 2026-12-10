@@ -2014,7 +2014,7 @@ export const en = {
   'reimb.allExpenses': 'All open expenses',
   'txform.manualOnly': 'This space has no account to book a transaction on yet.',
   'txform.bankNote': 'Your bank fills this account. Your entry counts here until the bank’s own transaction arrives — munni then links the two, so it counts once.',
-  'txform.bankHelp': 'This is reconciling: you type what you spent, the bank confirms it later. Usually munni pairs the two by itself (same amount, within two days). Now and then, look at the entries marked “not at the bank yet”: link them by hand, or delete the ones the bank never showed. Your entries live in this space only; other spaces and the bank’s own balance never see them.',
+  'txform.bankHelp': 'This is reconciling: you type what you spent, the bank confirms it later. Usually munni pairs the two by itself (same amount, within three days; two weeks on an ING credit card). Now and then, look at the entries marked “not at the bank yet”: link them by hand, or delete the ones the bank never showed. Your entries live in this space only; other spaces and the bank’s own balance never see them.',
   'txform.futureDate': 'Pick today or an earlier date — an entry on a bank account cannot lie in the future.',
   'txform.inBalance': 'Count it in this account’s balance',
   'txform.inBalanceSub': 'In this space only, until the bank shows the transaction.',

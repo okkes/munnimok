@@ -2,9 +2,10 @@ import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import { historyTransactions } from '@/db/joined';
 import type { SpaceTx } from '@/db/joined';
-import type { AccountLinkRow, ReceiptLinkRow } from '@/db/types';
+import type { AccountLinkRow, AccountRow, ReceiptLinkRow, TransactionRow } from '@/db/types';
 import { reconcilePlan } from '@/domain/reconcile';
 import type { ReconcileMatch, ReconcilePlan } from '@/domain/reconcile';
+import { isIngCardRow } from '@/domain/rowMatch';
 import { moveServerAttachment } from './accountAttach';
 import { repointAccountReferences } from './accountRelease';
 import { logActivity } from './activity';
@@ -14,26 +15,32 @@ import { carry, storyIn } from './rowCarry';
 // the connection is the truth: matched imports hand their edits to the truth row (unless opted out),
 // then every judged import inside the coverage is deleted; pre-coverage history survives
 
-export async function buildReconcilePlan(
-  store: StorageBackend,
-  accountId: string,
-): Promise<ReconcilePlan | null> {
-  const rows = (await store.allRows('transaction')).filter((t) => t.deleted === 0 && t.accountId === accountId);
-  if (rows.length === 0) return null;
-  return reconcilePlan(rows);
+async function rowsOf(store: StorageBackend, accountIds: readonly string[]): Promise<TransactionRow[]> {
+  const ids = new Set(accountIds);
+  return (await store.allRows('transaction')).filter((t) => t.deleted === 0 && ids.has(t.accountId));
+}
+
+async function planOf(store: StorageBackend, accountIds: readonly string[], rows: readonly TransactionRow[]): Promise<ReconcilePlan> {
+  const accounts = new Map<string, AccountRow | undefined>();
+  for (const id of new Set(accountIds)) accounts.set(id, await store.get('account', id));
+  return reconcilePlan(rows, { wide: (row) => isIngCardRow(row, accounts.get(row.accountId)) });
+}
+
+/** one plan across every involved account: a same-IBAN pair feeds both accounts' rows in */
+export async function planAccounts(store: StorageBackend, accountIds: readonly string[]): Promise<ReconcilePlan> {
+  return planOf(store, accountIds, await rowsOf(store, accountIds));
+}
+
+export async function buildReconcilePlan(store: StorageBackend, accountId: string): Promise<ReconcilePlan | null> {
+  const rows = await rowsOf(store, [accountId]);
+  return rows.length === 0 ? null : planOf(store, [accountId], rows);
 }
 
 /** spans both accounts of the pair; the classifier splits the union by row provenance */
-export async function buildMergePlan(
-  store: StorageBackend,
-  importedAccountId: string,
-  bankAccountId: string,
-): Promise<ReconcilePlan | null> {
-  const rows = (await store.allRows('transaction')).filter(
-    (t) => t.deleted === 0 && (t.accountId === importedAccountId || t.accountId === bankAccountId),
-  );
-  if (rows.length === 0) return null;
-  return reconcilePlan(rows);
+export async function buildMergePlan(store: StorageBackend, importedAccountId: string, bankAccountId: string): Promise<ReconcilePlan | null> {
+  const ids = [importedAccountId, bankAccountId];
+  const rows = await rowsOf(store, ids);
+  return rows.length === 0 ? null : planOf(store, ids, rows);
 }
 
 type SpaceViews = (spaceId: string) => Promise<SpaceTx[]>;

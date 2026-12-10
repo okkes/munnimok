@@ -3,6 +3,7 @@ import type { Repo } from '@/db/repo';
 import { spaceAccountLinks, visibleTransactions } from '@/db/joined';
 import type { AccountRow, EntryBankBefore, TransactionRow } from '@/db/types';
 import { autoLinks, countsInBalance, isEntry } from '@/domain/entryMatch';
+import { isIngCardRow } from '@/domain/rowMatch';
 import { GIVE_UP_MS, tombstoneMs } from './reservedCarry';
 import { carry, storyIn, uncarry } from './rowCarry';
 import type { StoryState } from './rowCarry';
@@ -67,15 +68,22 @@ export async function bankRowsOf(store: StorageBackend, spaceId: string, account
   return rows;
 }
 
+/** a row of an ING card, told by its account or (an export's row) by itself */
+const cardRowsOf =
+  (accounts: ReadonlyMap<string, AccountRow>, bankRows: ReadonlyMap<string, BankRowRef>) =>
+  (row: Pick<TransactionRow, 'id' | 'accountId'>): boolean =>
+    isIngCardRow(bankRows.get(row.id)?.raw ?? {}, accounts.get(row.accountId));
+
 // asked before the entry is saved ("link them?"), never linked silently
 export async function bankFitFor(
   store: StorageBackend,
   spaceId: string,
   draft: Pick<TransactionRow, 'accountId' | 'date' | 'amountCents' | 'merchant'>,
 ): Promise<BankRowRef | null> {
-  const rows = await bankRowsOf(store, spaceId, await spaceAccounts(store, spaceId));
+  const accounts = await spaceAccounts(store, spaceId);
+  const rows = await bankRowsOf(store, spaceId, accounts);
   const taken = new Set((await store.bySpace('transaction', spaceId)).filter((row) => row.deleted === 0 && !!row.bankTxId).map((row) => row.bankTxId!));
-  const bankId = autoLinks([{ ...draft, id: 'draft', deleted: 0 }], [...rows.values()].map((row) => row.raw), taken).get('draft');
+  const bankId = autoLinks([{ ...draft, id: 'draft', deleted: 0 }], [...rows.values()].map((row) => row.raw), taken, cardRowsOf(accounts, rows)).get('draft');
   return bankId ? (rows.get(bankId) ?? null) : null;
 }
 
@@ -137,7 +145,7 @@ async function linkInSpace(store: StorageBackend, repo: Repo, spaceId: string, n
   const { free, taken } = await freeAndTaken({ store, repo, spaceId, now }, entries, bankRows);
 
   let linked = 0;
-  for (const [entryId, bankId] of autoLinks(free, [...bankRows.values()].map((row) => row.raw), taken)) {
+  for (const [entryId, bankId] of autoLinks(free, [...bankRows.values()].map((row) => row.raw), taken, cardRowsOf(accounts, bankRows))) {
     const entry = free.find((row) => row.id === entryId);
     const bank = bankRows.get(bankId);
     if (!entry || !bank) continue;
