@@ -1024,6 +1024,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'acct.fundingAttachNote': 'Een fundingrekening maakt het plaatje compleet als tegenpartij — een gezamenlijke pot waar je geld naartoe stuurt. De transacties ervan verschijnen niet in deze ruimte, en het saldo telt nergens in mee.',
   'acct.attachShareWarnTitle': 'Deze ruimte is gedeeld',
   'acct.attachShareWarnBody': 'Door te koppelen wordt deze rekening zichtbaar voor iedereen in “{space}” — inclusief transacties.',
+  'acct.attachReadersFrom': 'Lezers krijgen de transacties vanaf {date} en kunnen oudere niet zien; eigenaren en bijdragers wel.',
   'acct.saving': 'Spaarrekening',
   'acct.cashWallet': 'Contant geld',
   'acct.brokerage': 'Beleggingsrekening',
