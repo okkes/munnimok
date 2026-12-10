@@ -24,7 +24,7 @@ public static partial class ConnectorRelayEndpoints
     private static async Task<bool> FetchedByServerAsync(ConnectorRelay relay, string provider, CancellationToken ct) =>
         FetchedByServer(await relay.Catalogue.ProviderAsync(relay.Client, provider, ct));
 
-    // the party's banks allow a handful of fetches a day and the relay's schedule spends them (#238): a device never
+    // the party's banks allow a handful of fetches a day and the relay's schedule spends them: a device never
     // starts one, nor walks on from a job it started before
     private static IResult FetchedByServerRefusal(HttpContext http) => Envelope(
         http, StatusCodes.Status409Conflict,
