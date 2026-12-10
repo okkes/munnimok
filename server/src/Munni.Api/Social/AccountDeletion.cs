@@ -27,6 +27,7 @@ public sealed class AccountDeletion(
         // 4 · bank feeds: one someone else still covers lives on — a co-owner's own
         //     consent, or a surviving shared space that reads it (decision ①); the rest go
         await LeaveFeedsAsync(db, user.Id, survivingSpaceIds);
+        await Accounts.AccountSourceBook.ForgetHolderAsync(db, user.Id, CancellationToken.None);
 
         db.Friendships.RemoveRange(await db.Friendships.Where(f => f.UserAId == user.Id || f.UserBId == user.Id).ToListAsync());
         db.SpaceInvites.RemoveRange(await db.SpaceInvites.Where(i => i.ToUserId == user.Id || i.FromUserId == user.Id).ToListAsync());
@@ -111,6 +112,7 @@ public sealed class AccountDeletion(
     {
         db.SpaceAccountLinks.RemoveRange(await db.SpaceAccountLinks.Where(l => l.FeedSpaceId == feed.Id).ToListAsync());
         await Accounts.StoreLinkEndpoints.RemoveForFeedAsync(db, feed.Id);
+        await Accounts.AccountSourceBook.ForgetFeedAsync(db, feed.Id, CancellationToken.None);
         await DeleteSpaceDataAsync(db, feed.Id);
         db.FeedSpaces.Remove(feed);
     }
