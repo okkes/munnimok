@@ -135,14 +135,15 @@ public sealed class IngAdapter : IProviderAdapter
             _ = asked.ContinueWith(static settled => _ = settled.Exception, TaskScheduler.Default);
         }
 
-        ctx.Progress(JobStep.Finalizing);
-
         if (observed.Count == 0)
         {
             throw ConnectorException.InvalidCredentials(
                 $"{ProviderId}: the overview never asked for transactions after the sign-in, so nobody is " +
                 $"signed in. The browser is {await Showing(portal, ct).ConfigureAwait(false)}");
         }
+
+        // only once the approval was seen: the app reads this step, under a card still raised, as the approval noticed
+        ctx.Progress(JobStep.Finalizing);
 
         // a refusal here is not a bad password: the form accepted it and the approval landed
         _ = IngCalls.Body(observed[0], "the overview's transactions call", ctx.Note);

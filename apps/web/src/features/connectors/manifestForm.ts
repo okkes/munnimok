@@ -1,6 +1,6 @@
 import { en } from '@/i18n/en';
 import type { TranslationKey } from '@/i18n';
-import type { ChallengeType, ErrorEnvelope, FieldSpec, ProviderManifest } from './types';
+import type { ChallengeType, ChallengeView, ErrorEnvelope, FieldSpec, ProviderManifest } from './types';
 
 // docs/connectors/client.md: nothing here knows a provider by name
 
@@ -138,8 +138,12 @@ export function connectableHere(manifest: ProviderManifest, deviceClass: DeviceC
   return true;
 }
 
-/** the catalogue's document type, never a control-plane path */
-export const PASSIVE_CHALLENGES: ReadonlySet<ChallengeType> = new Set(['app_approval', 'qr_display', 'live_view']);
+/** a check passed in a browser window travels as an app approval too, and the run cannot always see it pass (#623) */
+export const CHECK_IN_BROWSER = 'connect.challenge.captcha_in_browser';
+
+/** an approval in the party's own app: the run sees it land on the party's page, so nobody answers it */
+export const approvalInApp = (challenge: Pick<ChallengeView, 'type' | 'promptKey'> | undefined): boolean =>
+  challenge?.type === 'app_approval' && challenge.promptKey !== CHECK_IN_BROWSER;
 
 /** the wire's snake_case words (a JobStep, a UserAction, a state, a code) → munni copy */
 export const progressKey = (step: string): TranslationKey => copyKey(`connect.progress.${step}`, 'connect.progress.queued');

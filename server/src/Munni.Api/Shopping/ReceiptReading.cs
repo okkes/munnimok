@@ -10,7 +10,8 @@ public sealed record ReceiptPhoto(byte[] Bytes, string MediaType);
 /// <c>Kind</c> is item, discount, deposit or fee; money is in cents
 public sealed record ReadLine(string? Name, decimal? Quantity, int? UnitCents, int? TotalCents, string? Kind, string? CategoryId);
 
-public sealed record ReadReceipt(string? Merchant, string? Date, string? Currency, int? TotalCents, IReadOnlyList<ReadLine>? Lines);
+/// #726: <c>Time</c> and <c>Number</c> tell two purchases of the same amount at the same shop on the same day apart
+public sealed record ReadReceipt(string? Merchant, string? Date, string? Currency, int? TotalCents, IReadOnlyList<ReadLine>? Lines, string? Time = null, string? Number = null);
 
 /// null: the reader could not read the photos (a refusal, an answer that is no receipt, a provider that is away)
 public interface IReceiptReader
@@ -23,14 +24,18 @@ public interface IReceiptReader
     Task<ReadReceipt?> ReadAsync(IReadOnlyList<ReceiptPhoto> photos, IReadOnlyList<ReadCategory> categories, string? model, CancellationToken ct);
 
     /// #648: the lines of receipts a shop handed over carry no category — a category id per name, in the order given
-    /// (null where none fits); null when the provider gave no usable answer
+    /// (null where none fits, an empty id where the provider said nothing); null when the provider gave no usable answer
     Task<IReadOnlyList<string?>?> CategoriseAsync(string? merchant, IReadOnlyList<string> names, IReadOnlyList<ReadCategory> categories, string? model, CancellationToken ct);
 }
+
+/// <summary>A category per name asked about, or null; <c>Unanswered</c> holds the lines whose answer was no id the app
+/// offered — asked again later, where a null is the reader's "none fits".</summary>
+public sealed record CheckedCategories(IReadOnlyList<string?> Ids, IReadOnlyList<int> Unanswered);
 
 public sealed record ReceiptLine(string Name, decimal Quantity, int UnitCents, int TotalCents, string Kind, string? CategoryId);
 
 /// <summary>The receipt the app gets back. <c>Reconciled</c>: the lines add up to the total.</summary>
-public sealed record ReceiptReadResult(string? Merchant, string? Date, string? Currency, int TotalCents, IReadOnlyList<ReceiptLine> Lines, bool Reconciled);
+public sealed record ReceiptReadResult(string? Merchant, string? Date, string? Currency, int TotalCents, IReadOnlyList<ReceiptLine> Lines, bool Reconciled, string? Time = null, string? Number = null);
 
 /// nothing a model wrote is trusted to add up, to name a real category, or to be a date
 public static class ReceiptReadCheck
@@ -39,12 +44,15 @@ public static class ReceiptReadCheck
     public const int MaxNameLength = 120;
     private static readonly string[] Kinds = ["item", "discount", "deposit", "fee"];
 
-    /// <summary>A category per name the app asked about: an id the app does not know, or an answer of another length, counts for nothing.</summary>
-    public static IReadOnlyList<string?>? Categories(IReadOnlyList<string?>? answer, int asked, IReadOnlyList<ReadCategory> categories)
+    /// <summary>A category per name the app asked about: an id the app does not know is no answer, and an answer of
+    /// another length counts for nothing.</summary>
+    public static CheckedCategories? Categories(IReadOnlyList<string?>? answer, int asked, IReadOnlyList<ReadCategory> categories)
     {
         if (answer is null || answer.Count != asked) return null;
         var known = categories.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
-        return answer.Select(id => id is not null && known.Contains(id) ? id : null).ToList();
+        var unanswered = Enumerable.Range(0, asked).Where(line => answer[line] is { } id && !known.Contains(id)).ToList();
+        // an older app reads only the ids: there an unanswered line is still a null, as it always was
+        return new CheckedCategories(answer.Select(id => id is not null && known.Contains(id) ? id : null).ToList(), unanswered);
     }
 
     public static ReceiptReadResult? Normalize(ReadReceipt? read, IReadOnlyList<ReadCategory> categories)
@@ -57,7 +65,7 @@ public static class ReceiptReadCheck
         var sum = lines.Sum(l => l.TotalCents);
         // a receipt without a printed total is worth what its lines are
         var total = read.TotalCents is { } printed and > 0 ? printed : sum;
-        return new ReceiptReadResult(Text(read.Merchant, 80), Day(read.Date), Currency(read.Currency), total, lines, sum == total);
+        return new ReceiptReadResult(Text(read.Merchant, 80), Day(read.Date), Currency(read.Currency), total, lines, sum == total, Clock(read.Time), Number(read.Number));
     }
 
     private static ReceiptLine? Line(ReadLine line, HashSet<string> known)
@@ -83,6 +91,20 @@ public static class ReceiptReadCheck
 
     private static string? Day(string? value) =>
         DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) ? day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
+
+    private static string? Clock(string? value)
+    {
+        var text = value?.Trim();
+        if (text is null || text.Length < 5) return null;
+        return TimeOnly.TryParseExact(text[..5], "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time) ? time.ToString("HH:mm", CultureInfo.InvariantCulture) : null;
+    }
+
+    /// a receipt's own number has a digit and no spaces worth keeping; anything longer is no number
+    private static string? Number(string? value)
+    {
+        var text = string.Concat((value ?? string.Empty).Where(c => !char.IsWhiteSpace(c)));
+        return text.Length is > 0 and <= 40 && text.Any(char.IsAsciiDigit) ? text : null;
+    }
 
     private static string? Currency(string? value)
     {

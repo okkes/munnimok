@@ -84,6 +84,9 @@ internal sealed class FakeJobContext : IJobContext, IDisposable
     // nobody returns to the browser tab: a passive challenge is approved on the phone and the provider's page advances itself
     public bool AnswersNever { get; init; }
 
+    // the same for some challenges only: a code is typed back, the approval after it never is
+    public Func<Challenge, bool>? NeverAnswered { get; init; }
+
     // the platform releases the job's budget park on this unwind: an adapter that drops the task without cancelling stops
     // the run's clock; Interlocked because the resuming thread is not the asserting one
     public int ChallengesAbandoned => Volatile.Read(ref _challengesAbandoned);
@@ -110,7 +113,7 @@ internal sealed class FakeJobContext : IJobContext, IDisposable
 
         _asked.Add(challenge);
 
-        if (AnswersNever)
+        if (AnswersNever || NeverAnswered?.Invoke(challenge) == true)
         {
             try
             {

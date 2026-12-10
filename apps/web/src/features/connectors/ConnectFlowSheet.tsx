@@ -22,6 +22,7 @@ import { LookupField } from './LookupField';
 import {
   TERMINAL_STATES,
   appProvidedConfig,
+  approvalInApp,
   copyKey,
   errorKey,
   failedWith,
@@ -42,8 +43,13 @@ type Phase =
   | { kind: 'form' }
   | { kind: 'running'; view: SessionView }
   | { kind: 'challenge'; view: SessionView }
-  | { kind: 'failed'; error: ErrorEnvelope; artifactsJobId?: string }
+  // waitedMinutes: the sign-in ended while it waited on an approval in the party's app
+  | { kind: 'failed'; error: ErrorEnvelope; artifactsJobId?: string; waitedMinutes?: number }
   | { kind: 'done' };
+
+// how a run that waited on an approval in the party's app ends when none came: it cannot tell a refusal or a login the
+// party never accepted from a wait that ran out, so the ending says all three
+const APPROVAL_ENDS: ReadonlySet<string> = new Set(['invalid_credentials', 'mfa_timeout', 'challenge_expired']);
 
 export interface ResumeLogin {
   connectionId: string;
@@ -141,6 +147,8 @@ export function ConnectFlowSheet({
   // closed, or gone with the hub: whatever is still pending is the hub's to follow
   const released = useRef(true);
   const startedAt = useRef('');
+  // when the card first asked for an approval in the party's app: a failure after it says how long munni waited
+  const approvalSince = useRef<number | null>(null);
   // the resumed session is read once the handlers below exist (they close over this render)
   const pickUp = useRef<(sessionId: string) => void>(() => {});
   const draftKey = draftKeyOf(reconnectId, manifest?.id ?? '');
@@ -225,7 +233,10 @@ export function ConnectFlowSheet({
     // a kept login the party refused (or one past its life) is typed afresh on the retry
     setSavedLogin(false);
     setReport('pending');
-    setPhase({ kind: 'failed', error, artifactsJobId });
+    const waited = approvalSince.current;
+    approvalSince.current = null;
+    const waitedMinutes = waited !== null && APPROVAL_ENDS.has(error.code) ? Math.max(1, Math.round((Date.now() - waited) / 60_000)) : undefined;
+    setPhase({ kind: 'failed', error, artifactsJobId, waitedMinutes });
     void noteFailure(error, artifactsJobId);
   };
 
@@ -282,9 +293,12 @@ export function ConnectFlowSheet({
         });
       }
       notePending(view);
-      // the same question again is not a new render: a picture challenge
-      // would refetch its picture on every poll
-      setPhase((prev) => (prev.kind === 'challenge' && prev.view.challenge?.id === view.challenge?.id ? prev : { kind: 'challenge', view }));
+      if (approvalInApp(view.challenge)) approvalSince.current ??= Date.now();
+      // the same question again is not a new render (a picture challenge would refetch its picture on every poll); a new
+      // step is, as it tells the person the run saw the approval
+      setPhase((prev) =>
+        prev.kind === 'challenge' && prev.view.challenge?.id === view.challenge?.id && prev.view.progress?.step === view.progress?.step ? prev : { kind: 'challenge', view },
+      );
       // still followed: the platform ends a streamed page by itself once
       // the sign-in lands, and the session moves on without a tap here
       follow(view.sessionId);
@@ -347,6 +361,7 @@ export function ConnectFlowSheet({
       const { inputs, config } = splitValues(manifest, values, provided);
       const device = reconnectId ? await store.connectorConnGet(reconnectId) : undefined;
       startedAt.current = new Date().toISOString();
+      approvalSince.current = null;
       const { view } = await connectorApi.startLogin(provider, {
         connectionId: id,
         // #543: no inputs with a kept login — the connector opens the sealed one in their place
@@ -410,6 +425,15 @@ export function ConnectFlowSheet({
     setPhase({ kind: 'form' });
     setStepIndex(0);
     setAttempted(false);
+  };
+
+  // a refusal in the party's app is nothing the run can see: the person stops the sign-in and starts over
+  const restart = () => {
+    stopFollowing.current();
+    if (phase.kind === 'challenge') void connectorApi.cancel(provider, phase.view.sessionId).catch(() => undefined);
+    pending.remove(connectionId.current);
+    approvalSince.current = null;
+    retry();
   };
 
   const liveEnded = (view: SessionView) => {
@@ -602,6 +626,9 @@ export function ConnectFlowSheet({
               challenge={phase.view.challenge!}
               busy={busy}
               onAnswer={(value) => void answer(phase.view)(value)}
+              partyLabel={manifest.name}
+              step={phase.view.progress?.step}
+              onRestart={restart}
               onClose={close}
               onEnded={() => liveEnded(phase.view)}
               onFrame={(size) => setLandscape(size.width > size.height)}
@@ -613,7 +640,7 @@ export function ConnectFlowSheet({
           <div className="flex flex-col gap-3 pt-1" data-testid="connect-failed">
             <p className="text-[14px] font-medium text-ink">{t('connect.failedTitle')}</p>
             <p className="text-[13px] leading-relaxed text-negative" data-testid="connect-error">
-              {t(errorKey(phase.error.code))}
+              {phase.waitedMinutes === undefined ? t(errorKey(phase.error.code)) : t('connect.approval.ended', { party: manifest.name, minutes: phase.waitedMinutes })}
             </p>
             {phase.artifactsJobId && report !== 'pending' && (
               <ReportAsk testId="connect-report" answered={answerOf(report)} busy={busy} onAnswer={(share) => void answerReport(phase.artifactsJobId ?? '', share)} />

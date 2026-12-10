@@ -29,6 +29,9 @@ export interface CategoriseOutcome {
 export interface CategoriseAnswer {
   state: 'ok' | 'limited' | 'capped' | 'unavailable';
   categories: (string | null)[] | null;
+  /** the places of the names the reader gave no answer for (a skipped line, an id the app did not offer): not a
+   *  "none fits", so asked again; absent from an older API */
+  unanswered?: number[] | null;
   until: string | null;
 }
 
@@ -36,20 +39,47 @@ export interface CategoriseAnswer {
 export type AskCategories = (merchant: string, names: string[]) => Promise<CategoriseAnswer>;
 
 /** what the owner's receipts of one shop already learned for this list, by line name; '' = none fits. A category one
- *  receipt found outweighs another's "none fits" */
-async function learned(store: StorageBackend, listKey: string): Promise<Map<string, Map<string, string>>> {
+ *  receipt found outweighs another's "none fits"; one this space does not have is no answer here */
+async function learned(store: StorageBackend, list: ReaderList): Promise<Map<string, Map<string, string>>> {
   const byShop = new Map<string, Map<string, string>>();
   for (const feedId of await myReceiptFeeds(store)) {
     for (const receipt of await store.bySpace('receipt', feedId)) {
       if (receipt.deleted !== 0 || !receipt.itemCats) continue;
       const known = byShop.get(receipt.source) ?? new Map<string, string>();
-      for (const [key, catId] of answersFor(receipt, listKey)) {
-        if (catId !== '' || !known.has(key)) known.set(key, catId);
+      for (const [key, catId] of answersFor(receipt, list.key)) {
+        if (catId === '' ? !known.has(key) : list.has(catId)) known.set(key, catId);
       }
       byShop.set(receipt.source, known);
     }
   }
   return byShop;
+}
+
+// device-local, never on the receipt: a name the reader gave no answer for is no "none fits" to keep
+const UNANSWERED_META = 'receiptCats.unanswered';
+/** a reader that keeps skipping a name costs one read a day for it at most, however often the app starts */
+const UNANSWERED_WAIT_MS = 24 * 60 * 60 * 1000;
+
+interface UnansweredMeta {
+  list: string;
+  /** shop and line name → when the reader last left it unanswered */
+  at: Record<string, number>;
+}
+
+const shopName = (source: string, key: string): string => `${source}\n${key}`;
+
+/** the names the reader left unanswered for this list within the wait */
+async function lately(store: StorageBackend, listKey: string): Promise<[string, number][]> {
+  const kept = (await store.metaGet(UNANSWERED_META))?.value as UnansweredMeta | undefined;
+  if (kept?.list !== listKey) return [];
+  const now = Date.now();
+  return Object.entries(kept.at).filter(([, at]) => now - at < UNANSWERED_WAIT_MS);
+}
+
+async function noteUnanswered(store: StorageBackend, listKey: string, names: readonly string[]): Promise<void> {
+  if (names.length === 0) return;
+  const now = Date.now();
+  await store.metaPut(UNANSWERED_META, { list: listKey, at: { ...Object.fromEntries(await lately(store, listKey)), ...Object.fromEntries(names.map((name) => [name, now])) } });
 }
 
 interface Pending {
@@ -59,12 +89,21 @@ interface Pending {
 }
 
 /** the fetched receipts this identity may write that still have line names to ask about for this list */
-const pendingOf = (repo: Repo, receipts: readonly ReceiptRow[], listKey: string): Pending[] =>
+const pendingOf = (repo: Repo, receipts: readonly ReceiptRow[], listKey: string, waiting: ReadonlySet<string>): Pending[] =>
   receipts
     .filter((receipt) => receipt.deleted === 0 && receipt.source !== 'photo' && repo.canWrite(receipt.spaceId))
-    .map((receipt) => ({ receipt, names: uncategorisedNames(receipt, listKey) }))
+    .map((receipt) => ({ receipt, names: uncategorisedNames(receipt, listKey).filter((name) => !waiting.has(shopName(receipt.source, itemKey(name)))) }))
     .map((entry) => ({ ...entry, keys: [...new Set(entry.names.map(itemKey))] }))
     .filter((entry) => entry.keys.length > 0);
+
+/** what the reader said for each asked name — a category or '' (none fits) — and the names it gave no answer for */
+function saidFor(asked: readonly string[], reply: CategoriseAnswer): { answered: [string, string][]; unanswered: string[] } {
+  const skipped = new Set(reply.unanswered ?? []);
+  return {
+    answered: asked.flatMap((key, index): [string, string][] => (skipped.has(index) ? [] : [[key, reply.categories?.[index] ?? '']])),
+    unanswered: asked.filter((_, index) => skipped.has(index)),
+  };
+}
 
 /** each receipt takes what is known about its own lines; answers how many learned something */
 async function keepKnown(repo: Repo, batch: readonly Pending[], known: ReadonlyMap<string, string>, listKey: string): Promise<number> {
@@ -87,25 +126,44 @@ function spellings(batch: readonly Pending[]): Map<string, string> {
   return spelled;
 }
 
+const refused = (reply: CategoriseAnswer): CategoriseOutcome => ({ state: reply.state === 'ok' ? 'unavailable' : reply.state, receipts: 0, more: true, until: reply.until });
+
+/** the category list `ask` offers, as the space asking has it */
+export interface ReaderList {
+  /** `readerListKey` of the list */
+  key: string;
+  /** whether the space has a category: another space's own one is no answer here */
+  has: (catId: string) => boolean;
+}
+
 /** one call at most: the first shop that has names to ask about; receipts whose names are all known are filled without
- *  one. `listKey` names the category list `ask` offers (`readerListKey`) */
-export async function categoriseReceipts(store: StorageBackend, repo: Repo, receipts: readonly ReceiptRow[], ask: AskCategories, listKey: string): Promise<CategoriseOutcome> {
-  const pending = pendingOf(repo, receipts, listKey);
+ *  one. With `waitUnanswered` (the passes nobody tapped for) a name the reader lately gave no answer for is left out */
+export async function categoriseReceipts(
+  store: StorageBackend,
+  repo: Repo,
+  receipts: readonly ReceiptRow[],
+  ask: AskCategories,
+  list: ReaderList,
+  waitUnanswered = false,
+): Promise<CategoriseOutcome> {
+  const listKey = list.key;
+  const waiting = new Set(waitUnanswered ? (await lately(store, listKey)).map(([name]) => name) : []);
+  const pending = pendingOf(repo, receipts, listKey, waiting);
   if (pending.length === 0) return { state: 'none', receipts: 0, more: false };
 
   const source = pending[0].receipt.source;
   const batch = pending.filter((entry) => entry.receipt.source === source);
-  const known = (await learned(store, listKey)).get(source) ?? new Map<string, string>();
+  const known = (await learned(store, list)).get(source) ?? new Map<string, string>();
   const spelled = spellings(batch);
   const unknown = [...spelled.keys()].filter((key) => !known.has(key));
   const asked = unknown.slice(0, MAX_NAMES);
 
   if (asked.length > 0) {
     const reply = await ask(batch[0].receipt.merchant ?? source, asked.map((key) => spelled.get(key) ?? key));
-    if (reply.state !== 'ok' || reply.categories?.length !== asked.length) {
-      return { state: reply.state === 'ok' ? 'unavailable' : reply.state, receipts: 0, more: true, until: reply.until };
-    }
-    asked.forEach((key, index) => known.set(key, reply.categories?.[index] ?? ''));
+    if (reply.state !== 'ok' || reply.categories?.length !== asked.length) return refused(reply);
+    const said = saidFor(asked, reply);
+    for (const [key, catId] of said.answered) known.set(key, catId);
+    await noteUnanswered(store, listKey, said.unanswered.map((key) => shopName(source, key)));
   }
   return { state: 'ok', receipts: await keepKnown(repo, batch, known, listKey), more: unknown.length > asked.length || pending.length > batch.length };
 }

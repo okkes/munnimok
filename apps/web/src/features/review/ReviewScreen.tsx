@@ -12,11 +12,12 @@ import { fileRememberedCounter, storyBasis } from '@/domain/reviewSuggest';
 import { linkAsEntry, useProposedMatches, useTxReceiptEntry } from '@/application/receiptLinks';
 import { useReceiptConverter } from '@/application/receiptMatching';
 import { useAttachableReceipts } from '@/application/connections';
-import { useReceiptOps } from '@/application/receipts';
+import { isTwin, useReceiptOps } from '@/application/receipts';
 import { applyPick, attachedElsewhere, candidatesFor, describeTxFor, dropAttached, suggestionsFor } from '@/features/shopping/receiptPick';
 import { ReceiptPickSheet } from '@/features/shopping/ReceiptPickSheet';
 import { ReceiptPeekSheet } from '@/features/shopping/ReceiptPeekSheet';
-import { ReceiptCaptureRungs } from '@/features/shopping/ReceiptCapture';
+import { ReceiptShotsStep, useReceiptShots } from '@/features/shopping/ReceiptShots';
+import { TwinNote } from '@/features/shopping/ReceiptDuplicate';
 import { BulkReceiptQueue } from '@/features/shopping/BulkReceiptQueue';
 import { receiptsToVerify } from '@/features/shopping/receiptWalk';
 import { partyName } from '@/features/connectors/logos';
@@ -1668,6 +1669,16 @@ export function ReviewScreen() {
   const describeReceiptTx = useMemo(() => describeTxFor(allTxs, lang, tx?.currency ?? 'EUR'), [allTxs, lang, tx?.currency]);
   const receiptOps = useReceiptOps();
   const [receiptPickOpen, setReceiptPickOpen] = useState(false);
+  // #722: the pictures of one receipt, taken before it is kept; not kept, they go with the sheet — the card stays as it was
+  const receiptShots = useReceiptShots();
+  const { clear: clearReceiptShots } = receiptShots;
+  // #726: the receipt that already holds a picture taken again
+  const [receiptTwin, setReceiptTwin] = useState<ReceiptRow | null>(null);
+  useEffect(() => {
+    if (receiptPickOpen) return;
+    clearReceiptShots();
+    setReceiptTwin(null);
+  }, [receiptPickOpen, clearReceiptShots]);
   // the eye's receipt is kept apart from the open flag: it outlives the close (#496)
   const [receiptLook, setReceiptLook] = useState<ReceiptRow | null>(null);
   const [receiptLookOpen, setReceiptLookOpen] = useState(false);
@@ -1720,12 +1731,17 @@ export function ReviewScreen() {
     setReceiptLook(receipt);
     setReceiptLookOpen(true);
   };
-  /** #542: a photo captured on the card attaches at once (Skip must not throw it away), in the attached receipt's place */
-  const attachReceiptPhoto = async (file: File) => {
+  /** #542: pictures kept on the card attach at once (Skip must not throw them away), in the attached receipt's place */
+  const attachReceiptPhoto = async (files: File[]) => {
     if (!tx) return;
     setReceiptBusy(true);
     try {
-      await receiptOps.attachPhoto(tx, file);
+      const kept = await receiptOps.attachPhoto(tx, files);
+      if (isTwin(kept)) {
+        clearReceiptShots();
+        setReceiptTwin(kept.twinOf);
+        return;
+      }
       if (receiptEntry) await dropAttached(receiptOps, receiptEntry, tx.id);
       setReceiptStage(AUTO_STAGE);
       setReceiptPickOpen(false);
@@ -2514,7 +2530,7 @@ export function ReviewScreen() {
           onDetach={counterRowDoors.onDetach}
         />
       )}
-      {/* picker shared with the transaction detail; a pick stages it for the confirm; a photo attaches at once (#542) */}
+      {/* picker shared with the transaction detail; a pick stages it for the confirm; pictures attach once kept (#542) */}
       {tx && (
         <ReceiptPickSheet
           open={receiptPickOpen}
@@ -2534,7 +2550,27 @@ export function ReviewScreen() {
           onReject={(link) => { void receiptOps.rejectMatch(link); setReceiptPickOpen(false); }}
           onPick={(row) => { setReceiptStage(row ? { kind: 'picked', receipt: row } : { kind: 'none' }); setReceiptPickOpen(false); }}
         >
-          <ReceiptCaptureRungs testIdPrefix="review-receipt" busy={receiptBusy} onFile={(file) => void attachReceiptPhoto(file)} />
+          {receiptTwin && (
+            <TwinNote
+              twin={receiptTwin}
+              testIdPrefix="review-receipt"
+              onUse={
+                receiptTwin.id !== attachedReceipt?.id && (attachableReceipts?.rows ?? []).some((row) => row.id === receiptTwin.id)
+                  ? () => {
+                      setReceiptStage({ kind: 'picked', receipt: receiptTwin });
+                      setReceiptPickOpen(false);
+                    }
+                  : undefined
+              }
+            />
+          )}
+          <ReceiptShotsStep
+            testIdPrefix="review-receipt"
+            shots={receiptShots}
+            busy={receiptBusy}
+            doneLabel={t('receipt.shots.keep')}
+            onDone={(files) => void attachReceiptPhoto(files)}
+          />
         </ReceiptPickSheet>
       )}
       {lines.sheet}
