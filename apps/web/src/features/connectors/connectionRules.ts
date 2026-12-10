@@ -60,9 +60,9 @@ export interface NeedingConnection extends SyncableConnection {
 // fetches an aggregator's banks; a block is nothing the person can lift
 export function personNeed(view: NeedingConnection, manifest: NeedManifest | undefined, binding?: Pick<BindingView, 'state'>): PersonNeed | null {
   if (!manifest || fetchedByServer(manifest)) return null;
-  const states = [binding?.state, view.device?.state];
-  if (states.includes('blocked')) return null;
-  if (states.includes('awaiting_input')) return 'asking';
+  const states = new Set<string | undefined>([binding?.state, view.device?.state]);
+  if (states.has('blocked')) return null;
+  if (states.has('awaiting_input')) return 'asking';
   if (asksEverySync(manifest)) return 'every';
   const ended = (binding !== undefined && ENDED.has(binding.state)) || view.meta.status === 'expired' || (view.device !== undefined && sessionOver(view, manifest));
   return ended ? 'renew' : null;

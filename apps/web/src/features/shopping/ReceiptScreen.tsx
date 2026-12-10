@@ -61,6 +61,15 @@ async function findEntry(store: StorageBackend, scope: ReceiptScope, spaceId: st
   return globalAsEntry(receipt);
 }
 
+const scanNotReadHere = (scope: ReceiptScope, receipt: { spaceId: string } | null, inSpace: boolean | undefined): boolean =>
+  scope === 'space' && inSpace === false && receipt?.spaceId === myScansFeedId();
+
+type ReaderReceipt = Parameters<typeof uncategorisedNames>[0] & { source: string };
+
+/** a fetched receipt of the person's own still has line names the reader was not asked about for this list */
+const readerOwes = (receipt: ReaderReceipt | null, may: { mine: boolean; aiReader: boolean }, listKey: string): boolean =>
+  !!receipt && receipt.source !== 'photo' && may.mine && may.aiReader && uncategorisedNames(receipt, listKey).length > 0;
+
 // from a space it carries the matching; from the connections hub it is the party's document as fetched,
 // with no linking (a space's business)
 export function ReceiptScreen({
@@ -148,10 +157,10 @@ export function ReceiptScreen({
   const readable = photo !== null && mine;
   const connection = receipt?.instanceId ? metas?.find((m) => m.id === receipt.instanceId) : undefined;
   // a scan of mine looked at from a space that does not read my scans: it is shared before it is used there
-  const unshared = scope === 'space' && inSpace === false && !!receipt && receipt.spaceId === myScansFeedId();
+  const unshared = scanNotReadHere(scope, receipt, inSpace);
   const deletes = mayRemove({ linked: entry?.kind === 'link', mine, spaceLocked, outside: scope === 'global' || spaceOwn || inSpace === false });
   const photoRemovable = photo !== null && mine && pictureIds.length > 0 && !!receipt?.items?.length;
-  const toCategorise = !!receipt && receipt.source !== 'photo' && mine && aiReader && uncategorisedNames(receipt, listKey).length > 0;
+  const toCategorise = readerOwes(receipt, { mine, aiReader }, listKey);
 
   const readItems = async () => {
     if (!picture || !receipt) return;

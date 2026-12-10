@@ -91,15 +91,17 @@ function carriedFields(meta: Partial<Story>, from: TransactionRow, to: Transacti
 
 const feedOf = (spaceId: string, row: TransactionRow): string | undefined => (row.spaceId === spaceId ? undefined : row.spaceId);
 
+export type HeldRow = TxMetaRow | TransactionRow;
+
 /** what a space holds on a row: the row itself when it is the space's own, else its overlay */
-export async function storyIn(store: StorageBackend, spaceId: string, row: TransactionRow): Promise<TxMetaRow | TransactionRow | undefined> {
+export async function storyIn(store: StorageBackend, spaceId: string, row: TransactionRow): Promise<HeldRow | undefined> {
   if (row.spaceId === spaceId) return row;
   const meta = await store.get('txMeta', txMetaId(spaceId, row.id));
   return meta?.deleted === 0 ? meta : undefined;
 }
 
 // a space's own row handed in is a snapshot from before the writes that followed
-async function storyNow(store: StorageBackend, spaceId: string, row: TransactionRow): Promise<TxMetaRow | TransactionRow | undefined> {
+async function storyNow(store: StorageBackend, spaceId: string, row: TransactionRow): Promise<HeldRow | undefined> {
   const fresh = await store.get('transaction', row.id);
   return fresh ? storyIn(store, spaceId, fresh) : undefined;
 }
@@ -221,7 +223,7 @@ export interface MovedReferences {
 const names = (row: Pick<TxMetaRow, 'reimbursements' | 'transferPeerId'>, txId: string): boolean =>
   row.transferPeerId === txId || !!row.reimbursements?.some((link) => link.txId === txId);
 
-async function heldNow(store: StorageBackend, spaceId: string, ref: { id: string; feedSpaceId?: string }): Promise<TxMetaRow | TransactionRow | undefined> {
+async function heldNow(store: StorageBackend, spaceId: string, ref: { id: string; feedSpaceId?: string }): Promise<HeldRow | undefined> {
   const now = ref.feedSpaceId ? await store.get('txMeta', txMetaId(spaceId, ref.id)) : await store.get('transaction', ref.id);
   return now?.deleted === 0 ? now : undefined;
 }
@@ -337,7 +339,7 @@ const UNITS: readonly (readonly StoryKey[])[] = [['catId', 'cats', 'splits'], ['
 
 /** the keys of a story a person set: what munni filled by itself while it still stands, a row's own minted leg and the
  *  fill's mark are not theirs */
-export function personsKeys(held: StoryState | TxMetaRow | TransactionRow | undefined, rowId: string): Set<StoryKey> {
+export function personsKeys(held: StoryState | HeldRow | undefined, rowId: string): Set<StoryKey> {
   const keys = new Set<StoryKey>();
   if (!held) return keys;
   const own = opinionBeforeFill(held) as Record<string, unknown>;
@@ -438,11 +440,11 @@ export async function carry(
 }
 
 /** the story `to` holds now, sized back to `from` */
-function handedBack(now: StoryState | undefined, to: TransactionRow, from: TransactionRow, keys: readonly StoryField[]): StoryState {
+function handedBack(now: StoryState | undefined, holder: TransactionRow, origin: TransactionRow, keys: readonly StoryField[]): StoryState {
   if (!now) return {};
   const kept = snapshot(now, keys);
-  const fields: StoryState = carriedFields(kept, to, from);
-  if (kept.transferPeerId && kept.transferPeerId !== mirrorTxId(to.id)) fields.transferPeerId = kept.transferPeerId;
+  const fields: StoryState = carriedFields(kept, holder, origin);
+  if (kept.transferPeerId && kept.transferPeerId !== mirrorTxId(holder.id)) fields.transferPeerId = kept.transferPeerId;
   return fields;
 }
 

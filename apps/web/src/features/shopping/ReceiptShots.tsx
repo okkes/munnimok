@@ -24,6 +24,11 @@ export interface ReceiptShots {
   clear: () => void;
 }
 
+const withThumb =
+  (key: number, thumb: string) =>
+  (shots: Shot[]): Shot[] =>
+    shots.map((shot) => (shot.key === key ? { ...shot, thumb } : shot));
+
 /** #722: the pictures of ONE receipt, gathered before it is kept — a long receipt in parts, in the order taken */
 export function useReceiptShots(): ReceiptShots {
   const [shots, setShots] = useState<Shot[]>([]);
@@ -33,7 +38,7 @@ export function useReceiptShots(): ReceiptShots {
     const key = next.current;
     setShots((current) => (current.length >= MAX_RECEIPT_PICTURES ? current : [...current, { key, file, thumb: null }]));
     void downscaleImage(file, 320, 0.7)
-      .then((thumb) => setShots((current) => current.map((shot) => (shot.key === key ? { ...shot, thumb } : shot))))
+      .then((thumb) => setShots(withThumb(key, thumb)))
       .catch(() => undefined);
   }, []);
   const remove = useCallback((key: number) => setShots((current) => current.filter((shot) => shot.key !== key)), []);

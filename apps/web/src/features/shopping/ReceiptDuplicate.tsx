@@ -72,6 +72,18 @@ export function TwinNote({
   );
 }
 
+/** on a sheet that offers receipts, "use it" stands only where the receipt the note names is on offer and not attached already */
+export function OfferedTwinNote({
+  twin,
+  testIdPrefix,
+  attachedId,
+  offered,
+  onUse,
+}: Readonly<{ twin: ReceiptRow; testIdPrefix: string; attachedId: string | undefined; offered: readonly { id: string }[] | undefined; onUse: () => void }>) {
+  const usable = twin.id !== attachedId && !!offered?.some((row) => row.id === twin.id);
+  return <TwinNote twin={twin} testIdPrefix={testIdPrefix} onUse={usable ? onUse : undefined} />;
+}
+
 /** what became of a second copy, said on the receipt it went into */
 export function DuplicateNote({ updated, testId, onClose }: Readonly<{ updated: boolean; testId: string; onClose: () => void }>) {
   const { t } = useLang();

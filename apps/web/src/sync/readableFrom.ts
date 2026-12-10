@@ -37,16 +37,28 @@ export async function followReadableFrom(store: StorageBackend, heads: readonly 
   for (const { spaceId, readsOlder } of heads) {
     const was = held[spaceId] ?? null;
     const now = next[spaceId] ?? null;
-    if (now === was && stored !== null) continue;
-    let moreToFetch = stored === null ? now !== null : earlier(now, was);
-    if (now !== null && (stored === null || !earlier(now, was))) {
-      const dropped = await dropBefore(store, spaceId, now);
-      // the older rows this identity still reads another way went with the rest: the server sends those again
-      if (dropped > 0 && readsOlder) moreToFetch = true;
-    }
-    if (moreToFetch) await fetchAgain(store, spaceId);
+    if (now !== was || stored === null) await followOne(store, spaceId, { was, now, first: stored === null, readsOlder: readsOlder === true });
   }
   await store.metaPut(READABLE_FROM_KEY, next);
+}
+
+interface DateMove {
+  was: string | null;
+  now: string | null;
+  /** this device never heard a date before */
+  first: boolean;
+  readsOlder: boolean;
+}
+
+async function followOne(store: StorageBackend, spaceId: string, { was, now, first, readsOlder }: DateMove): Promise<void> {
+  const movedEarlier = earlier(now, was);
+  let moreToFetch = first ? now !== null : movedEarlier;
+  if (now !== null && (first || !movedEarlier)) {
+    const dropped = await dropBefore(store, spaceId, now);
+    // the older rows this identity still reads another way went with the rest: the server sends those again
+    if (dropped > 0 && readsOlder) moreToFetch = true;
+  }
+  if (moreToFetch) await fetchAgain(store, spaceId);
 }
 
 async function fetchAgain(store: StorageBackend, spaceId: string): Promise<void> {

@@ -351,6 +351,25 @@ async function importTargetAccountId(store: StorageBackend, feedId: string, iban
   return bankOwnsCanonical ? importAccountId(iban) : canonicalId;
 }
 
+/** the statement's account in its feed: made when the feed has none, its balance moved when the statement's is the newer */
+async function keepFeedAccount(
+  repo: Repo,
+  feedId: string,
+  accountId: string,
+  account: { spaceId: string; balanceAsOf?: string; dataThroughDate?: string } | undefined,
+  stmt: ParsedStatement,
+  iban: string,
+): Promise<void> {
+  if (account?.spaceId !== feedId) await createStatementAccount(repo, feedId, accountId, stmt, iban);
+  else if (statementBalanceWins(account, stmt))
+    await repo.upsert('account', feedId, accountId, {
+      balanceCents: stmt.closingBalanceCents!,
+      ...(stmt.balanceAsOf ? { balanceAsOf: stmt.balanceAsOf } : {}),
+    });
+  // coverage only moves forward, so a just-recreated row is safe here
+  await stampCoverage(repo, feedId, accountId, account, stmt);
+}
+
 /** a file kept beside the bank's account says whether the Accounts merge offer can take its rows */
 const withMergeOffer = (attachment: Attachment, stmt: ParsedStatement): Attachment & Pick<ImportPlanAccount, 'mergeable'> =>
   attachment.besideName === undefined
@@ -382,14 +401,7 @@ async function importIntoFeeds(
     const forkFeedId = accountId === forkAccountId(iban, feedId) ? feedId : undefined;
 
     const account = await store.get('account', accountId);
-    if (account?.spaceId !== feedId) await createStatementAccount(repo, feedId, accountId, stmt, iban);
-    else if (statementBalanceWins(account, stmt))
-      await repo.upsert('account', feedId, accountId, {
-        balanceCents: stmt.closingBalanceCents!,
-        ...(stmt.balanceAsOf ? { balanceAsOf: stmt.balanceAsOf } : {}),
-      });
-    // coverage only moves forward, so a just-recreated row is safe here
-    await stampCoverage(repo, feedId, accountId, account, stmt);
+    await keepFeedAccount(repo, feedId, accountId, account, stmt, iban);
 
     let txCount = 0;
     const batchId = crypto.randomUUID();

@@ -44,6 +44,11 @@ async function carriesIn(store: StorageBackend, spaceId: string): Promise<Carrie
   return out;
 }
 
+async function namedByReceipts(store: StorageBackend, spaceId: string): Promise<string[]> {
+  const links = (await store.bySpace('receiptLink', spaceId)).filter((link) => link.deleted === 0);
+  return links.flatMap((link) => [link.txId, ...(link.alsoTxIds ?? []), link.proposedTxId]).filter((id): id is string => !!id);
+}
+
 /** every id something in the space points at: a pair, a refund, a receipt, an entry */
 async function namedIn(store: StorageBackend, spaceId: string, viewed: readonly SpaceTx[]): Promise<Set<string>> {
   const named = new Set<string>();
@@ -51,10 +56,7 @@ async function namedIn(store: StorageBackend, spaceId: string, viewed: readonly 
     if (row.transferPeerId) named.add(row.transferPeerId);
     for (const link of row.reimbursements ?? []) named.add(link.txId);
   }
-  for (const link of await store.bySpace('receiptLink', spaceId)) {
-    if (link.deleted !== 0) continue;
-    for (const id of [link.txId, ...(link.alsoTxIds ?? []), link.proposedTxId]) if (id) named.add(id);
-  }
+  for (const id of await namedByReceipts(store, spaceId)) named.add(id);
   for (const row of await store.bySpace('transaction', spaceId)) if (row.deleted === 0 && row.bankTxId) named.add(row.bankTxId);
   return named;
 }
@@ -175,7 +177,7 @@ async function feedsPulled(store: StorageBackend): Promise<string> {
     for (const link of await spaceAccountLinks(store, space.id)) feeds.add(link.feedSpaceId);
   }
   const parts: string[] = [];
-  for (const feed of [...feeds].sort((a, b) => a.localeCompare(b))) parts.push(`${feed}:${(await store.metaGet(cursorKey(feed)))?.value ?? 0}`);
+  for (const feed of [...feeds].sort((a, b) => a.localeCompare(b))) parts.push(`${feed}:${Number((await store.metaGet(cursorKey(feed)))?.value ?? 0)}`);
   return parts.join('|');
 }
 
