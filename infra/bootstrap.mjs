@@ -223,7 +223,7 @@ async function applyLogto(values, write, fresh) {
     state.twoStep = false;
     console.log(`  logto: two-step verification not applied (${e.message}) — retried next run`);
   }
-  // a person is locked only after a few wrong answers to one check; guessing across people is the gate's (logto-gate.conf)
+  // a person is locked only after a few wrong answers to one check; guessing across people is the gate's (the logto-gate service)
   try {
     const lockout = await applyLockout(stack, creds);
     state.lockout = true;

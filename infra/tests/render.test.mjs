@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { scratchPlatforms, DOMAIN } from './fixture.mjs';
 
 const fx = scratchPlatforms();
-const { renderStack, templatePlaceholders, sharedNet, GATE_FILE, GATE_ROUTES, GATE_AT_ONCE, GATE_RATE } = await import('../modules/render.mjs');
+const { renderStack, templatePlaceholders, sharedNet, GATE_ROUTES, GATE_AT_ONCE, GATE_RATE } = await import('../modules/render.mjs');
 const { loadStack, loadPlatform, savePlatform } = await import('../modules/stack.mjs');
 test.after(() => fx.cleanup());
 
@@ -289,17 +289,23 @@ test('environment stack on lcl: in-network Logto metadata over http, CORS with t
   }
 });
 
-test('environment stack: the sign-in pages sit behind a gate that answers 429 to an address guessing passwords or codes — only the routes that check them count, everything else passes; the file ships in the NAS bundle and a changed file recreates the gate', async () => {
-  const { compose, files, read } = render('munni-nas-prod');
-  assert.ok(files.includes(GATE_FILE), 'rendered beside the compose file');
+test('environment stack: the sign-in pages sit behind a gate that answers 429 to an address guessing passwords or codes — only the routes that check them count, everything else passes; its configuration travels inside the compose file', async () => {
+  const { compose, files } = render('munni-nas-prod');
+  assert.ok(!files.some((f) => /gate/.test(f)), 'no file beside the compose file: a deploy ships only what the default branch\'s workflow lists');
   const gate = block(compose, 'logto-gate-prod');
   assert.match(gate, /image: nginx:\d+\.\d+-alpine/, 'the gate image is pinned to a minor line');
-  assert.ok(under(gate, 'volumes').includes(`- ./${GATE_FILE}:/etc/nginx/conf.d/default.conf:ro`));
-  const { createHash } = await import('node:crypto');
-  assert.ok(under(gate, 'labels').includes(`munni.gate-conf: "${createHash('sha256').update(read(GATE_FILE)).digest('hex').slice(0, 12)}"`), 'the label carries the file\'s digest');
+  assert.doesNotMatch(gate, /volumes:/, 'nothing is mounted');
+  assert.ok(gate.includes(`- printf '%s\\n' "$$GATE_CONF" > /etc/nginx/conf.d/default.conf && exec nginx -g 'daemon off;'`), 'the container writes its own configuration, then runs nginx');
   assert.deepEqual(under(gate, 'depends_on'), ['logto-prod:']);
 
-  const conf = read(GATE_FILE);
+  // the configuration as the container gets it: the block under GATE_CONF, its indent taken off and compose's "$$" read as "$"
+  const lines = gate.split('\n');
+  const from = lines.findIndex((l) => l.trim() === 'GATE_CONF: |') + 1;
+  const to = lines.findIndex((l, i) => i >= from && /^ {4}\S/.test(l));
+  const carried = lines.slice(from, to);
+  assert.ok(carried.every((l) => l === '' || l.startsWith('        ')), 'every line sits inside the block');
+  assert.ok(!carried.some((l) => /(^|[^$])\$([^$]|$)/.test(l)), 'no single "$" is left for compose to read as its own variable');
+  const conf = `${carried.map((l) => l.slice(8)).join('\n').replaceAll('$$', '$')}\n`;
   assert.equal(GATE_AT_ONCE, 10);
   assert.equal(GATE_RATE, '1r/m');
   assert.match(conf, /limit_req zone=credentials burst=9 nodelay;/, 'ten at once: the request in rate plus nine more');
@@ -335,7 +341,4 @@ test('environment stack: the sign-in pages sit behind a gate that answers 429 to
     'GET /api/experience/verification/password', 'POST /api/experience/verification/password-reset', 'DELETE /api/interaction',
   ]) assert.ok(!counted(line), `${line} passes untouched`);
 
-  const workflow = readFileSync(new URL('../../.github/workflows/deploy-nas.yml', import.meta.url), 'utf8');
-  const bundled = /for f in ([^;]+);/.exec(workflow)?.[1].split(' ') ?? [];
-  assert.ok(bundled.includes(GATE_FILE), 'the NAS bundle carries the gate file');
 });

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,7 +24,6 @@ export function renderStack(stack, values) {
   }
   writeFileSync(join(dir, `docker-compose.${stack.stack}.yml`), envCompose(stack));
   writeFileSync(join(dir, `.env.${stack.stack}`), substitute(envTemplate(stack), values));
-  writeFileSync(join(dir, GATE_FILE), logtoGateConf(stack));
   // the connector control plane keeps its own database on the environment's server (#367)
   writeFileSync(join(dir, 'initdb', '01-create-databases.sql'), `CREATE DATABASE logto;\n${stack.features.connectors ? 'CREATE DATABASE connector;\n' : ''}`);
   return dir;
@@ -307,7 +305,6 @@ function familyCaddyfile(shared) {
   return `{\n\tlocal_certs\n}\n${sites}`;
 }
 
-export const GATE_FILE = 'logto-gate.conf';
 /** per client address: this many at once, then one a minute — ten quiet minutes give them all back */
 export const GATE_AT_ONCE = 10;
 export const GATE_RATE = '1r/m';
@@ -397,7 +394,9 @@ client_max_body_size 16m;
 ${server(s.ports.logto)}${server(s.ports.logtoAdmin)}`;
 }
 
-const gateDigest = (s) => createHash('sha256').update(logtoGateConf(s)).digest('hex').slice(0, 12);
+// inside the compose file a "$" is doubled, or compose would read nginx's variables as its own
+const gateConfBlock = (s) =>
+  logtoGateConf(s).trimEnd().split('\n').map((line) => (line ? `        ${line.replaceAll('$', '$$$$')}` : '')).join('\n');
 
 function pgadminServers(shared) {
   const server = (name, host, db = 'munni') => ({ Name: name, Group: `munni ${shared.platform}`, Host: host, Port: 5432, MaintenanceDB: db, Username: 'munni', SSLMode: 'prefer' });
@@ -614,15 +613,20 @@ ${s.features.connectors ? connectorService(s) : ''}${s.features.connectors ? poo
       shared: {}
 
   # guessing passwords and codes: past a short burst per client address the routes that check them answer 429
-  # for a while (logto-gate.conf); every other request passes untouched. Logto's ports are published here
+  # for a while (GATE_CONF below); every other request passes untouched. Logto's ports are published here
   logto-gate-${e}:
     image: nginx:1.30-alpine
     restart: unless-stopped
-    volumes:
-      - ./logto-gate.conf:/etc/nginx/conf.d/default.conf:ro
-    # a changed gate file is a changed service: the deploy's compose up recreates the container to load it
-    labels:
-      munni.gate-conf: "${gateDigest(s)}"
+    # the gate's configuration travels in this file: nothing beside it has to reach the host (a deploy started by an
+    # image build runs the workflow as the default branch has it, with that branch's list of files), and a changed
+    # configuration is a changed service, so compose up recreates the container to load it
+    environment:
+      GATE_CONF: |
+${gateConfBlock(s)}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - printf '%s\\n' "$$GATE_CONF" > /etc/nginx/conf.d/default.conf && exec nginx -g 'daemon off;'
     ports:
       - "${p.logto}:${p.logto}"
       - "${p.logtoAdmin}:${p.logtoAdmin}"
