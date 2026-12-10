@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { useSpaceAccount, useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransactions, useTxTransform } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import { useReviewedSettle } from './useReviewedSettle';
+import { ReviewReimbRow, useReviewReimbursements } from './ReviewReimbursements';
 import { requestReviewSuggestions, suggestionFor, useReviewSuggestions } from '@/application/reviewSuggestions';
 import type { ReviewSuggestion, ReviewSuggestions } from '@/application/reviewSuggestions';
 import { fileRememberedCounter, storyBasis } from '@/domain/reviewSuggest';
@@ -340,8 +341,10 @@ const splitWouldReset = (args: {
   recurringId: string | undefined;
   eventPick: string | null;
   note: string;
+  reimbStaged: boolean;
 }): boolean =>
   args.staged !== null ||
+  args.reimbStaged ||
   args.recurringId !== undefined ||
   args.eventPick !== null ||
   args.note.trim() !== '' ||
@@ -777,7 +780,7 @@ export function ReviewPartDeck({
   /** a part pointed at an existing row: the screen may warn (bulk turns off) before `stage` runs (#237) */
   onPickExisting?: (stage: () => void) => void;
   /** rows only the host can answer (the payment's receipt, a part's reimbursements): they stand above the note */
-  partRows?: (part: TxSplit, index: number, gates: { event: boolean }) => ReactNode;
+  partRows?: (part: TxSplit, index: number) => ReactNode;
 }>) {
   const { t, lang } = useLang();
   const cats = useCategories();
@@ -1000,7 +1003,7 @@ export function ReviewPartDeck({
             <span className="text-[11px] text-ink-4">{t('events.linkTitle')}</span>
             {partGates.event && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
           </button>
-          {partRows?.(active, openIdx, { event: partGates.event })}
+          {partRows?.(active, openIdx)}
           <CardNotesRow
             testId={`deck-notes-${openIdx}`}
             className="border-t border-line-2 px-3"
@@ -1527,6 +1530,7 @@ export function ReviewScreen() {
       recurringId: chosenRecurringId(recMatch, linkRecurring, manualRecId),
       eventPick,
       note: noteDraft ?? tx?.notes ?? '',
+      reimbStaged: reimbs.wholeStaged,
     });
     if (wouldReset) {
       setSplitResetOpen(true);
@@ -1745,6 +1749,17 @@ export function ReviewScreen() {
   const cat = cats.byId(draft?.catId);
   const parentColor = cat.parentId ? cats.byId(cat.parentId).color : cat.color;
   const multiPart = (draft?.splits?.filter((s) => s.catId !== REIMBURSED_ID).length ?? 0) > 1;
+  const reimbs = useReviewReimbursements({
+    tx,
+    draft,
+    multiPart,
+    allTxs,
+    // the detail files a linked credit as reimbursed unless the person chose its category: here that choice is on the card
+    onCreditPicked: () => {
+      if (stagedDraft && catChosen) return;
+      stageSingleCategory(RECEIVED_REIMBURSE_ID);
+    },
+  });
 
   // the recurring the row is linked to (the auto-linker's, kept while paused), else the one prepared for it (#565)
   const recMatch = useMemo(() => {
@@ -1811,6 +1826,7 @@ export function ReviewScreen() {
     setReleaseStored(false);
     setPickWarn(null);
     setCounterTxOpen(false);
+    reimbs.reset();
     eventTouched.current = false;
   });
   // the pick is bound to ITS counter account: re-picking or detaching the counterparty drops it
@@ -1909,6 +1925,7 @@ export function ReviewScreen() {
     setEventPick(null);
     setManualRecId(null);
     setNoteDraft(null);
+    reimbs.dropWhole();
     return spreadDraft;
   };
 
@@ -2019,6 +2036,7 @@ export function ReviewScreen() {
         });
         await pairReviewPicks({ store, repo, spaceId }, tx, pairNew, partPeers);
         await settleReceipt();
+        await reimbs.writeStaged();
       });
       startBulkWalks(queued, receiptWalk);
       // other billing cycles of a linked recurring adopt the link in an idle moment, off the tap's path (#554)
@@ -2055,7 +2073,7 @@ export function ReviewScreen() {
   useEffect(() => {
     if (!tx) return;
     const onKey = (e: KeyboardEvent) => {
-      if (counterBulk || receiptBulk) return;
+      if (counterBulk || receiptBulk || reimbs.picking) return;
       if (document.querySelector('dialog[open], [role="dialog"]')) return;
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return;
@@ -2073,7 +2091,9 @@ export function ReviewScreen() {
   });
 
   return (
-    <div className="m-fade flex h-full flex-col" data-testid="screen-review">
+    <>
+    {reimbs.picker}
+    <div className={reimbs.picking ? 'hidden' : 'm-fade flex h-full flex-col'} data-testid="screen-review">
       <AppBar
         title={t('review.title')}
         sub={sub}
@@ -2216,6 +2236,17 @@ export function ReviewScreen() {
                   </button>
                 )}
 
+                {!multiPart && reimbs.card && (
+                  <ReviewReimbRow
+                    card={reimbs.card}
+                    staged={reimbs.stagedFor()}
+                    allTxs={allTxs ?? []}
+                    onOpen={() => reimbs.open()}
+                    onUnstage={(key) => reimbs.unstage(undefined, key)}
+                    testIdPrefix="review-reimb"
+                  />
+                )}
+
                 {!multiPart && receiptRow && (
                   <ReviewReceiptRow
                     row={receiptRow}
@@ -2265,19 +2296,34 @@ export function ReviewScreen() {
                 onOpenValues={() => setSplitOpen(true)}
                 onSplits={(next) => setStagedDraft(withSplits(draft, next))}
                 onPickExisting={(stage) => stageWithBulkWarning(similar.length, stage, setPickWarn)}
-                // a receipt proves the whole payment: every part shows the one receipt, and a pick on any part is the payment's
-                partRows={(_part, index) =>
-                  receiptRow && (
-                    <ReviewReceiptRow
-                      row={receiptRow}
-                      onLook={lookAtReceipt}
-                      onAsk={() => setReceiptPickOpen(true)}
-                      testIdPrefix={`deck-receipt-${index}`}
-                      label={t('split.receiptAllParts')}
-                      inDeck
-                    />
-                  )
-                }
+                partRows={(part, index) => (
+                  <>
+                    {/* a part links its own reimbursements; a part stored without an id has nothing a link could name */}
+                    {part.id && reimbs.card && (
+                      <ReviewReimbRow
+                        card={reimbs.card}
+                        partId={part.id}
+                        staged={reimbs.stagedFor(part.id)}
+                        allTxs={allTxs ?? []}
+                        onOpen={() => reimbs.open(part.id)}
+                        onUnstage={(key) => reimbs.unstage(part.id, key)}
+                        testIdPrefix={`deck-reimb-${index}`}
+                        inDeck
+                      />
+                    )}
+                    {/* a receipt proves the whole payment: every part shows the one receipt, and a pick on any part is the payment's */}
+                    {receiptRow && (
+                      <ReviewReceiptRow
+                        row={receiptRow}
+                        onLook={lookAtReceipt}
+                        onAsk={() => setReceiptPickOpen(true)}
+                        testIdPrefix={`deck-receipt-${index}`}
+                        label={t('split.receiptAllParts')}
+                        inDeck
+                      />
+                    )}
+                  </>
+                )}
               />
             )}
 
@@ -2611,5 +2657,6 @@ export function ReviewScreen() {
         />
       )}
     </div>
+    </>
   );
 }

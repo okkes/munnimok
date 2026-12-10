@@ -3559,4 +3559,6 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'reimb.ofMax': '/ {max}',
   'split.receiptAllParts': 'Fiş · tüm parçalar',
   'split.receiptWholeNote': 'Fiş ödemenin tamamına aittir: her parça aynı fişi gösterir.',
+  'review.reimbStaged': '{n} seçildi · {amount} — onaylayınca bağlanır',
+  'review.reimbLinked': '{n} bağlı · {amount}',
 };

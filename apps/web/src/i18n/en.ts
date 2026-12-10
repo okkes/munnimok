@@ -3557,6 +3557,8 @@ export const en = {
   'reimb.ofMax': 'of {max}',
   'split.receiptAllParts': 'Receipt · all parts',
   'split.receiptWholeNote': 'A receipt belongs to the whole payment: every part shows the same one.',
+  'review.reimbStaged': '{n} picked · {amount} — linked when you confirm',
+  'review.reimbLinked': '{n} linked · {amount}',
 } as const;
 
 export type TranslationKey = keyof typeof en;
