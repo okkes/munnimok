@@ -1,4 +1,4 @@
-import { spaceAccountLinks } from '@/db/joined';
+import { isShownRow, spaceAccountLinks } from '@/db/joined';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import { logActivity } from './activity';
@@ -29,7 +29,7 @@ export async function historyMoveImpact(store: StorageBackend, spaceId: string, 
     for (const link of links) {
       const rows = await store.bySpace('transaction', link.feedSpaceId);
       feedHidden += rows.filter(
-        (t) => t.deleted === 0 && t.accountId === link.accountId && (!link.historyFrom || t.date >= link.historyFrom) && t.date < newDate,
+        (t) => isShownRow(t) && t.accountId === link.accountId && (!link.historyFrom || t.date >= link.historyFrom) && t.date < newDate,
       ).length;
     }
     return {
@@ -46,7 +46,7 @@ export async function historyMoveImpact(store: StorageBackend, spaceId: string, 
     if (!link.historyFrom || link.historyFrom <= newDate) continue;
     const rows = await store.bySpace('transaction', link.feedSpaceId);
     surfaced += rows.filter(
-      (t) => t.deleted === 0 && t.accountId === link.accountId && t.date >= newDate && t.date < link.historyFrom!,
+      (t) => isShownRow(t) && t.accountId === link.accountId && t.date >= newDate && t.date < link.historyFrom!,
     ).length;
   }
   return { direction: 'older', feedHiddenCount: 0, manualDeleteCount: 0, surfacedCount: surfaced };
