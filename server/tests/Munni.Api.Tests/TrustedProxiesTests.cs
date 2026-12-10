@@ -12,6 +12,7 @@ namespace Munni.Api.Tests;
 public class TrustedProxiesTests
 {
     private static readonly IPAddress Gateway = IPAddress.Parse("172.30.0.1");
+    private static readonly string[] EveryKindResolved = ["10.9.0.1", "172.31.0.9", "172.30.0.1", "10.9.0.2"];
 
     private static TrustedProxyList Resolve(params string[] entries) =>
         TrustedProxies.Resolve(
@@ -24,9 +25,7 @@ public class TrustedProxiesTests
     {
         var trusted = Resolve("10.9.0.1", "192.0.2.0/24", "family-tls", TrustedProxies.HostGateway, " ", "::ffff:10.9.0.2");
 
-        Assert.Equal(
-            new[] { "10.9.0.1", "172.31.0.9", "172.30.0.1", "10.9.0.2" },
-            trusted.Proxies.Select(p => p.ToString()));
+        Assert.Equal(EveryKindResolved, trusted.Proxies.Select(p => p.ToString()));
         Assert.Equal("192.0.2.0/24", Assert.Single(trusted.Networks).ToString());
         Assert.Empty(trusted.Unresolved);
     }

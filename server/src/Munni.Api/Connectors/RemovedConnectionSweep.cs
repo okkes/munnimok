@@ -73,7 +73,8 @@ public static class RemovedConnectionSweep
         var ended = 0;
         foreach (var session in sessions.Where(s => removed.Contains((s.UserId, s.ConnectionId))))
         {
-            if (await connectors.DisconnectSessionAsync(session.Id, ct) is not null) ended++;
+            var gone = await connectors.DisconnectSessionAsync(session.Id, ct);
+            ended += gone is null ? 0 : 1;
         }
         return ended;
     }

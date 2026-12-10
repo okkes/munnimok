@@ -67,7 +67,7 @@ public static class RunPlace
         return places;
     }
 
-    private static string? Combined(IReadOnlyCollection<string?> places)
+    private static string? Combined(List<string?> places)
     {
         if (places.Contains(OwnMachine)) return OwnMachine;
         return places.Count > 0 && places.All(p => p == Environment) ? Environment : null;

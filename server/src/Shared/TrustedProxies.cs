@@ -110,7 +110,7 @@ internal static class TrustedProxies
             .Select(g => g.Address)
             .Where(a => !a.Equals(IPAddress.Any) && !a.Equals(IPAddress.IPv6Any));
 
-    private static IEnumerable<IPAddress> LookUp(Func<string, IPAddress[]> lookUp, string host)
+    private static IPAddress[] LookUp(Func<string, IPAddress[]> lookUp, string host)
     {
         try
         {
@@ -129,7 +129,7 @@ internal static class TrustedProxies
             logger.LogWarning("TrustedProxies names {Entry}, which resolves to no address: it is not trusted", entry);
         }
 
-        if (trusted.Any)
+        if (trusted.Any && logger.IsEnabled(LogLevel.Information))
         {
             logger.LogInformation(
                 "forwarded addresses are believed from {Proxies} {Networks}",

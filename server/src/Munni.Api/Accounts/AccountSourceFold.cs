@@ -271,7 +271,7 @@ public static class AccountSourceFold
 
         public bool Holds(string feedSpaceId, Guid userId) => Holders.TryGetValue(feedSpaceId, out var held) && held.Contains(userId);
 
-        public IEnumerable<Guid> HoldersOf(string feedSpaceId) => Holders.TryGetValue(feedSpaceId, out var held) ? held : [];
+        public HashSet<Guid> HoldersOf(string feedSpaceId) => Holders.TryGetValue(feedSpaceId, out var held) ? held : [];
 
         public Guid? OwnerOf(string feedSpaceId) => _owners.TryGetValue(feedSpaceId, out var owner) ? owner : null;
 

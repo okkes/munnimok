@@ -166,7 +166,7 @@ public sealed class JobOutcomeService(
         }
         catch (ConnectorException ex) when (ex.Code == ErrorCode.SessionExpired)
         {
-            logger.LogWarning("job {JobId}: its sign-in details could not be opened to keep them ({Reason})", job.Id, ex.Message);
+            logger.LogWarning(ex, "job {JobId}: its sign-in details could not be opened to keep them", job.Id);
             return EmptyInputs;
         }
     }

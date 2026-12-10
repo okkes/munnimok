@@ -95,15 +95,21 @@ public static class ReadableFrom
             var paths = new List<ReachPath>();
             // a holder a verified holder capped keeps what they held, and nothing past it by this way
             if (held.TryGetValue(feed.Key, out var cap)) paths.Add(new ReachPath(cap, null));
-            foreach (var gate in feed)
-            {
-                var reach = new FeedAccess.LinkReach(gate.FeedSpaceId, gate.AttachedBy, gate.Archived, gate.ArchivedAtSeq).Cap(attachers);
-                var start = moved.TryGetValue((gate.SpaceId, ImportIds.AccountLinkId(gate.SpaceId, gate.FeedSpaceId)), out var date) ? date : gate.HistoryFrom;
-                paths.Add(new ReachPath(reach, readerSpaces.Contains(gate.SpaceId) && !string.IsNullOrEmpty(start) ? start : null));
-            }
+            paths.AddRange(feed.Select(gate => LinkPath(gate, attachers, moved, readerSpaces)));
             if (FeedReach.Of(paths) is { } mine) reaches[feed.Key] = mine;
         }
         return reaches;
+    }
+
+    private static ReachPath LinkPath(
+        Gate gate,
+        Dictionary<(string, Guid), long> attachers,
+        Dictionary<(string SpaceId, string EntityId), string> moved,
+        HashSet<string> readerSpaces)
+    {
+        var reach = new FeedAccess.LinkReach(gate.FeedSpaceId, gate.AttachedBy, gate.Archived, gate.ArchivedAtSeq).Cap(attachers);
+        var start = moved.TryGetValue((gate.SpaceId, ImportIds.AccountLinkId(gate.SpaceId, gate.FeedSpaceId)), out var date) ? date : gate.HistoryFrom;
+        return new ReachPath(reach, readerSpaces.Contains(gate.SpaceId) && !string.IsNullOrEmpty(start) ? start : null);
     }
 
     private static async Task<HashSet<string>> WholeAsync(AppDbContext db, Guid userId, List<string> feeds, List<string> mySpaces)
