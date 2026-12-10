@@ -9,6 +9,7 @@ import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import { writeMark } from '@/domain/autoFill';
 import { accountLinkId, mirrorTxId, txMetaId } from '@/domain/feedIds';
 import { cursorKey } from '@/sync/drain';
+import { readInbox } from './notifications';
 import { deleteReplacedRows, replaceFrom, settleReplacedRows, settleReplacedRowsAfterSync, takeApart } from './rowReplace';
 
 const SPACE = 'space_replace';
@@ -62,6 +63,11 @@ async function seed({ store, seeder: repo }: Device) {
 }
 
 const metaOf = (store: DexieBackend, space: string, txId: string) => store.get('txMeta', txMetaId(space, txId));
+const activityOf = async (store: DexieBackend, space: string) =>
+  (await store.bySpace('activity', space))
+    .filter((row) => row.deleted === 0)
+    .sort((x, y) => x.at.localeCompare(y.at) || x.kind.localeCompare(y.kind))
+    .map((row) => [row.kind, row.detail]);
 const shown = async (store: DexieBackend, space: string) => (await visibleTransactions(store, space)).map((tx) => tx.id).sort((a, b) => a.localeCompare(b));
 
 /** what two copies must agree on, without the stamps */
@@ -103,6 +109,19 @@ describe('a row another source replaced: hidden once, carried per space, taken a
     expect(await shown(a.store, READER)).not.toContain('F1');
     expect(await metaOf(a.store, READER, 'F1')).toMatchObject({ notes: 'reader note', deleted: 0 });
     expect(await metaOf(a.store, READER, 'B1')).toBeUndefined();
+
+    // the history says so where the work moved; every space showing the rows gets one notification per pair of accounts
+    expect(await activityOf(a.store, SPACE)).toEqual([['rowsReplaced', '1']]);
+    expect(await activityOf(a.store, READER)).toEqual([]);
+    const inbox = (await readInbox(a.store)).filter((entry) => entry.kind === 'rowsReplaced').map((entry) => entry.payload);
+    expect(inbox).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ spaceId: SPACE, from: 'File · 0001', to: 'Bank · 0001' }),
+        expect.objectContaining({ spaceId: READER, from: 'File · 0001', to: 'Bank · 0001' }),
+      ]),
+    );
+    await settleReplacedRows(a.store, a.repo);
+    expect((await readInbox(a.store)).filter((entry) => entry.kind === 'rowsReplaced')).toHaveLength(2);
   });
 
   it('taken apart after a restart, each space gets back what it kept: the row, its work, its leg and its receipt', async () => {
@@ -125,6 +144,7 @@ describe('a row another source replaced: hidden once, carried per space, taken a
     expect((await again.store.get('receiptLink', 'rcpt'))?.txId).toBe('F1');
     // and nothing is carried again while the pair stays apart
     expect(await settleReplacedRows(again.store, again.repo)).toMatchObject({ carried: 0, released: 0 });
+    expect(await activityOf(again.store, SPACE)).toEqual([['rowsReplaced', '1'], ['rowsRestored', '1']]);
   });
 
   it('two devices carrying at once write the same ops: once exchanged, nothing changes and both read alike', async () => {
@@ -140,12 +160,19 @@ describe('a row another source replaced: hidden once, carried per space, taken a
     const fromA = await a.store.outboxAll();
     const fromB = await b.store.outboxAll();
     expect(fromA.length).toBeGreaterThan(0);
-    const ids = (ops: { opId: string }[]) => ops.map((op) => op.opId).sort((x, y) => x.localeCompare(y));
+    // the history line says when and by whom, so its op differs; its id does not, and the space keeps one line
+    const ids = (ops: { opId: string; entity: string }[]) =>
+      ops
+        .filter((op) => op.entity !== 'activity')
+        .map((op) => op.opId)
+        .sort((x, y) => x.localeCompare(y));
     expect(ids(fromB)).toEqual(ids(fromA));
 
     await a.repo.applyRemoteOps(fromB);
     await b.repo.applyRemoteOps(fromA);
     expect(await picture(b.store)).toEqual(await picture(a.store));
+    expect(await activityOf(b.store, SPACE)).toEqual(await activityOf(a.store, SPACE));
+    expect(await activityOf(a.store, SPACE)).toHaveLength(1);
     expect(await settleReplacedRows(a.store, a.repo)).toMatchObject({ carried: 0, released: 0 });
     expect(await settleReplacedRows(b.store, b.repo)).toMatchObject({ carried: 0, released: 0 });
   });
