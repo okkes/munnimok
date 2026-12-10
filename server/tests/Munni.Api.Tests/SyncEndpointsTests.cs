@@ -98,6 +98,64 @@ public class SyncEndpointsTests : IClassFixture<SyncApiFactory>
         Assert.Equal(3, bootstrap.LatestSeq); // all ops recorded for pull replay
     }
 
+    /// a row another source replaced, and the record a space keeps of the work it carried, are plain synced fields: the
+    /// server takes and relays them like any other, an op a second device derived the same is kept once, and a
+    /// stamp derived right behind another (old stamp + "~" + a fingerprint) outranks it but not a later edit
+    [Fact]
+    public async Task A_replacement_mark_and_a_carry_record_are_taken_relayed_and_merged()
+    {
+        var spaceId = $"space_{Guid.NewGuid():N}";
+        var alice = ClientFor("alice");
+        var raw = new SyncOpDto(Guid.NewGuid().ToString(), spaceId, "transaction", "t-file",
+            new()
+            {
+                ["accountId"] = JsonSerializer.SerializeToElement("acct-file"),
+                ["amountCents"] = JsonSerializer.SerializeToElement(-2500),
+                ["replacedBy"] = JsonSerializer.SerializeToElement("t-bank"),
+            },
+            "000000100-0000-devA");
+        var record = new SyncOpDto("op-derived-1", spaceId, "txMeta", "meta-t-bank",
+            new()
+            {
+                ["txId"] = JsonSerializer.SerializeToElement("t-bank"),
+                ["catId"] = JsonSerializer.SerializeToElement("groceries"),
+                ["carriedFrom"] = JsonSerializer.SerializeToElement("t-file"),
+                ["carryBefore"] = JsonSerializer.SerializeToElement(new
+                {
+                    before = new { notes = "bank note" },
+                    wrote = new[] { "catId" },
+                    moved = new { rows = Array.Empty<object>(), receiptLinks = new[] { new { id = "rcpt", first = true, also = false, asked = false } }, entries = Array.Empty<string>() },
+                }),
+            },
+            "000000000-0000-derived~0abc123");
+        var push = await alice.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("devA", [raw, record]));
+        Assert.True(push.IsSuccessStatusCode, await push.Content.ReadAsStringAsync());
+        Assert.Equal(2, (await push.Content.ReadFromJsonAsync<PushResponse>())!.Accepted);
+
+        // a second device that did the same carry sent the very same op: one of them is kept
+        var again = await alice.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("devB", [record]));
+        Assert.Equal(1, (await again.Content.ReadFromJsonAsync<PushResponse>())!.Duplicates);
+
+        // taken apart: the mark cleared right behind the stamp that set it; an older device's copy loses to it
+        var cleared = new SyncOpDto(Guid.NewGuid().ToString(), spaceId, "transaction", "t-file",
+            new() { ["replacedBy"] = JsonSerializer.SerializeToElement<string?>(null) }, "000000100-0000-devA~1f2e3d4");
+        var stale = new SyncOpDto(Guid.NewGuid().ToString(), spaceId, "transaction", "t-file",
+            new() { ["replacedBy"] = JsonSerializer.SerializeToElement("t-other") }, "000000099-0000-devC");
+        await alice.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("devA", [cleared, stale]));
+
+        var pull = await alice.GetFromJsonAsync<PullResponse>($"/sync/{spaceId}/pull?since=0");
+        var relayed = pull!.Ops.Single(o => o.EntityId == "meta-t-bank");
+        Assert.Equal("t-file", relayed.Fields["carriedFrom"].GetString());
+        Assert.Equal("bank note", relayed.Fields["carryBefore"].GetProperty("before").GetProperty("notes").GetString());
+        Assert.Equal("rcpt", relayed.Fields["carryBefore"].GetProperty("moved").GetProperty("receiptLinks")[0].GetProperty("id").GetString());
+
+        var bootstrap = await alice.GetFromJsonAsync<BootstrapResponse>($"/sync/{spaceId}/bootstrap");
+        var row = bootstrap!.Rows.Single(r => r.EntityId == "t-file");
+        Assert.Equal(JsonValueKind.Null, row.Data.GetProperty("replacedBy").ValueKind);
+        Assert.Equal("000000100-0000-devA~1f2e3d4", row.FieldVersions["replacedBy"]);
+        Assert.Equal("t-file", bootstrap.Rows.Single(r => r.EntityId == "meta-t-bank").Data.GetProperty("carriedFrom").GetString());
+    }
+
     [Fact]
     public async Task NoAuthHeaderIsUnauthorized()
     {

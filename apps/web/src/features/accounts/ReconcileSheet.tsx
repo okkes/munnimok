@@ -94,7 +94,8 @@ export function ReconcileSheet({
     }
   };
 
-  const judged = plan ? plan.matches.length + plan.mismatched.length : 0;
+  const dropping = plan ? plan.matches.length + plan.mismatched.length : 0;
+  const judged = dropping + (plan?.guarded.length ?? 0);
   // #311: a merge with nothing overlapping is still real work: the imported history moves onto the bank account
   const workable = judged > 0 || (!!merge && (plan?.kept.length ?? 0) > 0);
 
@@ -115,6 +116,11 @@ export function ReconcileSheet({
           <p className="text-[14px] text-ink-2">
             {t(merge ? 'reconcile.mergeDone' : 'reconcile.done', { migrated: result.migrated, removed: result.removed })}
           </p>
+          {result.guarded > 0 && (
+            <p className="text-[13px] text-ink-3" data-testid="reconcile-done-guarded">
+              {t(merge ? 'reconcile.mergeGuarded' : 'reconcile.guarded', { n: result.guarded })}
+            </p>
+          )}
           <Button variant="outline" data-testid="reconcile-close" onClick={() => onOpenChange(false)}>
             {t('action.done')}
           </Button>
@@ -217,6 +223,12 @@ export function ReconcileSheet({
             </div>
           )}
 
+          {plan.guarded.length > 0 && (
+            <p className="px-1 text-[11px] text-ink-3" data-testid="reconcile-guarded">
+              {t(merge ? 'reconcile.mergeGuarded' : 'reconcile.guarded', { n: plan.guarded.length })}
+            </p>
+          )}
+
           {plan.kept.length > 0 && (
             <p className="px-1 text-[11px] text-ink-4" data-testid="reconcile-kept">
               {t(merge ? 'reconcile.mergeKept' : 'reconcile.kept', { n: plan.kept.length })}
@@ -234,7 +246,7 @@ export function ReconcileSheet({
             </p>
           )}
           <Button variant="danger" data-testid="reconcile-confirm" disabled={busy} onClick={() => void confirm()}>
-            {merge ? t('reconcile.mergeConfirm') : t('reconcile.confirm', { n: judged })}
+            {merge ? t('reconcile.mergeConfirm') : t('reconcile.confirm', { n: dropping })}
           </Button>
         </div>
       )}

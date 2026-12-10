@@ -182,6 +182,9 @@ async function bootHeals(store: StorageBackend, upkeep: Repo, confirmed: boolean
   // #533: a reserved charge the bank booked hands its story to the booked row
   const { carryReservedOpinions } = await import('@/application/reservedCarry');
   await carryReservedOpinions(store, upkeep);
+  // a row another source replaced hands each space's work to its successor; a pair taken apart takes it back
+  const { settleReplacedRows } = await import('@/application/rowReplace');
+  await settleReplacedRows(store, upkeep);
   // #578: the keys recurrings, loans and dismissals stored follow the merchant key's new spelling, once
   const { rekeyMerchantKeys } = await import('@/application/merchantKeyRekey');
   await rekeyMerchantKeys(store, upkeep);
@@ -252,6 +255,9 @@ function onEngineStatus(status: SyncStatus, store: StorageBackend, upkeep: Repo)
   if (status === 'idle') {
     void import('@/application/reservedCarry')
       .then(({ carryReservedOpinionsWhenDue }) => carryReservedOpinionsWhenDue(store, upkeep))
+      // a replacement or a pair taken apart on another device reaches this one's spaces
+      .then(() => import('@/application/rowReplace'))
+      .then(({ settleReplacedRowsAfterSync }) => settleReplacedRowsAfterSync(store, upkeep))
       // #547: then the bank's version of what was typed by hand — after the carry, which moves a link from a reserved row to its booking
       .then(() => import('@/application/entryLink'))
       .then(({ linkEntriesAfterSync }) => linkEntriesAfterSync(store, upkeep))

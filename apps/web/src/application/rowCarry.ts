@@ -2,14 +2,15 @@ import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import { writeTxTransform } from '@/db/joined';
 import type { SpaceTx, TxTransformFields } from '@/db/joined';
-import type { ReceiptLinkRow, TransactionRow, TxMetaRow, TxReimbursement, TxSplit } from '@/db/types';
+import type { ReceiptLinkRow, StoredCarry, TransactionRow, TxMetaRow, TxReimbursement, TxSplit } from '@/db/types';
+import { opinionBeforeFill } from '@/domain/autoFill';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
 import { mirrorTxId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
 import { scaleCatsTo } from '@/domain/txSlices';
 import { mintMirrorForExistingLink, removeMirrorForDeletedSource } from './mirrorMint';
 
 // the one routine that moves what a person did on a row to the row that takes its place (a booking, the bank's row, a
-// merge's twin) and puts it back: carry returns what it moved, so nothing new is stored for it
+// merge's twin) and puts it back: carry returns what it moved, and can keep that on the row it moved it to
 
 const STORY_KEYS = [
   'catId', 'cats', 'splits', 'notes', 'titleOverride', 'eventId', 'splitRef', 'recurringId', 'linkedAccountId', 'reimbursements', 'autoFill', 'transferPeerId',
@@ -225,7 +226,7 @@ async function heldNow(store: StorageBackend, spaceId: string, ref: { id: string
   return now?.deleted === 0 ? now : undefined;
 }
 
-/** the pair and refund links one row holds on `fromId` go to `toId`; `only` limits it to what an earlier move took */
+/** the pair and refund links one row holds on `fromId` go to `toId`; `only` limits it to what was planned or moved */
 async function repointRow(store: StorageBackend, repo: Repo, spaceId: string, ref: { id: string; feedSpaceId?: string }, fromId: string, toId: string, only?: MovedRow): Promise<MovedRow | null> {
   // the view is a snapshot: a pass moving several rows has written since, so what moves is what the row holds now
   const row = await heldNow(store, spaceId, ref);
@@ -241,26 +242,48 @@ async function repointRow(store: StorageBackend, repo: Repo, spaceId: string, re
   return { id: ref.id, ...(ref.feedSpaceId ? { feedSpaceId: ref.feedSpaceId } : {}), peer, refunds };
 }
 
-async function repointReferences(store: StorageBackend, repo: Repo, spaceId: string, viewed: readonly SpaceTx[], fromId: string, toId: string): Promise<MovedReferences> {
+function rowReference(row: Pick<TxMetaRow, 'reimbursements' | 'transferPeerId'>, ref: { id: string; feedSpaceId?: string }, fromId: string): MovedRow | null {
+  const refunds = !!row.reimbursements?.some((link) => link.txId === fromId);
+  const peer = row.transferPeerId === fromId;
+  return refunds || peer ? { id: ref.id, ...(ref.feedSpaceId ? { feedSpaceId: ref.feedSpaceId } : {}), peer, refunds } : null;
+}
+
+function linkReference(link: ReceiptLinkRow, fromId: string): MovedReceiptLink | null {
+  const first = link.txId === fromId;
+  const also = !!link.alsoTxIds?.includes(fromId);
+  const asked = link.proposedTxId === fromId;
+  return first || also || asked ? { id: link.id, first, also, asked } : null;
+}
+
+/** what names `fromId` in the space, read before anything moves so a carry can keep it with what it wrote */
+async function planReferences(store: StorageBackend, spaceId: string, viewed: readonly SpaceTx[], fromId: string): Promise<MovedReferences> {
   const rows: MovedRow[] = [];
   for (const seen of viewed) {
     // the old row's own minted leg is retired, never re-pointed
     if (seen.id === fromId || seen.id === mirrorTxId(fromId) || seen.deleted !== 0 || !names(seen, fromId)) continue;
-    const moved = await repointRow(store, repo, spaceId, seen, fromId, toId);
-    if (moved) rows.push(moved);
+    // the view is a snapshot: a pass moving several rows has written since, so what moves is what the row holds now
+    const row = await heldNow(store, spaceId, seen);
+    const ref = row && rowReference(row, seen, fromId);
+    if (ref) rows.push(ref);
   }
-  const receiptLinks = await repointReceiptLinks(store, repo, spaceId, fromId, toId);
-  const entries = await repointEntries(store, repo, spaceId, fromId, toId);
+  const live = <T extends { deleted: 0 | 1 }>(list: readonly T[]) => list.filter((one) => one.deleted === 0);
+  const receiptLinks = live(await store.bySpace('receiptLink', spaceId))
+    .map((link) => linkReference(link, fromId))
+    .filter((ref): ref is MovedReceiptLink => !!ref);
+  const entries = live(await store.bySpace('transaction', spaceId))
+    .filter((row) => row.bankTxId === fromId)
+    .map((row) => row.id);
   return { rows, receiptLinks, entries };
 }
 
-async function moveBack(store: StorageBackend, repo: Repo, spaceId: string, moved: MovedReferences, fromId: string, toId: string): Promise<void> {
-  for (const ref of moved.rows) await repointRow(store, repo, spaceId, ref, toId, fromId, ref);
+/** what `moved` names on `oldId` goes to `newId`: forward for a carry, back for an uncarry */
+async function follow(store: StorageBackend, repo: Repo, spaceId: string, moved: MovedReferences, oldId: string, newId: string): Promise<void> {
+  for (const ref of moved.rows) await repointRow(store, repo, spaceId, ref, oldId, newId, ref);
   for (const ref of moved.receiptLinks) {
     const link = await store.get('receiptLink', ref.id);
-    if (link?.deleted === 0) await moveReceiptLink(repo, spaceId, link, toId, fromId, ref);
+    if (link?.deleted === 0) await moveReceiptLink(repo, spaceId, link, oldId, newId, ref);
   }
-  await repointEntriesBetween(store, repo, spaceId, moved.entries, toId, fromId);
+  await repointEntriesBetween(store, repo, spaceId, moved.entries, oldId, newId);
 }
 
 /** what one carry moved: enough to put it all back */
@@ -285,6 +308,10 @@ export interface CarryOptions {
   needsReview?: 0 | 1;
   /** what moves, where a feature moves less than the space holds on `from` */
   story?: StoryState;
+  /** what a person set on `to` stays: only the rest of the story moves (what munni filled there by itself gives way) */
+  keepHeld?: boolean;
+  /** the record goes onto `to` in the same write as the story: the mark that this space's carry is done */
+  record?: boolean;
 }
 
 const present = (value: unknown): boolean => value !== undefined && value !== null;
@@ -295,8 +322,58 @@ function snapshot(source: StoryState | TransactionRow | undefined, keys: readonl
   return out as StoryState;
 }
 
-const printOf = (source: StoryState | TransactionRow | undefined, keys: readonly StoryField[]): string =>
-  JSON.stringify(keys.map((key) => source?.[key] ?? null));
+// a part's own minted leg is named only once the row is written: left out, a print taken before the write reads the same
+const printOf = (source: StoryState | TransactionRow | undefined, keys: readonly StoryField[], rowId: string): string =>
+  JSON.stringify(
+    keys.map((key) => {
+      const value = source?.[key] ?? null;
+      return key === 'splits' && Array.isArray(value) ? withoutOwnLegs(value as TxSplit[], rowId) : value;
+    }),
+  );
+
+const FILLABLE: ReadonlySet<StoryKey> = new Set(['catId', 'cats', 'linkedAccountId', 'recurringId', 'eventId']);
+/** keys that only make sense together: one held keeps the others out too */
+const UNITS: readonly (readonly StoryKey[])[] = [['catId', 'cats', 'splits'], ['linkedAccountId', 'transferPeerId']];
+
+/** the keys of a story a person set: what munni filled by itself while it still stands, a row's own minted leg and the
+ *  fill's mark are not theirs */
+export function personsKeys(held: StoryState | TxMetaRow | TransactionRow | undefined, rowId: string): Set<StoryKey> {
+  const keys = new Set<StoryKey>();
+  if (!held) return keys;
+  const own = opinionBeforeFill(held) as Record<string, unknown>;
+  for (const key of STORY_KEYS) {
+    const value = held[key];
+    const empty = !present(value) || (Array.isArray(value) && value.length === 0) || (key === 'catId' && value === UNCATEGORIZED_ID);
+    const munnis = (FILLABLE.has(key) && !present(own[key])) || key === 'autoFill' || (key === 'transferPeerId' && value === mirrorTxId(rowId));
+    if (!empty && !munnis) keys.add(key);
+  }
+  for (const unit of UNITS) if (unit.some((key) => keys.has(key))) for (const key of unit) keys.add(key);
+  return keys;
+}
+
+const withoutKeys = (fields: TxTransformFields, keys: ReadonlySet<string>): TxTransformFields =>
+  Object.fromEntries(Object.entries(fields).filter(([key]) => !keys.has(key))) as TxTransformFields;
+
+/** a stored record as the carry wrote it */
+export const storedCarry = ({ story, before, wrote, after, moved }: CarryRecord): StoredCarry => ({
+  ...(story ? { story } : {}),
+  before,
+  wrote: [...wrote],
+  ...(after ? { after } : {}),
+  ...(moved ? { moved } : {}),
+});
+
+/** the record a space keeps on the replacing row, read back */
+export const carryRecordOf = (spaceId: string, fromId: string, toId: string, stored: StoredCarry): CarryRecord => ({
+  spaceId,
+  fromId,
+  toId,
+  ...(stored.story ? { story: stored.story as StoryState } : {}),
+  before: stored.before as StoryState,
+  wrote: stored.wrote as StoryField[],
+  ...(stored.after ? { after: stored.after } : {}),
+  ...(stored.moved ? { moved: stored.moved } : {}),
+});
 
 /** the story as the fields of the row that takes it over; its own minted counter leg never rides along */
 function fieldsFor(story: StoryState, from: TransactionRow, to: TransactionRow, viewed: readonly SpaceTx[]): TxTransformFields {
@@ -318,6 +395,12 @@ async function letGo(store: StorageBackend, repo: Repo, spaceId: string, from: T
   if (feed) await repo.remove('txMeta', spaceId, txMetaId(spaceId, from.id));
 }
 
+/** a pair whose other leg was replaced too pairs with that leg's successor */
+async function peerFollowed<S extends StoryState>(store: StorageBackend, story: S | undefined): Promise<S | undefined> {
+  const peer = story?.transferPeerId ? await store.get('transaction', story.transferPeerId) : undefined;
+  return peer?.replacedBy ? { ...story!, transferPeerId: peer.replacedBy } : story;
+}
+
 const verdictOf = (spaceId: string, row: TransactionRow, held: StoryState | undefined): 0 | 1 =>
   held?.needsReview ?? (feedOf(spaceId, row) ? 1 : row.needsReview);
 
@@ -329,27 +412,29 @@ export async function carry(
   viewed: readonly SpaceTx[],
   options: CarryOptions = {},
 ): Promise<CarryRecord> {
-  const story = options.story ?? (await storyIn(store, spaceId, from));
+  const story = await peerFollowed(store, options.story ?? (await storyIn(store, spaceId, from)));
   const held = await storyIn(store, spaceId, to);
   const verdict = verdictOf(spaceId, to, held);
   const needsReview = options.needsReview ?? verdict;
-  const fields = story ? fieldsFor(story, from, to, viewed) : {};
+  const offered = story ? fieldsFor(story, from, to, viewed) : {};
+  const fields = options.keepHeld ? withoutKeys(offered, personsKeys(held, to.id)) : offered;
   const write: TxTransformFields = Object.keys(fields).length > 0 || needsReview !== verdict ? { ...fields, needsReview } : {};
   const wrote = Object.keys(write) as StoryField[];
-  if (wrote.length > 0) await writeTxTransform(repo, target(spaceId, to, needsReview), write);
-  const after = printOf(await storyNow(store, spaceId, to), wrote);
-  const moved = await repointReferences(store, repo, spaceId, viewed, from.id, to.id);
-  if (story) await letGo(store, repo, spaceId, from, story);
-  return {
+  const record: CarryRecord = {
     spaceId,
     fromId: from.id,
     toId: to.id,
     ...(story ? { story: snapshot(story, [...STORY_KEYS, 'needsReview']) } : {}),
     before: snapshot(held, [...STORY_KEYS, 'needsReview']),
     wrote,
-    after,
-    moved,
+    after: printOf(write, wrote, to.id),
+    moved: await planReferences(store, spaceId, viewed, from.id),
   };
+  const marked: TxTransformFields = options.record ? { ...write, carriedFrom: from.id, carryBefore: storedCarry(record) } : write;
+  if (Object.keys(marked).length > 0) await writeTxTransform(repo, target(spaceId, to, needsReview), marked);
+  await follow(store, repo, spaceId, record.moved!, from.id, to.id);
+  if (story) await letGo(store, repo, spaceId, from, story);
+  return record;
 }
 
 /** the story `to` holds now, sized back to `from` */
@@ -361,9 +446,9 @@ function handedBack(now: StoryState | undefined, to: TransactionRow, from: Trans
   return fields;
 }
 
-async function putBack(store: StorageBackend, repo: Repo, record: CarryRecord, to: TransactionRow, now: StoryState | undefined): Promise<void> {
+async function putBack(store: StorageBackend, repo: Repo, record: CarryRecord, to: TransactionRow, now: StoryState | undefined, clearRecord: boolean): Promise<void> {
   const { spaceId, before, wrote } = record;
-  const fields: Record<string, unknown> = {};
+  const fields: Record<string, unknown> = clearRecord ? { carriedFrom: null, carryBefore: null } : {};
   for (const key of wrote) if (key !== 'needsReview') fields[key] = before[key] ?? null;
   const needsReview = before.needsReview ?? (feedOf(spaceId, to) ? 1 : to.needsReview);
   if (wrote.includes('needsReview')) fields.needsReview = needsReview;
@@ -405,14 +490,14 @@ async function restore(store: StorageBackend, repo: Repo, spaceId: string, from:
 
 /** puts back what a carry moved: `to` as it was, the references on `from`, and the story on `from` — as it was while
  *  `to` still holds what the carry left there, else as `to` holds it now, so later work follows the row back */
-export async function uncarry(store: StorageBackend, repo: Repo, record: CarryRecord): Promise<void> {
+export async function uncarry(store: StorageBackend, repo: Repo, record: CarryRecord, { clearRecord = false }: { clearRecord?: boolean } = {}): Promise<void> {
   const from = await store.get('transaction', record.fromId);
   const to = await store.get('transaction', record.toId);
   if (!from || !to) return;
   const now = await storyIn(store, record.spaceId, to);
-  const untouched = !!record.story && record.after === printOf(now, record.wrote);
+  const untouched = !!record.story && record.after === printOf(now, record.wrote, record.toId);
   const back = untouched ? record.story! : handedBack(now, to, from, record.wrote);
-  await putBack(store, repo, record, to, now);
-  if (record.moved) await moveBack(store, repo, record.spaceId, record.moved, record.fromId, record.toId);
+  await putBack(store, repo, record, to, now, clearRecord);
+  if (record.moved) await follow(store, repo, record.spaceId, record.moved, record.toId, record.fromId);
   await restore(store, repo, record.spaceId, from, { back, needsReview: record.story?.needsReview, revive: !!record.story });
 }

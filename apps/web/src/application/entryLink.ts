@@ -1,6 +1,6 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import { spaceAccountLinks, visibleTransactions } from '@/db/joined';
+import { isShownRow, spaceAccountLinks, visibleTransactions } from '@/db/joined';
 import type { AccountRow, EntryBankBefore, TransactionRow } from '@/db/types';
 import { autoLinks, countsInBalance, isEntry } from '@/domain/entryMatch';
 import { isIngCardRow } from '@/domain/rowMatch';
@@ -58,11 +58,11 @@ export async function bankRowsOf(store: StorageBackend, spaceId: string, account
   const rows = new Map<string, BankRowRef>();
   for (const raw of await store.bySpace('transaction', spaceId)) {
     const account = accounts.get(raw.accountId);
-    if (raw.deleted === 0 && account && account.source !== 'manual' && !isEntry(raw, account)) rows.set(raw.id, { raw });
+    if (isShownRow(raw) && account && account.source !== 'manual' && !isEntry(raw, account)) rows.set(raw.id, { raw });
   }
   for (const link of await spaceAccountLinks(store, spaceId)) {
     for (const raw of await store.bySpace('transaction', link.feedSpaceId)) {
-      if (raw.deleted === 0 && raw.accountId === link.accountId) rows.set(raw.id, { raw, feedSpaceId: link.feedSpaceId });
+      if (isShownRow(raw) && raw.accountId === link.accountId) rows.set(raw.id, { raw, feedSpaceId: link.feedSpaceId });
     }
   }
   return rows;

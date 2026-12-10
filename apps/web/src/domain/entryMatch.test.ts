@@ -32,16 +32,23 @@ describe('your entry and the bank’s transaction', () => {
     expect([...autoLinks([entry], [sameDayOther, sameDayBagels], new Set())]).toEqual([['e1', 'b-bagels']]);
   });
 
-  it('two rows that fit an entry equally well are left to the person — and so are two entries after one row', () => {
-    const twinA = row({ id: 'b-a', date: '2026-11-11', merchant: 'SHOP' });
-    const twinB = row({ id: 'b-b', date: '2026-11-11', merchant: 'SHOP' });
-    expect(autoLinks([entry], [twinA, twinB], new Set()).size).toBe(0);
+  it('two different rows that fit an entry equally well are left to the person — and so are two different entries after one row', () => {
+    const north = row({ id: 'b-a', date: '2026-11-11', merchant: 'SHOP NORTH' });
+    const south = row({ id: 'b-b', date: '2026-11-11', merchant: 'SHOP SOUTH' });
+    expect(autoLinks([row({ id: 'e1', merchant: 'Shop' })], [north, south], new Set()).size).toBe(0);
 
     const one = row({ id: 'b-one', date: '2026-11-10', merchant: 'SHOP' });
-    const same = [row({ id: 'e1', merchant: 'Shop' }), row({ id: 'e2', merchant: 'Shop' })];
-    expect(autoLinks(same, [one], new Set()).size).toBe(0);
+    const different = [row({ id: 'e1', merchant: 'Shop' }), row({ id: 'e2', merchant: 'Shop', titleOverride: 'Shop Rotterdam' })];
+    expect(autoLinks(different, [one], new Set()).size).toBe(0);
     const nearer = [row({ id: 'e1', merchant: 'Shop' }), row({ id: 'e2', merchant: 'Shop', date: '2026-11-09' })];
     expect([...autoLinks(nearer, [one], new Set())]).toEqual([['e1', 'b-one']]);
+  });
+
+  it('rows nothing tells apart are interchangeable: one of them links, the first by id', () => {
+    const twins = [row({ id: 'b-b', date: '2026-11-11', merchant: 'SHOP' }), row({ id: 'b-a', date: '2026-11-11', merchant: 'SHOP' })];
+    expect([...autoLinks([row({ id: 'e1', merchant: 'Shop' })], twins, new Set())]).toEqual([['e1', 'b-a']]);
+    const same = [row({ id: 'e2', merchant: 'Shop' }), row({ id: 'e1', merchant: 'Shop' })];
+    expect([...autoLinks(same, [row({ id: 'b-one', date: '2026-11-10', merchant: 'SHOP' })], new Set())]).toEqual([['e1', 'b-one']]);
   });
 
   it('the shared rule: two entries nothing tells apart take two bank rows nothing tells apart, and the one a nearer entry beat takes the next fit', () => {

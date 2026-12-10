@@ -1,6 +1,11 @@
+using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Munni.Api.Accounts;
 using Munni.Api.Connectors;
 using Munni.Api.Data;
@@ -142,5 +147,131 @@ public class RemovedConnectionSweepTests
 
         Assert.Equal(new RemovedConnectionCounts(0, 0, 0, 1, 0), await RemovedConnectionSweep.SweepAsync(db, log, CancellationToken.None));
         Assert.Empty(log.Lines);
+    }
+}
+
+// the removal reached the server only by sync, so the binding stayed and the nightly run kept fetching a connection the
+// person had removed: it is ended at the party and forgotten, once the person's own data proves the removal
+public class RemovedConnectionEndingTests(ConnectorApiFactory factory) : IClassFixture<ConnectorApiFactory>
+{
+    private const string MockBank = "mock-bank-simple";
+
+    [Fact]
+    public async Task A_removal_that_arrives_by_sync_ends_the_binding_at_the_party_and_forgets_it_with_its_references()
+    {
+        const string sub = "removed-while-away";
+        using var client = factory.ClientFor(sub);
+        var bundle = await LoginAsync(client, "conn-removed-away");
+        await SyncAsync(client, "conn-removed-away", bundle);
+        var userId = factory.Read(db => db.Users.Single(u => u.Sub == sub).Id);
+        var sessionId = factory.Read(db => db.ConnectorSessions.Single(s => s.UserId == userId).Id);
+        Assert.True(factory.Read(db => db.ConnectorAccountRefs.Any(a => a.UserId == userId)));
+        var connections = await ConnectionsFeedAsync(client, sub);
+        await PushConnectionAsync(client, connections, "conn-removed-away", removed: false);
+        Assert.True(factory.Read(db => db.ConnectorSessions.Any(s => s.Id == sessionId)));
+
+        await PushConnectionAsync(client, connections, "conn-removed-away", removed: true);
+
+        Assert.False(factory.Read(db => db.ConnectorSessions.Any(s => s.Id == sessionId)));
+        Assert.False(factory.Read(db => db.ConnectorAccountRefs.Any(a => a.UserId == userId)));
+        Assert.All(factory.Read(db => db.AccountSources.Where(s => s.UserId == userId).ToList()), s => Assert.Equal(SourceRoles.Retired, s.Role));
+        Assert.Equal(Connector.Kit.Sessions.SessionState.Disabled, await factory.ControlPlane.SessionStateAsync(sessionId));
+    }
+
+    [Fact]
+    public async Task At_start_only_a_binding_whose_removal_the_persons_own_data_proves_is_ended_and_once()
+    {
+        const string sub = "removed-before-start";
+        using var client = factory.ClientFor(sub);
+        await LoginAsync(client, "conn-proven");
+        await LoginAsync(client, "conn-listed");
+        await LoginAsync(client, "conn-twice");
+        var userId = factory.Read(db => db.Users.Single(u => u.Sub == sub).Id);
+        var connections = ImportIds.PersonalFeedSpaceId(ImportIds.ConnectionsFeedRef, sub);
+        var elsewhere = ImportIds.PersonalFeedSpaceId(ImportIds.ConnectionsFeedRef, "another-device-of-theirs");
+        // rows that arrived before a push could end anything: the removal is in the data, the binding still here
+        factory.Write(db =>
+        {
+            db.FeedSpaces.Add(new FeedSpace { Id = connections, OwnerUserId = userId, AccountRef = ImportIds.ConnectionsFeedRef });
+            db.FeedSpaces.Add(new FeedSpace { Id = elsewhere, OwnerUserId = userId, AccountRef = ImportIds.ConnectionsFeedRef });
+            db.EntityRows.AddRange(
+                Listed(connections, "conn-proven", deleted: true),
+                Listed(connections, "conn-listed", deleted: false),
+                Listed(connections, "conn-twice", deleted: true),
+                Listed(elsewhere, "conn-twice", deleted: false));
+        });
+        var proven = factory.Read(db => db.ConnectorSessions.Single(s => s.ConnectionId == "conn-proven").Id);
+
+        using var scope = factory.Services.CreateScope();
+        var startDb = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var disconnector = scope.ServiceProvider.GetRequiredService<ConnectorDisconnector>();
+        var counts = await RemovedConnectionSweep.SweepAsync(startDb, NullLogger.Instance, CancellationToken.None, disconnector);
+
+        Assert.Equal((1, 0), (counts.Ended, counts.StillBound));
+        Assert.Equal(["conn-listed", "conn-twice"], factory.Read(db => db.ConnectorSessions.Where(s => s.UserId == userId).Select(s => s.ConnectionId).OrderBy(c => c).ToList()));
+        Assert.Equal(Connector.Kit.Sessions.SessionState.Disabled, await factory.ControlPlane.SessionStateAsync(proven));
+        Assert.Equal(0, (await RemovedConnectionSweep.SweepAsync(startDb, NullLogger.Instance, CancellationToken.None, disconnector)).Ended);
+    }
+
+    private static EntityRow Listed(string feedId, string connectionId, bool deleted) => new()
+    {
+        SpaceId = feedId,
+        Entity = ReceiptFeeds.StoreConnEntity,
+        EntityId = connectionId,
+        Deleted = deleted,
+        DataJson = deleted ? "{}" : $$"""{"store":"{{MockBank}}"}""",
+        FieldVersionsJson = "{}",
+    };
+
+    private static async Task<string> ConnectionsFeedAsync(HttpClient client, string sub)
+    {
+        var feedId = ImportIds.PersonalFeedSpaceId(ImportIds.ConnectionsFeedRef, sub);
+        using var registered = await client.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feedId, ImportIds.ConnectionsFeedRef));
+        Assert.Equal(HttpStatusCode.OK, registered.StatusCode);
+        return feedId;
+    }
+
+    private static async Task PushConnectionAsync(HttpClient client, string feedId, string connectionId, bool removed)
+    {
+        var fields = removed
+            ? new Dictionary<string, JsonElement>()
+            : new Dictionary<string, JsonElement> { ["store"] = JsonSerializer.SerializeToElement(MockBank) };
+        var op = new SyncOpDto(Guid.NewGuid().ToString("N"), feedId, ReceiptFeeds.StoreConnEntity, connectionId, fields, ServerHlc.Now(removed ? 1 : 0), Deleted: removed);
+        using var pushed = await client.PostAsJsonAsync($"/sync/{feedId}/push", new PushRequest("dev1", [op]));
+        Assert.Equal(HttpStatusCode.OK, pushed.StatusCode);
+    }
+
+    private static async Task<string> LoginAsync(HttpClient client, string connectionId)
+    {
+        using var login = await client.PostAsJsonAsync($"/connectors/{MockBank}/login", new
+        {
+            connectionId,
+            inputs = new Dictionary<string, string> { ["username"] = "shopper", ["password"] = "not-a-real-password" },
+        });
+        var view = await login.Content.ReadFromJsonAsync<JsonObject>();
+        Assert.True(login.StatusCode == HttpStatusCode.OK, view!.ToJsonString());
+        return view["bundle"]!.GetValue<string>();
+    }
+
+    private static async Task SyncAsync(HttpClient client, string connectionId, string bundle)
+    {
+        using var sync = await client.PostAsJsonAsync($"/connectors/{MockBank}/sync", new { connectionId, bundle });
+        var status = sync.StatusCode;
+        var body = await sync.Content.ReadFromJsonAsync<JsonObject>();
+        while (status == HttpStatusCode.Accepted)
+        {
+            var jobId = body!["jobId"]!.GetValue<string>();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (body["state"]?.GetValue<string>() != "succeeded" && clock.Elapsed < TimeSpan.FromSeconds(30))
+            {
+                await Task.Delay(100);
+                body = await client.GetFromJsonAsync<JsonObject>($"/connectors/{MockBank}/jobs/{jobId}");
+                Assert.False(body!["state"]?.GetValue<string>() is "failed" or "expired", body.ToJsonString());
+            }
+            using var collect = await client.PostAsJsonAsync($"/connectors/{MockBank}/jobs/{jobId}/collect", new { bundle });
+            status = collect.StatusCode;
+            body = await collect.Content.ReadFromJsonAsync<JsonObject>();
+        }
+        Assert.True(status == HttpStatusCode.OK, body!.ToJsonString());
     }
 }

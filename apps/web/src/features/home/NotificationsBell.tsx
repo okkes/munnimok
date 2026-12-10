@@ -130,6 +130,8 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string }> = {
   storeDetach: { key: 'act.storeDetach', icon: 'storefront-outline' },
   deviceRevoke: { key: 'act.deviceRevoke', icon: 'cellphone-remove' },
   reconcile: { key: 'act.reconcile', icon: 'bank-check' },
+  rowsReplaced: { key: 'act.rowsReplaced', icon: 'source-merge' },
+  rowsRestored: { key: 'act.rowsRestored', icon: 'call-split' },
   importRollback: { key: 'act.importRollback', icon: 'file-undo' },
   trendGraphAdd: { key: 'act.trendGraphAdd', icon: 'chart-bar' },
   trendGraphEdit: { key: 'act.trendGraphEdit', icon: 'chart-bar' },
@@ -145,6 +147,7 @@ const INBOX_VISUAL: Record<InboxKind, { icon: string; to?: '/recurring' | '/debt
   digest: { icon: 'lightbulb-on-outline', to: '/insights' },
   planOverspent: { icon: 'clipboard-alert-outline', to: '/planning' },
   syncFailed: { icon: 'sync-alert', to: '/connections' },
+  rowsReplaced: { icon: 'source-merge' },
 };
 
 /** #614: the name of a part of the list — "General", then the open space */
@@ -184,6 +187,7 @@ function inboxLine(t: TFunc, entry: InboxEntry): string {
   if (entry.kind === 'debtRate') return t('debts.rateReminderBody', { name: p.name ?? '' });
   if (entry.kind === 'planOverspent') return t('notif.planOverspentRow', { names: p.names ?? '' });
   if (entry.kind === 'syncFailed') return t('notif.syncFailedRow', { name: p.name ?? '', what: t(errorKey(p.code)) });
+  if (entry.kind === 'rowsReplaced') return t('notif.rowsReplacedRow', { from: p.from ?? '', to: p.to ?? '' });
   return t('ins.digestBody', { n: p.n ?? '' });
 }
 

@@ -71,6 +71,7 @@ public static class SyncEndpoints
     private static async Task<IResult> Push(string spaceId, PushRequest request, AppDbContext db, SpaceEventBroadcaster events, HttpContext http)
     {
         var userId = http.GetUserId();
+        var connectors = http.RequestServices.GetService<Connectors.ConnectorDisconnector>();
         // #281: concurrent pushes (or a push racing the bank ingest) miss the row read and collide on a PK at save; a retry
         // re-reads what the winner committed and the LWW merge converges; without it the client saw 500s and hit the rate limiter
         var attempt = 0;
@@ -79,7 +80,7 @@ public static class SyncEndpoints
             attempt++;
             try
             {
-                return await PushOnce(spaceId, request, db, events, userId);
+                return await PushOnce(spaceId, request, db, events, userId, connectors);
             }
             catch (DbUpdateException ex) when (attempt < 3 && SyncWriter.IsUniqueViolation(ex))
             {
@@ -88,7 +89,8 @@ public static class SyncEndpoints
         }
     }
 
-    private static async Task<IResult> PushOnce(string spaceId, PushRequest request, AppDbContext db, SpaceEventBroadcaster events, Guid userId)
+    private static async Task<IResult> PushOnce(
+        string spaceId, PushRequest request, AppDbContext db, SpaceEventBroadcaster events, Guid userId, Connectors.ConnectorDisconnector? connectors)
     {
         var space = await db.Spaces.FindAsync(spaceId);
         var owner = true;
@@ -123,6 +125,12 @@ public static class SyncEndpoints
         if (erase) await SpaceErasure.SealAsync(db, spaceId);
         await db.SaveChangesAsync();
         if (erase) await SpaceErasure.EraseRowsAsync(db, spaceId);
+        // a removal the relay never heard of (the server was out of reach) arrives as the person's tombstoned connection row
+        var removedConnections = ops.Where(o => o.Deleted && o.Entity == ReceiptFeeds.StoreConnEntity).Select(o => o.EntityId).ToList();
+        if (connectors is not null && removedConnections.Count > 0)
+        {
+            await Connectors.RemovedConnectionSweep.EndRemovedAsync(db, connectors, removedConnections, CancellationToken.None);
+        }
         if (accepted > 0) events.Publish(spaceId);
         return Results.Ok(new PushResponse(lastSeq, accepted, request.Ops.Count - accepted));
     }

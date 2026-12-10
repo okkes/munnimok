@@ -54,24 +54,29 @@ describe('one payment told by two sources', () => {
     expect(ids(matchRows(left, [row('p', '2026-06-11', -1250, 'CCV', { description: 'parking' }), row('b', '2026-06-11', -1250, 'CCV', { description: 'bagels' })]))).toEqual([['a', 'b']]);
   });
 
-  it('a tie the words cannot break pairs nothing — never a guess', () => {
+  it('candidates that differ yet score the same pair nothing — never a guess', () => {
     const left = [row('a', '2026-06-10', -1250, 'Shop')];
     const result = matchRows(left, [row('x', '2026-06-11', -1250, 'SHOP NORTH'), row('y', '2026-06-11', -1250, 'SHOP SOUTH')]);
     expect(result.pairs).toEqual([]);
     expect(result.leftOnly.map((r) => r.id)).toEqual(['a']);
     expect(result.rightOnly.map((r) => r.id)).toEqual(['x', 'y']);
-    // two of one side after one row of the other: which one is a guess
-    expect(matchRows([row('a', '2026-06-10', -1250, 'Shop'), row('b', '2026-06-10', -1250, 'Shop')], [row('x', '2026-06-10', -1250, 'SHOP')]).pairs).toEqual([]);
-    expect(matchRows([row('a', '2026-06-10', -1250, 'Shop')], [row('x', '2026-06-10', -1250, 'SHOP'), row('y', '2026-06-10', -1250, 'SHOP')]).pairs).toEqual([]);
+    // two rows of one side that differ, after one row of the other: which one it is would be a guess
+    expect(matchRows([row('a', '2026-06-10', -1250, 'Shop'), row('b', '2026-06-10', -1250, 'Shop', { description: 'Rotterdam' })], [row('x', '2026-06-10', -1250, 'SHOP')]).pairs).toEqual([]);
   });
 
-  it('rows nothing tells apart are interchangeable: as many on each side all pair', () => {
-    const left = [row('a1', '2026-06-10', -250, 'Coffee Bar'), row('a2', '2026-06-10', -250, 'Coffee Bar')];
-    const right = [row('x1', '2026-06-10', -250, 'COFFEE BAR'), row('x2', '2026-06-10', -250, 'COFFEE BAR')];
-    expect(ids(matchRows(left, right))).toEqual([['a1', 'x1'], ['a2', 'x2']]);
-    // alike only in what they share with the other side: not interchangeable
+  it('rows nothing tells apart are interchangeable: as many as the smaller side has pair, by id, whatever the order', () => {
+    const left = [row('a2', '2026-06-10', -250, 'Coffee Bar'), row('a1', '2026-06-10', -250, 'Coffee Bar')];
+    const right = [row('x3', '2026-06-10', -250, 'COFFEE BAR'), row('x1', '2026-06-10', -250, 'COFFEE BAR'), row('x2', '2026-06-10', -250, 'COFFEE BAR')];
+    const twoOfThree = matchRows(left, right);
+    expect(ids(twoOfThree)).toEqual([['a2', 'x2'], ['a1', 'x1']]);
+    expect(twoOfThree.rightOnly.map((r) => r.id)).toEqual(['x3']);
+    expect(ids(matchRows([...left].reverse(), [...right].reverse()))).toEqual([['a1', 'x1'], ['a2', 'x2']]);
+    // one against two alike, and two alike against one
+    expect(ids(matchRows([row('a', '2026-06-10', -1250, 'Shop')], [row('y', '2026-06-10', -1250, 'SHOP'), row('x', '2026-06-10', -1250, 'SHOP')]))).toEqual([['a', 'x']]);
+    expect(ids(matchRows([row('b', '2026-06-10', -1250, 'Shop'), row('a', '2026-06-10', -1250, 'Shop')], [row('x', '2026-06-10', -1250, 'SHOP')]))).toEqual([['a', 'x']]);
+    // rows that differ, each taking one of rows alike: every way round is as right
     const unlike = [row('x1', '2026-06-10', -250, 'COFFEE BAR NORTH'), row('x2', '2026-06-10', -250, 'COFFEE BAR SOUTH')];
-    expect(matchRows(left, unlike).pairs).toEqual([]);
+    expect(ids(matchRows(left, unlike))).toEqual([['a2', 'x2'], ['a1', 'x1']]);
   });
 
   it('each row pairs once: the nearer claim wins, and the other row looks again among what is left', () => {
