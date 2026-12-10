@@ -229,6 +229,11 @@ threw, a party whose site changed or a reconciliation that failed is an
 event — a refusal the person can act on never is);
 per platform, generated — `CONNECTOR_FLEET_CODE` (`AGNT-` and 64 hex digits, 256 random bits),
 mirrored into every environment. `deploy-nas.yml` passes each by name.
+Every Bootstrap files the environment's standing codes (`CONNECTOR_FLEET_CODE`,
+`CONNECTOR_PRIVATE_CODE`) in its vault folder under their own names: GitHub
+never hands a secret back, so the vault is where an operator reads one.
+A Bootstrap with `rotate` naming them mints new ones; the agents enroll again
+on their next start.
 
 **The wizard**: the environment form's *Connectors* tick and its *pooled
 browser agents* count + jobs at once (with the sizing recommendation), the

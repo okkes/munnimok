@@ -143,7 +143,8 @@ browser agents enroll with it at the control plane beside them; so is
 `CONNECTOR_PRIVATE_CODE` (#420 A2), which its hosted private slots enroll
 with — a different code on purpose, because a slot must serve nobody until
 the operator binds it (the control plane refuses to start when the two are
-equal).
+equal). Every Bootstrap files both in the environment's vault folder under
+their own names; GitHub never hands a secret back.
 Repository-level secrets and variables are not used, except the first-boot
 latch `MUNNI_INITIALIZED` the wizard sets at Connect.
 
