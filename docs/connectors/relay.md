@@ -247,7 +247,10 @@ creating a bank account's feed, a push carrying `source: camt053` or
 `importBatchId` rows or writing the `:import` account, the watch folder — is
 the importer's `file` source. Roles are handed out once: the first verified
 source is `primary`, a later one `standby`, a file or a source with no
-connection `history`; nothing reads the table yet.
+connection `history`; nothing reads the table yet. A start-up fold
+(`fold:account-sources:2026-12-10`) records the holders the feeds already had,
+asking `POST /v1/admin/sessions/ran-on` where their sessions ran, and logs a
+census of counts only.
 
 ## Operator (`/lab`, `/control/connectors`, the `admin` scope)
 

@@ -225,6 +225,9 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     await Munni.Api.Accounts.TwinLinkRepair.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // #615: the spaces deleted before the server erased anything, and an erase a restart cut short — every start
     await SpaceErasure.SweepAsync(migrated, app.Logger, CancellationToken.None);
+    // the source each holder brought to each bank account, for the holders the feeds already had, once per database
+    await Munni.Api.Accounts.AccountSourceFold.RunOnceAsync(
+        migrated, Munni.Api.Connectors.ConnectorRunPlaces.From(scope.ServiceProvider), app.Logger, CancellationToken.None);
 }
 
 // handled errors keep their CORS headers — unhandled exceptions wipe the
