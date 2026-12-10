@@ -334,7 +334,8 @@ public sealed class ConnectorSyncService(
         foreach (var (spaceId, count) in newBySpace) await notifier.NotifyNewTransactionsAsync(spaceId, count, ct);
     }
 
-    private async Task<JsonObject> ResumeAsync(string subject, string provider, string bundle, CancellationToken ct)
+    /// <summary>The session a bundle opens and a ticket for it: the control plane checks it is the subject's and alive, nothing is fetched.</summary>
+    internal async Task<JsonObject> ResumeAsync(string subject, string provider, string bundle, CancellationToken ct)
     {
         var reply = await relay.Client.PostAsync($"v1/{provider}/sessions/resume", new ConnectorCall
         {

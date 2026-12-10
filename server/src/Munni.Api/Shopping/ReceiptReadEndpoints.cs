@@ -26,9 +26,13 @@ public static class ReceiptReadEndpoints
     public const string MonthCountPrefix = "receiptAi.read.";
     public const int DefaultDailyPerUser = 20;
     public const int DefaultMonthlyCap = 1000;
-    public const int MaxPhotos = 4;
+    /// #722: a long receipt photographed in parts; the app keeps no more on one receipt
+    public const int MaxPhotos = 6;
 
     private const int MaxPhotoBytes = 5 * 1024 * 1024;
+
+    /// the parts of one reading together: base64 adds a third, and the request stays under what the API and the provider take
+    private const int MaxReadBytes = 20 * 1024 * 1024;
     private const int MaxCategories = 400;
     private static readonly string[] PhotoTypes = ["image/jpeg", "image/png", "image/webp"];
 
@@ -205,6 +209,6 @@ public static class ReceiptReadEndpoints
             if (bytes.Length is 0 or > MaxPhotoBytes) return null;
             photos.Add(new ReceiptPhoto(bytes, type));
         }
-        return photos;
+        return photos.Sum(photo => (long)photo.Bytes.Length) > MaxReadBytes ? null : photos;
     }
 }

@@ -46,7 +46,7 @@ import { kindIcon, partyLogo, partyName } from './logos';
 import { errorKey } from './manifestForm';
 import type { BindingView, JobView, ProviderKind, ProviderManifest } from './types';
 import { useCatalogue, useRelayAccountLinks, useRelayBindingsRead } from './useCatalogue';
-import { manageRouteFor, renewalOf } from './connectionRules';
+import { fetchedByServer, manageRouteFor, renewalOf } from './connectionRules';
 
 const SECTIONS: { kind: ProviderKind; captionKey: 'conn.banks' | 'conn.shops' | 'conn.registries' }[] = [
   { kind: 'bank', captionKey: 'conn.banks' },
@@ -127,17 +127,30 @@ interface StateLine {
   warn: boolean;
 }
 
+function attentionLine(binding: BindingView | undefined, t: Translate): StateLine | null {
+  if (binding?.state === 'awaiting_input') return { text: t('conn.state.asking'), warn: true };
+  if (binding?.state === 'needs_reauth') return { text: t('conn.state.reconnect'), warn: true };
+  if (binding?.state === 'blocked') return { text: t('conn.state.blocked'), warn: true };
+  return null;
+}
+
 /** what the relay heard last, where it knows more than this device; null where it does not */
 function relayLine(binding: BindingView | undefined, t: Translate, lang: Lang): StateLine | null {
-  if (!binding) return null;
-  if (binding.state === 'awaiting_input') return { text: t('conn.state.asking'), warn: true };
-  if (binding.state === 'needs_reauth') return { text: t('conn.state.reconnect'), warn: true };
-  if (binding.state === 'blocked') return { text: t('conn.state.blocked'), warn: true };
-  if (!binding.scheduled) return null;
+  const attention = attentionLine(binding, t);
+  if (attention || !binding?.scheduled) return attention;
   if (binding.lastScheduleError) return { text: t('conn.state.scheduledError', { what: t(errorKey(binding.lastScheduleError)) }), warn: true };
   const text = binding.lastScheduledSyncAt ? t('conn.state.scheduled', { when: fmtTimeAgo(binding.lastScheduledSyncAt, lang) }) : t('conn.state.scheduledSoon');
   return { text, warn: false };
 }
+
+// no device fetches such a bank, so its own clock and sign-in say nothing about it
+function nightlyLine(binding: BindingView | undefined, last: string | undefined, t: Translate, lang: Lang): StateLine {
+  if (binding?.lastScheduleError) return { text: t('conn.state.nightlyError', { what: t(errorKey(binding.lastScheduleError)) }), warn: true };
+  return { text: last ? t('conn.state.nightly', { when: fmtTimeAgo(last, lang) }) : t('conn.state.nightlySoon'), warn: false };
+}
+
+const latest = (moments: readonly (string | null | undefined)[]): string | undefined =>
+  moments.filter((at): at is string => !!at).reduce<string | undefined>((best, at) => (!best || Date.parse(at) > Date.parse(best) ? at : best), undefined);
 
 function pauseLine(error: NonNullable<ConnectorConnRow['lastError']>, t: Translate, lang: Lang): string {
   if (!error.at || !error.retryAfterSeconds) return t('conn.state.wait');
@@ -332,6 +345,22 @@ export function ConnectionHub({
     void navigate({ to: '/spaces/$spaceId/accounts', params: { spaceId } });
   };
 
+  /** #524: only the accounts this connection itself fetches, never every account its party fed */
+  const fetchedBy = (view: ConnectionView) =>
+    (bankAccounts ?? []).filter((entry) => fetchingConnectionIds(entry.account, reachedBy).includes(view.meta.id));
+
+  const nightly = (view: ConnectionView): boolean => fetchedByServer(catalogue.byId.get(view.meta.store));
+  const reconnectLine = (): StateLine => ({ text: t('conn.state.reconnect'), warn: true });
+  // a consent the relay no longer keeps reads as one to renew, whatever this device last saw
+  const goneLine = (view: ConnectionView, binding: BindingView | undefined): StateLine | null => (!binding && ended(view) ? reconnectLine() : null);
+  const serverLine = (view: ConnectionView, binding: BindingView | undefined): StateLine => {
+    const attention = attentionLine(binding, t);
+    if (attention) return attention;
+    if (view.meta.status === 'expired' || ended(view)) return reconnectLine();
+    const fetched = fetchedBy(view).map((entry) => entry.account.lastSyncedAt);
+    return nightlyLine(binding, latest([binding?.lastScheduledSyncAt, view.device?.lastSyncAt, ...fetched]), t, lang);
+  };
+
   const stateLine = (view: ConnectionView) => {
     const running = activity[view.meta.id];
     if (running?.phase === 'fetching') return <SyncResultLine id={view.meta.id} state="busy" found={running.found} older={running.older} />;
@@ -347,19 +376,13 @@ export function ConnectionHub({
     }
     // what the relay heard last wins where it knows more than this device (a question the scheduler left, a dead session)
     const binding = bindings.get(view.meta.id);
-    // a consent the relay no longer keeps reads as one to renew, whatever this device last saw
-    const gone = !binding && ended(view) ? { text: t('conn.state.reconnect'), warn: true } : null;
-    const line = relayLine(binding, t, lang) ?? gone ?? deviceLine(view, t, lang);
+    const line = nightly(view) ? serverLine(view, binding) : (relayLine(binding, t, lang) ?? goneLine(view, binding) ?? deviceLine(view, t, lang));
     return (
       <span className={`block text-[11px] ${line.warn ? 'text-warning' : 'text-ink-4'}`} data-testid={`conn-state-${view.meta.id}`}>
         {line.text}
       </span>
     );
   };
-
-  /** #524: only the accounts this connection itself fetches, never every account its party fed */
-  const fetchedBy = (view: ConnectionView) =>
-    (bankAccounts ?? []).filter((entry) => fetchingConnectionIds(entry.account, reachedBy).includes(view.meta.id));
 
   const rangeOf = (view: ConnectionView) => {
     const kind = kindOf(view);
@@ -390,6 +413,8 @@ export function ConnectionHub({
       );
     }
     if (view.device?.state === 'blocked') return null;
+    // the server fetches it; a device without the consent has nothing to renew while the consent lives
+    if (nightly(view)) return view.meta.status === 'expired' || ended(view) ? reconnect(t('conn.reconnect')) : null;
     if (view.device?.state !== 'active' || view.meta.status === 'expired' || ended(view)) return reconnect(t('conn.reconnect'));
     if (!view.hasBundle) return reconnect(t('conn.signIn'));
     return (

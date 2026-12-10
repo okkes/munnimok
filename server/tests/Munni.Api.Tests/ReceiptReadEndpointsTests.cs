@@ -89,6 +89,8 @@ public class ReceiptReadEndpointsTests
     private static readonly string[] ThreeLines = ["Melk", " Mystery ", "Zegels"];
     private static readonly string[] OneBlank = ["Melk", " "];
     private static readonly object[] Categories = [new { id = "groceries", name = "Groceries" }, new { id = "household", name = "Household" }];
+    private static readonly string[] MadeUpLines = ["Steak Pack", "Bean Jar", "Crumb Tart"];
+    private static readonly object[] GroupedCategories = [new { id = "groceries", name = "Groceries" }, new { id = "groceryMeat", name = "Groceries › Meat" }];
 
     private static HttpClient ClientFor(ReceiptReadApiFactory factory, string sub, string? scope = null)
     {
@@ -143,12 +145,41 @@ public class ReceiptReadEndpointsTests
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await factory.CreateClient().PostAsJsonAsync("/receipts/read", new { images = new[] { Jpeg } })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, await Post(new { images = Array.Empty<string>() }));
-        Assert.Equal(HttpStatusCode.BadRequest, await Post(new { images = new[] { Jpeg, Jpeg, Jpeg, Jpeg, Jpeg } }));
+        Assert.Equal(HttpStatusCode.BadRequest, await Post(new { images = Enumerable.Repeat(Jpeg, ReceiptReadEndpoints.MaxPhotos + 1) }));
         foreach (var notAPhoto in NotPhotos)
         {
             Assert.Equal(HttpStatusCode.BadRequest, await Post(new { images = new[] { notAPhoto } }));
         }
         Assert.Equal(0, factory.Reader.Reads);
+    }
+
+    private static string JpegOf(int size, byte mark)
+    {
+        var bytes = new byte[size];
+        bytes[0] = 0xFF;
+        bytes[1] = 0xD8;
+        bytes[^1] = mark;
+        return "data:image/jpeg;base64," + Convert.ToBase64String(bytes);
+    }
+
+    /// <summary>#722: a long receipt photographed in parts is one reading of all its parts, in the order taken.</summary>
+    [Fact]
+    public async Task The_parts_of_one_long_receipt_are_read_together_in_order_and_count_as_one_read()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        var client = ClientFor(factory, "shopper");
+        var parts = Enumerable.Range(1, ReceiptReadEndpoints.MaxPhotos).Select(part => JpegOf(16, (byte)part)).ToArray();
+
+        Assert.Equal("ok", (await ReadAsync(client, parts)).GetProperty("state").GetString());
+        Assert.Equal([1, 2, 3, 4, 5, 6], factory.Reader.LastPhotos!.Select(photo => (int)photo.Bytes[^1]));
+        Assert.Equal(1, factory.Reader.Reads);
+
+        // each part may be large; together they stay under what one request to the provider may carry
+        var heavy = Enumerable.Range(1, 5).Select(part => JpegOf(4_300_000, (byte)part)).ToArray();
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/receipts/read", new { images = heavy, categories = Categories })).StatusCode);
+        Assert.Equal(1, factory.Reader.Reads);
+
+        Assert.Equal("Part 2 of 3 of the receipt:", ClaudeReceiptReader.PartLabel(1, 3));
     }
 
     [Fact]
@@ -333,6 +364,21 @@ public class ReceiptReadEndpointsTests
         var tooShort = await (await client.PostAsJsonAsync("/receipts/categorise", new { names = MilkAndBread, categories = Categories })).Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("unavailable", tooShort.GetProperty("state").GetString());
         Assert.Equal(2, factory.Reader.Reads);
+    }
+
+    /// <summary>#724: a main as a whole is an entry of the list beside its subcategories; an id made up from the group is none.</summary>
+    [Fact]
+    public async Task A_main_offered_as_a_whole_comes_back_and_an_id_made_up_from_its_group_does_not()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        var client = ClientFor(factory, "shopper");
+        factory.Reader.Categorised = _ => ["groceryMeat", "groceries", "groceryPantry"];
+
+        var reply = await (await client.PostAsJsonAsync("/receipts/categorise", new { names = MadeUpLines, categories = GroupedCategories })).Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.Equal("ok", reply.GetProperty("state").GetString());
+        Assert.Equal(["groceryMeat", "groceries", null], reply.GetProperty("categories").EnumerateArray().Select(id => id.GetString()).ToList());
+        Assert.Equal(["groceries", "groceryMeat"], factory.Reader.LastCategories!.Select(c => c.Id));
     }
 
     [Fact]

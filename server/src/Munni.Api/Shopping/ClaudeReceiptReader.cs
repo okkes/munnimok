@@ -17,7 +17,9 @@ public sealed class ClaudeReceiptReader(AnthropicClient client) : IReceiptReader
 
     private const string Instructions =
         """
-        You read photos of ONE shop receipt and return what is printed on it as data. Several photos are parts of the same long receipt, in order.
+        You read photos of ONE shop receipt and return what is printed on it as data. Several photos are consecutive parts of the same long receipt, in order from its top to its bottom, each labelled with its part number.
+
+        Neighbouring parts may overlap: the lines at the bottom of one part can show again at the top of the next. Such a line is ONE line of the receipt: list it once. Lines that the receipt itself prints twice (the same product bought twice on two lines) stay two lines. The header, the total and the payment lines are the receipt's once, whichever parts show them.
 
         Copy what the receipt says. Do not compute, round or correct anything; the caller checks the sums.
 
@@ -26,8 +28,10 @@ public sealed class ClaudeReceiptReader(AnthropicClient client) : IReceiptReader
         - kind: "item" for a product; "discount" for a discount, bonus or coupon line, with total_cents the amount it takes off as a positive number; "deposit" for a deposit such as statiegeld; "fee" for a bag, service or delivery charge and for a tip.
         - quantity and unit_cents when the receipt shows them (2 x 1.99, or 0.456 kg at 2.99 per kg gives quantity 0.456 and unit_cents 299); otherwise null.
         - total_cents: what the line adds to the receipt.
-        - category_id: for an item, the id from the category list that fits it best; null when none fits or the line is not an item. One fee has a category: a tip, or the service charge on the bill of a café, a bar or a restaurant, is "tips" when the list has that id. Use only ids from the list.
-        - The kind of shop decides between categories that fit the same product. Tell it from the receipt itself: its name, its header, what it sells. What a supermarket, a market, a bakery, a butcher, a liquor shop or any other shop sells to take home belongs to the groceries group (ids that start with "grocery", and "groceries" for what fits none of them). What a café, a bar, a restaurant, a canteen or a takeaway serves belongs to the eating-out group ("breakfast", "sweets", "restaurants", "takeout", "lunchWork", "coffee", "alcohol", "consumptionOther"). A beer on a bar's receipt is "alcohol"; a crate of beer from the supermarket is the groceries group's alcoholic drinks. Coffee served in a café is "coffee"; a pack of coffee from a shop is the groceries group's coffee.
+        - category_id: for an item, the id from the category list that fits it best; null when the line is not an item. One fee has a category: a tip, or the service charge on the bill of a café, a bar or a restaurant, is "tips" when the list has that id.
+        - The category list is grouped by main category. An entry named "Main › Sub" is one of that main's subcategories; an entry named with a main's name alone stands for that main as a whole. Choose the most specific subcategory that fits; when the item belongs to a main but none of its subcategories fits, choose the main's own entry; null only when no main fits the item either. Copy an id exactly as the list writes it: an id that is not in the list counts as no category.
+        - A line name is often short, upper case or abbreviated, sometimes a brand alone. Categorise the product it stands for; a brand alone by what that brand mostly sells.
+        - The kind of shop decides between categories that fit the same product. Tell it from the receipt itself: its name, its header, what it sells. What a supermarket, a market, a bakery, a butcher, a liquor shop or any other shop sells to take home belongs to the groceries main ("groceries" is that main as a whole; the ids of its subcategories mostly start with "grocery"). What a café, a bar, a restaurant, a canteen or a takeaway serves belongs to the eating-out main ("consumptionOther" is that main as a whole; its subcategories include "breakfast", "sweets", "restaurants", "takeout", "lunchWork", "coffee" and "alcohol"). A beer on a bar's receipt is "alcohol"; a crate of beer from the supermarket is the groceries main's alcoholic drinks. Coffee served in a café is "coffee"; a pack of coffee from a shop is the groceries main's coffee.
         - merchant: the shop's name as a person would say it. date: the day of the purchase as yyyy-mm-dd. currency: the ISO code when the receipt shows a currency (the euro sign is EUR). total_cents: the total that was paid.
         - A field the receipt does not show is null. If the photos show no receipt, return an empty lines array.
         """;
@@ -82,9 +86,12 @@ public sealed class ClaudeReceiptReader(AnthropicClient client) : IReceiptReader
         """
         You are given the names of the lines of shop receipts, numbered from 0, with the shop they come from, and a list of categories. For every line return the id of the category that fits it best.
 
-        - Use only ids from the category list. null when no category fits, or when the line is not a product (a discount, a deposit, a fee, a subtotal). One exception: a tip, or the service charge of a café, a bar or a restaurant, is "tips" when the list has that id.
+        - The category list is grouped by main category. An entry named "Main › Sub" is one of that main's subcategories; an entry named with a main's name alone stands for that main as a whole. Choose the most specific subcategory that fits; when the product belongs to a main but none of its subcategories fits, choose the main's own entry.
+        - null only for a line that is not a product (a discount, a deposit, a fee, a subtotal), or for a product that no main fits either. One exception: a tip, or the service charge of a café, a bar or a restaurant, is "tips" when the list has that id.
+        - Copy an id exactly as the list writes it: an id that is not in the list counts as no category.
+        - A line name is the shop's own print: often short, upper case or abbreviated, sometimes a brand alone. Categorise the product it stands for; a brand alone by what that brand mostly sells.
         - Return exactly one entry per line, in the order given, with the line's number as index.
-        - The kind of shop decides between categories that fit the same product. What a supermarket, a market, a bakery, a butcher, a liquor shop or any other shop sells to take home belongs to the groceries group (ids that start with "grocery", and "groceries" for what fits none of them). What a café, a bar, a restaurant, a canteen or a takeaway serves belongs to the eating-out group ("breakfast", "sweets", "restaurants", "takeout", "lunchWork", "coffee", "alcohol", "consumptionOther").
+        - The kind of shop decides between categories that fit the same product. What a supermarket, a market, a bakery, a butcher, a liquor shop or any other shop sells to take home belongs to the groceries main ("groceries" is that main as a whole; the ids of its subcategories mostly start with "grocery"). What a café, a bar, a restaurant, a canteen or a takeaway serves belongs to the eating-out main ("consumptionOther" is that main as a whole; its subcategories include "breakfast", "sweets", "restaurants", "takeout", "lunchWork", "coffee" and "alcohol").
         """;
 
     private static readonly Dictionary<string, JsonElement> CategoriseSchema = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
@@ -124,8 +131,11 @@ public sealed class ClaudeReceiptReader(AnthropicClient client) : IReceiptReader
     {
         var chosen = string.IsNullOrWhiteSpace(model) ? Model : model;
         List<BetaContentBlockParam> content = [];
-        foreach (var photo in photos)
+        for (var index = 0; index < photos.Count; index++)
         {
+            var photo = photos[index];
+            // each part says where it stands, so the overlap between two parts is told apart from a repeated line
+            if (photos.Count > 1) content.Add(new BetaTextBlockParam { Text = PartLabel(index, photos.Count) });
             content.Add(new BetaImageBlockParam
             {
                 Source = new BetaBase64ImageSource { Data = Convert.ToBase64String(photo.Bytes), MediaType = photo.MediaType },
@@ -193,6 +203,8 @@ public sealed class ClaudeReceiptReader(AnthropicClient client) : IReceiptReader
         }
         return ParseCategories(json.ToString(), names.Count);
     }
+
+    internal static string PartLabel(int index, int count) => $"Part {index + 1} of {count} of the receipt:";
 
     internal static string LineList(string? merchant, IReadOnlyList<string> names)
     {

@@ -6,8 +6,9 @@ import type { ConnectionRenewal, ReachedBy, ReconnectNeed } from '@/domain/accou
 import type { AccountRow, ConnectorConnRow, StoreConnRow } from '@/db/types';
 import { manageRouteFor, renewalOf } from './connectionRules';
 import { partyName } from './logos';
-import { CATALOGUE_META_KEY, useRelayAccountLinks, useRelayBindingsRead } from './useCatalogue';
-import type { Cached } from './useCatalogue';
+import { CATALOGUE_META_KEY } from './catalogueCache';
+import type { Cached } from './catalogueCache';
+import { useRelayAccountLinks, useRelayBindingsRead } from './useCatalogue';
 import type { BindingView, ProviderKind, ProviderManifest } from './types';
 
 export interface ReconnectDoor {

@@ -322,6 +322,8 @@ const connectionsRoute = createRoute({
 });
 const agentsRoute = createRoute({ getParentRoute: () => appRoute, path: '/connections/agents', component: AgentsScreen });
 const receiptsRoute = createRoute({ getParentRoute: () => appRoute, path: '/receipts', component: ReceiptsScreen });
+// #721: the retake sheet is a step of its own, so Back closes it
+const retakeSearch = (search: Record<string, unknown>): { retake?: string } => (searchText(search.retake) ? { retake: '1' } : {});
 /** one receipt full screen, from a space: `from` is the transaction it was opened on (its own row is noise there) */
 function SpaceReceipt() {
   const { receiptId } = receiptDetailRoute.useParams();
@@ -332,18 +334,33 @@ const receiptDetailRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/receipts/$receiptId',
   component: withScreens(SpaceReceipt, ReceiptScreen),
-  validateSearch: (search: Record<string, unknown>): { from?: string } => ({
+  validateSearch: (search: Record<string, unknown>): { from?: string; retake?: string } => ({
     from: typeof search.from === 'string' ? search.from : undefined,
+    ...retakeSearch(search),
   }),
 });
-// #648: the app icon's "Scan a receipt" (munni://scan, the installed web app's shortcut)
-const receiptScanRoute = createRoute({ getParentRoute: () => appRoute, path: '/scan', component: ReceiptScanScreen });
+// #648: the app icon's "Scan a receipt" (munni://scan, the installed web app's shortcut); `at` marks each arrival, so
+// landing on an open scan screen opens the camera again
+const receiptScanRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/scan',
+  component: ReceiptScanScreen,
+  validateSearch: (search: Record<string, unknown>): { at?: string } => {
+    const at = searchText(search.at);
+    return at ? { at } : {};
+  },
+});
 const connectionReceiptsRoute = createRoute({ getParentRoute: () => appRoute, path: '/connections/receipts', component: ConnectionReceiptsScreen });
 function ConnectionReceipt() {
   const { receiptId } = connectionReceiptDetailRoute.useParams();
   return <ReceiptScreen scope="global" receiptId={receiptId} />;
 }
-const connectionReceiptDetailRoute = createRoute({ getParentRoute: () => appRoute, path: '/connections/receipts/$receiptId', component: withScreens(ConnectionReceipt, ReceiptScreen) });
+const connectionReceiptDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/connections/receipts/$receiptId',
+  component: withScreens(ConnectionReceipt, ReceiptScreen),
+  validateSearch: retakeSearch,
+});
 const portfolioRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/portfolio',

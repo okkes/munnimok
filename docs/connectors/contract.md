@@ -16,7 +16,7 @@ omitted.
 | `X-Connector-Key` | request | every `/v1` route, development | the shared secret, when one is configured |
 | `X-Connector-Subject` | request | every route naming a session, job, ticket or agent; optional beside a body `subject`, and must then agree | the user the call is made for — opaque to the connector |
 | `X-Connector-Ticket` | request | `GET /v1/{provider}/{resource}`, `…/ack` | a ticket from `sessions/resume` |
-| `X-Connector-Trigger` | request | login, fetch | `user` (default), `schedule` (held to the provider's `min_interval_seconds`), `backfill` (a schedule's pass over older history, #460: held to the same interval on a clock of its own) or `lab` (the operator's own run; honoured for the admin scope only, and the one trigger that may carry `record`) |
+| `X-Connector-Trigger` | request | login, fetch | `user` (default), `schedule` (held to the provider's `min_interval_seconds` since the session's last scheduled fetch — each session its own clock, a login the subject's), `backfill` (a schedule's pass over older history, #460: held to the same interval on a clock of its own) or `lab` (the operator's own run; honoured for the admin scope only, and the one trigger that may carry `record`) |
 | `X-Device-Class` | request | login | `native` (default) or `web`; web bundles live shorter |
 | `Idempotency-Key` | request | login | a repeated login with the same key for the same subject returns the same session |
 | `X-Manifest-Version` | response | the routes that read a provider's manifest: login, session view, resume, disconnect, fetch, ack, job view | which contract version of that provider answered |

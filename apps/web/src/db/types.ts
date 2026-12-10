@@ -527,6 +527,8 @@ export interface ReceiptRow extends SyncEnvelope {
   items?: ReceiptItem[];
   /** the photo (photo path): a receiptFile holding the downscaled picture */
   imageId?: string;
+  /** #722: a long receipt photographed in parts — the pictures after `imageId`, in order (absent: one picture) */
+  moreImageIds?: string[];
   /** `{provider}:{externalId}` — cross-source dedupe key */
   storeRef?: string;
   /** the connection that pulled it — every connector receipt is keyed by it */
@@ -538,6 +540,9 @@ export interface ReceiptRow extends SyncEnvelope {
   /** #648: the category a reader suggested per line NAME of a fetched receipt ('' = asked, none fits), kept apart
    *  from `items` because the shop's next fetch rewrites those; its owner's to write like the rest of the receipt */
   itemCats?: Record<string, string>;
+  /** the category lists (by `readerListKey`, newest first) every '' in `itemCats` was said for: under another list
+   *  those names are asked again. Absent = said before lists were told apart */
+  itemCatsFor?: string[];
 }
 
 export type ConnectorSessionState =
@@ -667,7 +672,7 @@ export interface ReceiptLinkRow extends SyncEnvelope {
 /** a link read together with the receipt it names: what every screen draws */
 export interface LinkedReceipt
   extends ReceiptLinkRow,
-    Pick<ReceiptRow, 'source' | 'instanceId' | 'date' | 'totalCents' | 'merchant' | 'items' | 'reconciled' | 'currency' | 'imageId' | 'payment' | 'documents'> {
+    Pick<ReceiptRow, 'source' | 'instanceId' | 'date' | 'totalCents' | 'merchant' | 'items' | 'reconciled' | 'currency' | 'imageId' | 'moreImageIds' | 'payment' | 'documents'> {
   receipt: ReceiptRow;
 }
 

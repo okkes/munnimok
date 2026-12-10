@@ -4,6 +4,8 @@ import { connectorsAvailable } from '@/application/connections';
 import type { StorageBackend } from '@/db/backend';
 import type { ReachedBy } from '@/domain/accountCoverage';
 import { ConnectorError, connectorApi } from './api';
+import { CATALOGUE_META_KEY, readCachedCatalogue } from './catalogueCache';
+import type { Cached } from './catalogueCache';
 import type { BindingView, Catalogue, ErrorEnvelope, ProviderManifest, RelayInfo } from './types';
 
 /** what this environment runs: null when the relay is absent or the identity never calls out; undefined while asking */
@@ -64,16 +66,6 @@ export function useRelayAccountLinks(refresh?: string | number): ReachedBy | und
   return links;
 }
 
-// cached in the identity's meta store so the hub renders offline and the next fetch rides the ETag;
-// demo and offline identities get no call
-export const CATALOGUE_META_KEY = 'connectorCatalogue';
-
-export interface Cached {
-  etag: string | null;
-  catalogue: Catalogue;
-  at: string;
-}
-
 export interface CatalogueState {
   providers: ProviderManifest[];
   byId: ReadonlyMap<string, ProviderManifest>;
@@ -109,7 +101,7 @@ export function useCatalogue(): CatalogueState {
 
   const load = useCallback(async () => {
     if (!connectorsAvailable()) return;
-    const cached = (await store.metaGet(CATALOGUE_META_KEY))?.value as Cached | undefined;
+    const cached = await readCachedCatalogue(store);
     if (cached) setSnapshot({ catalogue: cached.catalogue, loading: true, error: null });
     try {
       const fresh = await refreshCatalogueCache(store, cached);

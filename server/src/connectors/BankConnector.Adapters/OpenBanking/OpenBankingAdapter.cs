@@ -133,8 +133,9 @@ public abstract class OpenBankingAdapter : IProviderAdapter, ILookupProvider
         var consent = ConsentMaterial.From(ctx.Material, PartyId);
         var today = DateOnly.FromDateTime(Time.GetUtcNow().UtcDateTime);
         ctx.Progress(JobStep.OpeningProvider);
-        // an older pass is after transactions only: the party budgets balance reads per account per day, and the regular pass needs them
-        var (accounts, refreshed) = await AccountsAsync(ctx, consent, today, balances: request.Until is null, ct).ConfigureAwait(false);
+        // the party budgets each endpoint per account per day: a pass reads the balance once, with the accounts resource
+        var balances = request.ResourceId == BankResources.Accounts && request.Until is null;
+        var (accounts, refreshed) = await AccountsAsync(ctx, consent, today, balances, ct).ConfigureAwait(false);
 
         ctx.Progress(JobStep.Parsing);
         var selected = BankAccountFilter.Select(accounts, request);

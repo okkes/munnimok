@@ -20,6 +20,10 @@ export function renewalOf(
   return { unattended, ended: (device ? ENDED.has(device.state) : false) || meta.status === 'expired' };
 }
 
+// the open-banking aggregators keep their consents on the server, and their banks allow a handful of fetches per account
+// a day: the relay's schedule alone fetches such a party, never a device (munni's own connectors sync by hand)
+export const fetchedByServer = (manifest: Pick<ProviderManifest, 'secretCustody'> | undefined): boolean => manifest?.secretCustody === 'server';
+
 /** the screen that manages a party's connections: banks live with the accounts (#527), shops and registries under Connected services */
 export const manageRouteFor = (kind: ProviderKind | undefined): '/accounts' | '/connections' => (kind === 'store' || kind === 'registry' ? '/connections' : '/accounts');
 

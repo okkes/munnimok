@@ -9,6 +9,7 @@ import { ReceiptAiRead } from './ReceiptAiRead';
 import { ReceiptBody } from './ReceiptBody';
 import { ReceiptItems } from './ReceiptItems';
 import * as receiptAi from './receiptAi';
+import * as categoriser from './useCategoriser';
 import type { ReadReceipt, ReceiptReadReply } from './receiptAi';
 
 const PHOTO = 'data:image/jpeg;base64,ZmFrZQ==';
@@ -55,8 +56,10 @@ describe('reading a receipt photo', () => {
     expect(receiptAi.receiptAiChoice()).toBe('yes');
     const [images, categories] = read.mock.calls[0];
     expect(images).toEqual([PHOTO]);
-    // every sub under its main, so the reader can tell a grocery from a restaurant
-    expect(categories.find((c) => c.id === 'groceries')?.name).toBe('Groceries › Other');
+    // every sub under its main, so the reader can tell a grocery from a restaurant; a main as a whole by its own name
+    const named = (id: string) => categories.find((c) => c.id === id)?.name;
+    expect(named('groceryMeat')).toBe('Groceries › Meat');
+    expect(named('groceries')).toBe('Groceries');
     expect(onRead).toHaveBeenCalledWith({
       reconciled: true,
       totalCents: 879,
@@ -88,6 +91,7 @@ describe('reading a receipt photo', () => {
     for (const [answer, text] of outcomes) {
       read.mockResolvedValueOnce(reply(answer));
       fireEvent.click(button);
+      fireEvent.click(await screen.findByTestId('receipt-ai-again-yes'));
       await waitFor(() => expect(screen.getByTestId('receipt-ai-note').getAttribute('data-state')).toBe(answer.state));
       expect(screen.getByTestId('receipt-ai-note').textContent).toMatch(text);
     }
@@ -100,6 +104,7 @@ describe('reading a receipt photo', () => {
     expect(screen.queryByTestId('receipt-ai-on')).toBeNull();
     const reads = read.mock.calls.length;
     fireEvent.click(button);
+    fireEvent.click(await screen.findByTestId('receipt-ai-again-yes'));
     expect(await screen.findByTestId('receipt-ai-ask')).toBeTruthy();
     expect(read.mock.calls).toHaveLength(reads);
   });
@@ -149,6 +154,40 @@ describe('reading a receipt photo', () => {
     expect(screen.queryByTestId(/unreconciled$/)).toBeNull();
   });
 
+  it('#724: lines the reader found no category for are told apart under the receipt, with where to pick one', async () => {
+    vi.spyOn(categoriser, 'useReadListKey').mockReturnValue('list-a');
+    const row = {
+      id: 'r2',
+      spaceId: 'demo_space',
+      source: 'mock',
+      date: '2026-11-12',
+      totalCents: 1397,
+      merchant: 'Shop',
+      items: [
+        { name: 'Steak Pack', totalCents: 499, catId: 'groceryMeat' },
+        { name: 'Bean Jar', totalCents: 199 },
+        { name: 'Crumb Tart', totalCents: 799 },
+        { name: 'Tart Bonus', totalCents: -100 },
+      ],
+      itemCats: { 'steak pack': 'groceryMeat', 'bean jar': '', 'crumb tart': '' },
+      itemCatsFor: ['list-a'],
+      deleted: 0,
+      fieldVersions: {},
+    } as unknown as ReceiptRow;
+    renderWithData(<ReceiptBody receipt={row} currency="EUR" />);
+    expect((await screen.findByTestId('receipt-none-fits')).textContent).toBe('No category fits 2 lines. Pick one for them under Apply categories on the transaction.');
+
+    cleanup();
+    renderWithData(<ReceiptBody receipt={{ ...row, itemCats: { 'steak pack': 'groceryMeat', 'bean jar': '', 'crumb tart': 'groceries' } }} currency="EUR" />);
+    expect((await screen.findByTestId('receipt-none-fits')).textContent).toBe('No category fits 1 line. Pick one for it under Apply categories on the transaction.');
+
+    // said for another list: it is asked again, so nothing is told yet
+    cleanup();
+    renderWithData(<ReceiptBody receipt={{ ...row, itemCatsFor: ['list-b'] }} currency="EUR" />);
+    await screen.findByTestId('receipt-item-cat-0');
+    expect(screen.queryByTestId('receipt-none-fits')).toBeNull();
+  });
+
   it('#648: the standing order reads a photo taken a moment ago without the button, once; a no to the reader ends the order', async () => {
     const read = vi.spyOn(receiptAi, 'readReceiptPhotos').mockResolvedValue(reply({}));
     const onRead = vi.fn(async () => undefined);
@@ -185,6 +224,25 @@ describe('reading a receipt photo', () => {
     fireEvent.click(await screen.findByTestId('card-read'));
     expect((await screen.findByTestId('card-note')).getAttribute('data-state')).toBe('unreadable');
     expect(screen.queryByTestId('receipt-ai-on')).toBeNull();
+  });
+
+  it('#721: reading again says first that it replaces the lines and what was corrected by hand; Cancel sends nothing', async () => {
+    receiptAi.setReceiptAiChoice('yes');
+    const read = vi.spyOn(receiptAi, 'readReceiptPhotos').mockResolvedValue(reply({}));
+    const onRead = vi.fn(async () => undefined);
+    renderWithData(<ReceiptAiRead variant="row" testIdPrefix="card" images={[PHOTO]} hasItems onRead={onRead} />);
+
+    fireEvent.click(await screen.findByTestId('card-read'));
+    expect(screen.getByTestId('card-again-ask').textContent).toMatch(/Replace what was read\?.*corrections you made by hand go too/);
+    fireEvent.click(screen.getByTestId('card-again-no'));
+    expect(screen.queryByTestId('card-again-ask')).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('card-read'));
+    fireEvent.click(screen.getByTestId('card-again-yes'));
+    await waitFor(() => expect(onRead).toHaveBeenCalledTimes(1));
+    expect(read.mock.calls[0][0]).toEqual([PHOTO]);
+    expect(screen.queryByTestId('card-again-ask')).toBeNull();
   });
 
   it('#648: a long receipt folds inside a transaction: the first lines, then all of them on a tap', async () => {

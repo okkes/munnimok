@@ -212,6 +212,15 @@ public sealed class ConnectorCollectRequestValidator : AbstractValidator<Connect
     }
 }
 
+public sealed class ConnectorCustodyRequestValidator : AbstractValidator<Connectors.ConnectorCustodyRequest>
+{
+    public ConnectorCustodyRequestValidator()
+    {
+        RuleFor(r => r.ConnectionId).NotEmpty().MaximumLength(ConnectionIds.MaxLength).Matches(ConnectionIds.Pattern);
+        RuleFor(r => r.Bundle).NotEmpty().MaximumLength(Connectors.ConnectorLoginRequest.BundleMaximumLength);
+    }
+}
+
 public sealed class ConnectorDisconnectRequestValidator : AbstractValidator<Connectors.ConnectorDisconnectRequest>
 {
     public ConnectorDisconnectRequestValidator()
