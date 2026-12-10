@@ -12,6 +12,57 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '5.36.0',
+    date: '2026-12-11',
+    items: [
+      {
+        en: 'A receipt can have several pictures: take or pick more than one and munni reads them as one receipt. A picture can be retaken or replaced afterwards, from the receipt’s own screen.',
+        nl: 'Een bonnetje kan meerdere foto’s hebben: maak of kies er meer dan één en munni leest ze als één bonnetje. Een foto kan later opnieuw gemaakt of vervangen worden, op het scherm van het bonnetje zelf.',
+        tr: 'Bir fişin birden fazla fotoğrafı olabilir: birden fazla çek ya da seç, munni hepsini tek fiş olarak okur. Bir fotoğraf sonradan fişin kendi ekranından yeniden çekilebilir ya da değiştirilebilir.',
+      },
+      {
+        en: 'Scanning the same receipt twice no longer keeps it twice. munni says “Already scanned”, and a better second picture improves the receipt you already have.',
+        nl: 'Hetzelfde bonnetje twee keer scannen bewaart het niet meer dubbel. munni meldt “Al gescand”, en een betere tweede foto verbetert het bonnetje dat je al had.',
+        tr: 'Aynı fişi iki kez taramak artık onu iki kez saklamaz. munni “Zaten tarandı” der ve daha iyi çekilmiş ikinci fotoğraf, elindeki fişi iyileştirir.',
+      },
+      {
+        en: 'More receipt lines get a category. Where none fits, the receipt says so, and a line the reader skipped is asked again by itself.',
+        nl: 'Meer regels van een bonnetje krijgen een categorie. Waar er geen past, zegt het bonnetje dat, en een regel die de lezer oversloeg wordt vanzelf opnieuw gevraagd.',
+        tr: 'Fiş satırlarının daha fazlası kategori alıyor. Hiçbiri uymadığında fiş bunu söyler; okuyucunun atladığı bir satır kendiliğinden yeniden sorulur.',
+      },
+      {
+        en: 'Transaction Review: you can pick the payment a refund belongs to and set the categories of a receipt’s lines right there. Splitting a payment keeps everything it had, its receipt included.',
+        nl: 'Transacties beoordelen: je kunt daar meteen kiezen bij welke betaling een terugbetaling hoort en de categorieën van de regels van een bonnetje instellen. Een betaling splitsen behoudt alles wat ze had, ook het bonnetje.',
+        tr: 'İşlem inceleme: bir geri ödemenin hangi ödemeye ait olduğunu seçebilir ve bir fişin satırlarının kategorilerini hemen orada ayarlayabilirsin. Bir ödemeyi bölmek, fişi dahil sahip olduğu her şeyi korur.',
+      },
+      {
+        en: 'The Activity history says more about receipts: the shop a scan was from, and the payment a receipt was attached to or taken off.',
+        nl: 'De activiteitsgeschiedenis zegt meer over bonnetjes: van welke winkel een scan was, en aan welke betaling een bonnetje is gekoppeld of waarvan het is losgemaakt.',
+        tr: 'Etkinlik geçmişi, fişler hakkında daha fazlasını söylüyor: bir taramanın hangi mağazadan olduğunu ve bir fişin hangi ödemeye eklendiğini ya da hangisinden çıkarıldığını.',
+      },
+      {
+        en: 'Home’s “Sync now” lists only the connections that need you; the others sync by themselves. Approving a sign-in in your bank’s app needs no tap in munni any more: it notices by itself.',
+        nl: '“Nu synchroniseren” op Thuis toont alleen de koppelingen die jou nodig hebben; de andere synchroniseren vanzelf. Een aanmelding goedkeuren in de app van je bank vraagt geen tik meer in munni: munni merkt het zelf.',
+        tr: 'Ana sayfadaki “Şimdi eşitle” yalnızca sana ihtiyaç duyan bağlantıları listeler; diğerleri kendiliğinden eşitlenir. Bankanın uygulamasında bir girişi onaylamak artık munni’de dokunma gerektirmez: munni bunu kendisi fark eder.',
+      },
+      {
+        en: 'Banks connected through Enable Banking or GoCardless are fetched by munni itself a few times a day, within what those banks allow; they no longer have a “Sync now”.',
+        nl: 'Banken die via Enable Banking of GoCardless zijn gekoppeld haalt munni zelf een paar keer per dag op, binnen wat die banken toestaan; ze hebben geen “Nu synchroniseren” meer.',
+        tr: 'Enable Banking ya da GoCardless üzerinden bağlanan bankaları munni, o bankaların izin verdiği ölçüde günde birkaç kez kendisi getirir; artık “Şimdi eşitle” seçenekleri yok.',
+      },
+      {
+        en: 'Devices: disconnecting a device now ends that device’s sign-in for good, and “Disconnect all other devices” does it for all but the one in your hand. Settings has “Two-step verification”: an authenticator app or a passkey beside your password.',
+        nl: 'Apparaten: een apparaat ontkoppelen beëindigt nu de aanmelding van dat apparaat voorgoed, en “Alle andere apparaten ontkoppelen” doet dat voor alles behalve het apparaat in je hand. Instellingen heeft “Tweestapsverificatie”: een authenticator-app of een passkey naast je wachtwoord.',
+        tr: 'Cihazlar: bir cihazı ayırmak artık o cihazın oturumunu kalıcı olarak sonlandırır; “Diğer tüm cihazları ayır” ise elindeki dışındaki hepsi için bunu yapar. Ayarlarda “İki adımlı doğrulama” var: parolanın yanında bir doğrulama uygulaması ya da geçiş anahtarı.',
+      },
+      {
+        en: 'Sharing is stricter. A member who can only read a space sees an attached account from the space’s start date and nothing older; owners and contributors still see all of it. Someone removed from a household or an event stays out, and only an owner can take out an account someone else added.',
+        nl: 'Delen is strikter. Een lid dat een ruimte alleen kan lezen ziet een gekoppelde rekening vanaf de startdatum van de ruimte en niets ouders; eigenaren en bijdragers zien nog steeds alles. Wie uit een huishouden of een evenement is verwijderd blijft buiten, en alleen een eigenaar kan een rekening weghalen die iemand anders heeft toegevoegd.',
+        tr: 'Paylaşım daha sıkı. Bir alanı yalnızca okuyabilen üye, eklenmiş bir hesabı alanın başlangıç tarihinden itibaren görür, daha eskisini görmez; sahipler ve katkıda bulunanlar yine tamamını görür. Bir haneden ya da etkinlikten çıkarılan kişi dışarıda kalır ve başkasının eklediği bir hesabı yalnızca bir sahip çıkarabilir.',
+      },
+    ],
+  },
+  {
     version: '5.35.0',
     date: '2026-12-01',
     items: [
