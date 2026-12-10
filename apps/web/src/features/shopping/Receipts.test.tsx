@@ -605,7 +605,7 @@ describe('Receipts (demo identity)', () => {
     }
   });
 
-  it('the review card takes a picture too (#542): its receipt row is always there, an upload attaches at once and the row names it, eye and all', async () => {
+  it('the review card takes pictures too (#542, #722): its receipt row is always there, the pictures kept attach at once and the row names it, eye and all', async () => {
     await openFirstTx();
     const { db, repo } = await demoRepo();
     await repo.upsert('transaction', 'demo_space', 'rv-photo', { accountId: 'demo_main', date: '2020-01-02', amountCents: -1234, currency: 'EUR', merchant: 'Corner Bakery', catId: 'groceries', needsReview: 1 });
@@ -614,16 +614,32 @@ describe('Receipts (demo identity)', () => {
     renderApp('/review');
     await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('Corner Bakery'), { timeout: 5000 });
     expect(screen.queryByTestId('review-receipt-look')).toBeNull();
+    const part = (name: string) => new File([name], `${name}.jpg`, { type: 'image/jpeg' });
+
+    // pictures not kept go with the sheet; the card stays as it was
     fireEvent.click(screen.getByTestId('review-receipt-row'));
     await screen.findByTestId('review-receipt-sheet');
-    const file = new File(['x'], 'bon.jpg', { type: 'image/jpeg' });
-    fireEvent.change(screen.getByTestId('review-receipt-upload-file'), { target: { files: [file] } });
+    fireEvent.change(screen.getByTestId('review-receipt-upload-file'), { target: { files: [part('stray')] } });
+    await screen.findByTestId('review-receipt-shot-0');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('review-receipt-shot-0')).toBeNull());
+    expect(screen.getByTestId('review-card').textContent).toContain('Corner Bakery');
+    expect(screen.queryByTestId('review-receipt-look')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('review-receipt-row'));
+    fireEvent.change(screen.getByTestId('review-receipt-upload-file'), { target: { files: [part('top'), part('bottom')] } });
+    await screen.findByTestId('review-receipt-shot-1');
+    const done = screen.getByTestId('review-receipt-shots-done');
+    expect(done.textContent).toBe('Keep receipt');
+    fireEvent.click(done);
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('Corner Bakery'), { timeout: 5000 });
     expect(screen.getByTestId('review-receipt-look')).toBeTruthy();
     const { db: check } = await demoRepo();
     await waitFor(async () => {
       const link = (await check.receiptLinks.toArray()).find((l) => l.txId === 'rv-photo');
-      expect(await check.receipts.get(link?.receiptId ?? '')).toMatchObject({ source: 'photo', spaceId: 'demo_space' });
+      const receipt = await check.receipts.get(link?.receiptId ?? '');
+      expect(receipt).toMatchObject({ source: 'photo', spaceId: 'demo_space' });
+      expect(receipt?.moreImageIds).toHaveLength(1);
     }, { timeout: 5000 });
     check.close();
   }, 25_000);
