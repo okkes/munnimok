@@ -44,8 +44,14 @@ export function derivedStamp(fieldVersions: Readonly<Record<string, string>> | u
   const keys = deleted ? Object.keys(fieldVersions ?? {}) : [...Object.keys(fields), DELETED_FIELD];
   const replaced = keys.map((field) => fieldVersions?.[field]).filter((stamp): stamp is string => !!stamp);
   const newest = replaced.reduce((max, stamp) => (stamp > max ? stamp : max), FLOOR_STAMP);
-  return `${newest}~${fingerprint(JSON.stringify([fields, deleted]))}`;
+  // behind a stamp that is itself derived: one more "~" in place of its fingerprint ("~" sorts after every character a
+  // fingerprint has), so a row carried and taken apart again and again keeps a stamp the server has room for
+  const [, clock, behind] = /^([^~]*)(~*)/.exec(newest) as RegExpExecArray;
+  return `${clock}${behind}~${fingerprint(JSON.stringify([fields, deleted]))}`;
 }
+
+/** the longest stamp the server takes */
+const STAMP_ROOM = 64;
 
 // the only write path to synced tables: every write merges via LWW and queues an outbox op,
 // so local and remote edits are one operation
@@ -175,6 +181,9 @@ export class Repo {
   private async derivedOp(entity: EntityName, spaceId: string, entityId: string, fields: Record<string, unknown>, deleted: boolean): Promise<OutboxRow> {
     const local = (await this.store.get(entity, entityId)) as SyncEnvelope | undefined;
     const hlc = derivedStamp(local?.fieldVersions, fields, deleted);
+    // no room left behind that stamp: a refused op would hold up everything queued after it, so it is written as the
+    // ordinary edit it then is
+    if (hlc.length > STAMP_ROOM) return this.opFor(entity, spaceId, entityId, fields, deleted);
     return { ...this.opFor(entity, spaceId, entityId, fields, deleted, hlc), opId: uuidv5(`${spaceId}|${entity}|${entityId}|${hlc}`, DERIVED_NS) };
   }
 
