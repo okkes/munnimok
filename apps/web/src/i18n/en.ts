@@ -1022,6 +1022,7 @@ export const en = {
   'acct.fundingAttachNote': 'A funding account completes the picture as a counterparty — a shared pot you send money to. Its transactions will not appear in this space, and its balance counts toward nothing.',
   'acct.attachShareWarnTitle': 'This space is shared',
   'acct.attachShareWarnBody': 'Attaching makes this account visible to everyone in “{space}” — transactions included.',
+  'acct.attachReadersFrom': 'Readers get its transactions from {date} on and cannot see older ones; owners and contributors can.',
   'acct.saving': 'Saving Account',
   'acct.cashWallet': 'Cash Wallet',
   'acct.brokerage': 'Brokerage',

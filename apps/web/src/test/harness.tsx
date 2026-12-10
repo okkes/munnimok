@@ -93,7 +93,7 @@ export const USER_TEST_DB = `munni_user_${USER_TEST_SUB}`;
 
 export interface UserAppOptions {
   /** spaces the fake server owns; their rows arrive via the bootstrap pull. #505: `role` = the test user's role, named by the heads */
-  spaces?: { id: string; name: string; kind?: 'personal' | 'shared'; inviteLock?: 0 | 1; role?: 'owner' | 'contributor' | 'reader' }[];
+  spaces?: { id: string; name: string; kind?: 'personal' | 'shared'; inviteLock?: 0 | 1; role?: 'owner' | 'contributor' | 'reader'; historyStartDate?: string }[];
   /** the heads' role for any listed id, feeds too — the real server names a feed reached only through an attachment "reader" */
   roles?: Record<string, 'owner' | 'contributor' | 'reader'>;
   /** REST handlers keyed `${METHOD} ${pathname}` — everything unhandled is 404 */
@@ -115,6 +115,7 @@ const bootstrapSpaceOp = (space: NonNullable<UserAppOptions['spaces']>[number]) 
     periodType: 'month',
     periodDay: 1,
     ...(space.inviteLock !== undefined ? { inviteLock: space.inviteLock } : {}),
+    ...(space.historyStartDate ? { historyStartDate: space.historyStartDate } : {}),
   },
   hlc: '000000100-0000-server',
 });

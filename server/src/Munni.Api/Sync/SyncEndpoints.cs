@@ -10,15 +10,17 @@ public sealed record PushRequest(string ClientId, List<SyncOpDto> Ops);
 public sealed record PushResponse(long LastSeq, int Accepted, int Duplicates);
 // NextSince (#305): the last RETURNED op's seq, the honest page cursor; advancing to LatestSeq (the space head)
 // after a capped 1000-op page skipped everything in between for good
-public sealed record PullResponse(List<SyncOpDto> Ops, long LatestSeq, long NextSince);
+/// ReadableFrom: the first day of the feed's transactions this answer carries (null: all of them)
+public sealed record PullResponse(List<SyncOpDto> Ops, long LatestSeq, long NextSince, string? ReadableFrom = null);
 public sealed record BootstrapRow(string Entity, string EntityId, bool Deleted, JsonElement Data, Dictionary<string, string> FieldVersions);
 /// one page of a space's rows as they stand (#606): what a device without the space takes instead of replaying history
 /// LatestSeq is read before the page's rows: whatever is written meanwhile lies after the FIRST page's value,
 /// and the device pulls from there
-public sealed record BootstrapResponse(List<BootstrapRow> Rows, long LatestSeq, string? Next = null);
+public sealed record BootstrapResponse(List<BootstrapRow> Rows, long LatestSeq, string? Next = null, string? ReadableFrom = null);
 /// where one space stands: its head as the caller may pull it (capped for an archived feed) and the caller's role
-/// (#505: a device refuses its own writes where it may only read); a feed reached only through an attachment reads "reader"
-public sealed record SpaceHead(string SpaceId, long LatestSeq, string Role);
+/// (#505: a device refuses its own writes where it may only read); a feed reached only through an attachment reads "reader".
+/// ReadableFrom: a date moves in another space than the feed, so the feed's head never tells a device it moved
+public sealed record SpaceHead(string SpaceId, long LatestSeq, string Role, string? ReadableFrom = null);
 
 public static class SyncEndpoints
 {
@@ -52,13 +54,16 @@ public static class SyncEndpoints
         var userId = http.GetUserId();
         var roles = await db.SpaceMembers.Where(m => m.UserId == userId).ToDictionaryAsync(m => m.SpaceId, m => m.Role, StringComparer.Ordinal);
         var feedCaps = await Accounts.FeedAccess.ReadCapsAsync(db, userId);
+        var readableFrom = await Accounts.ReadableFrom.AllAsync(db, userId);
         var ids = roles.Keys.Union(feedCaps.Keys).ToList();
         var lastSeqs = await db.Spaces.Where(s => ids.Contains(s.Id)).Select(s => new { s.Id, s.LastSeq }).ToDictionaryAsync(s => s.Id, s => s.LastSeq);
         var heads = ids.Select(id =>
         {
             var member = roles.TryGetValue(id, out var role);
             var cap = member ? long.MaxValue : feedCaps[id];
-            return new SpaceHead(id, Math.Min(lastSeqs.GetValueOrDefault(id), cap), member ? role! : Social.SpaceRoles.Reader);
+            return new SpaceHead(
+                id, Math.Min(lastSeqs.GetValueOrDefault(id), cap), member ? role! : Social.SpaceRoles.Reader,
+                member ? null : readableFrom.GetValueOrDefault(id));
         }).ToList();
         return Results.Ok(heads);
     }
@@ -125,6 +130,7 @@ public static class SyncEndpoints
     private static async Task<IResult> Pull(string spaceId, long since, AppDbContext db, HttpContext http)
     {
         var cap = long.MaxValue;
+        string? readableFrom = null;
         var member = await RequireMember(spaceId, db, http);
         if (member is not null)
         {
@@ -132,26 +138,39 @@ public static class SyncEndpoints
             var feedCap = await Accounts.FeedAccess.ReadCapAsync(db, http.GetUserId(), spaceId);
             if (feedCap is null) return await DeniedAsync(spaceId, db, member);
             cap = feedCap.Value;
+            readableFrom = await Accounts.ReadableFrom.OfAsync(db, http.GetUserId(), spaceId);
         }
 
         var space = await db.Spaces.FindAsync(spaceId);
-        // the sizes first (#630): a photo or an invoice is one op, and a page of a thousand of them is no download —
-        // so the database hands over no more than the page that is sent
-        var sizes = await PullSizes(db, spaceId, since, cap).ToListAsync();
-        var fitting = Fitting(sizes.Select(s => s.Bytes), PullPageChars);
-        var ops = fitting == 0
-            ? []
-            : await db.SyncOps
-                .Where(o => o.SpaceId == spaceId && o.Seq > since && o.Seq <= sizes[fitting - 1].Seq)
-                .OrderBy(o => o.Seq)
-                .ToListAsync();
+        var (ops, nextSince) = await PageAsync(db, spaceId, since, cap, readableFrom);
         var dtos = ops.Select(o => new SyncOpDto(
             o.OpId, o.SpaceId, o.Entity, o.EntityId,
             JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(o.PayloadJson) ?? new(),
             o.Hlc, o.Deleted)).ToList();
         // archived readers must not chase a cursor beyond their cap
-        var nextSince = ops.Count > 0 ? ops[^1].Seq : since;
-        return Results.Ok(new PullResponse(dtos, Math.Min(space?.LastSeq ?? 0, cap), Math.Min(nextSince, cap)));
+        return Results.Ok(new PullResponse(dtos, Math.Min(space?.LastSeq ?? 0, cap), Math.Min(nextSince, cap), readableFrom));
+    }
+
+    // the sizes first (#630): a photo or an invoice is one op, and a page of a thousand of them is no download —
+    // so the database hands over no more than the page that is sent. A page whose rows are all before the reader's date
+    // is read past: an empty answer tells a device it has reached the head
+    private static async Task<(List<SyncOpRow> Ops, long NextSince)> PageAsync(AppDbContext db, string spaceId, long since, long cap, string? readableFrom)
+    {
+        var from = since;
+        while (true)
+        {
+            var sizes = await PullSizes(db, spaceId, from, cap).ToListAsync();
+            var fitting = Fitting(sizes.Select(s => s.Bytes), PullPageChars);
+            if (fitting == 0) return ([], from);
+            var ops = await db.SyncOps
+                .Where(o => o.SpaceId == spaceId && o.Seq > from && o.Seq <= sizes[fitting - 1].Seq)
+                .OrderBy(o => o.Seq)
+                .ToListAsync();
+            if (ops.Count == 0) return ([], from);
+            var shown = readableFrom is null ? ops : await Accounts.ReadableFrom.ShownAsync(db, spaceId, ops, readableFrom);
+            if (shown.Count > 0) return (shown, ops[^1].Seq);
+            from = ops[^1].Seq;
+        }
     }
 
     internal const int PullPageOps = 1000;
@@ -206,6 +225,7 @@ public static class SyncEndpoints
 
     private static async Task<IResult> Bootstrap(string spaceId, string? after, AppDbContext db, HttpContext http)
     {
+        string? readableFrom = null;
         var member = await RequireMember(spaceId, db, http);
         if (member is not null)
         {
@@ -214,6 +234,7 @@ public static class SyncEndpoints
             // rows as they stand cannot be cut off at the point an archived attachment reads up to: that
             // reader is told there is no snapshot for them, and pulls the capped history from its start
             if (feedCap != long.MaxValue) return Results.NoContent();
+            readableFrom = await Accounts.ReadableFrom.OfAsync(db, http.GetUserId(), spaceId);
         }
 
         (string Entity, string EntityId)? last = null;
@@ -231,12 +252,16 @@ public static class SyncEndpoints
         var fitting = Fitting(sizes.Take(SnapshotPageRows), SnapshotPageChars);
         var rows = fitting == 0 ? [] : await SnapshotRowsAfter(db, spaceId, last).Take(fitting).ToListAsync();
 
-        var page = rows.Select(row => new BootstrapRow(
-            row.Entity, row.EntityId, row.Deleted,
-            JsonSerializer.Deserialize<JsonElement>(row.DataJson),
-            JsonSerializer.Deserialize<Dictionary<string, string>>(row.FieldVersionsJson) ?? new())).ToList();
-        var next = page.Count > 0 && fitting < sizes.Count ? $"{page[^1].Entity}:{page[^1].EntityId}" : null;
-        return Results.Ok(new BootstrapResponse(page, head, next));
+        var page = rows
+            .Where(row => !Accounts.ReadableFrom.Hides(readableFrom, row.Entity, row.DataJson))
+            .Select(row => new BootstrapRow(
+                row.Entity, row.EntityId, row.Deleted,
+                JsonSerializer.Deserialize<JsonElement>(row.DataJson),
+                JsonSerializer.Deserialize<Dictionary<string, string>>(row.FieldVersionsJson) ?? new()))
+            .ToList();
+        // the cursor names the last row READ, so a page whose rows were all held back still leads on
+        var next = rows.Count > 0 && fitting < sizes.Count ? $"{rows[^1].Entity}:{rows[^1].EntityId}" : null;
+        return Results.Ok(new BootstrapResponse(page, head, next, readableFrom));
     }
 
     /// #615: an erased space answers 403 space-deleted; a device then drops its copy without a word of "removed"

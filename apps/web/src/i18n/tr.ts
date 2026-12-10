@@ -1024,6 +1024,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'acct.fundingAttachNote': 'Fonlama hesabı, karşı taraf olarak resmi tamamlar — para gönderdiğiniz ortak bir kasadır. İşlemleri bu alanda görünmez ve bakiyesi hiçbir yerde sayılmaz.',
   'acct.attachShareWarnTitle': 'Bu alan paylaşımlı',
   'acct.attachShareWarnBody': 'Bağlarsanız bu hesap “{space}” içindeki herkese görünür olur — işlemler dahil.',
+  'acct.attachReadersFrom': 'Okuyucular işlemleri {date} tarihinden itibaren alır ve daha eskilerini göremez; sahipler ve katkıda bulunanlar görebilir.',
   'acct.saving': 'Tasarruf Hesabı',
   'acct.cashWallet': 'Nakit Cüzdan',
   'acct.brokerage': 'Aracı Kurum',

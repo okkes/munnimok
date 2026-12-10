@@ -27,6 +27,8 @@ export interface SpaceHead {
   latestSeq: number;
   /** #505: the caller's role there ("reader" for a feed reached only through an attachment) */
   role?: string;
+  /** a feed this identity obtains only from a date: its transactions before it are never sent; absent or null: all */
+  readableFrom?: string | null;
 }
 
 /** transport to the sync server; demo/offline identities never get an engine */

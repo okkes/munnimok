@@ -161,13 +161,13 @@ describe('SpaceAccountsScreen (#284 reader gating · #308/#310 attach flow)', ()
     expect(screen.getByTestId('space-account-sheet-detach')).toBeTruthy();
   }, 25_000);
 
-  it('#310: an attach intent naming a candidate opens the FINAL step — pick list skipped; #308: the shared-space warning rides along', async () => {
+  it('#310: an attach intent naming a candidate opens the FINAL step — pick list skipped; #308: the shared-space warning rides along and says readers get nothing older than the space’s start', async () => {
     await seedRows();
     await seedCandidate();
     const { setSpaceAttachIntent } = await import('@/features/accounts/openHandoff');
     setSpaceAttachIntent('feedacct-2');
     renderAppAsUser('/spaces/s-user/accounts', {
-      spaces: [{ id: 's-user', name: 'Familie', kind: 'shared' }],
+      spaces: [{ id: 's-user', name: 'Familie', kind: 'shared', historyStartDate: '2026-09-01' }],
       api: apiWithCandidate('shared'),
     });
 
@@ -179,6 +179,9 @@ describe('SpaceAccountsScreen (#284 reader gating · #308/#310 attach flow)', ()
 
     const warn = await screen.findByTestId('space-attach-share-warn', {}, { timeout: 10_000 });
     expect(warn.textContent).toContain('Familie');
+    expect(screen.getByTestId('space-attach-readers-from').textContent).toBe(
+      'Readers get its transactions from 2026-09-01 on and cannot see older ones; owners and contributors can.',
+    );
   }, 20_000);
 
   it('#310: an already-attached target falls back to the plain pick list — where a manual pick still warns (#308)', async () => {

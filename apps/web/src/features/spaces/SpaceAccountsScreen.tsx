@@ -27,6 +27,7 @@ import { useMyRole } from './SpaceSharing';
 import { ReadOnlyNote } from './ReadOnlyNote';
 import { SharedSpaceBadge } from './SpaceSwitcher';
 import { takeSpaceAddAccountIntent } from './spaceAccountsHandoff';
+import { DEFAULT_HISTORY_MONTHS, isoMonthsAgo } from './spaceDefaults';
 import { linkEffectiveType, partyTypeOf, visibleAccounts } from '@/db/joined';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import type { AccountLinkRow, AccountRow, AccountType } from '@/db/types';
@@ -589,6 +590,10 @@ export function SpaceAccountsScreen() {
                     <p className="text-[13px] font-semibold text-ink">{t('acct.attachShareWarnTitle')}</p>
                     <p className="mt-0.5 text-[12px] leading-snug text-ink-2">
                       {t('acct.attachShareWarnBody', { space: space.name })}
+                    </p>
+                    {/* the server holds readers to the date the attach takes (the space's start); writers obtain the whole feed */}
+                    <p className="mt-1 text-[12px] leading-snug text-ink-2" data-testid="space-attach-readers-from">
+                      {t('acct.attachReadersFrom', { date: space.historyStartDate || isoMonthsAgo(DEFAULT_HISTORY_MONTHS) })}
                     </p>
                   </div>
                 </div>

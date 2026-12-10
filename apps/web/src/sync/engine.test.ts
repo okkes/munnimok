@@ -25,6 +25,7 @@ vi.mock('@/lib/perf', () => ({
 }));
 import { DEFAULT_PAUSE_MS, PUSH_CHARS, SyncEngine } from './engine';
 import { cursorKey, drainPull } from './drain';
+import { READABLE_FROM_KEY } from './readableFrom';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
@@ -81,6 +82,13 @@ class InMemoryServer implements SyncBackend {
   /** old servers predate the nextSince cursor — the client must survive */
   omitNextSince = false;
   pullCalls = 0;
+  /** a feed the device's identity obtains only from a date: no transaction row dated before it is sent, nor any op of one */
+  readableFrom = new Map<string, string>();
+  private hidden(spaceId: string, entity: string, entityId: string): boolean {
+    const from = this.readableFrom.get(spaceId);
+    const date = this.state.get(`${entity}:${entityId}`)?.date;
+    return entity === 'transaction' && !!from && typeof date === 'string' && date < from;
+  }
 
   async pull(spaceId: string, since: number): Promise<PullResult> {
     this.denied(spaceId);
@@ -88,9 +96,10 @@ class InMemoryServer implements SyncBackend {
     this.pullCalls++;
     this.pulledSpaces.push(spaceId);
     const all = this.ops.filter((o) => o.seq > since && o.spaceId === spaceId);
-    const page = all.slice(0, this.pageSize);
+    const read = all.slice(0, this.pageSize);
+    const page = read.filter((o) => !this.hidden(spaceId, o.entity, o.entityId));
     this.opsServed += page.length;
-    const nextSince = page.length > 0 ? page.at(-1)!.seq : since;
+    const nextSince = read.length > 0 ? read.at(-1)!.seq : since;
     return {
       ops: page,
       latestSeq: this.lastSeq,
@@ -117,7 +126,7 @@ class InMemoryServer implements SyncBackend {
     const keys = [...this.state.keys()].filter((key) => this.rowSpace.get(key) === spaceId && (after === undefined || key > after)).sort((a, b) => (a < b ? -1 : 1));
     const page = keys.slice(0, this.snapshotPage);
     return {
-      rows: page.map((key) => {
+      rows: page.filter((key) => !this.hidden(spaceId, key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1))).map((key) => {
         const { fieldVersions, deleted: _deleted, ...data } = this.state.get(key)!;
         const at = key.indexOf(':');
         return { entity: key.slice(0, at), entityId: key.slice(at + 1), data, fieldVersions };
@@ -139,6 +148,7 @@ class InMemoryServer implements SyncBackend {
       spaceId,
       latestSeq: Math.max(0, ...this.ops.filter((o) => o.spaceId === spaceId).map((o) => o.seq)),
       role: this.readerSpaces.has(spaceId) ? 'reader' : 'owner',
+      ...(this.readableFrom.has(spaceId) ? { readableFrom: this.readableFrom.get(spaceId) } : {}),
     }));
   }
 }
@@ -869,6 +879,65 @@ describe('SyncEngine', () => {
     await a.engine.syncAll();
     expect(await a.db.meta.get('parkedOps_s1')).toBeUndefined();
     expect(await a.db.spaces.get('s1')).toBeUndefined();
+  });
+
+  it('a reader’s device follows the date the server reads a feed from: a later one drops the older rows it holds, an earlier one fetches the feed again from its start', async () => {
+    let wa = 1_000_000;
+    let wb = 2_000_000;
+    const a = device('devA', () => ++wa, server);
+    const b = device('devB', () => ++wb, server);
+    dbs.push(a.db, b.db);
+    await a.repo.upsert('account', 'feed-1', 'acc-1', { name: 'Shared ING' });
+    await a.repo.upsert('transaction', 'feed-1', 'tx-old', { accountId: 'acc-1', date: '2025-03-01', amountCents: -1200 });
+    await a.repo.upsert('transaction', 'feed-1', 'tx-new', { accountId: 'acc-1', date: '2026-11-20', amountCents: -3400 });
+    await a.engine.syncAll();
+    // fetched whole before the server named a date
+    await b.engine.syncAll();
+    expect(await b.db.transactions.get('tx-old')).toBeDefined();
+
+    server.readableFrom.set('feed-1', '2026-11-01');
+    await b.engine.syncAll();
+    expect(await b.db.transactions.get('tx-old')).toBeUndefined();
+    expect(await b.db.transactions.get('tx-new')).toBeDefined();
+    expect(await b.db.accounts.get('acc-1')).toBeDefined();
+
+    // the feed's head did not move; the earlier date alone fetches it again
+    server.readableFrom.set('feed-1', '2025-01-01');
+    await b.engine.syncAll();
+    expect((await b.db.transactions.get('tx-old'))?.amountCents).toBe(-1200);
+
+    server.readableFrom.set('feed-1', '2026-11-01');
+    await b.engine.syncAll();
+    expect(await b.db.transactions.get('tx-old')).toBeUndefined();
+    // made a contributor: the server names no date, and the whole feed comes again
+    server.readableFrom.delete('feed-1');
+    await b.engine.syncAll();
+    expect(await b.db.transactions.get('tx-old')).toBeDefined();
+  });
+
+  it('the first date a device hears for a feed fetches it again once: an older app never followed a date that moved earlier', async () => {
+    let wa = 1_000_000;
+    let wb = 2_000_000;
+    const a = device('devA', () => ++wa, server);
+    const b = device('devB', () => ++wb, server);
+    dbs.push(a.db, b.db);
+    await a.repo.upsert('account', 'feed-1', 'acc-1', { name: 'Shared ING' });
+    await a.repo.upsert('transaction', 'feed-1', 'tx-old', { accountId: 'acc-1', date: '2025-03-01', amountCents: -1200 });
+    await a.repo.upsert('transaction', 'feed-1', 'tx-mid', { accountId: 'acc-1', date: '2026-06-01', amountCents: -2300 });
+    await a.engine.syncAll();
+    await b.engine.syncAll();
+    // an older app's store: no date ever written, and a row it never got while the date stood later, its cursor at the head
+    await b.db.meta.delete(READABLE_FROM_KEY);
+    await b.db.transactions.delete('tx-mid');
+
+    server.readableFrom.set('feed-1', '2026-01-01');
+    await b.engine.syncAll();
+    expect((await b.db.transactions.get('tx-mid'))?.amountCents).toBe(-2300);
+    expect(await b.db.transactions.get('tx-old')).toBeUndefined();
+
+    server.pulledSpaces = [];
+    await b.engine.syncAll();
+    expect(server.pulledSpaces).not.toContain('feed-1');
   });
 
   it('feed data of a space the server no longer grants is purged (left-space ghost accounts)', async () => {
