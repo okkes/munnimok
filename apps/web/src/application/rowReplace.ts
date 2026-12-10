@@ -1,10 +1,13 @@
+import { v5 as uuidv5 } from 'uuid';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import { historyTransactions, isShownRow, spaceAccountLinks } from '@/db/joined';
+import { asSpaceAccount, historyTransactions, isShownRow, spaceAccountLinks } from '@/db/joined';
 import type { SpaceTx } from '@/db/joined';
 import type { AccountRow, StoredCarry, TransactionRow } from '@/db/types';
 import { CARD_MATCH_DAYS, isIngCardRow, matchRows } from '@/domain/rowMatch';
 import { cursorKey } from '@/sync/drain';
+import { logActivityOnce } from './activity';
+import { appendNotification } from './notifications';
 import { carry, carryRecordOf, personsKeys, storyIn, uncarry } from './rowCarry';
 
 // a replacement is marked once, on the raw row in its feed, by someone who may write that feed; every space that shows
@@ -123,14 +126,43 @@ export async function settleReplacedRows(store: StorageBackend, repo: Repo): Pro
   const bySpace = new Map<string, SpaceSettled>();
   let carried = 0;
   let released = 0;
-  for (const space of (await store.allRows('space')).filter((s) => s.deleted === 0 && !!s.kind && repo.canWrite(s.id))) {
+  const spaces = (await store.allRows('space')).filter((s) => s.deleted === 0 && !!s.kind);
+  for (const space of spaces.filter((s) => repo.canWrite(s.id))) {
     const settled = await settleSpace(store, derived, space.id);
     if (settled.carried.length + settled.released.length === 0) continue;
     bySpace.set(space.id, settled);
     carried += settled.carried.length;
     released += settled.released.length;
+    await recordSettled(store, derived, space.id, settled);
   }
+  for (const space of spaces) await notifyReplaced(store, space.id);
   return { carried, released, bySpace };
+}
+
+const EVENT_NS = '7d1e4b6a-2c93-4f58-b0a7-9e3c5d8f1a26';
+
+/** one history line per space and event, whichever of its writers' devices moved the work */
+async function recordSettled(store: StorageBackend, repo: Repo, spaceId: string, { carried, released }: SpaceSettled): Promise<void> {
+  const eventId = (what: string, ids: readonly string[]) => uuidv5(`${what}:${spaceId}:${[...ids].sort((a, b) => a.localeCompare(b)).join(',')}`, EVENT_NS);
+  if (carried.length > 0) await logActivityOnce(store, repo, spaceId, eventId('replaced', carried), 'rowsReplaced', String(carried.length));
+  if (released.length > 0) await logActivityOnce(store, repo, spaceId, eventId('restored', released), 'rowsRestored', String(released.length));
+}
+
+/** each member's device says once per space and pair of accounts that the older copies are hidden — a space the person
+ *  only reads included */
+async function notifyReplaced(store: StorageBackend, spaceId: string): Promise<void> {
+  // one replacing account per replaced one is enough to name: a row of each is read, not all of them
+  const pairs = new Map<string, string>();
+  for (const row of await rowsOfSpace(store, spaceId)) {
+    if (!row.replacedBy || pairs.has(row.accountId)) continue;
+    const to = await store.get('transaction', row.replacedBy);
+    if (to) pairs.set(row.accountId, to.accountId);
+  }
+  const nameOf = async (accountId: string) => (await asSpaceAccount(store, spaceId, await store.get('account', accountId)))?.name ?? '';
+  for (const [fromAccountId, toAccountId] of pairs) {
+    const names = { from: await nameOf(fromAccountId), to: await nameOf(toAccountId) };
+    await appendNotification(store, 'rowsReplaced', { spaceId, ...names }, `${spaceId}:${fromAccountId}>${toAccountId}`);
+  }
 }
 
 let running = false;

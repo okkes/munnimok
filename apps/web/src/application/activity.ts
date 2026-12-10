@@ -24,13 +24,30 @@ export async function logActivity(
   detail?: string,
   figures?: ActivityFigures,
 ): Promise<void> {
+  await writeActivity(store, repo, spaceId, repo.newId(), kind, detail, figures);
+}
+
+/** a line every device of the space may write for the same event: one id, so the space keeps one line */
+export async function logActivityOnce(store: StorageBackend, repo: Repo, spaceId: string, id: string, kind: string, detail?: string): Promise<void> {
+  await writeActivity(store, repo, spaceId, id, kind, detail);
+}
+
+async function writeActivity(
+  store: StorageBackend,
+  repo: Repo,
+  spaceId: string,
+  id: string,
+  kind: string,
+  detail?: string,
+  figures?: ActivityFigures,
+): Promise<void> {
   try {
     const profile = (await store.metaGet('profile'))?.value as { name?: string } | undefined;
     // actor: profile name, else the offline profile's; the sub lets other devices render "You"
     const identity = useSession.getState().identity;
     const actorName =
       profile?.name ?? (identity?.kind === 'offline' ? offlineProfileName(identity.profileId) : undefined);
-    await repo.upsert('activity', spaceId, repo.newId(), {
+    await repo.upsert('activity', spaceId, id, {
       kind,
       ...(actorName ? { actorName } : {}),
       ...(identity?.kind === 'user' ? { actorSub: identity.sub } : {}),

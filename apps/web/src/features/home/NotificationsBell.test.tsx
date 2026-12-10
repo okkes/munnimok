@@ -155,6 +155,27 @@ describe('NotificationsBell (user identity)', () => {
     await screen.findByTestId('screen-insights', {}, { timeout: 5000 });
   }, 15_000);
 
+  it('rows another source replaced: the bell names the account they came from and the one that tells them now', async () => {
+    const store = new DexieBackend(new MunniDB(USER_TEST_DB));
+    await appendNotification(store, 'rowsReplaced', { spaceId: 's-user', from: 'File · 0001', to: 'Bank · 0001' }, 's-user:a>b');
+    await store.metaPut('whatsNewSeenVersion', latestWhatsNewVersion());
+    await store.metaPut('activeSpaceId', 's-user');
+    const [entry] = await readInbox(store);
+    store.close();
+
+    renderAppAsUser('/home', {
+      spaces: [{ id: 's-user', name: 'Personal' }],
+      api: {
+        'GET /friends': () => ({ friends: [], sentPending: [], receivedPending: [] }),
+        'GET /me/invites': () => [],
+      },
+    });
+    await screen.findByTestId('screen-home');
+    fireEvent.click(await screen.findByTestId('home-notifications'));
+    const row = await screen.findByTestId(`notif-inbox-${entry.id}`, {}, { timeout: 5000 });
+    expect(row.textContent).toContain('Transactions of File · 0001 are now told by Bank · 0001');
+  }, 15_000);
+
   it('#640: a failed sync is in the bell with the party and the reason, and opens the screen its connection is on', async () => {
     const store = new DexieBackend(new MunniDB(USER_TEST_DB));
     const failed = { code: 'provider_changed', messageKey: 'connect.error.provider_changed', userAction: 'none' };
