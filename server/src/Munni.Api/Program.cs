@@ -231,6 +231,11 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     // the source each holder brought to each bank account, for the holders the feeds already had, once per database
     await Munni.Api.Accounts.AccountSourceFold.RunOnceAsync(
         migrated, Munni.Api.Connectors.ConnectorRunPlaces.From(scope.ServiceProvider), app.Logger, CancellationToken.None);
+    // people's connections to stand-in parties are counted for the operator, never changed — every start
+    if (app.Services.GetService<Munni.Api.Connectors.ConnectorOptions>() is { } connectorOptions)
+    {
+        await Munni.Api.Connectors.StandInConnections.CountAsync(migrated, connectorOptions.OfferFixtures, app.Logger, CancellationToken.None);
+    }
 }
 
 app.UseSecurityHeaders();

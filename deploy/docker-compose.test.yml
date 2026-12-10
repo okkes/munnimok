@@ -11,6 +11,8 @@ services:
       Db__AutoMigrate: "true"
       Auth__TestMode: "true"
       Cors__Origins__0: http://localhost:5174
+      # read only once a control plane is configured here: the stand-in banks and shops are a test stack's to offer
+      Connectors__OfferFixtures: "true"
     ports:
       # 8181: the full local stack owns 8180
       - "8181:8080"

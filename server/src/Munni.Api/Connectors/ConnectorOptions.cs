@@ -34,7 +34,8 @@ public sealed class ConnectorOptions
     // the connector's own interval guards the parties, this one guards the relay
     public int SyncsPerHour { get; set; } = 60;
 
-    // off: no stand-in party is offered and the relay refuses to sign one in; the lab bench reaches them either way (#526)
+    // off: people are offered no stand-in party and may neither sign in to nor sync one; the lab bench and canaries
+    // reach them either way. The wizard turns it on everywhere but production
     public bool OfferFixtures { get; set; }
 
     // above the control plane's own 25 s window, after which a fetch answers 202

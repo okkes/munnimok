@@ -465,7 +465,9 @@ ${corsOrigins(s).map((o, i) => `      Cors__Origins__${i}: ${o}`).join('\n')}
       Connectors__M2mAppId: \${CONNECTOR_M2M_APP_ID:-}
       Connectors__M2mAppSecret: \${CONNECTOR_M2M_APP_SECRET:-}
       Connectors__SubjectSalt: \${CONNECTOR_SUBJECT_SALT}
-      Connectors__AgentPublicUrl: ${s.urls.connector}/` : ''}
+      Connectors__AgentPublicUrl: ${s.urls.connector}/
+      # the stand-in banks and shops: people may connect them only where nobody's real ledger is; the lab reaches them everywhere
+      Connectors__OfferFixtures: "${s.appChannel === 'production' ? 'false' : 'true'}"` : ''}
     ports:
       - "${p.api}:8080"
     depends_on:

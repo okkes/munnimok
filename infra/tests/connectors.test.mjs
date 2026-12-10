@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scratchPlatforms, DOMAIN } from './fixture.mjs';
+import { scratchPlatforms, DOMAIN, PLATFORMS } from './fixture.mjs';
 
 const fx = scratchPlatforms();
 const { renderStack, templatePlaceholders } = await import('../modules/render.mjs');
@@ -110,6 +110,20 @@ test('on this computer the control plane fetches its Logto in-network over http 
     }
   } finally {
     fx.writeEnv('lcl', { env: 'dev', slot: 1, channel: 'dev' });
+  }
+});
+
+test('people are offered the stand-in banks and shops everywhere but production: a production api is rendered with them off, every other with them on', () => {
+  const lclValues = { POSTGRES_PASSWORD: 'pg', CONNECTOR_SEAL_KEY_K1: 'seal', CONNECTOR_ENROLLMENT_HMAC: 'hmac', CONNECTOR_SUBJECT_SALT: 'salt', CONNECTOR_FLEET_CODE: 'AGNT-AAAA-BBBB' };
+  for (const [platform, env, offered] of [['nas', 'staging', '"true"'], ['nas', 'prod', '"false"'], ['lcl', 'dev', '"true"'], ['lcl', 'prod', '"false"']]) {
+    const original = PLATFORMS[platform].envs[env];
+    withConnectors(platform, env, original);
+    try {
+      const { compose } = render(`munni-${platform}-${env}`, platform === 'lcl' ? lclValues : undefined);
+      assert.equal(envOf(block(compose, `api-${env}`)).Connectors__OfferFixtures, offered, `${platform} ${env}`);
+    } finally {
+      fx.writeEnv(platform, original);
+    }
   }
 });
 
