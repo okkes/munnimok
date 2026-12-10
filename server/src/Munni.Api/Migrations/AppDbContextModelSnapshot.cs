@@ -17,7 +17,7 @@ namespace Munni.Api.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -201,6 +201,27 @@ namespace Munni.Api.Migrations
                         .IsUnique();
 
                     b.ToTable("SpaceStoreLinks");
+                });
+
+            modelBuilder.Entity("Munni.Api.Connectors.BankFetchDay", b =>
+                {
+                    b.Property<string>("Provider")
+                        .HasColumnType("text");
+
+                    b.Property<string>("AccountRef")
+                        .HasColumnType("text");
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date");
+
+                    b.Property<int>("Count")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Provider", "AccountRef", "Day");
+
+                    b.HasIndex("Day");
+
+                    b.ToTable("BankFetchDays");
                 });
 
             modelBuilder.Entity("Munni.Api.Connectors.ConnectorAccountRef", b =>

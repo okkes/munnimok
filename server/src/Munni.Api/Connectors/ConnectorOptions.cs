@@ -34,6 +34,10 @@ public sealed class ConnectorOptions
     // the connector's own interval guards the parties, this one guards the relay
     public int SyncsPerHour { get; set; } = 60;
 
+    // the open-banking aggregators' banks allow as few as four fetches per account per day: the scheduler's runs
+    // (at connect, nightly, older history) stay within it, the device never fetches such a party
+    public int BankRunsPerDay { get; set; } = 4;
+
     // off: no stand-in party is offered and the relay refuses to sign one in; the lab bench reaches them either way (#526)
     public bool OfferFixtures { get; set; }
 

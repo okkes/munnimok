@@ -1,0 +1,174 @@
+using System.Diagnostics;
+using BankConnector.Adapters.MockBank;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Munni.Api.Accounts;
+using Munni.Api.Connectors;
+
+namespace Munni.Api.Tests.Connectors;
+
+/// <summary>The four fetches a day a bank behind an aggregator may allow per account.</summary>
+public sealed class BankBudgetApiFactory : ConnectorApiFactory
+{
+    protected override int BankRunsPerDay => 4;
+}
+
+/// <summary>
+/// #238: a party whose banks allow a handful of fetches per account a day is fetched by the relay's scheduler alone,
+/// which counts every run on the bank's own day (Amsterdam for the stand-in aggregator's Dutch accounts).
+/// Every test starts alone: the scheduler runs whatever session is due, and the stand-in hands everyone the same IBANs.
+/// </summary>
+public class ConnectorFetchBudgetTests(BankBudgetApiFactory factory) : IClassFixture<BankBudgetApiFactory>
+{
+    private static readonly string CurrentRef = ImportIds.Normalize(MockBankLedger.CurrentIban);
+
+    private sealed class CapturingLogger : ILogger<ConnectorScheduleService>
+    {
+        public List<string> Lines { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Lines.Add(formatter(state, exception));
+    }
+
+    // the control plane holds a session's scheduled fetches 20 real hours apart, so these nights start from a run
+    // said to have happened the night before rather than from one the scheduler made seconds ago
+    [Fact]
+    public async Task A_night_makes_one_run_and_the_older_history_takes_a_run_of_its_own_after_it()
+    {
+        Alone();
+        var (sessionId, _) = await ConsentConnect.ConnectAsync(factory, "budget-night", "conn-budget-night");
+        var night = new DateTimeOffset(2026, 9, 30, 1, 0, 0, TimeSpan.Zero);   // 03:00 in Amsterdam, the party's hour
+        var day = new DateOnly(2026, 9, 30);
+        var clock = new ConnectorUnitTests.TestClock(night);
+        var scheduler = Scheduler(clock);
+        Patch(sessionId, row =>
+        {
+            row.LastScheduledSyncAt = night.AddDays(-1);
+            row.BackfillUntil = day.AddDays(-200);   // what a partial first pass leaves
+        });
+
+        Assert.Equal(1, await scheduler.RunOnceAsync(CancellationToken.None));
+        var after = Session(sessionId);
+        Assert.Null(after.LastScheduleError);
+        Assert.NotNull(after.BackfillUntil);   // the night fetched once; the older history waits
+        Assert.Equal(1, Spent(day));
+
+        clock.Advance(TimeSpan.FromHours(1));
+        Assert.Equal(1, await scheduler.RunOnceAsync(CancellationToken.None));   // the older pass, a run of its own
+        Assert.Null(Session(sessionId).BackfillUntil);
+        Assert.Equal(2, Spent(day));
+
+        clock.Advance(TimeSpan.FromHours(1));
+        Assert.Equal(0, await scheduler.RunOnceAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task The_older_history_never_takes_the_second_half_of_a_banks_day()
+    {
+        Alone();
+        var (sessionId, _) = await ConsentConnect.ConnectAsync(factory, "budget-half", "conn-budget-half");
+        var night = new DateTimeOffset(2026, 11, 4, 2, 0, 0, TimeSpan.Zero);   // 03:00 in Amsterdam, winter time
+        var day = new DateOnly(2026, 11, 4);
+        var clock = new ConnectorUnitTests.TestClock(night);
+        var scheduler = Scheduler(clock);
+        Patch(sessionId, row =>
+        {
+            row.LastScheduledSyncAt = night.AddDays(-1);
+            row.BackfillUntil = new DateOnly(2026, 3, 1);
+        });
+
+        Assert.Equal(1, await scheduler.RunOnceAsync(CancellationToken.None));
+        Assert.Null(Session(sessionId).LastScheduleError);
+        // a reconnect spent another run on the same account that day
+        factory.Write(db => db.BankFetchDays.Single(d => d.AccountRef == CurrentRef && d.Day == day).Count = 2);
+
+        clock.Advance(TimeSpan.FromHours(1));
+        Assert.Equal(0, await scheduler.RunOnceAsync(CancellationToken.None));
+        Assert.NotNull(Session(sessionId).BackfillUntil);
+    }
+
+    [Fact]
+    public async Task A_night_over_the_days_budget_waits_for_the_banks_next_day_and_the_log_holds_counts_only()
+    {
+        Alone();
+        var (sessionId, userId) = await ConsentConnect.ConnectAsync(factory, "budget-spent", "conn-budget-spent");
+        var night = new DateTimeOffset(2026, 10, 14, 1, 0, 0, TimeSpan.Zero);   // 03:00 in Amsterdam, summer time
+        var day = new DateOnly(2026, 10, 14);
+        var clock = new ConnectorUnitTests.TestClock(night.AddDays(-1));
+        var log = new CapturingLogger();
+        var scheduler = Scheduler(clock, log);
+        var longAgo = new DateOnly(2026, 10, 1);
+        factory.Write(db => db.BankFetchDays.Add(new BankFetchDay { Provider = ConsentConnect.Provider, AccountRef = CurrentRef, Day = longAgo, Count = 3 }));
+        Assert.Equal(1, await scheduler.RunOnceAsync(CancellationToken.None));   // the connect's own fetch counts too
+        Assert.Equal(1, Spent(day.AddDays(-1)));
+        Assert.Equal(0, Spent(longAgo));   // past days are pruned
+
+        factory.Write(db => db.BankFetchDays.Add(new BankFetchDay { Provider = ConsentConnect.Provider, AccountRef = CurrentRef, Day = day, Count = 4 }));
+        clock.Advance(TimeSpan.FromDays(1));
+        Assert.Equal(0, await scheduler.RunOnceAsync(CancellationToken.None));
+
+        var row = Session(sessionId);
+        Assert.Equal(night.AddDays(-1), row.LastScheduledSyncAt);
+        Assert.Equal(new DateTimeOffset(2026, 10, 14, 22, 0, 0, TimeSpan.Zero), row.ScheduleNotBefore);   // midnight in Amsterdam
+        var line = Assert.Single(log.Lines, l => l.Contains("waits for the bank's next day", StringComparison.Ordinal));
+        Assert.Contains("4 of 4", line, StringComparison.Ordinal);
+        Assert.DoesNotContain(CurrentRef, line, StringComparison.Ordinal);
+        Assert.DoesNotContain(userId.ToString(), line, StringComparison.Ordinal);
+
+        clock.Advance(TimeSpan.FromDays(1));
+        Assert.Equal(1, await scheduler.RunOnceAsync(CancellationToken.None));
+        Assert.Equal(1, Spent(day.AddDays(1)));
+    }
+
+    [Fact]
+    public async Task A_kept_consent_wakes_the_scheduler_and_a_wake_runs_a_cycle_before_the_hour()
+    {
+        Alone();
+        var hosted = factory.Services.GetRequiredService<ConnectorScheduleService>();
+        var before = hosted.Wakes;
+        await ConsentConnect.ConnectAsync(factory, "budget-wake", "conn-budget-wake");
+        Assert.True(hosted.Wakes > before, "the kept consent asked for its first fetch");
+
+        using var loop = Scheduler(TimeProvider.System);
+        loop.StartDelay = TimeSpan.Zero;
+        await loop.StartAsync(CancellationToken.None);
+        await UntilAsync(() => loop.Cycles >= 1);
+        loop.Wake();
+        await UntilAsync(() => loop.Cycles >= 2);
+        await loop.StopAsync(CancellationToken.None);
+    }
+
+    private ConnectorScheduleService Scheduler(TimeProvider clock, ILogger<ConnectorScheduleService>? log = null) =>
+        new(factory.Services.GetRequiredService<IServiceScopeFactory>(), clock, log ?? NullLogger<ConnectorScheduleService>.Instance);
+
+    private void Alone() => factory.Write(db =>
+    {
+        db.ConnectorSessions.RemoveRange(db.ConnectorSessions);
+        db.BankFetchDays.RemoveRange(db.BankFetchDays);
+    });
+
+    private int Spent(DateOnly day) => factory.Read(db => db.BankFetchDays
+        .Where(d => d.Provider == ConsentConnect.Provider && d.AccountRef == CurrentRef && d.Day == day)
+        .Select(d => d.Count)
+        .SingleOrDefault());
+
+    private ConnectorSession Session(string sessionId) => factory.Read(db => db.ConnectorSessions.Single(s => s.Id == sessionId));
+
+    private void Patch(string sessionId, Action<ConnectorSession> patch) =>
+        factory.Write(db => patch(db.ConnectorSessions.Single(s => s.Id == sessionId)));
+
+    private static async Task UntilAsync(Func<bool> condition)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!condition())
+        {
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), "the condition never held");
+            await Task.Delay(50);
+        }
+    }
+}
