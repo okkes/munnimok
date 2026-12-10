@@ -12,9 +12,10 @@ public static class ApiProtocol
     // v5 (#606): GET /sync/{space}/bootstrap answers in pages — a v5 client takes them for a space it does not hold yet
     // v6 (#630): a receipt's photo and invoices are receiptFile rows, the receipt names them
     // v7 (#648): a receipt lives in its connection's feed (or the scans feed) and a space's link only names it
-    public const int Version = 7;
-    /// <summary>oldest client protocol this server still speaks — v7: a v6
-    /// client looks for receipts in the one feed they left, reads a link as
-    /// a copy it no longer is, and writes new copies back</summary>
-    public const int MinClient = 7;
+    // v8: a bank behind an aggregator is fetched by the relay alone, within the bank's daily budget
+    public const int Version = 8;
+    /// <summary>oldest client protocol this server still speaks — v8: a v7
+    /// client fetches an aggregator's banks from the device, which the relay
+    /// now refuses, and offers a Sync now that does nothing</summary>
+    public const int MinClient = 8;
 }
