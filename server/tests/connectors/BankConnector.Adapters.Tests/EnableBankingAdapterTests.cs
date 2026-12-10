@@ -290,26 +290,30 @@ public sealed class EnableBankingAdapterTests
     }
 
     /// <summary>
-    /// A bank allows a handful of balance reads per account per day, and an older pass is after transactions
-    /// only: it leaves the balance to the regular pass, which would otherwise be refused it.
+    /// A bank allows a handful of reads per account per day and counts each endpoint: a pass reads the balance
+    /// once, with the accounts, and the transactions (a regular pass's or an older one's) leave it out.
     /// </summary>
     [Fact]
-    public async Task An_older_pass_spends_no_balance_read()
+    public async Task A_pass_reads_the_balance_once_with_the_accounts()
     {
         var wire = Wire();
+        var adapter = Adapter();
+
         using var ctx = new FakeJobContext(wire) { Material = Consent() };
-        var request = new ResourceRequest { ResourceId = "transactions", Since = new DateOnly(2026, 9, 1), Until = new DateOnly(2026, 9, 25) };
-
-        var older = await Adapter().FetchAsync(ctx, request, CancellationToken.None);
-
-        Assert.Equal(0, wire.Count("GET", "/accounts/u1/balances"));
-        Assert.Null(Assert.Single(older.Accounts).Balance);
-        Assert.NotEmpty(older.Transactions);
+        var accounts = await adapter.FetchAsync(ctx, new ResourceRequest { ResourceId = "accounts" }, CancellationToken.None);
+        Assert.Equal(25_010, Assert.Single(accounts.Accounts).Balance?.Amount.Value);
 
         using var regular = new FakeJobContext(wire) { Material = Consent() };
-        var current = await Adapter().FetchAsync(regular, new ResourceRequest { ResourceId = "transactions", Since = new DateOnly(2026, 9, 10) }, CancellationToken.None);
+        var current = await adapter.FetchAsync(regular, new ResourceRequest { ResourceId = "transactions", Since = new DateOnly(2026, 9, 10) }, CancellationToken.None);
+        Assert.Null(Assert.Single(current.Accounts).Balance);
+
+        using var older = new FakeJobContext(wire) { Material = Consent() };
+        var request = new ResourceRequest { ResourceId = "transactions", Since = new DateOnly(2026, 9, 1), Until = new DateOnly(2026, 9, 25) };
+        var backfill = await adapter.FetchAsync(older, request, CancellationToken.None);
+        Assert.Null(Assert.Single(backfill.Accounts).Balance);
+        Assert.NotEmpty(backfill.Transactions);
+
         Assert.Equal(1, wire.Count("GET", "/accounts/u1/balances"));
-        Assert.Equal(25_010, Assert.Single(current.Accounts).Balance?.Amount.Value);
     }
 
     [Fact]
