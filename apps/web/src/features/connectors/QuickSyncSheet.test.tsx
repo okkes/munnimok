@@ -122,9 +122,13 @@ describe('the quick sync on Home (#548)', () => {
     const row = await backend.connectorConnGet('c-shop');
     await backend.connectorConnPut({ ...row!, refreshedAt: new Date().toISOString() });
     db.close();
-    // the write reaches the sheet through the database's change feed, which a loaded run delivers late
+    // Home's button and the sheet each read the change on their own: whichever answers first, the open sheet stays
     expect((await screen.findByTestId('quick-sync-none', {}, { timeout: 12_000 })).textContent).toContain('Nothing needs you right now');
     expect(screen.queryByTestId('quick-sync-c-shop')).toBeNull();
+    // closed, the sheet is gone and so is the button that nothing asks for any more
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('home-quick-sync')).toBeNull(), { timeout: 5000 });
+    expect(screen.queryByTestId('quick-sync-none')).toBeNull();
   }, 25_000);
 
   it('Home offers no quick sync to someone whose connections all sync by themselves — the cache that knows every party answers without a call', async () => {
