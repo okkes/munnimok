@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useLang } from '@/i18n';
+import { hasCategory } from '@/domain/catalog';
 import { catParts, useCategories } from '@/features/categories/useCategories';
 import { fmtCents } from '@/lib/money';
 import { Icon } from '@/ui/Icon';
@@ -42,6 +43,8 @@ export function ReceiptItems({
   limit?: number;
 }>) {
   const { t, lang } = useLang();
+  // a receipt is seen from every space that reads its feed; a line's category may be another space's own
+  const cats = useCategories();
   const [all, setAll] = useState(false);
   const money = (cents: number) => fmtCents(cents, currency, lang);
   const id = (suffix: string): string => `${testIdPrefix}-${suffix}`;
@@ -55,7 +58,7 @@ export function ReceiptItems({
           <span className="min-w-0 flex-1 text-ink">
             {item.name}
             {/* #567: the reader's suggestion — the transaction's own split stays the truth */}
-            {item.catId && <CatPath catId={item.catId} testId={id(`item-cat-${index}`)} className="flex text-[11px] text-ink-4" />}
+            {item.catId && hasCategory(cats, item.catId) && <CatPath catId={item.catId} testId={id(`item-cat-${index}`)} className="flex text-[11px] text-ink-4" />}
             {!!item.discountCents && (
               <span className="block text-[11px] text-ink-4" data-testid={id(`item-discount-${index}`)}>
                 {[money(item.discountCents), item.discountLabel].filter(Boolean).join(' · ')}

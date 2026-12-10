@@ -98,8 +98,9 @@ Every question the party asks is rendered by its typed kind
 | --- | --- | --- |
 | `mfa_code` | a code field, the delivery (sms · authenticator · email · app), the countdown | the code |
 | `code_display` | the code to enter at the party | "I entered it" |
-| `qr_display` | the picture, fetched through the relay | "I approved it" |
-| `app_approval` | a waiting card | "I approved it" |
+| `qr_display` | the picture, fetched through the relay, and a waiting line | none — the run sees the scan land on the party's page (DUO) |
+| `app_approval` | a waiting card naming the party's app, until when munni waits (the challenge's expiry), and *Stop and try again*; once the run's step moves past `awaiting_human` under the raised card, *Approval received — finishing the sign-in at {party}…* | none — the run watches the party's own page and moves on by itself (ING: the overview's transactions call, up to four minutes); a refusal in the app is nothing it can see, so *Stop and try again* cancels the sign-in and brings the form back, and a sign-in that ends while it waited says how long munni waited and what may have happened (`approvalInApp`, #720) |
+| `app_approval`, prompt `connect.challenge.captcha_in_browser` | a check in a browser window | "I passed the check — continue": during a fetch the run cannot see the check pass (Amazon's `NoRedirect`), so the person's word carries it on |
 | `image`, text | the picture and a field | the text |
 | `image`, taps | the picture; every tap marks a point | `tap.v1:x,y;…;submit`, or `tap.v1:` for "none match" |
 | `select_option` | the options | the option's value |

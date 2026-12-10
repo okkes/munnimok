@@ -321,6 +321,10 @@ public sealed class IngAdapterTests
         Assert.NotNull(result.Material.StorageState);
         Assert.Single(ctx.Asked);
 
+        // the step after the wait is what tells the person, under the card still raised, that the approval was seen
+        var steps = ctx.Steps.ToList();
+        Assert.True(steps.LastIndexOf(JobStep.AwaitingHuman) < steps.IndexOf(JobStep.Finalizing), string.Join(",", steps));
+
         // cancelled, not dropped: the platform releases the job's budget park on this unwind
         // awaited, since the cancelled wait resumes on the thread pool and reading the counter straight away races it
         Assert.True(await ctx.AbandonedAsync(), "the challenge was never cancelled by its asker");
@@ -452,6 +456,9 @@ public sealed class IngAdapterTests
         Assert.Equal(ErrorCode.InvalidCredentials, refused.Code);
         Assert.Contains("Log in bij Mijn ING", refused.Message, StringComparison.Ordinal);
 
+        // the card was answered at once (a tap before approving) and the run still waited on ING's own page; no step says
+        // an approval was seen, as none was
+        Assert.DoesNotContain(JobStep.Finalizing, ctx.Steps);
         Assert.Equal(1, portal.Watched);
         Assert.Equal([Options.OverviewUrl], portal.Visited);
 

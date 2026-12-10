@@ -181,6 +181,13 @@ describe('reading a receipt photo', () => {
     renderWithData(<ReceiptBody receipt={{ ...row, itemCats: { 'steak pack': 'groceryMeat', 'bean jar': '', 'crumb tart': 'groceries' } }} currency="EUR" />);
     expect((await screen.findByTestId('receipt-none-fits')).textContent).toBe('No category fits 1 line. Pick one for it under Apply categories on the transaction.');
 
+    // a category of another space's own is not this space's: the line shows none, never "Uncategorized"
+    cleanup();
+    const elsewhere = { ...row, items: [{ name: 'Steak Pack', totalCents: 499, catId: 'c-other-space' }, ...row.items!.slice(1)] } as ReceiptRow;
+    renderWithData(<ReceiptBody receipt={elsewhere} currency="EUR" />);
+    await screen.findByTestId('receipt-none-fits');
+    expect(screen.queryByTestId('receipt-item-cat-0')).toBeNull();
+
     // said for another list: it is asked again, so nothing is told yet
     cleanup();
     renderWithData(<ReceiptBody receipt={{ ...row, itemCatsFor: ['list-b'] }} currency="EUR" />);

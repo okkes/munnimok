@@ -17,6 +17,9 @@ export interface ReceiptReadOutcome {
   /** the shop and the day as printed — a receipt kept without a transaction has no other source for them */
   merchant?: string;
   date?: string;
+  /** #726: what tells two equal purchases apart */
+  time?: string;
+  number?: string;
 }
 
 export function useReadCategories(): ReadCategory[] {
@@ -60,6 +63,8 @@ const outcomeOf = (receipt: ReadReceipt): ReceiptReadOutcome => ({
   ...(receipt.currency ? { currency: receipt.currency } : {}),
   ...(receipt.merchant ? { merchant: receipt.merchant } : {}),
   ...(receipt.date ? { date: receipt.date } : {}),
+  ...(receipt.time ? { time: receipt.time } : {}),
+  ...(receipt.number ? { number: receipt.number } : {}),
 });
 
 /** what a reading that came to nothing says; nothing for one that worked */

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from '@tanstack/react-router';
+import { useNavigate, useSearch } from '@tanstack/react-router';
 import { useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
@@ -27,7 +27,7 @@ import { CategoriseDoor, PhotoCleanupDoor, ShareScansDoor } from './ReceiptDoors
 import { uncategorisedNames } from '@/domain/receiptCats';
 import { useReadListKey } from './useCategoriser';
 import { ReceiptFacts } from './ReceiptFacts';
-import { keepRead } from './keepRead';
+import { DuplicateNote, useDuplicateKeeper } from './ReceiptDuplicate';
 import { useFileByReceipt } from './useFileByReceipt';
 import { ReceiptBody, receiptTitle } from './ReceiptBody';
 import type { StorageBackend } from '@/db/backend';
@@ -93,6 +93,16 @@ export function ReceiptScreen({
   // #567: where the environment has a vision model read receipts, that takes the old text reading's place
   const aiReader = useQuery(store, async () => (await getApiCapabilities()).receiptAi === true, [spaceId]) === true;
   const listKey = useReadListKey();
+
+  // #726: a second copy went into the receipt kept before; its screen says so
+  const { dup } = useSearch({ strict: false }) as { dup?: string };
+  const toKept = (kept: { id: string }, updated: boolean) => {
+    const note = updated ? 'updated' : 'same';
+    if (scope === 'global') void navigate({ to: '/connections/receipts/$receiptId', params: { receiptId: kept.id }, search: { dup: note }, replace: true });
+    else void navigate({ to: '/receipts/$receiptId', params: { receiptId: kept.id }, search: { from: contextTxId, dup: note }, replace: true });
+  };
+  const duplicates = useDuplicateKeeper(entry, toKept);
+  const dropNote = () => void navigate({ to: '.', search: ((prev: Record<string, unknown>) => ({ ...prev, dup: undefined })) as never, replace: true });
 
   const receipt = entry?.data ?? null;
   const pictureIds = receiptImageIds(receipt);
@@ -210,8 +220,10 @@ export function ReceiptScreen({
         )}
         {entry && receipt && (
           <div className="flex flex-col gap-3 pt-1">
-            {/* shared with the picker's peek; keyed so another receipt starts with its invoice sheet closed */}
-            <ReceiptBody key={receipt.id} receipt={receipt} currency={currency} connectionName={connection?.displayName} />
+            {(dup === 'same' || dup === 'updated') && <DuplicateNote updated={dup === 'updated'} testId="receipt-dup-note" onClose={dropNote} />}
+            {/* shared with the picker's peek; keyed so another receipt starts with its invoice sheet closed — each sibling's
+                key names it too, as a key two siblings share makes React duplicate or drop one */}
+            <ReceiptBody key={`body:${receipt.id}`} receipt={receipt} currency={currency} connectionName={connection?.displayName} />
 
             {scope === 'space' && linkedTxs.length > 0 && (
               <div>
@@ -283,10 +295,10 @@ export function ReceiptScreen({
                 images={pictures}
                 hasItems={!!receipt.items?.length}
                 freshId={entry.linkId ?? receipt.id}
-                onRead={(outcome) => keepRead(receiptOps, fileByReceipt, entry, outcome)}
+                onRead={duplicates.keep}
               />
             )}
-            {/* a key of its own: the body beside it is keyed by the receipt's id */}
+            {duplicates.panel}
             {readable && <ReceiptRetake key={`retake:${receipt.id}`} entry={entry} aiReader={aiReader} />}
             {scope === 'space' && photoBorn && !spaceLocked && !aiReader && !receipt.items?.length && connectorsAvailable() && (
               <>
@@ -300,8 +312,8 @@ export function ReceiptScreen({
                 )}
               </>
             )}
-            {toCategorise && <CategoriseDoor key={receipt.id} receipt={receipt} />}
-            {photoRemovable && <PhotoCleanupDoor key={receipt.id} receipt={receipt} />}
+            {toCategorise && <CategoriseDoor key={`categorise:${receipt.id}`} receipt={receipt} />}
+            {photoRemovable && <PhotoCleanupDoor key={`cleanup:${receipt.id}`} receipt={receipt} />}
             {photo !== null && pictureIds.length === 0 && (
               <p className="px-1 text-[11px] leading-snug text-ink-4" data-testid="receipt-photo-gone">
                 {t('receipt.photo.gone')}

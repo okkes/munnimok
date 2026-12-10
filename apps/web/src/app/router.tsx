@@ -323,7 +323,11 @@ const connectionsRoute = createRoute({
 const agentsRoute = createRoute({ getParentRoute: () => appRoute, path: '/connections/agents', component: AgentsScreen });
 const receiptsRoute = createRoute({ getParentRoute: () => appRoute, path: '/receipts', component: ReceiptsScreen });
 // #721: the retake sheet is a step of its own, so Back closes it
-const retakeSearch = (search: Record<string, unknown>): { retake?: string } => (searchText(search.retake) ? { retake: '1' } : {});
+// #726: `dup` says on the receipt kept before what became of a second copy
+const retakeSearch = (search: Record<string, unknown>): { retake?: string; dup?: 'same' | 'updated' } => ({
+  ...(searchText(search.retake) ? { retake: '1' } : {}),
+  ...(search.dup === 'same' || search.dup === 'updated' ? { dup: search.dup } : {}),
+});
 /** one receipt full screen, from a space: `from` is the transaction it was opened on (its own row is noise there) */
 function SpaceReceipt() {
   const { receiptId } = receiptDetailRoute.useParams();
@@ -334,7 +338,7 @@ const receiptDetailRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/receipts/$receiptId',
   component: withScreens(SpaceReceipt, ReceiptScreen),
-  validateSearch: (search: Record<string, unknown>): { from?: string; retake?: string } => ({
+  validateSearch: (search: Record<string, unknown>): { from?: string; retake?: string; dup?: 'same' | 'updated' } => ({
     from: typeof search.from === 'string' ? search.from : undefined,
     ...retakeSearch(search),
   }),

@@ -565,6 +565,12 @@ export interface ReceiptRow extends SyncEnvelope {
   documents?: ReceiptDocument[];
   /** false when the party says the line items do not add up to the total */
   reconciled?: boolean;
+  /** #726: the time of the purchase (hh:mm) and the receipt's own number, as a reading found them: what tells two equal
+   *  purchases apart */
+  time?: string;
+  number?: string;
+  /** #726: the first picture's fingerprint after the app's own downscale — the same picture is not kept twice */
+  pictureHash?: string;
   /** #648: the category a reader suggested per line NAME of a fetched receipt ('' = asked, none fits), kept apart
    *  from `items` because the shop's next fetch rewrites those; its owner's to write like the rest of the receipt */
   itemCats?: Record<string, string>;

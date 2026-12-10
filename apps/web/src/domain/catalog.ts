@@ -64,6 +64,9 @@ function toCat(row: CategoryRow, parentById: Map<string, CategoryRow>): Cat {
   };
 }
 
+/** whether a space's catalog holds a category: another space's own category is none of its own */
+export const hasCategory = (cats: Pick<Catalog, 'byId'>, catId: string): boolean => catId !== UNCATEGORIZED_ID && cats.byId(catId).id === catId;
+
 /** a main's catch-all: marked as one (a custom main's, the catalog's Groceries › Other), or `<main>Other` in the catalog */
 export const isOtherSub = (c: Pick<Cat, 'id' | 'parentId' | 'isOther' | 'custom'>): boolean =>
   !!c.isOther || (!c.custom && !!c.parentId && c.id.endsWith('Other'));
