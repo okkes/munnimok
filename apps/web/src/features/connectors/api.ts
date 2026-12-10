@@ -231,6 +231,11 @@ export const connectorApi = {
     return { running: status === 202, job };
   },
 
+  /** hands a consent the relay fetches by itself over to it; nothing is fetched */
+  async custody(provider: string, connectionId: string, bundle: string): Promise<void> {
+    await call<null>(`/${provider}/custody`, json({ connectionId, bundle }));
+  },
+
   /** always removes the binding; signs out at the party when a bundle rides along. The connection id reaches what a
    *  connection whose sign-in had ended left on the relay: that sign-in took its binding along */
   async disconnect(

@@ -8,14 +8,14 @@ import { HlcClock } from '@/sync/hlc';
 import { storeConnLinkId } from '@/domain/feedIds';
 import { readInbox } from '@/application/notifications';
 import { demoReceiptFeedId } from '@/application/storeFeed';
-import { NO_INGEST } from '@/test/connectorFixtures';
+import { NO_INGEST, catalogueOf, manifestOf } from '@/test/connectorFixtures';
 import { ConnectorError, connectorApi } from './api';
 import { readBundle } from './bundles';
-import { MAX_OLDER_PASSES, nextBackfill, noteSignInFailure, settleQuestion, syncConnection, syncTuning } from './connectorSync';
+import { MAX_OLDER_PASSES, handOverCustody, nextBackfill, noteSignInFailure, settleQuestion, syncConnection, syncTuning } from './connectorSync';
 import { activityLine } from './ConnectionReceiptsScreen';
 import { publishConnectorFrame, resetConnectorFrames, subscribeConnectorFrames } from './events';
 import { useSyncActivity } from './syncActivity';
-import type { ErrorEnvelope, JobView } from './types';
+import type { BindingView, ErrorEnvelope, JobView } from './types';
 
 const SPACE = 's1';
 const CONN = 'conn-1';
@@ -443,6 +443,69 @@ describe('#460 — older history after a partial pass', () => {
     expect(activityLine({ ...base, phase: 'fetching', older: '2025-11-02' }, t as never, 'en')?.text).toContain('conn.syncOlder');
     const done = { ...base, phase: 'done' as const, finishedAt: Date.now(), report: { status: 'ok' as const, added: 3, accounts: 0, transactions: 0, linked: 0, proposed: 0, olderPending: true } };
     expect(activityLine(done, t as never, 'en')?.text).toContain('conn.syncOlderLater');
+  });
+});
+
+describe('a bank the relay alone fetches', () => {
+  const EB = 'conn-eb';
+  const AGGREGATOR = manifestOf({ id: 'mock-aggregator', name: 'Mock aggregator', kind: 'bank', secretCustody: 'server', unattendedFetch: true });
+  const binding = (connectionId: string, scheduled: boolean): BindingView => ({
+    sessionId: `ses_${connectionId}`,
+    provider: AGGREGATOR.id,
+    connectionId,
+    state: 'active',
+    createdAt: '2026-09-01T00:00:00Z',
+    lastSeenAt: '2026-09-01T00:00:00Z',
+    scheduled,
+  });
+
+  beforeEach(async () => {
+    await repo.upsert('storeConn', 'feed', EB, { store: AGGREGATOR.id, kind: 'bank', displayName: 'Mock aggregator', connectedAt: '2026-09-01', status: 'ok' });
+    await backend.connectorConnPut({ id: EB, provider: AGGREGATOR.id, bundle: 'sb_v1.eb', sessionId: 'ses_eb', state: 'active', refreshedAt: '2026-09-01T00:00:00Z', backfill: { until: '2025-06-01' } });
+  });
+
+  const knowTheParty = () => backend.metaPut('connectorCatalogue', { etag: null, catalogue: catalogueOf(AGGREGATOR), at: new Date().toISOString() });
+
+  it('nothing on a device fetches it — Sync now, the keep-alive and older history leave the relay unasked', async () => {
+    await knowTheParty();
+    const sync = vi.spyOn(connectorApi, 'sync');
+    expect(await syncConnection(backend, repo, EB)).toMatchObject({ status: 'server', transactions: 0 });
+    expect(sync).not.toHaveBeenCalled();
+    expect(useSyncActivity.getState().activity[EB]).toBeUndefined();
+    const row = await backend.connectorConnGet(EB);
+    expect(row).toMatchObject({ state: 'active', backfill: { until: '2025-06-01' } });
+    expect(row?.lastSyncAt).toBeUndefined();
+  });
+
+  it('a device that never read the catalogue takes the relay at its word: no failure, no bell, the consent stays', async () => {
+    vi.spyOn(connectorApi, 'sync').mockRejectedValue(new ConnectorError(409, envelope('fetched_by_server')));
+    expect((await syncConnection(backend, repo, EB)).status).toBe('server');
+    const row = await backend.connectorConnGet(EB);
+    expect(row?.state).toBe('active');
+    expect(row?.lastError).toBeUndefined();
+    expect(await readBundle(backend, EB)).toBe('sb_v1.eb');
+    expect(await readInbox(backend)).toEqual([]);
+    expect(useSyncActivity.getState().activity[EB]).toBeUndefined();
+  });
+
+  it('a consent only this device holds is handed to the relay once, nothing fetched; one the relay keeps is left alone', async () => {
+    await knowTheParty();
+    await repo.upsert('storeConn', 'feed', 'conn-eb2', { store: AGGREGATOR.id, kind: 'bank', displayName: 'Mock aggregator 2', connectedAt: '2026-09-01', status: 'ok' });
+    await backend.connectorConnPut({ id: 'conn-eb2', provider: AGGREGATOR.id, bundle: 'sb_v1.eb2', sessionId: 'ses_eb2', state: 'active', refreshedAt: '2026-09-01T00:00:00Z' });
+    vi.spyOn(connectorApi, 'sessions').mockResolvedValue([binding(EB, false), binding('conn-eb2', true)]);
+    const custody = vi.spyOn(connectorApi, 'custody').mockResolvedValue();
+    const sync = vi.spyOn(connectorApi, 'sync');
+    await handOverCustody(backend);
+    expect(custody.mock.calls).toEqual([[AGGREGATOR.id, EB, 'sb_v1.eb']]);
+    expect(sync).not.toHaveBeenCalled();
+  });
+
+  it("a device with only munni's own connectors asks the relay nothing at start", async () => {
+    await backend.connectorConnDelete(EB);
+    await knowTheParty();
+    const sessions = vi.spyOn(connectorApi, 'sessions');
+    await handOverCustody(backend);
+    expect(sessions).not.toHaveBeenCalled();
   });
 });
 
