@@ -10,8 +10,8 @@ import { autoReceiptFor } from '@/features/review/reviewReceipt';
 import { fmtCents } from '@/lib/money';
 import { txTitle } from '@/lib/text';
 import { InfoHint } from '@/ui/InfoHint';
-import { ReceiptCaptureRungs } from './ReceiptCapture';
 import { ReceiptPickSheet } from './ReceiptPickSheet';
+import { ReceiptShotsStep, useKeepLabel, useReceiptShots } from './ReceiptShots';
 import { applyPick, attachedElsewhere, candidatesFor, describeTxFor, suggestionsFor } from './receiptPick';
 
 function ReceiptQueueStep({
@@ -28,6 +28,8 @@ function ReceiptQueueStep({
   const txs = useSpaceTransactions();
   const ops = useReceiptOps();
   const [busy, setBusy] = useState(false);
+  const shots = useReceiptShots();
+  const doneLabel = useKeepLabel();
   const working = useRef(false);
   const proposal = (proposals ?? []).find((link) => link.proposedTxId === tx.id && !link.txId);
   const candidates = useMemo(() => candidatesFor(tx, attachable, proposal?.receiptId), [tx, attachable, proposal?.receiptId]);
@@ -106,7 +108,13 @@ function ReceiptQueueStep({
       onPick={(row) => void pick(row)}
       context={context}
     >
-      <ReceiptCaptureRungs testIdPrefix="receipt-queue" busy={busy} onFile={(file) => void answer(async () => void (await ops.attachPhoto(tx, file)))} />
+      <ReceiptShotsStep
+        testIdPrefix="receipt-queue"
+        shots={shots}
+        busy={busy}
+        doneLabel={doneLabel}
+        onDone={(files) => void answer(async () => void (await ops.attachPhoto(tx, files)))}
+      />
     </ReceiptPickSheet>
   );
 }

@@ -143,12 +143,41 @@ public class ReceiptReadEndpointsTests
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await factory.CreateClient().PostAsJsonAsync("/receipts/read", new { images = new[] { Jpeg } })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, await Post(new { images = Array.Empty<string>() }));
-        Assert.Equal(HttpStatusCode.BadRequest, await Post(new { images = new[] { Jpeg, Jpeg, Jpeg, Jpeg, Jpeg } }));
+        Assert.Equal(HttpStatusCode.BadRequest, await Post(new { images = Enumerable.Repeat(Jpeg, ReceiptReadEndpoints.MaxPhotos + 1) }));
         foreach (var notAPhoto in NotPhotos)
         {
             Assert.Equal(HttpStatusCode.BadRequest, await Post(new { images = new[] { notAPhoto } }));
         }
         Assert.Equal(0, factory.Reader.Reads);
+    }
+
+    private static string JpegOf(int size, byte mark)
+    {
+        var bytes = new byte[size];
+        bytes[0] = 0xFF;
+        bytes[1] = 0xD8;
+        bytes[^1] = mark;
+        return "data:image/jpeg;base64," + Convert.ToBase64String(bytes);
+    }
+
+    /// <summary>#722: a long receipt photographed in parts is one reading of all its parts, in the order taken.</summary>
+    [Fact]
+    public async Task The_parts_of_one_long_receipt_are_read_together_in_order_and_count_as_one_read()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        var client = ClientFor(factory, "shopper");
+        var parts = Enumerable.Range(1, ReceiptReadEndpoints.MaxPhotos).Select(part => JpegOf(16, (byte)part)).ToArray();
+
+        Assert.Equal("ok", (await ReadAsync(client, parts)).GetProperty("state").GetString());
+        Assert.Equal([1, 2, 3, 4, 5, 6], factory.Reader.LastPhotos!.Select(photo => (int)photo.Bytes[^1]));
+        Assert.Equal(1, factory.Reader.Reads);
+
+        // each part may be large; together they stay under what one request to the provider may carry
+        var heavy = Enumerable.Range(1, 5).Select(part => JpegOf(4_300_000, (byte)part)).ToArray();
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/receipts/read", new { images = heavy, categories = Categories })).StatusCode);
+        Assert.Equal(1, factory.Reader.Reads);
+
+        Assert.Equal("Part 2 of 3 of the receipt:", ClaudeReceiptReader.PartLabel(1, 3));
     }
 
     [Fact]

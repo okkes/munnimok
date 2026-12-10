@@ -55,6 +55,7 @@ async function attachPhoto(): Promise<HTMLElement> {
   fireEvent.click(screen.getByTestId('receipt-empty'));
   const file = new File(['x'], 'bon.jpg', { type: 'image/jpeg' });
   fireEvent.change(await screen.findByTestId('receipt-file'), { target: { files: [file] } });
+  fireEvent.click(await screen.findByTestId('receipt-shots-done'));
   return screen.findByTestId('receipt-card', {}, { timeout: 5000 });
 }
 
@@ -230,9 +231,15 @@ describe('Receipts (demo identity)', () => {
 
       receiptAi.setReceiptAutoRead(true);
       fireEvent.click(screen.getByTestId('receipt-change'));
+      // #722: a long receipt in two parts, read once with both
       const file = new File(['y'], 'bon2.jpg', { type: 'image/jpeg' });
-      fireEvent.change(await screen.findByTestId('receipt-file'), { target: { files: [file] } });
+      fireEvent.change(await screen.findByTestId('receipt-upload-file'), { target: { files: [file, new File(['z'], 'bon3.jpg', { type: 'image/jpeg' })] } });
+      await screen.findByTestId('receipt-shot-1');
+      expect(screen.getByTestId('receipt-shots-done').textContent).toBe('Read receipt');
+      fireEvent.click(screen.getByTestId('receipt-shots-done'));
       await waitFor(() => expect(read).toHaveBeenCalledTimes(2), { timeout: 5000 });
+      expect(read.mock.calls[1][0]).toEqual([FAKE_PHOTO, FAKE_PHOTO]);
+      expect((await screen.findByTestId('receipt-card-pictures')).textContent).toBe('2');
     } finally {
       caps.mockRestore();
       read.mockRestore();
@@ -358,6 +365,7 @@ describe('Receipts (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('home-quick-receipt'));
     await screen.findByTestId('receipt-quick-sheet');
     fireEvent.change(await screen.findByTestId('receipt-quick-file'), { target: { files: [new File(['x'], 'bon.jpg', { type: 'image/jpeg' })] } });
+    fireEvent.click(await screen.findByTestId('receipt-quick-shots-done'));
 
     // its screen opens at once: no amount yet, so nothing to recognise a payment by
     await screen.findByTestId('screen-receipt', {}, { timeout: 5000 });
@@ -566,6 +574,7 @@ describe('Receipts (demo identity)', () => {
     expect(screen.queryByTestId('receipt-take-photo')).toBeNull();
     const file = new File(['x'], 'bon.jpg', { type: 'image/jpeg' });
     fireEvent.change(screen.getByTestId('receipt-upload-file'), { target: { files: [file] } });
+    fireEvent.click(await screen.findByTestId('receipt-shots-done'));
     await screen.findByTestId('receipt-card', {}, { timeout: 5000 });
     expect((await screen.findByTestId('receipt-card-picture')).getAttribute('src')).toBe(FAKE_PHOTO);
   }, 20_000);
@@ -1119,6 +1128,7 @@ describe('Receipts (demo identity)', () => {
     renderApp('/scan');
     await screen.findByTestId('screen-receipt-scan');
     fireEvent.change(screen.getByTestId('receipt-scan-upload-file'), { target: { files: [new File(['x'], 'bon.jpg', { type: 'image/jpeg' })] } });
+    fireEvent.click(await screen.findByTestId('receipt-scan-shots-done'));
     await screen.findByTestId('screen-receipt', {}, { timeout: 5000 });
     await screen.findByTestId('receipt-facts');
 
@@ -1127,8 +1137,46 @@ describe('Receipts (demo identity)', () => {
     const scans = (await repo.store.bySpace('receipt', DEMO_SCANS_FEED_ID)).filter((r) => r.deleted === 0);
     expect(scans).toHaveLength(1);
     expect(scans[0]).toMatchObject({ source: 'photo', totalCents: 0 });
+    // one picture is written as a receipt always was
+    expect(scans[0].moreImageIds).toBeUndefined();
     expect((await repo.store.get('receiptFile', scans[0].imageId ?? ''))?.dataUrl).toBe(FAKE_PHOTO);
     db.close();
+  }, 20_000);
+
+  it('#722: a long receipt is gathered in parts — six at most, any can go again — and kept as ONE receipt with its pictures in order', async () => {
+    const { downscaleImage } = await import('@/lib/image');
+    const part = (name: string) => new File([name], `${name}.jpg`, { type: 'image/jpeg' });
+    const stored = (name: string) => `data:image/jpeg;base64,${btoa(name)}`;
+    vi.mocked(downscaleImage).mockImplementation(async (file) => stored((file as File).name.replace('.jpg', '')));
+    try {
+      renderApp('/scan');
+      await screen.findByTestId('screen-receipt-scan');
+      fireEvent.change(screen.getByTestId('receipt-scan-upload-file'), { target: { files: ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'].map(part) } });
+      await screen.findByTestId('receipt-scan-shot-5');
+      expect(screen.queryByTestId('receipt-scan-shot-6')).toBeNull();
+      expect(screen.getByTestId('receipt-scan-shots-hint').textContent).toContain('6 pictures at most');
+      expect(screen.queryByTestId('receipt-scan-upload')).toBeNull();
+
+      fireEvent.click(screen.getByTestId('receipt-scan-shot-remove-1'));
+      await waitFor(() => expect(screen.queryByTestId('receipt-scan-shot-5')).toBeNull());
+      expect(screen.getByTestId('receipt-scan-upload').textContent).toBe('Add another picture');
+      // nothing is kept before the person says so
+      const { db, repo } = await demoRepo();
+      const { DEMO_SCANS_FEED_ID } = await import('@/application/storeFeed');
+      expect((await repo.store.bySpace('receipt', DEMO_SCANS_FEED_ID)).filter((r) => r.deleted === 0)).toHaveLength(0);
+
+      fireEvent.click(screen.getByTestId('receipt-scan-shots-done'));
+      await screen.findByTestId('screen-receipt', {}, { timeout: 5000 });
+      await screen.findByTestId('receipt-picture-4');
+      const scans = (await repo.store.bySpace('receipt', DEMO_SCANS_FEED_ID)).filter((r) => r.deleted === 0);
+      expect(scans).toHaveLength(1);
+      const ids = [scans[0].imageId ?? '', ...(scans[0].moreImageIds ?? [])];
+      const files = await Promise.all(ids.map((id) => repo.store.get('receiptFile', id)));
+      expect(files.map((file) => file?.dataUrl)).toEqual(['p1', 'p3', 'p4', 'p5', 'p6'].map(stored));
+      db.close();
+    } finally {
+      vi.mocked(downscaleImage).mockImplementation(async () => FAKE_PHOTO);
+    }
   }, 20_000);
 
   it('#648: in the native shell the scan screen opens the camera by itself, and the photo taken becomes a scan', async () => {
@@ -1137,6 +1185,8 @@ describe('Receipts (demo identity)', () => {
     shell.Capacitor = { isNativePlatform: () => true, Plugins: { Camera: { getPhoto } } };
     try {
       renderApp('/scan');
+      // #722: the picture waits for more parts, or for the one tap that keeps it
+      fireEvent.click(await screen.findByTestId('receipt-scan-shots-done', {}, { timeout: 8000 }));
       await screen.findByTestId('screen-receipt', {}, { timeout: 8000 });
       expect(getPhoto).toHaveBeenCalledTimes(1);
       expect(getPhoto).toHaveBeenCalledWith(expect.objectContaining({ source: 'CAMERA' }));
@@ -1155,7 +1205,7 @@ describe('Receipts (demo identity)', () => {
       await screen.findByTestId('screen-receipt-scan');
       await waitFor(() => expect(getPhoto).toHaveBeenCalledTimes(1));
       void router.navigate({ to: '/scan', search: { at: '2' } });
-      await screen.findByTestId('screen-receipt', {}, { timeout: 8000 });
+      await screen.findByTestId('receipt-scan-shot-0', {}, { timeout: 8000 });
       expect(getPhoto).toHaveBeenCalledTimes(2);
     } finally {
       delete shell.Capacitor;
@@ -1208,6 +1258,7 @@ describe('Receipts (signed-in user, #648)', () => {
     renderAppAsUser('/scan');
     await screen.findByTestId('screen-receipt-scan', {}, { timeout: 5000 });
     fireEvent.change(screen.getByTestId('receipt-scan-upload-file'), { target: { files: [new File(['x'], 'bon.jpg', { type: 'image/jpeg' })] } });
+    fireEvent.click(await screen.findByTestId('receipt-scan-shots-done'));
     await screen.findByTestId('receipt-scan-refused', {}, { timeout: 5000 });
     expect(screen.queryByTestId('screen-receipt')).toBeNull();
     const { MunniDB } = await import('@/db/schema');
