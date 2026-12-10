@@ -1144,6 +1144,23 @@ describe('Receipts (demo identity)', () => {
       delete shell.Capacitor;
     }
   }, 20_000);
+
+  it('#723: the shortcut used again while the scan screen is still open opens the camera again', async () => {
+    // the camera put away without a picture leaves the scan screen standing
+    const getPhoto = vi.fn().mockRejectedValueOnce(new Error('cancelled')).mockResolvedValue({ base64String: btoa('img'), format: 'jpeg' });
+    const shell = globalThis as { Capacitor?: unknown };
+    shell.Capacitor = { isNativePlatform: () => true, Plugins: { Camera: { getPhoto } } };
+    try {
+      const { router } = renderApp('/scan?at=1');
+      await screen.findByTestId('screen-receipt-scan');
+      await waitFor(() => expect(getPhoto).toHaveBeenCalledTimes(1));
+      void router.navigate({ to: '/scan', search: { at: '2' } });
+      await screen.findByTestId('screen-receipt', {}, { timeout: 8000 });
+      expect(getPhoto).toHaveBeenCalledTimes(2);
+    } finally {
+      delete shell.Capacitor;
+    }
+  }, 20_000);
 });
 
 describe('Receipts (signed-in user, #648)', () => {

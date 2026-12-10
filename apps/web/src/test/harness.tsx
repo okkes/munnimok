@@ -64,7 +64,7 @@ export function renderApp(path: string, { signedIn = true, identity }: { signedI
   else if (signedIn) useSession.getState().login({ kind: 'demo' });
   else useSession.getState().logout();
   const router = createAppRouter(createMemoryHistory({ initialEntries: [path] }));
-  return render(
+  const rendered = render(
     <LogtoAppProvider>
       <ThemeProvider>
         <LangProvider>
@@ -73,6 +73,8 @@ export function renderApp(path: string, { signedIn = true, identity }: { signedI
       </ThemeProvider>
     </LogtoAppProvider>,
   );
+  // a spec that arrives on a screen again (a deep link landing where the app already is) navigates the app's own router
+  return Object.assign(rendered, { router });
 }
 
 export const OFFLINE_TEST_SPACE = 's-offline';
