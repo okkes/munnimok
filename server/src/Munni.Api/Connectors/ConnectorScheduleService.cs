@@ -87,6 +87,7 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
         using var scope = scopeFactory.CreateScope();
         var relay = scope.ServiceProvider.GetRequiredService<ConnectorRelay>();
         var sync = scope.ServiceProvider.GetRequiredService<ConnectorSyncService>();
+        var options = scope.ServiceProvider.GetRequiredService<ConnectorOptions>();
         var due = await relay.Db.ConnectorSessions
             .Where(s => s.KeptBundle != null && s.State == "active")
             .OrderBy(s => s.LastScheduledSyncAt)
@@ -95,7 +96,9 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
         foreach (var row in due)
         {
             var manifest = await relay.Catalogue.ProviderAsync(relay.Client, row.Provider, ct);
-            if (manifest is null || !IsDue(row, manifest, await ZoneOfAsync(relay.Db, row, manifest, ct))) continue;
+            // skipped, not refused: a refusal would mark the person's connection as needing a new sign-in
+            if (manifest is null || !ConnectorRelayEndpoints.OfferedToPeople(options, manifest)) continue;
+            if (!IsDue(row, manifest, await ZoneOfAsync(relay.Db, row, manifest, ct))) continue;
             ran++;
             await RunAsync(relay, sync, row, ct);
         }

@@ -39,6 +39,8 @@ services:
       Connectors__BaseUrl: http://connector:8080/
       Connectors__DevKey: localtest-connector-key
       Connectors__SubjectSalt: localtest-subject-salt
+      # the stand-in banks and shops are offered to people here; production keeps them for the lab
+      Connectors__OfferFixtures: "true"
     ports:
       - "8180:8080"
     volumes:

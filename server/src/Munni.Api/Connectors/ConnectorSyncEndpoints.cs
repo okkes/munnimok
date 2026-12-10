@@ -19,9 +19,11 @@ public static partial class ConnectorRelayEndpoints
     }
 
     private static async Task<IResult> Sync(
-        string provider, ConnectorSyncRequest request, HttpContext http, ConnectorRelay relay, ConnectorSyncService sync, CancellationToken ct)
+        string provider, ConnectorSyncRequest request, HttpContext http, ConnectorRelay relay, ConnectorSyncService sync, ConnectorOptions options, CancellationToken ct)
     {
         var userId = http.GetUserId();
+        // a connection made while this environment still offered stand-ins fetches nothing more from one
+        if (!OfferedToPeople(options, await relay.Catalogue.ProviderAsync(relay.Client, provider, ct))) return UnknownSession(http);
         if (!relay.Budget.TrySpend(userId, ConnectorBudget.Sync, out var retryAfter)) return BudgetExceeded(http, retryAfter);
 
         var outcome = await sync.SyncAsync(userId, relay.SubjectOf(http), provider, request, DeviceClassOf(http), ct);

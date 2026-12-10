@@ -130,7 +130,7 @@ public static partial class ConnectorRelayEndpoints
         return Results.Ok(new
         {
             service = ConnectorJson.ToCamel(document["service"]),
-            providers = providers?.Count ?? 0,
+            providers = providers?.Count(p => OfferedToPeople(options, p)) ?? 0,
             householdAgents = !string.IsNullOrWhiteSpace(options.AgentPublicUrl),
         });
     }
@@ -149,9 +149,9 @@ public static partial class ConnectorRelayEndpoints
             http.Response.Headers.ETag = etag;
         }
         var view = ConnectorJson.ToCamel(document);
-        if (!options.OfferFixtures && view?["providers"] is JsonArray providers)
+        if (view?["providers"] is JsonArray providers)
         {
-            foreach (var fixture in providers.Where(IsFixture).ToList()) providers.Remove(fixture);
+            foreach (var fixture in providers.Where(p => !OfferedToPeople(options, p)).ToList()) providers.Remove(fixture);
         }
         return Results.Json(view);
     }
@@ -163,6 +163,9 @@ public static partial class ConnectorRelayEndpoints
     /// <summary>A stand-in party (#526): the manifest says so itself.</summary>
     internal static bool IsFixture(JsonNode? manifest) =>
         manifest is JsonObject node && node["fixture"] is JsonValue flag && flag.TryGetValue<bool>(out var fixture) && fixture;
+
+    // people only; the lab's bench and canaries reach every party through their own routes
+    internal static bool OfferedToPeople(ConnectorOptions options, JsonNode? manifest) => options.OfferFixtures || !IsFixture(manifest);
 
     // #524: the references the ingest keeps per person, so the app files an account under the connection that fetches it
     private static async Task<IResult> MyAccounts(HttpContext http, ConnectorRelay relay)
@@ -194,7 +197,7 @@ public static partial class ConnectorRelayEndpoints
     {
         var userId = http.GetUserId();
         // a stand-in party this environment does not offer is no party a person may sign in to (#526)
-        if (!options.OfferFixtures && IsFixture(await relay.Catalogue.ProviderAsync(relay.Client, provider, ct))) return UnknownSession(http);
+        if (!OfferedToPeople(options, await relay.Catalogue.ProviderAsync(relay.Client, provider, ct))) return UnknownSession(http);
         if (!relay.Budget.TrySpend(userId, ConnectorBudget.Login, out var retryAfter)) return BudgetExceeded(http, retryAfter);
 
         var subject = relay.Minter.For(userId);
