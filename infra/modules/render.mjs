@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +25,7 @@ export function renderStack(stack, values) {
   }
   writeFileSync(join(dir, `docker-compose.${stack.stack}.yml`), envCompose(stack));
   writeFileSync(join(dir, `.env.${stack.stack}`), substitute(envTemplate(stack), values));
+  writeFileSync(join(dir, GATE_FILE), logtoGateConf(stack));
   // the connector control plane keeps its own database on the environment's server (#367)
   writeFileSync(join(dir, 'initdb', '01-create-databases.sql'), `CREATE DATABASE logto;\n${stack.features.connectors ? 'CREATE DATABASE connector;\n' : ''}`);
   return dir;
@@ -290,8 +292,9 @@ function familyCaddyfile(shared) {
       site(`https://${env.host('api')}`, `api-${env.env}:8080`),
       // household agents dial the control plane from outside (#367); only an environment that runs connectors has the host
       env.hosts.connector ? site(`https://${env.host('connector')}`, `connector-${env.env}:8080`) : '',
-      site(`https://${env.host('logto')}`, `logto-${env.env}:${env.ports.logto}`),
-      site(`https://${env.host('logtoAdmin')}`, `logto-${env.env}:${env.ports.logtoAdmin}`),
+      // the sign-in pages through the environment's gate, as on the NAS
+      site(`https://${env.host('logto')}`, `logto-gate-${env.env}:${env.ports.logto}`),
+      site(`https://${env.host('logtoAdmin')}`, `logto-gate-${env.env}:${env.ports.logtoAdmin}`),
     ].join('')).join('');
     sites += envSites
       + site(`https://${shared.host('glitchtip')}`, 'glitchtip:8000')
@@ -303,6 +306,98 @@ function familyCaddyfile(shared) {
   }
   return `{\n\tlocal_certs\n}\n${sites}`;
 }
+
+export const GATE_FILE = 'logto-gate.conf';
+/** per client address: this many at once, then one a minute — ten quiet minutes give them all back */
+export const GATE_AT_ONCE = 10;
+export const GATE_RATE = '1r/m';
+
+// every Logto route that checks a password, a code, a passkey or a backup code — the Experience API, the older
+// interaction API (still served, PUT/PATCH) and the account page's re-verification; matched without case and with
+// a trailing slash, the way Logto's router matches them
+export const GATE_ROUTES = [
+  ['POST', '/api/experience/verification/(password|verification-code/verify|mfa-verification-code/verify|totp/verify|backup-code/verify|web-authn/authentication/verify|sign-in-passkey/authentication/verify|one-time-token/verify)'],
+  ['POST', '/api/verifications/(password|verification-code/verify)'],
+  ['PUT', '/api/interaction'],
+  ['PATCH', '/api/interaction/identifiers'],
+  ['PUT', '/api/interaction/mfa'],
+];
+
+const GATE_MESSAGES = {
+  nl: 'Te veel inlogpogingen vanaf je netwerk. Wacht een minuut en probeer het opnieuw.',
+  tr: 'Ağınızdan çok fazla oturum açma denemesi yapıldı. Bir dakika bekleyip tekrar deneyin.',
+  en: 'Too many sign-in attempts from your network. Wait a minute and try again.',
+};
+
+export function logtoGateConf(s) {
+  const routes = GATE_ROUTES.map(([method, path]) => `    "~*^${method} ${path}/?$" 1;`).join('\n');
+  const server = (port) => `
+server {
+    listen ${port};
+    location / {
+        limit_req zone=credentials burst=${GATE_AT_ONCE - 1} nodelay;
+        error_page 429 = @throttled;
+        # resolved per request: a recreated Logto container comes back under a new address
+        set $logto_upstream http://logto:${port};
+        proxy_pass $logto_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+    }
+    location @throttled {
+        default_type "application/json; charset=utf-8";
+        add_header Retry-After 60 always;
+        return 429 '{"code":"request.too_many_requests","message":"$gate_message"}';
+    }
+}
+`;
+  return `# ${s.stack} — RENDERED by infra/bootstrap.mjs (render.mjs logtoGateConf), do not edit by hand.
+# The gate in front of the environment's Logto: the routes that check a password, a code, a passkey or a backup
+# code take ${GATE_AT_ONCE} requests at once per client address, then one a minute (${GATE_RATE}); past that they answer 429.
+# Every other request (pages, assets, OIDC discovery, token and JWKS) passes untouched. X-Forwarded-* pass through.
+
+# the address the proxy in front saw: DSM's reverse proxy (or the family Caddy) appends it last to X-Forwarded-For
+# and reaches this container from a private docker address; a client's own X-Forwarded-For entries come before it
+set_real_ip_from 10.0.0.0/8;
+set_real_ip_from 172.16.0.0/12;
+set_real_ip_from 192.168.0.0/16;
+set_real_ip_from 127.0.0.0/8;
+set_real_ip_from fc00::/7;
+set_real_ip_from ::1;
+real_ip_header X-Forwarded-For;
+real_ip_recursive off;
+
+# an IPv6 client counts by its /64 when the address spells it out: one home network, however many addresses it rotates
+map $remote_addr $gate_client {
+    "~^(?<net64>[0-9a-f]{1,4}:[0-9a-f]{1,4}:[0-9a-f]{1,4}:[0-9a-f]{1,4}):" $net64;
+    default $remote_addr;
+}
+map "$request_method $uri" $gate_credential {
+    default 0;
+${routes}
+}
+# an empty key is never counted: only the credential checks share the client's allowance
+map $gate_credential $gate_key {
+    1 $gate_client;
+    default "";
+}
+map $http_accept_language $gate_message {
+    "~*^nl" "${GATE_MESSAGES.nl}";
+    "~*^tr" "${GATE_MESSAGES.tr}";
+    default "${GATE_MESSAGES.en}";
+}
+limit_req_zone $gate_key zone=credentials:10m rate=${GATE_RATE};
+limit_req_status 429;
+limit_req_log_level warn;
+
+resolver 127.0.0.11 valid=10s ipv6=off;
+server_tokens off;
+access_log off;
+client_max_body_size 16m;
+${server(s.ports.logto)}${server(s.ports.logtoAdmin)}`;
+}
+
+const gateDigest = (s) => createHash('sha256').update(logtoGateConf(s)).digest('hex').slice(0, 12);
 
 function pgadminServers(shared) {
   const server = (name, host, db = 'munni') => ({ Name: name, Group: `munni ${shared.platform}`, Host: host, Port: 5432, MaintenanceDB: db, Username: 'munni', SSLMode: 'prefer' });
@@ -499,15 +594,34 @@ ${s.features.connectors ? connectorService(s) : ''}${s.features.connectors ? poo
     extra_hosts:
       - "${s.host('logto')}:host-gateway"
       - "${s.host('logtoAdmin')}:host-gateway"`}
-    ports:
-      - "${p.logto}:${p.logto}"
-      - "${p.logtoAdmin}:${p.logtoAdmin}"
+    # no published port: the sign-in pages are reached through logto-gate-${e} alone
     depends_on:
       postgres-${e}:
         condition: service_healthy
     networks:
       default:
         aliases: [logto]
+      shared: {}
+
+  # guessing passwords and codes: past a short burst per client address the routes that check them answer 429
+  # for a while (logto-gate.conf); every other request passes untouched. Logto's ports are published here
+  logto-gate-${e}:
+    image: nginx:1.30-alpine
+    restart: unless-stopped
+    volumes:
+      - ./logto-gate.conf:/etc/nginx/conf.d/default.conf:ro
+    # a changed gate file is a changed service: the deploy's compose up recreates the container to load it
+    labels:
+      munni.gate-conf: "${gateDigest(s)}"
+    ports:
+      - "${p.logto}:${p.logto}"
+      - "${p.logtoAdmin}:${p.logtoAdmin}"
+    depends_on:
+      logto-${e}:
+        condition: service_started
+    networks:
+      default:
+        aliases: [logto-gate]
       shared: {}
 
 volumes:

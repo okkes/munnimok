@@ -4,7 +4,7 @@ import { scratchPlatforms, fakeGh, DOMAIN } from './fixture.mjs';
 
 const fx = scratchPlatforms();
 const {
-  appDefinitions, applyApps, ensureAdminRole, listUsers, setAdmin, applySocialConnectors, applyBranding, applySignUpPolicy, applyTokenClaims, applyTwoStep, ensureManagementAccess, claimConsole, logtoAnswers, removeApps, writeBack, writeBackConnector, MACHINE_SECRET_NAME, TOKEN_CLAIMS_SCRIPT, MFA_FACTORS,
+  appDefinitions, applyApps, ensureAdminRole, listUsers, setAdmin, applySocialConnectors, applyBranding, applySignUpPolicy, applyTokenClaims, applyTwoStep, applyLockout, ensureManagementAccess, claimConsole, logtoAnswers, removeApps, writeBack, writeBackConnector, MACHINE_SECRET_NAME, TOKEN_CLAIMS_SCRIPT, MFA_FACTORS, SENTINEL_POLICY,
   ADMIN_RESOURCE, ADMIN_SCOPE, ADMIN_ROLE, MANAGEMENT_ROLE,
 } = await import('../modules/logto.mjs');
 const { loadStack } = await import('../modules/stack.mjs');
@@ -340,6 +340,18 @@ test('applyTwoStep: an authenticator app, a passkey and backup codes are offered
   logto.state.signInExp.mfa = { ...logto.state.signInExp.mfa, policy: 'NoPrompt' };
   assert.equal((await applyTwoStep(prod, creds, { fetchImpl: logto.fetchImpl })).changed, true, 'a policy changed by hand is put back');
   assert.equal(logto.state.signInExp.mfa.policy, 'PromptOnlyAtSignIn');
+});
+
+test('applyLockout: a person is locked only after 5 wrong answers to one check within the hour, for 60 minutes (Logto keeps wrong passwords and each second step in counts of their own under this one policy); the next run sends nothing', async () => {
+  const prod = loadStack('munni-nas-prod');
+  const logto = fakeLogto();
+  assert.deepEqual(await applyLockout(prod, creds, { fetchImpl: logto.fetchImpl }), { changed: true, maxAttempts: 5, lockoutDuration: 60 });
+  assert.deepEqual(logto.state.signInExp.sentinelPolicy, SENTINEL_POLICY);
+  const sent = logto.calls.find((c) => c.method === 'PATCH');
+  assert.deepEqual(Object.keys(sent.body), ['sentinelPolicy'], 'nothing else of the sign-in experience is sent');
+  const writes = logto.writes();
+  assert.equal((await applyLockout(prod, creds, { fetchImpl: logto.fetchImpl })).changed, false);
+  assert.equal(logto.writes(), writes, 'converged: nothing sent');
 });
 
 test('logtoAnswers: a token for the infra credential means the seed landed; a refusal or no answer means not yet', async () => {
