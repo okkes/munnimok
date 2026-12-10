@@ -260,6 +260,30 @@ export interface TransactionRow extends SyncEnvelope {
   bankBefore?: EntryBankBefore | null;
   /** #547: bank rows this entry was taken apart from: never linked to it again without asking */
   noBankTxIds?: string[];
+  /** the row that takes this one's place (another source's record of the same payment). Written once on the raw
+   *  row in its feed; every reader hides the row while it is set, and clearing it takes the pair apart */
+  replacedBy?: string | null;
+  /** the replaced row whose work this space's own row took over, with what it held before (see TxMetaRow) */
+  carriedFrom?: string | null;
+  carryBefore?: StoredCarry | null;
+}
+
+/** what a space's carry moved onto the row that replaced another, kept until the pair is taken apart */
+export interface StoredCarry {
+  /** what the space held on the replaced row */
+  story?: Record<string, unknown>;
+  /** what the replacing row held before, as far as the carry wrote over it */
+  before: Record<string, unknown>;
+  /** the fields the carry wrote: only these go back */
+  wrote: string[];
+  /** the written fields as the carry left them: while they still read so, the story goes back as it was */
+  after?: string;
+  /** what pointed at the replaced row and was pointed at the replacing one */
+  moved?: {
+    rows: { id: string; feedSpaceId?: string; peer: boolean; refunds: boolean }[];
+    receiptLinks: { id: string; first: boolean; also: boolean; asked: boolean }[];
+    entries: string[];
+  };
 }
 
 /** #547: a bank row's opinions as they were before an entry was linked to it */
@@ -296,6 +320,10 @@ export interface TxMetaRow extends SyncEnvelope {
   /** #565: munni filled parts of this opinion when the row landed — which parts, and a fingerprint of the opinion right
    *  after (domain/autoFill). It only means something while the fingerprint still fits */
   autoFill?: string;
+  /** on the replacing row, the replaced row whose work this space carried here — the mark that it is done */
+  carriedFrom?: string | null;
+  /** what that carry moved and what this row held before it, to put back when the pair is taken apart */
+  carryBefore?: StoredCarry | null;
 }
 
 export type RecurringKind = 'fixed' | 'subscription';

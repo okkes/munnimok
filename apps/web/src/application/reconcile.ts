@@ -1,6 +1,6 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import { historyTransactions } from '@/db/joined';
+import { historyTransactions, isShownRow } from '@/db/joined';
 import type { SpaceTx } from '@/db/joined';
 import type { AccountLinkRow, AccountRow, ReceiptLinkRow, TransactionRow, TxMetaRow } from '@/db/types';
 import { opinionBeforeFill } from '@/domain/autoFill';
@@ -19,7 +19,7 @@ import { carry, storyIn } from './rowCarry';
 
 async function rowsOf(store: StorageBackend, accountIds: readonly string[]): Promise<TransactionRow[]> {
   const ids = new Set(accountIds);
-  return (await store.allRows('transaction')).filter((t) => t.deleted === 0 && ids.has(t.accountId));
+  return (await store.allRows('transaction')).filter((t) => isShownRow(t) && ids.has(t.accountId));
 }
 
 type Worked = Pick<TxMetaRow, 'catId' | 'cats' | 'linkedAccountId' | 'recurringId' | 'eventId' | 'autoFill' | 'notes' | 'titleOverride' | 'splits' | 'reimbursements' | 'splitRef' | 'transferPeerId'>;
