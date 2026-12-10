@@ -237,6 +237,8 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     {
         await Munni.Api.Connectors.StandInConnections.CountAsync(migrated, connectorOptions.OfferFixtures, app.Logger, CancellationToken.None);
     }
+    // a feed a verified holder shares with holders nobody verified: theirs stops where the bank's began, once per database
+    await Munni.Api.Accounts.FeedReadCapFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
 }
 
 app.UseSecurityHeaders();

@@ -1,5 +1,13 @@
 import { v5 as uuidv5 } from 'uuid';
-import { accountLinkId, canonicalAccountId, feedSpaceId, importAccountId, txMetaId } from '@/domain/feedIds';
+import {
+  accountLinkId,
+  canonicalAccountId,
+  feedSpaceId,
+  forkAccountId,
+  forkTransactionId,
+  importAccountId,
+  txMetaId,
+} from '@/domain/feedIds';
 import type { ParsedStatement } from '@/lib/statements/parseStatement';
 import { predictTx } from '@/domain/predictCategory';
 import { cachedCatalog } from '@/sync/catalogSync';
@@ -108,6 +116,8 @@ interface EntryContext {
   batchId: string;
   /** uploader display name, frozen at import time */
   importedBy?: string;
+  /** the feed of the person's own copy of the account: its rows' ids carry it */
+  forkFeedId?: string;
 }
 
 async function uploaderName(store: StorageBackend): Promise<string | undefined> {
@@ -190,8 +200,9 @@ async function importEntry(ctx: EntryContext, entry: ParsedStatement['entries'][
 
 /** injected so the importer stays unit-testable and demo/offline identities can pass nothing */
 export interface FeedGateway {
-  /** the GRANTED id: the deterministic one, or the caller's personal fallback when someone else owns it (S1) */
-  register(preferredFeedId: string, accountRef: string): Promise<string>;
+  /** the feed the server names for the account: the IBAN's own while the caller holds it or nobody does, else the
+   *  caller's own copy — the answer never says which, and the import follows it */
+  register(accountRef: string): Promise<string>;
   attach(spaceId: string, feedSpaceId: string, accountId: string, historyFrom?: string, type?: AccountType): Promise<void>;
 }
 
@@ -330,10 +341,12 @@ async function refreshExistingAttachment(
   return { attached: true };
 }
 
-/** #311: a bank-fed row owning the canonical `acct:{iban}` id makes the import keep its own account */
+/** #311: a bank-fed row owning the canonical `acct:{iban}` id makes the import keep its own account; in the person's
+ *  own copy the ids carry the copy's feed, unless the copy already holds the canonical row from before they did */
 async function importTargetAccountId(store: StorageBackend, feedId: string, iban: string): Promise<string> {
   const canonicalId = canonicalAccountId(iban);
   const canonical = await store.get('account', canonicalId);
+  if (feedId !== feedSpaceId(iban)) return canonical?.spaceId === feedId ? canonicalId : forkAccountId(iban, feedId);
   const bankOwnsCanonical = canonical?.spaceId === feedId && canonical.deleted === 0 && canonical.source === 'connector';
   return bankOwnsCanonical ? importAccountId(iban) : canonicalId;
 }
@@ -364,8 +377,9 @@ async function importIntoFeeds(
   for (const stmt of statements) {
     if (emptyStatement(stmt)) continue;
     const iban = normalizeIban(stmt.iban);
-    const feedId = await feeds.register(feedSpaceId(iban), iban);
+    const feedId = await feeds.register(iban);
     const accountId = await importTargetAccountId(store, feedId, iban);
+    const forkFeedId = accountId === forkAccountId(iban, feedId) ? feedId : undefined;
 
     const account = await store.get('account', accountId);
     if (account?.spaceId !== feedId) await createStatementAccount(repo, feedId, accountId, stmt, iban);
@@ -380,7 +394,8 @@ async function importIntoFeeds(
     let txCount = 0;
     const batchId = crypto.randomUUID();
     for (const entry of stmt.entries) {
-      if (await importFeedEntry({ repo, store, spaceId, accountId, iban, memory, keywordRules, counterCandidates, batchId, importedBy }, feedId, entry)) {
+      const ctx = { repo, store, spaceId, accountId, iban, memory, keywordRules, counterCandidates, batchId, importedBy, forkFeedId };
+      if (await importFeedEntry(ctx, feedId, entry)) {
         imported++;
         txCount++;
       } else {
@@ -409,7 +424,7 @@ async function importFeedEntry(
   feedId: string,
   entry: ParsedStatement['entries'][number],
 ): Promise<boolean> {
-  const txId = uuidv5(`tx:${ctx.iban}:${entry.ref}`, IMPORT_NS);
+  const txId = ctx.forkFeedId ? forkTransactionId(ctx.iban, ctx.forkFeedId, entry.ref) : uuidv5(`tx:${ctx.iban}:${entry.ref}`, IMPORT_NS);
   if (await ctx.store.get('transaction', txId)) return false;
 
   await ctx.repo.upsert('transaction', feedId, txId, {

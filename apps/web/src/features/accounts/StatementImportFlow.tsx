@@ -216,7 +216,7 @@ export function StatementImportFlow({
       if (etaRef.current) setEtaSec(done === total ? null : etaSecondsLeft(etaRef.current, done, total, Date.now()));
     };
     // syncing identities import into feed spaces; demo/offline keep everything merged in the current space
-    const feeds = identity?.kind === 'user' ? apiFeedGateway(identity.sub) : undefined;
+    const feeds = identity?.kind === 'user' ? apiFeedGateway() : undefined;
     try {
       setImportResult(await importCamtStatements(repo, store, spaceId, chosen, feeds, onProgress));
     } catch (err) {

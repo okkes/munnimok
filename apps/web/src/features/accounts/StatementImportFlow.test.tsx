@@ -52,7 +52,7 @@ describe('after a statement import', () => {
         'GET /health': () => ({ status: 'ok', capabilities: {}, protocol: CLIENT_PROTOCOL, minClientProtocol: 1 }),
         'GET /me/spaces': () => Object.keys(ROLES),
         'GET /me/feeds': () => [],
-        'POST /feeds': () => ({}),
+        'POST /feeds': () => ({ feedSpaceId: FEED, owned: true }),
       },
     });
     await screen.findByTestId('screen-accounts');

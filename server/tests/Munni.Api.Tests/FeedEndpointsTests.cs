@@ -33,6 +33,20 @@ public class FeedEndpointsTests : IClassFixture<FeedsApiFactory>
         return g[..14] + '5' + g[15..];
     }
 
+    /// <summary>A made-up IBAN per call and its feed id.</summary>
+    private static (string Iban, string Feed) NewAccount()
+    {
+        var iban = $"NL00TEST{Random.Shared.NextInt64(10_000_000_000):D10}";
+        return (iban, ImportIds.FeedSpaceId(iban));
+    }
+
+    private static async Task<RegisterFeedResponse> RegisterAsync(HttpClient client, string iban)
+    {
+        using var registered = await client.PostAsJsonAsync("/feeds", new RegisterFeedRequest(null, iban));
+        Assert.Equal(HttpStatusCode.OK, registered.StatusCode);
+        return (await registered.Content.ReadFromJsonAsync<RegisterFeedResponse>())!;
+    }
+
     private static JsonElement Json(object value) => JsonSerializer.SerializeToElement(value);
 
     private static SyncOpDto Op(string spaceId, string entityId = "acct1") =>
@@ -56,46 +70,64 @@ public class FeedEndpointsTests : IClassFixture<FeedsApiFactory>
         Assert.Equal(HttpStatusCode.Forbidden, push.StatusCode);
     }
 
+    // F-14: nobody learns from the answer that someone else holds the IBAN; F-01: nobody else is steered into that feed
     [Fact]
-    public async Task Registration_makes_the_caller_owner_and_is_idempotent_but_conflicts_for_others()
+    public async Task Registration_makes_the_caller_owner_and_is_idempotent_and_steers_anyone_else_to_their_own_copy()
     {
-        var feed = FeedId();
+        var (iban, feed) = NewAccount();
+        var mallorySub = $"mallory_{Guid.NewGuid():N}";
         var alice = ClientFor($"alice_{Guid.NewGuid():N}");
-        var mallory = ClientFor($"mallory_{Guid.NewGuid():N}");
+        var mallory = ClientFor(mallorySub);
 
-        var register = await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, "NL69INGB0123456789"));
-        Assert.Equal(HttpStatusCode.OK, register.StatusCode);
+        Assert.Equal(new RegisterFeedResponse(feed, true), await RegisterAsync(alice, iban));
 
         var push = await alice.PostAsJsonAsync($"/sync/{feed}/push", new PushRequest("dev1", [Op(feed)]));
         Assert.True(push.IsSuccessStatusCode, await push.Content.ReadAsStringAsync());
 
-        Assert.Equal(HttpStatusCode.OK,
-            (await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, "NL69INGB0123456789"))).StatusCode);
+        Assert.Equal(new RegisterFeedResponse(feed, true), await RegisterAsync(alice, iban));
 
-        Assert.Equal(HttpStatusCode.Conflict,
-            (await mallory.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, "NL69INGB0123456789"))).StatusCode);
+        var own = ImportIds.PersonalFeedSpaceId(iban, mallorySub);
+        Assert.Equal(new RegisterFeedResponse(own, true), await RegisterAsync(mallory, iban));
+        using (var named = await mallory.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, iban)))
+        {
+            Assert.Equal(new RegisterFeedResponse(own, true), await named.Content.ReadFromJsonAsync<RegisterFeedResponse>());
+        }
         Assert.Equal(HttpStatusCode.Forbidden, (await mallory.GetAsync($"/sync/{feed}/pull?since=0")).StatusCode);
+        Assert.True((await mallory.PostAsJsonAsync($"/sync/{own}/push", new PushRequest("dev1", [Op(own)]))).IsSuccessStatusCode);
 
         var feeds = await alice.GetFromJsonAsync<List<MyFeedDto>>("/me/feeds");
         Assert.Contains(feeds!, f => f.FeedSpaceId == feed);
     }
 
     [Fact]
-    public async Task An_orphaned_feed_is_reclaimable_but_a_living_owner_still_conflicts()
+    public async Task A_feed_id_the_account_reference_does_not_name_for_the_caller_is_refused()
     {
-        var feed = FeedId();
+        var (iban, _) = NewAccount();
+        var sub = $"alice_{Guid.NewGuid():N}";
+        var alice = ClientFor(sub);
+
+        using var someoneElses = await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(ImportIds.PersonalFeedSpaceId(iban, "someone-else"), iban));
+        using var unrelated = await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(FeedId(), iban));
+        using var receiptsUnnamed = await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(null, ImportIds.ScansFeedRef));
+        using var receipts = await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(ImportIds.PersonalFeedSpaceId(ImportIds.ScansFeedRef, sub), ImportIds.ScansFeedRef));
+
+        Assert.Equal(HttpStatusCode.BadRequest, someoneElses.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, unrelated.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, receiptsUnnamed.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, receipts.StatusCode);
+    }
+
+    // its spaces keep reading it; the next verified connection of the account takes it over (FeedOwnershipTests)
+    [Fact]
+    public async Task A_feed_nobody_holds_any_more_is_not_claimed_by_naming_its_iban()
+    {
+        var (iban, feed) = NewAccount();
         var aliceSub = $"alice_{Guid.NewGuid():N}";
+        var bobSub = $"bob_{Guid.NewGuid():N}";
         var alice = ClientFor(aliceSub);
-        var bob = ClientFor($"bob_{Guid.NewGuid():N}");
+        var bob = ClientFor(bobSub);
+        await RegisterAsync(alice, iban);
 
-        Assert.Equal(HttpStatusCode.OK,
-            (await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, "NL69INGB0123456789"))).StatusCode);
-
-        Assert.Equal(HttpStatusCode.Conflict,
-            (await bob.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, "NL69INGB0123456789"))).StatusCode);
-
-        // the owner's user row disappears (account deletion / going offline left the feed behind):
-        // the feed becomes claimable, not a 409 forever
         using (var scope = _factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -104,24 +136,23 @@ public class FeedEndpointsTests : IClassFixture<FeedsApiFactory>
             await db.SaveChangesAsync();
         }
 
-        Assert.Equal(HttpStatusCode.OK,
-            (await bob.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, "NL69INGB0123456789"))).StatusCode);
+        Assert.Equal(new RegisterFeedResponse(ImportIds.PersonalFeedSpaceId(iban, bobSub), true), await RegisterAsync(bob, iban));
         var feeds = await bob.GetFromJsonAsync<List<MyFeedDto>>("/me/feeds");
-        Assert.Contains(feeds!, f => f.FeedSpaceId == feed);
-        var push = await bob.PostAsJsonAsync($"/sync/{feed}/push", new PushRequest("dev1", [Op(feed)]));
-        Assert.True(push.IsSuccessStatusCode, await push.Content.ReadAsStringAsync());
+        Assert.DoesNotContain(feeds!, f => f.FeedSpaceId == feed);
+        Assert.Equal(HttpStatusCode.Forbidden, (await bob.PostAsJsonAsync($"/sync/{feed}/push", new PushRequest("dev1", [Op(feed)]))).StatusCode);
     }
 
     [Fact]
-    public async Task A_co_owner_registering_the_feed_is_answered_as_its_owner_while_a_stranger_still_conflicts()
+    public async Task A_co_owner_registering_the_feed_is_answered_as_its_owner_while_a_stranger_gets_their_own()
     {
-        var feed = FeedId();
+        var (iban, feed) = NewAccount();
         var aliceSub = $"alice_{Guid.NewGuid():N}";
         var bobSub = $"bob_{Guid.NewGuid():N}";
+        var mallorySub = $"mallory_{Guid.NewGuid():N}";
         var alice = ClientFor(aliceSub);
         var bob = ClientFor(bobSub);
-        var mallory = ClientFor($"mallory_{Guid.NewGuid():N}");
-        var request = new RegisterFeedRequest(feed, "NL12MOCK0000000103");
+        var mallory = ClientFor(mallorySub);
+        var request = new RegisterFeedRequest(feed, iban);
 
         Assert.Equal(HttpStatusCode.OK, (await alice.PostAsJsonAsync("/feeds", request)).StatusCode);
         // bob's own consent reached the same account: the bank ingest made him a co-owner and an owner member (#240)
@@ -141,7 +172,8 @@ public class FeedEndpointsTests : IClassFixture<FeedsApiFactory>
         var push = await bob.PostAsJsonAsync($"/sync/{feed}/push", new PushRequest("dev1", [Op(feed)]));
         Assert.True(push.IsSuccessStatusCode, await push.Content.ReadAsStringAsync());
 
-        Assert.Equal(HttpStatusCode.Conflict, (await mallory.PostAsJsonAsync("/feeds", request)).StatusCode);
+        var strangers = await mallory.PostAsJsonAsync("/feeds", request);
+        Assert.Equal(new RegisterFeedResponse(ImportIds.PersonalFeedSpaceId(iban, mallorySub), true), await strangers.Content.ReadFromJsonAsync<RegisterFeedResponse>());
         var aliceId = await UserIdAsync(aliceSub);
         using var verify = _factory.Services.CreateScope();
         Assert.Equal(aliceId, (await verify.ServiceProvider.GetRequiredService<AppDbContext>().FeedSpaces.SingleAsync(f => f.Id == feed)).OwnerUserId);
@@ -150,14 +182,14 @@ public class FeedEndpointsTests : IClassFixture<FeedsApiFactory>
     [Fact]
     public async Task Attachment_derives_member_read_access_and_discovery()
     {
-        var feed = FeedId();
+        var (iban, feed) = NewAccount();
         var spaceId = $"space_{Guid.NewGuid():N}";
         var owner = $"owner_{Guid.NewGuid():N}";
         var member = $"member_{Guid.NewGuid():N}";
         var alice = ClientFor(owner);
         var bob = ClientFor(member);
 
-        await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, "NL69INGB0123456789"));
+        await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, iban));
         await alice.PostAsJsonAsync($"/sync/{feed}/push", new PushRequest("dev1", [Op(feed)]));
         await alice.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("dev1", [Op(spaceId, "spacerow")]));
         await AddMemberAsync(spaceId, member);
@@ -189,10 +221,10 @@ public class FeedEndpointsTests : IClassFixture<FeedsApiFactory>
     [Fact]
     public async Task Attach_carries_the_gate_and_freezes_the_accounts_type_onto_the_link()
     {
-        var feed = FeedId();
+        var (iban, feed) = NewAccount();
         var spaceId = $"space_{Guid.NewGuid():N}";
         var alice = ClientFor($"owner_{Guid.NewGuid():N}");
-        await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, "NL69INGB0123456789"));
+        await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, iban));
         await alice.PostAsJsonAsync($"/sync/{feed}/push", new PushRequest("dev1",
             [new SyncOpDto(Guid.NewGuid().ToString(), feed, "account", "acct1",
                 new() { ["name"] = Json("ING"), ["type"] = Json("savings") }, "000000100-0000-dev")]));
@@ -218,11 +250,11 @@ public class FeedEndpointsTests : IClassFixture<FeedsApiFactory>
     [Fact]
     public async Task An_account_whose_party_states_its_type_is_attached_as_that_type_whatever_is_asked()
     {
-        var feed = FeedId();
+        var (iban, feed) = NewAccount();
         var first = $"space_{Guid.NewGuid():N}";
         var second = $"space_{Guid.NewGuid():N}";
         var alice = ClientFor($"owner_{Guid.NewGuid():N}");
-        await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, "NL02INGB0123456780"));
+        await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, iban));
         // attached before the party's word was known: the space had made it a card
         await alice.PostAsJsonAsync($"/sync/{feed}/push", new PushRequest("dev1",
             [new SyncOpDto(Guid.NewGuid().ToString(), feed, "account", "loan1", new() { ["name"] = Json("Loan"), ["type"] = Json("loan") }, "000000100-0000-dev")]));
@@ -249,14 +281,14 @@ public class FeedEndpointsTests : IClassFixture<FeedsApiFactory>
     [Fact]
     public async Task Leaving_archives_the_link_history_stays_new_data_stops_rejoin_revives()
     {
-        var feed = FeedId();
+        var (iban, feed) = NewAccount();
         var spaceId = $"space_{Guid.NewGuid():N}";
         var ownerSub = $"owner_{Guid.NewGuid():N}";
         var memberSub = $"member_{Guid.NewGuid():N}";
         var alice = ClientFor(ownerSub);
         var bob = ClientFor(memberSub);
 
-        await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, "NL69INGB0123456789"));
+        await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, iban));
         await alice.PostAsJsonAsync($"/sync/{feed}/push", new PushRequest("dev1", [Op(feed, "tx-before")]));
         await alice.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("dev1", [Op(spaceId, "spacerow")]));
         await AddMemberAsync(spaceId, memberSub);
@@ -304,14 +336,14 @@ public class FeedEndpointsTests : IClassFixture<FeedsApiFactory>
     [Fact]
     public async Task Heads_name_every_reachable_space_with_the_head_its_pull_reports()
     {
-        var feed = FeedId();
+        var (iban, feed) = NewAccount();
         var spaceId = $"space_{Guid.NewGuid():N}";
         var ownerSub = $"owner_{Guid.NewGuid():N}";
         var memberSub = $"member_{Guid.NewGuid():N}";
         var alice = ClientFor(ownerSub);
         var bob = ClientFor(memberSub);
 
-        await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, "NL69INGB0123456789"));
+        await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, iban));
         await alice.PostAsJsonAsync($"/sync/{feed}/push", new PushRequest("dev1", [Op(feed, "tx-before")]));
         await alice.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("dev1", [Op(spaceId, "spacerow")]));
         await AddMemberAsync(spaceId, memberSub);
@@ -340,14 +372,14 @@ public class FeedEndpointsTests : IClassFixture<FeedsApiFactory>
     [Fact]
     public async Task Server_mirror_ops_complete_a_missing_fact_but_never_override_a_present_one()
     {
-        var feed = FeedId();
+        var (iban, feed) = NewAccount();
         var spaceId = $"space_{Guid.NewGuid():N}";
         var ownerSub = $"owner_{Guid.NewGuid():N}";
         var memberSub = $"member_{Guid.NewGuid():N}";
         var alice = ClientFor(ownerSub);
         var bob = ClientFor(memberSub);
 
-        await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, "NL69INGB0123456789"));
+        await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, iban));
         await alice.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("dev1", [Op(spaceId, "spacerow")]));
         await AddMemberAsync(spaceId, memberSub);
         await alice.PostAsJsonAsync($"/spaces/{spaceId}/accounts", new AttachAccountRequest(feed, "acct1", "2026-01-01"));

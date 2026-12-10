@@ -63,9 +63,11 @@ public static class FeedDeletion
         await WriteDeletionOpsAsync(db, myLinks.Select(l => l.SpaceId).Distinct().ToList(), feed.Id, txIds: null);
         if (feed.OwnerUserId == me)
         {
-            // a co-owner is the natural successor; attachers keep their old place in line
-            var successor = (await db.FeedOwners.FirstOrDefaultAsync(o => o.FeedSpaceId == feed.Id && o.UserId != me))?.UserId
-                ?? (await db.SpaceAccountLinks.FirstOrDefaultAsync(l => l.FeedSpaceId == feed.Id && l.AttachedBy != me))?.AttachedBy;
+            // a co-owner is the natural successor; attachers keep their old place in line. A capped holder is neither:
+            // owning the feed would lift the cap no verified source of theirs lifted
+            var capped = db.FeedOwners.Where(o => o.FeedSpaceId == feed.Id && o.ReadCapSeq != null).Select(o => o.UserId);
+            var successor = (await db.FeedOwners.FirstOrDefaultAsync(o => o.FeedSpaceId == feed.Id && o.UserId != me && o.ReadCapSeq == null))?.UserId
+                ?? (await db.SpaceAccountLinks.FirstOrDefaultAsync(l => l.FeedSpaceId == feed.Id && l.AttachedBy != me && !capped.Contains(l.AttachedBy)))?.AttachedBy;
             if (successor is Guid next)
             {
                 feed.OwnerUserId = next;

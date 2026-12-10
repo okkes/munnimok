@@ -55,15 +55,19 @@ public static class SyncEndpoints
         var roles = await db.SpaceMembers.Where(m => m.UserId == userId).ToDictionaryAsync(m => m.SpaceId, m => m.Role, StringComparer.Ordinal);
         var feedCaps = await Accounts.FeedAccess.ReadCapsAsync(db, userId);
         var readableFrom = await Accounts.ReadableFrom.AllAsync(db, userId);
-        var ids = roles.Keys.Union(feedCaps.Keys).ToList();
+        var memberIds = roles.Keys.ToList();
+        var feeds = (await db.FeedSpaces.Where(f => memberIds.Contains(f.Id)).Select(f => f.Id).ToListAsync()).ToHashSet(StringComparer.Ordinal);
+        // a feed's membership grants nothing by itself: what its holders and attachments read is what it shows
+        var ids = roles.Keys.Where(id => !feeds.Contains(id)).Union(feedCaps.Keys).ToList();
         var lastSeqs = await db.Spaces.Where(s => ids.Contains(s.Id)).Select(s => new { s.Id, s.LastSeq }).ToDictionaryAsync(s => s.Id, s => s.LastSeq);
         var heads = ids.Select(id =>
         {
-            var member = roles.TryGetValue(id, out var role);
-            var cap = member ? long.MaxValue : feedCaps[id];
+            var reach = feedCaps.TryGetValue(id, out var feedCap) ? feedCap : long.MaxValue;
+            var member = roles.TryGetValue(id, out var role) && reach == long.MaxValue;
+            // a feed read whole carries no date, so the date only ever reaches someone who reads through a space
             return new SpaceHead(
-                id, Math.Min(lastSeqs.GetValueOrDefault(id), cap), member ? role! : Social.SpaceRoles.Reader,
-                member ? null : readableFrom.GetValueOrDefault(id));
+                id, Math.Min(lastSeqs.GetValueOrDefault(id), reach), member ? role! : Social.SpaceRoles.Reader,
+                readableFrom.GetValueOrDefault(id));
         }).ToList();
         return Results.Ok(heads);
     }
@@ -111,6 +115,7 @@ public static class SyncEndpoints
             var membership = await db.SpaceMembers.FirstOrDefaultAsync(m => m.SpaceId == spaceId && m.UserId == userId);
             if (membership is null) return Results.Forbid();
             if (!Social.SpaceRoles.CanWrite(membership.Role)) return Social.SpaceRoles.ReadOnly();
+            if (!await Accounts.FeedAccess.MayWriteAsync(db, userId, spaceId)) return Social.SpaceRoles.ReadOnly();
             owner = Social.SpaceRoles.IsOwner(membership.Role);
         }
 
@@ -137,17 +142,8 @@ public static class SyncEndpoints
 
     private static async Task<IResult> Pull(string spaceId, long since, AppDbContext db, HttpContext http)
     {
-        var cap = long.MaxValue;
-        string? readableFrom = null;
-        var member = await RequireMember(spaceId, db, http);
-        if (member is not null)
-        {
-            // not a member: attachments may still give (possibly archive-capped) read access to a feed space
-            var feedCap = await Accounts.FeedAccess.ReadCapAsync(db, http.GetUserId(), spaceId);
-            if (feedCap is null) return await DeniedAsync(spaceId, db, member);
-            cap = feedCap.Value;
-            readableFrom = await Accounts.ReadableFrom.OfAsync(db, http.GetUserId(), spaceId);
-        }
+        if (await ReadCapAsync(spaceId, db, http.GetUserId()) is not { } cap) return await DeniedAsync(spaceId, db, Results.Forbid());
+        var readableFrom = await ReadableFromAsync(spaceId, db, http.GetUserId());
 
         var space = await db.Spaces.FindAsync(spaceId);
         var (ops, nextSince) = await PageAsync(db, spaceId, since, cap, readableFrom);
@@ -233,17 +229,12 @@ public static class SyncEndpoints
 
     private static async Task<IResult> Bootstrap(string spaceId, string? after, AppDbContext db, HttpContext http)
     {
-        string? readableFrom = null;
-        var member = await RequireMember(spaceId, db, http);
-        if (member is not null)
-        {
-            var feedCap = await Accounts.FeedAccess.ReadCapAsync(db, http.GetUserId(), spaceId);
-            if (feedCap is null) return await DeniedAsync(spaceId, db, member);
-            // rows as they stand cannot be cut off at the point an archived attachment reads up to: that
-            // reader is told there is no snapshot for them, and pulls the capped history from its start
-            if (feedCap != long.MaxValue) return Results.NoContent();
-            readableFrom = await Accounts.ReadableFrom.OfAsync(db, http.GetUserId(), spaceId);
-        }
+        var cap = await ReadCapAsync(spaceId, db, http.GetUserId());
+        if (cap is null) return await DeniedAsync(spaceId, db, Results.Forbid());
+        // rows as they stand cannot be cut off at the point a capped reader reads up to: that reader is told there is
+        // no snapshot for them, and pulls the capped history from its start
+        if (cap != long.MaxValue) return Results.NoContent();
+        var readableFrom = await ReadableFromAsync(spaceId, db, http.GetUserId());
 
         (string Entity, string EntityId)? last = null;
         if (!string.IsNullOrEmpty(after))
@@ -276,12 +267,18 @@ public static class SyncEndpoints
     private static async Task<IResult> DeniedAsync(string spaceId, AppDbContext db, IResult denied) =>
         await SpaceErasure.IsErasedAsync(db, spaceId) ? SpaceErasure.Gone() : denied;
 
-    private static async Task<IResult?> RequireMember(string spaceId, AppDbContext db, HttpContext http)
+    /// how far the caller reads a space, the one gate pull and bootstrap share: a member reads their space whole; a
+    /// feed's membership grants nothing by itself, its holders and attachments read what FeedAccess says. null: nothing
+    private static async Task<long?> ReadCapAsync(string spaceId, AppDbContext db, Guid userId)
     {
-        var userId = http.GetUserId();
-        var isMember = await db.SpaceMembers.AnyAsync(m => m.SpaceId == spaceId && m.UserId == userId);
-        return isMember ? null : Results.Forbid();
+        var member = await db.SpaceMembers.AnyAsync(m => m.SpaceId == spaceId && m.UserId == userId);
+        if (member && !await Accounts.FeedAccess.IsFeedAsync(db, spaceId)) return long.MaxValue;
+        return await Accounts.FeedAccess.ReadCapAsync(db, userId, spaceId);
     }
+
+    // only a feed is read from a date, and only by someone who reaches it through spaces they merely read
+    private static async Task<string?> ReadableFromAsync(string spaceId, AppDbContext db, Guid userId) =>
+        await Accounts.FeedAccess.IsFeedAsync(db, spaceId) ? await Accounts.ReadableFrom.OfAsync(db, userId, spaceId) : null;
 
     private static async Task StreamEvents(AppDbContext db, SpaceEventBroadcaster events, HttpContext http)
     {
