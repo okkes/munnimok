@@ -57,7 +57,8 @@ describe('feed helpers', () => {
     await attachAccount('s1', 'f1', 'a1');
     expect(JSON.parse(apiFetchMock.mock.calls[1][1]!.body as string).historyFrom).toBeUndefined();
     apiFetchMock.mockResolvedValueOnce(respond(403));
-    await expect(attachAccount('s1', 'f1', 'a1')).rejects.toThrow('403');
+    // the status travels with the refusal: the attach sheet tells "not there yet" from every other failure by it
+    await expect(attachAccount('s1', 'f1', 'a1')).rejects.toMatchObject({ name: 'AttachRefused', status: 403 });
   });
 
   it('detachAccount deletes the server link; fetchSpaceLinks lists them (empty on error)', async () => {

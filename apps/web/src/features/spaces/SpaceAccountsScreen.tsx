@@ -4,7 +4,7 @@ import { useNavigate, useParams, useRouter } from '@tanstack/react-router';
 import { useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useSession } from '@/app/session';
-import { attachFeedToSpace, detachFeedFromSpace } from '@/application/accountAttach';
+import { attachFeedToSpace, attachOnceSpaceArrived, detachFeedFromSpace } from '@/application/accountAttach';
 import { newestTxDate } from '@/application/accounts';
 import { logActivity } from '@/application/activity';
 import { fetchMyFeedIds } from '@/features/accounts/feedGateway';
@@ -126,7 +126,7 @@ function infoFacts(t: T, lang: Lang, info: AttachedAccountEntry, mySub: string |
 
 export function SpaceAccountsScreen() {
   const { t, lang } = useLang();
-  const { store, repo } = useData();
+  const { store, repo, engine } = useData();
   const { fmtSensitive } = useDisplayMoney();
   const identity = useSession((s) => s.identity);
   const navigate = useNavigate();
@@ -147,6 +147,8 @@ export function SpaceAccountsScreen() {
   // #152: the account's type is a SPACE-level decision, made here
   const [attachType, setAttachType] = useState<AccountType>('checking');
   const [busy, setBusy] = useState(false);
+  // an attach that waits or was refused says so: a sheet that only stays open reads as a dead button
+  const [attachNote, setAttachNote] = useState<'waiting' | 'failed' | null>(null);
   const [detachTarget, setDetachTarget] = useState<AttachedAccountEntry | null>(null);
   const [editing, setEditing] = useState<AccountRow | null>(null);
   // #179: a pending add intent opens the chooser on arrival (read once at mount)
@@ -248,15 +250,21 @@ export function SpaceAccountsScreen() {
   const attach = async () => {
     if (!picked || busy) return;
     setBusy(true);
+    setAttachNote(null);
     try {
-      // #207: no per-attach history date; the space's own history start decides inside attachFeedToSpace
-      await attachFeedToSpace(store, repo, spaceId, picked.feedSpaceId, picked.accountId, undefined, attachType);
+      await attachOnceSpaceArrived(
+        engine,
+        // #207: no per-attach history date; the space's own history start decides inside attachFeedToSpace
+        () => attachFeedToSpace(store, repo, spaceId, picked.feedSpaceId, picked.accountId, undefined, attachType),
+        () => setAttachNote('waiting'),
+      );
       setPicked(null);
       setAttachType('checking');
       setAttachFocus(false);
       setAttachOpen(false);
+      setAttachNote(null);
     } catch {
-      // offline or forbidden — the sheet simply stays open
+      setAttachNote('failed');
     } finally {
       setBusy(false);
     }
@@ -502,6 +510,7 @@ export function SpaceAccountsScreen() {
         open={attachOpen}
         onOpenChange={(next) => {
           setAttachOpen(next);
+          setAttachNote(null);
           if (!next) setAttachFocus(false);
         }}
         title={t('acct.attachToSpace')}
@@ -527,6 +536,7 @@ export function SpaceAccountsScreen() {
                   onClick={() => {
                     setPicked(candidate);
                     setAttachType(candidate.statedType ?? candidate.reportedType);
+                    setAttachNote(null);
                   }}
                   className="m-tap flex w-full items-center gap-3 border-b border-line-2 px-4 py-3 text-left last:border-0"
                 >
@@ -599,6 +609,16 @@ export function SpaceAccountsScreen() {
                 </div>
               )}
             </>
+          )}
+          {attachNote === 'waiting' && (
+            <output className="block px-1 text-[13px] leading-snug text-ink-3" data-testid="space-attach-waiting">
+              {t('acct.attachWaiting')}
+            </output>
+          )}
+          {attachNote === 'failed' && (
+            <p className="px-1 text-[13px] leading-snug text-negative" data-testid="space-attach-failed" role="alert">
+              {t('acct.attachFailed')}
+            </p>
           )}
           <Button data-testid="space-attach-save" disabled={!picked || busy} onClick={() => void attach()}>
             {t('acct.attach')}

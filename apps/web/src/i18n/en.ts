@@ -1102,6 +1102,8 @@ export const en = {
   'acct.attachedBy': 'Attached by',
   'acct.lastSyncedLabel': 'Last synced',
   'acct.attach': 'Attach',
+  'acct.attachWaiting': 'This space is still on its way to munni’s server. Attaching as soon as it has arrived…',
+  'acct.attachFailed': 'The account could not be attached. Check your connection and try again.',
   'acct.noAttachable': 'Every account you own is already attached here. Add a manual account on this screen, or connect a bank / import a statement under Global settings → All accounts.',
   'acct.detachConfirmTitle': 'Detach this account?',
   'acct.detachConfirmBody': '{name} disappears from this space for every member. What this space added to its transactions — category assignments, notes, splits, receipts and reimbursements — is kept, hidden while it is detached, and comes back when you attach it again. Transactions here that named it as their counterparty let go of it and go back to review. The account and its bank data stay. Transactions you typed on it by hand in this space are deleted for good.',

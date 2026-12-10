@@ -2,7 +2,7 @@ import { accountLinkId, normalizeIban } from '@/domain/feedIds';
 import { releaseAccountReferences } from './accountRelease';
 import { logActivity } from './activity';
 import { DEFAULT_HISTORY_MONTHS, isoMonthsAgo } from '@/features/spaces/spaceDefaults';
-import { attachAccount, detachAccount, fetchSpaceLinks } from '@/features/accounts/feedGateway';
+import { AttachRefused, attachAccount, detachAccount, fetchSpaceLinks } from '@/features/accounts/feedGateway';
 import type { ServerSpaceLink } from '@/features/accounts/feedGateway';
 import { partyTypeOf } from '@/db/joined';
 import type { Repo } from '@/db/repo';
@@ -35,6 +35,23 @@ export async function attachFeedToSpace(
     ...(linkType ? { type: linkType } : {}),
   });
   void logActivity(store, repo, spaceId, 'attach', (await store.get('account', accountId))?.name);
+}
+
+// a space made moments ago is still on its way to the server, which refuses an attach into a space it has not heard of
+// (403): the round that carries the space is waited for, then the attach is asked once more
+export async function attachOnceSpaceArrived(
+  engine: { catchUp(): Promise<boolean> } | null,
+  attach: () => Promise<void>,
+  onWait: () => void,
+): Promise<void> {
+  try {
+    await attach();
+  } catch (error) {
+    if (!engine || !(error instanceof AttachRefused) || error.status !== 403) throw error;
+    onWait();
+    if (!(await engine.catchUp())) throw error;
+    await attach();
+  }
 }
 
 /** #238: the server's attachment of a space moves to another account of the same feed, with the link's gate and type */
