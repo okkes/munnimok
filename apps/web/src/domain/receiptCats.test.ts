@@ -10,6 +10,7 @@ import {
   picksSpread,
   picksStand,
   readerCategories,
+  readerListKey,
   receiptFiling,
   receiptLines,
   suggestedCat,
@@ -269,8 +270,19 @@ describe('receipt lines as categories', () => {
       { name: 'Cadeau  kaart', totalCents: 1000 },
       { name: 'Brood', totalCents: 199 },
     ];
-    expect(uncategorisedNames({ items, itemCats: { 'cadeau kaart': '' } })).toEqual(['Melk', 'Brood']);
-    expect(uncategorisedNames({})).toEqual([]);
+    expect(uncategorisedNames({ items, itemCats: { 'cadeau kaart': '' }, itemCatsFor: ['list-a'] }, 'list-a')).toEqual(['Melk', 'Brood']);
+    expect(uncategorisedNames({}, 'list-a')).toEqual([]);
+  });
+
+  it('#724: a "none fits" said for another list, or kept before lists were told apart, is to ask again', () => {
+    const items: ReceiptItem[] = [
+      { name: 'Gift Card', totalCents: 1000 },
+      { name: 'Steak Pack', totalCents: 499 },
+    ];
+    const itemCats = { 'gift card': '', 'steak pack': 'groceryMeat' };
+    expect(uncategorisedNames({ items, itemCats, itemCatsFor: ['list-a', 'list-b'] }, 'list-b')).toEqual([]);
+    expect(uncategorisedNames({ items, itemCats, itemCatsFor: ['list-a'] }, 'list-b')).toEqual(['Gift Card']);
+    expect(uncategorisedNames({ items, itemCats }, 'list-a')).toEqual(['Gift Card']);
   });
 });
 
@@ -287,16 +299,27 @@ const customRow = (over: Partial<CategoryRow> & Pick<CategoryRow, 'id'>): Catego
 });
 
 describe('#724: the categories the reader may answer with', () => {
-  const catalog = buildCatalog(
-    [
-      customRow({ id: 'c-craft', name: 'Workshop', isParent: 1 }),
-      customRow({ id: 'c-wood', parentId: 'c-craft', name: 'Wood' }),
-      customRow({ id: 'c-craft-other', parentId: 'c-craft', name: 'Other', isOther: 1 }),
-      customRow({ id: 'c-presents', name: 'Presents', isParent: 1 }),
-    ],
-    false,
-  );
+  const rows = [
+    customRow({ id: 'c-craft', name: 'Workshop', isParent: 1 }),
+    customRow({ id: 'c-wood', parentId: 'c-craft', name: 'Wood' }),
+    customRow({ id: 'c-craft-other', parentId: 'c-craft', name: 'Other', isOther: 1 }),
+    customRow({ id: 'c-presents', name: 'Presents', isParent: 1 }),
+  ];
+  const catalog = buildCatalog(rows, false);
   const offered = new Map(readerCategories(catalog).map((entry) => [entry.id, entry.path.map((cat) => cat.id)]));
+
+  it('the list’s key ignores order and the app’s language, and moves when a category of the person’s is added or renamed', () => {
+    const entries = readerCategories(catalog);
+    const key = readerListKey(entries);
+    expect(readerListKey([...entries].reverse())).toBe(key);
+    const translated = entries.map((entry) => ({ ...entry, path: entry.path.map((cat) => (cat.custom ? cat : { ...cat, names: { en: 'Food', nl: 'Eten', tr: 'Yemek' } })) }));
+    expect(readerListKey(translated)).toBe(key);
+
+    const renamed = rows.map((row) => (row.id === 'c-wood' ? { ...row, name: 'Timber' } : row));
+    expect(readerListKey(readerCategories(buildCatalog(renamed, false)))).not.toBe(key);
+    const added = [...rows, customRow({ id: 'c-metal', parentId: 'c-craft', name: 'Metal' })];
+    expect(readerListKey(readerCategories(buildCatalog(added, false)))).not.toBe(key);
+  });
 
   it('a main that has subcategories is offered as a whole — its catch-all, under the main’s own name — before its subcategories', () => {
     expect(offered.get('groceries')).toEqual(['grocery']);

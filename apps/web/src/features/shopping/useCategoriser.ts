@@ -1,19 +1,28 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useData } from '@/app/data';
 import { connectorsAvailable } from '@/application/connections';
 import { categoriseReceipts, handedOverSince, myFetchedReceipts } from '@/application/receiptCategorise';
 import type { CategoriseOutcome } from '@/application/receiptCategorise';
 import type { ReceiptRow } from '@/db/types';
+import { readerCategories, readerListKey } from '@/domain/receiptCats';
+import { useCategories } from '@/features/categories/useCategories';
 import { useReadCategories } from './ReceiptAiRead';
 import { categoriseLines, receiptAutoCategoriseFrom } from './receiptAi';
+
+/** the key of the list this space's reader is asked with: a "none fits" said for another list is asked again */
+export function useReadListKey(): string {
+  const cats = useCategories();
+  return useMemo(() => readerListKey(readerCategories(cats)), [cats]);
+}
 
 /** #648: has the reader suggest a category for the lines of fetched receipts, with this space's categories to choose from */
 export function useCategoriser(): (receipts: readonly ReceiptRow[]) => Promise<CategoriseOutcome> {
   const { store, repo } = useData();
   const categories = useReadCategories();
+  const listKey = useReadListKey();
   return useCallback(
-    (receipts) => categoriseReceipts(store, repo, receipts, (merchant, names) => categoriseLines(merchant, names, categories)),
-    [store, repo, categories],
+    (receipts) => categoriseReceipts(store, repo, receipts, (merchant, names) => categoriseLines(merchant, names, categories), listKey),
+    [store, repo, categories, listKey],
   );
 }
 
