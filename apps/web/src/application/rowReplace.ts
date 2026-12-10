@@ -6,7 +6,7 @@ import type { SpaceTx } from '@/db/joined';
 import type { AccountRow, StoredCarry, TransactionRow } from '@/db/types';
 import { CARD_MATCH_DAYS, isIngCardRow, matchRows } from '@/domain/rowMatch';
 import { cursorKey } from '@/sync/drain';
-import { logActivityOnce } from './activity';
+import { logActivityAs } from './activity';
 import { appendNotification } from './notifications';
 import { carry, carryRecordOf, personsKeys, storyIn, uncarry } from './rowCarry';
 
@@ -144,8 +144,8 @@ const EVENT_NS = '7d1e4b6a-2c93-4f58-b0a7-9e3c5d8f1a26';
 /** one history line per space and event, whichever of its writers' devices moved the work */
 async function recordSettled(store: StorageBackend, repo: Repo, spaceId: string, { carried, released }: SpaceSettled): Promise<void> {
   const eventId = (what: string, ids: readonly string[]) => uuidv5(`${what}:${spaceId}:${[...ids].sort((a, b) => a.localeCompare(b)).join(',')}`, EVENT_NS);
-  if (carried.length > 0) await logActivityOnce(store, repo, spaceId, eventId('replaced', carried), 'rowsReplaced', String(carried.length));
-  if (released.length > 0) await logActivityOnce(store, repo, spaceId, eventId('restored', released), 'rowsRestored', String(released.length));
+  if (carried.length > 0) await logActivityAs(store, repo, spaceId, eventId('replaced', carried), 'rowsReplaced', String(carried.length));
+  if (released.length > 0) await logActivityAs(store, repo, spaceId, eventId('restored', released), 'rowsRestored', String(released.length));
 }
 
 /** each member's device says once per space and pair of accounts that the older copies are hidden — a space the person

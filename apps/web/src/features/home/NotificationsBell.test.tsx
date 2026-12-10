@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { USER_TEST_DB, renderAppAsUser } from '@/test/harness';
 import { MunniDB } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
 import { appendNotification, readInbox } from '@/application/notifications';
 import { latestWhatsNewVersion } from '@/features/help/releaseNotes';
+import { settingsArrived } from '@/lib/settingsBus';
 
 describe('NotificationsBell (user identity)', () => {
   beforeEach(() => {
@@ -254,4 +255,57 @@ describe('NotificationsBell (user identity)', () => {
     expect(await screen.findByTestId('notif-empty')).toBeTruthy();
     expect(screen.queryByTestId(`notif-inbox-${entry.id}`)).toBeNull();
   }, 15_000);
+
+  it('#725: a receipt line is a whole sentence — the transaction it went on, the shop a scan came from, and without either a sentence of its own', async () => {
+    const { Repo } = await import('@/db/repo');
+    const { HlcClock } = await import('@/sync/hlc');
+    const store = new DexieBackend(new MunniDB(USER_TEST_DB));
+    const repo = new Repo(store, new HlcClock('t'), { trackOutbox: false });
+    const lines: [string, string, string?][] = [
+      ['a1', 'receiptAdd'],
+      ['a2', 'receiptAdd', 'Corner Bakery'],
+      ['a3', 'receiptScan'],
+      ['a4', 'receiptScan', 'Corner Shop'],
+      ['a5', 'receiptRemove'],
+      ['a6', 'receiptRemove', 'Corner Bakery'],
+      ['a7', 'receiptDelete'],
+      ['a8', 'receiptRetake'],
+      ['a9', 'receiptRetake', 'Corner Bakery'],
+    ];
+    for (const [id, kind, detail] of lines) {
+      await repo.upsert('activity', 's-user', id, { kind, actorName: 'Sam', ...(detail ? { detail } : {}), at: new Date().toISOString() });
+    }
+    await store.metaPut('whatsNewSeenVersion', latestWhatsNewVersion());
+    await store.metaPut('activeSpaceId', 's-user');
+    store.close();
+    const sentence = (id: string) => screen.getByTestId(`history-row-${id}`).querySelector('span > span')?.textContent;
+    renderAppAsUser('/home', {
+      api: {
+        'GET /friends': () => ({ friends: [], sentPending: [], receivedPending: [] }),
+        'GET /me/invites': () => [],
+      },
+    });
+    await screen.findByTestId('screen-home');
+    fireEvent.click(screen.getByTestId('home-notifications'));
+    fireEvent.click(await screen.findByTestId('notif-tab-activity'));
+    await screen.findByTestId('history-row-a9', {}, { timeout: 5000 });
+    expect(lines.map(([id]) => sentence(id))).toEqual([
+      'Sam added a receipt',
+      'Sam attached a receipt to Corner Bakery',
+      'Sam scanned a receipt',
+      'Sam scanned a receipt from Corner Shop',
+      'Sam removed a receipt',
+      'Sam took the receipt off Corner Bakery',
+      'Sam deleted a receipt',
+      'Sam replaced the picture of a receipt',
+      'Sam replaced the picture of the receipt on Corner Bakery',
+    ]);
+
+    // the person's name is cut out of the sentence wherever the language puts it, and stays the tappable part
+    localStorage.setItem('munni_lang', 'tr');
+    act(() => settingsArrived());
+    await waitFor(() => expect(sentence('a2')).toBe('Sam, Corner Bakery işlemine fiş ekledi'));
+    expect(sentence('a3')).toBe('Sam bir fiş taradı');
+    expect(screen.getByTestId('history-actor-a2').textContent).toBe('Sam');
+  }, 20_000);
 });

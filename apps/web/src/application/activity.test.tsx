@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { renderApp } from '@/test/harness';
-import { ACTIVITY_CAP, logActivity, logRowActivity, pruneActivity } from './activity';
+import { ACTIVITY_CAP, completeActivity, logActivity, logActivityAs, logRowActivity, pruneActivity } from './activity';
 
 describe('activity history', () => {
   beforeEach(() => {
@@ -73,6 +73,35 @@ describe('activity history', () => {
       ['budgetEdit', 'Groceries'],
       ['budgetRemove', 'Renamed'],
     ]);
+    db.close();
+  });
+
+  it('#725: a line written under a derived id is completed later — once, and never brought back once pruned', async () => {
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB('munni_act_test');
+    const store = new DexieBackend(db);
+    const repo = new Repo(store, new HlcClock('t'), { trackOutbox: false });
+
+    await logActivityAs(store, repo, 's1', 'scan:r1', 'receiptScan');
+    const written = await store.get('activity', 'scan:r1');
+    expect(written).toMatchObject({ kind: 'receiptScan', deleted: 0 });
+    expect(written?.detail).toBeUndefined();
+
+    await completeActivity(store, repo, 'scan:r1', undefined);
+    expect((await store.get('activity', 'scan:r1'))?.detail).toBeUndefined();
+    await completeActivity(store, repo, 'scan:r1', 'Corner Shop');
+    const named = await store.get('activity', 'scan:r1');
+    expect(named).toMatchObject({ kind: 'receiptScan', detail: 'Corner Shop', at: written?.at });
+    expect((await store.bySpace('activity', 's1')).filter((r) => r.deleted === 0)).toHaveLength(1);
+
+    await repo.remove('activity', 's1', 'scan:r1');
+    await completeActivity(store, repo, 'scan:r1', 'Other Shop');
+    expect(await store.get('activity', 'scan:r1')).toMatchObject({ deleted: 1 });
+    await completeActivity(store, repo, 'scan:nothing', 'Corner Shop');
+    expect(await store.get('activity', 'scan:nothing')).toBeUndefined();
     db.close();
   });
 
