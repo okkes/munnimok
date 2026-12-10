@@ -2,7 +2,7 @@ import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useEffect, useState } from 'react';
 import { useLang } from '@/i18n';
 import { useData } from '@/app/data';
-import { MergeNeedsConnection, applyMerge, applyReconcile } from '@/application/reconcile';
+import { MergeNeedsConnection, applyMerge, applyReconcile, planAccounts } from '@/application/reconcile';
 import type { ReconcileResult } from '@/application/reconcile';
 import type { ReconcilePlan } from '@/domain/reconcile';
 import type { TransactionRow } from '@/db/types';
@@ -61,15 +61,7 @@ export function ReconcileSheet({
     setFailed(null);
     setStep('ask');
     setProgress(null);
-    void (async () => {
-      // one plan across every involved account: the same-IBAN pair feeds both accounts' rows in
-      const rows: TransactionRow[] = [];
-      for (const accountId of accountIds) {
-        rows.push(...((await store.allRows('transaction')).filter((r) => r.deleted === 0 && r.accountId === accountId)));
-      }
-      const { reconcilePlan } = await import('@/domain/reconcile');
-      setPlan(reconcilePlan(rows));
-    })();
+    void planAccounts(store, accountIds).then(setPlan);
   }, [open, accountIds, store]);
 
   const toggleIgnore = (id: string) => {

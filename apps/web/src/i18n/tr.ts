@@ -2016,7 +2016,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'reimb.allExpenses': 'Tüm açık harcamalar',
   'txform.manualOnly': 'Bu alanda henüz işlem girilecek bir hesap yok.',
   'txform.bankNote': 'Bu hesabı bankan dolduruyor. Girdiğin kayıt, bankanın kendi işlemi gelene kadar burada sayılır — munni sonra ikisini birleştirir ve tek kez sayılır.',
-  'txform.bankHelp': 'Buna mutabakat denir: sen harcadığını yazarsın, banka sonra onaylar. munni çoğu zaman ikisini kendiliğinden eşleştirir (aynı tutar, iki gün içinde). Arada bir “henüz bankada yok” işaretli kayıtlara bak: elle bağla ya da bankanın hiç göstermediklerini sil. Kayıtların yalnızca bu alanda yaşar; diğer alanlar ve bankanın kendi bakiyesi onları görmez.',
+  'txform.bankHelp': 'Buna mutabakat denir: sen harcadığını yazarsın, banka sonra onaylar. munni çoğu zaman ikisini kendiliğinden eşleştirir (aynı tutar, üç gün içinde; ING kredi kartında iki hafta). Arada bir “henüz bankada yok” işaretli kayıtlara bak: elle bağla ya da bankanın hiç göstermediklerini sil. Kayıtların yalnızca bu alanda yaşar; diğer alanlar ve bankanın kendi bakiyesi onları görmez.',
   'txform.futureDate': 'Bugünü ya da daha eski bir tarihi seç — banka hesabındaki bir kayıt gelecekte olamaz.',
   'txform.inBalance': 'Bu hesabın bakiyesine say',
   'txform.inBalanceSub': 'Yalnızca bu alanda, banka işlemi gösterene kadar.',

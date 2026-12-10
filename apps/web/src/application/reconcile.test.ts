@@ -147,7 +147,31 @@ describe('applyReconcile (linked is the truth)', () => {
     expect((await store.get('account', 'BA'))?.deleted).toBe(0);
   });
 
-  it('#505: a space the person only reads is left as it is — the merge finishes for the spaces they may write', async () => {
+  it('an ING card books days after the purchase: its rows pair across up to two weeks, a current account’s do not', async () => {
+    const store = new DexieBackend(new MunniDB(`munni_rec_${Math.random().toString(36).slice(2)}`));
+    stores.push(store);
+    const repo = new Repo(store, new HlcClock('rec-card'), { trackOutbox: false });
+    const card = { type: 'credit' as const, currency: 'EUR', balanceCents: 0 };
+    await repo.upsert('account', FEED, 'CB', { ...card, name: 'Card', source: 'connector', provider: 'ing-nl' });
+    await repo.upsert('account', FEED, 'CI', { ...card, name: 'Card file', source: 'camt053' });
+    await repo.upsert('account', FEED, 'PB', { ...card, type: 'checking', name: 'Bank', source: 'connector' });
+    await repo.upsert('account', FEED, 'PI', { ...card, type: 'checking', name: 'Import', source: 'camt053' });
+    const row = (id: string, accountId: string, date: string, importRef: string) =>
+      repo.upsert('transaction', FEED, id, { accountId, date, amountCents: -4200, currency: 'EUR', merchant: 'Bookshop', needsReview: 1, importRef });
+    for (const [prefix, bank, file, ref] of [['C', 'CB', 'CI', 'ing:card:'], ['P', 'PB', 'PI', 'ing:x:']]) {
+      await repo.upsert('transaction', FEED, `${prefix}0`, { accountId: bank, date: '2026-06-01', amountCents: -100, currency: 'EUR', merchant: 'X', needsReview: 1, importRef: `${prefix}-0` });
+      await repo.upsert('transaction', FEED, `${prefix}9`, { accountId: bank, date: '2026-06-30', amountCents: -200, currency: 'EUR', merchant: 'Y', needsReview: 1, importRef: `${prefix}-9` });
+      await row(`${prefix}L`, bank, '2026-06-20', `${prefix}-L`);
+      await row(`${prefix}I`, file, '2026-06-10', `${ref}1`);
+    }
+
+    expect((await buildMergePlan(store, 'CI', 'CB'))!.matches.map((m) => [m.imported.id, m.linked.id])).toEqual([['CI', 'CL']]);
+    const current = (await buildMergePlan(store, 'PI', 'PB'))!;
+    expect(current.matches).toEqual([]);
+    expect(current.mismatched.map((r) => r.id)).toEqual(['PI']);
+  });
+
+  it('#505:a space the person only reads is left as it is — the merge finishes for the spaces they may write', async () => {
     const READ = 'space-read';
     const store = new DexieBackend(new MunniDB(`munni_rec_${Math.random().toString(36).slice(2)}`));
     stores.push(store);
