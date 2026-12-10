@@ -23,9 +23,13 @@ public interface IReceiptReader
     Task<ReadReceipt?> ReadAsync(IReadOnlyList<ReceiptPhoto> photos, IReadOnlyList<ReadCategory> categories, string? model, CancellationToken ct);
 
     /// #648: the lines of receipts a shop handed over carry no category — a category id per name, in the order given
-    /// (null where none fits); null when the provider gave no usable answer
+    /// (null where none fits, an empty id where the provider said nothing); null when the provider gave no usable answer
     Task<IReadOnlyList<string?>?> CategoriseAsync(string? merchant, IReadOnlyList<string> names, IReadOnlyList<ReadCategory> categories, string? model, CancellationToken ct);
 }
+
+/// <summary>A category per name asked about, or null; <c>Unanswered</c> holds the lines whose answer was no id the app
+/// offered — asked again later, where a null is the reader's "none fits".</summary>
+public sealed record CheckedCategories(IReadOnlyList<string?> Ids, IReadOnlyList<int> Unanswered);
 
 public sealed record ReceiptLine(string Name, decimal Quantity, int UnitCents, int TotalCents, string Kind, string? CategoryId);
 
@@ -39,12 +43,15 @@ public static class ReceiptReadCheck
     public const int MaxNameLength = 120;
     private static readonly string[] Kinds = ["item", "discount", "deposit", "fee"];
 
-    /// <summary>A category per name the app asked about: an id the app does not know, or an answer of another length, counts for nothing.</summary>
-    public static IReadOnlyList<string?>? Categories(IReadOnlyList<string?>? answer, int asked, IReadOnlyList<ReadCategory> categories)
+    /// <summary>A category per name the app asked about: an id the app does not know is no answer, and an answer of
+    /// another length counts for nothing.</summary>
+    public static CheckedCategories? Categories(IReadOnlyList<string?>? answer, int asked, IReadOnlyList<ReadCategory> categories)
     {
         if (answer is null || answer.Count != asked) return null;
         var known = categories.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
-        return answer.Select(id => id is not null && known.Contains(id) ? id : null).ToList();
+        var unanswered = Enumerable.Range(0, asked).Where(line => answer[line] is { } id && !known.Contains(id)).ToList();
+        // an older app reads only the ids: there an unanswered line is still a null, as it always was
+        return new CheckedCategories(answer.Select(id => id is not null && known.Contains(id) ? id : null).ToList(), unanswered);
     }
 
     public static ReceiptReadResult? Normalize(ReadReceipt? read, IReadOnlyList<ReadCategory> categories)

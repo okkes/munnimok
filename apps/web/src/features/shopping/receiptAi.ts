@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import type { CategoriseAnswer } from '@/application/receiptCategorise';
 import type { ReceiptItem } from '@/db/types';
 import { apiFetch } from '@/lib/api';
 import { settingChanged } from '@/lib/settingsBus';
@@ -62,14 +63,10 @@ export function itemsFromRead(receipt: ReadReceipt): ReceiptItem[] {
 }
 
 /** #648: the line names of receipts a shop handed over go to munni's API for a category each — names only, no photo */
-export async function categoriseLines(
-  merchant: string,
-  names: readonly string[],
-  categories: readonly ReadCategory[],
-): Promise<{ state: 'ok' | 'limited' | 'capped' | 'unavailable'; categories: (string | null)[] | null; until: string | null }> {
+export async function categoriseLines(merchant: string, names: readonly string[], categories: readonly ReadCategory[]): Promise<CategoriseAnswer> {
   const res = await apiFetch('/receipts/categorise', { method: 'POST', body: JSON.stringify({ merchant, names, categories }) }).catch(() => null);
   if (!res?.ok) return { state: 'unavailable', categories: null, until: null };
-  return (await res.json()) as { state: 'ok' | 'limited' | 'capped' | 'unavailable'; categories: (string | null)[] | null; until: string | null };
+  return (await res.json()) as CategoriseAnswer;
 }
 
 // #700: the consent and the three standing orders below follow the account (application/accountSettings)

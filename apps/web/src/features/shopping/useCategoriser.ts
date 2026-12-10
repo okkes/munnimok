@@ -15,13 +15,15 @@ export function useReadListKey(): string {
   return useMemo(() => readerListKey(readerCategories(cats)), [cats]);
 }
 
-/** #648: has the reader suggest a category for the lines of fetched receipts, with this space's categories to choose from */
-export function useCategoriser(): (receipts: readonly ReceiptRow[]) => Promise<CategoriseOutcome> {
+/** #648: has the reader suggest a category for the lines of fetched receipts, with this space's categories to choose from;
+ *  `waitUnanswered` for the passes nobody tapped for a receipt by itself */
+export function useCategoriser(): (receipts: readonly ReceiptRow[], waitUnanswered?: boolean) => Promise<CategoriseOutcome> {
   const { store, repo } = useData();
   const categories = useReadCategories();
   const listKey = useReadListKey();
   return useCallback(
-    (receipts) => categoriseReceipts(store, repo, receipts, (merchant, names) => categoriseLines(merchant, names, categories), listKey),
+    (receipts, waitUnanswered = false) =>
+      categoriseReceipts(store, repo, receipts, (merchant, names) => categoriseLines(merchant, names, categories), listKey, waitUnanswered),
     [store, repo, categories, listKey],
   );
 }
@@ -37,7 +39,8 @@ export function useCategoriseAll(): () => Promise<CategoriseOutcome> {
     let total = 0;
     let outcome: CategoriseOutcome = { state: 'none', receipts: 0, more: false };
     for (let call = 0; call < CATEGORISE_ALL_CALLS; call += 1) {
-      outcome = await categorise(await myFetchedReceipts(store));
+      // a name one call left unanswered must not take the next of these calls again
+      outcome = await categorise(await myFetchedReceipts(store), true);
       total += outcome.receipts;
       if (outcome.state !== 'ok' || !outcome.more) break;
     }
@@ -55,7 +58,7 @@ export function useReceiptAutoCategorise(): void {
   const last = useRef(0);
   useEffect(() => {
     if (!engine || !connectorsAvailable()) return;
-    const pass = async (since: string) => categorise(handedOverSince(await myFetchedReceipts(store), since));
+    const pass = async (since: string) => categorise(handedOverSince(await myFetchedReceipts(store), since), true);
     return engine.onStatus((status) => {
       const since = receiptAutoCategoriseFrom();
       if (status !== 'idle' || !since || Date.now() - last.current < AUTO_CATEGORISE_MS) return;

@@ -14,8 +14,9 @@ public sealed record ReceiptReadSettings(int? DailyPerUser, int? MonthlyCap, str
 
 public sealed record ReceiptCategoriseRequest(string? Merchant, IReadOnlyList<string>? Names, IReadOnlyList<ReadCategory>? Categories);
 
-/// ok: a category id per name asked about, in that order (null = none fits). limited / capped / unavailable as for a read
-public sealed record ReceiptCategoriseReply(string State, IReadOnlyList<string?>? Categories, DateTimeOffset? Until);
+/// ok: a category id per name asked about, in that order (null = none fits, or no answer for a line `Unanswered`
+/// names: that one is asked again). limited / capped / unavailable as for a read
+public sealed record ReceiptCategoriseReply(string State, IReadOnlyList<string?>? Categories, DateTimeOffset? Until, IReadOnlyList<int>? Unanswered = null);
 
 /// #567: the provider's key never leaves the server, every read is counted, nothing of the photo is kept here
 public static class ReceiptReadEndpoints
@@ -174,7 +175,7 @@ public static class ReceiptReadEndpoints
 
         await CountMonthAsync(db, month, ct);
         var checkedIds = ReceiptReadCheck.Categories(answer, names.Count, categories);
-        return Results.Ok(checkedIds is null ? new ReceiptCategoriseReply("unavailable", null, null) : new ReceiptCategoriseReply("ok", checkedIds, null));
+        return Results.Ok(checkedIds is null ? new ReceiptCategoriseReply("unavailable", null, null) : new ReceiptCategoriseReply("ok", checkedIds.Ids, null, checkedIds.Unanswered));
     }
 
     private static async Task CountMonthAsync(AppDbContext db, string month, CancellationToken ct)

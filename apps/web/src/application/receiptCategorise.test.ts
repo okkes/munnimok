@@ -43,6 +43,15 @@ async function receipt(feed: string, id: string, source: string, items: ReceiptI
 const answering = (byName: Record<string, string | null>) =>
   vi.fn<AskCategories>(async (_merchant, names) => ({ state: 'ok', categories: names.map((name) => byName[name] ?? null), until: null }));
 
+/** the reader names no answer for the `skipped` names — the API's word for a line it left out or gave an unknown id */
+const skipping = (byName: Record<string, string | null>, skipped: readonly string[]) =>
+  vi.fn<AskCategories>(async (_merchant, names) => ({
+    state: 'ok',
+    categories: names.map((name) => byName[name] ?? null),
+    unanswered: names.flatMap((name, index) => (skipped.includes(name) ? [index] : [])),
+    until: null,
+  }));
+
 /** the category list the reader is asked with, as its key; another key is another list */
 const LIST = 'list-a';
 const stored = async (id: string): Promise<ReceiptRow> => (await store.get('receipt', id))!;
@@ -130,6 +139,43 @@ describe('#648: categories for the lines of fetched receipts', () => {
     expect(outcome).toEqual({ state: 'ok', receipts: 2, more: false });
     expect((await stored('r-old')).itemCats).toEqual({ 'crumb tart': 'groceries' });
     expect((await stored('r-new')).itemCats).toEqual({ 'crumb tart': 'groceries' });
+  });
+
+  it('#724: a line the reader left unanswered is not remembered: the next ask sends it again', async () => {
+    const row = await receipt(AH, 'r1', 'ah', [
+      { name: 'Steak Pack', totalCents: 499 },
+      { name: 'Bean Jar', totalCents: 199 },
+    ]);
+    const ask = skipping({ 'Steak Pack': 'groceryMeat' }, ['Bean Jar']);
+
+    expect(await categoriseReceipts(store, repo, [row], ask, LIST)).toEqual({ state: 'ok', receipts: 1, more: false });
+    expect((await stored('r1')).itemCats).toEqual({ 'steak pack': 'groceryMeat' });
+
+    await categoriseReceipts(store, repo, [await stored('r1')], ask, LIST);
+    expect(ask).toHaveBeenLastCalledWith('Albert Heijn', ['Bean Jar']);
+  });
+
+  describe('#724: the automatic passes and a whole history', () => {
+    afterEach(() => vi.useRealTimers());
+
+    it('leave a name the reader did not answer for a day, so a reader that keeps skipping it costs one read a day at most', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-10T09:00:00') });
+      const row = await receipt(AH, 'r1', 'ah', [{ name: 'Bean Jar', totalCents: 199 }]);
+      const ask = skipping({}, ['Bean Jar']);
+
+      await categoriseReceipts(store, repo, [row], ask, LIST, true);
+      vi.setSystemTime(new Date('2026-12-10T21:00:00'));
+      expect(await categoriseReceipts(store, repo, [await stored('r1')], ask, LIST, true)).toEqual({ state: 'none', receipts: 0, more: false });
+      expect(ask).toHaveBeenCalledTimes(1);
+
+      // another list is another chance; so is the next day
+      await categoriseReceipts(store, repo, [await stored('r1')], ask, 'list-b', true);
+      expect(ask).toHaveBeenCalledTimes(2);
+      vi.setSystemTime(new Date('2026-12-11T09:30:00'));
+      await categoriseReceipts(store, repo, [await stored('r1')], ask, LIST, true);
+      expect(ask).toHaveBeenCalledTimes(3);
+      expect((await stored('r1')).itemCats).toBeUndefined();
+    });
   });
 
   it('one shop per call: the other shop waits, and the outcome says there is more', async () => {

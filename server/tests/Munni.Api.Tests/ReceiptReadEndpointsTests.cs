@@ -353,8 +353,9 @@ public class ReceiptReadEndpointsTests
         var reply = await response.Content.ReadFromJsonAsync<JsonElement>();
 
         Assert.Equal("ok", reply.GetProperty("state").GetString());
-        // an id the app did not offer counts for nothing
+        // an id the app did not offer counts for nothing: no category, and named as no answer — unlike a null, which is none fits
         Assert.Equal(["groceries", null, null], reply.GetProperty("categories").EnumerateArray().Select(id => id.GetString()).ToList());
+        Assert.Equal([1], reply.GetProperty("unanswered").EnumerateArray().Select(index => index.GetInt32()).ToList());
         Assert.Equal("Corner Shop", factory.Reader.LastMerchant);
         Assert.Equal(["Melk", "Mystery", "Zegels"], factory.Reader.LastNames);
         Assert.Equal(["groceries", "household"], factory.Reader.LastCategories!.Select(c => c.Id));
@@ -378,6 +379,7 @@ public class ReceiptReadEndpointsTests
 
         Assert.Equal("ok", reply.GetProperty("state").GetString());
         Assert.Equal(["groceryMeat", "groceries", null], reply.GetProperty("categories").EnumerateArray().Select(id => id.GetString()).ToList());
+        Assert.Equal([2], reply.GetProperty("unanswered").EnumerateArray().Select(index => index.GetInt32()).ToList());
         Assert.Equal(["groceries", "groceryMeat"], factory.Reader.LastCategories!.Select(c => c.Id));
     }
 
@@ -418,9 +420,13 @@ public class ReceiptReadEndpointsTests
         Assert.Equal("Shop: Corner Shop\nLines (number — name):\n0 — Melk\n1 — Brood\n", ClaudeReceiptReader.LineList("Corner Shop", ["Melk", "Brood"]));
         Assert.StartsWith("Shop: unknown\n", ClaudeReceiptReader.LineList(null, ["Melk"]));
 
-        // a line it skipped stays without a category, a number it invented is ignored
-        Assert.Equal(["groceries", null, "household"], ClaudeReceiptReader.ParseCategories(
-            """{"lines":[{"index":2,"category_id":"household"},{"index":0,"category_id":"groceries"},{"index":7,"category_id":"groceries"}]}""", 3));
+        // a line it skipped has no answer — unlike null, its "none fits" — and a number it invented is ignored
+        var laidOut = ClaudeReceiptReader.ParseCategories(
+            """{"lines":[{"index":2,"category_id":"household"},{"index":0,"category_id":"groceries"},{"index":7,"category_id":"groceries"}]}""", 3);
+        Assert.Equal(["groceries", "", "household"], laidOut);
+        var checkedAnswer = ReceiptReadCheck.Categories(laidOut, 3, [new("groceries", "Groceries"), new("household", "Household")])!;
+        Assert.Equal(["groceries", null, "household"], checkedAnswer.Ids);
+        Assert.Equal([1], checkedAnswer.Unanswered);
         Assert.Null(ClaudeReceiptReader.ParseCategories("no json", 3));
         Assert.Null(ClaudeReceiptReader.ParseCategories("{}", 3));
     }

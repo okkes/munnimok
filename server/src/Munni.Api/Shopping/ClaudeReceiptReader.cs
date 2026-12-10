@@ -213,7 +213,8 @@ public sealed class ClaudeReceiptReader(AnthropicClient client) : IReceiptReader
         return list.ToString();
     }
 
-    /// <summary>The answer laid out by line number: a number it does not name stays null, one out of range is ignored.</summary>
+    /// <summary>The answer laid out by line number: a number it does not name gets an empty id, which is no answer
+    /// (null is its "none fits"); one out of range is ignored.</summary>
     internal static IReadOnlyList<string?>? ParseCategories(string json, int asked)
     {
         try
@@ -221,6 +222,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client) : IReceiptReader
             var answer = JsonSerializer.Deserialize<Categorised>(json);
             if (answer?.Lines is null) return null;
             var byLine = new string?[asked];
+            Array.Fill(byLine, string.Empty);
             foreach (var line in answer.Lines)
             {
                 if (line.Index is { } index and >= 0 && index < asked) byLine[index] = line.CategoryId;
