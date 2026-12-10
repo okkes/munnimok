@@ -125,34 +125,46 @@ const sameIds = (ids: readonly number[], sortedIds: readonly number[]): boolean 
   ids.length === sortedIds.length && sorted(ids).every((id, k) => id === sortedIds[k]);
 const oneKind = (keys: readonly string[]): boolean => keys.every((key) => key === keys[0]);
 
+/** what tells one side's rows apart: rows with the same key are interchangeable, and the id orders them */
+interface Side {
+  keys: readonly string[];
+  ids: readonly string[];
+}
+
 interface Sides {
   ofLeft: ReadonlyMap<number, Edge[]>;
   ofRight: ReadonlyMap<number, Edge[]>;
-  /** what makes a row itself: rows with the same key are interchangeable */
-  leftKeys: readonly string[];
-  rightKeys: readonly string[];
+  left: Side;
+  right: Side;
 }
 
-// rows that pick each other and nothing else pair; rows nothing tells apart are interchangeable, so as many on each side
-// pair in order — no guess; any other tie pairs nothing
-function blockOf(best: readonly Edge[], { ofLeft, ofRight, leftKeys, rightKeys }: Sides): Edge[] | null {
+const byId = (rows: readonly number[], side: Side): number[] => [...rows].sort((a, b) => side.ids[a].localeCompare(side.ids[b]));
+
+// rows that pick each other and nothing else pair. Rows nothing tells apart are interchangeable: while every row of the
+// other side gets one of them, any assignment is as right as another, so they pair by id, the same on every device. Rows
+// that differ yet score the same are a guess: nothing pairs
+function blockOf(best: readonly Edge[], { ofLeft, ofRight, left, right }: Sides): Edge[] | null {
   const rights = sorted(best.map((edge) => edge.right));
   const lefts = sorted((ofRight.get(rights[0]) ?? []).map((edge) => edge.left));
-  if (lefts.length !== rights.length) return null;
   if (!rights.every((j) => sameIds((ofRight.get(j) ?? []).map((edge) => edge.left), lefts))) return null;
   if (!lefts.every((i) => sameIds((ofLeft.get(i) ?? []).map((edge) => edge.right), rights))) return null;
-  if (rights.length > 1 && !(oneKind(rights.map((j) => rightKeys[j])) && oneKind(lefts.map((i) => leftKeys[i])))) return null;
-  return lefts.map((i, k) => ofLeft.get(i)!.find((edge) => edge.right === rights[k])!);
+  const rightsAlike = oneKind(rights.map((j) => right.keys[j])) && rights.length >= lefts.length;
+  const leftsAlike = oneKind(lefts.map((i) => left.keys[i])) && lefts.length >= rights.length;
+  if (!rightsAlike && !leftsAlike) return null;
+  const orderedRights = byId(rights, right);
+  return byId(lefts, left)
+    .slice(0, orderedRights.length)
+    .map((i, k) => ofLeft.get(i)!.find((edge) => edge.right === orderedRights[k])!);
 }
 
-function settle(edges: readonly Edge[], leftKeys: readonly string[], rightKeys: readonly string[]): Edge[] {
+function settle(edges: readonly Edge[], left: Side, right: Side): Edge[] {
   const takenLeft = new Set<number>();
   const takenRight = new Set<number>();
   const pairs: Edge[] = [];
   let live = edges;
   // a pair taken can end another row's tie: what is left is weighed again
   while (live.length > 0) {
-    const sides: Sides = { ofLeft: nearest(live, 'left'), ofRight: nearest(live, 'right'), leftKeys, rightKeys };
+    const sides: Sides = { ofLeft: nearest(live, 'left'), ofRight: nearest(live, 'right'), left, right };
     let made = 0;
     for (const best of sides.ofLeft.values()) {
       const block = blockOf(best, sides);
@@ -186,7 +198,8 @@ const keyOf = (row: MatchRow): string => `${row.date}|${row.amountCents}|${words
 
 /** pairs the rows of two sources that are one payment; what pairs with nothing is left on its side */
 export function matchRows<L extends MatchRow, R extends MatchRow>(left: readonly L[], right: readonly R[], options: MatchOptions<L, R> = {}): RowMatch<L, R> {
-  const edges = settle(edgesOf(left, right, options), left.map(keyOf), right.map(keyOf));
+  const sideOf = (rows: readonly MatchRow[]): Side => ({ keys: rows.map(keyOf), ids: rows.map((row) => row.id) });
+  const edges = settle(edgesOf(left, right, options), sideOf(left), sideOf(right));
   const pairedLeft = new Set(edges.map((edge) => edge.left));
   const pairedRight = new Set(edges.map((edge) => edge.right));
   return {
