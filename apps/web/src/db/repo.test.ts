@@ -1,9 +1,9 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { HlcClock } from '@/sync/hlc';
+import { HlcClock, compareHlc } from '@/sync/hlc';
 import { SpaceReadOnlyError } from '@/sync/spaceAccess';
 import { MunniDB } from './schema';
-import { Repo } from './repo';
+import { Repo, derivedStamp } from './repo';
 import { DexieBackend } from './backend';
 import type { AccountRow } from './types';
 
@@ -63,6 +63,32 @@ describe('Repo', () => {
     await repo.remove('category', 's1', 'c1');
     const row = (await db.categories.get('c1'))!;
     expect(row.deleted).toBe(1);
+  });
+
+  it('the derived view: the same write from the same row is the same op, right behind what it replaces and behind any later edit', async () => {
+    const repo = makeRepo('devA', db, () => ++wallMs);
+    const account = { name: 'Wallet', type: 'cash' as const, source: 'manual' as const, currency: 'EUR', balanceCents: 0 };
+    await repo.upsert('account', 's1', 'a1', account);
+    const seen = (await db.accounts.get('a1'))!.fieldVersions.balanceCents;
+    await db.outbox.clear();
+
+    await repo.derived().upsert('account', 's1', 'a1', { balanceCents: 500 });
+    const [op] = await db.outbox.toArray();
+    expect(op.hlc.startsWith(`${seen}~`)).toBe(true);
+    expect(op.hlc).toBe(derivedStamp({ balanceCents: seen }, { balanceCents: 500 }, false));
+    // the op a second device wrote from the same row is this very op: arriving here, it changes nothing
+    const before = await db.accounts.get('a1');
+    await repo.applyRemoteOps([{ ...op }]);
+    expect(await db.accounts.get('a1')).toEqual(before);
+    expect(await db.outbox.count()).toBe(1);
+
+    // a person's later edit outranks it; a derived removal replaces every field, a derived write on a removed row revives it
+    await repo.upsert('account', 's1', 'a1', { balanceCents: 700 });
+    expect(compareHlc((await db.accounts.get('a1'))!.fieldVersions.balanceCents, op.hlc)).toBeGreaterThan(0);
+    await repo.derived().remove('account', 's1', 'a1');
+    expect((await db.accounts.get('a1'))!.deleted).toBe(1);
+    await repo.derived().upsert('account', 's1', 'a1', { name: 'Wallet again' });
+    expect(await db.accounts.get('a1')).toMatchObject({ deleted: 0, name: 'Wallet again', balanceCents: 700 });
   });
 
   it('trackOutbox=false (demo/offline) writes rows but never queues ops', async () => {
