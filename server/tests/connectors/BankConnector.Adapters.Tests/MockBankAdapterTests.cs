@@ -293,6 +293,27 @@ public sealed class MockBankAdapterTests
         Assert.All(ctx.Asked, challenge => Assert.True(challenge.ExpiresAt > Now));
     }
 
+    /// the app offers no button for an approval: the stand-in sees its own, as a real bank's run sees the bank's page move on
+    [Fact]
+    public async Task The_sca_provider_sees_the_app_approval_by_itself_without_an_answer()
+    {
+        using var ctx = new FakeJobContext
+        {
+            Inputs = GoodCredentials,
+            Answer = AnswerFor,
+            NeverAnswered = challenge => challenge.Type == ChallengeType.AppApproval,
+        };
+        var adapter = new MockBankScaAdapter(new FixedTimeProvider(Now)) { ApprovalSeenAfter = TimeSpan.FromMilliseconds(20) };
+
+        var result = await adapter.LoginAsync(ctx, CancellationToken.None);
+
+        Assert.NotNull(result.Material.StorageState);
+        Assert.Equal(ChallengeType.AppApproval, ctx.Asked[^1].Type);
+        // withdrawn, not left hanging: the platform releases the job's budget park on this unwind
+        Assert.True(await ctx.AbandonedAsync(), "the approval was never withdrawn by its asker");
+        Assert.Equal(JobStep.Finalizing, ctx.Steps[^1]);
+    }
+
     [Fact]
     public async Task A_wrong_device_response_is_mfa_failed()
     {

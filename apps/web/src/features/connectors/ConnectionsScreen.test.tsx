@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, USER_TEST_SUB, renderAppAsUser } from '@/test/harness';
 import { NO_INGEST, catalogueOf, manifestOf } from '@/test/connectorFixtures';
 import { receiptFeedId, receiptLinkId, storeConnLinkId } from '@/domain/feedIds';
+import { publishConnectorFrame } from './events';
 import { usePendingLogins } from './pendingLogins';
 import { useSyncActivity } from './syncActivity';
 
@@ -599,6 +600,72 @@ describe('Connections hub (signed-in user)', () => {
     expect(answered).toBe(true);
     await waitFor(() => expect(Object.keys(sessionStorage).some((k) => sessionStorage.getItem(k) === 'sb_v1.two')).toBe(true));
   }, 20_000);
+
+  describe('an approval in the party’s own app (#720)', () => {
+    const approval = { id: 'ch_a', type: 'app_approval', answerKind: 'text', expiresAt: new Date(Date.now() + 300_000).toISOString() };
+    const waiting = { sessionId: 'ses_a', state: 'awaiting_input', challenge: approval, progress: { step: 'awaiting_human', stepsDone: [] }, notes: [] };
+    let current: unknown = waiting;
+    let cancelled = 0;
+    const moveOn = (view: unknown) => {
+      current = view;
+      publishConnectorFrame({ kind: 'connector', provider: PROVIDER, sessionId: 'ses_a', state: 'running' });
+    };
+
+    async function signIn() {
+      current = waiting;
+      cancelled = 0;
+      renderAppAsUser('/connections', {
+        api: {
+          ...catalogue,
+          ...feeds,
+          ...quietSync,
+          [`POST /connectors/${PROVIDER}/login`]: () => json(waiting, 202),
+          [`GET /connectors/${PROVIDER}/login/ses_a`]: () => current,
+          [`POST /connectors/${PROVIDER}/login/ses_a/cancel`]: () => {
+            cancelled += 1;
+            return { sessionId: 'ses_a', state: 'failed', notes: [] };
+          },
+        },
+      });
+      await screen.findByTestId('screen-connections');
+      fireEvent.click(await screen.findByTestId('conn-add-open'));
+      fireEvent.click(await screen.findByTestId(`conn-party-${PROVIDER}`, {}, { timeout: 5000 }));
+      fireEvent.change(await screen.findByTestId('connect-field-username'), { target: { value: 'a@b.nl' } });
+      fireEvent.change(screen.getByTestId('connect-field-password'), { target: { value: 'pw' } });
+      fireEvent.click(screen.getByTestId('connect-next'));
+      await screen.findByTestId('connect-challenge-app_approval', {}, { timeout: 5000 });
+    }
+
+    it('nothing to tap: the sheet names the party, waits, says when the run saw the approval, and lands', async () => {
+      await signIn();
+      expect(screen.getByTestId('connect-challenge-prompt').textContent).toBe('Approve the login in the Mock Store app');
+      expect(screen.getByTestId('connect-waiting').textContent).toContain('Waiting for your approval in the Mock Store app — munni notices it by itself.');
+      expect(screen.getByTestId('connect-approval-until').textContent).toMatch(/^munni waits until \d\d:\d\d at the latest\.$/);
+      expect(screen.queryByTestId('connect-answer-submit')).toBeNull();
+
+      moveOn({ ...waiting, progress: { step: 'finalizing', stepsDone: ['awaiting_human'] } });
+      expect((await screen.findByTestId('connect-approval-noticed', {}, { timeout: 5000 })).textContent).toBe('Approval received — finishing the sign-in at Mock Store…');
+
+      moveOn({ sessionId: 'ses_a', state: 'active', bundle: 'sb_v1.approved', notes: [] });
+      await screen.findByTestId('conn-name-input', {}, { timeout: 5000 });
+    }, 20_000);
+
+    it('an approval that never came ends plainly: how long munni waited, what may have happened, and a retry', async () => {
+      await signIn();
+      moveOn({ sessionId: 'ses_a', state: 'failed', error: { code: 'invalid_credentials', retriable: false, userAction: 'reauth', messageKey: 'connect.error.invalid_credentials' }, notes: [] });
+      expect((await screen.findByTestId('connect-error', {}, { timeout: 5000 })).textContent).toBe(
+        'No approval from the Mock Store app reached munni in 1 min, so this sign-in stopped. Refused it, or did it take too long? Try again. Did no request appear in the Mock Store app? Then check your login details.',
+      );
+      expect(screen.getByTestId('connect-retry')).toBeTruthy();
+    }, 20_000);
+
+    it('refused in the app: Stop and try again ends the sign-in at once and brings the form back', async () => {
+      await signIn();
+      fireEvent.click(screen.getByTestId('connect-approval-restart'));
+      await screen.findByTestId('connect-field-username', {}, { timeout: 5000 });
+      expect(cancelled).toBe(1);
+    }, 20_000);
+  });
 
   it('a refused login explains itself in munni words and always offers a retry — what was typed survives the retry, a close and a reopen (user 2026-10-07)', async () => {
     let attempts = 0;

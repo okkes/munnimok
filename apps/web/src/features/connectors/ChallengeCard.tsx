@@ -1,15 +1,14 @@
 import { useEffect, useState } from 'react';
-import { useLang } from '@/i18n';
+import { LOCALES, useLang } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { connectorApi } from './api';
 import { LiveView } from './LiveView';
 import { publicOrigin } from '@/app/config';
-import { challengeKey, encodeTaps, ownReturn } from './manifestForm';
+import { partyName } from './logos';
+import { CHECK_IN_BROWSER, challengeKey, encodeTaps, ownReturn } from './manifestForm';
 import { openPartyPage } from './redirect';
-import type { ChallengeView } from './types';
-
-const CHECK_IN_BROWSER = 'connect.challenge.captcha_in_browser';
+import type { ChallengeView, JobStep } from './types';
 
 export interface ChallengeCardProps {
   provider: string;
@@ -17,6 +16,12 @@ export interface ChallengeCardProps {
   challenge: ChallengeView;
   busy: boolean;
   onAnswer: (value: string) => void;
+  /** the party's own name, where the caller holds its manifest */
+  partyLabel?: string;
+  /** the run's step: past the wait under a card still raised, the run saw the approval itself */
+  step?: JobStep;
+  /** stops the sign-in and starts over: a refusal in the party's app is nothing the run can see */
+  onRestart?: () => void;
   /** the streamed page offers its own close: a full-height sheet leaves no backdrop to tap */
   onClose?: () => void;
   onEnded?: () => void;
@@ -162,10 +167,50 @@ function RedirectAnswer({ challenge, busy, onAnswer }: Readonly<{ challenge: Cha
   );
 }
 
-export function ChallengeCard({ provider, sessionId, challenge, busy, onAnswer, onClose, onEnded, onFrame }: Readonly<ChallengeCardProps>) {
+/** steps a run reaches only once the wait is over */
+const PAST_THE_WAIT: ReadonlySet<JobStep> = new Set(['selecting_accounts', 'downloading', 'parsing', 'normalizing', 'finalizing']);
+
+// nothing to press: the run watches the party's page and moves on by itself, so the card says what it waits for, until when,
+// that it saw the approval, and how to start over after a refusal (the run cannot see one)
+function ApprovalWait({ party, step, expiresAt, onRestart }: Readonly<{ party: string; step?: JobStep; expiresAt: string; onRestart?: () => void }>) {
+  const { t, lang } = useLang();
+  if (step && PAST_THE_WAIT.has(step)) {
+    return (
+      <div className="flex items-center gap-3 rounded-card border border-line bg-surface px-4 py-3" data-testid="connect-approval-noticed">
+        <Icon name="check-circle" size={20} color="var(--m-accent-deep)" />
+        <span className="text-[13px] text-ink-2">{t('connect.approval.noticed', { party })}</span>
+      </div>
+    );
+  }
+  const until = new Date(expiresAt).toLocaleTimeString(LOCALES[lang], { hour: '2-digit', minute: '2-digit' });
+  return (
+    <>
+      <div className="flex items-center gap-3 rounded-card border border-line bg-surface px-4 py-3" data-testid="connect-waiting">
+        <Icon name="cellphone-check" size={20} color="var(--m-accent-deep)" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[13px] text-ink-2">{t('connect.approval.waiting', { party })}</span>
+          <span className="block text-[11px] text-ink-4" data-testid="connect-approval-until">
+            {t('connect.approval.until', { time: until })}
+          </span>
+        </span>
+      </div>
+      {onRestart && (
+        <>
+          <p className="px-1 text-[12px] leading-relaxed text-ink-3">{t('connect.approval.refusedHint', { party })}</p>
+          <Button variant="outline" data-testid="connect-approval-restart" onClick={onRestart}>
+            {t('connect.approval.restart')}
+          </Button>
+        </>
+      )}
+    </>
+  );
+}
+
+export function ChallengeCard({ provider, sessionId, challenge, busy, onAnswer, partyLabel, step, onRestart, onClose, onEnded, onFrame }: Readonly<ChallengeCardProps>) {
   const { t } = useLang();
   const image = useChallengeImage(provider, sessionId, challenge);
   const left = useCountdown(challenge.expiresAt);
+  const party = partyLabel ?? partyName(provider);
 
   // the party's page takes the whole sheet: no card chrome, the prompt only where there is room
   if (challenge.type === 'live_view') {
@@ -199,29 +244,30 @@ export function ChallengeCard({ provider, sessionId, challenge, busy, onAnswer, 
           </>
         );
       case 'qr_display':
+        // the run sees the scan land on the party's page, as it sees an approval: nothing to press
         return (
           <>
             {image && <img src={image} alt="" data-testid="connect-qr" className="mx-auto h-48 w-48 rounded-card bg-white object-contain p-2" />}
-            <Button data-testid="connect-answer-submit" disabled={busy} onClick={() => onAnswer('')}>
-              {t('connect.approved')}
-            </Button>
+            <div className="flex items-center gap-3 rounded-card border border-line bg-surface px-4 py-3" data-testid="connect-waiting">
+              <Icon name="qrcode-scan" size={20} color="var(--m-accent-deep)" />
+              <span className="text-[13px] text-ink-2">{t('connect.qr.waiting')}</span>
+            </div>
           </>
         );
-      case 'app_approval': {
-        // #623: a check passed in a browser window travels as this type too, and there is no app to approve in
-        const check = challenge.promptKey === CHECK_IN_BROWSER;
+      case 'app_approval':
+        if (challenge.promptKey !== CHECK_IN_BROWSER) return <ApprovalWait party={party} step={step} expiresAt={challenge.expiresAt} onRestart={onRestart} />;
+        // a check in a browser window: during a fetch the run cannot see it pass, so the person's word carries it on
         return (
           <>
             <div className="flex items-center gap-3 rounded-card border border-line bg-surface px-4 py-3" data-testid="connect-waiting">
-              <Icon name={check ? 'shield-check-outline' : 'cellphone-check'} size={20} color="var(--m-accent-deep)" />
-              <span className="text-[13px] text-ink-2">{t(check ? 'connect.check.waiting' : 'connect.approval.waiting')}</span>
+              <Icon name="shield-check-outline" size={20} color="var(--m-accent-deep)" />
+              <span className="text-[13px] text-ink-2">{t('connect.check.waiting')}</span>
             </div>
             <Button variant="outline" data-testid="connect-answer-submit" disabled={busy} onClick={() => onAnswer('')}>
-              {t(check ? 'connect.check.done' : 'connect.approved')}
+              {t('connect.check.done')}
             </Button>
           </>
         );
-      }
       case 'image':
         return challenge.answerKind === 'taps' ? (
           <TapsAnswer url={image} busy={busy} onAnswer={onAnswer} />
@@ -258,8 +304,8 @@ export function ChallengeCard({ provider, sessionId, challenge, busy, onAnswer, 
   return (
     <div className="flex flex-col gap-3" data-testid={`connect-challenge-${challenge.type}`}>
       <p className="text-[13px] leading-relaxed text-ink-2" data-testid="connect-challenge-prompt">
-        {t(challengeKey(challenge.type, challenge.promptKey))}
-        {delivery && <span className="text-ink-4"> · {t(delivery as never)}</span>}
+        {t(challengeKey(challenge.type, challenge.promptKey), { party })}
+        {delivery && <span className="text-ink-4"> · {t(delivery as never, { party })}</span>}
       </p>
       {body()}
       {left > 0 && left < 120 && (
