@@ -211,8 +211,9 @@ describe('DevicesScreen (logged-in devices)', () => {
 
     fireEvent.click(screen.getByTestId('devices-bulk-disconnect'));
     const body = await screen.findByTestId('devices-bulk-confirm-body', {}, { timeout: 5000 });
-    expect(body.textContent).toContain('2 devices will be signed out');
-    expect(body.textContent).toContain('erased the next time it connects');
+    expect(body.textContent).toContain('2 devices will be signed out right away');
+    expect(body.textContent).toContain('erased as soon as it connects again');
+    expect(body.textContent).toContain('This device stays signed in');
 
     fireEvent.click(screen.getByTestId('devices-bulk-confirm-confirm'));
     // every one went: select mode ends and the rows move to the disconnected ones, the fold still open
@@ -226,6 +227,59 @@ describe('DevicesScreen (logged-in devices)', () => {
     );
     expect(within(screen.getByTestId('devices-list')).queryByTestId('device-row-phone-a')).toBeNull();
     expect([...revoked].sort()).toEqual(['phone-a', 'phone-b']);
+  }, 20_000);
+
+  it('disconnects every other device in one confirmation and never this one', async () => {
+    const revoked = new Set<string>();
+    renderAppAsUser('/devices', {
+      api: {
+        'GET /me/devices': () =>
+          [
+            { ...otherDevice, id: getDeviceId(), platform: 'web' },
+            { ...otherDevice, id: 'ipad-a', platform: 'ios' },
+            { ...otherDevice, id: 'laptop-b', platform: 'web' },
+            { ...otherDevice, id: 'gone-c', revoked: true },
+          ].map((d) => ({ ...d, revoked: d.revoked || revoked.has(d.id) })),
+        'POST /me/devices/ipad-a/revoke': revokeInto(revoked, 'ipad-a'),
+        'POST /me/devices/laptop-b/revoke': revokeInto(revoked, 'laptop-b'),
+      },
+    });
+
+    fireEvent.click(await screen.findByTestId('devices-disconnect-others', {}, { timeout: 5000 }));
+    const body = await screen.findByTestId('devices-bulk-confirm-body', {}, { timeout: 5000 });
+    expect(body.textContent).toContain('2 devices will be signed out right away');
+    expect(body.textContent).toContain('This device stays signed in');
+    // the selection behind the sheet is every other live device: this one and the disconnected one never tick
+    expect(screen.getByTestId('devices-selected-count').textContent).toBe('2 selected');
+    expect(screen.queryByTestId(`device-tick-${getDeviceId()}`)).toBeNull();
+
+    fireEvent.click(screen.getByTestId('devices-bulk-confirm-confirm'));
+    await waitFor(() => expect(screen.queryByTestId('devices-bulk-disconnect')).toBeNull(), { timeout: 5000 });
+    expect([...revoked].sort()).toEqual(['ipad-a', 'laptop-b']);
+    await waitFor(() => expect(screen.getByTestId('devices-disconnected-toggle').textContent).toContain('(3)'), { timeout: 5000 });
+    expect(within(screen.getByTestId('devices-list')).getByTestId(`device-row-${getDeviceId()}`)).toBeTruthy();
+  }, 20_000);
+
+  it('a cancelled "disconnect all others" leaves the selection open, and back leaves it', async () => {
+    renderAppAsUser('/devices', {
+      api: {
+        'GET /me/devices': () => [
+          { ...otherDevice, id: getDeviceId(), platform: 'web' },
+          { ...otherDevice, id: 'ipad-a', platform: 'ios' },
+        ],
+      },
+    });
+
+    fireEvent.click(await screen.findByTestId('devices-disconnect-others', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('devices-bulk-confirm-cancel', {}, { timeout: 5000 }));
+    // (a test keeps a sheet mounted once opened, so the selection is what tells the cancel apart)
+    expect(screen.getByTestId('devices-selected-count').textContent).toBe('1 selected');
+    expect(screen.getByTestId('device-row-ipad-a').getAttribute('aria-pressed')).toBe('true');
+
+    // Cancel is a step back through the router's history, the same one the phone's back button takes
+    fireEvent.click(screen.getByTestId('devices-select-cancel'));
+    await waitFor(() => expect(screen.queryByTestId('devices-selected-count')).toBeNull(), { timeout: 5000 });
+    expect(screen.getByTestId('devices-disconnect-others')).toBeTruthy();
   }, 20_000);
 
   it('keeps the devices that failed to disconnect selected and says how many went (#685)', async () => {

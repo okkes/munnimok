@@ -233,6 +233,23 @@ export async function applySignUpPolicy(stack, creds, { fetchImpl = localAwareFe
   return { inviteOnly, changed: true };
 }
 
+/** the claims the api ties a device to its sign-in by (server DeviceGrants.cs): disconnecting a device ends that grant only */
+export const TOKEN_CLAIMS_SCRIPT = `const getCustomJwtClaims = async ({ token }) => ({
+  munni_grant: token.grantId,
+  munni_session: token.sessionUid,
+});`;
+
+// every person's access token carries its grant and session; machine tokens (client credentials) get none.
+// the api refuses a person's token without them once it runs with Auth__GrantClaim=required: this step comes first
+export async function applyTokenClaims(stack, creds, { fetchImpl = localAwareFetch } = {}) {
+  const call = await client(stack, creds, fetchImpl);
+  const all = (await call('/configs/jwt-customizer')) ?? [];
+  const current = (Array.isArray(all) ? all : []).find((c) => c.key === 'jwt.accessToken')?.value;
+  if (current?.script === TOKEN_CLAIMS_SCRIPT) return { changed: false, replaced: false };
+  await call('/configs/jwt-customizer/access-token', { method: 'PUT', body: JSON.stringify({ script: TOKEN_CLAIMS_SCRIPT, environmentVariables: {} }) });
+  return { changed: true, replaced: Boolean(current) };
+}
+
 export const CONNECTOR_SCOPE = 'connector:admin';
 
 export function connectorDefinitions(stack) {

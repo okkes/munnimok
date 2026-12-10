@@ -105,3 +105,306 @@ public class DeviceEndpointsTests : IClassFixture<DevicesApiFactory>
         Assert.Equal(HttpStatusCode.NotFound, (await laptop.PostAsync("/me/devices/ghost/revoke", null)).StatusCode);
     }
 }
+
+/// the api's own machine app and a stand-in sign-in service, so the background worker's revocations can be watched
+public class GrantsApiFactory : DevicesApiFactory
+{
+    public Admin.FakeLogtoHandler Logto { get; } = new();
+
+    protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.UseSetting("Logto:M2mAppId", "m2m-app");
+        builder.UseSetting("Logto:M2mAppSecret", "m2m-secret");
+        builder.UseSetting("Auth:Authority", "https://logto.test/oidc");
+        builder.ConfigureServices(services =>
+            services.AddHttpClient(LogtoManagement.ClientName).ConfigurePrimaryHttpMessageHandler(() => Logto));
+    }
+
+    public T Read<T>(Func<AppDbContext, T> query)
+    {
+        using var scope = Services.CreateScope();
+        return query(scope.ServiceProvider.GetRequiredService<AppDbContext>());
+    }
+}
+
+public class RequiredGrantFactory : DevicesApiFactory
+{
+    protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.UseSetting(DeviceGrants.ModeKey, "required");
+    }
+}
+
+// a device is disconnected by its sign-in (the token's grant), not by the name it sends
+public class DeviceGrantTests : IClassFixture<GrantsApiFactory>, IClassFixture<RequiredGrantFactory>
+{
+    private readonly GrantsApiFactory _factory;
+    private readonly RequiredGrantFactory _required;
+
+    public DeviceGrantTests(GrantsApiFactory factory, RequiredGrantFactory required)
+    {
+        _factory = factory;
+        _required = required;
+    }
+
+    private static HttpClient Signed(WebApplicationFactory<Program> factory, string sub, string device, string? grant, string? session = null)
+    {
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-User-Sub", sub);
+        client.DefaultRequestHeaders.Add("X-Munni-Device", device);
+        if (grant is not null) client.DefaultRequestHeaders.Add("X-User-Grant", grant);
+        if (session is not null) client.DefaultRequestHeaders.Add("X-User-Session", session);
+        return client;
+    }
+
+    private static string Id(string prefix) => $"{prefix}-{Guid.NewGuid():N}";
+
+    private static async Task Until(Func<bool> condition)
+    {
+        for (var i = 0; i < 200 && !condition(); i++) await Task.Delay(25);
+        Assert.True(condition());
+    }
+
+    [Fact]
+    public async Task A_device_remembers_the_grant_it_calls_with_and_a_new_sign_in_replaces_it()
+    {
+        var sub = Id("grant");
+        Assert.Equal(HttpStatusCode.OK, (await Signed(_factory, sub, "ipad-1", "g-old", "s-old").GetAsync("/me/devices")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Signed(_factory, sub, "ipad-1", "g-new", "s-new").GetAsync("/me/devices")).StatusCode);
+
+        var row = _factory.Read(db => db.UserDevices.Single(d => d.Id == "ipad-1" && db.Users.Any(u => u.Id == d.UserId && u.Sub == sub)));
+        Assert.Equal(("g-new", "s-new"), (row.GrantId, row.SessionUid));
+    }
+
+    [Fact]
+    public async Task A_disconnected_devices_sign_in_is_refused_whatever_device_it_names_and_the_others_keep_working()
+    {
+        var sub = Id("grant");
+        var (ipadGrant, ipadSession) = (Id("g"), Id("s"));
+        var ipad = Signed(_factory, sub, "ipad-2", ipadGrant, ipadSession);
+        var phone = Signed(_factory, sub, "phone-2", Id("g"), Id("s"));
+        await ipad.GetAsync("/me/devices");
+        await phone.GetAsync("/me/devices");
+
+        Assert.Equal(HttpStatusCode.OK, (await phone.PostAsync("/me/devices/ipad-2/revoke", null)).StatusCode);
+
+        foreach (var name in new[] { "ipad-2", "renamed-ipad", "a-brand-new-name" })
+        {
+            var refused = await Signed(_factory, sub, name, ipadGrant, ipadSession).GetAsync("/me/devices");
+            Assert.Equal(HttpStatusCode.Gone, refused.StatusCode);
+            Assert.Contains("device-revoked", await refused.Content.ReadAsStringAsync());
+        }
+        Assert.Equal(HttpStatusCode.OK, (await phone.GetAsync("/me/devices")).StatusCode);
+        // the impostor names never became devices of the person
+        Assert.False(_factory.Read(db => db.UserDevices.Any(d => d.Id == "a-brand-new-name")));
+
+        // the worker ends the session with its grants, then the grant, at the sign-in service
+        await Until(() => _factory.Read(db => db.RevokedGrants.Single(r => r.GrantId == ipadGrant).EndedAt) is not null);
+        var deletes = _factory.Logto.Requests.Where(r => r.Method == HttpMethod.Delete && r.Path.Contains(sub, StringComparison.Ordinal)).ToList();
+        Assert.Contains(deletes, r => r.Path.EndsWith($"/sessions/{ipadSession}", StringComparison.Ordinal) && r.Query == "?revokeGrantsTarget=all");
+        Assert.Contains(deletes, r => r.Path.EndsWith($"/grants/{ipadGrant}", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_stale_row_of_the_callers_own_browser_is_disconnected_without_ending_the_callers_sign_in()
+    {
+        var sub = Id("grant");
+        var grant = Id("g");
+        await Signed(_factory, sub, "old-id", grant).GetAsync("/me/devices");
+        var current = Signed(_factory, sub, "new-id", grant);
+        await current.GetAsync("/me/devices");
+
+        Assert.Equal(HttpStatusCode.OK, (await current.PostAsync("/me/devices/old-id/revoke", null)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await current.GetAsync("/me/devices")).StatusCode);
+        Assert.False(_factory.Read(db => db.RevokedGrants.Any(r => r.GrantId == grant)));
+    }
+
+    [Fact]
+    public async Task A_device_disconnected_before_its_grant_was_known_is_refused_by_its_name_only()
+    {
+        var sub = Id("grant");
+        var phone = Signed(_factory, sub, "phone-5", Id("g"));
+        await Signed(_factory, sub, "old-tablet", null).GetAsync("/me/devices");
+        await phone.GetAsync("/me/devices");
+
+        Assert.Equal(HttpStatusCode.OK, (await phone.PostAsync("/me/devices/old-tablet/revoke", null)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.Gone, (await Signed(_factory, sub, "old-tablet", null).GetAsync("/me/devices")).StatusCode);
+        var userId = _factory.Read(db => db.Users.Single(u => u.Sub == sub).Id);
+        Assert.False(_factory.Read(db => db.RevokedGrants.Any(r => r.UserId == userId)));
+    }
+
+    [Fact]
+    public async Task Without_the_required_setting_a_persons_token_without_a_grant_still_works()
+    {
+        Assert.Equal(HttpStatusCode.OK, (await Signed(_factory, Id("grant"), "laptop-6", null).GetAsync("/me/devices")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Required_grants_refuse_a_token_issued_since_the_start_without_one_and_admit_older_ones_until_they_expire()
+    {
+        var sub = Id("grant");
+        var fresh = Signed(_required, sub, "laptop-7", null);
+        fresh.DefaultRequestHeaders.Add("X-User-Issued", DateTimeOffset.UtcNow.AddMinutes(1).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var refused = await fresh.GetAsync("/me/devices");
+        Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+        Assert.Contains("grant-required", await refused.Content.ReadAsStringAsync());
+
+        var old = Signed(_required, sub, "laptop-7", null);
+        old.DefaultRequestHeaders.Add("X-User-Issued", DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal(HttpStatusCode.OK, (await old.GetAsync("/me/devices")).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await Signed(_required, sub, "laptop-7", Id("g")).GetAsync("/me/devices")).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_machine_token_is_never_asked_for_a_grant()
+    {
+        var machine = _required.CreateClient();
+        machine.DefaultRequestHeaders.Add("X-User-Sub", "reader-app");
+        machine.DefaultRequestHeaders.Add("X-User-Client", "reader-app");
+
+        var answer = await machine.GetAsync("/me/devices");
+
+        Assert.Equal(HttpStatusCode.Forbidden, answer.StatusCode);
+        Assert.Contains("machine-not-admitted", await answer.Content.ReadAsStringAsync());
+    }
+}
+
+// the sign-in service is told in the background and may be away: nothing is lost, every attempt backs off
+public class GrantRevokerTests
+{
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class Management(HttpMessageHandler? handler) : ILogtoManagement
+    {
+        public int Forgotten { get; private set; }
+
+        public Task<LogtoSession?> ConnectAsync(CancellationToken ct) =>
+            Task.FromResult(handler is null ? null : new LogtoSession(new HttpClient(handler, disposeHandler: false), "https://logto.test", "tok"));
+
+        public void Forget() => Forgotten++;
+    }
+
+    private static AppDbContext Db() => new(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase($"revoker-{Guid.NewGuid():N}").Options);
+
+    private static async Task<RevokedGrant> Seed(AppDbContext db, Clock clock, string? session = "s-1", bool withUser = true)
+    {
+        var user = new User { Id = Guid.NewGuid(), Sub = "person-1" };
+        if (withUser) db.Users.Add(user);
+        var grant = new RevokedGrant { GrantId = $"g-{Guid.NewGuid():N}", UserId = user.Id, SessionUid = session, RevokedAt = clock.Now };
+        db.RevokedGrants.Add(grant);
+        await db.SaveChangesAsync();
+        return grant;
+    }
+
+    private static GrantRevoker Revoker(ILogtoManagement management, Clock clock) =>
+        new(management, clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<GrantRevoker>.Instance);
+
+    [Fact]
+    public async Task An_unreachable_sign_in_service_is_retried_with_a_growing_wait_until_it_answers()
+    {
+        var clock = new Clock();
+        await using var db = Db();
+        var grant = await Seed(db, clock);
+        var logto = new Admin.FakeLogtoHandler { Unreachable = true };
+        var revoker = Revoker(new Management(logto), clock);
+
+        Assert.Equal(0, await revoker.EndPendingAsync(db, CancellationToken.None));
+        Assert.Equal((1, clock.Now + GrantRevoker.FirstRetry), (grant.Attempts, grant.RetryAt));
+
+        // not due yet: nobody is asked
+        var asked = logto.Requests.Count;
+        Assert.Equal(0, await revoker.EndPendingAsync(db, CancellationToken.None));
+        Assert.Equal(asked, logto.Requests.Count);
+
+        clock.Now += GrantRevoker.FirstRetry;
+        Assert.Equal(0, await revoker.EndPendingAsync(db, CancellationToken.None));
+        Assert.Equal(clock.Now + (GrantRevoker.FirstRetry * 2), grant.RetryAt);
+
+        logto.Unreachable = false;
+        clock.Now = grant.RetryAt!.Value;
+        Assert.Equal(1, await revoker.EndPendingAsync(db, CancellationToken.None));
+        Assert.Equal(clock.Now, grant.EndedAt);
+        Assert.Contains(logto.Requests, r => r.Path == "/api/users/person-1/sessions/s-1" && r.Query == "?revokeGrantsTarget=all");
+        Assert.Contains(logto.Requests, r => r.Path == $"/api/users/person-1/grants/{grant.GrantId}");
+    }
+
+    [Fact]
+    public async Task A_grant_already_gone_at_the_sign_in_service_counts_as_ended()
+    {
+        var clock = new Clock();
+        await using var db = Db();
+        var grant = await Seed(db, clock, session: null);
+        var logto = new Admin.FakeLogtoHandler { ManagementAnswer = HttpStatusCode.NotFound };
+
+        Assert.Equal(1, await Revoker(new Management(logto), clock).EndPendingAsync(db, CancellationToken.None));
+
+        Assert.NotNull(grant.EndedAt);
+        Assert.DoesNotContain(logto.Requests, r => r.Path.Contains("/sessions/", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_refused_machine_token_is_forgotten_and_the_grant_retried()
+    {
+        var clock = new Clock();
+        await using var db = Db();
+        var grant = await Seed(db, clock);
+        var management = new Management(new Admin.FakeLogtoHandler { ManagementAnswer = HttpStatusCode.Unauthorized });
+
+        Assert.Equal(0, await Revoker(management, clock).EndPendingAsync(db, CancellationToken.None));
+
+        Assert.Null(grant.EndedAt);
+        Assert.Equal(1, grant.Attempts);
+        Assert.Equal(1, management.Forgotten);
+    }
+
+    [Fact]
+    public async Task Without_a_machine_app_the_api_keeps_refusing_and_keeps_the_grant_for_later()
+    {
+        var clock = new Clock();
+        await using var db = Db();
+        var grant = await Seed(db, clock);
+
+        await Revoker(new Management(null), clock).EndPendingAsync(db, CancellationToken.None);
+
+        Assert.Null(grant.EndedAt);
+        Assert.NotNull(grant.RetryAt);
+    }
+
+    [Fact]
+    public async Task A_deleted_accounts_grant_needs_no_call_and_ended_grants_go_after_a_month()
+    {
+        var clock = new Clock();
+        await using var db = Db();
+        var orphan = await Seed(db, clock, withUser: false);
+        var logto = new Admin.FakeLogtoHandler();
+        var revoker = Revoker(new Management(logto), clock);
+
+        Assert.Equal(1, await revoker.EndPendingAsync(db, CancellationToken.None));
+        Assert.NotNull(orphan.EndedAt);
+        Assert.DoesNotContain(logto.Requests, r => r.Method == HttpMethod.Delete);
+
+        clock.Now += GrantRevoker.KeepEnded + TimeSpan.FromMinutes(1);
+        await revoker.EndPendingAsync(db, CancellationToken.None);
+        Assert.False(await db.RevokedGrants.AnyAsync(r => r.GrantId == orphan.GrantId));
+    }
+
+    [Fact]
+    public void The_wait_between_attempts_never_passes_an_hour()
+    {
+        var grant = new RevokedGrant { GrantId = "g", Attempts = 20 };
+        var now = new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
+
+        GrantRevoker.Postpone(grant, now);
+
+        Assert.Equal(now + GrantRevoker.LongestRetry, grant.RetryAt);
+    }
+}

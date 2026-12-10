@@ -7,7 +7,7 @@ import { listStacks, loadStack, platformEnvStacks, removeEnv, sharedOf } from '.
 import { publishPlatform, writeApplied } from './modules/config.mjs';
 import { deleteEnvironment, ensureSecrets, foldFallbacks, satisfiedBy, setEnvSecret, setPlatformSecret, setPlatformVariable, verifySecrets } from './modules/secrets.mjs';
 import { ensureLocalSecrets, stackValues, loadLocalValues, saveLocalValues, stackManifestEntries } from './modules/localstore.mjs';
-import { applyApps, applyBranding, applySignUpPolicy, applySocialConnectors, claimConsole, ensureAdminRole, ensureConnectorAccess, ensureLabReader, ensureManagementAccess, logtoAnswers, removeApps, writeBack, writeBackConnector, LAB_READER_ITEM, LAB_READ_SCOPE } from './modules/logto.mjs';
+import { applyApps, applyBranding, applySignUpPolicy, applySocialConnectors, applyTokenClaims, claimConsole, ensureAdminRole, ensureConnectorAccess, ensureLabReader, ensureManagementAccess, logtoAnswers, removeApps, writeBack, writeBackConnector, LAB_READER_ITEM, LAB_READ_SCOPE } from './modules/logto.mjs';
 import { vaultPlatformValues, vaultReplaceFolder } from './modules/vault.mjs';
 import { applyGlitchTip, glitchtipAnswers, removeProjects, writeBackDsns } from './modules/glitchtip.mjs';
 import { renderStack } from './modules/render.mjs';
@@ -203,6 +203,16 @@ async function applyLogto(values, write, fresh) {
   } catch (e) {
     state.managementAccess = false;
     console.log(`  logto: Management API access not ensured (${e.message}) — retried next run`);
+  }
+  // device sign-ins: every person's token names its grant, so disconnecting a device ends that sign-in only;
+  // the api requires the claims (Auth__GrantClaim=required), so this runs before the deploy that brings that api
+  try {
+    const claims = await applyTokenClaims(stack, creds);
+    state.tokenClaims = true;
+    console.log(`  logto: access tokens carry their grant and session ${claims.changed ? `— customizer ${claims.replaced ? 'replaced' : 'put in place'} now` : '(in place)'} — "disconnect a device" ends that device's sign-in`);
+  } catch (e) {
+    state.tokenClaims = false;
+    console.log(`  logto: token claims not applied (${e.message}) — retried next run; deploy no api that requires them before this succeeds`);
   }
   // invitation-only sign-up (features.inviteOnly): applied on EVERY run, so switching the flag off opens registration again
   try {

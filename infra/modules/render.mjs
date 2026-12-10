@@ -442,6 +442,9 @@ services:
       Auth__Audience: ${s.urls.api}
       # invitation-only sign-up (features.inviteOnly, user 2026-10-07): the api reports it in /health capabilities; the policy itself lives in Logto (Bootstrap)
       Auth__InviteOnly: "${s.features.inviteOnly ? 'true' : 'false'}"
+      # a person's token must name its sign-in grant: the Bootstrap puts Logto's token customizer in place first;
+      # tokens issued before this api started are admitted without it until they expire
+      Auth__GrantClaim: required
       Web__Url: ${s.urls.web}
 ${corsOrigins(s).map((o, i) => `      Cors__Origins__${i}: ${o}`).join('\n')}
       Push__VapidPublicKey: \${PUSH_VAPID_PUBLIC_KEY:-}

@@ -86,6 +86,7 @@ function SelectToolbar({
   canSelect,
   onStart,
   onAllOthers,
+  onDisconnectOthers,
   onCancel,
 }: Readonly<{
   selecting: boolean;
@@ -93,6 +94,7 @@ function SelectToolbar({
   canSelect: boolean;
   onStart: () => void;
   onAllOthers: () => void;
+  onDisconnectOthers: () => void;
   onCancel: () => void;
 }>) {
   const { t } = useLang();
@@ -100,7 +102,15 @@ function SelectToolbar({
   if (!selecting) {
     if (!canSelect) return null;
     return (
-      <div className="mb-2 flex justify-end">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        {/* one step for "sign me out everywhere else": the same confirmation as a selection, every other device ticked */}
+        <button
+          data-testid="devices-disconnect-others"
+          onClick={onDisconnectOthers}
+          className="m-tap border-none bg-transparent text-[13px] font-semibold text-negative"
+        >
+          {t('devices.disconnectOthers')}
+        </button>
         <button data-testid="devices-select" onClick={onStart} className={link}>
           {t('devices.select')}
         </button>
@@ -273,6 +283,11 @@ function useSelectMode(devices: DeviceDto[] | null, myId: string) {
     toggle,
     setSelected,
     start: () => void navigate({ to: '/devices', search: { select: true } }),
+    // select mode is a history entry: back leaves it, with or without the confirmation
+    startWithAllOthers: () => {
+      setSelected(new Set(selectable));
+      void navigate({ to: '/devices', search: { select: true } });
+    },
     allOthers: () => setSelected(new Set(selectable)),
     stop: () => router.history.back(),
   };
@@ -388,6 +403,10 @@ export function DevicesScreen() {
           canSelect={select.canSelect}
           onStart={select.start}
           onAllOthers={select.allOthers}
+          onDisconnectOthers={() => {
+            select.startWithAllOthers();
+            setBulkOpen(true);
+          }}
           onCancel={select.stop}
         />
         {bulkNote && (

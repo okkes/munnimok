@@ -55,6 +55,11 @@ builder.Services.AddHostedService<WatchFolderService>();
 builder.Services.AddHttpClient(LogtoManagement.ClientName, client => client.Timeout = TimeSpan.FromSeconds(10));
 builder.Services.TryAddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<ILogtoManagement, LogtoManagement>();
+// a disconnected device's sign-in: refused here at once, ended at Logto by the worker (retried until Logto answers)
+builder.Services.AddSingleton<GrantClaimPolicy>();
+builder.Services.AddSingleton<GrantRevocationSignal>();
+builder.Services.AddSingleton<GrantRevoker>();
+builder.Services.AddHostedService<GrantRevocationService>();
 builder.Services.AddHttpClient("geo", client => client.Timeout = TimeSpan.FromSeconds(4));
 
 var ocrEnabled = !string.IsNullOrEmpty(builder.Configuration["Ocr:BaseUrl"]);
@@ -199,6 +204,8 @@ builder.Services.AddRateLimiter(options =>
 });
 
 var app = builder.Build();
+// the policy's clock starts with the process, not with the first request: tokens issued before it may lack a grant
+app.Services.GetRequiredService<GrantClaimPolicy>();
 
 if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
 {
