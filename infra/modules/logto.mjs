@@ -276,6 +276,19 @@ export async function applyTwoStep(stack, creds, { fetchImpl = localAwareFetch }
   return { changed: signIn || account, accountPage: `${stack.urls.logto}/account/security` };
 }
 
+// Logto locks a person per check: wrong passwords share one count, each second step keeps its own, all under this
+// one policy over a fixed hour. 5 is "a couple of tries" at a 6-digit code (3 of 1,000,000 accepted, at most 5 guesses
+// an hour); the same 5 wrong passwords within an hour lock that person's password sign-in for the hour too
+export const SENTINEL_POLICY = { maxAttempts: 5, lockoutDuration: 60 };
+
+export async function applyLockout(stack, creds, { fetchImpl = localAwareFetch } = {}) {
+  const call = await client(stack, creds, fetchImpl);
+  const exp = (await call('/sign-in-exp')) ?? {};
+  const changed = !sameJson(exp.sentinelPolicy, SENTINEL_POLICY);
+  if (changed) await call('/sign-in-exp', { method: 'PATCH', body: JSON.stringify({ sentinelPolicy: SENTINEL_POLICY }) });
+  return { changed, ...SENTINEL_POLICY };
+}
+
 export const CONNECTOR_SCOPE = 'connector:admin';
 
 export function connectorDefinitions(stack) {

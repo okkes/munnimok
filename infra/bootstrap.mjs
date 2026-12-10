@@ -7,7 +7,7 @@ import { listStacks, loadStack, platformEnvStacks, removeEnv, sharedOf } from '.
 import { publishPlatform, writeApplied } from './modules/config.mjs';
 import { deleteEnvironment, ensureSecrets, foldFallbacks, satisfiedBy, setEnvSecret, setPlatformSecret, setPlatformVariable, verifySecrets } from './modules/secrets.mjs';
 import { ensureLocalSecrets, stackValues, loadLocalValues, saveLocalValues, stackManifestEntries } from './modules/localstore.mjs';
-import { applyApps, applyBranding, applySignUpPolicy, applySocialConnectors, applyTokenClaims, applyTwoStep, claimConsole, ensureAdminRole, ensureConnectorAccess, ensureLabReader, ensureManagementAccess, logtoAnswers, removeApps, writeBack, writeBackConnector, LAB_READER_ITEM, LAB_READ_SCOPE } from './modules/logto.mjs';
+import { applyApps, applyBranding, applySignUpPolicy, applySocialConnectors, applyLockout, applyTokenClaims, applyTwoStep, claimConsole, ensureAdminRole, ensureConnectorAccess, ensureLabReader, ensureManagementAccess, logtoAnswers, removeApps, writeBack, writeBackConnector, LAB_READER_ITEM, LAB_READ_SCOPE } from './modules/logto.mjs';
 import { vaultPlatformValues, vaultReplaceFolder } from './modules/vault.mjs';
 import { applyGlitchTip, glitchtipAnswers, removeProjects, writeBackDsns } from './modules/glitchtip.mjs';
 import { renderStack } from './modules/render.mjs';
@@ -222,6 +222,15 @@ async function applyLogto(values, write, fresh) {
   } catch (e) {
     state.twoStep = false;
     console.log(`  logto: two-step verification not applied (${e.message}) — retried next run`);
+  }
+  // a person is locked only after a few wrong answers to one check; guessing across people is the gate's (logto-gate.conf)
+  try {
+    const lockout = await applyLockout(stack, creds);
+    state.lockout = true;
+    console.log(`  logto: ${lockout.maxAttempts} wrong answers to one check within an hour lock it for that person for ${lockout.lockoutDuration} minutes${lockout.changed ? ' — applied now' : ''}`);
+  } catch (e) {
+    state.lockout = false;
+    console.log(`  logto: lockout policy not applied (${e.message}) — retried next run`);
   }
   // invitation-only sign-up (features.inviteOnly): applied on EVERY run, so switching the flag off opens registration again
   try {

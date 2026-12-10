@@ -134,7 +134,7 @@ jobs:
           mkdir -p "$STAGE"
           cp "$SRC/docker-compose.${{ matrix.stack }}.yml" deploy/update.sh "$STAGE/"
           cp -r "$SRC/initdb" "$STAGE/"
-          for f in pgadmin-servers.json Caddyfile; do [ -f "$SRC/$f" ] && cp "$SRC/$f" "$STAGE/"; done
+          for f in pgadmin-servers.json Caddyfile logto-gate.conf; do [ -f "$SRC/$f" ] && cp "$SRC/$f" "$STAGE/"; done
           bash deploy/nas/render-env.sh "$SRC/.env.${{ matrix.stack }}" "$STAGE/.env"
           BUNDLE="${{ matrix.stack }}.tgz"
           STAMP="VERSION_$(echo "${{ matrix.stack }}" | sed 's/^munni-//' | tr 'a-z-' 'A-Z_')"
