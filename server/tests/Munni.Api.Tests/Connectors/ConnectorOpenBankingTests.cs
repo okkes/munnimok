@@ -447,9 +447,8 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
         var (second, _) = await ConnectAsync(sub, "conn-second");
         Assert.Equal(2, factory.Read(db => db.ConnectorSessions.Count(s => s.UserId == userId)));
         using var client = factory.ClientFor(sub);
-        var bundle = factory.Read(db => db.ConnectorSessions.Single(s => s.Id == second).KeptBundle);
-        Assert.NotNull(bundle);
-        await SyncToTheEndAsync(client, "conn-second", bundle);
+        Assert.NotNull(factory.Read(db => db.ConnectorSessions.Single(s => s.Id == second).KeptBundle));
+        Assert.Equal(1, await service.RunOnceAsync(CancellationToken.None));   // the new consent's first fetch, the scheduler's
 
         Assert.Equal([second], factory.Read(db => db.ConnectorSessions.Where(s => s.UserId == userId).Select(s => s.Id).ToList()));
         var refs = factory.Read(db => db.ConnectorAccountRefs.Where(a => a.UserId == userId).ToList());
@@ -461,31 +460,10 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
         Assert.Contains(refs, r => r.AccountRef.StartsWith("CONN:", StringComparison.Ordinal) && r.ConnectionId == "conn-first");
         var listed = await client.GetFromJsonAsync<JsonArray>("/connectors/sessions");
         Assert.Equal([second], listed!.OfType<JsonObject>().Select(s => s["sessionId"]!.GetValue<string>()));
-        Assert.Equal(1, await service.RunOnceAsync(CancellationToken.None));
+        Assert.Equal(0, await service.RunOnceAsync(CancellationToken.None));   // the superseded one is never fetched again
         Assert.Equal(Connector.Kit.Sessions.SessionState.Disabled, await factory.ControlPlane.SessionStateAsync(first));
         Assert.Equal(Connector.Kit.Sessions.SessionState.Active, await factory.ControlPlane.SessionStateAsync(second));
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/connectors/{Consent}/login/{first}")).StatusCode);
-    }
-
-    private static async Task SyncToTheEndAsync(HttpClient client, string connectionId, string bundle)
-    {
-        using var sync = await client.PostAsJsonAsync($"/connectors/{Consent}/sync", new { connectionId, bundle });
-        var status = sync.StatusCode;
-        var body = await sync.Content.ReadFromJsonAsync<JsonObject>();
-        while (status == HttpStatusCode.Accepted)
-        {
-            var jobId = body!["jobId"]!.GetValue<string>();
-            for (var i = 0; i < 300 && body["state"]?.GetValue<string>() != "succeeded"; i++)
-            {
-                await Task.Delay(100);
-                body = await client.GetFromJsonAsync<JsonObject>($"/connectors/{Consent}/jobs/{jobId}");
-                Assert.False(body!["state"]?.GetValue<string>() is "failed" or "expired", body.ToJsonString());
-            }
-            using var collect = await client.PostAsJsonAsync($"/connectors/{Consent}/jobs/{jobId}/collect", new { bundle });
-            status = collect.StatusCode;
-            body = await collect.Content.ReadFromJsonAsync<JsonObject>();
-        }
-        Assert.True(status == HttpStatusCode.OK, body!.ToJsonString());
     }
 
     [Fact]

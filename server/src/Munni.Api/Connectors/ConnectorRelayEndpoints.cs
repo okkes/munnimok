@@ -31,6 +31,8 @@ public sealed record ConnectorAnswerRequest(string ChallengeId, string? Value = 
 // ConnectionId: the app's own connection, which an ended sign-in no longer leaves a binding to find it by
 public sealed record ConnectorDisconnectRequest(string? Bundle = null, string? ConnectionId = null);
 
+public sealed record ConnectorCustodyRequest(string ConnectionId, string Bundle);
+
 public sealed record ConnectorEnrollmentRequest(string Name);
 
 // ids and state, nothing a bundle rides in; Scheduled: the relay keeps a household-agent bundle and syncs it itself (§5.5)
