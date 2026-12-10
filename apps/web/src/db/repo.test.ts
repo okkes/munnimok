@@ -91,6 +91,30 @@ describe('Repo', () => {
     expect(await db.accounts.get('a1')).toMatchObject({ deleted: 0, name: 'Wallet again', balanceCents: 700 });
   });
 
+  it('the derived view: a row derived again and again keeps a short stamp, each ahead of the last, and with no room left it is an ordinary edit', async () => {
+    const repo = makeRepo('devA', db, () => ++wallMs);
+    await repo.upsert('account', 's1', 'a1', { name: 'Wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    const first = (await db.accounts.get('a1'))!.fieldVersions.balanceCents;
+    let last = first;
+    for (let round = 1; round <= 12; round++) {
+      await repo.derived().upsert('account', 's1', 'a1', { balanceCents: round });
+      const now = (await db.accounts.get('a1'))!.fieldVersions.balanceCents;
+      expect(now > last).toBe(true);
+      expect(now).toHaveLength(first.length + round + 7);
+      last = now;
+    }
+    expect((await db.accounts.get('a1'))!.balanceCents).toBe(12);
+
+    const [op] = await db.outbox.toArray();
+    const crowded = `${first}${'~'.repeat(64 - first.length - 4)}`;
+    await repo.applyRemoteOps([{ ...op, opId: 'crowded', fields: { balanceCents: 99 }, hlc: crowded }]);
+    await repo.derived().upsert('account', 's1', 'a1', { balanceCents: 100 });
+    const row = (await db.accounts.get('a1'))!;
+    expect(row.balanceCents).toBe(100);
+    expect(row.fieldVersions.balanceCents).not.toContain('~');
+    expect((await db.outbox.toArray()).every((queued) => queued.hlc.length <= 64)).toBe(true);
+  });
+
   it('trackOutbox=false (demo/offline) writes rows but never queues ops', async () => {
     const repo = makeRepo('devA', db, () => ++wallMs, false);
     await repo.upsert('account', 's1', 'a1', { name: 'Cash' });
