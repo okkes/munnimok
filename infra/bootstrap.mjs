@@ -205,14 +205,14 @@ async function applyLogto(values, write, fresh) {
     console.log(`  logto: Management API access not ensured (${e.message}) — retried next run`);
   }
   // device sign-ins: every person's token names its grant, so disconnecting a device ends that sign-in only;
-  // the api requires the claims (Auth__GrantClaim=required), so this runs before the deploy that brings that api
+  // the api demands the claims only once it sees a token carrying them, so this step and the deploy come in either order
   try {
     const claims = await applyTokenClaims(stack, creds);
     state.tokenClaims = true;
     console.log(`  logto: access tokens carry their grant and session ${claims.changed ? `— customizer ${claims.replaced ? 'replaced' : 'put in place'} now` : '(in place)'} — "disconnect a device" ends that device's sign-in`);
   } catch (e) {
     state.tokenClaims = false;
-    console.log(`  logto: token claims not applied (${e.message}) — retried next run; deploy no api that requires them before this succeeds`);
+    console.log(`  logto: token claims not applied (${e.message}) — retried next run; until then a disconnected device is refused by its name only`);
   }
   // two-step verification is offered at sign-in and may be skipped; the app's Security row opens the account page
   try {

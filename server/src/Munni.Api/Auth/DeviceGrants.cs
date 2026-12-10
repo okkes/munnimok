@@ -17,7 +17,7 @@ public static class DeviceGrants
     public const string GrantClaim = "munni_grant";
     public const string SessionClaim = "munni_session";
 
-    /// <summary>"required": a person's token without the grant claim is refused unless it was issued before this process started</summary>
+    /// <summary>"required": once a token is seen to carry the grant claim, a person's later token without it is refused</summary>
     public const string ModeKey = "Auth:GrantClaim";
 
     public const int MaxIdLength = 128;
@@ -28,16 +28,18 @@ public static class DeviceGrants
     private static string? Id(ClaimsPrincipal user, string claim) =>
         user.FindFirst(claim)?.Value is { Length: > 0 and <= MaxIdLength } value ? value : null;
 
-    /// <summary>false = answered here: a revoked grant is 410 whatever device it names, a missing one (when required) 401</summary>
+    /// <summary>false = answered here: a revoked grant is 410 whatever device it names, a missing one (when demanded) 401</summary>
     public static async Task<bool> AdmitAsync(HttpContext http, AppDbContext db, TokenGrant? grant)
     {
+        var policy = http.RequestServices.GetRequiredService<GrantClaimPolicy>();
         if (grant is null)
         {
-            if (!http.RequestServices.GetRequiredService<GrantClaimPolicy>().Refuses(http.User)) return true;
+            if (!await policy.RefusesAsync(http.User, db)) return true;
             http.Response.StatusCode = StatusCodes.Status401Unauthorized;
             await http.Response.WriteAsJsonAsync(new { error = "grant-required" });
             return false;
         }
+        await policy.SawAsync(http.User, db);
         if (!await db.RevokedGrants.AnyAsync(r => r.GrantId == grant.GrantId)) return true;
         http.Response.StatusCode = StatusCodes.Status410Gone;
         await http.Response.WriteAsJsonAsync(new { error = "device-revoked" });
@@ -52,22 +54,80 @@ public static class DeviceGrants
     }
 }
 
-// tokens minted before the customizer was in place carry no grant: those are admitted until they expire,
-// a later one without it means the sign-in service lost its customizer
-public sealed class GrantClaimPolicy(IConfiguration config, TimeProvider time)
+// the claim is demanded from the first token seen to carry it, not from a deploy: the api can reach an environment
+// before the Bootstrap that puts the customizer in place, and until then nobody's token has one. tokens issued before
+// that first one are honest until they expire; a later one without it means the sign-in service lost its customizer
+public sealed class GrantClaimPolicy(IConfiguration config, TimeProvider time, ILogger<GrantClaimPolicy> logger)
 {
-    private readonly DateTimeOffset _startedAt = time.GetUtcNow();
+    public const string SeenKey = "auth:grant-claim-from";
+
+    private static readonly TimeSpan LookupEvery = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan WarnEvery = TimeSpan.FromMinutes(10);
+
+    // unix seconds of the first token seen with the claim, as stored for every start of the api; 0 = not known here yet
+    private long _from;
+    private long _lookedUpAt;
+    private long _warnedAt;
 
     public bool Required => string.Equals(config[DeviceGrants.ModeKey], "required", StringComparison.OrdinalIgnoreCase);
 
-    public bool Refuses(ClaimsPrincipal user)
+    public async Task SawAsync(ClaimsPrincipal user, AppDbContext db)
+    {
+        if (!Required || Volatile.Read(ref _from) != 0 || IssuedAt(user) is not { } issued) return;
+        var stored = await StoredAsync(db);
+        if (stored is null)
+        {
+            db.AppSettings.Add(new AppSetting { Key = SeenKey, Value = issued.ToString(CultureInfo.InvariantCulture) });
+            try
+            {
+                await db.SaveChangesAsync();
+            }
+            catch (DbUpdateException)
+            {
+                // two first requests at once: one row wins and both mean the same moment
+                db.ChangeTracker.Clear();
+                stored = await StoredAsync(db);
+            }
+        }
+        Volatile.Write(ref _from, stored ?? issued);
+    }
+
+    public async Task<bool> RefusesAsync(ClaimsPrincipal user, AppDbContext db)
     {
         if (!Required) return false;
-        var issued = user.FindFirst("iat")?.Value;
-        var before = long.TryParse(issued, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds)
-                     && DateTimeOffset.FromUnixTimeSeconds(seconds) < _startedAt;
-        return !before;
+        var from = Volatile.Read(ref _from);
+        if (from == 0)
+        {
+            var now = time.GetUtcNow().UtcTicks;
+            if (now - Volatile.Read(ref _lookedUpAt) < LookupEvery.Ticks) return false;
+            Volatile.Write(ref _lookedUpAt, now);
+            if (await StoredAsync(db) is not { } stored) return false;
+            Volatile.Write(ref _from, stored);
+            from = stored;
+        }
+        if (IssuedAt(user) is { } issued && issued <= from) return false;
+        Warn();
+        return true;
     }
+
+    private void Warn()
+    {
+        var now = time.GetUtcNow().UtcTicks;
+        if (now - Volatile.Read(ref _warnedAt) < WarnEvery.Ticks) return;
+        Volatile.Write(ref _warnedAt, now);
+        logger.LogError("device grants: a person's token issued after the grant claim was first seen carries none — the sign-in service lost its token customizer; a Bootstrap of this environment puts it back");
+    }
+
+    private static async Task<long?> StoredAsync(AppDbContext db) =>
+        await db.AppSettings.AsNoTracking().Where(s => s.Key == SeenKey).Select(s => s.Value).FirstOrDefaultAsync() is { } value
+        && long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds) && seconds > 0
+            ? seconds
+            : null;
+
+    private static long? IssuedAt(ClaimsPrincipal user) =>
+        long.TryParse(user.FindFirst("iat")?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds) && seconds > 0
+            ? seconds
+            : null;
 }
 
 /// <summary>Wakes the revocation worker when a device is disconnected, so the sign-in service hears of it at once.</summary>

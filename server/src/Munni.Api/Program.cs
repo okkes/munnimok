@@ -204,8 +204,6 @@ builder.Services.AddRateLimiter(options =>
 });
 
 var app = builder.Build();
-// the policy's clock starts with the process, not with the first request: tokens issued before it may lack a grant
-app.Services.GetRequiredService<GrantClaimPolicy>();
 
 if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
 {

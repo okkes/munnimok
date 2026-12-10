@@ -240,7 +240,8 @@ export const TOKEN_CLAIMS_SCRIPT = `const getCustomJwtClaims = async ({ token })
 });`;
 
 // every person's access token carries its grant and session; machine tokens (client credentials) get none.
-// the api refuses a person's token without them once it runs with Auth__GrantClaim=required: this step comes first
+// the api (Auth__GrantClaim=required) demands them from the first token it sees carrying them: this step may run
+// before or after the deploy that brings that api
 export async function applyTokenClaims(stack, creds, { fetchImpl = localAwareFetch } = {}) {
   const call = await client(stack, creds, fetchImpl);
   const all = (await call('/configs/jwt-customizer')) ?? [];
