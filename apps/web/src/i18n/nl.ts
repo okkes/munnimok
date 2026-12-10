@@ -3557,4 +3557,6 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'reimb.linkedBefore': '{amount} eerder gekoppeld',
   'reimb.totalError': 'Samen is dat meer dan de {max} die over is',
   'reimb.ofMax': 'van {max}',
+  'split.receiptAllParts': 'Bonnetje · alle delen',
+  'split.receiptWholeNote': 'Een bonnetje hoort bij de hele betaling: elk deel toont hetzelfde.',
 };

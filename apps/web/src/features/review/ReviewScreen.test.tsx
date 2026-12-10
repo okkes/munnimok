@@ -804,13 +804,19 @@ describe('ReviewScreen (demo identity)', () => {
     expect(screen.getByTestId('deck-event-create')).toBeTruthy();
     fireEvent.click(screen.getByTestId('deck-event-none'));
 
-    // the deck carries no notes row (review never had one)
     fireEvent.click(screen.getByTestId('deck-rec-1'));
     await screen.findByTestId('deck-rec-list');
     expect(screen.getByTestId('deck-rec-create')).toBeTruthy();
     fireEvent.click(screen.getByTestId('deck-rec-none'));
     expect(screen.getByTestId('deck-rec-1').textContent).toContain('None');
-    expect(screen.queryByTestId('deck-notes-1')).toBeNull();
+
+    // each part keeps its own note; blur trims what was typed
+    const note = screen.getByTestId('deck-notes-1') as HTMLTextAreaElement;
+    fireEvent.change(note, { target: { value: ' for the team ' } });
+    fireEvent.blur(note);
+    await waitFor(() => expect((screen.getByTestId('deck-notes-1') as HTMLTextAreaElement).value).toBe('for the team'));
+    fireEvent.click(screen.getByTestId('deck-part-0'));
+    await waitFor(() => expect((screen.getByTestId('deck-notes-0') as HTMLTextAreaElement).value).toBe(''));
   }, 15_000);
 
   it('#251: creating a recurring from a part links THAT part, prefilled from the part', async () => {
@@ -1714,6 +1720,62 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
       const amazon = links.find((l) => l.receiptId === AMAZON);
       expect(amazon?.txId ?? null).toBeNull();
       expect(amazon?.rejectedTxIds).toEqual(['ra1']);
+    }, { timeout: 8000 });
+    db.close();
+  }, 25_000);
+
+  it('a split card shows the payment’s one receipt on every part; the confirm keeps it on the payment beside each part’s own note', async () => {
+    await seedShopsAndCard();
+    await attachAmazonToCard();
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('Amazon.nl'), { timeout: 5000 });
+
+    fireEvent.click(screen.getByTestId('review-split-row'));
+    fireEvent.click(await screen.findByTestId('split-reset-continue', {}, { timeout: 10_000 }));
+    fireEvent.click(await screen.findByTestId('split-add-row'));
+    const amount0 = (await screen.findByTestId('split-amount-0')) as HTMLInputElement;
+    fireEvent.focus(amount0);
+    fireEvent.change(amount0, { target: { value: '20,00' } });
+    fireEvent.blur(amount0);
+    fireEvent.click(await screen.findByTestId('split-remainder'));
+    await waitFor(() => expect((screen.getByTestId('split-save') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('split-save'));
+
+    await screen.findByTestId('review-part-deck');
+    expect(screen.queryByTestId('review-receipt-row')).toBeNull();
+    const part0Receipt = await screen.findByTestId('deck-receipt-0-row');
+    expect(part0Receipt.textContent).toContain('Amazon.nl');
+    expect(part0Receipt.textContent).toContain('all parts');
+    fireEvent.change(screen.getByTestId('deck-notes-0'), { target: { value: 'Desk cable' } });
+    fireEvent.click(screen.getByTestId('deck-cat-0'));
+    await screen.findByTestId('part-cats-editor');
+    fireEvent.click(screen.getByTestId('part-cat-0'));
+    fireEvent.click((await screen.findAllByTestId('catpicker-coffee')).at(-1)!);
+    await waitFor(() => expect((screen.getByTestId('part-cat-save') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('part-cat-save'));
+    await waitFor(() => expect(screen.getByTestId('deck-cat-0').textContent).toContain('Coffee'));
+
+    fireEvent.click(screen.getByTestId('deck-part-1'));
+    await waitFor(() => expect(screen.getByTestId('deck-receipt-1-row').textContent).toContain('Amazon.nl'));
+    fireEvent.click(screen.getByTestId('deck-cat-1'));
+    await screen.findByTestId('part-cats-editor');
+    fireEvent.click(screen.getAllByTestId('part-cat-0').at(-1)!);
+    fireEvent.click((await screen.findAllByTestId('catpicker-groceries')).at(-1)!);
+    await waitFor(() => expect((screen.getAllByTestId('part-cat-save').at(-1) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getAllByTestId('part-cat-save').at(-1)!);
+    await waitFor(() => expect(screen.getByTestId('deck-cat-1').textContent).toContain('Groceries'));
+
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => {
+      const row = await db.transactions.get('ra1');
+      expect(row?.needsReview).toBe(0);
+      expect(row?.splits?.map((s) => [s.catId, s.amountCents, s.notes])).toEqual([
+        ['coffee', 2000, 'Desk cable'],
+        ['groceries', 3956, undefined],
+      ]);
+      expect((await db.receiptLinks.toArray()).find((l) => l.receiptId === AMAZON)?.txId).toBe('ra1');
     }, { timeout: 8000 });
     db.close();
   }, 25_000);
