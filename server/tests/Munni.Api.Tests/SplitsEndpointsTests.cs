@@ -290,15 +290,13 @@ public class SplitsEndpointsTests
         Assert.Equal(HttpStatusCode.OK, (await ann.DeleteAsync($"/splits/ro-1/members/{bobId}")).StatusCode);
         Assert.Contains("removed", ToldTo(bobId));
 
-        // taken out: still reads (they may owe), adds nothing, and no link brings them back
-        var seen = await DetailAsync(bob, "ro-1");
-        Assert.Equal("removed", seen.GetProperty("split").GetProperty("state").GetString());
-        Assert.Equal(HttpStatusCode.Forbidden, await ExpenseAsync(bob, "ro-1", "ro-e1", 1000));
+        // taken out: the event is gone for them, and no link brings them back
+        Assert.Equal(HttpStatusCode.NotFound, (await bob.GetAsync("/splits/ro-1")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await bob.PostAsJsonAsync($"/splits/invites/{token}/accept", new { })).StatusCode);
-        Assert.Equal(2, seen.GetProperty("split").GetProperty("memberCount").GetInt32());
+        Assert.Equal(2, (await DetailAsync(owner, "ro-1")).GetProperty("split").GetProperty("memberCount").GetInt32());
 
         Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync("/splits/ro-1/leave", null)).StatusCode);
-        Assert.Equal("left", (await DetailAsync(owner, "ro-1")).GetProperty("split").GetProperty("state").GetString());
+        Assert.Equal(HttpStatusCode.NotFound, (await owner.GetAsync("/splits/ro-1")).StatusCode);
         Assert.True((await JsonAsync(await ann.PostAsync("/splits/ro-1/leave", null))).GetProperty("deleted").GetBoolean());
         Assert.Equal(HttpStatusCode.NotFound, (await owner.GetAsync("/splits/ro-1")).StatusCode);
         Assert.Equal(0, Read(db => db.SplitMembers.Count(m => m.SplitId == "ro-1")));
@@ -312,6 +310,47 @@ public class SplitsEndpointsTests
         Assert.Equal("joined", await UseLinkAsync(owner, await LinkAsync(ann, "ro-2")));
         Assert.Equal("contributor", (await DetailAsync(owner, "ro-2")).GetProperty("split").GetProperty("role").GetString());
         Assert.Equal(ownerId, Read(db => db.SplitMembers.Single(m => m.SplitId == "ro-2" && m.UserId == ownerId && m.State == "active").UserId));
+    }
+
+    [Fact]
+    public async Task Someone_taken_out_of_an_event_or_who_left_it_reads_nothing_of_it_and_what_they_added_stays_for_the_others()
+    {
+        var owner = await PersonAsync("out-owner");
+        var ann = await PersonAsync("out-ann");
+        var bob = await PersonAsync("out-bob");
+        await CreateAsync(owner, "out-1");
+        var token = await LinkAsync(owner, "out-1");
+        await UseLinkAsync(ann, token);
+        await UseLinkAsync(bob, token);
+        var (annId, bobId) = (await IdOf("out-ann"), await IdOf("out-bob"));
+        Assert.True((await bob.PostAsJsonAsync("/splits/out-1/entries", new { id = "out-bob-paid", kind = "expense", description = "Dinner", amountCents = 3000, date = "2026-11-10", receipt = "data:image/jpeg;base64,AAAA" })).IsSuccessStatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await owner.DeleteAsync($"/splits/out-1/members/{bobId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await ann.PostAsync("/splits/out-1/leave", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, await ExpenseAsync(owner, "out-1", "out-after", 1200));
+        Assert.Equal("settled", (await JsonAsync(await owner.PostAsync("/splits/out-1/settle", null))).GetProperty("status").GetString());
+        var toBob = (await DetailAsync(owner, "out-1")).GetProperty("payments").EnumerateArray().First(p => p.GetProperty("toUserId").GetGuid() == bobId).GetProperty("id").GetString();
+
+        foreach (var (gone, goneId) in new[] { (ann, annId), (bob, bobId) })
+        {
+            Assert.Empty((await JsonAsync(await gone.GetAsync("/splits"))).EnumerateArray());
+            foreach (var path in new[] { "/splits/out-1", "/splits/out-1/settlement", "/splits/out-1/invites", "/splits/out-1/entries/out-bob-paid/receipt" })
+            {
+                Assert.Equal(HttpStatusCode.NotFound, (await gone.GetAsync(path)).StatusCode);
+            }
+            Assert.Equal(HttpStatusCode.NotFound, (await gone.PostAsJsonAsync($"/splits/out-1/payments/{toBob}/paid", new { paid = true })).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await gone.PostAsJsonAsync("/splits/out-1/attach", new { eventId = "ev-x" })).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await gone.PostAsync("/splits/out-1/leave", null)).StatusCode);
+            Assert.DoesNotContain("settled", ToldTo(goneId));
+        }
+
+        // what bob put in stays as it was for who is still in, receipt and all, and he stays in the arithmetic
+        var seen = await DetailAsync(owner, "out-1");
+        Assert.Contains(seen.GetProperty("entries").EnumerateArray(), e => e.GetProperty("id").GetString() == "out-bob-paid" && e.GetProperty("hasReceipt").GetBoolean());
+        Assert.Equal("removed", seen.GetProperty("members").EnumerateArray().Single(m => m.GetProperty("userId").GetGuid() == bobId).GetProperty("state").GetString());
+        Assert.Equal(HttpStatusCode.OK, (await owner.GetAsync("/splits/out-1/entries/out-bob-paid/receipt")).StatusCode);
+        Assert.Equal("settled", (await JsonAsync(await owner.PostAsJsonAsync($"/splits/out-1/payments/{toBob}/paid", new { paid = true }))).GetProperty("status").GetString());
+        Assert.DoesNotContain("payment-paid", ToldTo(bobId));
     }
 
     [Fact]
