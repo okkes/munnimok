@@ -3559,4 +3559,6 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'reimb.ofMax': 'van {max}',
   'split.receiptAllParts': 'Bonnetje · alle delen',
   'split.receiptWholeNote': 'Een bonnetje hoort bij de hele betaling: elk deel toont hetzelfde.',
+  'review.reimbStaged': '{n} gekozen · {amount} — gekoppeld bij bevestigen',
+  'review.reimbLinked': '{n} gekoppeld · {amount}',
 };
