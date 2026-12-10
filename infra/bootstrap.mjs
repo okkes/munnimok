@@ -7,7 +7,7 @@ import { listStacks, loadStack, platformEnvStacks, removeEnv, sharedOf } from '.
 import { publishPlatform, writeApplied } from './modules/config.mjs';
 import { deleteEnvironment, ensureSecrets, foldFallbacks, satisfiedBy, setEnvSecret, setPlatformSecret, setPlatformVariable, verifySecrets } from './modules/secrets.mjs';
 import { ensureLocalSecrets, stackValues, loadLocalValues, saveLocalValues, stackManifestEntries } from './modules/localstore.mjs';
-import { applyApps, applyBranding, applySignUpPolicy, applySocialConnectors, applyTokenClaims, claimConsole, ensureAdminRole, ensureConnectorAccess, ensureLabReader, ensureManagementAccess, logtoAnswers, removeApps, writeBack, writeBackConnector, LAB_READER_ITEM, LAB_READ_SCOPE } from './modules/logto.mjs';
+import { applyApps, applyBranding, applySignUpPolicy, applySocialConnectors, applyTokenClaims, applyTwoStep, claimConsole, ensureAdminRole, ensureConnectorAccess, ensureLabReader, ensureManagementAccess, logtoAnswers, removeApps, writeBack, writeBackConnector, LAB_READER_ITEM, LAB_READ_SCOPE } from './modules/logto.mjs';
 import { vaultPlatformValues, vaultReplaceFolder } from './modules/vault.mjs';
 import { applyGlitchTip, glitchtipAnswers, removeProjects, writeBackDsns } from './modules/glitchtip.mjs';
 import { renderStack } from './modules/render.mjs';
@@ -213,6 +213,15 @@ async function applyLogto(values, write, fresh) {
   } catch (e) {
     state.tokenClaims = false;
     console.log(`  logto: token claims not applied (${e.message}) — retried next run; deploy no api that requires them before this succeeds`);
+  }
+  // two-step verification is offered at sign-in and may be skipped; the app's Security row opens the account page
+  try {
+    const twoStep = await applyTwoStep(stack, creds);
+    state.twoStep = true;
+    console.log(`  logto: two-step verification (authenticator app, passkey, backup codes) offered at sign-in, skippable; passkey sign-in on${twoStep.changed ? ' — applied now' : ''}; set up on ${twoStep.accountPage}`);
+  } catch (e) {
+    state.twoStep = false;
+    console.log(`  logto: two-step verification not applied (${e.message}) — retried next run`);
   }
   // invitation-only sign-up (features.inviteOnly): applied on EVERY run, so switching the flag off opens registration again
   try {

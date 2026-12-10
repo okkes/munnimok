@@ -7,6 +7,10 @@ import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
 import { hashPin, readLockConfig, writeLockConfig } from '@/features/lock/lock';
 import { resetApiCapabilitiesCache } from '@/lib/api';
 import { useSession } from '@/app/session';
+import { openAccountSecurity } from '@/features/auth/accountPage';
+
+// the row leaves the app for the sign-in service's page: here only that it asks to
+vi.mock('@/features/auth/accountPage', () => ({ openAccountSecurity: vi.fn(async () => {}) }));
 
 const tapKeys = (...keys: string[]) => {
   for (const k of keys) fireEvent.click(screen.getByTestId(`lock-key-${k}`));
@@ -97,6 +101,8 @@ describe('GlobalSettingsScreen (demo identity)', () => {
     for (const id of ['settings-theme-toggle', 'settings-language-row', 'settings-accounts-row', 'settings-tips-toggle', 'settings-lock-toggle']) {
       expect(screen.getByTestId(id)).toBeTruthy();
     }
+    // no sign-in, so no second step to set up
+    expect(screen.queryByTestId('settings-security-row')).toBeNull();
   });
 
   it('appearance: the segments pin light or dark, the row cycles light → dark → follow-device', async () => {
@@ -279,6 +285,8 @@ describe('Settings screens (user identity, scripted server)', () => {
     await screen.findByTestId('screen-settings-global');
     expect(await screen.findByTestId('settings-friends-row')).toBeTruthy();
     expect(screen.getByTestId('settings-devices-row')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('settings-security-row'));
+    expect(openAccountSecurity).toHaveBeenCalledWith('en');
     fireEvent.click(screen.getByTestId('settings-hub-row'));
     await screen.findByTestId('screen-connections', {}, { timeout: 5000 });
   }, 15_000);

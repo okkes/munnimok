@@ -250,6 +250,32 @@ export async function applyTokenClaims(stack, creds, { fetchImpl = localAwareFet
   return { changed: true, replaced: Boolean(current) };
 }
 
+/** the second steps a person may add: an authenticator app, a passkey, and backup codes for a lost phone */
+export const MFA_FACTORS = ['Totp', 'WebAuthn', 'BackupCode'];
+// offered at sign-in and skippable; 'PromptOnlyAtSignInMandatory' would make it compulsory (sign-up stays closed)
+export const MFA_POLICY = 'PromptOnlyAtSignIn';
+export const PASSKEY_SIGN_IN = { enabled: true, showPasskeyButton: true, allowAutofill: true };
+// the account page app's Security row opens: only the second steps are shown there, nothing else of the profile
+export const ACCOUNT_FIELDS = { mfa: 'Edit', passkey: 'Edit' };
+
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// two-step verification and passkey sign-in, and Logto's own account page to set them up
+// the mfa object is written whole (Logto resets a field left out), so what is there stays
+export async function applyTwoStep(stack, creds, { fetchImpl = localAwareFetch } = {}) {
+  const call = await client(stack, creds, fetchImpl);
+  const exp = (await call('/sign-in-exp')) ?? {};
+  const mfa = { ...(exp.mfa ?? {}), factors: MFA_FACTORS, policy: MFA_POLICY };
+  const passkeySignIn = { ...(exp.passkeySignIn ?? {}), ...PASSKEY_SIGN_IN };
+  const signIn = !sameJson(exp.mfa, mfa) || !sameJson(exp.passkeySignIn, passkeySignIn);
+  if (signIn) await call('/sign-in-exp', { method: 'PATCH', body: JSON.stringify({ mfa, passkeySignIn }) });
+  const center = (await call('/account-center')) ?? {};
+  const fields = { ...(center.fields ?? {}), ...ACCOUNT_FIELDS };
+  const account = center.enabled !== true || !sameJson(center.fields, fields);
+  if (account) await call('/account-center', { method: 'PATCH', body: JSON.stringify({ enabled: true, fields }) });
+  return { changed: signIn || account, accountPage: `${stack.urls.logto}/account/security` };
+}
+
 export const CONNECTOR_SCOPE = 'connector:admin';
 
 export function connectorDefinitions(stack) {
