@@ -284,7 +284,7 @@ connection `history`. A start-up fold
 asking `POST /v1/admin/sessions/ran-on` where their sessions ran, and logs a
 census of counts only.
 
-**Who shares an IBAN's feed** (security F-01). An IBAN names an account and
+**Who shares an IBAN's feed.** An IBAN names an account and
 proves nothing, so the proof decides (`FeedHolders`): a verified source
 (an aggregator's consent, a sign-in on this environment's machines) joins
 the IBAN's feed as a holder; an asserted one (the person's own computer, an
