@@ -49,8 +49,7 @@ public sealed class DisconnectLogoutTests(ShopApiFactory factory)
         // the logout job carries the credential only when the caller hands the bundle back: it was null for every logout before
         Assert.NotNull(logout.MaterialJson);
 
-        Assert.Contains(
-            $"rot-access-0-{connection.SessionId}", logout.MaterialJson, StringComparison.Ordinal);
+        Assert.Equal($"rot-access-0-{connection.SessionId}", Db.MaterialOf(factory, logout)?.AccessToken);
     }
 
     [Fact]

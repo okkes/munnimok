@@ -25,6 +25,7 @@ public sealed class JobOutcomeService(
     ProviderStatusService providerStatus,
     JobArtifactService artifactStore,
     LiveChannel live,
+    RowSecrets secrets,
     ILogger<JobOutcomeService> logger)
 {
     private static readonly IReadOnlyDictionary<string, string> EmptyInputs =
@@ -74,8 +75,7 @@ public sealed class JobOutcomeService(
             if (material.ProfileId is { } profileId) session.ProfileId = profileId;
 
             // sealed from this job's inputs before CompleteAsync clears them at terminal state, which is why it sits in the success path
-            var inputs = Infrastructure.ConnectorJson.DeserializeOr<IReadOnlyDictionary<string, string>>(
-                job.InputsJson, EmptyInputs);
+            var inputs = InputsOf(job);
 
             session.PendingCredentialBundle =
                 sessions.SealCredentials(session, inputs) ?? session.PendingCredentialBundle;
@@ -155,6 +155,20 @@ public sealed class JobOutcomeService(
         }
 
         return job;
+    }
+
+    // inputs that no longer open cost the person their kept credentials, never the run that already succeeded
+    private IReadOnlyDictionary<string, string> InputsOf(JobRow job)
+    {
+        try
+        {
+            return secrets.OpenInputs(job);
+        }
+        catch (ConnectorException ex) when (ex.Code == ErrorCode.SessionExpired)
+        {
+            logger.LogWarning("job {JobId}: its sign-in details could not be opened to keep them ({Reason})", job.Id, ex.Message);
+            return EmptyInputs;
+        }
     }
 
     // a challenge answer is credential material (Lidl Plus's redirect_url carries a live authorization code)

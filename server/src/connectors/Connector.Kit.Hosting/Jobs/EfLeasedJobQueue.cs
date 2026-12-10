@@ -20,6 +20,7 @@ public sealed class EfLeasedJobQueue(
     ConnectorDbContext db,
     IProviderRegistry registry,
     ConnectorSignals signals,
+    RowSecrets secrets,
     IOptions<ConnectorOptions> options,
     TimeProvider time,
     ILogger<EfLeasedJobQueue> logger) : ILeasedJobQueue
@@ -42,9 +43,10 @@ public sealed class EfLeasedJobQueue(
         await RefuseIfSwampedAsync(job, ct);
 
         var now = time.GetUtcNow();
+        var id = Ids.New(Ids.Job);
         var row = new JobRow
         {
-            Id = Ids.New(Ids.Job),
+            Id = id,
             SessionId = job.SessionId,
             ProviderId = job.ProviderId,
             Kind = job.Kind,
@@ -54,8 +56,8 @@ public sealed class EfLeasedJobQueue(
             Step = JobStep.Queued,
             StepsDoneJson = "[]",
             ConfigJson = ConnectorJson.Serialize(job.Config),
-            InputsJson = job.Inputs is null ? null : ConnectorJson.Serialize(job.Inputs),
-            MaterialJson = job.Material is null ? null : ConnectorJson.Serialize(job.Material),
+            InputsJson = secrets.SealInputs(id, job.SessionId, job.Inputs),
+            MaterialJson = secrets.SealMaterial(id, job.SessionId, job.Material),
             ProfileId = job.ProfileId,
             FleetOnly = job.FleetOnly,
             Trigger = job.Trigger,
@@ -256,7 +258,44 @@ public sealed class EfLeasedJobQueue(
 
         signals.Signal(ConnectorSignals.Job(candidate.Id));
         signals.Signal(ConnectorSignals.Session(candidate.SessionId));
-        return Materialize(candidate, leaseExpiresAt);
+
+        // opened here and nowhere earlier: the run that holds the lease is the one the typed values are for
+        IReadOnlyDictionary<string, string> inputs;
+        SessionMaterial? material;
+        try
+        {
+            inputs = secrets.OpenInputs(candidate);
+            material = secrets.OpenMaterial(candidate);
+        }
+        catch (ConnectorException ex) when (ex.Code == ErrorCode.SessionExpired)
+        {
+            await FailUnreadableAsync(candidate, agentId, ex.Message, ct);
+            return null;
+        }
+
+        return Materialize(candidate, inputs, material, leaseExpiresAt);
+    }
+
+    // sealed under a key the ring no longer holds (a retired kid) or altered in place: no run can use it, so the person
+    // signs in again now rather than after every attempt has timed out
+    private async Task FailUnreadableAsync(JobRow job, string agentId, string reason, CancellationToken ct)
+    {
+        var now = time.GetUtcNow();
+        await db.Jobs
+            .Where(j => j.Id == job.Id && j.LeaseOwner == agentId && j.State == JobState.Leased)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(j => j.State, JobState.Failed)
+                .SetProperty(j => j.ErrorCode, ErrorCode.SessionExpired)
+                .SetProperty(j => j.ErrorDetail, "its sign-in details could not be read back: " + reason)
+                .SetProperty(j => j.LeaseOwner, (string?)null)
+                .SetProperty(j => j.LeaseExpiresAt, (DateTimeOffset?)null)
+                .SetProperty(j => j.InputsJson, (string?)null)
+                .SetProperty(j => j.MaterialJson, (string?)null)
+                .SetProperty(j => j.UpdatedAt, now), ct);
+
+        logger.LogWarning("job {JobId} failed: its stored sign-in details could not be opened ({Reason})", job.Id, reason);
+        signals.Signal(ConnectorSignals.Job(job.Id));
+        signals.Signal(ConnectorSignals.Session(job.SessionId));
     }
 
     public async Task<DateTimeOffset?> RenewLeaseAsync(string jobId, string agentId, TimeSpan leaseTtl, CancellationToken ct)
@@ -547,7 +586,8 @@ public sealed class EfLeasedJobQueue(
             .ToHashSet(StringComparer.Ordinal);
     }
 
-    private LeasedJob Materialize(JobRow job, DateTimeOffset leaseExpiresAt)
+    private LeasedJob Materialize(
+        JobRow job, IReadOnlyDictionary<string, string> inputs, SessionMaterial? material, DateTimeOffset leaseExpiresAt)
     {
         var manifest = registry.RequireManifest(job.ProviderId);
         return new LeasedJob
@@ -556,9 +596,9 @@ public sealed class EfLeasedJobQueue(
             SessionId = job.SessionId,
             Provider = job.ProviderId,
             Kind = job.Kind,
-            Inputs = ConnectorJson.DeserializeOr(job.InputsJson, EmptyStrings),
+            Inputs = inputs,
             Config = ConnectorJson.DeserializeOr(job.ConfigJson, EmptyStrings),
-            Material = job.MaterialJson is null ? null : ConnectorJson.Deserialize<SessionMaterial>(job.MaterialJson),
+            Material = material,
             Request = job.Kind == JobKind.Fetch
                 ? ConnectorJson.DeserializeOr<ResourceRequest?>(job.ParamsJson, null)
                 : null,

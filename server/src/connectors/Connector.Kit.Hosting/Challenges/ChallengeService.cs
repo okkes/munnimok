@@ -14,6 +14,7 @@ namespace Connector.Kit.Hosting.Challenges;
 public sealed class ChallengeService(
     ConnectorDbContext db,
     ConnectorSignals signals,
+    RowSecrets secrets,
     IOptions<ConnectorOptions> options,
     TimeProvider time)
 {
@@ -123,7 +124,7 @@ public sealed class ChallengeService(
         }
 
         row.AnsweredAt = now;
-        row.AnswerValue = value;
+        row.AnswerValue = secrets.SealAnswer(row, value);
         row.ImageBytes = null;
         await db.SaveChangesAsync(ct);
 
@@ -183,7 +184,7 @@ public sealed class ChallengeService(
 
             if (latest.AnsweredAt is not null)
             {
-                return new ChallengeAnswer { ChallengeId = latest.Id, Value = latest.AnswerValue ?? string.Empty };
+                return new ChallengeAnswer { ChallengeId = latest.Id, Value = secrets.OpenAnswer(latest) };
             }
 
             if (latest.ExpiresAt <= now) return null;

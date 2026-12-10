@@ -20,6 +20,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Scalar.AspNetCore;
 
@@ -66,6 +67,8 @@ public static class ConnectorPlatform
         services.AddSingleton<IBundleKeyRing>(_ => BuildKeyRing(options));
         services.AddSingleton(sp => new SealedBundleCodec(
             sp.GetRequiredService<IBundleKeyRing>(), sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton(sp => new RowSecretCodec(sp.GetRequiredService<IBundleKeyRing>()));
+        services.AddSingleton<RowSecrets>();
 
         services.AddSingleton<ConnectorSignals>();
 
@@ -212,6 +215,11 @@ public static class ConnectorPlatform
         var db = scope.ServiceProvider.GetRequiredService<ConnectorDbContext>();
         DatabaseStartup.WaitForServerAsync(db.Database, app.Logger, TimeSpan.FromMinutes(5)).GetAwaiter().GetResult();
         db.EnsureCreatedOrMigrateAsync().GetAwaiter().GetResult();
+
+        // before any run is handed out: what a person typed into a run that crossed this start is sealed in place
+        var sealedNow = scope.ServiceProvider.GetRequiredService<RowSecrets>()
+            .SealLeftoversAsync(db, CancellationToken.None).GetAwaiter().GetResult();
+        if (sealedNow > 0) app.Logger.LogInformation("sealed the typed values of {Rows} row(s) written before they were sealed", sealedNow);
 
         var statuses = scope.ServiceProvider.GetRequiredService<ProviderStatusService>();
         statuses.SeedAsync(CancellationToken.None).GetAwaiter().GetResult();
