@@ -135,6 +135,7 @@ public sealed class WatchFolderService(IServiceScopeFactory scopeFactory, IConfi
         await writer.ApplyAsync(space, null, [AccountOp(feedId, iban, stmt, NextHlc())]);
         // returns NEW transactions only (the account refresh isn't counted)
         var (_, accepted) = await writer.ApplyAsync(space, null, entryOps);
+        await AccountSourceBook.RecordFileAsync(db, feedId, ImportIds.AccountId(iban), owner.Id, DateTimeOffset.UtcNow, CancellationToken.None);
         await db.SaveChangesAsync();
         return accepted;
     }

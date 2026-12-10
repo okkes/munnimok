@@ -55,7 +55,7 @@ export function cardReceipt(
   attached: ReceiptRow | null | undefined,
   proposal: LinkedReceipt | undefined,
   auto: ReceiptRow | null,
-): Pick<ReceiptRow, 'id' | 'totalCents' | 'items' | 'currency' | 'date'> | null {
+): ReceiptRow | null {
   if (stage.kind === 'none') return null;
   if (stage.kind === 'picked') return stage.receipt;
   if (attached) return attached;

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Munni.Api.Accounts;
 using Munni.Api.Data;
 using Munni.Api.Sync;
 
@@ -42,6 +43,7 @@ public static class RemovedConnectionSweep
 
         var deadIds = dead.Select(a => a.Id).ToList();
         var reserved = await db.ConnectorPendingTxs.Where(p => deadIds.Contains(p.AccountRefId)).Select(p => p.EntityId).Distinct().CountAsync(ct);
+        await AccountSourceBook.RetireAsync(db, dead, DateTimeOffset.UtcNow, ct);
         var tombstoned = await PendingHandover.HandOverAsync(db, dead, ct);
         db.ConnectorAccountRefs.RemoveRange(dead);
         await db.SaveChangesAsync(ct);

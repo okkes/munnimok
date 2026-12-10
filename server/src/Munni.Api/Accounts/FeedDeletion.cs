@@ -59,6 +59,7 @@ public static class FeedDeletion
             .ToListAsync();
         db.SpaceAccountLinks.RemoveRange(myLinks);
         db.FeedOwners.RemoveRange(await db.FeedOwners.Where(o => o.FeedSpaceId == feed.Id && o.UserId == me).ToListAsync());
+        await AccountSourceBook.RetireHolderAsync(db, feed.Id, me, DateTimeOffset.UtcNow, CancellationToken.None);
         await WriteDeletionOpsAsync(db, myLinks.Select(l => l.SpaceId).Distinct().ToList(), feed.Id, txIds: null);
         if (feed.OwnerUserId == me)
         {
@@ -90,6 +91,7 @@ public static class FeedDeletion
         db.SpaceAccountLinks.RemoveRange(await db.SpaceAccountLinks.Where(l => l.FeedSpaceId == feedSpaceId).ToListAsync());
         await StoreLinkEndpoints.RemoveForFeedAsync(db, feedSpaceId);
         db.FeedOwners.RemoveRange(await db.FeedOwners.Where(o => o.FeedSpaceId == feedSpaceId).ToListAsync());
+        await AccountSourceBook.ForgetFeedAsync(db, feedSpaceId, CancellationToken.None);
 
         db.EntityRows.RemoveRange(await db.EntityRows.Where(r => r.SpaceId == feedSpaceId).ToListAsync());
         db.SyncOps.RemoveRange(await db.SyncOps.Where(o => o.SpaceId == feedSpaceId).ToListAsync());

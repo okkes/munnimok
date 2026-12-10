@@ -26,7 +26,6 @@ import { catName, catParts, useCategories } from '@/features/categories/useCateg
 import { localToday, useRecurrings } from '@/application/recurring';
 import { fmtCents, parseCents } from '@/lib/money';
 import { loanOwedOf, wouldOverpayCents } from '@/application/loanBalance';
-import { cleanBankText } from '@/lib/text';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { Chip } from '@/ui/primitives';
 import { focusEntryMode, nextAmountEntry } from '@/lib/amountRegister';
@@ -42,7 +41,7 @@ import { Icon } from '@/ui/Icon';
 import { InfoHint } from '@/ui/InfoHint';
 import { Sheet } from '@/ui/Sheet';
 import { CatsSheet } from './PartCatsSheet';
-import { ReimburseLinkPicker } from './ReimburseLinkScreen';
+import { ReimburseLinkPicker, StagedLinkRows, linkEntriesFor } from './ReimburseLinkScreen';
 import type { PickedLink } from './ReimburseLinkScreen';
 import { useReimburseLinks } from './useReimburseLinks';
 import { minaSuggestedTx } from '@/features/mina/steps';
@@ -772,14 +771,7 @@ function useStagedReimbursements(args: {
     },
     write: (saved: SpaceTx) => {
       if (held.length === 0) return;
-      const expense = saved.amountCents < 0;
-      linkMany(
-        held.map((link) =>
-          expense
-            ? { expense: saved, credit: link.row, cents: link.cents, creditPartId: link.creditPartId }
-            : { expense: link.row, credit: saved, cents: link.cents, partId: link.partId },
-        ),
-      );
+      linkMany(linkEntriesFor(saved, undefined, held));
     },
   };
 }
@@ -1378,15 +1370,7 @@ function StoryRows({
             </span>
             <Icon name="chevron-right" size={18} color="var(--m-ink-4)" />
           </button>
-          {staged.map((link) => (
-            <div key={link.key} className="flex items-center gap-2 border-t border-line-2 py-1.5 pr-1 pl-12 text-[13px] text-ink-2" data-testid={`txform-reimb-staged-${link.row.id}`}>
-              <span className="min-w-0 flex-1 truncate">{cleanBankText(link.row.merchant)}</span>
-              <span className="m-num shrink-0">{fmtCents(link.cents, currency, lang)}</span>
-              <IconButton label={t('txform.reimbUnstage', { name: cleanBankText(link.row.merchant) })} testId={`txform-reimb-unstage-${link.row.id}`} onClick={() => onUnstage(link.key)}>
-                <Icon name="close" size={16} color="var(--m-ink-4)" />
-              </IconButton>
-            </div>
-          ))}
+          <StagedLinkRows staged={staged} currency={currency} testIdPrefix="txform-reimb" indentCls="pl-12" onUnstage={onUnstage} />
         </div>
       )}
       <FormBlockerNote show={canLinkReimb && !!note} text={note} testId="txform-reimb-note" />

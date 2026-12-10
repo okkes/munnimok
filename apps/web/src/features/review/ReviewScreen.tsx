@@ -1,8 +1,11 @@
 import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useSpaceAccount, useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransactions, useTxTransform } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import { useReviewedSettle } from './useReviewedSettle';
+import { ReviewReimbRow, useReviewReimbursements } from './ReviewReimbursements';
+import { useReviewReceiptLines } from './useReviewReceiptLines';
 import { requestReviewSuggestions, suggestionFor, useReviewSuggestions } from '@/application/reviewSuggestions';
 import type { ReviewSuggestion, ReviewSuggestions } from '@/application/reviewSuggestions';
 import { fileRememberedCounter, storyBasis } from '@/domain/reviewSuggest';
@@ -204,6 +207,35 @@ const autoGrowNotes = (el: HTMLTextAreaElement): void => {
   el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
 };
 
+/** the card's note and each part's: one line that grows while typed */
+function CardNotesRow({
+  value,
+  testId,
+  className,
+  onChange,
+  onBlur,
+}: Readonly<{ value: string; testId: string; className: string; onChange: (value: string) => void; onBlur?: (value: string) => void }>) {
+  const { t } = useLang();
+  return (
+    <div className={`flex w-full items-start gap-2.5 py-2.5 ${className}`}>
+      <Icon name="note-text-outline" size={18} color="var(--m-ink-3)" style={{ marginTop: 8 }} />
+      <textarea
+        data-testid={testId}
+        value={value}
+        onChange={(e) => {
+          onChange(e.target.value);
+          autoGrowNotes(e.currentTarget);
+        }}
+        onBlur={onBlur ? (e) => onBlur(e.target.value) : undefined}
+        placeholder={t('tx.notesPlaceholder')}
+        rows={1}
+        className="min-w-0 flex-1 resize-none rounded-input border border-line bg-surface px-3 py-2 text-[14px] leading-snug text-ink outline-none placeholder:text-ink-4"
+      />
+      <span className="text-[11px] text-ink-4" style={{ marginTop: 10 }}>{t('tx.notes')}</span>
+    </div>
+  );
+}
+
 /** near-monthly = every gap 25–35 days; anything else stays unguessed */
 export function guessCadence(dates: readonly string[]): RecurringEvery | undefined {
   const stamps = [...new Set(dates)].sort((a, b) => a.localeCompare(b)).map((d) => Date.parse(d));
@@ -310,8 +342,10 @@ const splitWouldReset = (args: {
   recurringId: string | undefined;
   eventPick: string | null;
   note: string;
+  reimbStaged: boolean;
 }): boolean =>
   args.staged !== null ||
+  args.reimbStaged ||
   args.recurringId !== undefined ||
   args.eventPick !== null ||
   args.note.trim() !== '' ||
@@ -393,24 +427,41 @@ function pairReleasePlan(
   return { releasePeer, pairNew };
 }
 
-function ReviewReceiptRow({ row, onLook, onAsk }: Readonly<{ row: ReturnType<typeof receiptRowFor>; onLook: (receipt: ReceiptRow) => void; onAsk: () => void }>) {
+function ReviewReceiptRow({
+  row,
+  onLook,
+  onAsk,
+  testIdPrefix = 'review-receipt',
+  label,
+  inDeck = false,
+}: Readonly<{
+  row: ReturnType<typeof receiptRowFor>;
+  onLook: (receipt: ReceiptRow) => void;
+  onAsk: () => void;
+  testIdPrefix?: string;
+  label?: string;
+  /** a split part's card: its rows are ruled and sit closer to the edge */
+  inDeck?: boolean;
+}>) {
   const { t } = useLang();
   const { receipt } = row;
+  const edge = inDeck ? 'pl-3' : 'pl-4';
+  const end = inDeck ? 'pr-3' : 'pr-4';
   return (
-    <div className="flex items-center">
+    <div className={`flex items-center${inDeck ? ' border-t border-line-2' : ''}`}>
       <button
-        data-testid="review-receipt-row"
+        data-testid={`${testIdPrefix}-row`}
         onClick={onAsk}
-        className={`m-tap flex min-w-0 flex-1 items-center gap-2.5 border-none bg-transparent py-2.5 pl-4 text-left text-[14px] text-ink ${receipt ? 'pr-1' : 'pr-4'}`}
+        className={`m-tap flex min-w-0 flex-1 items-center gap-2.5 border-none bg-transparent py-2.5 ${edge} text-left text-[14px] text-ink ${receipt ? 'pr-1' : end}`}
       >
         <Icon name="receipt-text-outline" size={18} color={row.asks ? 'var(--m-accent-deep)' : 'var(--m-ink-3)'} />
         <span className={`min-w-0 flex-1 truncate ${receipt || row.asks ? '' : 'text-ink-4'}`}>{row.face}</span>
-        <span className="text-[11px] text-ink-4">{t('receipt.title')}</span>
+        <span className="text-[11px] text-ink-4">{label ?? t('receipt.title')}</span>
         {!receipt && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
       </button>
       {receipt && (
         <button
-          data-testid="review-receipt-look"
+          data-testid={`${testIdPrefix}-look`}
           aria-label={t('review.receiptView')}
           onClick={() => onLook(receipt)}
           className="m-tap mr-2 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-none bg-transparent"
@@ -713,6 +764,7 @@ export function ReviewPartDeck({
   onOpenValues,
   onSplits,
   onPickExisting,
+  partRows,
 }: Readonly<{
   splits: readonly TxSplit[] | undefined;
   /** the container's type: what untyped parts inherit */
@@ -728,6 +780,8 @@ export function ReviewPartDeck({
   onSplits: (next: TxSplit[]) => void;
   /** a part pointed at an existing row: the screen may warn (bulk turns off) before `stage` runs (#237) */
   onPickExisting?: (stage: () => void) => void;
+  /** rows only the host can answer (the payment's receipt, a part's reimbursements): they stand above the note */
+  partRows?: (part: TxSplit, index: number) => ReactNode;
 }>) {
   const { t, lang } = useLang();
   const cats = useCategories();
@@ -950,6 +1004,18 @@ export function ReviewPartDeck({
             <span className="text-[11px] text-ink-4">{t('events.linkTitle')}</span>
             {partGates.event && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
           </button>
+          {partRows?.(active, openIdx)}
+          <CardNotesRow
+            testId={`deck-notes-${openIdx}`}
+            className="border-t border-line-2 px-3"
+            value={active.notes ?? ''}
+            onChange={(value) => patchPart(openIdx, { notes: value || undefined })}
+            // a whitespace-only note settles back to none on blur, as the part's own page does
+            onBlur={(value) => {
+              const trimmed = value.trim();
+              if (trimmed !== value) patchPart(openIdx, { notes: trimmed || undefined });
+            }}
+          />
         </div>
       </div>
 
@@ -1465,6 +1531,7 @@ export function ReviewScreen() {
       recurringId: chosenRecurringId(recMatch, linkRecurring, manualRecId),
       eventPick,
       note: noteDraft ?? tx?.notes ?? '',
+      reimbStaged: reimbs.wholeStaged,
     });
     if (wouldReset) {
       setSplitResetOpen(true);
@@ -1631,7 +1698,23 @@ export function ReviewScreen() {
     [receiptStage, attachedReceipt, receiptProposal, autoReceipt],
   );
   const receiptFiled = useReceiptFiled(tx, spreadDraft, stagedDraft, filingReceipt, cats);
-  const draft = stagedDraft ?? receiptFiled?.draft ?? spreadDraft;
+  const linesBase = stagedDraft ?? spreadDraft;
+  const lines = useReviewReceiptLines({
+    tx,
+    base: linesBase,
+    staged: stagedDraft,
+    receipt: filingReceipt,
+    entry: receiptEntry,
+    autoFiled: receiptFiled,
+    settledEntry: linesBase?.cats?.find((e) => e.catId === REIMBURSED_ID),
+    mayFile: canEdit && !linesBase?.splits?.length,
+    cats,
+    ops: receiptOps,
+    onFiled: () => setStagedDraft(null),
+  });
+  // filed by the receipt's lines, by hand or because the receipt says the card's own amount
+  const filed = lines.handFiled ?? receiptFiled;
+  const draft = stagedDraft ?? filed?.draft ?? spreadDraft;
   const receiptRow = tx ? receiptRowFor({ attached: attachedReceipt, proposal: receiptProposal, stage: receiptStage, auto: autoReceipt }, tx.currency, lang, t) : null;
   const lookAtReceipt = (receipt: ReceiptRow) => {
     setReceiptLook(receipt);
@@ -1683,6 +1766,17 @@ export function ReviewScreen() {
   const cat = cats.byId(draft?.catId);
   const parentColor = cat.parentId ? cats.byId(cat.parentId).color : cat.color;
   const multiPart = (draft?.splits?.filter((s) => s.catId !== REIMBURSED_ID).length ?? 0) > 1;
+  const reimbs = useReviewReimbursements({
+    tx,
+    draft,
+    multiPart,
+    allTxs,
+    // the detail files a linked credit as reimbursed unless the person chose its category: here that choice is on the card
+    onCreditPicked: () => {
+      if (stagedDraft && catChosen) return;
+      stageSingleCategory(RECEIVED_REIMBURSE_ID);
+    },
+  });
 
   // the recurring the row is linked to (the auto-linker's, kept while paused), else the one prepared for it (#565)
   const recMatch = useMemo(() => {
@@ -1710,7 +1804,7 @@ export function ReviewScreen() {
   const draftCats = draft?.cats;
   const similar = useMemo(() => {
     // a filing made from this card's receipt is this payment's alone: similar payments have receipts of their own
-    if (!tx || !queue || receiptFiled) return [] as SpaceTx[];
+    if (!tx || !queue || filed) return [] as SpaceTx[];
     const key = merchantKey(tx.merchant);
     const mustMatchAmount =
       (!!draftSplits?.length && !splitsArePct(draftSplits)) ||
@@ -1727,7 +1821,7 @@ export function ReviewScreen() {
         merchantKey(item.merchant) === key &&
         (!mustMatchAmount || item.amountCents === tx.amountCents),
     );
-  }, [tx, queue, draftSplits, draftCats, skipped, receiptFiled]);
+  }, [tx, queue, draftSplits, draftCats, skipped, filed]);
 
   // runs during render (prev-id ref), not in an effect: a late flush could undo input that landed right after the card swap
   useFreshCardReset(tx?.id, () => {
@@ -1749,6 +1843,8 @@ export function ReviewScreen() {
     setReleaseStored(false);
     setPickWarn(null);
     setCounterTxOpen(false);
+    reimbs.reset();
+    lines.reset();
     eventTouched.current = false;
   });
   // the pick is bound to ITS counter account: re-picking or detaching the counterparty drops it
@@ -1822,7 +1918,7 @@ export function ReviewScreen() {
   });
 
   const showReason = !!tx && !stagedDraft && !!suggestion?.source && suggestion.predictedCatId === draft?.catId;
-  const reasonLine = cardReason(!!receiptFiled, showReason ? suggestion : undefined, t);
+  const reasonLine = cardReason(!!filed, showReason ? suggestion : undefined, t);
 
   // the cats editor spreads the NET money: a settled `reimbursed` entry is held aside, re-attached on stage (#211)
   const spreadRowCount = draft?.cats?.filter((e) => e.catId !== REIMBURSED_ID).length ?? 0;
@@ -1847,6 +1943,7 @@ export function ReviewScreen() {
     setEventPick(null);
     setManualRecId(null);
     setNoteDraft(null);
+    reimbs.dropWhole();
     return spreadDraft;
   };
 
@@ -1888,7 +1985,7 @@ export function ReviewScreen() {
   };
 
   const settleReceipt = async () => {
-    if (!tx || multiPart) return;
+    if (!tx) return;
     const plan = receiptSettlement(receiptStage, attachedReceipt, receiptProposal, autoReceipt);
     if (plan.kind === 'accept') await receiptOps.acceptMatch(plan.proposal);
     else if (plan.kind === 'reject') await receiptOps.rejectMatch(plan.proposal);
@@ -1896,7 +1993,8 @@ export function ReviewScreen() {
       if (plan.reject) await receiptOps.rejectMatch(plan.reject);
       await applyPick(receiptOps, tx.id, receiptEntry ?? null, plan.receipt);
     }
-    await keepFiledPicks(receiptOps, spaceId, tx.id, receiptFiled, { receiptId: attachedReceipt?.id, linkId: receiptEntry?.linkId });
+    await keepFiledPicks(receiptOps, spaceId, tx.id, filed, { receiptId: attachedReceipt?.id, linkId: receiptEntry?.linkId });
+    await lines.settlePhoto();
   };
 
   /** the counter queue first: the receipt walk then takes the siblings it settled (#268, #495) */
@@ -1957,6 +2055,7 @@ export function ReviewScreen() {
         });
         await pairReviewPicks({ store, repo, spaceId }, tx, pairNew, partPeers);
         await settleReceipt();
+        await reimbs.writeStaged();
       });
       startBulkWalks(queued, receiptWalk);
       // other billing cycles of a linked recurring adopt the link in an idle moment, off the tap's path (#554)
@@ -1993,7 +2092,7 @@ export function ReviewScreen() {
   useEffect(() => {
     if (!tx) return;
     const onKey = (e: KeyboardEvent) => {
-      if (counterBulk || receiptBulk) return;
+      if (counterBulk || receiptBulk || reimbs.picking) return;
       if (document.querySelector('dialog[open], [role="dialog"]')) return;
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return;
@@ -2011,7 +2110,9 @@ export function ReviewScreen() {
   });
 
   return (
-    <div className="m-fade flex h-full flex-col" data-testid="screen-review">
+    <>
+    {reimbs.picker}
+    <div className={reimbs.picking ? 'hidden' : 'm-fade flex h-full flex-col'} data-testid="screen-review">
       <AppBar
         title={t('review.title')}
         sub={sub}
@@ -2154,6 +2255,17 @@ export function ReviewScreen() {
                   </button>
                 )}
 
+                {!multiPart && reimbs.card && (
+                  <ReviewReimbRow
+                    card={reimbs.card}
+                    staged={reimbs.stagedFor()}
+                    allTxs={allTxs ?? []}
+                    onOpen={() => reimbs.open()}
+                    onUnstage={(key) => reimbs.unstage(undefined, key)}
+                    testIdPrefix="review-reimb"
+                  />
+                )}
+
                 {!multiPart && receiptRow && (
                   <ReviewReceiptRow
                     row={receiptRow}
@@ -2161,24 +2273,12 @@ export function ReviewScreen() {
                     onAsk={() => setReceiptPickOpen(true)}
                   />
                 )}
+                {/* a recurring cost owns the card's one category: its lines cannot spread it */}
+                {!multiPart && !recurringAllowedCats && lines.door}
                 <EntryReviewRow tx={tx} />
 
                 {!multiPart && (
-                  <div className="flex w-full items-start gap-2.5 px-4 py-2.5">
-                    <Icon name="note-text-outline" size={18} color="var(--m-ink-3)" style={{ marginTop: 8 }} />
-                    <textarea
-                      data-testid="review-notes"
-                      value={noteDraft ?? tx.notes ?? ''}
-                      onChange={(e) => {
-                        setNoteDraft(e.target.value);
-                        autoGrowNotes(e.currentTarget);
-                      }}
-                      placeholder={t('tx.notesPlaceholder')}
-                      rows={1}
-                      className="min-w-0 flex-1 resize-none rounded-input border border-line bg-surface px-3 py-2 text-[14px] leading-snug text-ink outline-none placeholder:text-ink-4"
-                    />
-                    <span className="text-[11px] text-ink-4" style={{ marginTop: 10 }}>{t('tx.notes')}</span>
-                  </div>
+                  <CardNotesRow testId="review-notes" className="px-4" value={noteDraft ?? tx.notes ?? ''} onChange={setNoteDraft} />
                 )}
 
               </div>
@@ -2217,6 +2317,34 @@ export function ReviewScreen() {
                 onOpenValues={() => setSplitOpen(true)}
                 onSplits={(next) => setStagedDraft(withSplits(draft, next))}
                 onPickExisting={(stage) => stageWithBulkWarning(similar.length, stage, setPickWarn)}
+                partRows={(part, index) => (
+                  <>
+                    {/* a part links its own reimbursements; a part stored without an id has nothing a link could name */}
+                    {part.id && reimbs.card && (
+                      <ReviewReimbRow
+                        card={reimbs.card}
+                        partId={part.id}
+                        staged={reimbs.stagedFor(part.id)}
+                        allTxs={allTxs ?? []}
+                        onOpen={() => reimbs.open(part.id)}
+                        onUnstage={(key) => reimbs.unstage(part.id, key)}
+                        testIdPrefix={`deck-reimb-${index}`}
+                        inDeck
+                      />
+                    )}
+                    {/* a receipt proves the whole payment: every part shows the one receipt, and a pick on any part is the payment's */}
+                    {receiptRow && (
+                      <ReviewReceiptRow
+                        row={receiptRow}
+                        onLook={lookAtReceipt}
+                        onAsk={() => setReceiptPickOpen(true)}
+                        testIdPrefix={`deck-receipt-${index}`}
+                        label={t('split.receiptAllParts')}
+                        inDeck
+                      />
+                    )}
+                  </>
+                )}
               />
             )}
 
@@ -2409,6 +2537,7 @@ export function ReviewScreen() {
           <ReceiptCaptureRungs testIdPrefix="review-receipt" busy={receiptBusy} onFile={(file) => void attachReceiptPhoto(file)} />
         </ReceiptPickSheet>
       )}
+      {lines.sheet}
       <ReceiptPeekSheet
         open={receiptLookOpen}
         onOpenChange={setReceiptLookOpen}
@@ -2550,5 +2679,6 @@ export function ReviewScreen() {
         />
       )}
     </div>
+    </>
   );
 }

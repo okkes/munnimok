@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TransactionRow } from '@/db/types';
-import { autoLinks, canCountInBalance, countsInBalance, fitsExactly, fitsLoosely, linkCandidates, titleLikeness } from './entryMatch';
+import { autoLinks, canCountInBalance, countsInBalance, fitsExactly, fitsLoosely, linkCandidates } from './entryMatch';
 
 const row = (over: Partial<TransactionRow>): TransactionRow =>
   ({ id: 'x', spaceId: 's1', accountId: 'bank', date: '2026-11-10', amountCents: -1250, currency: 'EUR', merchant: 'Lunch', needsReview: 0, deleted: 0, hlc: '', fieldVersions: {}, ...over }) as TransactionRow;
@@ -8,10 +8,11 @@ const row = (over: Partial<TransactionRow>): TransactionRow =>
 describe('your entry and the bank’s transaction', () => {
   const entry = row({ id: 'e1', merchant: 'Lunch at Bagels' });
 
-  it('fits exactly on the same account, the same amount and within two days; wider only within a week and 2 %', () => {
-    expect(fitsExactly(entry, row({ id: 'b', date: '2026-11-12' }))).toBe(true);
-    expect(fitsExactly(entry, row({ id: 'b', date: '2026-11-08' }))).toBe(true);
-    expect(fitsExactly(entry, row({ id: 'b', date: '2026-11-13' }))).toBe(false);
+  it('fits exactly on the same account, the same amount and within three days (two weeks on an ING card); wider only within a week and 2 %', () => {
+    expect(fitsExactly(entry, row({ id: 'b', date: '2026-11-13' }))).toBe(true);
+    expect(fitsExactly(entry, row({ id: 'b', date: '2026-11-07' }))).toBe(true);
+    expect(fitsExactly(entry, row({ id: 'b', date: '2026-11-14' }))).toBe(false);
+    expect(fitsExactly(entry, row({ id: 'b', date: '2026-11-24' }), true)).toBe(true);
     expect(fitsExactly(entry, row({ id: 'b', amountCents: -1251 }))).toBe(false);
     expect(fitsExactly(entry, row({ id: 'b', amountCents: 1250 }))).toBe(false);
     expect(fitsExactly(entry, row({ id: 'b', accountId: 'other' }))).toBe(false);
@@ -20,13 +21,6 @@ describe('your entry and the bank’s transaction', () => {
     expect(fitsLoosely(entry, row({ id: 'b', date: '2026-11-18' }))).toBe(false);
     expect(fitsLoosely(entry, row({ id: 'b', amountCents: -1300 }))).toBe(false);
     expect(fitsLoosely(entry, row({ id: 'b', amountCents: 1250 }))).toBe(false);
-  });
-
-  it('titles are alike by the words they share', () => {
-    expect(titleLikeness('Lunch at Bagels', 'BAGELS & BEANS AMSTERDAM')).toBeCloseTo(1 / 3, 5);
-    expect(titleLikeness('Albert Heijn', 'ALBERT HEIJN 1234 UTRECHT')).toBe(1);
-    expect(titleLikeness('', 'anything')).toBe(0);
-    expect(titleLikeness(undefined, undefined)).toBe(0);
   });
 
   it('one exact fit is linked without asking; the nearer day wins, then the title', () => {
@@ -48,6 +42,23 @@ describe('your entry and the bank’s transaction', () => {
     expect(autoLinks(same, [one], new Set()).size).toBe(0);
     const nearer = [row({ id: 'e1', merchant: 'Shop' }), row({ id: 'e2', merchant: 'Shop', date: '2026-11-09' })];
     expect([...autoLinks(nearer, [one], new Set())]).toEqual([['e1', 'b-one']]);
+  });
+
+  it('the shared rule: two entries nothing tells apart take two bank rows nothing tells apart, and the one a nearer entry beat takes the next fit', () => {
+    const twins = [row({ id: 'e1', merchant: 'Parking' }), row({ id: 'e2', merchant: 'Parking' })];
+    const bankTwins = [row({ id: 'b1', merchant: 'PARKING' }), row({ id: 'b2', merchant: 'PARKING' })];
+    expect([...autoLinks(twins, bankTwins, new Set())]).toEqual([['e1', 'b1'], ['e2', 'b2']]);
+
+    const early = row({ id: 'e-early', date: '2026-11-09', merchant: 'Gym' });
+    const late = row({ id: 'e-late', date: '2026-11-10', merchant: 'Gym' });
+    const banks = [row({ id: 'b-10', date: '2026-11-10', merchant: 'GYM' }), row({ id: 'b-12', date: '2026-11-12', merchant: 'GYM' })];
+    expect([...autoLinks([early, late], banks, new Set())]).toEqual([['e-early', 'b-12'], ['e-late', 'b-10']]);
+  });
+
+  it('an ING card row may lie two weeks from the entry', () => {
+    const card = row({ id: 'b-card', date: '2026-11-20', merchant: 'WEBSHOP' });
+    expect(autoLinks([entry], [card], new Set()).size).toBe(0);
+    expect([...autoLinks([entry], [card], new Set(), (r) => r.id === 'b-card')]).toEqual([['e1', 'b-card']]);
   });
 
   it('linked entries, deleted rows, taken bank rows and a pair a person took apart are left alone', () => {

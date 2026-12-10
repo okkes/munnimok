@@ -52,6 +52,7 @@ public sealed class ApiDocumentTests(ShopApiFactory factory)
     [InlineData("/v1/admin/jobs/{jobId}", "get", "200", "OperatorJobView")]
     [InlineData("/v1/admin/health", "get", "200", "HealthReportResponse")]
     [InlineData("/v1/admin/canaries/{id}/run", "post", "200", "CanaryView")]
+    [InlineData("/v1/admin/sessions/ran-on", "post", "200", "RunPlaceResponse")]
     [InlineData("/v1/agents", "get", "200", "AgentListResponse")]
     [InlineData("/v1/agents/enrollment", "post", "200", "AgentEnrollmentResponse")]
     [InlineData("/agent/v1/enroll", "post", "200", "EnrollResponse")]
@@ -343,7 +344,7 @@ public sealed class ApiDocumentTests(ShopApiFactory factory)
         Assert.Equal(BodylessOnPurpose, empty.ToHashSet(StringComparer.Ordinal));
 
         // the count makes a vanished route as loud as an undocumented one
-        Assert.Equal(65, operations);
+        Assert.Equal(66, operations);
     }
 
     [Theory]

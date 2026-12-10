@@ -1,5 +1,6 @@
 using Connector.Kit.Adapters;
 using Connector.Kit.Errors;
+using Connector.Kit.Hosting.Agents;
 using Connector.Kit.Hosting.Challenges;
 using Connector.Kit.Hosting.Data;
 using Connector.Kit.Hosting.Infrastructure;
@@ -7,6 +8,7 @@ using Connector.Kit.Hosting.Jobs;
 using Connector.Kit.Hosting.Staging;
 using Connector.Kit.Jobs;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Connector.Kit.Hosting.Endpoints;
 
@@ -16,6 +18,7 @@ public sealed class ViewBuilder(
     ChallengeService challenges,
     ResultService results,
     JobArtifactService artifacts,
+    IOptions<ConnectorOptions> options,
     TimeProvider time)
 {
     /// Newest job, because a re-auth creates a second.
@@ -66,6 +69,7 @@ public sealed class ViewBuilder(
                 ? []
                 : ConnectorJson.DeserializeOr<IReadOnlyList<string>>(job.NotesJson, []),
             ArtifactsJobId = await PendingArtifactsAsync(job, ct),
+            RanOn = job is null ? null : await RunPlace.OfJobAsync(db, options.Value, job, ct),
         };
     }
 
@@ -107,6 +111,7 @@ public sealed class ViewBuilder(
                 ? new ConnectorException(code, job.ErrorDetail).ToError()
                 : null,
             ArtifactsJobId = await PendingArtifactsAsync(job, ct),
+            RanOn = await RunPlace.OfJobAsync(db, options.Value, job, ct),
         };
     }
 

@@ -1,47 +1,46 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import { historyTransactions, writeTxTransform } from '@/db/joined';
+import { historyTransactions } from '@/db/joined';
 import type { SpaceTx } from '@/db/joined';
-import type { AccountLinkRow, ReceiptLinkRow, TransactionRow, TxMetaRow } from '@/db/types';
-import { txMetaId } from '@/domain/feedIds';
+import type { AccountLinkRow, AccountRow, ReceiptLinkRow, TransactionRow } from '@/db/types';
 import { reconcilePlan } from '@/domain/reconcile';
 import type { ReconcileMatch, ReconcilePlan } from '@/domain/reconcile';
+import { isIngCardRow } from '@/domain/rowMatch';
 import { moveServerAttachment } from './accountAttach';
 import { repointAccountReferences } from './accountRelease';
 import { logActivity } from './activity';
 import { isLinkedTo, linkedTxIds } from './receiptLinks';
-import { handStoryOver } from './reservedCarry';
+import { carry, storyIn } from './rowCarry';
 
 // the connection is the truth: matched imports hand their edits to the truth row (unless opted out),
 // then every judged import inside the coverage is deleted; pre-coverage history survives
 
-export async function buildReconcilePlan(
-  store: StorageBackend,
-  accountId: string,
-): Promise<ReconcilePlan | null> {
-  const rows = (await store.allRows('transaction')).filter((t) => t.deleted === 0 && t.accountId === accountId);
-  if (rows.length === 0) return null;
-  return reconcilePlan(rows);
+async function rowsOf(store: StorageBackend, accountIds: readonly string[]): Promise<TransactionRow[]> {
+  const ids = new Set(accountIds);
+  return (await store.allRows('transaction')).filter((t) => t.deleted === 0 && ids.has(t.accountId));
+}
+
+async function planOf(store: StorageBackend, accountIds: readonly string[], rows: readonly TransactionRow[]): Promise<ReconcilePlan> {
+  const accounts = new Map<string, AccountRow | undefined>();
+  for (const id of new Set(accountIds)) accounts.set(id, await store.get('account', id));
+  return reconcilePlan(rows, { wide: (row) => isIngCardRow(row, accounts.get(row.accountId)) });
+}
+
+/** one plan across every involved account: a same-IBAN pair feeds both accounts' rows in */
+export async function planAccounts(store: StorageBackend, accountIds: readonly string[]): Promise<ReconcilePlan> {
+  return planOf(store, accountIds, await rowsOf(store, accountIds));
+}
+
+export async function buildReconcilePlan(store: StorageBackend, accountId: string): Promise<ReconcilePlan | null> {
+  const rows = await rowsOf(store, [accountId]);
+  return rows.length === 0 ? null : planOf(store, [accountId], rows);
 }
 
 /** spans both accounts of the pair; the classifier splits the union by row provenance */
-export async function buildMergePlan(
-  store: StorageBackend,
-  importedAccountId: string,
-  bankAccountId: string,
-): Promise<ReconcilePlan | null> {
-  const rows = (await store.allRows('transaction')).filter(
-    (t) => t.deleted === 0 && (t.accountId === importedAccountId || t.accountId === bankAccountId),
-  );
-  if (rows.length === 0) return null;
-  return reconcilePlan(rows);
-}
-
-/** what a space holds on a row: the row itself when it is the space's own, else its overlay */
-async function storyIn(store: StorageBackend, spaceId: string, row: TransactionRow): Promise<TxMetaRow | TransactionRow | undefined> {
-  if (row.spaceId === spaceId) return row;
-  const meta = await store.get('txMeta', txMetaId(spaceId, row.id));
-  return meta?.deleted === 0 ? meta : undefined;
+export async function buildMergePlan(store: StorageBackend, importedAccountId: string, bankAccountId: string): Promise<ReconcilePlan | null> {
+  const ids = [importedAccountId, bankAccountId];
+  const rows = await rowsOf(store, ids);
+  return rows.length === 0 ? null : planOf(store, ids, rows);
 }
 
 type SpaceViews = (spaceId: string) => Promise<SpaceTx[]>;
@@ -59,7 +58,7 @@ function spaceViews(store: StorageBackend): SpaceViews {
   };
 }
 
-// #238: the shared hand-over moves the story with its counter legs, pairs and references (a raw copy lost them)
+// the shared carry moves the story with its counter legs, pairs and references (a raw copy lost them)
 async function migrateMatch(store: StorageBackend, repo: Repo, match: ReconcileMatch, spaceIds: string[], views: SpaceViews): Promise<void> {
   const { imported, linked } = match;
   for (const spaceId of spaceIds) {
@@ -67,17 +66,10 @@ async function migrateMatch(store: StorageBackend, repo: Repo, match: ReconcileM
     for (const link of (await store.bySpace('receiptLink', spaceId)).filter((l) => l.deleted === 0 && isLinkedTo(l, imported.id))) {
       await repo.upsert('receiptLink', spaceId, link.id, repointedLink(link, imported.id, linked.id));
     }
-    const story = await storyIn(store, spaceId, imported);
-    const before = await storyIn(store, spaceId, linked);
     // the import's review verdict travels: an import never reviewed (no overlay, an explicit 1, or one silent about review)
-    // must not come out reviewed because the bank row wore a prediction overlay claiming 0; the category may stay (#311)
-    const needsReview = story?.needsReview === 0 ? 0 : 1;
-    const toFeedSpaceId = linked.spaceId === spaceId ? undefined : linked.spaceId;
-    await handStoryOver(store, repo, spaceId, { from: imported, story, to: linked, toFeedSpaceId, needsReview }, await views(spaceId));
-    const after = await storyIn(store, spaceId, linked);
-    if ((story || before?.needsReview === 0) && (after?.needsReview ?? 1) !== needsReview) {
-      await writeTxTransform(repo, { id: linked.id, spaceId, feedSpaceId: toFeedSpaceId, needsReview }, { needsReview });
-    }
+    // must not come out reviewed because the bank row wore a prediction overlay claiming 0; the category may stay
+    const needsReview = (await storyIn(store, spaceId, imported))?.needsReview === 0 ? 0 : 1;
+    await carry(store, repo, spaceId, { from: imported, to: linked }, await views(spaceId), { needsReview });
   }
 }
 
