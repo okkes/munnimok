@@ -27,9 +27,11 @@ public class DevicesApiFactory : WebApplicationFactory<Program>
             {
                 services.Remove(d);
             }
-            services.AddDbContext<AppDbContext>(o => o.UseInMemoryDatabase("device-tests"));
+            services.AddDbContext<AppDbContext>(o => o.UseInMemoryDatabase(DatabaseName));
         });
     }
+
+    protected virtual string DatabaseName => "device-tests";
 }
 
 // revoked device -> 410 so the client wipes itself; 403 would read as a lost space membership
@@ -130,6 +132,9 @@ public class GrantsApiFactory : DevicesApiFactory
 
 public class RequiredGrantFactory : DevicesApiFactory
 {
+    // the moment the claim was first seen is stored: this host must not find another fixture's
+    protected override string DatabaseName { get; } = $"device-required-{Guid.NewGuid():N}";
+
     protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);
@@ -243,21 +248,27 @@ public class DeviceGrantTests : IClassFixture<GrantsApiFactory>, IClassFixture<R
         Assert.Equal(HttpStatusCode.OK, (await Signed(_factory, Id("grant"), "laptop-6", null).GetAsync("/me/devices")).StatusCode);
     }
 
+    private static HttpClient Issued(HttpClient client, DateTimeOffset at)
+    {
+        client.DefaultRequestHeaders.Add("X-User-Issued", at.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture));
+        return client;
+    }
+
     [Fact]
-    public async Task Required_grants_refuse_a_token_issued_since_the_start_without_one_and_admit_older_ones_until_they_expire()
+    public async Task Required_grants_are_demanded_from_the_first_token_seen_to_carry_one_and_older_tokens_stay_good_until_they_expire()
     {
         var sub = Id("grant");
-        var fresh = Signed(_required, sub, "laptop-7", null);
-        fresh.DefaultRequestHeaders.Add("X-User-Issued", DateTimeOffset.UtcNow.AddMinutes(1).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture));
-        var refused = await fresh.GetAsync("/me/devices");
+        var seen = DateTimeOffset.UtcNow;
+
+        // the api reached the environment before the Bootstrap: no token has the claim yet and nobody is refused
+        Assert.Equal(HttpStatusCode.OK, (await Issued(Signed(_required, sub, "laptop-7", null), seen.AddMinutes(-1)).GetAsync("/me/devices")).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await Issued(Signed(_required, sub, "laptop-7", Id("g")), seen).GetAsync("/me/devices")).StatusCode);
+
+        var refused = await Issued(Signed(_required, sub, "laptop-7", null), seen.AddMinutes(1)).GetAsync("/me/devices");
         Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
         Assert.Contains("grant-required", await refused.Content.ReadAsStringAsync());
-
-        var old = Signed(_required, sub, "laptop-7", null);
-        old.DefaultRequestHeaders.Add("X-User-Issued", DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture));
-        Assert.Equal(HttpStatusCode.OK, (await old.GetAsync("/me/devices")).StatusCode);
-
-        Assert.Equal(HttpStatusCode.OK, (await Signed(_required, sub, "laptop-7", Id("g")).GetAsync("/me/devices")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Issued(Signed(_required, sub, "laptop-7", null), seen.AddMinutes(-1)).GetAsync("/me/devices")).StatusCode);
     }
 
     [Fact]
@@ -271,6 +282,55 @@ public class DeviceGrantTests : IClassFixture<GrantsApiFactory>, IClassFixture<R
 
         Assert.Equal(HttpStatusCode.Forbidden, answer.StatusCode);
         Assert.Contains("machine-not-admitted", await answer.Content.ReadAsStringAsync());
+    }
+}
+
+// a deploy and the Bootstrap come in either order, and a restart of the api forgets nothing
+public class GrantClaimPolicyTests
+{
+    private static readonly DateTimeOffset Seen = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
+
+    private static System.Security.Claims.ClaimsPrincipal Token(DateTimeOffset issued, string? grant)
+    {
+        var claims = new List<System.Security.Claims.Claim> { new("sub", "person-1"), new("iat", issued.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture)) };
+        if (grant is not null) claims.Add(new(DeviceGrants.GrantClaim, grant));
+        return new(new System.Security.Claims.ClaimsIdentity(claims, "test"));
+    }
+
+    private static GrantClaimPolicy Policy(string mode = "required") =>
+        new(new Microsoft.Extensions.Configuration.ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { [DeviceGrants.ModeKey] = mode }).Build(),
+            TimeProvider.System,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<GrantClaimPolicy>.Instance);
+
+    [Fact]
+    public async Task The_moment_the_claim_was_first_seen_outlives_a_restart_and_is_never_moved_by_a_later_token()
+    {
+        var name = $"claim-{Guid.NewGuid():N}";
+        AppDbContext Db() => new(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(name).Options);
+        var first = Policy();
+        await using (var db = Db()) Assert.False(await first.RefusesAsync(Token(Seen.AddMinutes(5), null), db));
+        await using (var db = Db()) await first.SawAsync(Token(Seen, "g-1"), db);
+
+        var restarted = Policy();
+        await using (var db = Db())
+        {
+            await restarted.SawAsync(Token(Seen.AddHours(3), "g-2"), db);
+            Assert.True(await restarted.RefusesAsync(Token(Seen.AddMinutes(5), null), db));
+            Assert.False(await restarted.RefusesAsync(Token(Seen.AddMinutes(-5), null), db));
+            Assert.Equal(Seen.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture), db.AppSettings.Single(s => s.Key == GrantClaimPolicy.SeenKey).Value);
+        }
+    }
+
+    [Fact]
+    public async Task Where_the_claim_is_not_required_nothing_is_stored_and_nobody_is_refused()
+    {
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase($"claim-{Guid.NewGuid():N}").Options);
+        var policy = Policy(mode: "");
+
+        await policy.SawAsync(Token(Seen, "g-1"), db);
+
+        Assert.False(await policy.RefusesAsync(Token(Seen.AddMinutes(5), null), db));
+        Assert.Empty(db.AppSettings);
     }
 }
 
