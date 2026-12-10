@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
 using BankConnector.Adapters.MockBank;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -141,6 +144,69 @@ public class ConnectorFetchBudgetTests(BankBudgetApiFactory factory) : IClassFix
         loop.Wake();
         await UntilAsync(() => loop.Cycles >= 2);
         await loop.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task A_device_never_fetches_a_party_the_relay_fetches_and_is_told_so()
+    {
+        Alone();
+        var (sessionId, _) = await ConsentConnect.ConnectAsync(factory, "budget-device", "conn-budget-device");
+        var bundle = Session(sessionId).KeptBundle;
+        using var client = factory.ClientFor("budget-device");
+
+        using var sync = await client.PostAsJsonAsync($"/connectors/{ConsentConnect.Provider}/sync", new { connectionId = "conn-budget-device", bundle });
+        await AssertFetchedByServerAsync(sync);
+        using var collect = await client.PostAsJsonAsync($"/connectors/{ConsentConnect.Provider}/jobs/job_budget/collect", new { bundle });
+        await AssertFetchedByServerAsync(collect);
+
+        Assert.Null(Session(sessionId).LastScheduledSyncAt);
+        Assert.Empty(factory.Read(db => db.BankFetchDays.ToList()));
+    }
+
+    [Fact]
+    public async Task A_consent_only_a_device_holds_is_handed_over_once_without_a_fetch_and_never_over_another_session()
+    {
+        Alone();
+        var (sessionId, userId) = await ConsentConnect.ConnectAsync(factory, "budget-custody", "conn-budget-custody");
+        var bundle = Session(sessionId).KeptBundle!;
+        Patch(sessionId, row => row.KeptBundle = null);   // lost at its single delivery: only the device has it
+        using var client = factory.ClientFor("budget-custody");
+        var custody = $"/connectors/{ConsentConnect.Provider}/custody";
+
+        using (var handed = await client.PostAsJsonAsync(custody, new { connectionId = "conn-budget-custody", bundle }))
+        {
+            Assert.Equal(HttpStatusCode.NoContent, handed.StatusCode);
+        }
+        var kept = Session(sessionId);
+        Assert.Equal(bundle, kept.KeptBundle);
+        Assert.Equal("active", kept.State);
+        Assert.Null(kept.LastScheduledSyncAt);
+        Assert.Empty(factory.Read(db => db.ConnectorAccountRefs.Where(a => a.UserId == userId).ToList()));   // nothing fetched
+
+        // a newer sign-in's binding stands, whatever an older bundle on a device says
+        factory.Write(db =>
+        {
+            db.ConnectorSessions.RemoveRange(db.ConnectorSessions);
+            db.ConnectorSessions.Add(new ConnectorSession { Id = "ses_budget_newer", UserId = userId, Provider = ConsentConnect.Provider, ConnectionId = "conn-budget-custody", State = "active" });
+        });
+        using (var stale = await client.PostAsJsonAsync(custody, new { connectionId = "conn-budget-custody", bundle }))
+        {
+            Assert.Equal(HttpStatusCode.NoContent, stale.StatusCode);
+        }
+        var standing = Assert.Single(factory.Read(db => db.ConnectorSessions.Where(s => s.UserId == userId).ToList()));
+        Assert.Equal("ses_budget_newer", standing.Id);
+        Assert.Null(standing.KeptBundle);
+
+        using var own = await client.PostAsJsonAsync("/connectors/mock-bank-simple/custody", new { connectionId = "conn-budget-own", bundle });
+        Assert.Equal(HttpStatusCode.BadRequest, own.StatusCode);
+    }
+
+    private static async Task AssertFetchedByServerAsync(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var error = (await response.Content.ReadFromJsonAsync<JsonObject>())!["error"]!;
+        Assert.Equal("fetched_by_server", error["code"]!.GetValue<string>());
+        Assert.Equal("connect.error.fetched_by_server", error["messageKey"]!.GetValue<string>());
     }
 
     private ConnectorScheduleService Scheduler(TimeProvider clock, ILogger<ConnectorScheduleService>? log = null) =>
