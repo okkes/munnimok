@@ -11,6 +11,8 @@ export const MANIFEST = JSON.parse(
 
 const b64url = (buf) => buf.toString('base64url');
 
+export const STANDING_CODES = ['CONNECTOR_FLEET_CODE', 'CONNECTOR_PRIVATE_CODE'];
+
 /** RFC 8292 VAPID pair: raw P-256 public point (65B) + private scalar, base64url */
 export function vapidPair() {
   const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
@@ -34,8 +36,17 @@ export function generateValue(name) {
   if (name === 'CONNECTOR_SEAL_KEY_K1' || name === 'CONNECTOR_ENROLLMENT_HMAC') return randomBytes(32).toString('base64');
   // a standing code stays valid for years and nobody types it, so it gets 256 bits instead of the hand-typed one-time
   // code's 40; the control plane takes any string, the prefix only tells a reader what it is
-  if (name === 'CONNECTOR_FLEET_CODE' || name === 'CONNECTOR_PRIVATE_CODE') return `AGNT-${randomBytes(32).toString('hex')}`;
+  if (STANDING_CODES.includes(name)) return `AGNT-${randomBytes(32).toString('hex')}`;
   return b64url(randomBytes(32));
+}
+
+/** the standing codes as vault items: GitHub never hands a secret back, so the vault is where an operator reads one */
+export function standingCodeItems(values) {
+  return STANDING_CODES.filter((name) => values[name]).map((name) => ({
+    name,
+    password: values[name],
+    notes: MANIFEST.secrets.find((s) => s.name === name)?.rotation ?? '',
+  }));
 }
 
 export function featureOn(stack, feature) {

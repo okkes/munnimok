@@ -133,6 +133,9 @@ jobs:
           VAULT_ADMIN_EMAIL: ${{ secrets.VAULT_ADMIN_EMAIL }}
           VAULT_MASTER_PASSWORD: ${{ secrets.VAULT_MASTER_PASSWORD }}
           POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          # filed in the vault by every run: the vault is the only place an operator can read a standing code
+          CONNECTOR_FLEET_CODE: ${{ secrets.CONNECTOR_FLEET_CODE }}
+          CONNECTOR_PRIVATE_CODE: ${{ secrets.CONNECTOR_PRIVATE_CODE }}
           LOGTO_INFRA_M2M_ID: ${{ secrets.LOGTO_INFRA_M2M_ID }}
           LOGTO_INFRA_M2M_SECRET: ${{ secrets.LOGTO_INFRA_M2M_SECRET }}
           LOGTO_ADMIN_M2M_ID: ${{ secrets.LOGTO_ADMIN_M2M_ID }}
