@@ -93,9 +93,11 @@ public sealed class AccountDeletion(
         var feeds = await db.FeedSpaces.Where(f => f.OwnerUserId == userId || coOwned.Contains(f.Id)).ToListAsync();
         foreach (var feed in feeds)
         {
-            var successor = (await db.FeedOwners.FirstOrDefaultAsync(o => o.FeedSpaceId == feed.Id && o.UserId != userId))?.UserId;
-            var stillRead = await db.SpaceAccountLinks
-                .AnyAsync(l => l.FeedSpaceId == feed.Id && survivingSpaceIds.Contains(l.SpaceId));
+            // a capped holder never succeeds (owning would lift a cap no verified source lifted), but keeps what was there,
+            // so the feed stays for them with no owner until a verified connection of the account takes it over
+            var successor = (await db.FeedOwners.FirstOrDefaultAsync(o => o.FeedSpaceId == feed.Id && o.UserId != userId && o.ReadCapSeq == null))?.UserId;
+            var stillRead = await db.SpaceAccountLinks.AnyAsync(l => l.FeedSpaceId == feed.Id && survivingSpaceIds.Contains(l.SpaceId))
+                            || await db.FeedOwners.AnyAsync(o => o.FeedSpaceId == feed.Id && o.UserId != userId);
             if (feed.OwnerUserId == userId && successor is null && !stillRead)
             {
                 await EraseFeedAsync(db, feed);

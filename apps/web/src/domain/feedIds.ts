@@ -19,6 +19,12 @@ export const canonicalAccountId = (iban: string): string => uuidv5(`acct:${norma
 export const personalFeedSpaceId = (iban: string, sub: string): string =>
   uuidv5(`feed:${normalizeIban(iban)}:${sub}`, IMPORT_NS);
 
+// a person's own copy of an IBAN's account beside the shared feed: its rows carry the copy's feed id, so a device that
+// also reads the shared feed never takes one row for the other (the server's ImportIds names them the same way)
+export const forkAccountId = (iban: string, feedId: string): string => uuidv5(`acct:${normalizeIban(iban)}:${feedId}`, IMPORT_NS);
+export const forkTransactionId = (iban: string, feedId: string, ref: string): string =>
+  uuidv5(`tx:${normalizeIban(iban)}:${feedId}:${ref}`, IMPORT_NS);
+
 export const txMetaId = (spaceId: string, txId: string): string => uuidv5(`meta:${spaceId}:${txId}`, IMPORT_NS);
 
 /** minted counter leg of a transfer to a MANUAL account; deterministic so two devices converge on one mirror */

@@ -254,7 +254,7 @@ carries its accounts too.
 | Record | Lands as | Where |
 | --- | --- | --- |
 | receipt | `receipt` row: `source` = provider, `date` (the merchant's day), `totalCents`, `currency`, `merchant`, `items` (with `kind` for a line that is not a product), `payment`, `storeRef`, `instanceId` = connection, `documents[]` (`mime`, `filename`, `sizeBytes`, `fileId`) when the manifest offers invoices — what an invoice holds is a `receiptFile` row (`ownerId`, `dataUrl`) written before the receipt that names it (#630) | the owner's store feed (`feed:STORES:{sub}`, registered like `POST /feeds`) |
-| account | `account` row: `source: connector`, `provider`, `iban`, `currency`, name and type seeded once, `balanceCents`/`balanceAsOf`, `lastSyncedAt` | the IBAN's feed (co-owned when someone else connected it first); a card or wallet without an IBAN in a personal `CONN:{provider}:{external id}` feed |
+| account | `account` row: `source: connector`, `provider`, `iban`, `currency`, name and type seeded once, `balanceCents`/`balanceAsOf`, `lastSyncedAt` | the IBAN's feed (co-owned when someone else connected it first and this source is verified; else the person's own copy, below); a card or wallet without an IBAN in a personal `CONN:{provider}:{external id}` feed |
 | transaction | `transaction` row: `accountId`, `date`, `amountCents`, `currency`, `merchant`, `description`, `importRef`, `counterIban` | the account's feed; `ConnectorAccountRefs` remembers which feed and row each connector account id maps to, so a job collected later files its rows |
 | credit_registration | a liability `account`: type from the registry's kind (instalment → loan, revolving/deferred → credit, mortgage, lease → loan), `originalCents` = the registered amount, `balanceCents` the same while running and 0 (archived) when ended, `paymentCents`/`paymentEvery` when stated, `note` with the registry's own label and arrears code | the personal registry feed (`feed:REG:{sub}`) |
 | student_debt | a `loan` account named after the provider: `balanceCents` = the total, `balanceAsOf` = the day interest was calculated to (`as_of`), `originalCents` = what was owed when repayment began, `paymentCents`/`paymentEvery`/`paymentDay` from the instalment and its due day, `interestPctYear`, `note` with the registry's own phase and regime. The sync asks for the `ledger` include, where DUO states its instalment and its booked movements (#566); the movements themselves do not land as transactions | the personal registry feed |
@@ -275,10 +275,36 @@ creating a bank account's feed, a push carrying `source: camt053` or
 `importBatchId` rows or writing the `:import` account, the watch folder — is
 the importer's `file` source. Roles are handed out once: the first verified
 source is `primary`, a later one `standby`, a file or a source with no
-connection `history`; nothing reads the table yet. A start-up fold
+connection `history`. A start-up fold
 (`fold:account-sources:2026-12-10`) records the holders the feeds already had,
 asking `POST /v1/admin/sessions/ran-on` where their sessions ran, and logs a
 census of counts only.
+
+**Who shares an IBAN's feed** (security F-01). An IBAN names an account and
+proves nothing, so the proof decides (`FeedHolders`): a verified source
+(an aggregator's consent, a sign-in on this environment's machines) joins
+the IBAN's feed as a holder; an asserted one (the person's own computer, an
+untold run) creates the feed when nobody holds it and keeps writing where
+the person already is an uncapped holder, and otherwise lands in that
+person's own copy of the account — `PersonalFeedSpaceId(iban, sub)`, its
+account and rows under `ForkAccountId` / `ForkTransactionId`, which carry the
+copy's feed id so a device holding both never takes one row for the other.
+When a verified holder arrives, every holder nobody verified is capped at
+the feed's head at that moment (`FeedOwners.ReadCapSeq`; an owner among them
+hands the feed to the verified holder): pull, bootstrap and `/sync/heads`
+hand them nothing past it (heads say `reader`, bootstrap answers 204), their
+push is refused read-only, and an attachment they made reads no further.
+A space the account is attached to by an uncapped holder reads it as before.
+Their own verified source later lifts the cap; a feed whose owner is gone is
+taken over by the next verified connection. A holder who removes their own
+verified connection keeps reading (the source is retired, not erased).
+`POST /feeds` (the statement import) names the feed to write: the IBAN's own
+while nobody holds it or the caller holds it uncapped, else the caller's
+copy, in one answer shape; a feed nobody holds any more is not claimed by
+naming its IBAN. A start-up fold (`fold:feed-read-caps:2026-12-10`, after the
+source fold) caps the holders nobody verified beside a verified one at the
+last Seq before the connector's first account row, deletes and moves
+nothing, and logs counts only.
 
 ## Operator (`/lab`, `/control/connectors`, the `admin` scope)
 

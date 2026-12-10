@@ -24,8 +24,9 @@ public sealed class RegisterFeedRequestValidator : AbstractValidator<RegisterFee
 {
     public RegisterFeedRequestValidator()
     {
-        RuleFor(r => r.FeedSpaceId).NotEmpty().MaximumLength(64)
-            .Must(FeedAccess.IsFeedShaped).WithMessage("feed ids are deterministic uuidv5 values");
+        RuleFor(r => r.FeedSpaceId).MaximumLength(64)
+            .Must(id => FeedAccess.IsFeedShaped(id!)).WithMessage("feed ids are deterministic uuidv5 values")
+            .When(r => r.FeedSpaceId is not null);
         RuleFor(r => r.AccountRef).NotEmpty().MaximumLength(64);
     }
 }

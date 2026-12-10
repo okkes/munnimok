@@ -52,7 +52,8 @@ public static class ReadableFrom
     {
         var whole = new HashSet<string>(StringComparer.Ordinal);
         whole.UnionWith(await db.FeedSpaces.Where(f => feeds.Contains(f.Id) && f.OwnerUserId == userId).Select(f => f.Id).ToListAsync());
-        whole.UnionWith(await db.FeedOwners.Where(o => feeds.Contains(o.FeedSpaceId) && o.UserId == userId).Select(o => o.FeedSpaceId).ToListAsync());
+        // a holder a verified holder capped reads no further than a stranger would: the spaces they read set their date
+        whole.UnionWith(await db.FeedOwners.Where(o => feeds.Contains(o.FeedSpaceId) && o.UserId == userId && o.ReadCapSeq == null).Select(o => o.FeedSpaceId).ToListAsync());
         whole.UnionWith(await db.SpaceAccountLinks.Where(l => feeds.Contains(l.FeedSpaceId) && writerSpaces.Contains(l.SpaceId)).Select(l => l.FeedSpaceId).ToListAsync());
         // a shop's receipts a space includes carry no date: read whole, as the read cap has them
         whole.UnionWith(await db.SpaceStoreLinks.Where(l => feeds.Contains(l.FeedSpaceId) && mySpaces.Contains(l.SpaceId)).Select(l => l.FeedSpaceId).ToListAsync());

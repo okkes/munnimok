@@ -224,7 +224,9 @@ machinery: `adopt` writes the synced connection row with `kind: 'bank'`
 and the device row, and no `storeConnLink` — a bank's accounts attach one
 by one, like every other feed account. The relay's ingest files the
 party's accounts into the IBAN's feed (`feed:{iban}`, co-owned when
-someone else connected it first) or a personal `CONN:{provider}:{id}`
+someone else connected it first and this connection is verified — an
+aggregator or munni's own machines; one run on the person's own computer
+lands in their own copy, relay.md "Who shares an IBAN's feed") or a personal `CONN:{provider}:{id}`
 feed for a card without an IBAN, with `source: 'connector'`, the party as
 `provider`, `lastSyncedAt`, the balance and its date, and the
 transactions behind them; the feed is listed by `/sync/heads` (with its

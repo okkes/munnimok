@@ -298,11 +298,14 @@ public class ConnectorRelayTests(ConnectorApiFactory factory) : IClassFixture<Co
         {
             var ingest = scope.ServiceProvider.GetRequiredService<ConnectorIngest>();
             var ct = CancellationToken.None;
-            await ingest.IngestAsync(userId, MockBank, "Mock", connectionId, "account", [BankAccount("acc_rm_shared", shared), BankAccount("acc_rm_own", own)], ct);
-            var landed = await ingest.IngestAsync(userId, MockBank, "Mock", connectionId, "transaction", [Reserved("acc_rm_shared", "S-1"), Reserved("acc_rm_own", "O-1")], ct);
+            var fetch = new ConnectorFetch(userId, MockBank, "Mock", connectionId, AccountSourceBook.RanOnEnvironment);
+            await ingest.IngestAsync(fetch, "account", [BankAccount("acc_rm_shared", shared), BankAccount("acc_rm_own", own)], ct);
+            var landed = await ingest.IngestAsync(fetch, "transaction", [Reserved("acc_rm_shared", "S-1"), Reserved("acc_rm_own", "O-1")], ct);
             await ingest.SettlePendingAsync(userId, MockBank, connectionId, ["acc_rm_shared", "acc_rm_own"], landed.PendingRows, ct);
-            // the partner's own consent reaches the shared account: a live reference that can take its reserved row over
-            await ingest.IngestAsync(partnerId, MockBank, "Mock", "conn-partner", "account", [BankAccount("acc_rm_partner", shared)], ct);
+            // the partner's own consent, run on this environment's machines, reaches the shared account: a live reference
+            // that can take its reserved row over
+            await ingest.IngestAsync(
+                new ConnectorFetch(partnerId, MockBank, "Mock", "conn-partner", AccountSourceBook.RanOnEnvironment), "account", [BankAccount("acc_rm_partner", shared)], ct);
         }
         var sharedReserved = ImportIds.TransactionId(shared, "pending:S-1");
         var ownReserved = ImportIds.TransactionId(own, "pending:O-1");

@@ -1,29 +1,16 @@
-import { personalFeedSpaceId } from '@/domain/feedIds';
 import { apiFetch } from '@/lib/api';
 import type { AccountType } from '@/db/types';
 import type { FeedGateway } from './importCamt';
 
-// a feed id owned by another user falls back to the caller's personal (sub-salted) one: the import proceeds,
-// only cross-user dedupe is lost (security S1)
-export function apiFeedGateway(sub: string): FeedGateway {
+// the server names the feed an import writes into: the IBAN's own, or the caller's copy when someone else holds the
+// account — an IBAN proves nothing, and the answer never says which it is (security F-01, F-14)
+export function apiFeedGateway(): FeedGateway {
   return {
-    async register(preferredFeedId, accountRef) {
-      // #281: a 409 is the designed fork (the shared feed id is taken): the personal retry handles it, no report
-      const res = await apiFetch(
-        '/feeds',
-        { method: 'POST', body: JSON.stringify({ feedSpaceId: preferredFeedId, accountRef }) },
-        { expectStatuses: [409] },
-      );
-      if (res.ok) return preferredFeedId;
-      if (res.status === 409) {
-        const personal = personalFeedSpaceId(accountRef, sub);
-        const retry = await apiFetch('/feeds', {
-          method: 'POST',
-          body: JSON.stringify({ feedSpaceId: personal, accountRef }),
-        });
-        if (retry.ok) return personal;
-      }
-      throw new Error(`feed registration failed (${res.status})`);
+    async register(accountRef) {
+      const res = await apiFetch('/feeds', { method: 'POST', body: JSON.stringify({ accountRef }) });
+      if (!res.ok) throw new Error(`feed registration failed (${res.status})`);
+      const { feedSpaceId } = (await res.json()) as { feedSpaceId: string };
+      return feedSpaceId;
     },
     async attach(spaceId, feedSpaceId, accountId, historyFrom, type) {
       await attachAccount(spaceId, feedSpaceId, accountId, historyFrom, type);

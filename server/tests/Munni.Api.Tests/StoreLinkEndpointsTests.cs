@@ -26,11 +26,6 @@ public class StoreLinkEndpointsTests : IClassFixture<FeedsApiFactory>
         return client;
     }
 
-    private static string FeedId()
-    {
-        var g = Guid.NewGuid().ToString();
-        return g[..14] + '5' + g[15..];
-    }
 
     private static SyncOpDto Row(string spaceId, string entity, string entityId) =>
         new(Guid.NewGuid().ToString(), spaceId, entity, entityId,
@@ -72,11 +67,11 @@ public class StoreLinkEndpointsTests : IClassFixture<FeedsApiFactory>
     /// <summary>The owner's shop feed with one receipt, and a space the owner writes.</summary>
     private async Task<(string Feed, string Space, HttpClient Owner, string OwnerSub)> ShopAsync()
     {
-        var feed = FeedId();
         var spaceId = $"space_{Guid.NewGuid():N}";
         var ownerSub = $"owner_{Guid.NewGuid():N}";
         var owner = ClientFor(ownerSub);
         var accountRef = "STORE:" + Guid.NewGuid().ToString("N");
+        var feed = ImportIds.PersonalFeedSpaceId(accountRef, ownerSub);
         Assert.True((await owner.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, accountRef))).IsSuccessStatusCode);
         Assert.True((await owner.PostAsJsonAsync($"/sync/{feed}/push", new PushRequest("dev1", [Row(feed, "receipt", "r1")]))).IsSuccessStatusCode);
         Assert.True((await owner.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("dev1", [Row(spaceId, "space", spaceId)]))).IsSuccessStatusCode);
