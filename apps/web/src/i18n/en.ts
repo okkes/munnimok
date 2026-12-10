@@ -756,6 +756,8 @@ export const en = {
   'reconcile.nothing': 'Nothing to reconcile — imported rows and bank data agree.',
   'devices.title': 'Devices',
   'devices.rowSub': 'Where this account is signed in — disconnect any of them',
+  'security.title': 'Two-step verification',
+  'security.rowSub': 'An authenticator app, a passkey or backup codes as a second step when you sign in',
   'devices.sub': 'Every device signed in to this account. Disconnecting a device signs it out right away, and munni’s data on it is erased as soon as it connects again.',
   'devices.thisDevice': 'This device',
   'devices.seen': 'Seen {when}',

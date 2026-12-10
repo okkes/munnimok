@@ -758,6 +758,8 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'reconcile.nothing': 'Eşleştirilecek bir şey yok — içe aktarılan satırlar ve banka verileri uyumlu.',
   'devices.title': 'Cihazlar',
   'devices.rowSub': 'Bu hesabın oturum açtığı yerler — istediğinizi ayırın',
+  'security.title': 'İki adımlı doğrulama',
+  'security.rowSub': 'Oturum açarken ikinci adım olarak bir doğrulama uygulaması, geçiş anahtarı veya yedek kodlar',
   'devices.sub': 'Bu hesapta oturum açmış her cihaz. Bir cihazı ayırmak oturumunu hemen kapatır; üzerindeki munni verileri tekrar bağlandığı anda silinir.',
   'devices.thisDevice': 'Bu cihaz',
   'devices.seen': '{when} görüldü',
