@@ -77,6 +77,12 @@ public static class AccountEndpoints
         // owner membership lets the existing push path accept raw writes
         if (!await db.SpaceMembers.AnyAsync(m => m.SpaceId == request.FeedSpaceId && m.UserId == me))
             db.SpaceMembers.Add(new SpaceMember { SpaceId = request.FeedSpaceId, UserId = me, Role = SpaceRoles.Owner });
+        // only a statement import registers a bank account's feed, and into a feed it creates it writes the canonical row
+        if (AccountSourceBook.IsAccountFeed(request.AccountRef))
+        {
+            await AccountSourceBook.RecordFileAsync(
+                db, request.FeedSpaceId, ImportIds.AccountId(request.AccountRef), me, DateTimeOffset.UtcNow, http.RequestAborted);
+        }
         await db.SaveChangesAsync();
         return Results.Ok(new RegisterFeedResponse(request.FeedSpaceId, true));
     }

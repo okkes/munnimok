@@ -234,6 +234,21 @@ carries its accounts too.
 Attaching to a space stays the user's explicit step; ingest never writes a
 link and never an overlay.
 
+Every account a page lands also records the fetching person's source for it
+in `AccountSources` (feed, account row, person, provider, connection): an
+aggregator's consent (`enablebanking`, `gocardless`) is `aggregator` and
+verified; any other party is told by the page's or job's `ran_on` —
+`environment` is `munni_agent` and verified, `own_machine` is `own_agent` and
+asserted, absent is `legacy`. The first verified fetch proves it (`ProvenAt`),
+every fetch dates it (`LastFetchAt`); a stronger kind is never downgraded by a
+later run elsewhere. A forgotten, superseded or swept connection retires its
+source (`CountsUntil`) and keeps the row. A statement import — `POST /feeds`
+creating a bank account's feed, a push carrying `source: camt053` or
+`importBatchId` rows or writing the `:import` account, the watch folder — is
+the importer's `file` source. Roles are handed out once: the first verified
+source is `primary`, a later one `standby`, a file or a source with no
+connection `history`; nothing reads the table yet.
+
 ## Operator (`/lab`, `/control/connectors`, the `admin` scope)
 
 The operator's routes are the connector lab's (#441, [lab.md](lab.md)); the admin portal's Connectors tab hands over to the lab. `GET /lab/ping` is mapped always (403 without the scope); the rest only when the environment runs connectors (404 otherwise), and `GET /lab/me` names the operator's **lab subject** — the pseudonym every lab run belongs to, never the person's app subject.
