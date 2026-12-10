@@ -214,9 +214,16 @@ settled at every start (`RemovedConnectionSweep`): only the references
 whose connection the person's own feed holds as removed (its `storeConn`
 row tombstoned, no live row of it anywhere) and that no binding names. A
 binding alone proves nothing either way — an ended sign-in drops it while
-the connection waits to be signed in again. A connection removed in the
-app whose binding still stands is left as it is and counted in the start's
-log line, which carries counts only.
+the connection waits to be signed in again. A binding such a proven
+removal left standing (the person removed the connection while the server
+was out of reach, so the scheduler kept fetching it) is ended the way the
+relay's disconnect ends one: `ConnectorDisconnector.DisconnectSessionAsync`
+signs it out at the control plane with the kept bundle where there is one,
+an aggregator's consent ending with it (best effort), then forgets the
+binding and its references, which retires its source. That runs at every
+start and when the tombstoned `storeConn` row arrives by `/sync/{space}/push`.
+Without a control plane to end it at, the binding is only counted. The
+start's log line carries counts only.
 
 ## Events
 
