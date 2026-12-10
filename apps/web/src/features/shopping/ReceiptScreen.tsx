@@ -210,8 +210,9 @@ export function ReceiptScreen({
         )}
         {entry && receipt && (
           <div className="flex flex-col gap-3 pt-1">
-            {/* shared with the picker's peek; keyed so another receipt starts with its invoice sheet closed */}
-            <ReceiptBody key={receipt.id} receipt={receipt} currency={currency} connectionName={connection?.displayName} />
+            {/* shared with the picker's peek; keyed so another receipt starts with its invoice sheet closed — each sibling's
+                key names it too, as a key two siblings share makes React duplicate or drop one */}
+            <ReceiptBody key={`body:${receipt.id}`} receipt={receipt} currency={currency} connectionName={connection?.displayName} />
 
             {scope === 'space' && linkedTxs.length > 0 && (
               <div>
@@ -286,7 +287,6 @@ export function ReceiptScreen({
                 onRead={(outcome) => keepRead(receiptOps, fileByReceipt, entry, outcome)}
               />
             )}
-            {/* a key of its own: the body beside it is keyed by the receipt's id */}
             {readable && <ReceiptRetake key={`retake:${receipt.id}`} entry={entry} aiReader={aiReader} />}
             {scope === 'space' && photoBorn && !spaceLocked && !aiReader && !receipt.items?.length && connectorsAvailable() && (
               <>
@@ -300,8 +300,8 @@ export function ReceiptScreen({
                 )}
               </>
             )}
-            {toCategorise && <CategoriseDoor key={receipt.id} receipt={receipt} />}
-            {photoRemovable && <PhotoCleanupDoor key={receipt.id} receipt={receipt} />}
+            {toCategorise && <CategoriseDoor key={`categorise:${receipt.id}`} receipt={receipt} />}
+            {photoRemovable && <PhotoCleanupDoor key={`cleanup:${receipt.id}`} receipt={receipt} />}
             {photo !== null && pictureIds.length === 0 && (
               <p className="px-1 text-[11px] leading-snug text-ink-4" data-testid="receipt-photo-gone">
                 {t('receipt.photo.gone')}
