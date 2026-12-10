@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { LOCALES, useLang } from '@/i18n';
 import type { TFunc } from '@/i18n';
-import { useReceiptFile } from '@/application/receiptFiles';
+import { receiptImageIds, useReceiptFile, useReceiptPictures } from '@/application/receiptFiles';
+import type { ReceiptPicture } from '@/application/receiptFiles';
 import { linesDisagree } from '@/domain/receiptCats';
 import { partyName } from '@/features/connectors/logos';
 import { fmtCents } from '@/lib/money';
@@ -18,6 +19,8 @@ export const receiptTitle = (receipt: ReceiptRow, t: TFunc): string => {
 };
 
 type Viewed = { kind: 'invoice'; document: ReceiptDocument } | { kind: 'picture'; src: string };
+
+const NO_PICTURES: ReceiptPicture[] = [];
 
 /** #630: an invoice is read when it is opened, never with the receipt */
 function InvoiceView({ document, testIdPrefix }: Readonly<{ document: ReceiptDocument; testIdPrefix: string }>) {
@@ -89,7 +92,7 @@ export function ReceiptBody({
     setViewOpen(true);
   };
   const id = (suffix: string): string => `${testIdPrefix}-${suffix}`;
-  const picture = useReceiptFile(receipt.imageId);
+  const pictures = useReceiptPictures(receiptImageIds(receipt)) ?? NO_PICTURES;
   const money = (cents: number) => fmtCents(cents, currency, lang);
   const fmtDate = (iso: string) => new Date(iso).toLocaleDateString(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -124,19 +127,26 @@ export function ReceiptBody({
         )}
       </div>
 
-      {picture && (
+      {/* #722: a long receipt's parts, top to bottom, each zooms on its own */}
+      {pictures.map((picture, index) => (
         <button
-          data-testid={id('picture')}
+          key={picture.id}
+          data-testid={id(index === 0 ? 'picture' : `picture-${index}`)}
           aria-label={t('receipt.zoomOpen')}
-          onClick={() => view({ kind: 'picture', src: picture })}
+          onClick={() => view({ kind: 'picture', src: picture.src })}
           className="m-tap relative block w-full rounded-card border-none bg-transparent p-0"
         >
-          <img src={picture} alt={t('receipt.title')} className="w-full rounded-card object-contain" style={{ maxHeight: 520 }} />
+          <img src={picture.src} alt={pictures.length > 1 ? t('receipt.shots.part', { n: index + 1 }) : t('receipt.title')} className="w-full rounded-card object-contain" style={{ maxHeight: 520 }} />
+          {pictures.length > 1 && (
+            <span className="absolute top-2 left-2 rounded-full bg-surface px-2 py-0.5 text-[11px] font-semibold text-ink shadow-sm">
+              {index + 1}/{pictures.length}
+            </span>
+          )}
           <span className="absolute right-2 bottom-2 flex h-8 w-8 items-center justify-center rounded-full bg-surface text-ink shadow-sm">
             <Icon name="magnify-plus-outline" size={18} />
           </span>
         </button>
-      )}
+      ))}
 
       {!!receipt.items?.length && (
         <div>

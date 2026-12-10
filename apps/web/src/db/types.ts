@@ -527,6 +527,8 @@ export interface ReceiptRow extends SyncEnvelope {
   items?: ReceiptItem[];
   /** the photo (photo path): a receiptFile holding the downscaled picture */
   imageId?: string;
+  /** #722: a long receipt photographed in parts — the pictures after `imageId`, in order (absent: one picture) */
+  moreImageIds?: string[];
   /** `{provider}:{externalId}` — cross-source dedupe key */
   storeRef?: string;
   /** the connection that pulled it — every connector receipt is keyed by it */
@@ -667,7 +669,7 @@ export interface ReceiptLinkRow extends SyncEnvelope {
 /** a link read together with the receipt it names: what every screen draws */
 export interface LinkedReceipt
   extends ReceiptLinkRow,
-    Pick<ReceiptRow, 'source' | 'instanceId' | 'date' | 'totalCents' | 'merchant' | 'items' | 'reconciled' | 'currency' | 'imageId' | 'payment' | 'documents'> {
+    Pick<ReceiptRow, 'source' | 'instanceId' | 'date' | 'totalCents' | 'merchant' | 'items' | 'reconciled' | 'currency' | 'imageId' | 'moreImageIds' | 'payment' | 'documents'> {
   receipt: ReceiptRow;
 }
 

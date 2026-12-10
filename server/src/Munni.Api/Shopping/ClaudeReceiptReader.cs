@@ -17,7 +17,9 @@ public sealed class ClaudeReceiptReader(AnthropicClient client) : IReceiptReader
 
     private const string Instructions =
         """
-        You read photos of ONE shop receipt and return what is printed on it as data. Several photos are parts of the same long receipt, in order.
+        You read photos of ONE shop receipt and return what is printed on it as data. Several photos are consecutive parts of the same long receipt, in order from its top to its bottom, each labelled with its part number.
+
+        Neighbouring parts may overlap: the lines at the bottom of one part can show again at the top of the next. Such a line is ONE line of the receipt: list it once. Lines that the receipt itself prints twice (the same product bought twice on two lines) stay two lines. The header, the total and the payment lines are the receipt's once, whichever parts show them.
 
         Copy what the receipt says. Do not compute, round or correct anything; the caller checks the sums.
 
@@ -124,8 +126,11 @@ public sealed class ClaudeReceiptReader(AnthropicClient client) : IReceiptReader
     {
         var chosen = string.IsNullOrWhiteSpace(model) ? Model : model;
         List<BetaContentBlockParam> content = [];
-        foreach (var photo in photos)
+        for (var index = 0; index < photos.Count; index++)
         {
+            var photo = photos[index];
+            // each part says where it stands, so the overlap between two parts is told apart from a repeated line
+            if (photos.Count > 1) content.Add(new BetaTextBlockParam { Text = PartLabel(index, photos.Count) });
             content.Add(new BetaImageBlockParam
             {
                 Source = new BetaBase64ImageSource { Data = Convert.ToBase64String(photo.Bytes), MediaType = photo.MediaType },
@@ -193,6 +198,8 @@ public sealed class ClaudeReceiptReader(AnthropicClient client) : IReceiptReader
         }
         return ParseCategories(json.ToString(), names.Count);
     }
+
+    internal static string PartLabel(int index, int count) => $"Part {index + 1} of {count} of the receipt:";
 
     internal static string LineList(string? merchant, IReadOnlyList<string> names)
     {
