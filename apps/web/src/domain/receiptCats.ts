@@ -1,5 +1,7 @@
 import type { ReceiptItem, ReceiptPick, TxSplit, TxSplitCat, TxType } from '@/db/types';
-import { REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType } from './categories';
+import { isOtherSub } from './catalog';
+import type { Cat, Catalog } from './catalog';
+import { LOCKED_MAIN_IDS, REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType } from './categories';
 import { inOtherCurrency, receiptAsk, settles } from './storeReceipts';
 import type { ConvertOnDay } from './storeReceipts';
 import { largestRemainder } from './txSlices';
@@ -82,6 +84,25 @@ export function categorisedItems(receipt: { items?: ReceiptItem[]; itemCats?: Re
     const catId = item.catId || item.kind ? undefined : cats[itemKey(item.name)];
     return catId ? { ...item, catId } : item;
   });
+}
+
+/** a category the reader may answer with, and the categories its name is made of: the main, then the sub */
+export interface ReaderEntry {
+  id: string;
+  path: readonly Cat[];
+}
+
+// #724: a main as a whole is its catch-all — what pickers file and rows show as the main itself — so the reader gets it
+// under the main's own name, never the main's id (no picker offers that one); a product is never munni's bookkeeping
+export function readerCategories(cats: Pick<Catalog, 'parents' | 'childrenOf'>): ReaderEntry[] {
+  const entries: ReaderEntry[] = [];
+  for (const main of cats.parents.filter((parent) => parent.txTypes.includes('expense') && !LOCKED_MAIN_IDS.has(parent.id))) {
+    const subs = cats.childrenOf(main.id);
+    if (subs.length === 0) entries.push({ id: main.id, path: [main] });
+    for (const whole of subs.filter(isOtherSub)) entries.push({ id: whole.id, path: [main] });
+    for (const sub of subs.filter((cat) => !isOtherSub(cat))) entries.push({ id: sub.id, path: [main, sub] });
+  }
+  return entries;
 }
 
 /** the product lines of a receipt that nobody asked a category for yet */

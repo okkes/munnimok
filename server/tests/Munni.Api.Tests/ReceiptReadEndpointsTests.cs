@@ -89,6 +89,8 @@ public class ReceiptReadEndpointsTests
     private static readonly string[] ThreeLines = ["Melk", " Mystery ", "Zegels"];
     private static readonly string[] OneBlank = ["Melk", " "];
     private static readonly object[] Categories = [new { id = "groceries", name = "Groceries" }, new { id = "household", name = "Household" }];
+    private static readonly string[] MadeUpLines = ["Steak Pack", "Bean Jar", "Crumb Tart"];
+    private static readonly object[] GroupedCategories = [new { id = "groceries", name = "Groceries" }, new { id = "groceryMeat", name = "Groceries › Meat" }];
 
     private static HttpClient ClientFor(ReceiptReadApiFactory factory, string sub, string? scope = null)
     {
@@ -362,6 +364,21 @@ public class ReceiptReadEndpointsTests
         var tooShort = await (await client.PostAsJsonAsync("/receipts/categorise", new { names = MilkAndBread, categories = Categories })).Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("unavailable", tooShort.GetProperty("state").GetString());
         Assert.Equal(2, factory.Reader.Reads);
+    }
+
+    /// <summary>#724: a main as a whole is an entry of the list beside its subcategories; an id made up from the group is none.</summary>
+    [Fact]
+    public async Task A_main_offered_as_a_whole_comes_back_and_an_id_made_up_from_its_group_does_not()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        var client = ClientFor(factory, "shopper");
+        factory.Reader.Categorised = _ => ["groceryMeat", "groceries", "groceryPantry"];
+
+        var reply = await (await client.PostAsJsonAsync("/receipts/categorise", new { names = MadeUpLines, categories = GroupedCategories })).Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.Equal("ok", reply.GetProperty("state").GetString());
+        Assert.Equal(["groceryMeat", "groceries", null], reply.GetProperty("categories").EnumerateArray().Select(id => id.GetString()).ToList());
+        Assert.Equal(["groceries", "groceryMeat"], factory.Reader.LastCategories!.Select(c => c.Id));
     }
 
     [Fact]
