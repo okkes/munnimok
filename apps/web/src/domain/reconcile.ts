@@ -23,6 +23,8 @@ export interface ReconcilePlan {
   coverage: { from: string; to: string } | null;
   matches: ReconcileMatch[];
   mismatched: TransactionRow[];
+  /** unmatched rows somebody worked on: they stay whatever the bank says (which rows those are is the application's call) */
+  guarded: TransactionRow[];
   kept: TransactionRow[];
 }
 
@@ -37,7 +39,7 @@ export function reconcilePlan(rows: readonly TransactionRow[], options: Reconcil
   const linked = live.filter(isLinkedRow);
   const imported = live.filter(isImportedRow);
   if (linked.length === 0 || imported.length === 0) {
-    return { coverage: null, matches: [], mismatched: [], kept: imported };
+    return { coverage: null, matches: [], mismatched: [], guarded: [], kept: imported };
   }
 
   const dates = linked.map((r) => r.date).sort((a, b) => a.localeCompare(b));
@@ -49,5 +51,5 @@ export function reconcilePlan(rows: readonly TransactionRow[], options: Reconcil
   const kept = imported.filter((row) => !inside(row));
   const { pairs, leftOnly } = matchRows(judged, linked, { wide: options.wide });
   const matches: ReconcileMatch[] = pairs.map((pair) => ({ imported: pair.left, linked: pair.right }));
-  return { coverage, matches, mismatched: leftOnly, kept };
+  return { coverage, matches, mismatched: leftOnly, guarded: [], kept };
 }

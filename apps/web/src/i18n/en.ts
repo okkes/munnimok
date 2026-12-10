@@ -747,6 +747,8 @@ export const en = {
   'reconcile.mismatched': 'Not in the bank data · {n}',
   'reconcile.mismatchSub': 'These imported rows have no bank counterpart inside the covered window and will be deleted',
   'reconcile.kept': '{n} older imported rows stay (before the bank coverage)',
+  'reconcile.guarded': 'Kept, not deleted · {n}: the bank does not have these rows, but they carry your work (a category, a note, a link).',
+  'reconcile.mergeGuarded': 'Kept on the imported account · {n}: the bank does not have these rows, but they carry your work (a category, a note, a link). The account stays while it holds them.',
   'reconcile.confirm': 'Reconcile — delete {n} rows',
   'reconcile.done': '{migrated} edits moved, {removed} duplicate rows removed.',
   'reconcile.nothing': 'Nothing to reconcile — imported rows and bank data agree.',

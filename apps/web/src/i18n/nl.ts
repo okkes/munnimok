@@ -749,6 +749,8 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'reconcile.mismatched': 'Niet in de bankgegevens · {n}',
   'reconcile.mismatchSub': 'Deze geïmporteerde regels hebben geen bank-tegenhanger binnen het gedekte venster en worden verwijderd',
   'reconcile.kept': '{n} oudere geïmporteerde regels blijven staan (van vóór de bankdekking)',
+  'reconcile.guarded': 'Bewaard, niet verwijderd · {n}: de bank heeft deze regels niet, maar er zit jouw werk in (een categorie, een notitie, een koppeling).',
+  'reconcile.mergeGuarded': 'Bewaard op de geïmporteerde rekening · {n}: de bank heeft deze regels niet, maar er zit jouw werk in (een categorie, een notitie, een koppeling). De rekening blijft zolang ze die bevat.',
   'reconcile.confirm': 'Afstemmen — verwijder {n} regels',
   'reconcile.done': '{migrated} bewerkingen verplaatst, {removed} dubbele regels verwijderd.',
   'reconcile.nothing': 'Niets af te stemmen — geïmporteerde regels en bankgegevens komen overeen.',

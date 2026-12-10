@@ -6,6 +6,7 @@ import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
+import { txMetaId } from '@/domain/feedIds';
 import { renderWithData } from '@/test/harness';
 import { ReconcileSheet } from './ReconcileSheet';
 
@@ -55,6 +56,22 @@ describe('ReconcileSheet (#311 r2)', () => {
       expect((await db.transactions.get('IU2'))?.deleted).toBe(1);
       expect((await db.transactions.get('LU1'))?.deleted).toBe(0);
     }, { timeout: 10_000 });
+    db.close();
+  }, 30_000);
+
+  it('a row the bank lacks but somebody wrote a note on is kept, and the sheet says so before and after', async () => {
+    const db = await seedPair();
+    const repo = new Repo(new DexieBackend(db), new HlcClock('rec-ui-note'), { trackOutbox: false });
+    await repo.upsert('txMeta', FEED, txMetaId(FEED, 'IU2'), { txId: 'IU2', needsReview: 1, notes: 'cash for the market' });
+    renderWithData(<ReconcileSheet open onOpenChange={() => undefined} accountIds={['acct-ui']} />);
+    fireEvent.click(await screen.findByTestId('reconcile-ask-go', {}, { timeout: 10_000 }));
+    expect((await screen.findByTestId('reconcile-guarded', {}, { timeout: 10_000 })).textContent).toContain('Kept, not deleted · 1');
+    expect(screen.queryByTestId('reconcile-mismatch-IU2')).toBeNull();
+    expect(screen.getByTestId('reconcile-confirm').textContent).toContain('1');
+
+    fireEvent.click(screen.getByTestId('reconcile-confirm'));
+    expect((await screen.findByTestId('reconcile-done-guarded', {}, { timeout: 10_000 })).textContent).toContain('Kept, not deleted · 1');
+    expect((await db.transactions.get('IU2'))?.deleted).toBe(0);
     db.close();
   }, 30_000);
 });

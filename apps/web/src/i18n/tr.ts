@@ -749,6 +749,8 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'reconcile.mismatched': 'Banka verilerinde yok · {n}',
   'reconcile.mismatchSub': 'Bu içe aktarılan satırların kapsanan pencere içinde banka karşılığı yok ve silinecek',
   'reconcile.kept': '{n} daha eski içe aktarılan satır kalır (banka kapsamasından önce)',
+  'reconcile.guarded': 'Silinmedi, saklandı · {n}: bankada bu satırlar yok ama üzerlerinde senin emeğin var (bir kategori, bir not, bir bağlantı).',
+  'reconcile.mergeGuarded': 'İçe aktarılan hesapta saklandı · {n}: bankada bu satırlar yok ama üzerlerinde senin emeğin var (bir kategori, bir not, bir bağlantı). Hesap, bu satırları tuttuğu sürece kalır.',
   'reconcile.confirm': 'Eşleştir — {n} satırı sil',
   'reconcile.done': '{migrated} düzenleme taşındı, {removed} yinelenen satır silindi.',
   'reconcile.nothing': 'Eşleştirilecek bir şey yok — içe aktarılan satırlar ve banka verileri uyumlu.',
