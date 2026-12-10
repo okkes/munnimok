@@ -102,7 +102,7 @@ function AttachedReceiptCard({
 }
 
 /** using a photo's lines says its reading is right: with that standing order the photo goes */
-const photoGoes = (receipt: ReceiptRow, ops: { canEdit: (receipt: ReceiptRow) => boolean }): boolean =>
+export const photoGoes = (receipt: ReceiptRow, ops: { canEdit: (receipt: ReceiptRow) => boolean }): boolean =>
   receipt.source === 'photo' && receiptPhotoCleanup() !== 'off' && ops.canEdit(receipt);
 
 /** the receipt is attached, has lines, and the payment has money of the person's own to file by them */
