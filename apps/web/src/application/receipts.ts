@@ -1,8 +1,9 @@
 import { useData } from '@/app/data';
 import { downscaleImage } from '@/lib/image';
 import { measure } from '@/lib/perf';
-import { receiptLinkId } from '@/domain/feedIds';
-import { logActivity } from './activity';
+import { receiptLinkId, txMetaId } from '@/domain/feedIds';
+import { txTitle } from '@/lib/text';
+import { completeActivity, logActivity, logActivityAs } from './activity';
 import { MAX_RECEIPT_PICTURES, receiptImageIds, writeReceiptPhotos } from './receiptFiles';
 import { acceptProposal, attachReceiptTo, detachReceiptFrom, linkedTxIds, rejectProposal, releaseLink, removeLinksTo, writeReceiptLink } from './receiptLinks';
 import type { ReceiptRef } from './receiptLinks';
@@ -24,6 +25,9 @@ export interface OwnReceiptFacts {
   reconciled?: boolean;
   currency?: string;
 }
+
+/** #725: the history line of a scan, under an id its reading can find again to name the shop */
+export const scanActivityId = (receiptId: string): string => `scan:${receiptId}`;
 
 /** one picture, or a long receipt in parts (#722) */
 export type ReceiptPictures = Blob | readonly Blob[];
@@ -54,7 +58,7 @@ function morePictures(next: string[] | undefined, before: string[] | undefined):
 
 export interface ReceiptOps {
   /** resolves to the id of the link that ties the new receipt (the space's own) to the payment */
-  attachPhoto: (tx: Pick<SpaceTx, 'id' | 'date' | 'merchant' | 'amountCents'>, pictures: ReceiptPictures) => Promise<string>;
+  attachPhoto: (tx: Pick<SpaceTx, 'id' | 'date' | 'merchant' | 'titleOverride' | 'amountCents'>, pictures: ReceiptPictures) => Promise<string>;
   remove: (linkId: string, txId?: string) => Promise<void>;
   /** false when the receipt is somebody else's to change (a feed this identity only reads) */
   canEdit: (receipt: ReceiptRef) => boolean;
@@ -91,14 +95,28 @@ export interface ReceiptOps {
 export function useReceiptOps(): ReceiptOps {
   const { store, repo, spaceId } = useData();
   /** a receipt from a feed remembers the released transactions (#496), the space's own goes */
-  const letGo = async (linkId: string, txId: string | undefined): Promise<ReceiptRow | undefined> => {
+  const letGo = async (linkId: string, txId: string | undefined): Promise<string[]> => {
     const row = await store.get('receiptLink', linkId);
-    if (!row) return undefined;
-    const receipt = await store.get('receipt', row.receiptId);
+    if (!row) return [];
+    const released = txId === undefined ? linkedTxIds(row) : [txId];
     if (txId !== undefined) await detachReceiptFrom(repo, spaceId, row, txId);
-    else await releaseLink(repo, spaceId, row, linkedTxIds(row));
-    return receipt;
+    else await releaseLink(repo, spaceId, row, released);
+    return released;
   };
+  /** #725: a line about a receipt names the transaction as the space shows it, its rename included */
+  const txName = async (txIds: readonly string[]): Promise<string | undefined> => {
+    const [first] = txIds;
+    const raw = first ? await store.get('transaction', first) : undefined;
+    if (!first || !raw) return undefined;
+    const meta = await store.get('txMeta', txMetaId(spaceId, first));
+    const name = txTitle({ merchant: raw.merchant, titleOverride: meta?.titleOverride });
+    if (!name) return undefined;
+    return txIds.length > 1 ? `${name} +${txIds.length - 1}` : name;
+  };
+  const logOn = (kind: string, txIds: readonly string[]) =>
+    void txName(txIds)
+      .then((name) => logActivity(store, repo, spaceId, kind, name))
+      .catch(() => undefined);
   /** an amount (typed or read) is what a scan is recognised by: it is offered to the payment it fits */
   const offer = async (receipt: ReceiptRef) => {
     const row = await store.get('receipt', receipt.id);
@@ -116,12 +134,11 @@ export function useReceiptOps(): ReceiptOps {
         ...(await writeReceiptPhotos(repo, spaceId, id, images)),
       });
       const linkId = await writeReceiptLink(repo, spaceId, { id, spaceId }, tx.id, false);
-      void logActivity(store, repo, spaceId, 'receiptAdd', tx.merchant);
+      void logActivity(store, repo, spaceId, 'receiptAdd', txTitle(tx) || undefined);
       return linkId;
     },
     remove: async (linkId, txId) => {
-      const receipt = await letGo(linkId, txId);
-      void logActivity(store, repo, spaceId, 'receiptRemove', receipt?.merchant);
+      logOn('receiptRemove', await letGo(linkId, txId));
     },
     canEdit: (receipt) => repo.canWrite(receipt.spaceId),
     setItems: async (receipt, items) => {
@@ -139,6 +156,7 @@ export function useReceiptOps(): ReceiptOps {
         ...(scan && read.merchant ? { merchant: read.merchant } : {}),
         ...(scan && read.date ? { date: read.date } : {}),
       });
+      if (scan) void completeActivity(store, repo, scanActivityId(receipt.id), read.merchant);
       // the lines are new, so picks made on the old ones point at other lines now — in every space that picked
       const upkeep = repo.upkeep();
       for (const link of await store.allRows('receiptLink')) {
@@ -169,7 +187,8 @@ export function useReceiptOps(): ReceiptOps {
         await repo.upsert('receipt', receipt.spaceId, receipt.id, { imageId: fields.imageId, ...morePictures(fields.moreImageIds, row.moreImageIds) });
         await dropFiles(repo, receipt.spaceId, before);
       });
-      void logActivity(store, repo, spaceId, 'receiptRetake', row.merchant);
+      const link = await store.get('receiptLink', receiptLinkId(spaceId, receipt.id));
+      logOn('receiptRetake', link?.deleted === 0 ? linkedTxIds(link) : []);
       return images;
     },
     setPicks: async (linkId, txId, picks) => {
@@ -179,24 +198,23 @@ export function useReceiptOps(): ReceiptOps {
     },
     linkReceipt: async (receipt, txId) => {
       await measure('receipts.attach', () => attachReceiptTo(repo, spaceId, receipt, txId));
-      void logActivity(store, repo, spaceId, 'receiptAdd', receipt.merchant);
+      logOn('receiptAdd', [txId]);
     },
     unlinkReceipt: async (linkId, txId) => {
-      await letGo(linkId, txId);
-      void logActivity(store, repo, spaceId, 'receiptRemove');
+      logOn('receiptRemove', await letGo(linkId, txId));
     },
     swapReceipt: async (currentLinkId, receipt, txId) => {
       if (receiptLinkId(spaceId, receipt.id) === currentLinkId) return; // the attached one again: nothing to swap
       await attachReceiptTo(repo, spaceId, receipt, txId);
-      const current = await letGo(currentLinkId, txId);
-      void logActivity(store, repo, spaceId, 'receiptRemove', current?.merchant);
-      void logActivity(store, repo, spaceId, 'receiptAdd', receipt.merchant);
+      logOn('receiptRemove', await letGo(currentLinkId, txId));
+      logOn('receiptAdd', [txId]);
     },
     removeReceipt: async (receipt) => {
       const row = await store.get('receipt', receipt.id);
       await repo.remove('receipt', receipt.spaceId, receipt.id);
       await removeLinksTo(repo, (link) => link.receiptId === receipt.id);
-      void logActivity(store, repo, spaceId, 'receiptRemove', row?.merchant);
+      // gone from every payment it was on: the line names the shop
+      void logActivity(store, repo, spaceId, 'receiptDelete', row?.merchant);
     },
     addOwnPhoto: async (pictures) => {
       const feedId = await ensureScansFeed(store);
@@ -207,17 +225,17 @@ export function useReceiptOps(): ReceiptOps {
       await repo.upsert('receipt', feedId, id, { source: 'photo', date: localToday(), totalCents: 0, ...(await writeReceiptPhotos(repo, feedId, id, images)) });
       // an identity that never syncs shares with nobody: its first scan is at once every space's to use
       await shareScansLocally(store, repo);
-      void logActivity(store, repo, spaceId, 'receiptAdd');
+      void logActivityAs(store, repo, spaceId, scanActivityId(id), 'receiptScan');
       return id;
     },
     setOwnFacts: async (receipt, facts) => {
       await repo.upsert('receipt', receipt.spaceId, receipt.id, facts);
+      void completeActivity(store, repo, scanActivityId(receipt.id), facts.merchant);
       await offer(receipt);
     },
     acceptMatch: async (link) => {
       await acceptProposal(repo, spaceId, link);
-      const receipt = await store.get('receipt', link.receiptId);
-      void logActivity(store, repo, spaceId, 'receiptAdd', receipt?.merchant);
+      if (link.proposedTxId) logOn('receiptAdd', [link.proposedTxId]);
     },
     rejectMatch: async (link) => {
       await rejectProposal(repo, spaceId, link);

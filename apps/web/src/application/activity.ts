@@ -16,6 +16,27 @@ export interface ActivityFigures {
   fromCents?: number;
 }
 
+async function record(store: StorageBackend, repo: Repo, spaceId: string, id: string, line: { kind: string; detail?: string } & ActivityFigures): Promise<void> {
+  try {
+    const profile = (await store.metaGet('profile'))?.value as { name?: string } | undefined;
+    // actor: profile name, else the offline profile's; the sub lets other devices render "You"
+    const identity = useSession.getState().identity;
+    const actorName =
+      profile?.name ?? (identity?.kind === 'offline' ? offlineProfileName(identity.profileId) : undefined);
+    const { detail, ...rest } = line;
+    await repo.upsert('activity', spaceId, id, {
+      ...rest,
+      ...(actorName ? { actorName } : {}),
+      ...(identity?.kind === 'user' ? { actorSub: identity.sub } : {}),
+      ...(detail ? { detail } : {}),
+      at: new Date().toISOString(),
+    });
+    await pruneActivity(store, repo, spaceId);
+  } catch {
+    // history is a nicety — it must never break the action it records
+  }
+}
+
 export async function logActivity(
   store: StorageBackend,
   repo: Repo,
@@ -24,38 +45,22 @@ export async function logActivity(
   detail?: string,
   figures?: ActivityFigures,
 ): Promise<void> {
-  await writeActivity(store, repo, spaceId, repo.newId(), kind, detail, figures);
+  await record(store, repo, spaceId, repo.newId(), { kind, detail, ...figures });
 }
 
-/** a line every device of the space may write for the same event: one id, so the space keeps one line */
-export async function logActivityOnce(store: StorageBackend, repo: Repo, spaceId: string, id: string, kind: string, detail?: string): Promise<void> {
-  await writeActivity(store, repo, spaceId, id, kind, detail);
+/** a line under an id its writers can derive: every device of the space writes the same event as one line, and a
+ *  later step can complete it (a scan is named once it is read) */
+export async function logActivityAs(store: StorageBackend, repo: Repo, spaceId: string, id: string, kind: string, detail?: string): Promise<void> {
+  await record(store, repo, spaceId, id, { kind, detail });
 }
 
-async function writeActivity(
-  store: StorageBackend,
-  repo: Repo,
-  spaceId: string,
-  id: string,
-  kind: string,
-  detail?: string,
-  figures?: ActivityFigures,
-): Promise<void> {
+/** the line keeps its time and its actor; one already pruned stays gone, and one in a space this identity may not
+ *  write stays as it was */
+export async function completeActivity(store: StorageBackend, repo: Repo, id: string, detail: string | undefined): Promise<void> {
   try {
-    const profile = (await store.metaGet('profile'))?.value as { name?: string } | undefined;
-    // actor: profile name, else the offline profile's; the sub lets other devices render "You"
-    const identity = useSession.getState().identity;
-    const actorName =
-      profile?.name ?? (identity?.kind === 'offline' ? offlineProfileName(identity.profileId) : undefined);
-    await repo.upsert('activity', spaceId, id, {
-      kind,
-      ...(actorName ? { actorName } : {}),
-      ...(identity?.kind === 'user' ? { actorSub: identity.sub } : {}),
-      ...(detail ? { detail } : {}),
-      ...figures,
-      at: new Date().toISOString(),
-    });
-    await pruneActivity(store, repo, spaceId);
+    const row = await store.get('activity', id);
+    if (!detail || row?.deleted !== 0 || row.detail === detail || !repo.canWrite(row.spaceId)) return;
+    await repo.upsert('activity', row.spaceId, id, { detail });
   } catch {
     // history is a nicety — it must never break the action it records
   }

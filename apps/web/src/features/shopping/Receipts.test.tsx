@@ -1336,6 +1336,67 @@ describe('Receipts (demo identity)', () => {
       read.mockRestore();
     }
   }, 25_000);
+
+  it('#725: the history names what a receipt went on — a scan is one line that names its shop once read; a photo on a payment and taking it off name the payment', async () => {
+    const api = await import('@/lib/api');
+    const receiptAi = await import('./receiptAi');
+    const { scanActivityId } = await import('@/application/receipts');
+    const { txTitle } = await import('@/lib/text');
+    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue({ receiptAi: true });
+    const read = vi.spyOn(receiptAi, 'readReceiptPhotos').mockResolvedValue({
+      state: 'ok',
+      until: null,
+      receipt: {
+        merchant: 'Corner Shop',
+        date: '2026-11-12',
+        currency: 'EUR',
+        totalCents: 450,
+        reconciled: true,
+        lines: [{ name: 'Bruine bonen', quantity: 1, unitCents: 450, totalCents: 450, kind: 'item', categoryId: null }],
+      },
+    });
+    receiptAi.setReceiptAiChoice('yes');
+    try {
+      renderApp('/scan');
+      await screen.findByTestId('screen-receipt-scan');
+      fireEvent.change(screen.getByTestId('receipt-scan-upload-file'), { target: { files: [new File(['x'], 'bon.jpg', { type: 'image/jpeg' })] } });
+      fireEvent.click(await screen.findByTestId('receipt-scan-shots-done'));
+      await screen.findByTestId('screen-receipt', {}, { timeout: 5000 });
+      const { db, repo } = await demoRepo();
+      const { DEMO_SCANS_FEED_ID } = await import('@/application/storeFeed');
+      const [scan] = (await repo.store.bySpace('receipt', DEMO_SCANS_FEED_ID)).filter((r) => r.deleted === 0);
+      const lineId = scanActivityId(scan.id);
+      await waitFor(async () => expect(await repo.store.get('activity', lineId)).toMatchObject({ kind: 'receiptScan', deleted: 0 }));
+      expect((await repo.store.get('activity', lineId))?.detail).toBeUndefined();
+
+      fireEvent.click(await screen.findByTestId('receipt-ai-read'));
+      await screen.findByText('Bruine bonen', {}, { timeout: 5000 });
+      await waitFor(async () => expect((await repo.store.get('activity', lineId))?.detail).toBe('Corner Shop'));
+      const lines = (await repo.store.bySpace('activity', 'demo_space')).filter((r) => r.deleted === 0 && r.kind.startsWith('receipt'));
+      // one line per scan: the reading completes it, it adds none
+      expect(lines.map((r) => r.kind)).toEqual(['receiptScan']);
+      db.close();
+
+      cleanup();
+      renderApp('/transactions/dm101');
+      await screen.findByTestId('receipt-empty');
+      const card = await attachPhoto();
+      const check = await demoRepo();
+      const payment = (await check.repo.store.get('transaction', 'dm101'))!;
+      const named = async (kind: string) => (await check.repo.store.bySpace('activity', 'demo_space')).find((r) => r.deleted === 0 && r.kind === kind)?.detail;
+      await waitFor(async () => expect(await named('receiptAdd')).toBe(txTitle(payment)));
+
+      fireEvent.click(card);
+      fireEvent.click(await screen.findByTestId('receipt-delete'));
+      fireEvent.click(screen.getByTestId('receipt-delete'));
+      await screen.findByTestId('receipt-empty');
+      await waitFor(async () => expect(await named('receiptRemove')).toBe(txTitle(payment)));
+      check.db.close();
+    } finally {
+      caps.mockRestore();
+      read.mockRestore();
+    }
+  }, 25_000);
 });
 
 describe('Receipts (signed-in user, #648)', () => {
