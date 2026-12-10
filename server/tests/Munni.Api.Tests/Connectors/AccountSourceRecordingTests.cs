@@ -47,6 +47,23 @@ public class AccountSourceRecordingTests(ConnectorApiFactory factory) : IClassFi
     }
 
     [Fact]
+    public async Task The_control_plane_places_a_session_by_the_machines_its_runs_ran_on()
+    {
+        const string sub = "source-placed";
+        using var client = factory.ClientFor(sub);
+        await LoginAsync(client, "conn-placed");
+        var sessionId = factory.Read(db => db.ConnectorSessions.Single(s => s.ConnectionId == "conn-placed").Id);
+
+        using var scope = factory.Services.CreateScope();
+        var places = ConnectorRunPlaces.From(scope.ServiceProvider);
+        Assert.NotNull(places);
+        var placed = await places(["ses_nobody", sessionId], CancellationToken.None);
+
+        Assert.Equal(AccountSourceBook.RanOnEnvironment, placed[sessionId]);
+        Assert.Null(placed.GetValueOrDefault("ses_nobody"));
+    }
+
+    [Fact]
     public async Task A_statement_import_registered_and_pushed_is_the_importers_file_source()
     {
         const string sub = "source-importer";
