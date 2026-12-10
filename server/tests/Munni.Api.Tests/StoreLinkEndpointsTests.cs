@@ -110,9 +110,34 @@ public class StoreLinkEndpointsTests : IClassFixture<FeedsApiFactory>
         Assert.Equal(HttpStatusCode.Forbidden,
             (await member.PostAsJsonAsync($"/sync/{feed}/push", new PushRequest("dev2", [Row(feed, "receipt", "r2")]))).StatusCode);
 
-        Assert.True((await member.DeleteAsync($"/spaces/{spaceId}/stores/{feed}")).IsSuccessStatusCode);
+        Assert.True((await owner.DeleteAsync($"/spaces/{spaceId}/stores/{feed}")).IsSuccessStatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync($"/sync/{feed}/pull?since=0")).StatusCode);
         Assert.Empty(await member.GetFromJsonAsync<List<StoreLinkDto>>($"/spaces/{spaceId}/stores") ?? []);
+    }
+
+    [Fact]
+    public async Task An_owner_takes_any_shop_out_of_a_space_and_a_contributor_only_one_they_hold()
+    {
+        var (feed, spaceId, owner, _) = await ShopAsync();
+        var memberSub = $"member_{Guid.NewGuid():N}";
+        var member = ClientFor(memberSub);
+        await AddMemberAsync(spaceId, memberSub, SpaceRoles.Contributor);
+        var readerSub = $"reader_{Guid.NewGuid():N}";
+        var reader = ClientFor(readerSub);
+        await AddMemberAsync(spaceId, readerSub, SpaceRoles.Reader);
+        var membersFeed = FeedId();
+        Assert.True((await member.PostAsJsonAsync("/feeds", new RegisterFeedRequest(membersFeed, "STORE:" + Guid.NewGuid().ToString("N")))).IsSuccessStatusCode);
+        await owner.PostAsJsonAsync($"/spaces/{spaceId}/stores", new AttachStoreRequest(feed));
+        await member.PostAsJsonAsync($"/spaces/{spaceId}/stores", new AttachStoreRequest(membersFeed));
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await member.DeleteAsync($"/spaces/{spaceId}/stores/{feed}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await reader.DeleteAsync($"/spaces/{spaceId}/stores/{feed}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await member.DeleteAsync($"/spaces/{spaceId}/stores/{membersFeed}")).StatusCode);
+        await member.PostAsJsonAsync($"/spaces/{spaceId}/stores", new AttachStoreRequest(membersFeed));
+        Assert.Equal(HttpStatusCode.OK, (await owner.DeleteAsync($"/spaces/{spaceId}/stores/{membersFeed}")).StatusCode);
+
+        var listed = await owner.GetFromJsonAsync<List<StoreLinkDto>>($"/spaces/{spaceId}/stores");
+        Assert.Equal(feed, Assert.Single(listed!).FeedSpaceId);
     }
 
     [Fact]
@@ -132,7 +157,7 @@ public class StoreLinkEndpointsTests : IClassFixture<FeedsApiFactory>
         ]))).IsSuccessStatusCode);
         var before = (await member.GetFromJsonAsync<PullResponse>($"/sync/{spaceId}/pull?since=0"))!.NextSince;
 
-        Assert.True((await member.DeleteAsync($"/spaces/{spaceId}/stores/{feed}")).IsSuccessStatusCode);
+        Assert.True((await owner.DeleteAsync($"/spaces/{spaceId}/stores/{feed}")).IsSuccessStatusCode);
 
         // through the oplog: every member's device takes the receipts off its transactions
         var pull = await owner.GetFromJsonAsync<PullResponse>($"/sync/{spaceId}/pull?since={before}");

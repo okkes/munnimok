@@ -124,6 +124,43 @@ describe('SpaceAccountsScreen (#284 reader gating · #308/#310 attach flow)', ()
     expect(screen.queryByTestId('space-account-shared-link-1')).toBeNull();
   }, 15_000);
 
+  it('a contributor takes out only an account they hold; an owner takes out any', async () => {
+    const seedRole = async (role: string) => {
+      const { MunniDB } = await import('@/db/schema');
+      const db = new MunniDB(USER_TEST_DB);
+      await db.meta.put({ key: 'spaceRoles', value: { 's-user': role } });
+      db.close();
+    };
+    const api = (role: string, feeds: string[]) => ({
+      'GET /health': () => ({ status: 'ok', capabilities: {}, protocol: CLIENT_PROTOCOL, minClientProtocol: 1 }),
+      'GET /me': () => ({ userId: ME, displayName: 'Me' }),
+      'GET /me/spaces': () => ['s-user', 'feed-1'],
+      'GET /me/feeds': () => feeds.map((feedSpaceId) => ({ feedSpaceId })),
+      'GET /spaces/s-user/members': () => [member(BOB, 'Bob', role === 'owner' ? 'contributor' : 'owner'), member(ME, 'Me', role)],
+      'GET /spaces/s-user/accounts': () => [{ id: 'srv-1', feedSpaceId: 'feed-1', accountId: 'feedacct-1' }],
+    });
+    const openInfo = async (role: string, feeds: string[]) => {
+      cleanup();
+      await seedRole(role);
+      renderAppAsUser('/spaces/s-user/accounts', { spaces: [{ id: 's-user', name: 'Home', kind: 'shared' }], api: api(role, feeds) });
+      fireEvent.click(await screen.findByTestId('space-account-link-1', {}, { timeout: 5000 }));
+      await screen.findByTestId('space-account-goto-global');
+    };
+    await seedRows();
+
+    // Bob's account: the feed set says it is not mine, and nothing offers to take it out
+    await openInfo('contributor', []);
+    await screen.findByTestId('space-account-shared-link-1', {}, { timeout: 5000 });
+    expect(screen.queryByTestId('space-account-sheet-detach')).toBeNull();
+
+    await openInfo('contributor', ['feed-1']);
+    expect(await screen.findByTestId('space-account-sheet-detach', {}, { timeout: 5000 })).toBeTruthy();
+
+    await openInfo('owner', []);
+    await screen.findByTestId('space-account-shared-link-1', {}, { timeout: 5000 });
+    expect(screen.getByTestId('space-account-sheet-detach')).toBeTruthy();
+  }, 25_000);
+
   it('#310: an attach intent naming a candidate opens the FINAL step — pick list skipped; #308: the shared-space warning rides along', async () => {
     await seedRows();
     await seedCandidate();

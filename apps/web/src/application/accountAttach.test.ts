@@ -142,4 +142,14 @@ describe('reconcileSpaceLinks', () => {
     expect((await store.get('transaction', 'bank'))?.deleted).toBe(0);
     expect((await store.bySpace('accountLink', SPACE)).filter((l) => l.deleted === 0)).toHaveLength(0);
   });
+
+  it('a detach the server refuses leaves the space as it was', async () => {
+    const { store, repo } = await makeStore();
+    await repo.upsert('accountLink', SPACE, accountLinkId(SPACE, 'feedA'), { feedSpaceId: 'feedA', accountId: 'accA', archived: 0 });
+    vi.mocked(fetchSpaceLinks).mockResolvedValue([{ id: 'srv1', feedSpaceId: 'feedA', accountId: 'accA', historyFrom: '2026-01-01', type: 'checking' }]);
+    vi.mocked(detachAccount).mockResolvedValueOnce(false);
+
+    await expect(detachFeedFromSpace(store, repo, SPACE, 'feedA', 'accA')).rejects.toThrow();
+    expect((await store.bySpace('accountLink', SPACE)).filter((l) => l.deleted === 0)).toHaveLength(1);
+  });
 });

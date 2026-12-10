@@ -161,6 +161,38 @@ public class SpaceRolesTests : IClassFixture<SyncApiFactory>
     }
 
     [Fact]
+    public async Task An_owner_detaches_any_account_and_a_contributor_only_one_they_hold()
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var owner = ClientFor($"dt-owner-{suffix}");
+        var contributor = ClientFor($"dt-contrib-{suffix}");
+        var contributorId = await UserIdOf(contributor);
+        var spaceId = $"space_dt_{suffix}";
+        await owner.PostAsJsonAsync($"/sync/{spaceId}/push", Push(spaceId, "devO"));
+        await Befriend(owner, contributor, contributorId);
+        await InviteAndAccept(owner, contributor, spaceId, contributorId, "contributor");
+
+        async Task<(string Feed, AccountLinkDto Link)> Attached(HttpClient holder, string iban)
+        {
+            var feed = FeedId();
+            await holder.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, iban));
+            var link = await (await holder.PostAsJsonAsync($"/spaces/{spaceId}/accounts", new AttachAccountRequest(feed, $"acct-{feed[..8]}", "2026-01-01")))
+                .Content.ReadFromJsonAsync<AccountLinkDto>();
+            return (feed, link!);
+        }
+        var (ownersFeed, ownersLink) = await Attached(owner, "NL00TEST0123456781");
+        var (_, contributorsLink) = await Attached(contributor, "NL00TEST0123456782");
+        var (_, contributorsOther) = await Attached(contributor, "NL00TEST0123456783");
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await contributor.DeleteAsync($"/spaces/{spaceId}/accounts/{ownersLink.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await contributor.DeleteAsync($"/spaces/{spaceId}/accounts/{contributorsLink.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await owner.DeleteAsync($"/spaces/{spaceId}/accounts/{contributorsOther.Id}")).StatusCode);
+
+        var links = await owner.GetFromJsonAsync<List<AccountLinkDto>>($"/spaces/{spaceId}/accounts");
+        Assert.Equal(ownersFeed, Assert.Single(links!).FeedSpaceId);
+    }
+
+    [Fact]
     public async Task Readers_cannot_manage_members_but_may_leave()
     {
         var (owner, reader, spaceId) = await SpaceWithReader("mm");

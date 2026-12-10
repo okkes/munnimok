@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Munni.Api.Data;
+using Munni.Api.Social;
 
 namespace Munni.Api.Accounts;
 
@@ -18,6 +19,11 @@ public static class FeedAccess
     public static async Task<bool> IsFeedOwner(AppDbContext db, Guid userId, string feedSpaceId) =>
         await db.FeedSpaces.AnyAsync(f => f.Id == feedSpaceId && f.OwnerUserId == userId)
         || await db.FeedOwners.AnyAsync(o => o.FeedSpaceId == feedSpaceId && o.UserId == userId);
+
+    /// an owner takes any account or shop out of a space; a contributor only one they hold, so their own data can
+    /// always be withdrawn but nobody else's; a reader none
+    public static async Task<bool> MayDetachAsync(AppDbContext db, string role, Guid userId, string feedSpaceId) =>
+        SpaceRoles.IsOwner(role) || (SpaceRoles.CanWrite(role) && await IsFeedOwner(db, userId, feedSpaceId));
 
     /// null: may not read; long.MaxValue: unlimited; else the archived-at cap (history stays, new data stops)
     public static async Task<long?> ReadCapAsync(AppDbContext db, Guid userId, string feedSpaceId)

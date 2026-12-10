@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
-import { SPACE_ROLES_KEY, SpaceAccess, noteUnsavedUndone, readUnsavedUndone } from './spaceAccess';
+import { SPACE_ROLES_KEY, SpaceAccess, mayDetach, noteUnsavedUndone, readUnsavedUndone } from './spaceAccess';
 
 let dbCounter = 0;
 
@@ -64,6 +64,14 @@ describe('SpaceAccess (#505)', () => {
 
     expect(listener).toHaveBeenCalledTimes(1);
     expect(access.snapshot()).toEqual({ a: 'owner', b: 'reader' });
+  });
+
+  it('an owner takes any account out of a space, a contributor only one they hold, a reader none', () => {
+    expect(mayDetach('owner', false)).toBe(true);
+    expect(mayDetach('contributor', true)).toBe(true);
+    expect(mayDetach('contributor', false)).toBe(false);
+    expect(mayDetach('reader', true)).toBe(false);
+    expect(mayDetach(undefined, false)).toBe(true);
   });
 
   it('the undone-changes notice adds up per space', async () => {
