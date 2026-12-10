@@ -22,6 +22,7 @@ import { EditAccountSheet } from '@/features/accounts/EditAccountSheet';
 import { AccountTypeRow } from '@/features/accounts/AccountTypeRow';
 import { ACCOUNT_TYPES, groupByAccountType, typeDef } from '@/features/accounts/accountTypes';
 import { setAccountOpenHandoff, takeSpaceAttachIntent } from '@/features/accounts/openHandoff';
+import { mayDetach } from '@/sync/spaceAccess';
 import { useMyRole } from './SpaceSharing';
 import { ReadOnlyNote } from './ReadOnlyNote';
 import { SharedSpaceBadge } from './SpaceSwitcher';
@@ -478,7 +479,7 @@ export function SpaceAccountsScreen() {
                 <Icon name="bank-outline" size={16} /> {t('acct.openGlobal')}
               </Button>
             )}
-            {info.detach && !readOnly && (
+            {info.detach && mayDetach(myRole, myFeeds?.has(info.detach.feedSpaceId) === true) && (
               <Button
                 variant="danger"
                 data-testid="space-account-sheet-detach"

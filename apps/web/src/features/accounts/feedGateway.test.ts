@@ -67,8 +67,11 @@ describe('feed helpers', () => {
 
   it('detachAccount deletes the server link; fetchSpaceLinks lists them (empty on error)', async () => {
     apiFetchMock.mockResolvedValueOnce(respond(200));
-    await detachAccount('s1', 'link9');
+    expect(await detachAccount('s1', 'link9')).toBe(true);
     expect(apiFetchMock).toHaveBeenCalledWith('/spaces/s1/accounts/link9', { method: 'DELETE' });
+    // someone else's account in a space I only contribute to stays
+    apiFetchMock.mockResolvedValueOnce(respond(403));
+    expect(await detachAccount('s1', 'link9')).toBe(false);
     apiFetchMock.mockResolvedValueOnce(respond(200, [{ id: 'l1', feedSpaceId: 'f1', accountId: 'a1' }]));
     expect(await fetchSpaceLinks('s1')).toHaveLength(1);
     apiFetchMock.mockResolvedValueOnce(respond(500));

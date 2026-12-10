@@ -194,11 +194,10 @@ public static class AccountEndpoints
         if (!SpaceRoles.CanWrite(myRole)) return SpaceRoles.ReadOnly();
 
         var link = await db.SpaceAccountLinks.FirstOrDefaultAsync(l => l.Id == linkId && l.SpaceId == spaceId);
-        if (link is not null)
-        {
-            db.SpaceAccountLinks.Remove(link);
-            await db.SaveChangesAsync();
-        }
+        if (link is null) return Results.Ok();
+        if (!await FeedAccess.MayDetachAsync(db, myRole, me, link.FeedSpaceId)) return Results.Forbid();
+        db.SpaceAccountLinks.Remove(link);
+        await db.SaveChangesAsync();
         return Results.Ok();
     }
 

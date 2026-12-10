@@ -61,16 +61,16 @@ public static class StoreLinkEndpoints
 
     private static async Task<IResult> Detach(string spaceId, string feedSpaceId, AppDbContext db, HttpContext http)
     {
-        var role = await RoleAsync(db, spaceId, http.GetUserId());
+        var me = http.GetUserId();
+        var role = await RoleAsync(db, spaceId, me);
         if (role is null) return Results.Forbid();
         if (!SpaceRoles.CanWrite(role)) return SpaceRoles.ReadOnly();
 
         var link = await db.SpaceStoreLinks.FirstOrDefaultAsync(l => l.SpaceId == spaceId && l.FeedSpaceId == feedSpaceId);
-        if (link is not null)
-        {
-            await ForgetAsync(db, [link]);
-            await db.SaveChangesAsync();
-        }
+        if (link is null) return Results.Ok();
+        if (!await FeedAccess.MayDetachAsync(db, role, me, feedSpaceId)) return Results.Forbid();
+        await ForgetAsync(db, [link]);
+        await db.SaveChangesAsync();
         return Results.Ok();
     }
 

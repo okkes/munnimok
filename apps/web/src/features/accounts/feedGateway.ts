@@ -54,8 +54,10 @@ export async function attachAccount(
   if (!res.ok) throw new Error(`attach failed (${res.status})`);
 }
 
-export async function detachAccount(spaceId: string, serverLinkId: string): Promise<void> {
-  await apiFetch(`/spaces/${spaceId}/accounts/${serverLinkId}`, { method: 'DELETE' });
+/** false when the server refused it: the space keeps the account */
+export async function detachAccount(spaceId: string, serverLinkId: string): Promise<boolean> {
+  const res = await apiFetch(`/spaces/${spaceId}/accounts/${serverLinkId}`, { method: 'DELETE' });
+  return res.status !== 403;
 }
 
 /** my bank consent always goes; the feed itself is erased only when nobody else still covers it */

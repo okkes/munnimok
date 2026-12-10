@@ -143,7 +143,8 @@ export async function detachFeedFromSpace(
 ): Promise<void> {
   const serverLinks = await fetchSpaceLinks(spaceId);
   const serverLink = serverLinks.find((l) => l.feedSpaceId === feedSpaceId && l.accountId === accountId);
-  if (serverLink) await detachAccount(spaceId, serverLink.id);
+  // the synced row goes only with the server's link: alone it would hide from everyone an account the space still reads
+  if (serverLink && !(await detachAccount(spaceId, serverLink.id))) throw new Error('detach refused');
   const local = (await store.bySpace('accountLink', spaceId)).find(
     (l) => l.deleted === 0 && l.accountId === accountId && l.feedSpaceId === feedSpaceId,
   );
