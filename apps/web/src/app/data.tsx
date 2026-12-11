@@ -217,6 +217,10 @@ async function bootHeals(store: StorageBackend, upkeep: Repo, confirmed: boolean
   // receipt moves with files of its own). What depends on where a receipt went waits for a confirmed copy
   const { moveReceiptFeeds } = await import('@/application/receiptFeeds');
   await moveReceiptFeeds(store, upkeep, confirmed);
+  // the reader's answers move off the lines and the line names, one answer per line; the server's fold writes the
+  // same ops, so only a copy the server confirmed moves them (an identity that never syncs is confirmed at once)
+  const { foldLineCats } = await import('@/application/receiptLineCatsMove');
+  if (confirmed) await foldLineCats(store, upkeep);
   // #692: "catch up" kept on a recurring cost moves to the plan subjects of that cost — stamped behind the value it
   // replaces, so any copy may do it
   const { markRestartedPlans, movePlanPaces } = await import('@/application/planPaceMove');
