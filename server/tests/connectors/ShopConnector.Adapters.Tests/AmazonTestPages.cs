@@ -559,6 +559,8 @@ internal sealed class AmazonHtmlPage : ILoginPage
         return null;
     }
 
+    private static readonly string[] NameAttributes = ["id", "name", "aria-labelledby"];
+
     private static List<string> NamesOf(HtmlNode node)
     {
         var names = new List<string>();
@@ -566,7 +568,7 @@ internal sealed class AmazonHtmlPage : ILoginPage
 
         for (var at = node; at is { Kind: HtmlNodeKind.Element } && at.Name != "form" && depth < ControlPick.WrapperDepth; at = at.Parent, depth++)
         {
-            names.AddRange(new[] { "id", "name", "aria-labelledby" }.Select(at.Attribute).OfType<string>());
+            names.AddRange(NameAttributes.Select(at.Attribute).OfType<string>());
         }
 
         return names;
