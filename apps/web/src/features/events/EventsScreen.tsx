@@ -50,10 +50,13 @@ export const eventPictureStyle = (event: Pick<EventRow, 'pictureFocus'>): Return
 
 export function EventFormSheet({
   initial,
+  opening,
   onClose,
   onSaved,
 }: Readonly<{
   initial: EventRow | 'new' | null;
+  /** a host that opens the form again while it is still open counts its openings: a write's late close then spares the new one */
+  opening?: number;
   onClose: () => void;
   /** create-and-return hosts get the saved row's id here: sniffing the live-query list after close is a lost race */
   onSaved?: (id: string) => void;
@@ -61,6 +64,14 @@ export function EventFormSheet({
   const { t } = useLang();
   const ops = useEventOps();
   const editing = initial !== 'new' && initial !== null ? initial : null;
+  const openingRef = useRef(opening);
+  openingRef.current = opening;
+  // the close that follows a write belongs to the opening the write was made in
+  const closeAfter = async (work: Promise<unknown>): Promise<void> => {
+    const madeIn = openingRef.current;
+    await work;
+    if (openingRef.current === madeIn) onClose();
+  };
   const [name, setName] = useState('');
   const [picture, setPicture] = useState<string>(EVENT_PICTURES[0]);
   // #446: the part of an uploaded picture that shows; null = the centre
@@ -106,7 +117,7 @@ export function EventFormSheet({
     const budgetCents = parseCents(estimate);
     // null, not undefined: JSON drops an undefined field, so a cleared value would come back from the person's other devices
     const cleared = editing ? (null as never) : undefined;
-    const savedId = await ops.save(editing?.id ?? null, {
+    const saving = ops.save(editing?.id ?? null, {
       name: name.trim(),
       picture,
       // #446: a focus belongs to an uploaded picture only; null, not absent, so a cleared focus reaches other devices
@@ -117,8 +128,7 @@ export function EventFormSheet({
       note: note.trim() || cleared,
       archived: editing?.archived ?? 0,
     });
-    onSaved?.(savedId);
-    onClose();
+    await closeAfter(saving.then((savedId) => onSaved?.(savedId)));
   };
 
   const removeEvent = async () => {
@@ -127,8 +137,7 @@ export function EventFormSheet({
       setConfirmDelete(true);
       return;
     }
-    await ops.remove(editing.id);
-    onClose();
+    await closeAfter(ops.remove(editing.id));
   };
 
   // the picture stays out of dirty: picking a bundled one is reversible and uploads are rare
@@ -240,7 +249,7 @@ export function EventFormSheet({
         {editing && (
           <button
             data-testid="eventform-archive"
-            onClick={() => void ops.save(editing.id, { archived: editing.archived === 1 ? 0 : 1 }).then(onClose)}
+            onClick={() => void closeAfter(ops.save(editing.id, { archived: editing.archived === 1 ? 0 : 1 }))}
             className="m-tap flex w-full items-center gap-3 rounded-card border border-line bg-surface px-4 py-3 text-left text-[14px] text-ink"
           >
             <Icon name={editing.archived === 1 ? 'archive-arrow-up-outline' : 'archive-outline'} size={18} />

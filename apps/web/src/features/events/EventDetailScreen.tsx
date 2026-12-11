@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@/db/useQuery';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { LOCALES, useLang } from '@/i18n';
@@ -20,7 +20,7 @@ import { EventFormSheet, eventPicture, eventPictureStyle } from './EventsScreen'
 import { SplitEventSummary } from '@/features/splits/SplitEventSummary';
 import { REIMBURSED_ID } from '@/domain/categories';
 import { partNetCents } from '@/domain/reimbursement';
-import type { EventRow, TransactionRow, TxSplit } from '@/db/types';
+import type { TransactionRow, TxSplit } from '@/db/types';
 
 /** a row's pickable parts keyed by their ORIGINAL splits index: legacy flat spreads may lack part ids */
 export function partEntries(tx: TransactionRow): { part: TxSplit; idx: number }[] {
@@ -82,7 +82,9 @@ export function EventDetailScreen() {
   const txs = useSpaceTransactions();
   const cats = useCategories();
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
-  const [formInitial, setFormInitial] = useState<EventRow | 'new' | null>(null);
+  // every tap on Edit is an opening of its own; the form reads the live row, so what a save wrote is what it shows next
+  const [editOpening, setEditOpening] = useState<number | null>(null);
+  const openings = useRef(0);
   const canEdit = useCanEdit(); // #505
   const [drillMain, setDrillMain] = useState<string | null>(null);
   const [drillSub, setDrillSub] = useState<string | null>(null);
@@ -194,7 +196,7 @@ export function EventDetailScreen() {
         }
         trailing={
           canEdit && (
-            <IconButton label={t('events.edit')} testId="eventdetail-edit" onClick={() => setFormInitial(event)}>
+            <IconButton label={t('events.edit')} testId="eventdetail-edit" onClick={() => setEditOpening((openings.current += 1))}>
               <Icon name="pencil-outline" size={20} />
             </IconButton>
           )
@@ -392,7 +394,7 @@ export function EventDetailScreen() {
         )}
       </div>
 
-      <EventFormSheet initial={formInitial} onClose={() => setFormInitial(null)} />
+      <EventFormSheet initial={editOpening === null ? null : event} opening={editOpening ?? undefined} onClose={() => setEditOpening(null)} />
     </div>
   );
 }

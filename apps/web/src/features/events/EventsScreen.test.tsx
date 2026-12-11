@@ -466,7 +466,6 @@ describe('Events (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('eventdetail-edit'));
     fireEvent.change(await screen.findByTestId('eventform-name'), { target: { value: 'Lake week' } });
     fireEvent.click(screen.getByTestId('eventform-save'));
-    // the form lets go of the event once its write is through: the next one opens after that, or the close lands on it
     await waitFor(() => expect(screen.queryByTestId('eventform-archive')).toBeNull());
     await waitFor(() => expect(screen.getByTestId('screen-event-detail').textContent).toContain('Lake week'));
     fireEvent.click(screen.getByTestId('eventdetail-edit'));
@@ -534,6 +533,29 @@ describe('Events (demo identity)', () => {
     expect(new Set(queued.map((op) => op.spaceId))).toEqual(new Set([eventScopeId('ev-trip'), 's-user']));
     expect(queued.find((op) => op.spaceId === 's-user')).toMatchObject({ entity: 'event', entityId: 'ev-trip', deleted: true });
     check.close();
+  }, 20_000);
+
+  it('Edit tapped while a save is still being written opens the form, and the save’s close does not take it away', async () => {
+    renderApp('/events');
+    await screen.findByTestId('screen-events');
+    const card = await createEvent('Lake weekend');
+    const id = card.getAttribute('data-testid')!.replace('event-card-', '');
+    fireEvent.click(card);
+    fireEvent.click(await screen.findByTestId('eventdetail-edit'));
+    fireEvent.change(await screen.findByTestId('eventform-name'), { target: { value: 'Lake week' } });
+    fireEvent.click(screen.getByTestId('eventform-save'));
+    fireEvent.click(screen.getByTestId('eventdetail-edit'));
+
+    // the history line is written after the save's close had its turn
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => {
+      const lines = await db.activities.where('spaceId').equals(eventScopeId(id)).toArray();
+      expect(lines.some((line) => line.kind === 'eventEdit' && line.detail === 'Lake week')).toBe(true);
+    });
+    await waitFor(() => expect(screen.getByTestId('screen-event-detail').textContent).toContain('Lake week'));
+    expect(screen.getByTestId('eventform-archive')).toBeTruthy();
+    expect((screen.getByTestId('eventform-name') as HTMLInputElement).value).toBe('Lake week');
+    db.close();
   }, 20_000);
 
   it('a cleared date, estimate and note travel as changes of their own, so the person’s other devices clear them too', async () => {
