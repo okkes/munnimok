@@ -536,6 +536,31 @@ describe('Events (demo identity)', () => {
     check.close();
   }, 20_000);
 
+  it('a cleared date, estimate and note travel as changes of their own, so the person’s other devices clear them too', async () => {
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-clear'), { trackOutbox: false });
+    await repo.upsert('space', 's-user', 's-user', { name: 'Personal', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await saveEvent(repo, 's-user', 'ev-clear', { name: 'Harbour trip', from: isoDaysAgo(12), to: isoDaysAgo(10), budgetCents: 30_000, note: 'Ferry both ways' });
+    db.close();
+    const offline = () => {
+      throw new TypeError('Failed to fetch');
+    };
+    renderAppAsUser('/events/ev-clear', { api: { 'GET /health': offline, 'GET /sync/heads': offline, 'GET /me': offline, 'GET /me/spaces': offline } });
+    fireEvent.click(await screen.findByTestId('eventdetail-edit'));
+    await waitFor(() => expect((screen.getByTestId('eventform-note') as HTMLInputElement).value).toBe('Ferry both ways'));
+    for (const field of ['eventform-from', 'eventform-to', 'eventform-budget', 'eventform-note']) fireEvent.change(screen.getByTestId(field), { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('eventform-save'));
+
+    const check = new MunniDB(USER_TEST_DB);
+    // what reaches the server is the op as JSON: an undefined field never leaves the device
+    await waitFor(async () => {
+      const ops = (await check.outbox.toArray()).filter((op) => op.entity === 'eventInfo' && op.entityId === 'ev-clear');
+      expect(JSON.parse(JSON.stringify(ops.at(-1)?.fields ?? {}))).toMatchObject({ name: 'Harbour trip', from: null, to: null, budgetCents: null, note: null });
+    });
+    check.close();
+  }, 20_000);
+
   it('settings row reaches events; archiving dims the card', async () => {
     renderApp('/settings');
     await screen.findByTestId('screen-settings');
