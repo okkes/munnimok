@@ -8,6 +8,7 @@ import { useSettingsArrivals } from '@/application/accountSettings';
 import { useConnectionOps, useGlobalReceipts, useScansSpaces, useStoreConnMetas } from '@/application/connections';
 import type { FetchedRange } from '@/application/connections';
 import { myScansFeedId } from '@/application/storeFeed';
+import type { CategoriseOutcome } from '@/application/receiptCategorise';
 import { ReceiptAiConsentSheet } from '@/features/shopping/ReceiptAiRead';
 import { ReceiptList } from '@/features/shopping/ReceiptList';
 import {
@@ -126,11 +127,21 @@ function AutoCategoriseRow() {
   );
 }
 
+type CategoriseAllNote = 'done' | 'none' | 'unanswered' | 'later' | 'unavailable';
+
+/** what a tap came to: answers, nothing due, asked without an answer, or a reader that said stop */
+function categoriseAllNote(outcome: CategoriseOutcome): CategoriseAllNote {
+  if (outcome.receipts > 0) return 'done';
+  if (outcome.state === 'limited' || outcome.state === 'capped') return 'later';
+  if (outcome.state === 'ok') return 'unanswered';
+  return outcome.state;
+}
+
 /** #648: the receipts the person already has are categorised when they say so — never a whole history by itself */
 function CategoriseAllRow() {
   const { t } = useLang();
   const run = useCategoriseAll();
-  const [state, setState] = useState<'idle' | 'busy' | 'done' | 'none' | 'later' | 'unavailable'>('idle');
+  const [state, setState] = useState<'idle' | 'busy' | CategoriseAllNote>('idle');
   const [count, setCount] = useState(0);
   const [more, setMore] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -139,9 +150,7 @@ function CategoriseAllRow() {
     const outcome = await run();
     setCount(outcome.receipts);
     setMore(outcome.more);
-    if (outcome.receipts > 0) setState('done');
-    else if (outcome.state === 'limited' || outcome.state === 'capped') setState('later');
-    else setState(outcome.state === 'unavailable' ? 'unavailable' : 'none');
+    setState(categoriseAllNote(outcome));
   };
   const done = [t(count === 1 ? 'receipts.catAllDoneOne' : 'receipts.catAllDone', { n: count }), more ? t('receipts.catAllMore') : ''].filter(Boolean).join(' ');
   const note: Record<typeof state, string> = {
@@ -149,6 +158,7 @@ function CategoriseAllRow() {
     busy: t('receipt.cats.busy'),
     done,
     none: t('receipts.catAllNone'),
+    unanswered: t('receipts.catAllNoAnswer'),
     later: t('receipt.cats.later'),
     unavailable: t('receipt.ai.unavailable'),
   };

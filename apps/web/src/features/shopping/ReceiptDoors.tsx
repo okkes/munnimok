@@ -60,7 +60,7 @@ export function PhotoCleanupDoor({ receipt }: Readonly<{ receipt: Pick<ReceiptRo
   );
 }
 
-/** a fetched receipt's lines get a suggested category from the reader, at its owner's word */
+/** a receipt's lines that are due get a suggested category from the reader, at its owner's word — a shop's or a scan */
 export function CategoriseDoor({ receipt }: Readonly<{ receipt: ReceiptRow }>) {
   const { t } = useLang();
   const categorise = useCategoriser();

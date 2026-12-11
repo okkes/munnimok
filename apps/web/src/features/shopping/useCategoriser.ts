@@ -1,73 +1,66 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useData } from '@/app/data';
 import { connectorsAvailable } from '@/application/connections';
-import { categoriseReceipts, handedOverSince, myFetchedReceipts } from '@/application/receiptCategorise';
+import { categoriseReceipts, handedOverOnOrAfter, myOwnReceipts, passReceipts } from '@/application/receiptCategorise';
 import type { CategoriseOutcome } from '@/application/receiptCategorise';
 import type { ReceiptRow } from '@/db/types';
-import { hasCategory } from '@/domain/catalog';
-import { readerCategories, readerListKey } from '@/domain/receiptCats';
+import { useQuery } from '@/db/useQuery';
+import { readerOffers } from '@/domain/receiptLineCats';
 import { useCategories } from '@/features/categories/useCategories';
-import { useReadCategories } from './ReceiptAiRead';
-import { categoriseLines, receiptAutoCategoriseFrom } from './receiptAi';
+import { getApiCapabilities } from '@/lib/api';
+import { askLines, receiptAiChoice, receiptAutoCategoriseFrom } from './receiptAi';
 
-/** the key of the list this space's reader is asked with: a "none fits" said for another list is asked again */
-export function useReadListKey(): string {
-  const cats = useCategories();
-  return useMemo(() => readerListKey(readerCategories(cats)), [cats]);
+/** the version of the reader's list where the environment has a reader; undefined until it is known, or without one */
+export function useReaderVersion(): string | undefined {
+  const { store } = useData();
+  return useQuery(store, async () => (await getApiCapabilities()).receiptAiCatalog ?? null, []) ?? undefined;
 }
 
-/** #648: has the reader suggest a category for the lines of fetched receipts, with this space's categories to choose from;
- *  `waitUnanswered` for the passes nobody tapped for a receipt by itself */
-export function useCategoriser(): (receipts: readonly ReceiptRow[], waitUnanswered?: boolean) => Promise<CategoriseOutcome> {
+/** asks the reader, at the person's word, about the lines of these receipts that are due — scans and fetched alike */
+export function useCategoriser(): (receipts: readonly ReceiptRow[]) => Promise<CategoriseOutcome> {
   const { store, repo } = useData();
-  const categories = useReadCategories();
   const cats = useCategories();
-  const listKey = useReadListKey();
-  const list = useMemo(() => ({ key: listKey, has: (catId: string) => hasCategory(cats, catId) }), [listKey, cats]);
   return useCallback(
-    (receipts, waitUnanswered = false) =>
-      categoriseReceipts(store, repo, receipts, (merchant, names) => categoriseLines(merchant, names, categories), list, waitUnanswered),
-    [store, repo, categories, list],
+    async (receipts) => {
+      const version = (await getApiCapabilities()).receiptAiCatalog;
+      if (!version) return { state: 'unavailable', receipts: 0, more: false };
+      return categoriseReceipts(store, repo, receipts, askLines, { version, auto: false, ai: () => true, offered: readerOffers(cats) });
+    },
+    [store, repo, cats],
   );
 }
 
-/** the most calls one tap on "categorise what I have" makes: each is one of the day's reads */
-export const CATEGORISE_ALL_CALLS = 5;
-
-/** every fetched receipt the person owns, a shop at a time, until nothing is left to ask or the reader says stop */
+/** one tap on "categorise what I have": the person's own receipts, a pass's worth of them, oldest first */
 export function useCategoriseAll(): () => Promise<CategoriseOutcome> {
   const { store } = useData();
   const categorise = useCategoriser();
-  return useCallback(async () => {
-    let total = 0;
-    let outcome: CategoriseOutcome = { state: 'none', receipts: 0, more: false };
-    for (let call = 0; call < CATEGORISE_ALL_CALLS; call += 1) {
-      // a name one call left unanswered must not take the next of these calls again
-      outcome = await categorise(await myFetchedReceipts(store), true);
-      total += outcome.receipts;
-      if (outcome.state !== 'ok' || !outcome.more) break;
-    }
-    return { ...outcome, state: total > 0 && outcome.state === 'none' ? 'ok' : outcome.state, receipts: total };
-  }, [store, categorise]);
+  return useCallback(async () => categorise(await myOwnReceipts(store)), [store, categorise]);
 }
 
 const AUTO_CATEGORISE_MS = 10 * 60 * 1000;
 
-// with the standing order on, the receipts a shop handed over since then are categorised after a sync that ended
-// cleanly — at most one call per interval, and none when every line name is known already
+// after a sync that ended cleanly, at most once per interval: what munni already knows of a fetched receipt's products
+// for every receipt; the reader itself only with the person's yes — for the receipts a shop handed over since the
+// standing order, and for the failed lines of a photo that was read
 export function useReceiptAutoCategorise(): void {
-  const { store, engine } = useData();
-  const categorise = useCategoriser();
+  const { store, repo, engine } = useData();
+  const cats = useCategories();
   const last = useRef(0);
   useEffect(() => {
     if (!engine || !connectorsAvailable()) return;
-    const pass = async (since: string) => categorise(handedOverSince(await myFetchedReceipts(store), since), true);
-    return engine.onStatus((status) => {
+    const pass = async () => {
+      const { receiptAi, receiptAiCatalog } = await getApiCapabilities();
+      if (!receiptAi || !receiptAiCatalog) return;
+      const consent = receiptAiChoice() === 'yes';
       const since = receiptAutoCategoriseFrom();
-      if (status !== 'idle' || !since || Date.now() - last.current < AUTO_CATEGORISE_MS) return;
+      const ai = (receipt: ReceiptRow): boolean => (receipt.source === 'photo' ? consent : !!since && handedOverOnOrAfter(receipt, since));
+      await categoriseReceipts(store, repo, await passReceipts(store, repo), askLines, { version: receiptAiCatalog, auto: true, ai, offered: readerOffers(cats) });
+    };
+    return engine.onStatus((status) => {
+      if (status !== 'idle' || Date.now() - last.current < AUTO_CATEGORISE_MS) return;
       last.current = Date.now();
       // a closed database or a lost connection: the next clean sync asks again
-      void pass(since).catch(() => undefined);
+      void pass().catch(() => undefined);
     });
-  }, [engine, store, categorise]);
+  }, [engine, store, repo, cats]);
 }

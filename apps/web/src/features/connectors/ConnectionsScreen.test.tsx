@@ -21,6 +21,17 @@ const quietSync = { [`POST /connectors/${PROVIDER}/sync`]: () => ({ sessionId: '
 /** the server grants the person's own receipt feeds: a device purges a feed the server does not list */
 const granting = (...feeds: string[]) => ({ 'GET /me/spaces': () => ['s-user', ...feeds] });
 
+/** an environment with a reader, its list at version c1 */
+const READER = { receiptAi: true, receiptAiCatalog: 'c1' };
+/** the reader answers every asked line with `key`, and notes each ask; a lookup without the reader (the automatic
+ *  pass) knows nothing of these products */
+const readerSays = (key: string, asked: unknown[]) => (body: unknown) => {
+  const { lines, ai } = body as { lines: number[]; ai: boolean };
+  if (!ai) return { state: 'ok', catalog: 'c1', lines: [], more: false, until: null };
+  asked.push(body);
+  return { state: 'ok', catalog: 'c1', lines: lines.map((line) => ({ line, result: 'cat', key, offLines: null, offReceipt: false, cached: false })), more: false, until: null };
+};
+
 async function userDb() {
   const { MunniDB } = await import('@/db/schema');
   return new MunniDB(USER_TEST_DB);
@@ -1903,39 +1914,76 @@ describe('The person’s own receipts (#648)', () => {
     }
   }, 20_000);
 
-  it('“categorise the receipts you have” asks about the line names nobody asked about and says how many receipts learned something', async () => {
+  it('after a clean sync the automatic pass looks every fetched receipt up, and has the reader read only what a shop handed over since the standing order', async () => {
     const api = await import('@/lib/api');
-    const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
-    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue({ receiptAi: true });
+    const { setReceiptAiChoice, setReceiptAutoCategorise } = await import('@/features/shopping/receiptAi');
+    const { localToday } = await import('@/application/recurring');
+    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
     setReceiptAiChoice('yes');
-    await seedConnection('c-cat', { lastSyncAt: new Date().toISOString() });
-    const feed = await seedReceipts('c-cat');
-    const asked: unknown[] = [];
+    setReceiptAutoCategorise(true, localToday());
+    await seedConnection('c-auto', { lastSyncAt: new Date().toISOString() });
+    // handed over now, after the order
+    const feed = await seedReceipts('c-auto');
+    await seedRows(async (repo) => {
+      // handed over long before the order
+      await repo.applyRemoteOps([
+        {
+          opId: 'op-old',
+          spaceId: feed,
+          entity: 'receipt',
+          entityId: 'rcp2:mock:c-auto:old',
+          hlc: '000000100-0000-server',
+          fields: { source: PROVIDER, date: '2026-08-01', totalCents: 300, merchant: 'Mock Store', instanceId: 'c-auto', items: [{ name: 'Kaas', totalCents: 300 }] },
+        },
+      ]);
+    });
+    const calls: unknown[] = [];
     try {
       renderAppAsUser('/connections/receipts', {
         api: {
           ...catalogue,
           ...granting(feed),
-          'POST /receipts/categorise': (body) => {
-            asked.push(body);
-            return { state: 'ok', categories: ['groceryDairy'], until: null };
+          'POST /receipts/lines': (body) => {
+            const { receiptId, ai } = body as { receiptId: string; ai: boolean };
+            calls.push({ receiptId, ai });
+            return { state: 'ok', catalog: 'c1', lines: [], more: false, until: null };
           },
         },
       });
+      await waitFor(() => expect(calls).toHaveLength(2), { timeout: 8000 });
+      expect(calls).toEqual([
+        { receiptId: 'rcp2:mock:c-auto:1', ai: true },
+        { receiptId: 'rcp2:mock:c-auto:old', ai: false },
+      ]);
+    } finally {
+      caps.mockRestore();
+    }
+  }, 20_000);
+
+  it('“categorise the receipts you have” asks the reader about the lines without an answer, one receipt per call, and says how many receipts got answers', async () => {
+    const api = await import('@/lib/api');
+    const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
+    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
+    setReceiptAiChoice('yes');
+    await seedConnection('c-cat', { lastSyncAt: new Date().toISOString() });
+    const feed = await seedReceipts('c-cat');
+    const asked: unknown[] = [];
+    try {
+      renderAppAsUser('/connections/receipts', { api: { ...catalogue, ...granting(feed), 'POST /receipts/lines': readerSays('groceryDairy', asked) } });
       await screen.findByTestId('receipt-row-rcp2:mock:c-cat:1', {}, { timeout: 5000 });
       const row = await screen.findByTestId('receipts-categorise-all');
-      expect(row.textContent).toContain('names not asked yet');
+      expect(row.textContent).toContain('only the lines without an answer');
       fireEvent.click(row);
       await waitFor(() => expect(screen.getByTestId('receipts-categorise-all').textContent).toContain('1 receipt has suggested categories now.'), { timeout: 5000 });
-      expect(asked).toHaveLength(1);
-      expect(asked[0]).toMatchObject({ merchant: 'Mock Store', names: ['Melk'] });
+      // the receipt by its place alone: the server holds its lines, no space's categories go with it
+      expect(asked).toEqual([{ spaceId: feed, receiptId: 'rcp2:mock:c-cat:1', lines: [0], ai: true }]);
       const db = await userDb();
-      expect((await db.receipts.get('rcp2:mock:c-cat:1'))?.itemCats).toEqual({ melk: 'groceryDairy' });
+      expect((await db.receipts.get('rcp2:mock:c-cat:1'))?.lineCats?.['0']).toMatchObject({ s: 'cat', k: 'groceryDairy', v: 'c1' });
       db.close();
 
-      // every name is known now: a second tap asks nothing
+      // every line has an answer now: a second tap asks nothing
       fireEvent.click(screen.getByTestId('receipts-categorise-all'));
-      await waitFor(() => expect(screen.getByTestId('receipts-categorise-all').textContent).toContain('every line name is known'));
+      await waitFor(() => expect(screen.getByTestId('receipts-categorise-all').textContent).toContain('every line has an answer'));
       expect(asked).toHaveLength(1);
     } finally {
       caps.mockRestore();
@@ -1945,30 +1993,42 @@ describe('The person’s own receipts (#648)', () => {
   it('a fetched receipt of mine offers the reader’s categories for its lines; the lines then show them and the offer is gone', async () => {
     const api = await import('@/lib/api');
     const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
-    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue({ receiptAi: true });
+    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
     setReceiptAiChoice('yes');
     await seedConnection('c-door', { lastSyncAt: new Date().toISOString() });
     const feed = await seedReceipts('c-door');
     const asked: unknown[] = [];
     try {
-      renderAppAsUser('/connections/receipts/rcp2:mock:c-door:1', {
-        api: {
-          ...catalogue,
-          ...granting(feed),
-          'POST /receipts/categorise': (body) => {
-            asked.push(body);
-            return { state: 'ok', categories: ['sweets'], until: null };
-          },
-        },
-      });
+      renderAppAsUser('/connections/receipts/rcp2:mock:c-door:1', { api: { ...catalogue, ...granting(feed), 'POST /receipts/lines': readerSays('sweets', asked) } });
       await screen.findByText('Melk', {}, { timeout: 5000 });
       expect(screen.queryByTestId('receipt-item-cat-0')).toBeNull();
       const door = await screen.findByTestId('receipt-categorise-ai', {}, { timeout: 5000 });
       expect(door.textContent).toBe('Suggest categories for the lines');
       fireEvent.click(door);
       expect((await screen.findByTestId('receipt-item-cat-0', {}, { timeout: 5000 })).textContent).toBe('Eating out › Treats');
-      expect(asked).toMatchObject([{ merchant: 'Mock Store', names: ['Melk'] }]);
+      expect(asked).toMatchObject([{ receiptId: 'rcp2:mock:c-door:1', lines: [0], ai: true }]);
       await waitFor(() => expect(screen.queryByTestId('receipt-categorise-ai')).toBeNull());
+    } finally {
+      caps.mockRestore();
+    }
+  }, 20_000);
+
+  it('a scan of mine whose lines have no answer offers the same: its stored lines are asked, not the photo again', async () => {
+    const api = await import('@/lib/api');
+    const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
+    const { scansFeedId } = await import('@/domain/feedIds');
+    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
+    setReceiptAiChoice('yes');
+    const scans = scansFeedId(USER_TEST_SUB);
+    await seedRows(async (repo) => {
+      await repo.upsert('receipt', scans, 'scan-lines', { source: 'photo', date: '2026-09-21', totalCents: 328, merchant: 'Corner Shop', items: [{ name: 'Melk', totalCents: 129 }, { name: 'Brood', totalCents: 199 }] });
+    });
+    const asked: unknown[] = [];
+    try {
+      renderAppAsUser('/connections/receipts/scan-lines', { api: { ...catalogue, ...granting(scans), 'POST /receipts/lines': readerSays('groceries', asked) } });
+      fireEvent.click(await screen.findByTestId('receipt-categorise-ai', {}, { timeout: 5000 }));
+      await screen.findByTestId('receipt-item-cat-1', {}, { timeout: 5000 });
+      expect(asked).toEqual([{ spaceId: scans, receiptId: 'scan-lines', lines: [0, 1], ai: true }]);
     } finally {
       caps.mockRestore();
     }
@@ -1977,13 +2037,13 @@ describe('The person’s own receipts (#648)', () => {
   it('the reader says it has done all it may: the receipt says to try later and keeps its lines as they were', async () => {
     const api = await import('@/lib/api');
     const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
-    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue({ receiptAi: true });
+    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
     setReceiptAiChoice('yes');
     await seedConnection('c-later', { lastSyncAt: new Date().toISOString() });
     const feed = await seedReceipts('c-later');
     try {
       renderAppAsUser('/connections/receipts/rcp2:mock:c-later:1', {
-        api: { ...catalogue, ...granting(feed), 'POST /receipts/categorise': () => ({ state: 'limited', categories: null, until: '2026-11-25T00:00:00Z' }) },
+        api: { ...catalogue, ...granting(feed), 'POST /receipts/lines': () => ({ state: 'limited', catalog: 'c1', lines: [], more: false, until: '2026-11-25T00:00:00Z' }) },
       });
       fireEvent.click(await screen.findByTestId('receipt-categorise-ai', {}, { timeout: 5000 }));
       expect((await screen.findByTestId('receipt-categorise-note', {}, { timeout: 5000 })).textContent).toContain('Try again later');
@@ -1997,7 +2057,7 @@ describe('The person’s own receipts (#648)', () => {
     const api = await import('@/lib/api');
     const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
     const { SPACE_ROLES_KEY } = await import('@/sync/spaceAccess');
-    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue({ receiptAi: true });
+    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
     setReceiptAiChoice('yes');
     const FRIEND = 'feed-friend';
     await seedRows(async (repo, db) => {

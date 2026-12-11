@@ -9,6 +9,7 @@ import { HlcClock } from '@/sync/hlc';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
+import { lineMark } from '@/domain/receiptLineCats';
 import { saveEvent } from '@/application/eventStore';
 
 describe('ReviewScreen (demo identity)', () => {
@@ -1669,7 +1670,8 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     await seedShopsAndCard();
     const seed = new MunniDB('munni_demo');
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revfile2'), { trackOutbox: false });
-    await seedRepo.upsert('receipt', AMZ_FEED, AMAZON, { items: [{ name: 'Koffiebonen 1 kg', totalCents: 5956, catId: 'coffee' }] });
+    const beans = { name: 'Koffiebonen 1 kg', totalCents: 5956 };
+    await seedRepo.upsert('receipt', AMZ_FEED, AMAZON, { items: [beans], lineCats: { '0': { of: lineMark(beans), s: 'cat', k: 'coffee', v: 'c1' } } });
     seed.close();
 
     renderApp('/review');

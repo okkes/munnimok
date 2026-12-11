@@ -24,8 +24,11 @@ import { TxRow } from '@/ui/TxRow';
 import { ReceiptAiRead } from './ReceiptAiRead';
 import { ReceiptRetake } from './ReceiptRetake';
 import { CategoriseDoor, PhotoCleanupDoor, ShareScansDoor } from './ReceiptDoors';
-import { uncategorisedNames } from '@/domain/receiptCats';
-import { useReadListKey } from './useCategoriser';
+import { dueLines, readerOffers } from '@/domain/receiptLineCats';
+import type { LineCatsOf } from '@/domain/receiptLineCats';
+import { useCategories } from '@/features/categories/useCategories';
+import type { Catalog } from '@/features/categories/useCategories';
+import { useReaderVersion } from './useCategoriser';
 import { ReceiptFacts } from './ReceiptFacts';
 import { DuplicateNote, useDuplicateKeeper } from './ReceiptDuplicate';
 import { useFileByReceipt } from './useFileByReceipt';
@@ -64,11 +67,9 @@ async function findEntry(store: StorageBackend, scope: ReceiptScope, spaceId: st
 const scanNotReadHere = (scope: ReceiptScope, receipt: { spaceId: string } | null, inSpace: boolean | undefined): boolean =>
   scope === 'space' && inSpace === false && receipt?.spaceId === myScansFeedId();
 
-type ReaderReceipt = Parameters<typeof uncategorisedNames>[0] & { source: string };
-
-/** a fetched receipt of the person's own still has line names the reader was not asked about for this list */
-const readerOwes = (receipt: ReaderReceipt | null, may: { mine: boolean; aiReader: boolean }, listKey: string): boolean =>
-  !!receipt && receipt.source !== 'photo' && may.mine && may.aiReader && uncategorisedNames(receipt, listKey).length > 0;
+/** a receipt of the person's own has lines the reader may be asked about now; opening it asks nothing */
+const readerOwes = (receipt: (LineCatsOf & { source: string }) | null, mine: boolean, version: string | undefined, cats: Catalog): boolean =>
+  !!receipt && mine && !!version && dueLines(receipt, { version, now: Date.now(), auto: false, offered: readerOffers(cats) }).length > 0;
 
 // from a space it carries the matching; from the connections hub it is the party's document as fetched,
 // with no linking (a space's business)
@@ -101,7 +102,8 @@ export function ReceiptScreen({
   const [ocrState, setOcrState] = useState<'idle' | 'busy' | 'failed'>('idle');
   // #567: where the environment has a vision model read receipts, that takes the old text reading's place
   const aiReader = useQuery(store, async () => (await getApiCapabilities()).receiptAi === true, [spaceId]) === true;
-  const listKey = useReadListKey();
+  const readerVersion = useReaderVersion();
+  const cats = useCategories();
 
   // #726: a second copy went into the receipt kept before; its screen says so
   const { dup } = useSearch({ strict: false }) as { dup?: string };
@@ -160,7 +162,7 @@ export function ReceiptScreen({
   const unshared = scanNotReadHere(scope, receipt, inSpace);
   const deletes = mayRemove({ linked: entry?.kind === 'link', mine, spaceLocked, outside: scope === 'global' || spaceOwn || inSpace === false });
   const photoRemovable = photo !== null && mine && pictureIds.length > 0 && !!receipt?.items?.length;
-  const toCategorise = readerOwes(receipt, { mine, aiReader }, listKey);
+  const toCategorise = aiReader && readerOwes(receipt, mine, readerVersion, cats);
 
   const readItems = async () => {
     if (!picture || !receipt) return;
