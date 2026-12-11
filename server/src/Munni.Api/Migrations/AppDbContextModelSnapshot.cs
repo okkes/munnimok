@@ -52,6 +52,12 @@ namespace Munni.Api.Migrations
                     b.Property<DateTimeOffset?>("LastFetchAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("PrimaryBecause")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("PrimarySince")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Proof")
                         .IsRequired()
                         .HasColumnType("text");
@@ -66,6 +72,9 @@ namespace Munni.Api.Migrations
                     b.Property<string>("Role")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<Guid?>("TookOverFrom")
+                        .HasColumnType("uuid");
 
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
@@ -326,6 +335,9 @@ namespace Munni.Api.Migrations
 
                     b.Property<string>("Provider")
                         .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ReplacesSessionId")
                         .HasColumnType("text");
 
                     b.Property<DateTimeOffset?>("ScheduleNotBefore")
@@ -969,6 +981,51 @@ namespace Munni.Api.Migrations
                     b.ToTable("UserDevices");
                 });
 
+            modelBuilder.Entity("Munni.Api.Events.EventSpace", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("EventId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("EventSpaces");
+                });
+
+            modelBuilder.Entity("Munni.Api.Events.SpaceEventLink", b =>
+                {
+                    b.Property<string>("SpaceId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("EventSpaceId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid?>("AttachedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("SpaceId", "EventSpaceId");
+
+                    b.HasIndex("EventSpaceId");
+
+                    b.ToTable("SpaceEventLinks");
+                });
+
             modelBuilder.Entity("Munni.Api.Lab.LabRetentionRun", b =>
                 {
                     b.Property<string>("Id")
@@ -1099,6 +1156,74 @@ namespace Munni.Api.Migrations
                     b.HasIndex("UserId");
 
                     b.ToTable("PushSubscriptions");
+                });
+
+            modelBuilder.Entity("Munni.Api.Shopping.CachedProductCategory", b =>
+                {
+                    b.Property<string>("Provider")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("ProductKey")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<string>("NameMark")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("CatalogVersion")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("CategoryKey")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int>("Hits")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Model")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
+
+                    b.Property<DateOnly>("UpdatedAt")
+                        .HasColumnType("date");
+
+                    b.HasKey("Provider", "ProductKey", "NameMark");
+
+                    b.ToTable("ProductCategoryCache", (string)null);
+                });
+
+            modelBuilder.Entity("Munni.Api.Shopping.ReceiptProvenance", b =>
+                {
+                    b.Property<string>("SpaceId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("ReceiptId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("ItemsStamp")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("RanOn")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.HasKey("SpaceId", "ReceiptId");
+
+                    b.ToTable("ReceiptProvenance", (string)null);
                 });
 
             modelBuilder.Entity("Munni.Api.Social.Friendship", b =>

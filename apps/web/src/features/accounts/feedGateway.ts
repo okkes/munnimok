@@ -20,10 +20,25 @@ export function apiFeedGateway(): FeedGateway {
 
 /** ownership source of truth */
 export async function fetchMyFeedIds(): Promise<ReadonlySet<string>> {
+  return (await fetchKnownFeedIds()) ?? new Set();
+}
+
+/** the same list, or undefined when the server gave none: a question that hangs on it must not read "holds nothing" */
+export async function fetchKnownFeedIds(): Promise<ReadonlySet<string> | undefined> {
   const res = await apiFetch('/me/feeds');
-  if (!res.ok) return new Set();
+  if (!res.ok) return undefined;
   const feeds = (await res.json()) as { feedSpaceId: string }[];
   return new Set(feeds.map((f) => f.feedSpaceId));
+}
+
+/** the accounts whose source this person brought (a file they imported, a connection of theirs); null: a server that
+ *  does not say */
+export async function fetchBroughtAccountIds(): Promise<ReadonlySet<string> | null> {
+  const res = await apiFetch('/me/feeds');
+  if (!res.ok) return null;
+  const feeds = (await res.json()) as { brought?: string[] }[];
+  if (feeds.some((feed) => !Array.isArray(feed.brought))) return null;
+  return new Set(feeds.flatMap((feed) => feed.brought ?? []));
 }
 
 /** the server's answer to an attach it did not take */
@@ -53,6 +68,14 @@ export async function attachAccount(
 export async function detachAccount(spaceId: string, serverLinkId: string): Promise<boolean> {
   const res = await apiFetch(`/spaces/${spaceId}/accounts/${serverLinkId}`, { method: 'DELETE' });
   return res.status !== 403;
+}
+
+/** q8: whether someone else still covers my account, so deleting it removes only my own connection; undefined: not known */
+export async function othersHoldFeed(feedSpaceId: string): Promise<boolean | undefined> {
+  const res = await apiFetch('/me/feeds').catch(() => null);
+  if (!res?.ok) return undefined;
+  const feeds = (await res.json()) as { feedSpaceId: string; othersHold?: boolean }[];
+  return feeds.find((f) => f.feedSpaceId === feedSpaceId)?.othersHold;
 }
 
 /** my bank consent always goes; the feed itself is erased only when nobody else still covers it */

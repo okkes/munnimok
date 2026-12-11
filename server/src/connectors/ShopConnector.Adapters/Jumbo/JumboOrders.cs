@@ -110,14 +110,19 @@ internal static class JumboOrders
             }
 
             var total = gross ?? net!.Value;
+            var quantity = JsonAccess.Quantity(line, "quantity", "orderedQuantity", "pickedQuantity");
+            var unitPrice = UnitPrice(line, options, currency, field);
 
             items.Add(new ReceiptItem
             {
                 Name = name,
-                Quantity = JsonAccess.Quantity(line, "quantity", "orderedQuantity", "pickedQuantity"),
-                UnitPrice = UnitPrice(line, options, currency, field),
+                Quantity = quantity,
+                UnitPrice = unitPrice,
                 Total = total,
                 Discount = Discount(line, total, net),
+                // the sku, which the line's product details repeat; lineId restarts at 1 in every order
+                ProductId = ProductIds.Shape(JsonAccess.StrOf(line, "sku")),
+                QuantityUnit = WeightUnit(line, quantity, unitPrice, total),
             });
         }
 
@@ -152,6 +157,18 @@ internal static class JumboOrders
         // in this document: { price: { amount, currency }, unit }.
         return MoneyReader.Optional(perUnit, options.OrderLineUnit, currency, $"{field}.pricePerUnit", "price");
     }
+
+    // KG is the only weighed unit a recorded order shows; PIECE and anything unseen stay a count
+    private static string? WeightUnit(JsonElement line, decimal? quantity, Money? unitPrice, Money total)
+    {
+        var perUnit = JsonAccess.TryProp(line, out var price, "pricePerUnit") ? JsonAccess.StrOf(price, "unit") : null;
+
+        var byTheKilo = IsKilo(JsonAccess.StrOf(line, "unit")) && (perUnit is null || IsKilo(perUnit));
+
+        return byTheKilo && WeighedLine.QuantityIsTheMeasure(quantity, unitPrice, total) ? QuantityUnits.Kilogram : null;
+    }
+
+    private static bool IsKilo(string? unit) => string.Equals(unit, "KG", StringComparison.OrdinalIgnoreCase);
 
     // from the price gap, not promotions[].discount: a third number that must agree and silently breaks the receipt
     // promotions still give the label

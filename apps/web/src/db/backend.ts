@@ -23,6 +23,8 @@ export interface StorageBackend {
   bySpace<E extends SpaceScopedEntity>(entity: E, spaceId: string): Promise<EntityRowMap[E][]>;
   allRows<E extends EntityName>(entity: E): Promise<EntityRowMap[E][]>;
   countBySpace(entity: SpaceScopedEntity, spaceId: string): Promise<number>;
+  /** the spaces that hold rows of an entity, read from the index alone: a table of pictures is never loaded for it */
+  spaceIdsOf(entity: SpaceScopedEntity): Promise<string[]>;
   /** raw row write: only Repo/applyOp's LWW merge calls it; loosely typed because merged rows are built field-by-field */
   put(entity: EntityName, row: Record<string, unknown> & { id: string }): Promise<void>;
   /** many-row get/put: a pulled page goes through these, since on a phone every call is a trip into native code (#594) */
@@ -108,6 +110,10 @@ export class DexieBackend implements StorageBackend {
 
   countBySpace(entity: SpaceScopedEntity, spaceId: string) {
     return this.db.tableFor(entity).where('spaceId').equals(spaceId).count();
+  }
+
+  async spaceIdsOf(entity: SpaceScopedEntity) {
+    return (await this.db.tableFor(entity).orderBy('spaceId').uniqueKeys()) as string[];
   }
 
   async put(entity: EntityName, row: Record<string, unknown> & { id: string }) {

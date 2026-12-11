@@ -137,20 +137,17 @@ public sealed class MockBankAdapterTests
     }
 
     [Fact]
-    public async Task The_default_window_is_widened_by_the_settlement_lag()
+    public async Task The_bank_asks_the_window_it_was_handed()
     {
         using var ctx = new FakeJobContext { Inputs = GoodCredentials };
+        var adapter = Adapter(MockBankSimpleAdapter.ProviderId);
 
-        var result = await Adapter(MockBankSimpleAdapter.ProviderId)
-            .FetchAsync(ctx, Transactions(), CancellationToken.None);
+        var stated = await adapter.FetchAsync(ctx, Transactions(since: Today.AddDays(-30)), CancellationToken.None);
+        var unnamed = await adapter.FetchAsync(ctx, Transactions(), CancellationToken.None);
 
-        // a card payment on the 19th can surface on the 21st still dated the 19th: fetching strictly since the last sync
-        // loses it, so the window is widened and the content hash absorbs the overlap
-        var earliest = result.Transactions.Min(t => t.BookedAt);
-        var floor = Today.AddDays(-(BankWindow.DefaultSinceDays + BankLimits.DutchCardSettlementLagDays));
-
-        Assert.True(earliest >= floor, $"{earliest} predates the widened window");
-        Assert.True(earliest < Today.AddDays(-BankWindow.DefaultSinceDays));
+        // the kit widens a since by the settlement lag before any adapter sees it: the bank asks it as handed
+        Assert.True(stated.Transactions.Min(t => t.BookedAt) >= Today.AddDays(-30));
+        Assert.True(unnamed.Transactions.Min(t => t.BookedAt) >= Today.AddDays(-BankWindow.DefaultSinceDays));
     }
 
     // the ledger ends on the provider's own today, so its history limit is filled on any clock; a fixed last day came

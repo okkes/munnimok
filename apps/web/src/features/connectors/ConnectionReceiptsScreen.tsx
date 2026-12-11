@@ -8,6 +8,7 @@ import { useSettingsArrivals } from '@/application/accountSettings';
 import { useConnectionOps, useGlobalReceipts, useScansSpaces, useStoreConnMetas } from '@/application/connections';
 import type { FetchedRange } from '@/application/connections';
 import { myScansFeedId } from '@/application/storeFeed';
+import type { CategoriseOutcome } from '@/application/receiptCategorise';
 import { ReceiptAiConsentSheet } from '@/features/shopping/ReceiptAiRead';
 import { ReceiptList } from '@/features/shopping/ReceiptList';
 import {
@@ -31,10 +32,11 @@ import { Sheet } from '@/ui/Sheet';
 import { useFeedSharing } from './FeedSharing';
 import { resultStillFresh, useSyncActivity } from './syncActivity';
 import type { SyncActivity } from './syncActivity';
+import type { SyncReport } from './connectorSync';
 
 type Translate = ReturnType<typeof useLang>['t'];
 
-const fmtDay = (iso: string, lang: Lang) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
+export const fmtDay = (iso: string, lang: Lang) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
 
 export function rangeLine(range: FetchedRange | undefined, t: Translate, lang: Lang): string {
   if (!range || range.count === 0) return t('conn.rangeNone');
@@ -43,6 +45,14 @@ export function rangeLine(range: FetchedRange | undefined, t: Translate, lang: L
 
 /** #460: a sync gone on to older history, with the oldest day it reached so far */
 export const olderLine = (reached: string, t: Translate, lang: Lang): string => t('conn.syncOlder', { date: fmtDay(reached, lang) });
+
+/** what a finished sync says of the older history: it follows by itself, or it waits below a day */
+export function olderAfter(report: SyncReport, t: Translate, lang: Lang): string {
+  let text = report.partial ? ` · ${t('conn.syncPartial')}` : '';
+  if (report.olderPending) text += ` · ${t('conn.syncOlderLater')}`;
+  if (report.olderWaits) text += ` · ${t('conn.syncOlderWaits', { date: fmtDay(report.olderWaits, lang) })}`;
+  return text;
+}
 
 export function activityLine(activity: SyncActivity | undefined, t: Translate, lang: Lang): { text: string; busy: boolean } | null {
   if (!activity) return null;
@@ -53,10 +63,7 @@ export function activityLine(activity: SyncActivity | undefined, t: Translate, l
   if (!resultStillFresh(activity)) return null;
   const report = activity.report;
   if (report.status !== 'ok') return null;
-  let text = t('receipts.fetchedDone', { n: report.added });
-  if (report.partial) text += ` · ${t('conn.syncPartial')}`;
-  if (report.olderPending) text += ` · ${t('conn.syncOlderLater')}`;
-  return { text, busy: false };
+  return { text: t('receipts.fetchedDone', { n: report.added }) + olderAfter(report, t, lang), busy: false };
 }
 
 /** a standing order for the reader: switching it on is also the say-so the reader asks for once */
@@ -120,11 +127,21 @@ function AutoCategoriseRow() {
   );
 }
 
+type CategoriseAllNote = 'done' | 'none' | 'unanswered' | 'later' | 'unavailable';
+
+/** what a tap came to: answers, nothing due, asked without an answer, or a reader that said stop */
+function categoriseAllNote(outcome: CategoriseOutcome): CategoriseAllNote {
+  if (outcome.receipts > 0) return 'done';
+  if (outcome.state === 'limited' || outcome.state === 'capped') return 'later';
+  if (outcome.state === 'ok') return 'unanswered';
+  return outcome.state;
+}
+
 /** #648: the receipts the person already has are categorised when they say so — never a whole history by itself */
 function CategoriseAllRow() {
   const { t } = useLang();
   const run = useCategoriseAll();
-  const [state, setState] = useState<'idle' | 'busy' | 'done' | 'none' | 'later' | 'unavailable'>('idle');
+  const [state, setState] = useState<'idle' | 'busy' | CategoriseAllNote>('idle');
   const [count, setCount] = useState(0);
   const [more, setMore] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -133,9 +150,7 @@ function CategoriseAllRow() {
     const outcome = await run();
     setCount(outcome.receipts);
     setMore(outcome.more);
-    if (outcome.receipts > 0) setState('done');
-    else if (outcome.state === 'limited' || outcome.state === 'capped') setState('later');
-    else setState(outcome.state === 'unavailable' ? 'unavailable' : 'none');
+    setState(categoriseAllNote(outcome));
   };
   const done = [t(count === 1 ? 'receipts.catAllDoneOne' : 'receipts.catAllDone', { n: count }), more ? t('receipts.catAllMore') : ''].filter(Boolean).join(' ');
   const note: Record<typeof state, string> = {
@@ -143,6 +158,7 @@ function CategoriseAllRow() {
     busy: t('receipt.cats.busy'),
     done,
     none: t('receipts.catAllNone'),
+    unanswered: t('receipts.catAllNoAnswer'),
     later: t('receipt.cats.later'),
     unavailable: t('receipt.ai.unavailable'),
   };

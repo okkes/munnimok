@@ -152,6 +152,24 @@ Banking's identification hash, #491) — a consumer keys a card or wallet
 without an IBAN on it, or a new consent of the same wallet reads as a new
 account.
 
+A receipt line is `name`, `kind` (`product`, `fee`, `deposit`, `discount`,
+`adjustment`, `unattributed`), `quantity`, `unit_price`, `total` and an
+optional `discount`, plus two optional fields:
+
+- `product_id` — the shop's own id for the **product**, the same on every
+  order that holds it; never an order-line id. Trimmed, at most 64
+  characters, only letters, digits and `. _ : / -`; anything else is no id.
+  An adapter states it only where a recorded payload shows the field is the
+  product's, because a consumer may share what it learns about a product
+  between everyone who bought it.
+- `quantity_unit` — what `quantity` counts: `kg`, `g`, `l` or `ml`, with
+  `quantity` the weight or volume itself; absent means pieces. Stated only
+  where the shop states it.
+
+A line without them is written exactly as before, and its receipt keeps the
+same `content_hash`; a line that gains one moves the hash, so a consumer that
+keys on it takes the line in again.
+
 ## Idempotency and streams
 
 A login repeated with the same `Idempotency-Key` for the same subject and

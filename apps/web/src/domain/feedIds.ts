@@ -1,7 +1,7 @@
 import { v5 as uuidv5 } from 'uuid';
 
 // ids derive from the import namespace shared with the server: any device or reconnecting member gets identical ids
-const IMPORT_NS = '5f3c9a70-0d3e-4e0f-9a57-6d2b3a1c8e42';
+export const IMPORT_NS = '5f3c9a70-0d3e-4e0f-9a57-6d2b3a1c8e42';
 
 export const normalizeIban = (iban: string) => iban.replaceAll(/\s/g, '').toUpperCase();
 

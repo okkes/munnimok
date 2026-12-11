@@ -1,4 +1,4 @@
-import { isShownRow, spaceAccountLinks } from '@/db/joined';
+import { accountFolds, isShownRow, readsThrough, spaceAccountLinks } from '@/db/joined';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import { logActivity } from './activity';
@@ -24,12 +24,13 @@ export async function historyMoveImpact(store: StorageBackend, spaceId: string, 
   if (newDate === oldDate) return { direction: 'none', feedHiddenCount: 0, manualDeleteCount: 0, surfacedCount: 0 };
 
   const ownLive = own.filter((t) => t.deleted === 0);
+  const folds = await accountFolds(store, links);
   if (newDate > oldDate) {
     let feedHidden = 0;
     for (const link of links) {
       const rows = await store.bySpace('transaction', link.feedSpaceId);
       feedHidden += rows.filter(
-        (t) => isShownRow(t) && t.accountId === link.accountId && (!link.historyFrom || t.date >= link.historyFrom) && t.date < newDate,
+        (t) => isShownRow(t) && readsThrough(t, link, folds) && (!link.historyFrom || t.date >= link.historyFrom) && t.date < newDate,
       ).length;
     }
     return {
@@ -46,7 +47,7 @@ export async function historyMoveImpact(store: StorageBackend, spaceId: string, 
     if (!link.historyFrom || link.historyFrom <= newDate) continue;
     const rows = await store.bySpace('transaction', link.feedSpaceId);
     surfaced += rows.filter(
-      (t) => isShownRow(t) && t.accountId === link.accountId && t.date >= newDate && t.date < link.historyFrom!,
+      (t) => isShownRow(t) && readsThrough(t, link, folds) && t.date >= newDate && t.date < link.historyFrom!,
     ).length;
   }
   return { direction: 'older', feedHiddenCount: 0, manualDeleteCount: 0, surfacedCount: surfaced };

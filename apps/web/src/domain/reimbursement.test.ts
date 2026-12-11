@@ -12,6 +12,7 @@ import {
   reimbCentsByPart,
   reimbSettleFields,
   remainingCents,
+  rowNetCents,
   settleContainerParts,
   settledCats,
   totalReimbursedCents,
@@ -74,6 +75,13 @@ describe('reimbursement math', () => {
     expect(netCreditCents(expense(900), 1200)).toBe(0);
     expect(netCreditCents(expense(-500), 0)).toBe(-500);
     expect(creditRemainingCents(expense(1010), 900)).toBe(110);
+  });
+
+  it('a row\'s net reads its own side: an expense by its links, a credit by what it gave', () => {
+    expect(rowNetCents(expense(-5000, [{ txId: 'a', amountCents: 2000 }]), 9999)).toBe(-3000);
+    expect(rowNetCents(expense(2000), 2000)).toBe(0);
+    expect(rowNetCents(expense(2000), 500)).toBe(1500);
+    expect(rowNetCents(expense(0), 0)).toBe(0);
   });
 
   it('remaining shrinks with links and never goes negative', () => {

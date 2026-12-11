@@ -112,6 +112,19 @@ describe('SqlStorageBackend parity with DexieBackend', () => {
     }
   });
 
+  it('an event scope’s rows round-trip on both backends, and the scopes a table holds are named without reading its rows', async () => {
+    for (const { name, store, repo } of await bothBackends()) {
+      await repo.upsert('eventInfo', 'ev-trip', 'trip', { name: 'Trip' });
+      await repo.upsert('eventSpace', 'ev-trip', 'link-1', { eventId: 'trip', linkedSpaceId: SPACE, spaceName: 'Home' });
+      await repo.upsert('eventSplit', 'ev-trip', 'bond-1', { eventId: 'trip', splitId: 'split-1', skips: ['t1'] });
+      await repo.upsert('eventFile', 'ev-fair', 'pic-1', { eventId: 'fair', claimId: 'claim-1', dataUrl: 'data:image/jpeg;base64,AAAA' });
+      expect((await store.get('eventSplit', 'bond-1'))?.skips, name).toEqual(['t1']);
+      expect(await store.spaceIdsOf('eventInfo'), name).toEqual(['ev-trip']);
+      expect(await store.spaceIdsOf('eventFile'), name).toEqual(['ev-fair']);
+      expect(await store.spaceIdsOf('eventTx'), name).toEqual([]);
+    }
+  });
+
   it('the joined read model works unchanged on both backends', async () => {
     for (const { name, store, repo } of await bothBackends()) {
       await repo.upsert('transaction', 'feed1', 'raw1', {

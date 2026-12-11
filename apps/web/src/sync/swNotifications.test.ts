@@ -76,6 +76,39 @@ describe('buildNotification', () => {
     expect(buildNotification({ type: 'member-role', spaceId: 'sp7', spaceName: 'Huis', role: 'reader' }, 'en')!.url).toBe('./#/spaces/sp7/members');
   });
 
+  it('tells a holder who connected their account with an own sign-in, or showed it in another space — in every language, the tap landing on All accounts (q8)', () => {
+    expect(buildNotification({ type: 'account-held', kind: 'joined', fromName: 'Bob', accountName: 'Joint' }, 'en')).toMatchObject({
+      title: 'munni',
+      body: 'Bob connected Joint with their own bank sign-in and holds it too now',
+      tag: 'account-held-joined',
+      url: './#/accounts',
+      pull: false,
+    });
+    expect(buildNotification({ type: 'account-held', kind: 'attached', fromName: 'Bob', accountName: 'Joint', spaceName: 'Huis' }, 'nl')!.body).toBe('Bob heeft Joint toegevoegd aan "Huis"');
+    expect(buildNotification({ type: 'account-held', kind: 'joined' }, 'tr')!.body).toContain('bir hesap');
+    expect(buildNotification({ type: 'account-held', kind: 'other' }, 'en')).toBeNull();
+  });
+
+  it('tells the members of a space that an event was shared with it — in every language, as the phone apps word it, the tap landing on that space’s events', () => {
+    const payload = { type: 'event-shared', spaceId: 'sp-family', spaceName: 'Family', eventId: 'ev-0001', eventName: 'Lake weekend', fromName: 'Robin' };
+    expect(buildNotification(payload, 'en')).toMatchObject({
+      title: 'munni',
+      body: 'Robin shared "Lake weekend" with "Family"',
+      tag: 'event-shared-ev-0001',
+      url: './#/events?space=sp-family',
+      pull: false,
+    });
+    expect(buildNotification(payload, 'nl')!.body).toBe('Robin heeft "Lake weekend" gedeeld met "Family"');
+    expect(buildNotification(payload, 'tr')!.body).toBe('Robin, "Lake weekend" etkinliğini "Family" alanıyla paylaştı');
+    // names missing, ids that are no ids: the sentence still reads and nothing odd rides into a route or a tag
+    expect(buildNotification({ type: 'event-shared', spaceId: '../x', eventId: 'a b' }, 'en')).toMatchObject({
+      body: 'Someone shared "an event" with "a space"',
+      tag: 'event-shared',
+      url: './#/events',
+    });
+    expect(buildNotification({ type: 'event-shared' }, 'nl')!.body).toBe('Iemand heeft "een evenement" gedeeld met "een ruimte"');
+  });
+
   it('unknown payloads and unknown languages degrade safely', () => {
     expect(buildNotification({ type: 'mystery' }, 'en')).toBeNull();
     expect(buildNotification({}, 'en')).toBeNull();

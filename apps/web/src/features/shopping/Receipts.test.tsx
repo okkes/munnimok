@@ -2,12 +2,15 @@
 import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { USER_TEST_DB, USER_TEST_SUB, renderApp, renderAppAsUser } from '@/test/harness';
+import { USER_TEST_DB, USER_TEST_SUB, renderApp, renderAppAsUser, renderWithData } from '@/test/harness';
 import type { SpaceTx } from '@/db/joined';
-import type { ReceiptLinkRow, ReceiptRow } from '@/db/types';
+import type { LineCat, ReceiptItem, ReceiptLinkRow, ReceiptRow } from '@/db/types';
 import type { ReceiptEntry } from '@/application/receiptLinks';
 import type { ReceiptOps } from '@/application/receipts';
+import { lineMark } from '@/domain/receiptLineCats';
+import type { Lang } from '@/i18n';
 import { dataUrlBytes } from './PdfView';
+import { ReceiptItems, filedLines, formatQty } from './ReceiptItems';
 import { clampZoom } from './ZoomFrame';
 
 // pdf.js is mocked: happy-dom has no canvas, and the viewer's shape is what is under test
@@ -37,7 +40,7 @@ vi.mock('@/application/receiptLinks', async (importOriginal) => {
   const mod = await importOriginal<typeof import('@/application/receiptLinks')>();
   return { ...mod, acceptProposal: vi.fn(mod.acceptProposal) };
 });
-import { acceptProposal } from '@/application/receiptLinks';
+import { acceptProposal, shownReceipt } from '@/application/receiptLinks';
 
 async function openFirstTx(): Promise<string> {
   renderApp('/transactions');
@@ -170,8 +173,8 @@ describe('Receipts (demo identity)', () => {
         totalCents: 328,
         reconciled: true,
         lines: [
-          { name: 'Halfvolle melk', quantity: 1, unitCents: 129, totalCents: 129, kind: 'item', categoryId: 'groceries' },
-          { name: 'Volkoren brood', quantity: 1, unitCents: 199, totalCents: 199, kind: 'item', categoryId: null },
+          { name: 'Halfvolle melk', quantity: 1, unitCents: 129, totalCents: 129, kind: 'item', result: 'cat', key: 'groceries' },
+          { name: 'Volkoren brood', quantity: 1, unitCents: 199, totalCents: 199, kind: 'item', result: 'none', key: null },
         ],
       },
     });
@@ -190,6 +193,17 @@ describe('Receipts (demo identity)', () => {
       expect(screen.getByTestId('receipt-item-cat-0').textContent).toBe('Groceries');
       expect(read.mock.calls[0][0]).toEqual([FAKE_PHOTO]);
       await waitFor(() => expect(screen.getByTestId('receipt-ai-read').textContent).toBe('Read again'));
+      // the answers ride the same write as their lines, kept apart from them
+      const { db, repo } = await demoRepo();
+      const [kept] = (await repo.store.bySpace('receipt', 'demo_space')).filter((row) => row.items?.length);
+      expect(kept.items).toEqual([
+        { name: 'Halfvolle melk', totalCents: 129 },
+        { name: 'Volkoren brood', totalCents: 199 },
+      ]);
+      expect(kept.lineCats?.['0']).toMatchObject({ s: 'cat', k: 'groceries' });
+      expect(kept.lineCats?.['1']).toMatchObject({ s: 'none' });
+      expect(kept.fieldVersions.lineCats).toBe(kept.fieldVersions.items);
+      db.close();
     } finally {
       caps.mockRestore();
       read.mockRestore();
@@ -212,8 +226,8 @@ describe('Receipts (demo identity)', () => {
         totalCents: 328,
         reconciled: true,
         lines: [
-          { name: 'Halfvolle melk', quantity: 1, unitCents: 129, totalCents: 129, kind: 'item', categoryId: 'groceries' },
-          { name: 'Volkoren brood', quantity: 1, unitCents: 199, totalCents: 199, kind: 'item', categoryId: null },
+          { name: 'Halfvolle melk', quantity: 1, unitCents: 129, totalCents: 129, kind: 'item', result: 'cat', key: 'groceries' },
+          { name: 'Volkoren brood', quantity: 1, unitCents: 199, totalCents: 199, kind: 'item', result: 'none', key: null },
         ],
       },
     });
@@ -264,10 +278,10 @@ describe('Receipts (demo identity)', () => {
         totalCents: 2310,
         reconciled: true,
         lines: [
-          { name: 'Halfvolle melk', quantity: 1, unitCents: 1000, totalCents: 1000, kind: 'item', categoryId: null },
-          { name: 'Chocolade', quantity: 1, unitCents: 800, totalCents: 800, kind: 'item', categoryId: 'sweets' },
-          { name: 'Brood', quantity: 1, unitCents: 760, totalCents: 760, kind: 'item', categoryId: null },
-          { name: 'Bonus', quantity: 1, unitCents: 250, totalCents: -250, kind: 'discount', categoryId: null },
+          { name: 'Halfvolle melk', quantity: 1, unitCents: 1000, totalCents: 1000, kind: 'item', result: 'none', key: null },
+          { name: 'Chocolade', quantity: 1, unitCents: 800, totalCents: 800, kind: 'item', result: 'cat', key: 'sweets' },
+          { name: 'Brood', quantity: 1, unitCents: 760, totalCents: 760, kind: 'item', result: 'none', key: null },
+          { name: 'Bonus', quantity: 1, unitCents: 250, totalCents: -250, kind: 'discount', result: 'na', key: null },
         ],
       },
     });
@@ -1101,8 +1115,8 @@ describe('Receipts (demo identity)', () => {
         totalCents: 328,
         reconciled: true,
         lines: [
-          { name: 'Halfvolle melk', quantity: 1, unitCents: 129, totalCents: 129, kind: 'item', categoryId: null },
-          { name: 'Volkoren brood', quantity: 1, unitCents: 199, totalCents: 199, kind: 'item', categoryId: null },
+          { name: 'Halfvolle melk', quantity: 1, unitCents: 129, totalCents: 129, kind: 'item', result: 'none', key: null },
+          { name: 'Volkoren brood', quantity: 1, unitCents: 199, totalCents: 199, kind: 'item', result: 'none', key: null },
         ],
       },
     });
@@ -1130,7 +1144,7 @@ describe('Receipts (demo identity)', () => {
       const ops = { setRead: vi.fn(async () => undefined), removePhoto: vi.fn(async () => undefined) };
       const fileBy = vi.fn(async () => true);
       const entry = { kind: 'link', data: { id: 'r1', spaceId: 'demo_space' }, txIds: ['t1'] } as unknown as ReceiptEntry;
-      await keepRead(ops as unknown as ReceiptOps, fileBy, entry, { ...reading, items: reading.items ?? [] });
+      await keepRead(ops as unknown as ReceiptOps, fileBy, entry, { ...reading, items: reading.items ?? [], lineCats: {} });
       expect(ops.setRead).toHaveBeenCalledTimes(1);
       expect(fileBy).toHaveBeenCalledWith('t1');
       return ops.removePhoto.mock.calls.length;
@@ -1296,7 +1310,7 @@ describe('Receipts (demo identity)', () => {
         currency: 'EUR',
         totalCents: 450,
         reconciled: true,
-        lines: [{ name: 'Bruine bonen', quantity: 1, unitCents: 450, totalCents: 450, kind: 'item', categoryId: null }],
+        lines: [{ name: 'Bruine bonen', quantity: 1, unitCents: 450, totalCents: 450, kind: 'item', result: 'none', key: null }],
       },
     });
     receiptAi.setReceiptAiChoice('yes');
@@ -1356,7 +1370,7 @@ describe('Receipts (demo identity)', () => {
         currency: 'EUR',
         totalCents: 450,
         reconciled: true,
-        lines: [{ name: 'Bruine bonen', quantity: 1, unitCents: 450, totalCents: 450, kind: 'item', categoryId: null }],
+        lines: [{ name: 'Bruine bonen', quantity: 1, unitCents: 450, totalCents: 450, kind: 'item', result: 'none', key: null }],
       },
     });
     receiptAi.setReceiptAiChoice('yes');
@@ -1424,7 +1438,7 @@ describe('Receipts (demo identity)', () => {
         currency: 'EUR',
         totalCents: amounts.reduce((sum, cents) => sum + cents, 0),
         reconciled: true,
-        lines: amounts.map((cents, index) => ({ name: `Line ${index + 1}`, quantity: 1, unitCents: cents, totalCents: cents, kind: 'item' as const, categoryId: null })),
+        lines: amounts.map((cents, index) => ({ name: `Line ${index + 1}`, quantity: 1, unitCents: cents, totalCents: cents, kind: 'item' as const, result: 'none' as const, key: null })),
       },
     });
     receiptAi.setReceiptAiChoice('yes');
@@ -1576,6 +1590,182 @@ describe('Receipts (demo identity)', () => {
       vi.mocked(downscaleImage).mockImplementation(async () => FAKE_PHOTO);
       restore();
     }
+  }, 30_000);
+});
+
+describe('A receipt’s lines', () => {
+  /** the reader's answer for a line, said of the line as it stands */
+  const said = (item: ReceiptItem, rest: Omit<LineCat, 'of' | 'v'>): LineCat => ({ of: lineMark(item), v: 'c1', ...rest });
+  const receiptOf = (items: ReceiptItem[], lineCats: Record<string, LineCat>): ReceiptRow =>
+    ({ id: 'r-lines', spaceId: 'demo_space', source: 'mock', date: '2026-07-03', totalCents: 0, items, lineCats, deleted: 0, hlc: '', fieldVersions: {} }) as unknown as ReceiptRow;
+
+  beforeEach(() => {
+    cleanup();
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+  });
+
+  it('a quantity says what it is, in the language’s numbers: a weight or a volume with its unit, a count as 2×, one piece as nothing, a fraction without a unit bare', () => {
+    const forms = (lang: Lang) =>
+      [
+        { qty: 0.75, unit: 'kg' as const },
+        { qty: 250, unit: 'g' as const },
+        { qty: 1.5, unit: 'l' as const },
+        { qty: 330, unit: 'ml' as const },
+        { qty: 1, unit: 'kg' as const },
+        { qty: 1.23456, unit: 'kg' as const },
+        { qty: 2 },
+        { qty: 1 },
+        { qty: 0.75 },
+        {},
+      ].map((item) => formatQty(item, lang));
+    expect(forms('en')).toEqual(['0.75 kg', '250 g', '1.5 l', '330 ml', '1 kg', '1.235 kg', '2×', '', '0.75', '']);
+    expect(forms('nl')).toEqual(['0,75 kg', '250 g', '1,5 l', '330 ml', '1 kg', '1,235 kg', '2×', '', '0,75', '']);
+    expect(forms('tr')).toEqual(['0,75 kg', '250 g', '1,5 l', '330 ml', '1 kg', '1,235 kg', '2×', '', '0,75', '']);
+  });
+
+  it('a line’s category stands on a line of its own under its name — the space’s pick over the reader’s answer — and its quantity beside the amount', async () => {
+    const items: ReceiptItem[] = [
+      { name: 'Crumb tart', totalCents: 1299 },
+      { name: 'Chickpeas 400g', qty: 2, unitCents: 89, totalCents: 178 },
+      { name: 'Apples', qty: 0.75, unit: 'kg', unitCents: 300, totalCents: 225 },
+    ];
+    const receipt = receiptOf(items, {
+      '0': said(items[0], { s: 'cat', k: 'grocerySnacks' }),
+      '1': said(items[1], { s: 'cat', k: 'groceryVegetables' }),
+      '2': said(items[2], { s: 'none' }),
+    });
+    // a pick naming a category this space does not have leaves the reader's answer standing
+    const chosen = new Map([
+      [0, 'sweets'],
+      [1, 'c-gone'],
+    ]);
+    renderWithData(<ReceiptItems items={shownReceipt(receipt).items ?? []} lineCats={receipt.lineCats} chosen={chosen} currency="EUR" />);
+    const path = await screen.findByTestId('receipt-item-cat-0');
+    expect(path.textContent).toBe('Eating out › Treats');
+    // under the name as a block of its own, never beside it however short both are
+    expect(path.previousElementSibling?.textContent).toBe('Crumb tart');
+    expect(path.className.split(' ')).toContain('flex');
+    expect(path.className.split(' ')).not.toContain('inline-flex');
+    expect(screen.getByTestId('receipt-item-cat-1').textContent).toBe('Groceries › Vegetables');
+    expect(screen.getByTestId('receipt-item-qty-1').textContent).toBe('2×');
+    expect(screen.getByTestId('receipt-item-qty-2').textContent).toBe('0.75 kg');
+    expect(screen.queryByTestId('receipt-item-qty-0')).toBeNull();
+    // no category: no empty second line
+    expect(screen.getByTestId('receipt-item-2').querySelectorAll('[data-testid*="item-cat"], [data-testid*="item-spread"]')).toHaveLength(0);
+  });
+
+  it('a discount says what it comes off: its line’s category, its lines’ one category, “Spread over N lines”, or “Spread over the receipt”', async () => {
+    const items: ReceiptItem[] = [
+      { name: 'Crumb tart', totalCents: 1299 },
+      { name: 'Cookies', totalCents: 249 },
+      { name: 'Wafers', totalCents: 199 },
+      { name: 'Chickpeas', totalCents: 89 },
+      { name: 'Tea', totalCents: 199 },
+      { name: 'Tart bonus', totalCents: -100, kind: 'discount' },
+      { name: 'Biscuit deal', totalCents: -50, kind: 'discount' },
+      { name: 'Mix deal', totalCents: -40, kind: 'discount' },
+      { name: 'Member discount', totalCents: -30 },
+      { name: 'Coupon', totalCents: -20, kind: 'discount' },
+      { name: 'Bottles back', totalCents: -25, kind: 'deposit' },
+      { name: 'Tea deal', totalCents: -10, kind: 'discount' },
+    ];
+    const receipt = receiptOf(items, {
+      '0': said(items[0], { s: 'cat', k: 'grocerySnacks' }),
+      '1': said(items[1], { s: 'cat', k: 'grocerySnacks' }),
+      '2': said(items[2], { s: 'cat', k: 'grocerySnacks' }),
+      '3': said(items[3], { s: 'cat', k: 'groceryVegetables' }),
+      '5': said(items[5], { s: 'na', off: [0] }),
+      '6': said(items[6], { s: 'na', off: [1, 2] }),
+      '7': said(items[7], { s: 'na', off: [2, 3] }),
+      '8': said(items[8], { s: 'na', off: 'r' }),
+      '10': said(items[10], { s: 'na', off: [0] }),
+      '11': said(items[11], { s: 'na', off: [4] }),
+    });
+    renderWithData(<ReceiptItems items={shownReceipt(receipt).items ?? []} lineCats={receipt.lineCats} chosen={new Map([[0, 'sweets']])} currency="EUR" />);
+    // the line it comes off shows the space's pick, and so does the discount
+    expect((await screen.findByTestId('receipt-item-cat-5')).textContent).toBe('Eating out › Treats');
+    expect(screen.getByTestId('receipt-item-cat-6').textContent).toBe('Groceries › Snacks');
+    expect(screen.getByTestId('receipt-item-spread-7').textContent).toBe('Spread over 2 lines');
+    expect(screen.getByTestId('receipt-item-spread-8').textContent).toBe('Spread over the receipt');
+    // nobody told which lines: the whole receipt, as its money is spread
+    expect(screen.getByTestId('receipt-item-spread-9').textContent).toBe('Spread over the receipt');
+    // bottles handed back lower what was paid, never one product
+    expect(screen.getByTestId('receipt-item-spread-10').textContent).toBe('Spread over the receipt');
+    // its one line has no category: nothing to say, as on that line
+    expect(screen.queryByTestId('receipt-item-cat-11')).toBeNull();
+    expect(screen.queryByTestId('receipt-item-spread-11')).toBeNull();
+  });
+
+  it('what a space filed stands for its lines only while the payment still holds what the picks placed', () => {
+    const items: ReceiptItem[] = [
+      { name: 'Crumb tart', totalCents: 1299 },
+      { name: 'Tea', totalCents: 199 },
+    ];
+    const picks = [{ line: 0, catId: 'sweets', amountCents: 1299 }];
+    const filed = { amountCents: -1498, catId: 'groceries', cats: [{ catId: 'sweets', amountCents: 1299 }, { catId: 'groceries', amountCents: 199 }] };
+    expect(filedLines(picks, items, filed)).toEqual(new Map([[0, 'sweets']]));
+    // moved to one category by hand: the lines read the reader's answers again, as Apply categories opens with them
+    expect(filedLines(picks, items, { amountCents: -1498, catId: 'groceries' })).toBeUndefined();
+    expect(filedLines(picks, items, undefined)).toBeUndefined();
+    expect(filedLines(undefined, items, filed)).toBeUndefined();
+  });
+
+  it('the space’s pick shows on the transaction’s card, on the receipt’s screen and in its look from the picker; outside the space the reader’s answer', async () => {
+    const RCP = 'rcp2:ah:demo_conn_ah:lines';
+    const items: ReceiptItem[] = [
+      { name: 'Crumb tart', totalCents: 1299 },
+      { name: 'Chickpeas 400g', qty: 2, unitCents: 89, totalCents: 178 },
+      { name: 'Tart bonus', totalCents: -100, kind: 'discount' },
+    ];
+    const lineCats = {
+      '0': said(items[0], { s: 'cat', k: 'grocerySnacks' }),
+      '1': said(items[1], { s: 'cat', k: 'groceryVegetables' }),
+      '2': said(items[2], { s: 'na', off: [0] }),
+    };
+    const { db, repo } = await demoRepo();
+    const feed = await seedShopReceipt(repo, 'demo_conn_ah', 'ah', RCP, { totalCents: 1377, merchant: 'Corner Shop', items, lineCats });
+    await repo.upsert('transaction', 'demo_space', 'pay-lines', {
+      accountId: 'demo_main',
+      date: '2026-07-03',
+      amountCents: -1377,
+      currency: 'EUR',
+      merchant: 'Corner Shop',
+      catId: 'groceries',
+      needsReview: 0,
+      cats: [
+        { catId: 'sweets', amountCents: 1199 },
+        { catId: 'groceries', amountCents: 178 },
+      ],
+    });
+    await seedLink(repo, RCP, feed, { txId: 'pay-lines', picks: { 'pay-lines': [{ line: 0, catId: 'sweets', amountCents: 1199 }] } });
+    db.close();
+
+    renderApp('/transactions/pay-lines');
+    await screen.findByTestId('receipt-card-items', {}, { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('receipt-card-item-cat-0').textContent).toBe('Eating out › Treats'));
+    expect(screen.getByTestId('receipt-card-item-cat-1').textContent).toBe('Groceries › Vegetables');
+    expect(screen.getByTestId('receipt-card-item-cat-2').textContent).toBe('Eating out › Treats');
+    expect(screen.getByTestId('receipt-card-item-qty-1').textContent).toBe('2×');
+
+    fireEvent.click(screen.getByTestId('receipt-card'));
+    await screen.findByTestId('screen-receipt');
+    await waitFor(() => expect(screen.getByTestId('receipt-item-cat-0').textContent).toBe('Eating out › Treats'));
+    expect(screen.getByTestId('receipt-item-cat-2').textContent).toBe('Eating out › Treats');
+
+    cleanup();
+    renderApp('/transactions/pay-lines');
+    fireEvent.click(await screen.findByTestId('receipt-change', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId(`receipt-pick-${RCP}`));
+    await waitFor(() => expect(screen.getByTestId('receipt-pick-peek-item-cat-0').textContent).toBe('Eating out › Treats'));
+    expect(screen.getByTestId('receipt-pick-peek-item-cat-1').textContent).toBe('Groceries › Vegetables');
+
+    // the shop's own list knows no space: the reader's answers
+    cleanup();
+    renderApp(`/connections/receipts/${RCP}`);
+    expect((await screen.findByTestId('receipt-item-cat-0', {}, { timeout: 5000 })).textContent).toBe('Groceries › Snacks');
+    expect(screen.getByTestId('receipt-item-cat-2').textContent).toBe('Groceries › Snacks');
   }, 30_000);
 });
 

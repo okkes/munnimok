@@ -100,6 +100,57 @@ public static class FcmTexts
         },
     };
 
+    public const string AccountHeld = "account-held";
+
+    private const string HeldJoined = "joined";
+    private const string HeldAttached = "attached";
+    private const string FromNameField = "fromName";
+    private const string SpaceNameField = "spaceName";
+    private const string NameSlot = "{name}";
+
+    /// <summary>q8: someone else connected an account the receiver holds with their own sign-in, or showed it in a space</summary>
+    private static readonly Dictionary<string, (string Joined, string Attached, string AnAccount)> AccountHeldTexts = new()
+    {
+        ["en"] = (
+            "{name} connected {account} with their own bank sign-in and holds it too now",
+            "{name} added {account} to \"{space}\"",
+            "an account"),
+        ["nl"] = (
+            "{name} heeft {account} met een eigen bankaanmelding verbonden en houdt de rekening nu ook",
+            "{name} heeft {account} toegevoegd aan \"{space}\"",
+            "een rekening"),
+        ["tr"] = (
+            "{name}, {account} hesabını kendi banka girişiyle bağladı ve artık hesabın sahiplerinden biri",
+            "{name}, {account} hesabını \"{space}\" alanına ekledi",
+            "bir hesap"),
+    };
+
+    public const string EventShared = "event-shared";
+
+    /// <summary>Someone put an event in a space the receiver is a member of; the event named, else "an event"</summary>
+    private static readonly Dictionary<string, (string Sentence, string AnEvent)> EventSharedTexts = new()
+    {
+        ["en"] = ("{name} shared \"{event}\" with \"{space}\"", "an event"),
+        ["nl"] = ("{name} heeft \"{event}\" gedeeld met \"{space}\"", "een evenement"),
+        ["tr"] = ("{name}, \"{event}\" etkinliğini \"{space}\" alanıyla paylaştı", "bir etkinlik"),
+    };
+
+    private static string EventSharedBody(JsonElement payload, string lang, string someone, string aSpace)
+    {
+        var (sentence, anEvent) = EventSharedTexts.GetValueOrDefault(lang, EventSharedTexts["en"]);
+        string Or(string name, string fallback) => Text(payload, name) is { Length: > 0 } value ? value : fallback;
+        return sentence.Replace(NameSlot, Or(FromNameField, someone)).Replace("{event}", Or("eventName", anEvent)).Replace("{space}", Or(SpaceNameField, aSpace));
+    }
+
+    private static string? AccountHeldBody(JsonElement payload, string lang, string someone, string aSpace)
+    {
+        var texts = AccountHeldTexts.GetValueOrDefault(lang, AccountHeldTexts["en"]);
+        var template = Text(payload, "kind") switch { HeldJoined => texts.Joined, HeldAttached => texts.Attached, _ => null };
+        if (template is null) return null;
+        string Or(string name, string fallback) => Text(payload, name) is { Length: > 0 } value ? value : fallback;
+        return template.Replace(NameSlot, Or(FromNameField, someone)).Replace("{account}", Or("accountName", texts.AnAccount)).Replace("{space}", Or(SpaceNameField, aSpace));
+    }
+
     /// <summary>The sentence for a split event's notice, or null for a kind this build does not word.</summary>
     private static string? SplitBody(JsonElement payload, string lang, string someone)
     {
@@ -111,7 +162,7 @@ public static class FcmTexts
         var texts = Split.GetValueOrDefault(lang) ?? Split["en"];
         if (!texts.TryGetValue(kind, out var template)) return null;
         var amount = $"{(Math.Abs(cents) / 100m).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)} {Str("currency", "")}".Trim();
-        return template.Replace("{name}", Str("fromName", someone)).Replace("{split}", Str("splitName", "")).Replace("{amount}", amount);
+        return template.Replace(NameSlot, Str(FromNameField, someone)).Replace("{split}", Str("splitName", "")).Replace("{amount}", amount);
     }
 
     private static readonly System.Text.RegularExpressions.Regex SpaceIdShape =
@@ -130,6 +181,8 @@ public static class FcmTexts
             NewTransactions => $"new-tx-{Shaped(SpaceIdShape, Text(payload, "spaceId"), "all")}",
             "split" => $"split-{SplitKind(payload)}-{Shaped(SplitIdShape, Text(payload, "splitId"), "")}",
             "friend-request" or "friend-accept" or "space-invite" or "space-join" or "member-removed" or "member-role" or "test" => type,
+            AccountHeld => Text(payload, "kind") is HeldJoined or HeldAttached ? $"{AccountHeld}-{Text(payload, "kind")}" : null,
+            EventShared => SplitIdShape.IsMatch(Text(payload, "eventId")) ? $"{EventShared}-{Text(payload, "eventId")}" : EventShared,
             _ => null,
         };
     }
@@ -157,7 +210,7 @@ public static class FcmTexts
         string Str(string name, string fallback) =>
             payload.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? fallback : fallback;
         string Social(string template) =>
-            template.Replace("{name}", Str("fromName", texts.Someone)).Replace("{space}", Str("spaceName", texts.ASpace));
+            template.Replace(NameSlot, Str(FromNameField, texts.Someone)).Replace("{space}", Str(SpaceNameField, texts.ASpace));
         string Role() => texts.Roles.GetValueOrDefault(Str("role", "")) ?? Str("role", "");
 
         var body = type switch
@@ -172,13 +225,15 @@ public static class FcmTexts
             "member-removed" => Social(texts.MemberRemoved),
             "member-role" => Social(texts.MemberRole).Replace("{role}", Role()),
             "split" => SplitBody(payload, lang, texts.Someone),
+            AccountHeld => AccountHeldBody(payload, lang, texts.Someone, texts.ASpace),
+            EventShared => EventSharedBody(payload, lang, texts.Someone, texts.ASpace),
             "test" => texts.Test,
             _ => null,
         };
         if (body is null) return null;
         // #551: a notification about one space wears its name as the title — the lock screen already says
         // "munni" above it; the social ones name their space in the sentence
-        var spaceName = Str("spaceName", "").Trim();
+        var spaceName = Str(SpaceNameField, "").Trim();
         var title = (type is NewTransactions or "test") && spaceName.Length > 0 ? spaceName : "munni";
         return (title, body);
     }

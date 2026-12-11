@@ -9,6 +9,9 @@ import { HlcClock } from '@/sync/hlc';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
+import { lineMark } from '@/domain/receiptLineCats';
+import { saveEvent } from '@/application/eventStore';
+import { setReviewReturn } from './reviewReturn';
 
 describe('ReviewScreen (demo identity)', () => {
   beforeEach(() => {
@@ -132,6 +135,7 @@ describe('ReviewScreen (demo identity)', () => {
     expect(screen.getByTestId('review-countertx-row').textContent).not.toContain('€5');
     expect(screen.queryByTestId('review-pick-warn')).toBeNull();
     expect(screen.getByTestId('review-bulk')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('review-bulk-toggle'));
 
     fireEvent.click(screen.getByTestId('review-confirm-btn'));
     const context = await screen.findByTestId('counter-queue-context', undefined, { timeout: 10_000 });
@@ -192,7 +196,7 @@ describe('ReviewScreen (demo identity)', () => {
     expect(screen.getByTestId('review-bulk-rw2')).toBeTruthy();
     expect(screen.getByTestId('review-bulk-rw3')).toBeTruthy();
 
-    fireEvent.click(screen.getByTestId('review-bulk-toggle'));
+    // nothing ticked: the confirm files this card alone
     fireEvent.click(screen.getByTestId('review-confirm-btn'));
     await waitFor(() => expect(screen.getByTestId('review-card-meta').textContent).toContain('3 January'), { timeout: 10_000 });
     await waitFor(() => expect(screen.getByTestId('review-bulk-toggle').getAttribute('aria-label')).toContain('1 similar'), { timeout: 10_000 });
@@ -583,13 +587,16 @@ describe('ReviewScreen (demo identity)', () => {
     }
 
     await waitFor(
-      () => expect(screen.getByTestId('review-bulk').textContent).toContain('2'),
+      () => expect(screen.getByTestId('review-bulk-toggle').getAttribute('aria-label')).toContain('2 similar'),
       { timeout: 5000 },
     );
     fireEvent.click(screen.getByTestId('review-bulk-expand'));
     const bulkList = await screen.findByTestId('review-bulk-list');
     expect(bulkList.className).toContain('overflow-y-auto');
-    expect(screen.getByTestId('review-bulk-bulk2')).toBeTruthy();
+    // nothing comes ticked: the sibling is ticked by hand
+    expect(screen.getByTestId('review-bulk').textContent).toContain('none selected');
+    fireEvent.click(screen.getByTestId('review-bulk-bulk2'));
+    await waitFor(() => expect(screen.getByTestId('review-bulk').textContent).toContain('Also apply to 1 similar'));
     fireEvent.click(screen.getByTestId('tx-row-bulk2'));
     await screen.findByTestId('review-bulk-detail');
     expect(screen.getByTestId('review-bulk-select-all')).toBeTruthy();
@@ -701,7 +708,7 @@ describe('ReviewScreen (demo identity)', () => {
 
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('seed-event'), { trackOutbox: false });
-    await repo.upsert('event', DEMO_SPACE_ID, 'ev-trip', { name: 'Ski trip', icon: 'party-popper' });
+    await saveEvent(repo, DEMO_SPACE_ID, 'ev-trip', { name: 'Ski trip', icon: 'party-popper' });
     for (const [id, day] of [['evt-a', '01'], ['evt-b', '02']] as const) {
       await repo.upsert('transaction', DEMO_SPACE_ID, id, {
         accountId: 'demo_main', date: `2020-01-${day}`, amountCents: -2000, currency: 'EUR',
@@ -710,6 +717,7 @@ describe('ReviewScreen (demo identity)', () => {
     }
     await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('APRES SKI BAR'), { timeout: 5000 });
     await screen.findByTestId('review-bulk');
+    fireEvent.click(screen.getByTestId('review-bulk-toggle'));
 
     fireEvent.click(screen.getByTestId('review-event-row'));
     fireEvent.click(await screen.findByTestId('review-event-ev-trip'));
@@ -909,6 +917,7 @@ describe('ReviewScreen (demo identity)', () => {
     }
     await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('PADEL CLUB'), { timeout: 10_000 });
     await screen.findByTestId('review-bulk');
+    fireEvent.click(screen.getByTestId('review-bulk-toggle'));
 
     fireEvent.change(screen.getByTestId('review-notes'), { target: { value: 'Court 4, with Jan' } });
     expect((await db.transactions.get('note-a'))?.notes).toBeUndefined();
@@ -922,7 +931,7 @@ describe('ReviewScreen (demo identity)', () => {
     db.close();
   }, 15_000);
 
-  it('#325: unticking every similar row swaps the zero count for the short none-selected line', async () => {
+  it('#325, #732: nothing ticked reads as the short none-selected line, never a zero count; a tick and an untick move between them', async () => {
     renderApp('/review');
     await screen.findByTestId('review-card');
     const db = new MunniDB('munni_demo');
@@ -934,14 +943,50 @@ describe('ReviewScreen (demo identity)', () => {
       merchant: first.merchant, catId: first.catId, needsReview: 1,
     });
     db.close();
-    await waitFor(() => expect(screen.getByTestId('review-bulk').textContent).toContain('Also apply to 1 similar'), { timeout: 10_000 });
-
-    fireEvent.click(screen.getByTestId('review-bulk-toggle'));
     await waitFor(() => expect(screen.getByTestId('review-bulk').textContent).toContain('Similar found — none selected'), { timeout: 10_000 });
     expect(screen.getByTestId('review-bulk').textContent).not.toContain('0 similar');
+
     fireEvent.click(screen.getByTestId('review-bulk-toggle'));
     await waitFor(() => expect(screen.getByTestId('review-bulk').textContent).toContain('Also apply to 1 similar'), { timeout: 10_000 });
+    fireEvent.click(screen.getByTestId('review-bulk-toggle'));
+    await waitFor(() => expect(screen.getByTestId('review-bulk').textContent).toContain('Similar found — none selected'), { timeout: 10_000 });
   }, 15_000);
+
+  it('#732: a card comes up with none of its similar payments ticked; a tick holds on that card only and files just that one', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revtick'), { trackOutbox: false });
+    const base = { accountId: 'demo_main', currency: 'EUR', merchant: 'Corner Bakery', catId: 'groceries', needsReview: 1 as const };
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'tk1', { ...base, date: '2026-01-02', amountCents: -310 });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'tk2', { ...base, date: '2026-01-03', amountCents: -320 });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'tk3', { ...base, date: '2026-01-04', amountCents: -330 });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'tk4', { ...base, date: '2026-01-05', amountCents: -340 });
+    seed.close();
+    cleanup();
+    renderApp('/review');
+    await waitFor(() => expect(screen.getByTestId('review-bulk-toggle').getAttribute('aria-label')).toContain('3 similar'), { timeout: 10_000 });
+    expect(screen.getByTestId('review-bulk').textContent).toContain('none selected');
+
+    fireEvent.click(screen.getByTestId('review-bulk-expand'));
+    await screen.findByTestId('review-bulk-list');
+    for (const id of ['tk2', 'tk3', 'tk4']) expect(screen.getByTestId(`review-bulk-${id}`).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByTestId('review-bulk-toggle').getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(screen.getByTestId('review-bulk-tk3'));
+    await waitFor(() => expect(screen.getByTestId('review-bulk').textContent).toContain('Also apply to 1 similar'));
+    expect(screen.getByTestId('review-bulk-tk3').getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+    await waitFor(() => expect(screen.getByTestId('review-card-meta').textContent).toContain('3 January'), { timeout: 10_000 });
+    // the next card's own similar payment is not ticked, whatever was ticked on the card before it
+    await waitFor(() => expect(screen.getByTestId('review-bulk-toggle').getAttribute('aria-label')).toContain('1 similar'), { timeout: 10_000 });
+    expect(screen.getByTestId('review-bulk').textContent).toContain('none selected');
+    const db = new MunniDB('munni_demo');
+    expect((await db.transactions.get('tk3'))?.needsReview).toBe(0);
+    expect((await db.transactions.get('tk4'))?.needsReview).toBe(1);
+    db.close();
+  }, 30_000);
 
   it('NO restrictions on a split: even the same special kind twice lands (#126 r7)', async () => {
     renderApp('/review');
@@ -1376,6 +1421,22 @@ describe('ReviewScreen (demo identity)', () => {
     expect((screen.getByTestId('review-confirm-btn') as HTMLButtonElement).disabled).toBe(false);
   }, 15_000);
 
+  it('#275: back from creating a category, the walk keeps its skipped card and reopens the editor on the card it left', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const deck = (await db.transactions.filter((row) => row.needsReview === 1 && row.spaceId === DEMO_SPACE_ID).toArray())
+      .sort((a, b) => a.date.localeCompare(b.date));
+    db.close();
+    expect(deck.length).toBeGreaterThan(1);
+    setReviewReturn({ skippedIds: [deck[0].id], txId: deck[1].id, reopenCats: true });
+    cleanup();
+    renderApp('/review');
+    await screen.findByTestId('part-cats-editor', {}, { timeout: 10_000 });
+    expect(screen.getByTestId('review-card-title').textContent).toContain(deck[1].merchant);
+  }, 15_000);
+
   it('skip moves on and the skipped pile can be revisited', async () => {
     renderApp('/review');
     await screen.findByTestId('review-card');
@@ -1606,6 +1667,42 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     db.close();
   }, 25_000);
 
+  it('#733: a search and a shop chip set in the receipt sheet are gone on the next card — after Skip and after Confirm', async () => {
+    await seedShopsAndCard();
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('Amazon.nl'), { timeout: 5000 });
+    const narrowAndClose = async () => {
+      fireEvent.click(screen.getByTestId('review-receipt-row'));
+      await screen.findByTestId('review-receipt-sheet');
+      fireEvent.click(screen.getByTestId('review-receipt-party-coolblue'));
+      fireEvent.change(screen.getByTestId('review-receipt-search'), { target: { value: 'cool' } });
+      expect(screen.getByTestId('review-receipt-party-coolblue').getAttribute('aria-pressed')).toBe('true');
+      fireEvent.keyDown(window, { key: 'Escape' });
+    };
+    const expectUnfiltered = async () => {
+      fireEvent.click(screen.getByTestId('review-receipt-row'));
+      await screen.findByTestId('review-receipt-sheet');
+      expect((screen.getByTestId('review-receipt-search') as HTMLInputElement).value).toBe('');
+      expect(screen.getByTestId('review-receipt-party-all').getAttribute('aria-pressed')).toBe('true');
+      expect(screen.getByTestId('review-receipt-party-coolblue').getAttribute('aria-pressed')).toBe('false');
+      fireEvent.keyDown(window, { key: 'Escape' });
+    };
+
+    await narrowAndClose();
+    const first = screen.getByTestId('review-card-meta').textContent;
+    fireEvent.click(screen.getByTestId('review-skip-btn'));
+    await waitFor(() => expect(screen.getByTestId('review-card-meta').textContent).not.toBe(first), { timeout: 10_000 });
+    await expectUnfiltered();
+
+    await narrowAndClose();
+    const second = screen.getByTestId('review-card-meta').textContent;
+    await waitFor(() => expect((screen.getByTestId('review-confirm-btn') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+    await waitFor(() => expect(screen.getByTestId('review-card-meta').textContent).not.toBe(second), { timeout: 10_000 });
+    await expectUnfiltered();
+  }, 30_000);
+
   it('left alone, the suggestion is attached by the confirm; "No receipt" leaves the card without one', async () => {
     await seedShopsAndCard();
     renderApp('/review');
@@ -1625,24 +1722,18 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     const seed = new MunniDB('munni_demo');
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revfile'), { trackOutbox: false });
     const { receiptLinkId } = await import('@/domain/feedIds');
-    // the Amazon receipt's lines — and an older photo whose coffee beans the person filed under Coffee
+    // the Amazon receipt's lines, the reader's answer on the beans
+    const beans = { name: 'Koffiebonen 1 kg', totalCents: 4000 };
     await seedRepo.upsert('receipt', AMZ_FEED, AMAZON, {
-      items: [
-        { name: 'Koffiebonen 1 kg', totalCents: 4000 },
-        { name: 'USB-C kabel', totalCents: 1956 },
-      ],
-    });
-    await seedRepo.upsert('receipt', DEMO_SPACE_ID, 'older_photo', { source: 'photo', date: '2025-12-01', totalCents: 4000, items: [{ name: 'koffiebonen 1 KG', totalCents: 4000 }] });
-    await seedRepo.upsert('receiptLink', DEMO_SPACE_ID, receiptLinkId(DEMO_SPACE_ID, 'older_photo'), {
-      receiptId: 'older_photo', feedSpaceId: DEMO_SPACE_ID, txId: 'dm101', auto: 0,
-      picks: { dm101: [{ line: 0, catId: 'coffee', amountCents: 4000 }] },
+      items: [beans, { name: 'USB-C kabel', totalCents: 1956 }],
+      lineCats: { '0': { of: lineMark(beans), s: 'cat', k: 'coffee', v: 'c1' } },
     });
     seed.close();
 
     renderApp('/review');
     await screen.findByTestId('review-card');
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('suggested'), { timeout: 5000 });
-    // the beans as the person filed beans before, the cable under what the card suggested anyway
+    // the beans as the reader answered, the cable under what the card suggested anyway
     // #711: each row says its main too, and the rest under Groceries › Other reads as Groceries
     await waitFor(() => expect(screen.getByTestId('review-cats').textContent).toMatch(/Coffee & Cafés · Eating out/));
     expect(screen.getByTestId('review-cats').textContent).toMatch(/Groceries/);
@@ -1668,7 +1759,8 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     await seedShopsAndCard();
     const seed = new MunniDB('munni_demo');
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revfile2'), { trackOutbox: false });
-    await seedRepo.upsert('receipt', AMZ_FEED, AMAZON, { items: [{ name: 'Koffiebonen 1 kg', totalCents: 5956, catId: 'coffee' }] });
+    const beans = { name: 'Koffiebonen 1 kg', totalCents: 5956 };
+    await seedRepo.upsert('receipt', AMZ_FEED, AMAZON, { items: [beans], lineCats: { '0': { of: lineMark(beans), s: 'cat', k: 'coffee', v: 'c1' } } });
     seed.close();
 
     renderApp('/review');
@@ -1895,12 +1987,14 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     await screen.findByTestId('review-card');
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('Amazon.nl'), { timeout: 5000 });
     await screen.findByTestId('review-bulk', {}, { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('review-bulk-toggle'));
     fireEvent.click(screen.getByTestId('review-confirm-btn'));
 
     const context = await screen.findByTestId('receipt-queue-context', {}, { timeout: 8000 });
     expect(context.textContent).toContain('1/1');
     expect(screen.getByTestId('review-card').getAttribute('data-held')).toBe('1');
-    fireEvent.click(screen.getByTestId(`receipt-queue-pick-${SECOND}`));
+    // the receipts on offer are read apart from the queue's header: they may land a moment after it
+    fireEvent.click(await screen.findByTestId(`receipt-queue-pick-${SECOND}`, {}, { timeout: 5000 }));
     fireEvent.click(await screen.findByTestId('receipt-queue-peek-attach'));
     await waitFor(() => expect(screen.queryByTestId('receipt-queue-context')).toBeNull(), { timeout: 5000 });
     const db = new MunniDB('munni_demo');
@@ -2008,6 +2102,10 @@ describe('reimbursements on the review card', () => {
     expect(screen.getByTestId('review-reimb-row').textContent).toContain('1 picked');
     expect(screen.getByTestId('review-reimb-row').textContent).toContain('linked when you confirm');
     expect(screen.getByTestId('review-reimb-staged-rb-cred').textContent).toMatch(/€12\.00/);
+    // #717: the pick names its day, and the card's amount already reads what the pick makes of it
+    expect(screen.getByTestId('review-reimb-staged-day-rb-cred').textContent).toBe('Wed 4 Mar');
+    expect(screen.getByTestId('review-card-amount').firstChild?.textContent).toBe('-€8.00');
+    expect(screen.getByTestId('review-card-gross').textContent).toBe('-€20.00');
     const db = new MunniDB('munni_demo');
     expect((await db.transactions.get('rb-exp'))?.reimbursements ?? null).toBeNull();
 
@@ -2038,10 +2136,16 @@ describe('reimbursements on the review card', () => {
     await pickInPicker('rc-exp', 'CONCERTTICKETS');
     await waitFor(() => expect(screen.getByTestId('review-category-chip').textContent).toContain('Received reimbursement'));
     expect(screen.getByTestId('review-reimb-staged-rc-exp').textContent).toMatch(/€15\.00/);
+    // #717: money that pays an expense back in full reads nothing left on its card the moment it is picked
+    expect(screen.getByTestId('review-reimb-staged-day-rc-exp').textContent).toBe('Thu 27 Feb');
+    expect(screen.getByTestId('review-card-amount').firstChild?.textContent).toBe('€0.00');
+    expect(screen.getByTestId('review-card-gross').textContent).toBe('+€15.00');
 
     fireEvent.click(screen.getByTestId('review-reimb-unstage-rc-exp'));
     await waitFor(() => expect(screen.queryByTestId('review-reimb-staged-rc-exp')).toBeNull());
     expect(screen.getByTestId('review-reimb-row').textContent).toContain('Link the expense it pays back');
+    expect(screen.getByTestId('review-card-amount').textContent).toBe('+€15.00');
+    expect(screen.queryByTestId('review-card-gross')).toBeNull();
 
     fireEvent.click(screen.getByTestId('review-reimb-row'));
     await pickInPicker('rc-exp', 'CONCERTTICKETS');
@@ -2052,6 +2156,36 @@ describe('reimbursements on the review card', () => {
     const db = new MunniDB('munni_demo');
     expect((await db.transactions.get('rc-exp'))?.reimbursements ?? null).toBeNull();
     expect((await db.transactions.get('rc-cred'))?.needsReview).toBe(1);
+    db.close();
+  }, 25_000);
+
+  it('#717: the card reads what its pick makes of it before Confirm — 20.00 back on a 50.00 expense leaves 30.00, an incoming 20.00 paying back 20.00 leaves 0.00; nothing is written', async () => {
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await seedRows({
+      'rn-exp': { date: '2020-04-01', amountCents: -5000, merchant: 'BIKESHOP', catId: 'restaurants', needsReview: 1 },
+      'rn-cred': { date: '2020-04-02', amountCents: 2000, merchant: 'KIMPAYSBACK', catId: 'uncategorized', needsReview: 1 },
+      'rn-old': { date: '2020-03-20', amountCents: -2000, merchant: 'CONCERTDUO', catId: 'restaurants', needsReview: 0 },
+    });
+    await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('BIKESHOP'), { timeout: 5000 });
+    expect(screen.getByTestId('review-card-amount').textContent).toBe('-€50.00');
+
+    fireEvent.click(screen.getByTestId('review-reimb-row'));
+    await pickInPicker('rn-cred', 'KIMPAYSBACK');
+    await waitFor(() => expect(screen.getByTestId('review-card-amount').firstChild?.textContent).toBe('-€30.00'));
+    expect(screen.getByTestId('review-card-gross').textContent).toBe('-€50.00');
+    fireEvent.click(screen.getByTestId('review-skip-btn'));
+
+    await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('KIMPAYSBACK'), { timeout: 10_000 });
+    expect(screen.getByTestId('review-card-amount').textContent).toBe('+€20.00');
+    fireEvent.click(screen.getByTestId('review-reimb-row'));
+    await pickInPicker('rn-old', 'CONCERTDUO');
+    await waitFor(() => expect(screen.getByTestId('review-card-amount').firstChild?.textContent).toBe('€0.00'));
+    expect(screen.getByTestId('review-card-gross').textContent).toBe('+€20.00');
+
+    const db = new MunniDB('munni_demo');
+    expect((await db.transactions.get('rn-old'))?.reimbursements ?? null).toBeNull();
+    expect((await db.transactions.get('rn-exp'))?.reimbursements ?? null).toBeNull();
     db.close();
   }, 25_000);
 
@@ -2092,6 +2226,11 @@ describe('reimbursements on the review card', () => {
     await pickInPicker('rp-cred', 'ALEXPAYSBACK');
     await waitFor(() => expect(screen.getByTestId('deck-reimb-1-row').textContent).toContain('1 picked'));
     expect(screen.getByTestId('review-card').textContent).toContain('DINNERCLUB');
+    // #717: the part reads what the pick leaves of it, and the card the sum of its parts, as the list will
+    expect(screen.getByTestId('deck-amount-1').firstChild?.textContent).toBe('€0.00');
+    expect(screen.getByTestId('deck-amount-1').textContent).toContain('€10.00');
+    expect(screen.getByTestId('review-card-amount').firstChild?.textContent).toBe('-€20.00');
+    expect(screen.getByTestId('review-card-gross').textContent).toBe('-€30.00');
 
     fireEvent.click(screen.getByTestId('review-confirm-btn'));
     const db = new MunniDB('munni_demo');

@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MunniDB, identityDbName } from '@/db/schema';
 import { HlcClock } from './hlc';
+import { SPACE_UNBORN, SyncHttpError } from './backend';
 import type { PullResult, PushResult, SpaceHead, SyncBackend } from './backend';
 import type { Op } from './merge';
 import { backgroundPull, flushOutbox, readSwSession } from './swSync';
@@ -157,6 +158,29 @@ describe('service-worker background sync', () => {
     expect([...hlcs].sort((a, b) => a.localeCompare(b))).toEqual(hlcs);
 
     expect(await flushOutbox({ backend, session: SESSION })).toBe(0);
+  });
+
+  it('an event’s scope goes after the spaces; one the server cannot take yet keeps its ops for the app and holds up nothing', async () => {
+    const db = new MunniDB(identityDbName(SESSION.identityKey));
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('dev'), { trackOutbox: true });
+    await repo.upsert('eventInfo', 'ev-trip', 'trip', { name: 'Trip' });
+    await repo.upsert('eventInfo', 'ev-fair', 'fair', { name: 'Fair' });
+    await repo.upsert('space', 'sp1', 'sp1', { name: 'Home', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    db.close();
+
+    const backend = new FakeBackend();
+    const push = backend.push.bind(backend);
+    backend.push = async (spaceId, clientId, ops) => {
+      if (spaceId === 'ev-fair') throw new SyncHttpError(409, undefined, SPACE_UNBORN);
+      return push(spaceId, clientId, ops);
+    };
+    expect(await flushOutbox({ backend, session: SESSION })).toBe(2);
+    expect(backend.pushed.map((p) => p.spaceId)).toEqual(['sp1', 'ev-trip']);
+    const reopened = new MunniDB(identityDbName(SESSION.identityKey));
+    expect((await reopened.outbox.toArray()).map((o) => o.spaceId)).toEqual(['ev-fair']);
+    reopened.close();
   });
 
   it('#505: leaves a space this identity only reads to the app, which undoes and tells', async () => {

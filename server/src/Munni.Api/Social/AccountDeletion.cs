@@ -23,6 +23,7 @@ public sealed class AccountDeletion(
 
         // shared spaces leave-and-archive, so other members keep readable history
         var survivingSpaceIds = await LeaveOrDeleteSpacesAsync(db, user.Id);
+        await LeaveEventScopesAsync(db, user.Id);
 
         // 4 · bank feeds: one someone else still covers lives on — a co-owner's own
         //     consent, or a surviving shared space that reads it (decision ①); the rest go
@@ -87,6 +88,21 @@ public sealed class AccountDeletion(
         return survivingSpaceIds;
     }
 
+    /// an event other people's spaces link stays theirs, without the person's name on it; one no space links was only
+    /// ever the person's to reach, and goes
+    private static async Task LeaveEventScopesAsync(AppDbContext db, Guid userId)
+    {
+        foreach (var link in await db.SpaceEventLinks.Where(l => l.AttachedBy == userId).ToListAsync()) link.AttachedBy = null;
+        foreach (var scope in await db.EventSpaces.Where(e => e.CreatedBy == userId).ToListAsync())
+        {
+            if (db.Entry(scope).State == EntityState.Deleted) continue;
+            scope.CreatedBy = null;
+            if (await Events.EventScopes.HasLinkAsync(db, scope.Id)) continue;
+            await Events.EventScopes.SealAsync(db, scope.Id);
+            await DeleteSpaceDataAsync(db, scope.Id);
+        }
+    }
+
     private static async Task LeaveFeedsAsync(AppDbContext db, Guid userId, List<string> survivingSpaceIds)
     {
         var coOwned = await db.FeedOwners.Where(o => o.UserId == userId).Select(o => o.FeedSpaceId).ToListAsync();
@@ -131,8 +147,13 @@ public sealed class AccountDeletion(
 
     private static async Task DeleteSpaceDataAsync(AppDbContext db, string spaceId)
     {
+        // an event this space was the last space of goes along; the others lose the space's link by an op
+        foreach (var scope in await Events.EventScopes.UnlinkSpaceAsync(db, spaceId)) await DeleteSpaceDataAsync(db, scope);
         db.EntityRows.RemoveRange(await db.EntityRows.Where(r => r.SpaceId == spaceId).ToListAsync());
-        db.SyncOps.RemoveRange(await db.SyncOps.Where(o => o.SpaceId == spaceId).ToListAsync());
+        await Shopping.ReceiptProvenances.ForgetSpaceAsync(db, spaceId);
+        // an op written in this same deletion is not in the database yet
+        await db.SyncOps.Where(o => o.SpaceId == spaceId).LoadAsync();
+        db.SyncOps.RemoveRange(db.SyncOps.Local.Where(o => o.SpaceId == spaceId).ToList());
         db.SpaceInvites.RemoveRange(await db.SpaceInvites.Where(i => i.SpaceId == spaceId).ToListAsync());
         db.SpaceAccountLinks.RemoveRange(await db.SpaceAccountLinks.Where(l => l.SpaceId == spaceId).ToListAsync());
         await Accounts.StoreLinkEndpoints.RemoveForSpaceAsync(db, spaceId);

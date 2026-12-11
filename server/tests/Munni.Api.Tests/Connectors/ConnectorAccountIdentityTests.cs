@@ -40,7 +40,7 @@ public class ConnectorAccountIdentityTests(ConnectorApiFactory factory) : IClass
     }
 
     [Fact]
-    public async Task A_wallet_a_new_consent_reaches_lands_on_the_account_the_earlier_consent_filed_and_retires_it()
+    public async Task A_wallet_a_new_consent_reaches_lands_on_the_account_the_earlier_consent_filed_and_waits_beside_it()
     {
         var userId = await UserAsync("identity-reconnect");
         factory.Write(db => db.ConnectorSessions.AddRange(
@@ -54,15 +54,15 @@ public class ConnectorAccountIdentityTests(ConnectorApiFactory factory) : IClass
         var old = factory.Read(db => db.ConnectorAccountRefs.Single(a => a.Id == "acc_id_old"));
         await ingest.IngestAsync(userId, Consent, "Mock", "conn-id-new", "account", [Wallet("acc_id_new", "uid-new", "hash-paypal")], ct);
 
-        var refs = factory.Read(db => db.ConnectorAccountRefs.Where(a => a.UserId == userId).ToList());
-        var fresh = Assert.Single(refs);
-        Assert.Equal("acc_id_new", fresh.Id);
+        var fresh = factory.Read(db => db.ConnectorAccountRefs.Single(a => a.Id == "acc_id_new"));
         Assert.Equal(old.AccountRef, fresh.AccountRef);
         Assert.Equal(old.FeedSpaceId, fresh.FeedSpaceId);
         Assert.Equal(old.AccountEntityId, fresh.AccountEntityId);
         Assert.Equal("hash-paypal", fresh.Identity);
-        // the identity proves the account is the same one: the session the reconnect left behind goes, with its references
-        Assert.Equal(["ses_id_new"], factory.Read(db => db.ConnectorSessions.Where(s => s.UserId == userId).Select(s => s.Id).ToList()));
+        // the identity proves the account is the same one: the second consent is its standby, the first stays its primary
+        Assert.Equal(["ses_id_new", "ses_id_old"], factory.Read(db => db.ConnectorSessions.Where(s => s.UserId == userId).Select(s => s.Id).OrderBy(id => id).ToList()));
+        var roles = factory.Read(db => db.AccountSources.Where(s => s.AccountEntityId == old.AccountEntityId).ToDictionary(s => s.ConnectionId!, s => s.Role));
+        Assert.Equal((Munni.Api.Accounts.SourceRoles.Primary, Munni.Api.Accounts.SourceRoles.Standby), (roles["conn-id-old"], roles["conn-id-new"]));
     }
 
     [Fact]

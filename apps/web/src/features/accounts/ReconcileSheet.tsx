@@ -2,7 +2,7 @@ import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useEffect, useState } from 'react';
 import { useLang } from '@/i18n';
 import { useData } from '@/app/data';
-import { MergeNeedsConnection, applyMerge, applyReconcile, planAccounts } from '@/application/reconcile';
+import { applyReconcile, planAccounts } from '@/application/reconcile';
 import type { ReconcileResult } from '@/application/reconcile';
 import type { ReconcilePlan } from '@/domain/reconcile';
 import type { TransactionRow } from '@/db/types';
@@ -32,23 +32,20 @@ export function ReconcileSheet({
   open,
   onOpenChange,
   accountIds,
-  merge,
 }: Readonly<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
   accountIds: string[];
-  /** #311: the pair to MERGE: the imported account dissolves into the bank one; absent = in-place reconcile */
-  merge?: { importedAccountId: string; bankAccountId: string };
 }>) {
   const { t, lang } = useLang();
-  const { store, repo, spaceId, engine } = useData();
+  const { store, repo, spaceId } = useData();
   const [plan, setPlan] = useState<ReconcilePlan | null>(null);
   const [ignored, setIgnored] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ReconcileResult | null>(null);
   // #311: the (usually long) match list starts folded so the mismatch section is in reach
   const [matchesOpen, setMatchesOpen] = useState(false);
-  const [failed, setFailed] = useState<'server' | 'other' | null>(null);
+  const [failed, setFailed] = useState(false);
   // #311: nothing auto-matches: the sheet first asks whether the two sources are the same account
   const [step, setStep] = useState<'ask' | 'review'>('ask');
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
@@ -58,7 +55,7 @@ export function ReconcileSheet({
     setResult(null);
     setIgnored(new Set());
     setMatchesOpen(false);
-    setFailed(null);
+    setFailed(false);
     setStep('ask');
     setProgress(null);
     void planAccounts(store, accountIds).then(setPlan);
@@ -76,18 +73,14 @@ export function ReconcileSheet({
   const confirm = async () => {
     if (!plan || busy) return;
     setBusy(true);
-    setFailed(null);
+    setFailed(false);
     setProgress(null);
     try {
       const tick = (done: number, total: number) => setProgress({ done, total });
-      setResult(
-        merge
-          ? await applyMerge(store, repo, spaceId, merge, plan, ignored, { onProgress: tick, syncing: !!engine })
-          : await applyReconcile(store, repo, spaceId, plan, ignored, tick),
-      );
-    } catch (err) {
+      setResult(await applyReconcile(store, repo, spaceId, plan, ignored, tick));
+    } catch {
       // dying silently read as "nothing happens" (#311)
-      setFailed(err instanceof MergeNeedsConnection ? 'server' : 'other');
+      setFailed(true);
     } finally {
       setBusy(false);
       setProgress(null);
@@ -96,8 +89,7 @@ export function ReconcileSheet({
 
   const dropping = plan ? plan.matches.length + plan.mismatched.length : 0;
   const judged = dropping + (plan?.guarded.length ?? 0);
-  // #311: a merge with nothing overlapping is still real work: the imported history moves onto the bank account
-  const workable = judged > 0 || (!!merge && (plan?.kept.length ?? 0) > 0);
+  const workable = judged > 0;
 
   return (
     <Sheet
@@ -114,11 +106,11 @@ export function ReconcileSheet({
         <div className="flex flex-col items-center gap-3 pt-4 text-center" data-testid="reconcile-done">
           <Icon name="check-circle-outline" size={40} color="var(--m-accent)" />
           <p className="text-[14px] text-ink-2">
-            {t(merge ? 'reconcile.mergeDone' : 'reconcile.done', { migrated: result.migrated, removed: result.removed })}
+            {t('reconcile.done', { migrated: result.migrated, removed: result.removed })}
           </p>
           {result.guarded > 0 && (
             <p className="text-[13px] text-ink-3" data-testid="reconcile-done-guarded">
-              {t(merge ? 'reconcile.mergeGuarded' : 'reconcile.guarded', { n: result.guarded })}
+              {t('reconcile.guarded', { n: result.guarded })}
             </p>
           )}
           <Button variant="outline" data-testid="reconcile-close" onClick={() => onOpenChange(false)}>
@@ -137,11 +129,11 @@ export function ReconcileSheet({
           <div className="flex items-start gap-3">
             <Icon name="source-merge" size={22} color="var(--m-accent)" />
             <p className="text-[13px] leading-relaxed text-ink-2">
-              {t(merge ? 'reconcile.mergeAskBody' : 'reconcile.askBody', { n: judged })}
+              {t('reconcile.askBody', { n: judged })}
             </p>
           </div>
           <Button data-testid="reconcile-ask-go" onClick={() => setStep('review')}>
-            {t(merge ? 'reconcile.mergeAskGo' : 'reconcile.askGo')}
+            {t('reconcile.askGo')}
           </Button>
           <Button variant="outline" data-testid="reconcile-ask-later" onClick={() => onOpenChange(false)}>
             {t('reconcile.askLater')}
@@ -225,19 +217,19 @@ export function ReconcileSheet({
 
           {plan.guarded.length > 0 && (
             <p className="px-1 text-[11px] text-ink-3" data-testid="reconcile-guarded">
-              {t(merge ? 'reconcile.mergeGuarded' : 'reconcile.guarded', { n: plan.guarded.length })}
+              {t('reconcile.guarded', { n: plan.guarded.length })}
             </p>
           )}
 
           {plan.kept.length > 0 && (
             <p className="px-1 text-[11px] text-ink-4" data-testid="reconcile-kept">
-              {t(merge ? 'reconcile.mergeKept' : 'reconcile.kept', { n: plan.kept.length })}
+              {t('reconcile.kept', { n: plan.kept.length })}
             </p>
           )}
 
           {failed && (
             <p className="rounded-card bg-negative-soft px-3 py-2 text-[12px] text-ink" data-testid="reconcile-failed">
-              {t(failed === 'server' ? 'reconcile.mergeNeedsServer' : 'reconcile.failed')}
+              {t('reconcile.failed')}
             </p>
           )}
           {busy && progress && (
@@ -246,7 +238,7 @@ export function ReconcileSheet({
             </p>
           )}
           <Button variant="danger" data-testid="reconcile-confirm" disabled={busy} onClick={() => void confirm()}>
-            {merge ? t('reconcile.mergeConfirm') : t('reconcile.confirm', { n: dropping })}
+            {t('reconcile.confirm', { n: dropping })}
           </Button>
         </div>
       )}

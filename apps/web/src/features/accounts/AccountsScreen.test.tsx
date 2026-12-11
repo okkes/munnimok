@@ -186,10 +186,12 @@ describe('AccountsScreen (demo identity)', () => {
     fireEvent.change(await screen.findByTestId('brandpicker-search'), { target: { value: 'netflix' } });
     fireEvent.click(await screen.findByTestId('brandpicker-netflix'));
     await waitFor(() => expect(screen.getByTestId('attach-change-icon').querySelector('img')).toBeTruthy());
+    // the list read the account anew: the open sheet still knows the person holds it
+    expect(screen.getByTestId('attach-merge')).toBeTruthy();
     fetchMock.mockRestore();
   }, 15_000);
 
-  it('an unattached account wears a quiet badge on its own row', async () => {
+  it('an unattached account wears a quiet badge and the number it states on its own row', async () => {
     indexedDB.deleteDatabase(USER_TEST_DB);
     const { MunniDB } = await import('@/db/schema');
     const { Repo } = await import('@/db/repo');
@@ -218,6 +220,36 @@ describe('AccountsScreen (demo identity)', () => {
     });
 
     expect(await screen.findByTestId('account-unattached-feedacct-1', {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.getByTestId('account-number-feedacct-1').textContent).toBe('NL69INGB0123456789');
+  }, 15_000);
+
+  it('an account from a connection made on this screen is the person’s own at once: its sheet offers the merge', async () => {
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('account', 'feed-1', 'feedacct-1', { name: 'Wallet', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 5000 });
+    db.close();
+
+    // the list of feeds was read before the connection existed: only a second ask names its feed
+    let asked = 0;
+    renderAppAsUser('/accounts', {
+      spaces: [{ id: 's-user', name: 'Personal' }],
+      api: {
+        'GET /health': () => ({ status: 'ok', capabilities: {}, protocol: CLIENT_PROTOCOL, minClientProtocol: 1 }),
+        'GET /me/spaces': () => ['s-user', 'feed-1'],
+        'GET /me/feeds': () => {
+          asked += 1;
+          return asked === 1 ? [] : [{ feedSpaceId: 'feed-1' }];
+        },
+      },
+    });
+
+    fireEvent.click(await screen.findByTestId('account-row-feedacct-1', {}, { timeout: 5000 }));
+    expect(await screen.findByTestId('attach-merge', {}, { timeout: 5000 })).toBeTruthy();
   }, 15_000);
 
   it('#318: a link-less account doors into "Attach to {space}" — the intent pre-aims the space attach sheet', async () => {
@@ -557,6 +589,52 @@ describe('AccountsScreen (demo identity)', () => {
     await waitFor(() => expect(deleted).toBe(true), { timeout: 5000 });
     await waitFor(() => expect(screen.queryByTestId('account-row-feedacct-1')).toBeNull(), { timeout: 5000 });
   }, 15_000);
+
+  it('q8: one of several holders is told only their own part goes, and the device leaves the place of the account in its spaces to the server; the last holder is told it goes for everyone', async () => {
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('account', 'feed-1', 'feedacct-1', { name: 'Joint ING', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 5000, iban: 'NL00TEST0123456789' });
+    await repo.upsert('accountLink', 's-user', 'link-1', { feedSpaceId: 'feed-1', accountId: 'feedacct-1', type: 'checking' });
+    db.close();
+
+    let othersHold = true;
+    let deleted = 0;
+    const api = {
+      'GET /health': () => ({ status: 'ok', capabilities: {}, protocol: CLIENT_PROTOCOL, minClientProtocol: 1 }),
+      'GET /me/spaces': () => ['s-user', 'feed-1'],
+      'GET /me/feeds': () => [{ feedSpaceId: 'feed-1', accountRef: 'NL00TEST0123456789', othersHold }],
+      'DELETE /me/feeds/feed-1': () => {
+        deleted++;
+        return { erased: !othersHold };
+      },
+    };
+    renderAppAsUser('/accounts', { spaces: [{ id: 's-user', name: 'Personal' }], api });
+
+    fireEvent.click(await screen.findByTestId('account-row-feedacct-1', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('attach-delete'));
+    await screen.findByText(/Someone else also holds this account/, {}, { timeout: 5000 });
+    expect(screen.getByText('Remove your connection?')).toBeTruthy();
+    fireEvent.click(await screen.findByText('Remove my connection'));
+    await waitFor(() => expect(deleted).toBe(1), { timeout: 5000 });
+    await waitFor(() => expect(screen.queryByText(/Someone else also holds this account/)).toBeNull(), { timeout: 5000 });
+
+    const after = new MunniDB(USER_TEST_DB);
+    await waitFor(async () => expect((await after.activities.toArray()).map((row) => row.kind)).toContain('accountDisconnect'), { timeout: 5000 });
+    expect((await after.accountLinks.get('link-1'))?.deleted).toBe(0);
+    expect((await after.accounts.get('feedacct-1'))?.deleted).toBe(0);
+    after.close();
+
+    othersHold = false;
+    fireEvent.click(await screen.findByTestId('account-row-feedacct-1', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('attach-delete'));
+    expect(await screen.findByText(/You are the only one who holds this account/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.getByText('Delete this account?')).toBeTruthy();
+  }, 25_000);
 
   it('#185: a slow feed delete narrates its server stage in the busy note', async () => {
     indexedDB.deleteDatabase(USER_TEST_DB);
@@ -1439,7 +1517,7 @@ describe('reconcile suggestion (master plan: linked is the truth)', () => {
     check.close();
   }, 20_000);
 
-  it('#238: a merge the server cannot take says so and changes nothing — the space keeps the imported account', async () => {
+  it('#238: an account kept apart on purpose is offered for no merge and says so; a bank’s older file history asks no reconcile', async () => {
     indexedDB.deleteDatabase(USER_TEST_DB);
     const { MunniDB } = await import('@/db/schema');
     const { Repo } = await import('@/db/repo');
@@ -1447,34 +1525,37 @@ describe('reconcile suggestion (master plan: linked is the truth)', () => {
     const { HlcClock } = await import('@/sync/hlc');
     const db = new MunniDB(USER_TEST_DB);
     const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
-    const account = { type: 'checking' as const, currency: 'EUR', balanceCents: 0, iban: 'NL69INGB0123456789' };
-    await repo.upsert('account', 'feed-1', 'bank-1', { ...account, name: 'ING Betaal', source: 'connector' });
-    await repo.upsert('account', 'feed-1', 'file-1', { ...account, name: 'ING export', source: 'camt053' });
-    const raw = { currency: 'EUR', needsReview: 1 as const };
-    await repo.upsert('transaction', 'feed-1', 'B1', { ...raw, accountId: 'bank-1', date: '2026-06-01', amountCents: -100, merchant: 'X', importRef: 'REF-1' });
-    await repo.upsert('transaction', 'feed-1', 'F1', { ...raw, accountId: 'file-1', date: '2025-06-01', amountCents: -700, merchant: 'OLD', importRef: 'ing:x:1' });
-    await repo.upsert('accountLink', 's-user', 'link-1', { feedSpaceId: 'feed-1', accountId: 'file-1', historyFrom: '2020-01-01' });
+    const raw = { currency: 'EUR', needsReview: 1 as const, amountCents: -700, merchant: 'X' };
+    for (const [feed, n, iban] of [['feed-1', 1, 'NL00TEST0000000001'], ['feed-2', 2, 'NL00TEST0000000002']] as const) {
+      const account = { type: 'checking' as const, currency: 'EUR', balanceCents: 0, iban };
+      await repo.upsert('account', feed, `bank-${n}`, { ...account, name: `Bank ${n}`, source: 'connector' });
+      await repo.upsert('account', feed, `file-${n}`, { ...account, name: `Export ${n}`, source: 'camt053', ...(n === 1 ? { keptApart: 1 as const } : {}) });
+      await repo.upsert('transaction', feed, `B${n}`, { ...raw, accountId: `bank-${n}`, date: '2026-06-01', importRef: `REF-${n}` });
+      await repo.upsert('transaction', feed, `F${n}`, { ...raw, accountId: `file-${n}`, date: '2025-06-01', importRef: `ing:x:${n}` });
+    }
+    // the older history a file added to the bank's own account lies before its first row
+    await repo.upsert('account', 'feed-3', 'bank-3', { type: 'checking', currency: 'EUR', balanceCents: 0, iban: 'NL00TEST0000000003', name: 'Bank 3', source: 'connector' });
+    await repo.upsert('transaction', 'feed-3', 'B3', { ...raw, accountId: 'bank-3', date: '2026-06-01', importRef: 'REF-3' });
+    await repo.upsert('transaction', 'feed-3', 'O3', { ...raw, accountId: 'bank-3', date: '2026-05-01', importRef: 'ing:y:1', importBatchId: 'batch-3' });
     db.close();
 
+    const feeds = ['feed-1', 'feed-2', 'feed-3'];
     renderAppAsUser('/accounts', {
       spaces: [{ id: 's-user', name: 'Personal' }],
       api: {
         'GET /health': () => ({ status: 'ok', capabilities: {}, protocol: CLIENT_PROTOCOL, minClientProtocol: 1 }),
-        'GET /me/spaces': () => ['s-user', 'feed-1'],
-        'GET /me/feeds': () => [{ feedSpaceId: 'feed-1' }],
-        'GET /spaces/s-user/accounts': () => [{ id: 'srv-1', feedSpaceId: 'feed-1', accountId: 'file-1', historyFrom: '2020-01-01', type: 'checking' }],
+        'GET /me/spaces': () => ['s-user', ...feeds],
+        'GET /me/feeds': () => feeds.map((feedSpaceId) => ({ feedSpaceId })),
       },
     });
-    fireEvent.click(await screen.findByTestId('account-reconcile-file-1', {}, { timeout: 5000 }));
-    fireEvent.click(await screen.findByTestId('reconcile-ask-go', {}, { timeout: 5000 }));
-    fireEvent.click(await screen.findByTestId('reconcile-confirm', {}, { timeout: 5000 }));
+    await screen.findByTestId('account-merge-offer-file-2', {}, { timeout: 5000 });
+    expect(screen.queryByTestId('account-merge-offer-file-1')).toBeNull();
+    expect(screen.queryByTestId('account-reconcile-bank-3')).toBeNull();
 
-    expect((await screen.findByTestId('reconcile-failed', {}, { timeout: 5000 })).textContent).toContain('could not switch your space');
-    const check = new MunniDB(USER_TEST_DB);
-    expect((await check.accounts.get('file-1'))?.deleted).toBe(0);
-    expect(await check.transactions.get('F1')).toMatchObject({ accountId: 'file-1', deleted: 0 });
-    expect((await check.accountLinks.get('link-1'))?.accountId).toBe('file-1');
-    check.close();
+    fireEvent.click(screen.getByTestId('account-row-file-1'));
+    expect((await screen.findByTestId('attach-kept-apart')).textContent).toContain('Kept apart on purpose');
+    // merging it by hand stays possible: the sheet's own door
+    expect(await screen.findByTestId('attach-merge')).toBeTruthy();
   }, 20_000);
 });
 
@@ -1582,5 +1663,69 @@ describe('AccountsScreen — the Connect door (#527)', () => {
     fireEvent.click(screen.getByTestId('bank-picker-munni'));
     fireEvent.click(await screen.findByTestId('conn-party-ing-nl'));
     expect(await screen.findByTestId('connect-form', {}, { timeout: 5000 })).toBeTruthy();
+  }, 20_000);
+});
+
+describe('an account two connections reach: one primary, one standby', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase(USER_TEST_DB);
+  });
+
+  it('the account’s sheet names the primary and the standby, and a standby is made primary after a confirmation', async () => {
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('account', 'feed-1', 'feedacct-1', {
+      name: 'Joint account',
+      type: 'checking',
+      source: 'connector',
+      provider: 'enablebanking',
+      connectionId: 'conn-eb',
+      currency: 'EUR',
+      balanceCents: 5000,
+      iban: 'NL00TEST0123456789',
+      sources: [
+        { id: 'src-eb', kind: 'aggregator', provider: 'enablebanking', connectionId: 'conn-eb', role: 'primary' },
+        { id: 'src-gc', kind: 'aggregator', provider: 'gocardless', connectionId: 'conn-gc', role: 'standby' },
+      ],
+    });
+    await repo.upsert('storeConn', 'feed-conns', 'conn-eb', { store: 'enablebanking', kind: 'bank', displayName: 'My bank login', connectedAt: '2026-01-01', status: 'ok' } as never);
+    db.close();
+
+    const asked: unknown[] = [];
+    renderAppAsUser('/accounts', {
+      spaces: [{ id: 's-user', name: 'Personal' }],
+      api: {
+        'GET /me/spaces': () => ['s-user', 'feed-1', 'feed-conns'],
+        'GET /me/feeds': () => [{ feedSpaceId: 'feed-1' }],
+        'POST /feeds/feed-1/accounts/feedacct-1/primary': (body) => {
+          asked.push(body);
+          return asked.length === 1
+            ? new Response(JSON.stringify({ error: 'source_not_live' }), { status: 409 })
+            : { since: '2026-03-02T03:00:00+00:00' };
+        },
+      },
+    });
+
+    fireEvent.click(await screen.findByTestId('account-row-feedacct-1'));
+    const sources = await screen.findByTestId('acct-sources');
+    await waitFor(() => expect(within(sources).getByTestId('acct-source-conn-eb').textContent).toContain('My bank login'));
+    expect(within(sources).getByTestId('acct-source-role-conn-eb').textContent).toBe('Primary');
+    expect(within(sources).getByTestId('acct-source-conn-gc').textContent).toContain('GoCardless · another holder');
+    expect(within(sources).getByTestId('acct-source-role-conn-gc').textContent).toBe('Standby');
+    expect(within(sources).queryByTestId('acct-source-make-conn-eb')).toBeNull();
+
+    fireEvent.click(within(sources).getByTestId('acct-source-make-conn-gc'));
+    expect((await screen.findByTestId('acct-source-confirm')).textContent).toContain('My bank login waits as standby');
+    fireEvent.click(screen.getByTestId('acct-source-confirm-go'));
+    expect((await screen.findByTestId('acct-source-problem')).textContent).toContain('reconnected');
+    fireEvent.click(screen.getByTestId('acct-source-confirm-go'));
+    await waitFor(() => expect(screen.queryByTestId('acct-source-confirm')).toBeNull(), { timeout: 5000 });
+    expect(asked).toEqual([{ sourceId: 'src-gc' }, { sourceId: 'src-gc' }]);
   }, 20_000);
 });

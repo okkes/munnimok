@@ -8,6 +8,7 @@ import { HlcClock } from '@/sync/hlc';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
+import { saveEvent } from '@/application/eventStore';
 
 describe('the review card: prepared suggestions and every row standing', () => {
   beforeEach(() => {
@@ -299,7 +300,7 @@ describe('the review card: prepared suggestions and every row standing', () => {
 
   it('#537: a split part’s event picker lists an archived event too, labelled — and files the part under it', async () => {
     await land(async (repo) => {
-      await repo.upsert('event', DEMO_SPACE_ID, 'ev-old', { name: 'Hotel Les Sorbiers', archived: 1 });
+      await saveEvent(repo, DEMO_SPACE_ID, 'ev-old', { name: 'Hotel Les Sorbiers', archived: 1 });
       await repo.upsert('transaction', DEMO_SPACE_ID, 'split-1', {
         ...flagged, date: '2026-01-01', amountCents: -1000, merchant: 'Gedeelde lunch', catId: 'restaurants',
         splits: [{ id: 'p1', catId: 'restaurants', amountCents: 600 }, { id: 'p2', catId: 'groceries', amountCents: 400 }],

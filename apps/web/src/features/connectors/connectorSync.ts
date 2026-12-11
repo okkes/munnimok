@@ -1,6 +1,6 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import type { ConnectorBackfill, ConnectorConnRow, ConnectorLastError, ConnectorSessionState } from '@/db/types';
+import type { ConnectorBackfill, ConnectorConnRow, ConnectorLastError, ConnectorSessionState, StoreConnRow } from '@/db/types';
 import type { SyncEngine } from '@/sync/engine';
 import { appendNotification, syncFailedKey } from '@/application/notifications';
 import { includedSpaces, reevaluateSpace, rematchSpaces } from '@/application/receiptMatching';
@@ -29,6 +29,8 @@ export interface SyncReport {
   partial?: boolean;
   /** #460: older history is still to come — the next sync goes on with it */
   olderPending?: boolean;
+  /** older history no sync fetches by itself any more (the party ends its session after one pass): the day it waits below */
+  olderWaits?: string;
   error?: ErrorEnvelope;
   retryAfterSeconds?: number;
   /** a job stopped for a question nobody was there to answer */
@@ -52,11 +54,27 @@ const TERMINAL_JOB = new Set(['succeeded', 'failed', 'expired']);
 // (the rest follows on the next sync)
 export const MAX_OLDER_PASSES = 10;
 
+const DAY_MS = 86_400_000;
 const isoDate = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
-/** yesterday relative to the last sync — the relay widens by the party's settlement lag itself */
-const sinceFor = (row: ConnectorConnRow): string | undefined =>
-  row.lastSyncAt ? isoDate(Date.parse(row.lastSyncAt) - 86_400_000) : undefined;
+const metaOf = async (storage: StorageBackend, connectionId: string): Promise<StoreConnRow | undefined> =>
+  (await storage.allRows('storeConn')).find((c) => c.id === connectionId && c.deleted === 0);
+
+// the connection's last fetch is synced: a device's own memory is missing on a new phone, a fresh row or a sibling's
+// row, and without any the party's whole history is asked; the connector kit adds the settlement lag
+const sinceFor = (row: ConnectorConnRow, meta: StoreConnRow | undefined): string | undefined => {
+  const latest = [row.lastSyncAt?.slice(0, 10), meta?.fetchedOn].reduce<string>((a, b) => (b && b > a ? b : a), '');
+  if (!latest) return undefined;
+  return isoDate(Date.parse(latest) - DAY_MS);
+};
+
+// one write a day at most, and never back: a device whose clock lags must not pull every other device's since down
+async function noteFetched(storage: StorageBackend, repo: Repo, connectionId: string, at: string): Promise<void> {
+  const meta = await metaOf(storage, connectionId);
+  const day = at.slice(0, 10);
+  if (!meta || (meta.fetchedOn && meta.fetchedOn >= day)) return;
+  await repo.upkeep().upsert('storeConn', meta.spaceId, connectionId, { fetchedOn: day });
+}
 
 async function patchRow(storage: StorageBackend, id: string, patch: Partial<ConnectorConnRow>): Promise<void> {
   const row = await storage.connectorConnGet(id);
@@ -107,7 +125,7 @@ async function landAndMatch(storage: StorageBackend, repo: Repo, engine: SyncEng
   await engine?.syncAll().catch(() => undefined);
   // a bank's or registry's rows reach a space through its accounts, so every space with a shop re-reads its
   // transactions against the shop's receipts: proposals stand before the review opens
-  const meta = (await storage.allRows('storeConn')).find((c) => c.id === connectionId && c.deleted === 0);
+  const meta = await metaOf(storage, connectionId);
   if (meta?.kind === 'bank' || meta?.kind === 'registry') return rematchSpaces(storage, repo);
   let linked = 0;
   let proposed = 0;
@@ -255,7 +273,7 @@ async function refused(storage: StorageBackend, connectionId: string, err: Conne
 // party that wants a sign-in for every sync that is how each sync ends, and the card asks for the sign-in
 async function tellFailed(storage: StorageBackend, connectionId: string, code: string): Promise<void> {
   if (code === 'rate_limited' || SIGN_IN_CODES.has(code)) return;
-  const meta = (await storage.allRows('storeConn')).find((c) => c.id === connectionId && c.deleted === 0);
+  const meta = await metaOf(storage, connectionId);
   if (!meta) return;
   const hub = meta.kind === 'bank' ? 'accounts' : 'connections';
   await appendNotification(storage, 'syncFailed', { name: meta.displayName, code, hub, connectionId }, syncFailedKey(connectionId, code, new Date().toISOString().slice(0, 10)));
@@ -287,19 +305,40 @@ async function passOnce(storage: StorageBackend, row: ConnectorConnRow, bundle: 
   return { ingested: answer.outcome.ingested, partial: answer.outcome.complete === false, oldest: answer.outcome.oldest, window };
 }
 
-async function land(storage: StorageBackend, row: ConnectorConnRow, bundle: string, options: SyncOptions): Promise<Landed> {
+interface Arrived {
+  landed: Landed;
+  /** what a resumed pass over older history brought before the regular pass */
+  carried: IngestedCounts[];
+  backfill: ConnectorBackfill | undefined;
+}
+
+// a resumed job over older history is no regular pass: stamped as one, it moved the last fetch past days never asked for
+async function land(storage: StorageBackend, row: ConnectorConnRow, bundle: string, options: SyncOptions, since: string | undefined): Promise<Arrived> {
   const resumed = await resumePending(storage, row, bundle, options);
-  if (resumed) return resumed;
-  return passOnce(storage, row, bundle, { since: sinceFor(row) }, options);
+  if (resumed && ('asked' in resumed || resumed.window.until === undefined)) return { landed: resumed, carried: [], backfill: row.backfill };
+  let backfill = row.backfill;
+  if (resumed) {
+    backfill = nextBackfill(backfill, resumed.window, resumed);
+    await patchRow(storage, row.id, { backfill });
+  }
+  const current = (await readBundle(storage, row.id)) ?? bundle;
+  const landed = await passOnce(storage, row, current, { since }, options);
+  return { landed, carried: resumed?.ingested ? [resumed.ingested] : [], backfill };
 }
 
 const lowest = (a: string, b: string): string => (a < b ? a : b);
 
 const withSince = (since: string | undefined, until: string): ConnectorBackfill => (since ? { since, until } : { until });
 
+/** what a regular pass leaves of the older history's state: the misses are the party's sessions', the choice the person's */
+const standing = (current: ConnectorBackfill | undefined): Pick<ConnectorBackfill, 'misses' | 'first'> => ({
+  ...(current?.misses ? { misses: current.misses } : {}),
+  ...(current?.first ? { first: true } : {}),
+});
+
 // #460: a partial regular pass leaves the days below its oldest day as backfill; a pass over older history moves
 // the frontier down or ends it; the frontier day is asked again (a cap can cut a day in half, the ingest absorbs the
-// overlap); ConnectorScheduleService keeps the same rule
+// overlap); ConnectorScheduleService keeps the same frontier rule
 export function nextBackfill(
   current: ConnectorBackfill | undefined,
   window: PassWindow,
@@ -312,75 +351,181 @@ export function nextBackfill(
   if (window.until !== undefined) return oldest < window.until ? withSince(since, oldest) : undefined;
   if (!current) return withSince(since, oldest);
   // either bound absent means the party's floor, the earliest of all
-  return withSince(since && current.since ? lowest(since, current.since) : undefined, current.until > oldest ? current.until : oldest);
+  const joined = withSince(since && current.since ? lowest(since, current.since) : undefined, current.until > oldest ? current.until : oldest);
+  return { ...joined, ...standing(current) };
 }
 
-/** a refusal no older pass can get past: the session is gone, or the party stopped it */
-const ENDS_SESSION = new Set([...SIGN_IN_CODES, 'blocked_by_provider']);
+// two in a row: once could be a session that timed out during a long regular pass, twice is how the party's sessions are
+export const MAX_MISSES = 2;
+
+/** older history no sync fetches by itself any more: it waits for the person to spend a sync on it */
+export const olderHistoryWaits = (backfill: ConnectorBackfill | undefined): boolean => (backfill?.misses ?? 0) >= MAX_MISSES;
+
+/** the accounts the relay lists for this connection; null when it cannot say (offline, a relay away) */
+async function reachedAccounts(connectionId: string): Promise<Set<string> | null> {
+  try {
+    return new Set((await connectorApi.accounts()).filter((l) => l.connectionId === connectionId).map((l) => l.accountId));
+  } catch {
+    return null;
+  }
+}
+
+// a regular pass asks one since for every account, so an account it reached for the first time has nothing from before
+// it: the older history then goes down to the party's floor, for all of them (the ingest absorbs what is held already)
+async function newAccountReached(before: Set<string> | null, connectionId: string): Promise<boolean> {
+  if (!before) return false;
+  const after = await reachedAccounts(connectionId);
+  return !!after && [...after].some((id) => !before.has(id));
+}
+
+const downToFloor = (current: ConnectorBackfill | undefined, since: string): ConnectorBackfill => ({
+  until: current && current.until > since ? current.until : since,
+  ...standing(current),
+});
 
 interface Older {
   ingested: IngestedCounts[];
   remaining?: ConnectorBackfill;
   asked?: JobView;
+  /** the party ended the session the regular pass had just used: a miss, not the sync's failure */
+  ended?: boolean;
 }
 
-/** one older pass; null when a refusal or a fault ends the walk for now — a refusal that ends the session is thrown on */
-async function olderPass(storage: StorageBackend, row: ConnectorConnRow, bundle: string, backfill: ConnectorBackfill, options: SyncOptions): Promise<Landed | null> {
+type OlderLanded = Landed | { ended: ConnectorError } | null;
+
+/** one older pass; null when a refusal or a fault ends the walk for now — a party that stops the session is thrown on */
+async function olderPass(storage: StorageBackend, row: ConnectorConnRow, bundle: string, backfill: ConnectorBackfill, options: SyncOptions): Promise<OlderLanded> {
   try {
     return await passOnce(storage, row, bundle, { since: backfill.since, until: backfill.until }, options);
   } catch (err) {
     if (!(err instanceof ConnectorError)) return null;
-    if (ENDS_SESSION.has(err.envelope.code)) throw err;
+    if (err.envelope.code === 'blocked_by_provider') throw err;
     // a refusal ended that job: left as pending, the next sync would resume it and report its failure as its own
     await patchRow(storage, row.id, { pendingJob: undefined });
-    return null;
+    return SIGN_IN_CODES.has(err.envelope.code) ? { ended: err } : null;
   }
 }
 
+interface OlderMode {
+  /** the regular pass already used the session this sync */
+  afterRegular: boolean;
+}
+
+/** a sync the person spent on older history goes on with it, waiting or not; the waiting count is the regular syncs' */
+const goesOn = (backfill: ConnectorBackfill | undefined, mode: OlderMode): backfill is ConnectorBackfill =>
+  !!backfill && (!mode.afterRegular || !olderHistoryWaits(backfill));
+
+const counted = (backfill: ConnectorBackfill | undefined, misses: number | undefined): ConnectorBackfill | undefined =>
+  backfill && misses ? { ...backfill, misses } : backfill;
+
+async function missed(storage: StorageBackend, connectionId: string, backfill: ConnectorBackfill, mode: OlderMode): Promise<ConnectorBackfill> {
+  const next = mode.afterRegular ? { ...backfill, misses: (backfill.misses ?? 0) + 1 } : backfill;
+  await patchRow(storage, connectionId, { backfill: next });
+  return next;
+}
+
+// a sync spent on older history keeps the misses it started with; after a regular pass they start anew
+const carriedMisses = (start: ConnectorBackfill | undefined, mode: OlderMode): number | undefined => (mode.afterRegular ? undefined : start?.misses);
+
 // #460: fetches the older history a partial pass left while the person is here; a budget refusal or passing fault
-// leaves the rest on the row, only a refusal that ends the session is the caller's to speak
-async function fetchOlder(storage: StorageBackend, row: ConnectorConnRow, start: ConnectorBackfill | undefined, options: SyncOptions): Promise<Older> {
+// leaves the rest on the row. A party whose session ends after one pass ends it here: counted, not spoken — unless no
+// pass had used the session yet, when the sign-in itself is gone
+async function fetchOlder(storage: StorageBackend, row: ConnectorConnRow, start: ConnectorBackfill | undefined, options: SyncOptions, mode: OlderMode): Promise<Older> {
   const ingested: IngestedCounts[] = [];
   let backfill = start;
-  for (let passes = 0; backfill && passes < MAX_OLDER_PASSES; passes++) {
+  let used = mode.afterRegular;
+  for (let passes = 0; goesOn(backfill, mode) && passes < MAX_OLDER_PASSES; passes++) {
     useSyncActivity.getState().older(row.id, backfill.until);
     const bundle = await readBundle(storage, row.id);
     if (!bundle) break;
     const landed = await olderPass(storage, row, bundle, backfill, options);
     if (!landed) break;
+    if ('ended' in landed) {
+      if (!used) throw landed.ended;
+      return { ingested, remaining: await missed(storage, row.id, backfill, mode), ended: true };
+    }
     if ('asked' in landed) return { ingested, remaining: backfill, asked: landed.asked };
+    used = true;
     if (landed.ingested) ingested.push(landed.ingested);
-    backfill = nextBackfill(backfill, landed.window, landed);
+    backfill = counted(nextBackfill(backfill, landed.window, landed), carriedMisses(start, mode));
     await patchRow(storage, row.id, { backfill });
   }
   return { ingested, remaining: backfill };
 }
 
+// the session did end: the next sync needs a sign-in, which the card asks for; no failure line, no question, no bell
+async function sessionEnded(storage: StorageBackend, connectionId: string): Promise<void> {
+  await dropBundle(storage, connectionId);
+  await patchRow(storage, connectionId, { state: 'needs_reauth' });
+}
+
 const sum = (counts: IngestedCounts[], key: 'receipts' | 'accounts' | 'transactions'): number =>
   counts.reduce((total, c) => total + c[key], 0);
 
+const totals = (counts: IngestedCounts[]): Pick<SyncReport, 'added' | 'accounts' | 'transactions'> => ({
+  added: sum(counts, 'receipts'),
+  accounts: sum(counts, 'accounts'),
+  transactions: sum(counts, 'transactions'),
+});
+
+// "follows on the next sync" only where a sync will go on with it
+const olderReport = (remaining: ConnectorBackfill | undefined): Pick<SyncReport, 'olderPending' | 'olderWaits'> =>
+  remaining && olderHistoryWaits(remaining) ? { olderPending: false, olderWaits: remaining.until } : { olderPending: !!remaining };
+
+// the person spent this sync on older history: no regular pass, so the last fetch stays where it was and a party that
+// ends the session after one pass ends no more than this sync
+async function olderOnly(storage: StorageBackend, repo: Repo, row: ConnectorConnRow, options: SyncOptions): Promise<SyncReport> {
+  const older = await fetchOlder(storage, row, row.backfill, options, { afterRegular: false });
+  if (older.asked) return { ...empty(), status: 'asking', jobId: older.asked.jobId };
+  if (older.ended) await sessionEnded(storage, row.id);
+  else await patchRow(storage, row.id, { state: 'active', lastError: undefined });
+  const matched = await landAndMatch(storage, repo, options.engine, row.id);
+  return { ...empty(), status: 'ok', ...totals(older.ingested), ...olderReport(older.remaining), ...matched };
+}
+
+/** before a regular pass with a since: what the relay lists for a bank connection, to tell a newly reached account */
+async function reachedBefore(meta: StoreConnRow | undefined, since: string | undefined, connectionId: string): Promise<Set<string> | null> {
+  // only a bank's accounts come and go under one connection; a first sync asks the floor for all of them anyway
+  return meta?.kind === 'bank' && since ? reachedAccounts(connectionId) : null;
+}
+
+type Passed = Extract<Landed, { window: PassWindow }>;
+
+/** the older history a landed regular pass leaves: what its cap cut off, and all below it once it reached a new account */
+async function backfillAfter(before: ConnectorBackfill | undefined, landed: Passed, reached: Set<string> | null, connectionId: string): Promise<ConnectorBackfill | undefined> {
+  const next = nextBackfill(before, landed.window, landed);
+  const { since, until } = landed.window;
+  if (since === undefined || until !== undefined || !(await newAccountReached(reached, connectionId))) return next;
+  return downToFloor(next, since);
+}
+
 async function run(storage: StorageBackend, repo: Repo, row: ConnectorConnRow, bundle: string, options: SyncOptions): Promise<SyncReport> {
   try {
-    const landed = await land(storage, row, bundle, options);
+    if (row.backfill?.first && !row.pendingJob) return await olderOnly(storage, repo, row, options);
+    const meta = await metaOf(storage, row.id);
+    const since = sinceFor(row, meta);
+    const reached = await reachedBefore(meta, since, row.id);
+    const { landed, carried, backfill: before } = await land(storage, row, bundle, options, since);
     if ('asked' in landed) {
       await patchRow(storage, row.id, { lastError: undefined });
       return { ...empty(), status: 'asking', jobId: landed.asked.jobId };
     }
-    const backfill = nextBackfill(row.backfill, landed.window, landed);
-    await patchRow(storage, row.id, { state: 'active', lastSyncAt: new Date().toISOString(), lastError: undefined, backfill });
-    const older = await fetchOlder(storage, row, backfill, options);
+    const backfill = await backfillAfter(before, landed, reached, row.id);
+    const at = new Date().toISOString();
+    await patchRow(storage, row.id, { state: 'active', lastSyncAt: at, lastError: undefined, backfill });
+    await noteFetched(storage, repo, row.id, at);
+    const older = await fetchOlder(storage, row, backfill, options, { afterRegular: true });
     if (older.asked) return { ...empty(), status: 'asking', jobId: older.asked.jobId };
-    const counts = [...(landed.ingested ? [landed.ingested] : []), ...older.ingested];
+    if (older.ended) await sessionEnded(storage, row.id);
+    const counts = [...carried, ...(landed.ingested ? [landed.ingested] : []), ...older.ingested];
     const matched = await landAndMatch(storage, repo, options.engine, row.id);
     return {
       ...empty(),
       status: 'ok',
-      added: sum(counts, 'receipts'),
-      accounts: sum(counts, 'accounts'),
-      transactions: sum(counts, 'transactions'),
+      ...totals(counts),
       // a partial pass no older pass could follow (it brought nothing dated) still says so
       partial: landed.partial && !backfill,
-      olderPending: !!older.remaining,
+      ...olderReport(older.remaining),
       ...matched,
     };
   } catch (err) {

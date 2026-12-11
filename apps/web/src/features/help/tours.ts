@@ -105,6 +105,7 @@ export const TOURS: Tour[] = [
       { titleKey: 'tour.events.1t', bodyKey: 'tour.events.1b', illustration: '🎉' },
       { titleKey: 'tour.events.2t', bodyKey: 'tour.events.2b', illustration: '➕', anchor: 'events-add' },
       { titleKey: 'tour.events.3t', bodyKey: 'tour.events.3b', illustration: '🧲' },
+      { titleKey: 'events.share.tourT', bodyKey: 'events.share.tourB', illustration: '🤝' },
     ],
   },
   {

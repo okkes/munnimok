@@ -1,5 +1,7 @@
+import { NO_CATALOG, lineMark } from '@/domain/receiptLineCats';
 import type { Repo } from './repo';
 import { DEMO_SPACE_ID } from './seed';
+import type { LineCat, ReceiptItem } from './types';
 
 // date-relative seed data: the profile never ages, and demo logout wipes the db so a login reseeds clean
 
@@ -58,6 +60,24 @@ async function seedConnections(repo: Repo): Promise<void> {
 
   // #648: a connection's receipts live in a feed of their own, which the demo space reads
   const receipt = (id: string, fields: Record<string, unknown>) => repo.upsert('receipt', demoReceiptFeedId(ah), `rcp2:ah:${ah}:${id}`, fields as never);
+  // the reader's answers as a fetched receipt carries them: each said of the line at its place
+  const answers = (items: readonly ReceiptItem[], said: readonly Omit<LineCat, 'of' | 'v'>[]): Record<string, LineCat> =>
+    Object.fromEntries(said.map((answer, index) => [String(index), { of: lineMark(items[index]), ...answer, v: NO_CATALOG }]));
+  const cat = (k: string): Omit<LineCat, 'of' | 'v'> => ({ s: 'cat', k });
+  const weekly: ReceiptItem[] = [
+    { name: 'Halfvolle melk', qty: 2, totalCents: 258 },
+    { name: 'Bananen', qty: 0.75, unit: 'kg', unitCents: 252, totalCents: 189 },
+    { name: 'Kipfilet', totalCents: 649 },
+    { name: 'Volkoren brood', totalCents: 251 },
+    { name: 'Griekse yoghurt', totalCents: 1_000 },
+  ];
+  const stockUp: ReceiptItem[] = [
+    { name: 'Wasmiddel', totalCents: 899 },
+    { name: 'Koffiebonen', totalCents: 1_499 },
+    { name: 'Bonus koffiebonen', totalCents: -200, kind: 'discount' },
+    { name: 'Statiegeld', totalCents: -75, kind: 'deposit' },
+    { name: 'Boodschappen', totalCents: 1_997 },
+  ];
   await receipt('r1', {
     source: 'ah',
     date: daysAgo(2),
@@ -66,13 +86,8 @@ async function seedConnections(repo: Repo): Promise<void> {
     merchant: 'Albert Heijn',
     storeRef: 'ah:r1',
     instanceId: ah,
-    items: [
-      { name: 'Halfvolle melk', qty: 2, totalCents: 258 },
-      { name: 'Bananen', totalCents: 189 },
-      { name: 'Kipfilet', totalCents: 649 },
-      { name: 'Volkoren brood', totalCents: 251 },
-      { name: 'Griekse yoghurt', totalCents: 1_000 },
-    ],
+    items: weekly,
+    lineCats: answers(weekly, [cat('groceryDairy'), cat('groceryFruit'), cat('groceryMeat'), cat('groceryBread'), cat('groceryDairy')]),
     payment: { method: 'PINNEN', accountTail: '1234' },
   });
   await receipt('r2', {
@@ -83,12 +98,8 @@ async function seedConnections(repo: Repo): Promise<void> {
     merchant: 'Albert Heijn',
     storeRef: 'ah:r2',
     instanceId: ah,
-    items: [
-      { name: 'Wasmiddel', totalCents: 899 },
-      { name: 'Koffiebonen', totalCents: 1_299 },
-      { name: 'Statiegeld', totalCents: -75, kind: 'deposit' },
-      { name: 'Boodschappen', totalCents: 1_997 },
-    ],
+    items: stockUp,
+    lineCats: answers(stockUp, [cat('groceryHousehold'), cat('groceryCoffee'), { s: 'na', off: [1] }, { s: 'na' }, cat('groceries')]),
   });
 }
 
@@ -156,6 +167,11 @@ async function seedHistory(repo: Repo): Promise<void> {
   await spend('demo_rev_ah_3', daysAgo(6), 4420, 'Albert Heijn', 'groceries', 1);
   await spend('demo_rev_x_0', daysAgo(2), 1799, 'Praxis', 'uncategorized', 1);
   await spend('demo_rev_x_1', daysAgo(4), 899, 'Etos', 'uncategorized', 1);
+  // the one review card with money coming in: what a friend pays back can be linked to its expense from the card
+  await repo.upsert('transaction', DEMO_SPACE_ID, 'demo_rev_in_0', {
+    accountId: 'demo_main', date: daysAgo(2), amountCents: 2000, currency: 'EUR', merchant: 'Sam de Vries',
+    catId: 'uncategorized', needsReview: 1, description: 'TERUGBETALING ETENTJE',
+  } as never);
 }
 
 // #352: the wallet pattern: PayPal pays a shop while the bank debits PayPal the same day (two outgoing legs)
@@ -262,7 +278,8 @@ async function seedDebts(repo: Repo): Promise<void> {
 }
 
 async function seedEvents(repo: Repo): Promise<void> {
-  const event = (id: string, fields: Record<string, unknown>) => repo.upsert('event', DEMO_SPACE_ID, id, fields as never);
+  const { saveEvent } = await import('@/application/eventStore');
+  const event = (id: string, fields: Record<string, unknown>) => saveEvent(repo, DEMO_SPACE_ID, id, fields as never);
   await event('demo_evt_bcn', { name: 'Barcelona weekend', icon: 'airplane', color: '#E67E22', from: daysAgo(2), to: daysAhead(2), budgetCents: 60_000 });
   const spend = (id: string, cat: string, cents: number, merchant: string, date: string) =>
     repo.upsert('transaction', DEMO_SPACE_ID, id, {

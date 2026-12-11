@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { LOCALES, useLang } from '@/i18n';
-import type { TFunc } from '@/i18n';
+import type { TFunc, TranslationKey } from '@/i18n';
 import { receiptImageIds, useReceiptFile, useReceiptPictures } from '@/application/receiptFiles';
 import type { ReceiptPicture } from '@/application/receiptFiles';
-import { linesDisagree, noneFitLines } from '@/domain/receiptCats';
+import { linesDisagree } from '@/domain/receiptCats';
+import { lineNotes } from '@/domain/receiptLineCats';
+import type { LineNotes } from '@/domain/receiptLineCats';
 import { partyName } from '@/features/connectors/logos';
 import { fmtCents } from '@/lib/money';
 import { Icon } from '@/ui/Icon';
@@ -11,7 +13,7 @@ import { Sheet } from '@/ui/Sheet';
 import { ImageZoomView } from './ImageZoomView';
 import { PdfView } from './PdfView';
 import { ReceiptItems } from './ReceiptItems';
-import { useReadListKey } from './useCategoriser';
+import { useReaderVersion } from './useCategoriser';
 import type { ReceiptDocument, ReceiptRow } from '@/db/types';
 
 export const receiptTitle = (receipt: ReceiptRow, t: TFunc): string => {
@@ -55,6 +57,27 @@ function InvoiceView({ document, testIdPrefix }: Readonly<{ document: ReceiptDoc
   );
 }
 
+const NOTE_KEYS: readonly [keyof LineNotes, TranslationKey, TranslationKey][] = [
+  ['none', 'receipt.noneFitsOne', 'receipt.noneFitsN'],
+  ['failed', 'receipt.failedOne', 'receipt.failedN'],
+  ['stopped', 'receipt.stoppedOne', 'receipt.stoppedN'],
+];
+
+/** what the reader's answers leave to tell under the lines: none fits, no answer yet, no answer for good */
+function LineNotesText({ receipt, id }: Readonly<{ receipt: ReceiptRow; id: (suffix: string) => string }>) {
+  const { t } = useLang();
+  const notes = lineNotes(receipt, useReaderVersion());
+  return (
+    <>
+      {NOTE_KEYS.filter(([kind]) => notes[kind] > 0).map(([kind, one, many]) => (
+        <p key={kind} className="mt-1 px-1 text-[11px] leading-snug text-ink-4" data-testid={id(kind === 'none' ? 'none-fits' : `lines-${kind}`)}>
+          {t(notes[kind] === 1 ? one : many, { n: notes[kind] })}
+        </p>
+      ))}
+    </>
+  );
+}
+
 /** #568: a picture zooms like a PDF; pdf.js draws at the frame's width because the browser plugin fit the page */
 function ViewerSheet({ viewed, open, onClose, testIdPrefix }: Readonly<{ viewed: Viewed | null; open: boolean; onClose: () => void; testIdPrefix: string }>) {
   const { t } = useLang();
@@ -76,11 +99,14 @@ export function ReceiptBody({
   receipt,
   currency,
   connectionName,
+  chosen,
   testIdPrefix = 'receipt',
 }: Readonly<{
   receipt: ReceiptRow;
   currency: string;
   connectionName?: string;
+  /** what the space it is looked at from filed each line under, where it did */
+  chosen?: ReadonlyMap<number, string>;
   /** the screen keeps `receipt-…`; the peek sheet wears its own prefix so both can stand at once */
   testIdPrefix?: string;
 }>) {
@@ -94,8 +120,6 @@ export function ReceiptBody({
   };
   const id = (suffix: string): string => `${testIdPrefix}-${suffix}`;
   const pictures = useReceiptPictures(receiptImageIds(receipt)) ?? NO_PICTURES;
-  const listKey = useReadListKey();
-  const noneFit = noneFitLines(receipt, listKey);
   const money = (cents: number) => fmtCents(cents, currency, lang);
   const fmtDate = (iso: string) => new Date(iso).toLocaleDateString(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -157,18 +181,14 @@ export function ReceiptBody({
             {t('receipt.itemsTitle')} · {receipt.items.length}
           </div>
           <div className="rounded-card border border-line bg-surface px-4 py-1" data-testid={id('items')}>
-            <ReceiptItems items={receipt.items} currency={currency} testIdPrefix={testIdPrefix} />
+            <ReceiptItems items={receipt.items} currency={currency} lineCats={receipt.lineCats} chosen={chosen} testIdPrefix={testIdPrefix} />
           </div>
           {linesDisagree(receipt) && (
             <p className="mt-1 px-1 text-[11px] text-ink-4" data-testid={id('unreconciled')}>
               {t('receipt.unreconciled')}
             </p>
           )}
-          {noneFit > 0 && (
-            <p className="mt-1 px-1 text-[11px] leading-snug text-ink-4" data-testid={id('none-fits')}>
-              {t(noneFit === 1 ? 'receipt.noneFitsOne' : 'receipt.noneFitsN', { n: noneFit })}
-            </p>
-          )}
+          <LineNotesText receipt={receipt} id={id} />
         </div>
       )}
 

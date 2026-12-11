@@ -9,6 +9,7 @@ import { filterTxs } from '@/domain/txFilter';
 import { creditPartGivenCents, creditRemainingCents, givenCents, isReimbContainer, remainingCents, settledCats } from '@/domain/reimbursement';
 import { expenseNeedCents, partOpenCents, suggestCounterparts } from '@/domain/reimburseMatch';
 import { catName, useCategories } from '@/features/categories/useCategories';
+import { fmtLinkDay } from './ReimburseSection';
 import { useReimburseLinks } from './useReimburseLinks';
 import type { LinkEntry } from './useReimburseLinks';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -109,7 +110,8 @@ export function linkEntriesFor(anchor: SpaceTx, anchorPartId: string | undefined
   );
 }
 
-/** what was picked and waits to be written: each with its amount and an × to take it out */
+/** what was picked and waits to be written: each with its day, as the payment's own page names a link, its amount and an
+ *  × to take it out */
 export function StagedLinkRows({
   staged,
   currency,
@@ -133,7 +135,12 @@ export function StagedLinkRows({
           className={`flex items-center gap-2 border-t border-line-2 py-1.5 pr-1 text-[13px] text-ink-2 ${indentCls}`}
           data-testid={`${testIdPrefix}-staged-${link.row.id}`}
         >
-          <span className="min-w-0 flex-1 truncate">{cleanBankText(link.row.merchant)}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">{cleanBankText(link.row.merchant)}</span>
+            <span className="block text-[11px] text-ink-4" data-testid={`${testIdPrefix}-staged-day-${link.row.id}`}>
+              {fmtLinkDay(link.row.date, lang)}
+            </span>
+          </span>
           <span className="m-num shrink-0">{fmtCents(link.cents, currency, lang)}</span>
           <IconButton
             label={t('txform.reimbUnstage', { name: cleanBankText(link.row.merchant) })}

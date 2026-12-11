@@ -21,6 +21,17 @@ const quietSync = { [`POST /connectors/${PROVIDER}/sync`]: () => ({ sessionId: '
 /** the server grants the person's own receipt feeds: a device purges a feed the server does not list */
 const granting = (...feeds: string[]) => ({ 'GET /me/spaces': () => ['s-user', ...feeds] });
 
+/** an environment with a reader, its list at version c1 */
+const READER = { receiptAi: true, receiptAiCatalog: 'c1' };
+/** the reader answers every asked line with `key`, and notes each ask; a lookup without the reader (the automatic
+ *  pass) knows nothing of these products */
+const readerSays = (key: string, asked: unknown[]) => (body: unknown) => {
+  const { lines, ai } = body as { lines: number[]; ai: boolean };
+  if (!ai) return { state: 'ok', catalog: 'c1', lines: [], more: false, until: null };
+  asked.push(body);
+  return { state: 'ok', catalog: 'c1', lines: lines.map((line) => ({ line, result: 'cat', key, offLines: null, offReceipt: false, cached: false })), more: false, until: null };
+};
+
 async function userDb() {
   const { MunniDB } = await import('@/db/schema');
   return new MunniDB(USER_TEST_DB);
@@ -893,6 +904,27 @@ describe('Connections hub (signed-in user)', () => {
     await waitFor(() => expect(screen.getByTestId('conn-state-c-failed').textContent).toMatch(/Last attempt failed · The party changed its site/), { timeout: 5000 });
   }, 15_000);
 
+  it('#730: older history that waits says so under the card, and the person can spend the next sync on it — or take that back', async () => {
+    // the party ended the session after the last sync: the card asks for the sign-in, the older history waits
+    await seedConnection('c-waits', { state: 'needs_reauth', bundle: undefined, lastSyncAt: new Date().toISOString(), backfill: { until: '2026-03-10', misses: 2 } });
+    const backfill = async () => {
+      const db = await userDb();
+      const row = await db.connectorConns.get('c-waits');
+      db.close();
+      return row?.backfill;
+    };
+    renderAppAsUser('/connections', { api: catalogue });
+    const line = await screen.findByTestId('conn-older-c-waits', {}, { timeout: 5000 });
+    expect(line.textContent).toContain('Older history before 10 Mar 2026 waits');
+
+    fireEvent.click(screen.getByTestId('conn-older-next-c-waits'));
+    await waitFor(async () => expect(await backfill()).toEqual({ until: '2026-03-10', misses: 2, first: true }));
+    await waitFor(() => expect(screen.getByTestId('conn-older-c-waits').textContent).toContain('The next sync fetches the older history before 10 Mar 2026'));
+
+    fireEvent.click(screen.getByTestId('conn-older-next-c-waits'));
+    await waitFor(async () => expect(await backfill()).toEqual({ until: '2026-03-10', misses: 2 }));
+  }, 15_000);
+
   it('a connection whose session died reads "reconnect"; removing it signs the party out and takes its receipts off every payment, feed and all (#648)', async () => {
     await seedConnection('c-dead', { state: 'needs_reauth', bundle: undefined });
     const feed = await seedReceipts('c-dead');
@@ -1389,11 +1421,200 @@ describe('Connections hub (signed-in user)', () => {
       const pending = JSON.parse(localStorage.getItem('munni_connector_return') ?? '{}') as Record<string, unknown>;
       expect(pending).toMatchObject({ provider: 'gocardless', sessionId: 'ses_gc', challengeId: 'ch_gc', code: 'REF-1', reconnect: false });
       expect(typeof pending.connectionId).toBe('string');
+      // the question shows a moment before the sheet stops being busy: a tap before that reaches a disabled button
+      await waitFor(() => expect((screen.getByTestId('connect-redirect-open') as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(screen.getByTestId('connect-redirect-open'));
       await waitFor(() => expect(opened).toEqual(['https://bank.example/consent/1']));
     } finally {
       delete (globalThis as { Capacitor?: unknown }).Capacitor;
     }
+  }, 20_000);
+});
+
+describe('Bank connections: several per account, one primary', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    usePendingLogins.setState({ logins: {} });
+    useSyncActivity.setState({ activity: {} });
+  });
+
+  const aggregator = manifestOf({
+    id: 'gocardless',
+    name: 'GoCardless',
+    kind: 'bank',
+    secretCustody: 'server',
+    auth: {
+      flow: 'oauth_redirect',
+      config: [{ key: 'return_url', type: 'text', secret: false, required: true, labelKey: 'connect.config.return_url' }],
+      steps: [
+        {
+          id: 'bank',
+          labelKey: 'connect.open_banking.step.bank',
+          fields: [
+            { key: 'country', type: 'select', secret: false, required: true, labelKey: 'connect.field.country', options: ['NL'] },
+            { key: 'institution', type: 'lookup', secret: false, required: true, labelKey: 'connect.field.institution' },
+          ],
+        },
+      ],
+      challenges: ['redirect'],
+      session: { ttlSeconds: 7_776_000, refreshable: true, rotatesOnUse: false },
+      reauth: { cheap: false, triggerCodes: ['consent_expired'] },
+    },
+  });
+
+  /** the person already reaches ING through one GoCardless connection */
+  async function seedIngConnection() {
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const { storeFeedId } = await import('@/domain/feedIds');
+    const db = await userDb();
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('storeConn', storeFeedId(USER_TEST_SUB), 'c-gc', { store: 'gocardless', kind: 'bank', displayName: 'ING household', connectedAt: '2026-09-01', status: 'ok' });
+    await repo.upsert('account', 's-user', 'acc-ing', {
+      name: 'Betaal',
+      type: 'checking',
+      source: 'connector',
+      provider: 'gocardless',
+      connectionId: 'c-gc',
+      bankId: 'ING_NL',
+      currency: 'EUR',
+      balanceCents: 0,
+      iban: 'NL00TEST0123456789',
+    });
+    db.close();
+  }
+
+  function consentApi(logins: { connectionId: string }[]) {
+    return {
+      'GET /connectors/providers': () => catalogueOf(aggregator),
+      'GET /me/feeds': () => [{ feedSpaceId: 's-user' }],
+      'GET /connectors/gocardless/options/institution': () => ({
+        options: [
+          { value: 'ING_NL', label: 'ING', hasLogo: false },
+          { value: 'ASN_NL', label: 'ASN Bank', hasLogo: false },
+        ],
+      }),
+      'POST /connectors/gocardless/login': (body: unknown) => {
+        logins.push(body as { connectionId: string });
+        return json({ sessionId: `ses_${logins.length}`, state: 'running', notes: [] }, 202);
+      },
+    };
+  }
+
+  async function pickBank(value: string) {
+    await screen.findByTestId('screen-accounts');
+    fireEvent.click(await screen.findByTestId('conn-add-open'));
+    fireEvent.click(await screen.findByTestId('conn-party-gocardless', {}, { timeout: 5000 }));
+    fireEvent.change(await screen.findByTestId('connect-field-country'), { target: { value: 'NL' } });
+    fireEvent.click(await screen.findByTestId(`connect-lookup-institution-${value}`, {}, { timeout: 5000 }));
+    await screen.findByTestId('connect-lookup-institution-picked');
+    fireEvent.click(screen.getByTestId('connect-next'));
+  }
+
+  it('a bank card says which accounts it fetches as primary and which it only stands by for', async () => {
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const { storeFeedId } = await import('@/domain/feedIds');
+    const db = await userDb();
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    for (const [id, store, name] of [['c-eb', 'enablebanking', 'ING via Enable Banking'], ['c-gc', 'gocardless', 'ING via GoCardless']]) {
+      await repo.upsert('storeConn', storeFeedId(USER_TEST_SUB), id, { store, kind: 'bank', displayName: name, connectedAt: '2026-09-01', status: 'ok' });
+    }
+    await repo.upsert('account', 's-user', 'acc-joint', {
+      name: 'Joint',
+      type: 'checking',
+      source: 'connector',
+      provider: 'enablebanking',
+      connectionId: 'c-eb',
+      currency: 'EUR',
+      balanceCents: 0,
+      lastSyncedAt: new Date().toISOString(),
+      sources: [
+        { id: 'src-eb', kind: 'aggregator', provider: 'enablebanking', connectionId: 'c-eb', role: 'primary' },
+        { id: 'src-gc', kind: 'aggregator', provider: 'gocardless', connectionId: 'c-gc', role: 'standby' },
+      ],
+    });
+    db.close();
+    renderAppAsUser('/accounts', {
+      api: {
+        'GET /connectors/providers': () =>
+          catalogueOf(manifestOf({ id: 'enablebanking', name: 'Enable Banking', kind: 'bank' }), manifestOf({ id: 'gocardless', name: 'GoCardless', kind: 'bank' })),
+        'GET /me/feeds': () => [{ feedSpaceId: 's-user' }],
+        'GET /connectors/accounts': () => [
+          { connectionId: 'c-eb', provider: 'enablebanking', feedSpaceId: 's-user', accountId: 'acc-joint' },
+          { connectionId: 'c-gc', provider: 'gocardless', feedSpaceId: 's-user', accountId: 'acc-joint' },
+        ],
+      },
+    });
+    expect((await screen.findByTestId('conn-role-c-eb-acc-joint', {}, { timeout: 5000 })).textContent).toBe('Primary');
+    expect((await screen.findByTestId('conn-role-c-gc-acc-joint')).textContent).toBe('Standby · ING via Enable Banking fetches it');
+  }, 15_000);
+
+  it('picking a bank a connection already reaches asks first, and renewing signs in again as that same connection', async () => {
+    await seedIngConnection();
+    const logins: { connectionId: string }[] = [];
+    renderAppAsUser('/accounts', { api: consentApi(logins) });
+    await pickBank('ING_NL');
+
+    const same = await screen.findByTestId('connect-same', {}, { timeout: 5000 });
+    expect(same.textContent).toContain('ING household');
+    expect(logins).toEqual([]);
+    fireEvent.click(screen.getByTestId('connect-same-renew-c-gc'));
+    await waitFor(() => expect(logins.map((login) => login.connectionId)).toEqual(['c-gc']));
+    // the sign-in runs as the connection it renews: it lands on that card, never as a new one to name
+    await waitFor(() => expect(usePendingLogins.getState().logins['c-gc']?.reconnect).toBe(true));
+  }, 20_000);
+
+  it('a connection that only stands by is not synced when the app opens; one that leads an account is', async () => {
+    const stale = { lastSyncAt: new Date(Date.now() - 13 * 60 * 60_000).toISOString() };
+    // the waiting one is looked at first: by the time the leading one syncs, its turn has passed
+    await seedConnection('c-a-wait', stale);
+    await seedConnection('c-b-lead', stale);
+    await seedRows(async (repo) => {
+      await repo.upsert('account', 's-user', 'acc-both', {
+        name: 'Joint',
+        type: 'checking',
+        source: 'connector',
+        currency: 'EUR',
+        balanceCents: 0,
+        sources: [
+          { id: 'src-lead', kind: 'munni_agent', provider: PROVIDER, connectionId: 'c-b-lead', role: 'primary' },
+          { id: 'src-wait', kind: 'munni_agent', provider: PROVIDER, connectionId: 'c-a-wait', role: 'standby' },
+        ],
+      });
+    });
+    const synced: string[] = [];
+    renderAppAsUser('/connections', {
+      api: {
+        ...catalogue,
+        [`POST /connectors/${PROVIDER}/sync`]: (body) => {
+          synced.push((body as { connectionId: string }).connectionId);
+          return { sessionId: 'ses_1', state: 'active', ingested: NO_INGEST };
+        },
+      },
+    });
+    await waitFor(() => expect(synced).toContain('c-b-lead'), { timeout: 5000 });
+    expect(synced).not.toContain('c-a-wait');
+  }, 20_000);
+
+  it('adding another login makes a new connection, and a bank no connection reaches is not asked about', async () => {
+    await seedIngConnection();
+    const logins: { connectionId: string }[] = [];
+    renderAppAsUser('/accounts', { api: consentApi(logins) });
+    await pickBank('ING_NL');
+    fireEvent.click(await screen.findByTestId('connect-same-add', {}, { timeout: 5000 }));
+    await waitFor(() => expect(logins).toHaveLength(1));
+    expect(logins[0].connectionId).not.toBe('c-gc');
+
+    cleanup();
+    renderAppAsUser('/accounts', { api: consentApi(logins) });
+    await pickBank('ASN_NL');
+    await waitFor(() => expect(logins).toHaveLength(2));
+    expect(screen.queryByTestId('connect-same')).toBeNull();
   }, 20_000);
 });
 
@@ -1693,39 +1914,76 @@ describe('The person’s own receipts (#648)', () => {
     }
   }, 20_000);
 
-  it('“categorise the receipts you have” asks about the line names nobody asked about and says how many receipts learned something', async () => {
+  it('after a clean sync the automatic pass looks every fetched receipt up, and has the reader read only what a shop handed over since the standing order', async () => {
     const api = await import('@/lib/api');
-    const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
-    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue({ receiptAi: true });
+    const { setReceiptAiChoice, setReceiptAutoCategorise } = await import('@/features/shopping/receiptAi');
+    const { localToday } = await import('@/application/recurring');
+    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
     setReceiptAiChoice('yes');
-    await seedConnection('c-cat', { lastSyncAt: new Date().toISOString() });
-    const feed = await seedReceipts('c-cat');
-    const asked: unknown[] = [];
+    setReceiptAutoCategorise(true, localToday());
+    await seedConnection('c-auto', { lastSyncAt: new Date().toISOString() });
+    // handed over now, after the order
+    const feed = await seedReceipts('c-auto');
+    await seedRows(async (repo) => {
+      // handed over long before the order
+      await repo.applyRemoteOps([
+        {
+          opId: 'op-old',
+          spaceId: feed,
+          entity: 'receipt',
+          entityId: 'rcp2:mock:c-auto:old',
+          hlc: '000000100-0000-server',
+          fields: { source: PROVIDER, date: '2026-08-01', totalCents: 300, merchant: 'Mock Store', instanceId: 'c-auto', items: [{ name: 'Kaas', totalCents: 300 }] },
+        },
+      ]);
+    });
+    const calls: unknown[] = [];
     try {
       renderAppAsUser('/connections/receipts', {
         api: {
           ...catalogue,
           ...granting(feed),
-          'POST /receipts/categorise': (body) => {
-            asked.push(body);
-            return { state: 'ok', categories: ['groceryDairy'], until: null };
+          'POST /receipts/lines': (body) => {
+            const { receiptId, ai } = body as { receiptId: string; ai: boolean };
+            calls.push({ receiptId, ai });
+            return { state: 'ok', catalog: 'c1', lines: [], more: false, until: null };
           },
         },
       });
+      await waitFor(() => expect(calls).toHaveLength(2), { timeout: 8000 });
+      expect(calls).toEqual([
+        { receiptId: 'rcp2:mock:c-auto:1', ai: true },
+        { receiptId: 'rcp2:mock:c-auto:old', ai: false },
+      ]);
+    } finally {
+      caps.mockRestore();
+    }
+  }, 20_000);
+
+  it('“categorise the receipts you have” asks the reader about the lines without an answer, one receipt per call, and says how many receipts got answers', async () => {
+    const api = await import('@/lib/api');
+    const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
+    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
+    setReceiptAiChoice('yes');
+    await seedConnection('c-cat', { lastSyncAt: new Date().toISOString() });
+    const feed = await seedReceipts('c-cat');
+    const asked: unknown[] = [];
+    try {
+      renderAppAsUser('/connections/receipts', { api: { ...catalogue, ...granting(feed), 'POST /receipts/lines': readerSays('groceryDairy', asked) } });
       await screen.findByTestId('receipt-row-rcp2:mock:c-cat:1', {}, { timeout: 5000 });
       const row = await screen.findByTestId('receipts-categorise-all');
-      expect(row.textContent).toContain('names not asked yet');
+      expect(row.textContent).toContain('only the lines without an answer');
       fireEvent.click(row);
       await waitFor(() => expect(screen.getByTestId('receipts-categorise-all').textContent).toContain('1 receipt has suggested categories now.'), { timeout: 5000 });
-      expect(asked).toHaveLength(1);
-      expect(asked[0]).toMatchObject({ merchant: 'Mock Store', names: ['Melk'] });
+      // the receipt by its place alone: the server holds its lines, no space's categories go with it
+      expect(asked).toEqual([{ spaceId: feed, receiptId: 'rcp2:mock:c-cat:1', lines: [0], ai: true }]);
       const db = await userDb();
-      expect((await db.receipts.get('rcp2:mock:c-cat:1'))?.itemCats).toEqual({ melk: 'groceryDairy' });
+      expect((await db.receipts.get('rcp2:mock:c-cat:1'))?.lineCats?.['0']).toMatchObject({ s: 'cat', k: 'groceryDairy', v: 'c1' });
       db.close();
 
-      // every name is known now: a second tap asks nothing
+      // every line has an answer now: a second tap asks nothing
       fireEvent.click(screen.getByTestId('receipts-categorise-all'));
-      await waitFor(() => expect(screen.getByTestId('receipts-categorise-all').textContent).toContain('every line name is known'));
+      await waitFor(() => expect(screen.getByTestId('receipts-categorise-all').textContent).toContain('every line has an answer'));
       expect(asked).toHaveLength(1);
     } finally {
       caps.mockRestore();
@@ -1735,30 +1993,42 @@ describe('The person’s own receipts (#648)', () => {
   it('a fetched receipt of mine offers the reader’s categories for its lines; the lines then show them and the offer is gone', async () => {
     const api = await import('@/lib/api');
     const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
-    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue({ receiptAi: true });
+    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
     setReceiptAiChoice('yes');
     await seedConnection('c-door', { lastSyncAt: new Date().toISOString() });
     const feed = await seedReceipts('c-door');
     const asked: unknown[] = [];
     try {
-      renderAppAsUser('/connections/receipts/rcp2:mock:c-door:1', {
-        api: {
-          ...catalogue,
-          ...granting(feed),
-          'POST /receipts/categorise': (body) => {
-            asked.push(body);
-            return { state: 'ok', categories: ['sweets'], until: null };
-          },
-        },
-      });
+      renderAppAsUser('/connections/receipts/rcp2:mock:c-door:1', { api: { ...catalogue, ...granting(feed), 'POST /receipts/lines': readerSays('sweets', asked) } });
       await screen.findByText('Melk', {}, { timeout: 5000 });
       expect(screen.queryByTestId('receipt-item-cat-0')).toBeNull();
       const door = await screen.findByTestId('receipt-categorise-ai', {}, { timeout: 5000 });
       expect(door.textContent).toBe('Suggest categories for the lines');
       fireEvent.click(door);
       expect((await screen.findByTestId('receipt-item-cat-0', {}, { timeout: 5000 })).textContent).toBe('Eating out › Treats');
-      expect(asked).toMatchObject([{ merchant: 'Mock Store', names: ['Melk'] }]);
+      expect(asked).toMatchObject([{ receiptId: 'rcp2:mock:c-door:1', lines: [0], ai: true }]);
       await waitFor(() => expect(screen.queryByTestId('receipt-categorise-ai')).toBeNull());
+    } finally {
+      caps.mockRestore();
+    }
+  }, 20_000);
+
+  it('a scan of mine whose lines have no answer offers the same: its stored lines are asked, not the photo again', async () => {
+    const api = await import('@/lib/api');
+    const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
+    const { scansFeedId } = await import('@/domain/feedIds');
+    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
+    setReceiptAiChoice('yes');
+    const scans = scansFeedId(USER_TEST_SUB);
+    await seedRows(async (repo) => {
+      await repo.upsert('receipt', scans, 'scan-lines', { source: 'photo', date: '2026-09-21', totalCents: 328, merchant: 'Corner Shop', items: [{ name: 'Melk', totalCents: 129 }, { name: 'Brood', totalCents: 199 }] });
+    });
+    const asked: unknown[] = [];
+    try {
+      renderAppAsUser('/connections/receipts/scan-lines', { api: { ...catalogue, ...granting(scans), 'POST /receipts/lines': readerSays('groceries', asked) } });
+      fireEvent.click(await screen.findByTestId('receipt-categorise-ai', {}, { timeout: 5000 }));
+      await screen.findByTestId('receipt-item-cat-1', {}, { timeout: 5000 });
+      expect(asked).toEqual([{ spaceId: scans, receiptId: 'scan-lines', lines: [0, 1], ai: true }]);
     } finally {
       caps.mockRestore();
     }
@@ -1767,13 +2037,13 @@ describe('The person’s own receipts (#648)', () => {
   it('the reader says it has done all it may: the receipt says to try later and keeps its lines as they were', async () => {
     const api = await import('@/lib/api');
     const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
-    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue({ receiptAi: true });
+    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
     setReceiptAiChoice('yes');
     await seedConnection('c-later', { lastSyncAt: new Date().toISOString() });
     const feed = await seedReceipts('c-later');
     try {
       renderAppAsUser('/connections/receipts/rcp2:mock:c-later:1', {
-        api: { ...catalogue, ...granting(feed), 'POST /receipts/categorise': () => ({ state: 'limited', categories: null, until: '2026-11-25T00:00:00Z' }) },
+        api: { ...catalogue, ...granting(feed), 'POST /receipts/lines': () => ({ state: 'limited', catalog: 'c1', lines: [], more: false, until: '2026-11-25T00:00:00Z' }) },
       });
       fireEvent.click(await screen.findByTestId('receipt-categorise-ai', {}, { timeout: 5000 }));
       expect((await screen.findByTestId('receipt-categorise-note', {}, { timeout: 5000 })).textContent).toContain('Try again later');
@@ -1787,7 +2057,7 @@ describe('The person’s own receipts (#648)', () => {
     const api = await import('@/lib/api');
     const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
     const { SPACE_ROLES_KEY } = await import('@/sync/spaceAccess');
-    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue({ receiptAi: true });
+    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
     setReceiptAiChoice('yes');
     const FRIEND = 'feed-friend';
     await seedRows(async (repo, db) => {
@@ -1807,4 +2077,57 @@ describe('The person’s own receipts (#648)', () => {
       caps.mockRestore();
     }
   }, 20_000);
+});
+
+describe('All accounts — an account nobody fetches any more is anyone’s to reconnect (q8)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase(USER_TEST_DB);
+  });
+
+  it('someone who holds none of it finds it listed, and the way back asks first what holding it brings — back leaves that step', async () => {
+    const db = await userDb();
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('q8-hub'), { trackOutbox: false });
+    // a friend's account, read through a space it is in: the test user holds none of it
+    await repo.upsert('account', 'feed-bob', 'acc-bob', {
+      name: 'Joint ING',
+      type: 'checking',
+      source: 'connector',
+      provider: 'enablebanking',
+      connectionId: 'conn-bob',
+      lastSyncedAt: '2026-11-01T08:00:00Z',
+      currency: 'EUR',
+      balanceCents: 0,
+      iban: 'NL00TEST0123456789',
+    });
+    db.close();
+    const bank = manifestOf({ id: 'enablebanking', name: 'Enable Banking', kind: 'bank', secretCustody: 'server', auth: { ...manifestOf().auth, flow: 'oauth_redirect', steps: [] } });
+    renderAppAsUser('/accounts', {
+      api: {
+        'GET /connectors/providers': () => catalogueOf(bank),
+        'GET /me/spaces': () => ['s-user', 'feed-bob'],
+        'GET /me/feeds': () => [],
+        'GET /sync/heads': () => [
+          { spaceId: 's-user', latestSeq: Number.MAX_SAFE_INTEGER, role: 'owner' },
+          { spaceId: 'feed-bob', latestSeq: Number.MAX_SAFE_INTEGER, role: 'reader', attention: [{ accountId: 'acc-bob', since: '2026-11-01T08:00:00Z' }] },
+        ],
+      },
+    });
+
+    const row = await screen.findByTestId('conn-uncovered-acc-bob', {}, { timeout: 8000 });
+    expect(row.textContent).toContain('Anyone who can sign in at Enable Banking can reconnect it');
+    fireEvent.click(await screen.findByTestId('conn-uncovered-reconnect-acc-bob', {}, { timeout: 5000 }));
+    expect((await screen.findByTestId('join-account')).textContent).toContain('No connection fetches Joint ING any more');
+    expect(screen.getByText('Reconnect Joint ING?')).toBeTruthy();
+    expect(screen.getByTestId('join-account-go').textContent).toContain('Sign in at Enable Banking');
+
+    fireEvent.click(screen.getByTestId('join-account-cancel'));
+    await waitFor(() => expect(screen.queryByTestId('join-account')).toBeNull(), { timeout: 5000 });
+    expect(screen.getByTestId('screen-accounts')).toBeTruthy();
+    expect(screen.queryByTestId('connect-form')).toBeNull();
+  }, 25_000);
 });

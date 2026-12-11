@@ -448,6 +448,22 @@ public sealed class AmazonAdapterTests
         Assert.Equal(2_199, invoice.Items[1].UnitPrice?.Value);
     }
 
+    // the recordings were scrubbed to one /dp/ id for every article, so two different products share it here: nothing in
+    // the repository shows what the link names, and no line states a product
+    [Fact]
+    public void A_line_names_no_product_while_the_recordings_give_two_articles_one_link()
+    {
+        var page = AmazonFixture.Page("invoice-two-items").Html;
+        Assert.Contains("/dp/B0TESTASIN?ref_=ppx_printOD_title_dt_b_fed_asin_title_0_0", page, StringComparison.Ordinal);
+        Assert.Contains("/dp/B0TESTASIN?ref_=ppx_printOD_title_dt_b_fed_asin_title_0_1", page, StringComparison.Ordinal);
+
+        Assert.All(AmazonOrderParser.ParseInvoice(Dom("invoice-two-items"), Options).Items, item =>
+        {
+            Assert.Null(item.ProductId);
+            Assert.Null(item.QuantityUnit);
+        });
+    }
+
     /// purchasedItems appears once per shipment, not per product: treating it as the row collapses a two-product order
     [Fact]
     public void A_shipment_holding_two_products_is_not_read_as_one_line()

@@ -12,11 +12,15 @@
 // v5 (#606): a space this device holds nothing of is taken as the server's rows, in pages
 // v6 (#630): a receipt's photo and invoices are receiptFile rows, the receipt names them
 // v8: a bank behind an aggregator is fetched by the relay alone — a v7 client spends the bank's daily budget itself
-export const CLIENT_PROTOCOL = 8;
-/** oldest server protocol this client can safely talk to — v6 (#630): a v5
- *  server refuses a receiptFile ("unknown entity"), and a refused push
- *  holds back everything queued behind it */
-export const MIN_SERVER_PROTOCOL = 6;
+// v9 (#727): an event lives in a scope of its own that its spaces reach; (#238): a merged account reads as the one
+// it went into and an account takes its rows from one primary connection — a v8 client shows both twice
+// v10: a receipt keeps the reader's answer per line, one for every space — a v9 client writes the answers by name
+// again, where no app reads them, and asks a route the server no longer has
+export const CLIENT_PROTOCOL = 10;
+/** oldest server protocol this client can safely talk to — v10: a v9 server
+ *  answers a receipt's lines by name and knows no answer per line, so this
+ *  client would ask it a route it does not have */
+export const MIN_SERVER_PROTOCOL = 10;
 
 export type ProtocolIssue = 'client-outdated' | 'server-outdated';
 

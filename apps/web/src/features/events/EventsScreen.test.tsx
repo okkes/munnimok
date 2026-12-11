@@ -2,13 +2,16 @@
 import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderApp } from '@/test/harness';
+import { OFFLINE_TEST_SPACE, USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
 import { DEMO_SPACE_ID, isoDaysAgo } from '@/db/seed';
 import { HlcClock } from '@/sync/hlc';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
-import { MunniDB } from '@/db/schema';
+import { MunniDB, identityDbName } from '@/db/schema';
+import { eventScopeId, eventSpaceId, eventSplitId, eventTxId } from '@/domain/eventIds';
+import { accountLinkId, txMetaId } from '@/domain/feedIds';
 import { eventListUnits, unitsByDay } from './EventDetailScreen';
+import { saveEvent, shareEvent } from '@/application/eventStore';
 
 // happy-dom has no canvas: the downscaler is covered by lib/image.test.ts (#446)
 const FAKE_PHOTO = 'data:image/jpeg;base64,ZmFrZQ==';
@@ -115,7 +118,7 @@ describe('Events (demo identity)', () => {
     expect((hero.querySelector('img') as HTMLElement).style.objectPosition).toBe('100% 50%');
     const db = new MunniDB('munni_demo');
     await waitFor(async () => {
-      const rows = await db.events.toArray();
+      const rows = await db.eventInfos.toArray();
       expect(rows.find((r) => r.name === 'Framed')?.pictureFocus).toEqual({ x: 100, y: 50 });
     });
     db.close();
@@ -351,8 +354,8 @@ describe('Events (demo identity)', () => {
     await screen.findByTestId('screen-events');
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('seed-537'), { trackOutbox: false });
-    await repo.upsert('event', DEMO_SPACE_ID, 'ev-live', { name: 'Madeira', from: '2026-05-01', to: '2026-05-08' });
-    await repo.upsert('event', DEMO_SPACE_ID, 'ev-old', { name: 'Hotel Les Sorbiers', note: 'Mini honeymoon part 2', archived: 1 });
+    await saveEvent(repo, DEMO_SPACE_ID, 'ev-live', { name: 'Madeira', from: '2026-05-01', to: '2026-05-08' });
+    await saveEvent(repo, DEMO_SPACE_ID, 'ev-old', { name: 'Hotel Les Sorbiers', note: 'Mini honeymoon part 2', archived: 1 });
     db.close();
     cleanup();
     renderApp('/transactions/dm6');
@@ -374,7 +377,7 @@ describe('Events (demo identity)', () => {
     await screen.findByTestId('screen-events');
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('seed-493'), { trackOutbox: false });
-    await repo.upsert('event', DEMO_SPACE_ID, 'ev493', { name: 'Hôtel Les Sorbiers' });
+    await saveEvent(repo, DEMO_SPACE_ID, 'ev493', { name: 'Hôtel Les Sorbiers' });
     await repo.upsert('transaction', DEMO_SPACE_ID, 'hotel493', {
       accountId: 'demo_main', date: isoDaysAgo(20), amountCents: -10_100, currency: 'EUR', merchant: 'Les Sorbiers',
       catId: 'expenseReimburse', needsReview: 0, eventId: 'ev493', reimbursements: [{ txId: 'back493', amountCents: 10_100 }],
@@ -448,6 +451,602 @@ describe('Events (demo identity)', () => {
     ]);
   });
 
+  it('an event lives in a scope of its own that its space links: made, renamed, archived and deleted there, each step in the space’s history', async () => {
+    renderApp('/events');
+    await screen.findByTestId('screen-events');
+    const card = await createEvent('Lake weekend');
+    const id = card.getAttribute('data-testid')!.replace('event-card-', '');
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => {
+      expect(await db.eventInfos.get(id)).toMatchObject({ spaceId: eventScopeId(id), name: 'Lake weekend', deleted: 0 });
+      expect(await db.eventSpaces.get(eventSpaceId(id, DEMO_SPACE_ID))).toMatchObject({ eventId: id, linkedSpaceId: DEMO_SPACE_ID, deleted: 0 });
+    });
+    expect(await db.events.get(id)).toBeUndefined();
+
+    fireEvent.click(card);
+    fireEvent.click(await screen.findByTestId('eventdetail-edit'));
+    fireEvent.change(await screen.findByTestId('eventform-name'), { target: { value: 'Lake week' } });
+    fireEvent.click(screen.getByTestId('eventform-save'));
+    await waitFor(() => expect(screen.queryByTestId('eventform-archive')).toBeNull());
+    await waitFor(() => expect(screen.getByTestId('screen-event-detail').textContent).toContain('Lake week'));
+    fireEvent.click(screen.getByTestId('eventdetail-edit'));
+    fireEvent.click(await screen.findByTestId('eventform-archive'));
+    await waitFor(() => expect(screen.queryByTestId('eventform-archive')).toBeNull());
+    await waitFor(async () => expect((await db.eventInfos.get(id))?.archived).toBe(1));
+    fireEvent.click(screen.getByTestId('eventdetail-edit'));
+    // in its only space the event is deleted, after a line that says its payments stay
+    await waitFor(() => expect(screen.getByTestId('eventform-delete').textContent).toBe('Delete'));
+    fireEvent.click(screen.getByTestId('eventform-delete'));
+    expect(screen.getByTestId('eventform-remove-note').textContent).toBe('The event is deleted. Its payments stay, as normal transactions.');
+    fireEvent.click(screen.getByTestId('eventform-delete'));
+    await screen.findByTestId('screen-events');
+    await waitFor(async () => expect(await db.eventInfos.get(id)).toBeUndefined());
+    expect(await db.eventSpaces.count()).toBe(0);
+    // the event's own lines went with its scope; the space keeps the line that it was deleted
+    const kinds = (await db.activities.toArray()).filter((row) => row.deleted === 0).map((row) => `${row.spaceId}:${row.kind}:${row.detail ?? ''}`);
+    expect(kinds).toContain(`${DEMO_SPACE_ID}:eventRemove:Lake week`);
+    db.close();
+  }, 30_000);
+
+  it('a store still in the old shape shows the same events after a start without a network, their payments and their Splitser bond kept', async () => {
+    renderApp('/events');
+    await screen.findByTestId('screen-events');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-old'), { trackOutbox: false });
+    // rows as an app before the update wrote them: each event a row of the space
+    await repo.upsert('event', DEMO_SPACE_ID, 'ev-dunes', { name: 'Dune walk', from: isoDaysAgo(30), to: isoDaysAgo(28), budgetCents: 20_000, splitId: 'split-dunes', splitSkips: ['tx-skip'] });
+    await repo.upsert('event', DEMO_SPACE_ID, 'ev-fair', { name: 'Village fair', archived: 1 });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'tx-dunes', {
+      accountId: 'demo_main', date: isoDaysAgo(29), amountCents: -4_250, currency: 'EUR', merchant: 'Beach kiosk', catId: 'restaurants', needsReview: 0, eventId: 'ev-dunes',
+    });
+    db.close();
+    cleanup();
+    renderApp('/events');
+    const dunes = await screen.findByTestId('event-card-ev-dunes');
+    expect(dunes.textContent).toContain('Dune walk');
+    await waitFor(() => expect(screen.getByTestId('event-total-ev-dunes').textContent).toMatch(/42[.,]50/));
+    expect(screen.getByTestId('event-archived-ev-fair').textContent).toBe('Archived');
+
+    const check = new MunniDB('munni_demo');
+    expect((await check.events.get('ev-dunes'))?.deleted).toBe(1);
+    expect(await check.eventInfos.get('ev-dunes')).toMatchObject({ spaceId: eventScopeId('ev-dunes'), name: 'Dune walk', budgetCents: 20_000 });
+    expect(await check.eventSplits.get(eventSplitId('ev-dunes', 'split-dunes'))).toMatchObject({ eventId: 'ev-dunes', splitId: 'split-dunes', skips: ['tx-skip'], deleted: 0 });
+    check.close();
+  }, 20_000);
+
+  it('signed in, the first start after the update without a network shows the events as before; the move waits in the queue', async () => {
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-user'), { trackOutbox: false });
+    await repo.upsert('space', 's-user', 's-user', { name: 'Personal', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await repo.upsert('account', 's-user', 'acc', { name: 'Card', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('event', 's-user', 'ev-trip', { name: 'Harbour trip', from: isoDaysAgo(12), to: isoDaysAgo(10) });
+    await repo.upsert('transaction', 's-user', 'tx-ferry', {
+      accountId: 'acc', date: isoDaysAgo(11), amountCents: -3_600, currency: 'EUR', merchant: 'Ferry', catId: 'transport', needsReview: 0, eventId: 'ev-trip',
+    });
+    db.close();
+    const offline = () => {
+      throw new TypeError('Failed to fetch');
+    };
+    renderAppAsUser('/events', { api: { 'GET /health': offline, 'GET /sync/heads': offline, 'GET /me': offline, 'GET /me/spaces': offline } });
+    expect((await screen.findByTestId('event-card-ev-trip')).textContent).toContain('Harbour trip');
+    await waitFor(() => expect(screen.getByTestId('event-total-ev-trip').textContent).toMatch(/36[.,]00/));
+
+    const check = new MunniDB(USER_TEST_DB);
+    const queued = await check.outbox.toArray();
+    expect(new Set(queued.map((op) => op.spaceId))).toEqual(new Set([eventScopeId('ev-trip'), 's-user']));
+    expect(queued.find((op) => op.spaceId === 's-user')).toMatchObject({ entity: 'event', entityId: 'ev-trip', deleted: true });
+    check.close();
+  }, 20_000);
+
+  it('an event is shared with another space the person writes: the sheet is a step of its own, and each space says where else the event is', async () => {
+    const app = renderApp('/events');
+    await screen.findByTestId('screen-events');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-share'), { trackOutbox: false });
+    await repo.upsert('space', 'family', 'family', { name: 'Family', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    const card = await createEvent('Lake weekend');
+    const id = card.getAttribute('data-testid')!.replace('event-card-', '');
+    fireEvent.click(card);
+    await waitFor(() => expect(screen.getByTestId('eventdetail-spaces').textContent).toBe('DemoShare with another space'));
+
+    fireEvent.click(screen.getByTestId('eventdetail-share'));
+    await screen.findByTestId('eventshare-space-family');
+    expect(screen.queryByTestId(`eventshare-space-${DEMO_SPACE_ID}`)).toBeNull();
+    expect(screen.queryByTestId('eventshare-confirm-line')).toBeNull();
+    // Back leaves the step and stays on the event
+    app.router.history.back();
+    await waitFor(() => expect(app.router.state.location.search).not.toHaveProperty('share'));
+    expect(app.router.state.location.pathname).toBe(`/events/${id}`);
+
+    fireEvent.click(screen.getByTestId('eventdetail-share'));
+    fireEvent.click(await screen.findByTestId('eventshare-space-family'));
+    expect(screen.getByTestId('eventshare-confirm-line').textContent).toBe('Everyone in Family will see this event and all its payments with their details.');
+    fireEvent.click(screen.getByTestId('eventshare-confirm'));
+    await waitFor(() => expect(screen.getByTestId('eventdetail-space-family').textContent).toBe('Family'));
+    await waitFor(() => expect(app.router.state.location.search).not.toHaveProperty('share'));
+    expect(app.router.state.location.pathname).toBe(`/events/${id}`);
+    await waitFor(async () => {
+      const lines = await db.activities.where('spaceId').equals(eventScopeId(id)).toArray();
+      expect(lines.map((line) => [line.kind, line.detail, line.detail2])).toContainEqual(['eventShare', 'Lake weekend', 'Family']);
+    });
+    expect(await db.eventSpaces.get(eventSpaceId(id, 'family'))).toMatchObject({ linkedSpaceId: 'family', spaceName: 'Family', deleted: 0 });
+
+    // from the other space: the event is there, says where else it is, and may be changed there too
+    await db.meta.put({ key: 'activeSpaceId', value: 'family' });
+    db.close();
+    cleanup();
+    renderApp('/events');
+    expect((await screen.findByTestId(`event-also-${id}`)).textContent).toBe('Also in Demo');
+    fireEvent.click(screen.getByTestId(`event-card-${id}`));
+    await waitFor(() => expect(screen.getByTestId('eventdetail-spaces').textContent).toBe('FamilyDemoShare with another space'));
+    expect(screen.getByTestId('eventdetail-edit')).toBeTruthy();
+  }, 30_000);
+
+  it('a person with one space sees no Spaces block on an event: there is no space to name and none to pick', async () => {
+    renderApp('/events');
+    await screen.findByTestId('screen-events');
+    fireEvent.click(await createEvent('Solo trip'));
+    await screen.findByTestId('eventdetail-add');
+    await expect(screen.findByTestId('eventdetail-spaces', {}, { timeout: 1500 })).rejects.toThrow();
+    expect(screen.queryByTestId('eventdetail-share')).toBeNull();
+  }, 20_000);
+
+  it('removed from one of its spaces after a confirmation that says what happens, the event stays in the other and this space’s payment lets go of it', async () => {
+    renderApp('/events');
+    await screen.findByTestId('screen-events');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-unshare'), { trackOutbox: false });
+    await repo.upsert('space', 'family', 'family', { name: 'Family', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await saveEvent(repo, DEMO_SPACE_ID, 'ev-lake', { name: 'Lake weekend' });
+    await shareEvent(repo, 'ev-lake', 'family');
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'tx-lake', {
+      accountId: 'demo_main', date: isoDaysAgo(3), amountCents: -1_850, currency: 'EUR', merchant: 'Boat rental', catId: 'transport', needsReview: 0, eventId: 'ev-lake',
+    });
+    db.close();
+    cleanup();
+    renderApp('/events');
+    expect((await screen.findByTestId('event-also-ev-lake')).textContent).toBe('Also in Family');
+    fireEvent.click(screen.getByTestId('event-card-ev-lake'));
+    fireEvent.click(await screen.findByTestId('eventdetail-edit'));
+    const red = await screen.findByTestId('eventform-delete');
+    await waitFor(() => expect(red.textContent).toBe('Remove from Demo'));
+    fireEvent.click(red);
+    expect(screen.getByTestId('eventform-remove-note').textContent).toBe(
+      '“Lake weekend” leaves Demo and stays in Family. The payments of Demo stay, as normal transactions.',
+    );
+    expect(red.textContent).toBe('Confirm');
+    fireEvent.click(red);
+    await screen.findByTestId('screen-events');
+
+    const check = new MunniDB('munni_demo');
+    await waitFor(async () => {
+      expect((await check.eventSpaces.get(eventSpaceId('ev-lake', DEMO_SPACE_ID)))?.deleted).toBe(1);
+      expect((await check.transactions.get('tx-lake'))?.eventId).toBe('');
+    });
+    expect((await check.eventInfos.get('ev-lake'))?.deleted).toBe(0);
+    expect((await check.eventSpaces.get(eventSpaceId('ev-lake', 'family')))?.deleted).toBe(0);
+    await waitFor(() => expect(screen.queryByTestId('event-card-ev-lake')).toBeNull());
+    const lines = (await check.activities.toArray()).map((line) => `${line.spaceId}:${line.kind}:${line.detail}:${line.detail2}`);
+    expect(lines).toContain(`${DEMO_SPACE_ID}:eventUnshare:Lake weekend:Demo`);
+    expect(lines).toContain(`${eventScopeId('ev-lake')}:eventUnshare:Lake weekend:Demo`);
+    check.close();
+  }, 30_000);
+
+  it('in an offline profile an event is shared and taken out again, nothing waiting for a network', async () => {
+    const identity = await seedOfflineProfile(async (repo) => {
+      await repo.upsert('space', 's-family', 's-family', { name: 'Family', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+      await saveEvent(repo, OFFLINE_TEST_SPACE, 'ev-dunes', { name: 'Dune walk' });
+      await repo.store.metaPut('activeSpaceId', OFFLINE_TEST_SPACE);
+    });
+    renderApp('/events/ev-dunes', { identity });
+    fireEvent.click(await screen.findByTestId('eventdetail-share'));
+    fireEvent.click(await screen.findByTestId('eventshare-space-s-family'));
+    fireEvent.click(screen.getByTestId('eventshare-confirm'));
+    await waitFor(() => expect(screen.getByTestId('eventdetail-space-s-family').textContent).toBe('Family'));
+
+    fireEvent.click(screen.getByTestId('eventdetail-edit'));
+    const red = await screen.findByTestId('eventform-delete');
+    await waitFor(() => expect(red.textContent).toBe('Remove from Personal'));
+    fireEvent.click(red);
+    fireEvent.click(red);
+    await screen.findByTestId('screen-events');
+    await waitFor(() => expect(screen.queryByTestId('event-card-ev-dunes')).toBeNull());
+    const db = new MunniDB(identityDbName(`offline_${identity.kind === 'offline' ? identity.profileId : ''}`));
+    await waitFor(async () => expect((await db.eventSpaces.get(eventSpaceId('ev-dunes', OFFLINE_TEST_SPACE)))?.deleted).toBe(1));
+    expect((await db.eventSpaces.get(eventSpaceId('ev-dunes', 's-family')))?.deleted).toBe(0);
+    expect((await db.eventInfos.get('ev-dunes'))?.deleted).toBe(0);
+    db.close();
+  }, 30_000);
+
+  it('signed in, the event’s controls follow the role in its spaces: a reader sees none, a writer of another of its spaces may change it but adds no payment here and takes it out of no space they only read', async () => {
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-roles'), { trackOutbox: false });
+    const spaces = [
+      { id: 's-club', name: 'Club', role: 'reader' },
+      { id: 's-home', name: 'Personal', role: 'owner' },
+      { id: 's-work', name: 'Workshop', role: 'contributor' },
+      { id: 's-book', name: 'Book circle', role: 'reader' },
+    ] as const;
+    for (const space of spaces) await repo.upsert('space', space.id, space.id, { name: space.name, kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await saveEvent(repo, 's-club', 'ev-quiz', { name: 'Quiz night' });
+    await saveEvent(repo, 's-club', 'ev-fair', { name: 'Village fair' });
+    await shareEvent(repo, 'ev-fair', 's-home');
+    const roles = { [eventScopeId('ev-quiz')]: 'reader', [eventScopeId('ev-fair')]: 'contributor' } as const;
+    await db.meta.put({ key: 'spaceRoles', value: { ...Object.fromEntries(spaces.map((space) => [space.id, space.role])), ...roles } });
+    await db.meta.put({ key: 'activeSpaceId', value: 's-club' });
+    db.close();
+    const ids = [...spaces.map((space) => space.id), ...Object.keys(roles)];
+    const app = renderAppAsUser('/events/ev-quiz', { spaces: [...spaces], roles: { ...roles }, api: { 'GET /me/spaces': () => ids } });
+
+    // only reading every space of the event: nothing changes it from here
+    await screen.findByTestId('eventdetail-readonly-note');
+    await screen.findByTestId('eventdetail-space-s-club');
+    expect(screen.queryByTestId('eventdetail-edit')).toBeNull();
+    expect(screen.queryByTestId('eventdetail-share')).toBeNull();
+
+    // a writer of another of its spaces changes it from here; this space's payments stay out of reach
+    await app.router.navigate({ to: '/events/$eventId', params: { eventId: 'ev-fair' } });
+    fireEvent.click(await screen.findByTestId('eventdetail-share'));
+    await screen.findByTestId('eventshare-space-s-work');
+    expect(screen.queryByTestId('eventshare-space-s-book')).toBeNull();
+    expect(screen.queryByTestId('eventshare-space-s-home')).toBeNull();
+    app.router.history.back();
+    await waitFor(() => expect(app.router.state.location.search).not.toHaveProperty('share'));
+    expect(screen.queryByTestId('eventdetail-add')).toBeNull();
+    fireEvent.click(screen.getByTestId('eventdetail-edit'));
+    await screen.findByTestId('eventform-archive');
+    expect(screen.queryByTestId('eventform-delete')).toBeNull();
+  }, 30_000);
+
+  it('a shared event lists this space’s payments, then the other spaces’ with their space; one total counts a payment both spaces hold once', async () => {
+    renderApp('/events');
+    await screen.findByTestId('screen-events');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-whole'), { trackOutbox: false });
+    await repo.upsert('space', 'family', 'family', { name: 'Family', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await repo.upsert('space', 'flat', 'flat', { name: 'London flat', kind: 'shared', currency: 'GBP', periodType: 'month', periodDay: 1 });
+    // one bank account both Demo and Family show: its payment is one transaction in both
+    await repo.upsert('account', 'feed-joint', 'acct-joint', { name: 'Joint', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+    for (const space of [DEMO_SPACE_ID, 'family']) {
+      await repo.upsert('accountLink', space, accountLinkId(space, 'feed-joint'), { feedSpaceId: 'feed-joint', accountId: 'acct-joint', historyFrom: isoDaysAgo(400) });
+    }
+    await repo.upsert('transaction', 'feed-joint', 'tx-boat', { accountId: 'acct-joint', date: isoDaysAgo(3), amountCents: -4_000, currency: 'EUR', merchant: 'Boat rental', needsReview: 0 });
+    await repo.upsert('txMeta', DEMO_SPACE_ID, txMetaId(DEMO_SPACE_ID, 'tx-boat'), { txId: 'tx-boat', needsReview: 0, catId: 'transport', eventId: 'ev-lake' });
+    await repo.upsert('transaction', 'family', 'tx-fuel', {
+      accountId: 'family-wallet', date: isoDaysAgo(2), amountCents: -2_500, currency: 'EUR', merchant: 'Harbour fuel', catId: 'transport', needsReview: 0, eventId: 'ev-lake',
+    });
+    await repo.upsert('transaction', 'flat', 'tx-pub', {
+      accountId: 'flat-wallet', date: isoDaysAgo(1), amountCents: -1_200, currency: 'GBP', merchant: 'Pub lunch', catId: 'restaurants', needsReview: 0, eventId: 'ev-lake',
+    });
+    await saveEvent(repo, DEMO_SPACE_ID, 'ev-lake', { name: 'Lake weekend' });
+    await shareEvent(repo, 'ev-lake', 'family');
+    await shareEvent(repo, 'ev-lake', 'flat');
+    db.close();
+    cleanup();
+
+    // the start's pass publishes each space's payments; Family takes the boat it shows too
+    renderApp('/events/ev-lake');
+    const fuel = eventTxId('ev-lake', 'tx-fuel', '2500#0', 'family');
+    const pub = eventTxId('ev-lake', 'tx-pub', '1200#0', 'flat');
+    await screen.findByTestId(`eventdetail-other-${fuel}`, {}, { timeout: 15_000 });
+    await screen.findByTestId(`eventdetail-other-${pub}`);
+    expect(screen.getByTestId('eventdetail-txs').querySelector('[data-testid="tx-row-tx-boat"]')).toBeTruthy();
+    expect(screen.queryByTestId(`eventdetail-other-${eventTxId('ev-lake', 'tx-boat', '4000#0', 'family')}`)).toBeNull();
+    expect(screen.getByTestId(`eventdetail-other-space-${fuel}`).textContent).toBe('Family');
+    expect(screen.getByTestId(`eventdetail-other-space-${pub}`).textContent).toBe('London flat');
+    expect(screen.getByTestId(`eventdetail-other-${fuel}`).textContent).toContain('Harbour fuel');
+    expect(screen.getByTestId(`eventdetail-other-${pub}`).textContent).toMatch(/£12[.,]00/);
+    // the boat once, the fuel beside it; the pounds are listed and left out, with a line that says so
+    await waitFor(() => expect(screen.getByTestId('eventdetail-total').textContent).toMatch(/€65[.,]00/));
+    expect(screen.getByTestId('eventdetail-other-currency').textContent).toBe('1 payment in another currency is listed but not in the total');
+    expect(screen.getByTestId('screen-event-detail').textContent).toContain('Payments · 3');
+    const from = screen.getByTestId('eventdetail-from-family');
+    expect(from.textContent).toContain('From Family');
+    expect(from.textContent).toMatch(/€25[.,]00/);
+    expect(screen.getByTestId('eventdetail-cat-transport').textContent).toMatch(/€40[.,]00/);
+    // another space's row is one door, with nothing else to press inside it
+    expect(screen.getByTestId(`eventdetail-other-${fuel}`).tagName).toBe('BUTTON');
+    expect(screen.getByTestId(`eventdetail-other-${fuel}`).querySelector('button, a')).toBeNull();
+
+    fireEvent.click(from);
+    await waitFor(() => expect(screen.queryByTestId('eventdetail-txs')).toBeNull());
+    expect(screen.queryByTestId(`eventdetail-other-${pub}`)).toBeNull();
+    expect(screen.getByTestId('eventdetail-filter-clear').textContent).toBe('From Family');
+    expect(screen.getByTestId('screen-event-detail').textContent).toContain('Payments · 1');
+    fireEvent.click(screen.getByTestId('eventdetail-filter-clear'));
+    await screen.findByTestId('eventdetail-txs');
+
+    cleanup();
+    renderApp('/events');
+    await waitFor(() => expect(screen.getByTestId('event-total-ev-lake').textContent).toMatch(/€65[.,]00/), { timeout: 8000 });
+
+    // from Family: the boat is its own row, with its own category; the Demo claim of it is not shown again
+    const check = new MunniDB('munni_demo');
+    expect((await check.txMeta.get(txMetaId('family', 'tx-boat')))?.eventId).toBe('ev-lake');
+    await check.meta.put({ key: 'activeSpaceId', value: 'family' });
+    check.close();
+    cleanup();
+    renderApp('/events/ev-lake');
+    const own = await screen.findByTestId('eventdetail-txs', {}, { timeout: 8000 });
+    await waitFor(() => expect(own.querySelector('[data-testid="tx-row-tx-boat"]')).toBeTruthy());
+    expect(own.querySelector('[data-testid="tx-row-tx-fuel"]')).toBeTruthy();
+    expect(screen.queryByTestId(`eventdetail-other-${eventTxId('ev-lake', 'tx-boat', '4000#0', DEMO_SPACE_ID)}`)).toBeNull();
+    await screen.findByTestId(`eventdetail-other-${pub}`);
+    await waitFor(() => expect(screen.getByTestId('eventdetail-total').textContent).toMatch(/€65[.,]00/));
+  }, 45_000);
+
+  it('a payment another space holds in the event split differently says so, cannot be picked for it, and is left as it is until it is split alike', async () => {
+    renderApp('/events');
+    await screen.findByTestId('screen-events');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-held'), { trackOutbox: false });
+    await repo.upsert('space', 'family', 'family', { name: 'Family', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await repo.upsert('account', 'feed-joint', 'acct-joint', { name: 'Joint', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+    for (const space of [DEMO_SPACE_ID, 'family']) {
+      await repo.upsert('accountLink', space, accountLinkId(space, 'feed-joint'), { feedSpaceId: 'feed-joint', accountId: 'acct-joint', historyFrom: isoDaysAgo(400) });
+    }
+    await repo.upsert('transaction', 'feed-joint', 'tx-boat', { accountId: 'acct-joint', date: isoDaysAgo(3), amountCents: -10_000, currency: 'EUR', merchant: 'Boat rental', needsReview: 0 });
+    // Demo split the boat 60/40 and put the 60 in the event
+    await repo.upsert('txMeta', DEMO_SPACE_ID, txMetaId(DEMO_SPACE_ID, 'tx-boat'), {
+      txId: 'tx-boat', needsReview: 0, catId: 'transport', cats: null as never,
+      splits: [{ id: 'a', catId: 'transport', amountCents: 6_000, eventId: 'ev-lake' }, { id: 'b', catId: 'restaurants', amountCents: 4_000 }],
+    });
+    await saveEvent(repo, DEMO_SPACE_ID, 'ev-lake', { name: 'Lake weekend' });
+    await shareEvent(repo, 'ev-lake', 'family');
+    await db.meta.put({ key: 'activeSpaceId', value: 'family' });
+    db.close();
+    cleanup();
+
+    const line = 'Demo has this payment in this event, split differently. To add it here, split it so a part has the same amount as there.';
+    renderApp('/events/ev-lake/add');
+    expect((await screen.findByTestId('eventpick-held-tx-boat', {}, { timeout: 15_000 })).textContent).toBe(line);
+    expect((screen.getByTestId('eventpick-tx-boat') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId('tx-row-tx-boat'));
+    expect((await screen.findByTestId('eventpick-peek-toggle') as HTMLButtonElement).disabled).toBe(true);
+    cleanup();
+
+    renderApp('/transactions/tx-boat');
+    expect((await screen.findByTestId('tx-detail-event-held-ev-lake', {}, { timeout: 8000 })).textContent).toBe(
+      'Demo has this payment in “Lake weekend”, split differently. To add it to that event here, split it so a part has the same amount as there.',
+    );
+    fireEvent.click(screen.getByTestId('tx-detail-event-row'));
+    expect((await screen.findByTestId('tx-event-ev-lake-held')).textContent).toBe(line);
+    expect((screen.getByTestId('tx-event-ev-lake') as HTMLButtonElement).disabled).toBe(true);
+    const check = new MunniDB('munni_demo');
+    expect(await check.txMeta.get(txMetaId('family', 'tx-boat'))).toBeUndefined();
+    // split the same way here, the 60 joins the event and the line goes
+    await new Repo(new DexieBackend(check), new HlcClock('family-person'), { trackOutbox: false }).upsert('txMeta', 'family', txMetaId('family', 'tx-boat'), {
+      txId: 'tx-boat', needsReview: 0, cats: null as never,
+      splits: [{ id: 'x', catId: 'transport', amountCents: 6_000 }, { id: 'y', catId: 'groceries', amountCents: 4_000 }],
+    });
+    check.close();
+    cleanup();
+    renderApp('/transactions/tx-boat');
+    await screen.findByTestId('screen-tx-detail');
+    const after = new MunniDB('munni_demo');
+    await waitFor(async () => expect((await after.txMeta.get(txMetaId('family', 'tx-boat')))?.splits?.map((part) => part.eventId)).toEqual(['ev-lake', undefined]), { timeout: 15_000 });
+    after.close();
+    await waitFor(() => expect(screen.queryByTestId('tx-detail-event-held-ev-lake')).toBeNull());
+  }, 45_000);
+
+  it('a writer of both spaces adds the other space’s payments from the picker’s chip: that space writes its own word and claim, the space looked from writes nothing of its own', async () => {
+    renderApp('/events');
+    await screen.findByTestId('screen-events');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-chips'), { trackOutbox: false });
+    await repo.upsert('space', 'family', 'family', { name: 'Family', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await repo.upsert('category', 'family', 'fam-sailing', { parentId: 'transport', name: 'Sailing lessons', icon: 'sail-boat', color: '', txType: 'expense', direction: 'debit', sortOrder: 999, builtin: 0 });
+    const feed = async (feedId: string, spaces: string[]) => {
+      await repo.upsert('account', feedId, `acc-${feedId}`, { name: 'Joint', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+      for (const space of spaces) await repo.upsert('accountLink', space, accountLinkId(space, feedId), { feedSpaceId: feedId, accountId: `acc-${feedId}`, historyFrom: isoDaysAgo(400) });
+    };
+    // one account both spaces show, one only Family shows, and a payment Family typed in itself
+    await feed('feed-joint', [DEMO_SPACE_ID, 'family']);
+    await feed('feed-family', ['family']);
+    await repo.upsert('transaction', 'feed-joint', 'tx-boat', { accountId: 'acc-feed-joint', date: isoDaysAgo(3), amountCents: -4_000, currency: 'EUR', merchant: 'Boat rental', needsReview: 0 });
+    await repo.upsert('txMeta', 'family', txMetaId('family', 'tx-boat'), { txId: 'tx-boat', needsReview: 0, catId: 'fam-sailing', titleOverride: 'Sailing lesson' });
+    await repo.upsert('transaction', 'feed-family', 'tx-ferry', { accountId: 'acc-feed-family', date: isoDaysAgo(2), amountCents: -1_800, currency: 'EUR', merchant: 'Harbour ferry', needsReview: 0 });
+    await repo.upsert('transaction', 'family', 'tx-fuel', {
+      accountId: 'family-wallet', date: isoDaysAgo(1), amountCents: -2_500, currency: 'EUR', merchant: 'Harbour fuel', catId: 'transport', needsReview: 0,
+    });
+    await saveEvent(repo, DEMO_SPACE_ID, 'ev-lake', { name: 'Lake weekend' });
+    await shareEvent(repo, 'ev-lake', 'family');
+    await db.meta.put({ key: 'activeSpaceId', value: DEMO_SPACE_ID });
+    db.close();
+    cleanup();
+
+    const app = renderApp('/events/ev-lake');
+    fireEvent.click(await screen.findByTestId('eventdetail-add'));
+    // the space looked from first, then the event's other space; choosing one is a filter, not a step of its own
+    const chips = await screen.findByTestId('eventpick-spaces');
+    expect(chips.textContent).toBe('DemoFamily');
+    expect(screen.getByTestId(`eventpick-space-${DEMO_SPACE_ID}`).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.change(screen.getByTestId('eventpick-search'), { target: { value: 'harbour' } });
+    await waitFor(() => expect(screen.getByTestId('eventpick-empty')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('eventpick-space-family'));
+    await screen.findByTestId('tx-row-tx-ferry');
+    expect(screen.getByTestId('eventpick-space-family').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('eventpick-from-line').textContent).toBe('These are the payments of Family. What you add joins the event as a payment of Family, just as if you added it there.');
+    expect(app.router.state.location.pathname).toBe('/events/ev-lake/add');
+    expect(app.router.state.location.search).toEqual({});
+    app.router.history.back();
+    await screen.findByTestId('screen-event-detail');
+    expect(app.router.state.location.pathname).toBe('/events/ev-lake');
+
+    // the payment both spaces show is listed under each chip as that space has it: its own title and category
+    fireEvent.click(await screen.findByTestId('eventdetail-add'));
+    fireEvent.change(await screen.findByTestId('eventpick-search'), { target: { value: 'boat' } });
+    const demoBoat = await screen.findByTestId('tx-row-tx-boat', {}, { timeout: 8000 });
+    expect(demoBoat.textContent).toContain('Boat rental');
+    expect(demoBoat.textContent).not.toContain('Sailing');
+    // the chips come a moment after the rows: the event's spaces are their own read
+    fireEvent.click(await screen.findByTestId('eventpick-space-family'));
+    await waitFor(() => expect(screen.getByTestId('tx-row-tx-boat').textContent).toContain('Sailing lesson'));
+    await waitFor(() => expect(screen.getByTestId('tx-row-tx-boat').textContent).toContain('Sailing lessons'));
+    fireEvent.change(screen.getByTestId('eventpick-search'), { target: { value: 'harbour' } });
+    fireEvent.click(await screen.findByTestId('eventpick-tx-ferry'));
+    fireEvent.click(screen.getByTestId('eventpick-tx-fuel'));
+    await waitFor(() => expect(screen.getByTestId('eventpick-attach').textContent).toMatch(/Attach 2 · €43[.,]00/));
+    fireEvent.click(screen.getByTestId('eventpick-attach'));
+    const ferryClaim = eventTxId('ev-lake', 'tx-ferry', '1800#0', 'family');
+    const fuelClaim = eventTxId('ev-lake', 'tx-fuel', '2500#0', 'family');
+    await screen.findByTestId(`eventdetail-other-${ferryClaim}`, {}, { timeout: 15_000 });
+    await screen.findByTestId(`eventdetail-other-${fuelClaim}`);
+
+    const check = new MunniDB('munni_demo');
+    expect((await check.txMeta.get(txMetaId('family', 'tx-ferry')))?.eventId).toBe('ev-lake');
+    expect(await check.transactions.get('tx-fuel')).toMatchObject({ spaceId: 'family', eventId: 'ev-lake' });
+    expect(await check.eventTxs.get(ferryClaim)).toMatchObject({ claimSpaceId: 'family', txId: 'tx-ferry', deleted: 0 });
+    // Demo shows neither payment: it wrote no overlay, no claim and no history line of its own
+    expect(await check.txMeta.get(txMetaId(DEMO_SPACE_ID, 'tx-ferry'))).toBeUndefined();
+    expect((await check.eventTxs.toArray()).filter((claim) => claim.claimSpaceId === DEMO_SPACE_ID)).toEqual([]);
+    const lines = (await check.activities.toArray()).filter((line) => line.kind === 'txLink' && line.detail?.startsWith('Lake weekend')).map((line) => `${line.spaceId}:${line.detail}`);
+    expect(lines).toEqual(['family:Lake weekend +2']);
+    expect((await check.txMeta.get(txMetaId('family', 'tx-boat')))?.eventId).toBeUndefined();
+    check.close();
+  }, 45_000);
+
+  it('under another space’s chip, a payment the space looked from holds split differently says so and cannot be picked', async () => {
+    renderApp('/events');
+    await screen.findByTestId('screen-events');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-chip-held'), { trackOutbox: false });
+    await repo.upsert('space', 'family', 'family', { name: 'Family', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await repo.upsert('account', 'feed-joint', 'acct-joint', { name: 'Joint', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+    for (const space of [DEMO_SPACE_ID, 'family']) {
+      await repo.upsert('accountLink', space, accountLinkId(space, 'feed-joint'), { feedSpaceId: 'feed-joint', accountId: 'acct-joint', historyFrom: isoDaysAgo(400) });
+    }
+    await repo.upsert('transaction', 'feed-joint', 'tx-boat', { accountId: 'acct-joint', date: isoDaysAgo(3), amountCents: -10_000, currency: 'EUR', merchant: 'Boat rental', needsReview: 0 });
+    // Demo split the boat 60/40 and put the 60 in the event; its 40 is still Demo's to add
+    await repo.upsert('txMeta', DEMO_SPACE_ID, txMetaId(DEMO_SPACE_ID, 'tx-boat'), {
+      txId: 'tx-boat', needsReview: 0, catId: 'transport', cats: null as never,
+      splits: [{ id: 'a', catId: 'transport', amountCents: 6_000, eventId: 'ev-lake' }, { id: 'b', catId: 'restaurants', amountCents: 4_000 }],
+    });
+    await saveEvent(repo, DEMO_SPACE_ID, 'ev-lake', { name: 'Lake weekend' });
+    await shareEvent(repo, 'ev-lake', 'family');
+    await db.meta.put({ key: 'activeSpaceId', value: DEMO_SPACE_ID });
+    db.close();
+    cleanup();
+
+    renderApp('/events/ev-lake/add');
+    fireEvent.change(await screen.findByTestId('eventpick-search'), { target: { value: 'boat' } });
+    await screen.findByTestId('eventpick-tx-boat-part-1', {}, { timeout: 15_000 });
+    expect(screen.queryByTestId('eventpick-held-tx-boat#1')).toBeNull();
+    fireEvent.click(await screen.findByTestId('eventpick-space-family'));
+    expect((await screen.findByTestId('eventpick-held-tx-boat', {}, { timeout: 15_000 })).textContent).toBe(
+      'Demo has this payment in this event, split differently. To add it here, split it so a part has the same amount as there.',
+    );
+    expect((screen.getByTestId('eventpick-tx-boat') as HTMLButtonElement).disabled).toBe(true);
+    // the search goes along from chip to chip
+    expect((screen.getByTestId('eventpick-search') as HTMLInputElement).value).toBe('boat');
+    fireEvent.click(screen.getByTestId(`eventpick-space-${DEMO_SPACE_ID}`));
+    await screen.findByTestId('eventpick-tx-boat-part-1');
+    expect(screen.queryByTestId('eventpick-from-line')).toBeNull();
+  }, 30_000);
+
+  it('signed in, the picker’s chips are the event’s spaces the person writes: never one they only read or are not in, and none from a space they only read', async () => {
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-chip-roles'), { trackOutbox: false });
+    const spaces = [
+      { id: 's-home', name: 'Personal', role: 'owner' },
+      { id: 's-club', name: 'Club', role: 'reader' },
+      { id: 's-work', name: 'Workshop', role: 'contributor' },
+    ] as const;
+    for (const space of spaces) {
+      await repo.upsert('space', space.id, space.id, { name: space.name, kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+      await repo.upsert('transaction', space.id, `tx-${space.id}`, {
+        accountId: `cash-${space.id}`, date: isoDaysAgo(2), amountCents: -1_500, currency: 'EUR', merchant: `Market ${space.name}`, catId: 'groceries', needsReview: 0,
+      });
+    }
+    // the fair is in all three and in a space this person is not in; the quiz only here and in the club
+    await saveEvent(repo, 's-home', 'ev-fair', { name: 'Village fair' });
+    for (const other of ['s-club', 's-work']) await shareEvent(repo, 'ev-fair', other);
+    await repo.upsert('eventSpace', eventScopeId('ev-fair'), eventSpaceId('ev-fair', 's-strangers'), { eventId: 'ev-fair', linkedSpaceId: 's-strangers', spaceName: 'Neighbours' });
+    await saveEvent(repo, 's-home', 'ev-quiz', { name: 'Quiz night' });
+    await shareEvent(repo, 'ev-quiz', 's-club');
+    const roles = { [eventScopeId('ev-fair')]: 'contributor', [eventScopeId('ev-quiz')]: 'contributor' } as const;
+    await db.meta.put({ key: 'spaceRoles', value: { ...Object.fromEntries(spaces.map((space) => [space.id, space.role])), ...roles } });
+    await db.meta.put({ key: 'activeSpaceId', value: 's-home' });
+    db.close();
+    const ids = [...spaces.map((space) => space.id), ...Object.keys(roles)];
+    const app = renderAppAsUser('/events/ev-fair/add', { spaces: [...spaces], roles: { ...roles }, api: { 'GET /me/spaces': () => ids } });
+
+    await screen.findByTestId('eventpick-space-s-work');
+    expect(screen.getByTestId('eventpick-spaces').textContent).toBe('PersonalWorkshop');
+    expect(screen.queryByTestId('eventpick-space-s-club')).toBeNull();
+    expect(screen.queryByTestId('eventpick-space-s-strangers')).toBeNull();
+    fireEvent.click(screen.getByTestId('eventpick-space-s-work'));
+    await screen.findByTestId('eventpick-tx-s-work');
+    expect(screen.queryByTestId('eventpick-tx-s-club')).toBeNull();
+
+    // a writer of one of the event's spaces and a reader of the other: the picker as it always was
+    await app.router.navigate({ to: '/events/$eventId/add', params: { eventId: 'ev-quiz' } });
+    await screen.findByTestId('eventpick-tx-s-home');
+    expect(screen.queryByTestId('eventpick-spaces')).toBeNull();
+    cleanup();
+
+    // looked at from the space they only read, nothing is added from here, from any space
+    const again = new MunniDB(USER_TEST_DB);
+    await again.meta.put({ key: 'activeSpaceId', value: 's-club' });
+    again.close();
+    renderAppAsUser('/events/ev-fair/add', { spaces: [...spaces], roles: { ...roles }, api: { 'GET /me/spaces': () => ids } });
+    await screen.findByTestId('eventpick-tx-s-club');
+    await screen.findByTestId('eventpick-readonly-note');
+    expect(screen.queryByTestId('eventpick-spaces')).toBeNull();
+    expect((screen.getByTestId('eventpick-attach') as HTMLButtonElement).disabled).toBe(true);
+  }, 30_000);
+
+  it('Edit tapped while a save is still being written opens the form, and the save’s close does not take it away', async () => {
+    renderApp('/events');
+    await screen.findByTestId('screen-events');
+    const card = await createEvent('Lake weekend');
+    const id = card.getAttribute('data-testid')!.replace('event-card-', '');
+    fireEvent.click(card);
+    fireEvent.click(await screen.findByTestId('eventdetail-edit'));
+    fireEvent.change(await screen.findByTestId('eventform-name'), { target: { value: 'Lake week' } });
+    fireEvent.click(screen.getByTestId('eventform-save'));
+    fireEvent.click(screen.getByTestId('eventdetail-edit'));
+
+    // the history line is written after the save's close had its turn
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => {
+      const lines = await db.activities.where('spaceId').equals(eventScopeId(id)).toArray();
+      expect(lines.some((line) => line.kind === 'eventEdit' && line.detail === 'Lake week')).toBe(true);
+    });
+    await waitFor(() => expect(screen.getByTestId('screen-event-detail').textContent).toContain('Lake week'));
+    expect(screen.getByTestId('eventform-archive')).toBeTruthy();
+    expect((screen.getByTestId('eventform-name') as HTMLInputElement).value).toBe('Lake week');
+    db.close();
+  }, 20_000);
+
+  it('a cleared date, estimate and note travel as changes of their own, so the person’s other devices clear them too', async () => {
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-clear'), { trackOutbox: false });
+    await repo.upsert('space', 's-user', 's-user', { name: 'Personal', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await saveEvent(repo, 's-user', 'ev-clear', { name: 'Harbour trip', from: isoDaysAgo(12), to: isoDaysAgo(10), budgetCents: 30_000, note: 'Ferry both ways' });
+    db.close();
+    const offline = () => {
+      throw new TypeError('Failed to fetch');
+    };
+    renderAppAsUser('/events/ev-clear', { api: { 'GET /health': offline, 'GET /sync/heads': offline, 'GET /me': offline, 'GET /me/spaces': offline } });
+    fireEvent.click(await screen.findByTestId('eventdetail-edit'));
+    await waitFor(() => expect((screen.getByTestId('eventform-note') as HTMLInputElement).value).toBe('Ferry both ways'));
+    for (const field of ['eventform-from', 'eventform-to', 'eventform-budget', 'eventform-note']) fireEvent.change(screen.getByTestId(field), { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('eventform-save'));
+
+    const check = new MunniDB(USER_TEST_DB);
+    // what reaches the server is the op as JSON: an undefined field never leaves the device
+    await waitFor(async () => {
+      const ops = (await check.outbox.toArray()).filter((op) => op.entity === 'eventInfo' && op.entityId === 'ev-clear');
+      expect(JSON.parse(JSON.stringify(ops.at(-1)?.fields ?? {}))).toMatchObject({ name: 'Harbour trip', from: null, to: null, budgetCents: null, note: null });
+    });
+    check.close();
+  }, 20_000);
+
   it('settings row reaches events; archiving dims the card', async () => {
     renderApp('/settings');
     await screen.findByTestId('screen-settings');
@@ -473,4 +1072,110 @@ describe('Events (demo identity)', () => {
       { timeout: 5000 },
     );
   }, 15_000);
+});
+
+describe('another space’s payment in a shared event opens read-only (demo identity)', () => {
+  const E = 'ev-lake';
+  const SCOPE = eventScopeId(E);
+  const FUEL = eventTxId(E, 'tx-fuel', '2500#0', 'family');
+  const PICTURE = 'file-harbour-receipt';
+  const PHOTO = 'data:image/jpeg;base64,aGFyYm91cg==';
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+  });
+
+  /** the event shared between Demo and Family, Family's payment in it as Family's writers wrote it: this device holds
+   *  none of Family's own rows, only what the event holds */
+  async function seedFamilyClaim(write: (repo: Repo) => Promise<void> = async () => undefined) {
+    renderApp('/events');
+    await screen.findByTestId('screen-events');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('family-writer'), { trackOutbox: false });
+    await saveEvent(repo, DEMO_SPACE_ID, E, { name: 'Lake weekend' });
+    await repo.upsert('eventSpace', SCOPE, eventSpaceId(E, 'family'), { eventId: E, linkedSpaceId: 'family', spaceName: 'Family' });
+    await repo.upsert('eventTx', SCOPE, FUEL, {
+      eventId: E, txId: 'tx-fuel', key: '2500#0', claimSpaceId: 'family', home: 'family', txAbsCents: 2_500, absCents: 2_500, at: '2026-07-01T10:00:00.000Z',
+      title: 'Harbour lunch', date: isoDaysAgo(2), amountCents: -2_500, currency: 'EUR', txType: 'expense', spentCents: 2_500, receivedCents: 0,
+      card: {
+        account: 'Family wallet',
+        description: 'Card payment at the harbour',
+        category: { nameKey: 'cat.restaurants', icon: 'room-service-outline' },
+        notes: 'Split with the neighbours',
+        receipts: [{ merchant: 'Harbour cafe', date: isoDaysAgo(2), totalCents: 2_500, items: [{ name: 'Fish soup', qty: 2, cents: 1_800 }, { name: 'Lemonade', cents: 700 }, { name: 'Mussels', qty: 0.5, unit: 'kg', cents: 0 }], fileIds: [PICTURE] }],
+        reimbursements: [{ label: 'Neighbours pay back', cents: 1_000, date: isoDaysAgo(1) }],
+      },
+    });
+    await repo.upsert('eventFile', SCOPE, PICTURE, { eventId: E, claimId: FUEL, dataUrl: PHOTO });
+    await write(repo);
+    db.close();
+    cleanup();
+  }
+
+  it('tapped, the row opens the payment’s details; the picture is the only thing that answers a tap, and back closes each step', async () => {
+    await seedFamilyClaim();
+    const app = renderApp(`/events/${E}`);
+    fireEvent.click(await screen.findByTestId(`eventdetail-other-${FUEL}`, {}, { timeout: 8000 }));
+    const page = await screen.findByTestId('screen-event-payment');
+    await waitFor(() => expect(page.textContent).toContain('Harbour lunch'));
+    expect(screen.getByTestId('eventpay-belongs').textContent).toBe('This payment belongs to Family. It is shown here as it is there, and it cannot be changed here.');
+    expect(screen.queryByTestId('eventpay-switch')).toBeNull();
+    expect(screen.getByTestId('eventpay-amount').textContent).toMatch(/€25[.,]00/);
+    expect(screen.getByTestId('eventpay-account').textContent).toContain('Family wallet');
+    expect(screen.getByTestId('eventpay-category').textContent).toContain('Dining out');
+    expect(screen.getByTestId('eventpay-description').textContent).toContain('Card payment at the harbour');
+    expect(screen.getByTestId('eventpay-notes').textContent).toBe('Split with the neighbours');
+    expect(screen.getByTestId('eventpay-receipt-0').textContent).toContain('Harbour cafe');
+    expect(screen.getByTestId('eventpay-receipt-0-item-0').textContent).toMatch(/Fish soup2×€18[.,]00/);
+    expect(screen.getByTestId('eventpay-receipt-0-item-2').textContent).toMatch(/Mussels0[.,]5 kg/);
+    expect(screen.getByTestId('eventpay-reimb-0').textContent).toMatch(/Neighbours pay back.*\+€10[.,]00/);
+    // nothing on it opens another payment, a receipt or an editor: only the way back and the picture
+    const pressable = [...page.querySelectorAll('button, a, input, textarea, select')].map((control) => control.getAttribute('data-testid'));
+    expect(pressable).toEqual(['eventpay-back', `eventpay-picture-${PICTURE}`]);
+
+    fireEvent.click(screen.getByTestId(`eventpay-picture-${PICTURE}`));
+    await screen.findByTestId('eventpay-picture-view');
+    expect(app.router.state.location.search).toMatchObject({ picture: PICTURE });
+    expect((screen.getByTestId('eventpay-picture-zoom-img') as HTMLImageElement).src).toBe(PHOTO);
+    app.router.history.back();
+    await waitFor(() => expect(app.router.state.location.search).not.toHaveProperty('picture'));
+    expect(screen.getByTestId('screen-event-payment')).toBeTruthy();
+    app.router.history.back();
+    await screen.findByTestId('screen-event-detail');
+  }, 30_000);
+
+  it('a member of the payment’s space switches there from the page and lands on the payment itself', async () => {
+    await seedFamilyClaim(async (repo) => {
+      await repo.upsert('space', 'family', 'family', { name: 'Family', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+      await repo.upsert('account', 'family', 'family-wallet', { name: 'Family wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0 });
+      await repo.upsert('transaction', 'family', 'tx-fuel', {
+        accountId: 'family-wallet', date: isoDaysAgo(2), amountCents: -2_500, currency: 'EUR', merchant: 'Harbour lunch', catId: 'restaurants', notes: 'Split with the neighbours', needsReview: 0, eventId: E,
+      });
+    });
+    renderApp(`/events/${E}/payment/${FUEL}`);
+    const belongs = await screen.findByTestId('eventpay-belongs', {}, { timeout: 8000 });
+    expect(belongs.textContent).toContain('To change it, switch to Family.');
+    fireEvent.click(screen.getByTestId('eventpay-switch'));
+    expect((await screen.findByTestId('tx-detail-title', {}, { timeout: 8000 })).textContent).toContain('Harbour lunch');
+    const check = new MunniDB('munni_demo');
+    expect((await check.meta.get('activeSpaceId'))?.value).toBe('family');
+    check.close();
+  }, 30_000);
+
+  it('a claim another space ended is emptied on the device, and its page is no longer there', async () => {
+    await seedFamilyClaim(async (repo) => {
+      await repo.remove('eventFile', SCOPE, PICTURE);
+      await repo.remove('eventTx', SCOPE, FUEL);
+    });
+    renderApp(`/events/${E}/payment/${FUEL}`);
+    await screen.findByTestId('screen-event-detail', {}, { timeout: 8000 });
+    expect(screen.queryByTestId(`eventdetail-other-${FUEL}`)).toBeNull();
+    const check = new MunniDB('munni_demo');
+    await waitFor(async () => expect(await check.eventTxs.get(FUEL)).not.toHaveProperty('card'), { timeout: 8000 });
+    expect(await check.eventTxs.get(FUEL)).not.toHaveProperty('title');
+    expect(await check.eventFiles.get(PICTURE)).not.toHaveProperty('dataUrl');
+    check.close();
+  }, 30_000);
 });

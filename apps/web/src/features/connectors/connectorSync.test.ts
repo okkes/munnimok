@@ -371,7 +371,7 @@ describe('#460 — older history after a partial pass', () => {
     expect((await backend.connectorConnGet(CONN))?.backfill).toBeUndefined();
   });
 
-  it('a pass that reaches no further ends it, and a sign-in refusal mid-way is the sync’s to speak', async () => {
+  it('a pass that reaches no further ends it; a party that stops the session mid-way is the sync’s to speak', async () => {
     const sync = vi.spyOn(connectorApi, 'sync')
       .mockResolvedValueOnce(outcome({ transactions: 200, complete: false, oldest: '2026-03-10' }))
       // a cap filled by the frontier day alone: nothing older came
@@ -382,9 +382,85 @@ describe('#460 — older history after a partial pass', () => {
     sync.mockReset();
     sync
       .mockResolvedValueOnce(outcome({ transactions: 5, complete: false, oldest: '2026-03-10' }))
-      .mockRejectedValueOnce(new ConnectorError(401, envelope('session_expired', { userAction: 'reauth' })));
-    expect((await syncConnection(backend, repo, CONN)).status).toBe('signin');
-    expect((await backend.connectorConnGet(CONN))?.state).toBe('needs_reauth');
+      .mockRejectedValueOnce(new ConnectorError(403, envelope('blocked_by_provider', { userAction: 'wait' })));
+    expect((await syncConnection(backend, repo, CONN)).status).toBe('blocked');
+    expect((await backend.connectorConnGet(CONN))?.state).toBe('blocked');
+  });
+
+  describe('#730 — a party whose session ends after one pass', () => {
+    const ended = () => new ConnectorError(401, envelope('session_expired', { userAction: 'reauth' }));
+    const signInAgain = async (backfill: Record<string, unknown>) =>
+      backend.connectorConnPut({ ...(await backend.connectorConnGet(CONN))!, bundle: 'sb_v1.again', state: 'active', backfill: backfill as never });
+
+    it('an older pass the party refuses right after the regular pass is a miss: what the regular pass brought is reported, the row asks for a sign-in, the days stay', async () => {
+      vi.spyOn(connectorApi, 'sync').mockResolvedValueOnce(outcome({ transactions: 5, complete: false, oldest: '2026-03-10' })).mockRejectedValueOnce(ended());
+
+      const report = await syncConnection(backend, repo, CONN);
+
+      expect(report).toMatchObject({ status: 'ok', transactions: 5, olderPending: true });
+      const row = await backend.connectorConnGet(CONN);
+      expect(row?.state).toBe('needs_reauth');
+      expect(row?.lastError).toBeUndefined();
+      expect(row?.lastSyncAt).toBeTruthy();
+      expect(row?.backfill).toEqual({ until: '2026-03-10', misses: 1 });
+      expect(await readBundle(backend, CONN)).toBeUndefined();
+      expect(await readInbox(backend)).toEqual([]);
+    });
+
+    it('after two misses in a row the older history waits: no sync spends a run on it, the days stay, and the line says so', async () => {
+      await signInAgain({ until: '2026-03-10', misses: 1 });
+      const sync = vi.spyOn(connectorApi, 'sync').mockResolvedValueOnce(outcome({ transactions: 3, complete: true })).mockRejectedValueOnce(ended());
+      expect(await syncConnection(backend, repo, CONN)).toMatchObject({ status: 'ok', olderPending: false, olderWaits: '2026-03-10' });
+      expect((await backend.connectorConnGet(CONN))?.backfill).toEqual({ until: '2026-03-10', misses: 2 });
+
+      await signInAgain({ until: '2026-03-10', misses: 2 });
+      sync.mockReset();
+      sync.mockResolvedValue(outcome({ transactions: 2, complete: true }));
+      expect(await syncConnection(backend, repo, CONN)).toMatchObject({ status: 'ok', transactions: 2, olderPending: false, olderWaits: '2026-03-10' });
+      expect(sync).toHaveBeenCalledTimes(1);
+      expect((await backend.connectorConnGet(CONN))?.state).toBe('active');
+    });
+
+    it('a sync the person spends on older history that waits asks older passes only, from where it left off: the last fetch and the waiting stay', async () => {
+      await repo.upsert('storeConn', 'feed', CONN, { fetchedOn: '2026-11-20' });
+      await signInAgain({ until: '2026-03-10', misses: 2, first: true });
+      const lastSyncAt = (await backend.connectorConnGet(CONN))?.lastSyncAt;
+      const sync = vi.spyOn(connectorApi, 'sync')
+        .mockResolvedValueOnce(outcome({ transactions: 200, complete: false, oldest: '2025-11-02' }))
+        .mockRejectedValueOnce(ended());
+
+      const report = await syncConnection(backend, repo, CONN);
+
+      expect(sync.mock.calls.map((c) => c[1])).toEqual([
+        { connectionId: CONN, bundle: 'sb_v1.again', until: '2026-03-10' },
+        { connectionId: CONN, bundle: 'sb_v1.again', until: '2025-11-02' },
+      ]);
+      expect(report).toMatchObject({ status: 'ok', transactions: 200, olderPending: false, olderWaits: '2025-11-02' });
+      const row = await backend.connectorConnGet(CONN);
+      expect(row?.backfill).toEqual({ until: '2025-11-02', misses: 2 });
+      expect(row?.state).toBe('needs_reauth');
+      expect(row?.lastSyncAt).toBe(lastSyncAt);
+      expect((await backend.allRows('storeConn')).find((c) => c.id === CONN)?.fetchedOn).toBe('2026-11-20');
+    });
+
+    it('a sign-in refused at that first older pass is the sync’s to speak, and the person’s choice stays for the next one', async () => {
+      await signInAgain({ until: '2026-03-10', misses: 2, first: true });
+      vi.spyOn(connectorApi, 'sync').mockRejectedValueOnce(ended());
+
+      expect((await syncConnection(backend, repo, CONN)).status).toBe('signin');
+      expect((await backend.connectorConnGet(CONN))?.backfill).toEqual({ until: '2026-03-10', misses: 2, first: true });
+    });
+
+    it('an older pass that moves the frontier clears the misses', async () => {
+      await signInAgain({ until: '2026-03-10', misses: 1 });
+      vi.spyOn(connectorApi, 'sync')
+        .mockResolvedValueOnce(outcome({ complete: true }))
+        .mockResolvedValueOnce(outcome({ transactions: 200, complete: false, oldest: '2025-11-02' }))
+        .mockRejectedValueOnce(new ConnectorError(503, envelope('provider_unavailable', { retriable: true, userAction: 'retry' })));
+
+      expect(await syncConnection(backend, repo, CONN)).toMatchObject({ status: 'ok', olderPending: true });
+      expect((await backend.connectorConnGet(CONN))?.backfill).toEqual({ until: '2025-11-02' });
+    });
   });
 
   it('an older pass whose job failed is not remembered: the next sync starts with its regular pass and tries that window again', async () => {
@@ -451,6 +527,12 @@ describe('#460 — older history after a partial pass', () => {
     expect(nextBackfill(pending, pending, { partial: true, oldest: '2025-03-01' })).toEqual({ since: '2025-01-01', until: '2025-03-01' });
     expect(nextBackfill(pending, pending, { partial: false, oldest: '2025-03-01' })).toBeUndefined();
     expect(nextBackfill(pending, pending, { partial: true })).toBeUndefined();
+    // a regular pass says nothing about the older passes' misses; an older pass that moved the frontier does
+    const waiting = { ...pending, misses: 2 };
+    expect(nextBackfill(waiting, { since: '2026-11-01' }, { partial: true, oldest: '2026-11-05' })).toEqual({ since: '2025-01-01', until: '2026-11-05', misses: 2 });
+    expect(nextBackfill({ ...waiting, first: true }, { since: '2026-11-01' }, { partial: true, oldest: '2026-11-05' })).toMatchObject({ misses: 2, first: true });
+    expect(nextBackfill(waiting, { since: '2026-11-01' }, { partial: false })).toBe(waiting);
+    expect(nextBackfill(waiting, waiting, { partial: true, oldest: '2025-03-01' })).toEqual({ since: '2025-01-01', until: '2025-03-01' });
   });
 
   it('the receipts screen says how far back a running sync reached, and that older history follows', () => {
@@ -459,6 +541,131 @@ describe('#460 — older history after a partial pass', () => {
     expect(activityLine({ ...base, phase: 'fetching', older: '2025-11-02' }, t as never, 'en')?.text).toContain('conn.syncOlder');
     const done = { ...base, phase: 'done' as const, finishedAt: Date.now(), report: { status: 'ok' as const, added: 3, accounts: 0, transactions: 0, linked: 0, proposed: 0, olderPending: true } };
     expect(activityLine(done, t as never, 'en')?.text).toContain('conn.syncOlderLater');
+    const waiting = { ...done, report: { ...done.report, olderPending: false, olderWaits: '2026-03-10' } };
+    const line = activityLine(waiting, t as never, 'en')?.text ?? '';
+    expect(line).toContain('conn.syncOlderWaits');
+    expect(line).not.toContain('conn.syncOlderLater');
+  });
+});
+
+describe('#730 — a sync asks from the connection’s last fetch', () => {
+  const whole = (transactions = 0) => ({
+    accepted: false as const,
+    outcome: { sessionId: 'ses_1', state: 'active' as const, ingested: { ...NO_INGEST, transactions }, complete: true },
+  });
+  const metaOf = async () => (await backend.allRows('storeConn')).find((c) => c.id === CONN);
+  const today = () => new Date().toISOString().slice(0, 10);
+
+  it('a device that never synced the connection (another phone, a sign-in that wrote a new row) asks from its last fetch, not from the floor', async () => {
+    await repo.upsert('storeConn', 'feed', CONN, { fetchedOn: '2026-11-20' });
+    const sync = vi.spyOn(connectorApi, 'sync').mockResolvedValue(whole());
+
+    await syncConnection(backend, repo, CONN);
+
+    expect(sync.mock.calls[0][1]).toEqual({ connectionId: CONN, bundle: 'sb_v1.old', since: '2026-11-19' });
+  });
+
+  it('the later of this device’s own sync and the connection’s last fetch decides', async () => {
+    await repo.upsert('storeConn', 'feed', CONN, { fetchedOn: '2026-11-02' });
+    await backend.connectorConnPut({ ...(await backend.connectorConnGet(CONN))!, lastSyncAt: '2026-11-20T08:00:00Z' });
+    const sync = vi.spyOn(connectorApi, 'sync').mockResolvedValue(whole());
+
+    await syncConnection(backend, repo, CONN);
+
+    expect(sync.mock.calls[0][1]).toMatchObject({ since: '2026-11-19' });
+  });
+
+  it('a landed pass tells every device: the connection’s last fetch moves to today, once a day and never backwards', async () => {
+    vi.spyOn(connectorApi, 'sync').mockResolvedValue(whole(3));
+
+    await syncConnection(backend, repo, CONN);
+    const stamped = await metaOf();
+    expect(stamped?.fetchedOn).toBe(today());
+
+    await syncConnection(backend, repo, CONN);
+    expect((await metaOf())?.fieldVersions).toEqual(stamped?.fieldVersions);
+
+    // a day another device wrote that lies past this one's today stays as it is
+    await repo.upsert('storeConn', 'feed', CONN, { fetchedOn: '2099-01-01' });
+    await syncConnection(backend, repo, CONN);
+    expect((await metaOf())?.fetchedOn).toBe('2099-01-01');
+  });
+
+  it('a pass over older history resumed at the next sync is no regular pass: the sync goes on with one, and only that stamps the last fetch', async () => {
+    await repo.upsert('storeConn', 'feed', CONN, { fetchedOn: '2026-11-01' });
+    await backend.connectorConnPut({
+      ...(await backend.connectorConnGet(CONN))!,
+      lastSyncAt: '2026-11-01T10:00:00Z',
+      backfill: { until: '2026-03-10' },
+      pendingJob: { jobId: 'job_old', until: '2026-03-10', startedAt: '2026-11-01T10:05:00Z' },
+    });
+    vi.spyOn(connectorApi, 'job').mockResolvedValue(job({ jobId: 'job_old', state: 'succeeded', complete: true }));
+    vi.spyOn(connectorApi, 'collect').mockResolvedValue({ running: false, job: job({ jobId: 'job_old', state: 'succeeded', complete: true, ingested: { ...NO_INGEST, transactions: 31 } }) });
+    const sync = vi.spyOn(connectorApi, 'sync').mockRejectedValue(new ConnectorError(503, envelope('provider_unavailable', { retriable: true, userAction: 'retry' })));
+
+    await syncConnection(backend, repo, CONN);
+
+    expect(sync.mock.calls.map((c) => c[1])).toEqual([{ connectionId: CONN, bundle: 'sb_v1.old', since: '2026-10-31' }]);
+    const row = await backend.connectorConnGet(CONN);
+    // the older history it brought is done; the days since the last regular pass are still to fetch
+    expect(row?.backfill).toBeUndefined();
+    expect(row?.lastSyncAt).toBe('2026-11-01T10:00:00Z');
+    expect((await metaOf())?.fetchedOn).toBe('2026-11-01');
+  });
+
+  describe('an account a bank connection reaches for the first time', () => {
+    const link = (accountId: string) => ({ connectionId: CONN, provider: PROVIDER, feedSpaceId: `feed-${accountId}`, accountId });
+
+    beforeEach(async () => {
+      await repo.upsert('storeConn', 'feed', CONN, { kind: 'bank', fetchedOn: '2026-11-20' });
+    });
+
+    it('gets its history: the sync goes on below its window, down to the party’s floor', async () => {
+      vi.spyOn(connectorApi, 'accounts')
+        .mockResolvedValueOnce([link('acct-current')])
+        .mockResolvedValue([link('acct-current'), link('acct-savings')]);
+      const sync = vi.spyOn(connectorApi, 'sync').mockResolvedValueOnce(whole(4)).mockResolvedValue(whole(120));
+
+      const report = await syncConnection(backend, repo, CONN);
+
+      expect(sync.mock.calls.map((c) => c[1])).toEqual([
+        { connectionId: CONN, bundle: 'sb_v1.old', since: '2026-11-19' },
+        { connectionId: CONN, bundle: 'sb_v1.old', until: '2026-11-19' },
+      ]);
+      expect(report).toMatchObject({ status: 'ok', transactions: 124, olderPending: false });
+    });
+
+    it('older history that waits keeps waiting, now down to the floor: no sync spends a run on it by itself', async () => {
+      await backend.connectorConnPut({ ...(await backend.connectorConnGet(CONN))!, backfill: { until: '2026-03-10', misses: 2 } });
+      vi.spyOn(connectorApi, 'accounts').mockResolvedValueOnce([link('acct-current')]).mockResolvedValue([link('acct-current'), link('acct-savings')]);
+      const sync = vi.spyOn(connectorApi, 'sync').mockResolvedValue(whole(4));
+
+      expect(await syncConnection(backend, repo, CONN)).toMatchObject({ status: 'ok', olderWaits: '2026-11-19' });
+      expect(sync).toHaveBeenCalledTimes(1);
+      expect((await backend.connectorConnGet(CONN))?.backfill).toEqual({ until: '2026-11-19', misses: 2 });
+    });
+
+    it('the accounts it already reached ask nothing older, and a relay that cannot say asks nothing either', async () => {
+      const accounts = vi.spyOn(connectorApi, 'accounts').mockResolvedValue([link('acct-current')]);
+      const sync = vi.spyOn(connectorApi, 'sync').mockResolvedValue(whole(4));
+      await syncConnection(backend, repo, CONN);
+      expect(sync).toHaveBeenCalledTimes(1);
+
+      accounts.mockReset();
+      accounts.mockRejectedValueOnce(new TypeError('offline')).mockResolvedValue([link('acct-current'), link('acct-savings')]);
+      sync.mockClear();
+      await syncConnection(backend, repo, CONN);
+      expect(sync).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('a sync that landed nothing leaves the connection’s last fetch where it was', async () => {
+    await repo.upsert('storeConn', 'feed', CONN, { fetchedOn: '2026-11-20' });
+    vi.spyOn(connectorApi, 'sync').mockRejectedValue(new ConnectorError(502, envelope('provider_changed')));
+
+    await syncConnection(backend, repo, CONN);
+
+    expect((await metaOf())?.fetchedOn).toBe('2026-11-20');
   });
 });
 

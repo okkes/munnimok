@@ -594,6 +594,112 @@ const seedOpenBanking = async () => {
   return enableBanking;
 };
 
+/** Bob's account, attached by Bob to a space the test user only reads; `iban` false: a card the bank names no IBAN for */
+const seedBobsAccount = async (iban = true) => {
+  const { MunniDB } = await import('@/db/schema');
+  const { Repo } = await import('@/db/repo');
+  const { DexieBackend } = await import('@/db/backend');
+  const { HlcClock } = await import('@/sync/hlc');
+  const db = new MunniDB(USER_TEST_DB);
+  const repo = new Repo(new DexieBackend(db), new HlcClock('q8'), { trackOutbox: false });
+  await repo.upsert('account', 'feed-bob', 'acc-bob', {
+    name: 'Joint ING',
+    type: 'checking',
+    source: 'connector',
+    provider: 'enablebanking',
+    connectionId: 'conn-bob',
+    lastSyncedAt: '2026-11-01T08:00:00Z',
+    currency: 'EUR',
+    balanceCents: 5000,
+    ...(iban ? { iban: 'NL00TEST0123456789' } : {}),
+  });
+  await repo.upsert('accountLink', 's-user', 'link-bob', { feedSpaceId: 'feed-bob', accountId: 'acc-bob', type: 'checking', attachedBy: 'bob-sub', attachedByName: 'Bob' });
+  db.close();
+};
+
+/** what the server says each round: Bob's account is fetched by nobody since a day, or by someone */
+const sharedApi = (attention: { accountId: string; since: string }[], feeds: { feedSpaceId: string }[] = []) => ({
+  'GET /health': () => ({ status: 'ok', capabilities: {}, protocol: CLIENT_PROTOCOL, minClientProtocol: 1 }),
+  'GET /me': () => ({ userId: ME, displayName: 'Me' }),
+  'GET /me/spaces': () => ['s-user', 'feed-bob'],
+  'GET /me/feeds': () => feeds,
+  'GET /spaces/s-user/members': () => [member(BOB, 'Bob', 'owner'), member(ME, 'Me', 'reader')],
+  'GET /spaces/s-user/accounts': () => [{ id: 'srv-bob', feedSpaceId: 'feed-bob', accountId: 'acc-bob' }],
+  'GET /sync/heads': () => [
+    { spaceId: 's-user', latestSeq: Number.MAX_SAFE_INTEGER, role: 'reader' },
+    { spaceId: 'feed-bob', latestSeq: Number.MAX_SAFE_INTEGER, role: 'reader', attention },
+  ],
+});
+
+describe('SpaceAccountsScreen — an account nobody fetches any more is every member’s to see and reconnect (q8)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase(USER_TEST_DB);
+  });
+
+  it('a reader is told an attached account is no longer fetched, and Reconnect asks first what holding it brings', async () => {
+    await seedBobsAccount();
+    const { catalogueOf, manifestOf } = await import('@/test/connectorFixtures');
+    const consent = { ...manifestOf().auth, flow: 'oauth_redirect' as const, steps: [] };
+    renderAppAsUser('/spaces/s-user/accounts', {
+      spaces: [{ id: 's-user', name: 'Household', kind: 'shared', role: 'reader' }],
+      api: {
+        ...sharedApi([{ accountId: 'acc-bob', since: '2026-11-01T08:00:00Z' }]),
+        'GET /connectors/providers': () => catalogueOf(manifestOf({ id: 'enablebanking', name: 'Enable Banking', kind: 'bank', secretCustody: 'server', auth: consent })),
+      },
+    });
+
+    expect((await screen.findByTestId('space-account-stale-link-bob', {}, { timeout: 8000 })).textContent).toContain('Reconnect');
+    fireEvent.click(screen.getByTestId('space-account-link-bob'));
+    const note = await screen.findByTestId('space-account-uncovered');
+    expect(note.textContent).toContain('Not fetched any more since');
+    expect(note.textContent).toContain('Anyone who can sign in at Enable Banking can reconnect it');
+
+    fireEvent.click(screen.getByTestId('space-account-reconnect'));
+    const ask = await screen.findByTestId('join-account', {}, { timeout: 5000 });
+    expect(screen.getByTestId('screen-accounts')).toBeTruthy();
+    expect(ask.textContent).toContain('No connection fetches Joint ING any more');
+    expect(screen.getByTestId('join-account-holds').textContent).toContain('you see its whole history');
+    expect(screen.getByTestId('join-account-role').textContent).toContain('where you only read, you keep only reading');
+    await waitFor(() => expect((screen.getByTestId('join-account-go') as HTMLButtonElement).disabled).toBe(false), { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('join-account-go'));
+    expect(await screen.findByTestId('connect-form', {}, { timeout: 5000 })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByTestId('join-account')).toBeNull());
+  }, 25_000);
+
+  it('a card the bank names no IBAN for is told too, but only the one who connected it can bring it back', async () => {
+    await seedBobsAccount(false);
+    renderAppAsUser('/spaces/s-user/accounts', {
+      spaces: [{ id: 's-user', name: 'Household', kind: 'shared', role: 'reader' }],
+      api: sharedApi([{ accountId: 'acc-bob', since: '' }]),
+    });
+
+    fireEvent.click(await screen.findByTestId('space-account-link-bob', {}, { timeout: 5000 }));
+    const note = await screen.findByTestId('space-account-uncovered', {}, { timeout: 8000 });
+    expect(note.textContent).toContain('The person who connected it can reconnect it');
+    expect(screen.queryByTestId('space-account-reconnect')).toBeNull();
+  }, 20_000);
+
+  it('an account the server says somebody still fetches asks nobody, its holder included', async () => {
+    await seedBobsAccount();
+    renderAppAsUser('/spaces/s-user/accounts', {
+      spaces: [{ id: 's-user', name: 'Household', kind: 'shared', role: 'reader' }],
+      // the test user holds it too, yet no connection of theirs fetches it: Bob's still does
+      api: sharedApi([], [{ feedSpaceId: 'feed-bob' }]),
+    });
+
+    fireEvent.click(await screen.findByTestId('space-account-link-bob', {}, { timeout: 5000 }));
+    await screen.findByTestId('space-account-info');
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB(USER_TEST_DB);
+    await waitFor(async () => expect((await db.meta.get('feedAttention'))?.value).toEqual({ 'feed-bob': {} }), { timeout: 8000 });
+    db.close();
+    await waitFor(() => expect(screen.queryByTestId('space-account-uncovered')).toBeNull());
+    expect(screen.queryByTestId('space-account-stale-link-bob')).toBeNull();
+  }, 20_000);
+});
+
 const binding = (state: string) => [
   { sessionId: 'ses-eb', provider: 'enablebanking', connectionId: 'c-eb', state, createdAt: '2026-07-01T00:00:00Z', lastSeenAt: '2026-10-05T00:00:00Z', scheduled: true },
 ];

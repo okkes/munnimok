@@ -115,6 +115,12 @@ public class FcmPushSenderTests
     [InlineData("""{"type":"split","kind":"invited","splitId":"sp1"}""", "split-invited-sp1")]
     [InlineData("""{"type":"split","kind":"settled","splitId":"sp1","cents":-250}""", "split-settled-pay-sp1")]
     [InlineData("""{"type":"test"}""", "test")]
+    [InlineData("""{"type":"account-held","kind":"joined"}""", "account-held-joined")]
+    [InlineData("""{"type":"account-held","kind":"attached"}""", "account-held-attached")]
+    [InlineData("""{"type":"account-held","kind":"../x"}""", null)]
+    [InlineData("""{"type":"event-shared","eventId":"ev1","spaceId":"s1"}""", "event-shared-ev1")]
+    [InlineData("""{"type":"event-shared","eventId":"../x"}""", "event-shared")]
+    [InlineData("""{"type":"event-shared"}""", "event-shared")]
     [InlineData("""{"type":"mystery"}""", null)]
     public void A_payload_has_the_tag_the_web_worker_gives_it(string payload, string? tag) =>
         Assert.Equal(tag, FcmTexts.Tag(JsonDocument.Parse(payload).RootElement));
@@ -140,6 +146,38 @@ public class FcmPushSenderTests
         Assert.Contains("okuyucu", Text("""{"type":"member-role","spaceName":"Ev","role":"reader"}""", "tr").Body);
         // a role this build does not know passes through as it came
         Assert.Equal("Your role in \"Huis\" is now wizard", Text("""{"type":"member-role","spaceName":"Huis","role":"wizard"}""").Body);
+    }
+
+    [Fact]
+    public void A_holder_hears_on_the_phone_who_connected_or_showed_their_account_in_every_language()
+    {
+        Assert.Equal(("munni", "Bob connected Joint with their own bank sign-in and holds it too now"),
+            Text("""{"type":"account-held","kind":"joined","fromName":"Bob","accountName":"Joint"}"""));
+        Assert.Equal("Bob heeft Joint toegevoegd aan \"Huis\"", Text("""{"type":"account-held","kind":"attached","fromName":"Bob","accountName":"Joint","spaceName":"Huis"}""", "nl").Body);
+        Assert.Contains("bir hesap", Text("""{"type":"account-held","kind":"joined","fromName":"Bob"}""", "tr").Body);
+        Assert.Null(FcmTexts.Build(JsonDocument.Parse("""{"type":"account-held","kind":"account"}""").RootElement, "en"));
+    }
+
+    [Fact]
+    public void A_member_hears_on_the_phone_that_an_event_was_shared_with_their_space_in_every_language()
+    {
+        const string shared = """{"type":"event-shared","spaceId":"s1","spaceName":"Family","eventId":"ev1","eventName":"Holiday","fromName":"Alice"}""";
+        Assert.Equal(("munni", "Alice shared \"Holiday\" with \"Family\""), Text(shared));
+        Assert.Equal("Alice heeft \"Holiday\" gedeeld met \"Family\"", Text(shared, "nl").Body);
+        Assert.Equal("Alice, \"Holiday\" etkinliğini \"Family\" alanıyla paylaştı", Text(shared, "tr").Body);
+        // names the device does not have yet are worded, never left as gaps
+        Assert.Equal("Someone shared \"an event\" with \"a space\"", Text("""{"type":"event-shared"}""").Body);
+        Assert.Equal("Iemand heeft \"een evenement\" gedeeld met \"een ruimte\"", Text("""{"type":"event-shared","eventName":""}""", "nl").Body);
+        Assert.Contains("bir etkinlik", Text("""{"type":"event-shared"}""", "tr").Body);
+    }
+
+    [Fact]
+    public async Task An_event_shared_with_a_space_reaches_a_closed_phone_with_its_text_and_tag()
+    {
+        var (sender, handler) = Create();
+        Assert.True(await sender.SendAsync(Row("tok-ev", "nl"), """{"type":"event-shared","spaceId":"s1","spaceName":"Gezin","eventId":"ev1","eventName":"Vakantie","fromName":"Alice"}""", CancellationToken.None));
+        Assert.Contains("gedeeld met", handler.LastSendBody);
+        Assert.Contains("\"tag\":\"event-shared-ev1\"", handler.LastSendBody);
     }
 
     [Fact]

@@ -11,7 +11,9 @@ import { EventFormSheet } from '@/features/events/EventsScreen';
 import { EventPickList } from '@/features/events/EventPickList';
 import { useRecurringOps, useRecurrings } from '@/application/recurring';
 import { canBeRecurringCost } from '@/domain/recurring';
-import { useEvents } from '@/application/events';
+import { useEvents, useEventsHolding } from '@/application/events';
+import { setUnitEvent } from '@/application/eventAttach';
+import { wholeUnit } from '@/domain/eventClaims';
 import { RecurringVisual } from '@/features/recurring/RecurringVisual';
 import { LOCALES, useLang } from '@/i18n';
 import type { TFunc } from '@/i18n';
@@ -30,7 +32,7 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Pill } from '@/ui/primitives';
 import { Sheet, hasOpenSheet } from '@/ui/Sheet';
-import { givenCents, netAmountCents, netCreditCents, partNetCents, reimbursedInCats, totalReimbursedCents } from '@/domain/reimbursement';
+import { givenCents, partNetCents, reimbursedInCats, rowNetCents, totalReimbursedCents } from '@/domain/reimbursement';
 import { EXPECTED_REIMBURSE_ID, REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType, stampMovementSub } from '@/domain/categories';
 import { cashWalletId, defaultFamilyFor } from '@/domain/defaultAccounts';
 import { isEventMoney } from '@/domain/events';
@@ -644,6 +646,25 @@ function DetailActionsCard({
           </>
         )}
       </div>
+    </>
+  );
+}
+
+/** a shared event another space holds this payment in, split differently: it stays as it is here until a part has the
+ *  same amount */
+function EventHeldNotes({ heldIn, events }: Readonly<{ heldIn: ReadonlyMap<string, string | undefined>; events: readonly EventRow[] | undefined }>) {
+  const { t } = useLang();
+  if (heldIn.size === 0) return null;
+  return (
+    <>
+      {[...heldIn].map(([eventId, space]) => (
+        <p key={eventId} className="mt-2 flex items-start gap-2 rounded-card bg-bg-2 px-3 py-2.5 text-[12px] leading-snug text-ink-2" data-testid={`tx-detail-event-held-${eventId}`}>
+          <Icon name="call-split" size={15} color="var(--m-ink-3)" />
+          <span className="min-w-0">
+            {t('events.other.held', { space: space ?? t('events.share.anotherSpace'), event: events?.find((event) => event.id === eventId)?.name ?? '' })}
+          </span>
+        </p>
+      ))}
     </>
   );
 }
@@ -1906,6 +1927,8 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   const recurrings = useRecurrings();
   const recurringOps = useRecurringOps();
   const events = useEvents();
+  // a shared event another space holds this payment in, split differently: said here, and not offered to pick
+  const heldIn = useEventsHolding(tx);
   // the expenses own the reimbursement links, so a credit's net worth is derived
   const allTxs = useSpaceTransactions();
   const givenOut = givenOutFor(tx, allTxs);
@@ -1966,7 +1989,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   if (!tx)
     return <div className="h-full" data-testid="screen-tx-detail" />;
 
-  const netCents = tx.amountCents > 0 ? netCreditCents(tx, givenOut) : netAmountCents(tx);
+  const netCents = rowNetCents(tx, givenOut);
   const headlineAmount = fmt(netCents, tx.currency, { sign: true, date: tx.date });
 
   const cat = cats.byId(tx.catId);
@@ -2032,6 +2055,12 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   const multiPart = parts.length > 1;
   // pickers list archived events too, labelled, after the active ones (#537)
   const activeEventsList = events ?? [];
+  // the event row is a whole payment's: into an event or out of it with its claims, so a shared event's spaces follow
+  const setTxEvent = (eventId: string | null) => {
+    const unit = wholeUnit(tx);
+    if (!unit) return;
+    void setUnitEvent(repo, tx, unit.key, eventId).then(() => logActivity(store, repo, spaceId, 'txLink', txTitle(tx)));
+  };
   const activeRecsList = (recurrings ?? []).filter((r) => r.active === 1);
   const stageComplete = stagedSplitComplete(splitStage);
   const unsplitFallbackCat = primaryCatId(parts) ?? tx.catId ?? UNCATEGORIZED_ID;
@@ -2398,16 +2427,19 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
             const section: Record<TxDetailBlockId, ReactNode> = {
               // the split door leads the actions; recurring + event links follow, non-container rows only: parts own their links (#213)
               actions: (
-                <DetailActionsCard
-                  tx={tx}
-                  multiPart={multiPart}
-                  splitDoorMode={splitDoorMode}
-                  recurrings={recurrings}
-                  events={events}
-                  onSplitDoor={splitDoorMode === 'row' ? requestSplit : openValuesEditor}
-                  onOpenRecurring={() => setRecurringOpen(true)}
-                  onOpenEvent={() => setEventOpen(true)}
-                />
+                <>
+                  <DetailActionsCard
+                    tx={tx}
+                    multiPart={multiPart}
+                    splitDoorMode={splitDoorMode}
+                    recurrings={recurrings}
+                    events={events}
+                    onSplitDoor={splitDoorMode === 'row' ? requestSplit : openValuesEditor}
+                    onOpenRecurring={() => setRecurringOpen(true)}
+                    onOpenEvent={() => setEventOpen(true)}
+                  />
+                  <EventHeldNotes heldIn={heldIn} events={events} />
+                </>
               ),
               facts: (
                 <DetailFacts
@@ -2651,7 +2683,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
           <button
             data-testid="tx-event-none"
             onClick={() => {
-              void transform(tx, { eventId: '' }, 'txLink');
+              setTxEvent(null);
               setEventOpen(false);
             }}
             className="m-tap flex w-full items-center gap-3 border-b border-line-2 px-1 py-3 text-left text-[14px] text-ink-2"
@@ -2664,8 +2696,11 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
             events={events ?? []}
             selectedId={tx.eventId}
             testIdPrefix="tx-event-"
+            heldNote={(event) =>
+              heldIn.has(event.id) ? t('events.other.heldPick', { space: heldIn.get(event.id) ?? t('events.share.anotherSpace') }) : undefined
+            }
             onPick={(id) => {
-              void transform(tx, { eventId: id }, 'txLink');
+              setTxEvent(id);
               setEventOpen(false);
             }}
           />
@@ -2686,7 +2721,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
       {eventCreating && (
         <EventFormSheet
           initial="new"
-          onSaved={(id) => void transform(tx, { eventId: id }, 'txLink')}
+          onSaved={(id) => setTxEvent(id)}
           onClose={() => setEventCreating(false)}
         />
       )}

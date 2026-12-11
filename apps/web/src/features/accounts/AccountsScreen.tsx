@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from '@tanstack/react-router';
 import { useGlobalAccounts } from '@/application/accounts';
 import type { GlobalAccount, SharedVia, SpaceScopedAccounts } from '@/application/accounts';
 import { SharedSpaceBadge } from '@/features/spaces/SpaceSwitcher';
@@ -6,12 +7,16 @@ import { useSession } from '@/app/session';
 import { linkAllCounterparties } from '@/application/counterLink';
 import { applyTitleMemory } from '@/application/titleMemory';
 import { linkPaypalFunding } from '@/application/paypalLink';
-import { fetchMyFeedIds } from './feedGateway';
+import { fetchKnownFeedIds, fetchMyFeedIds } from './feedGateway';
 import { AttachSheet, fetchesItself } from './AttachSheet';
+import { AccountConnections } from './AccountConnections';
 import { EditAccountSheet } from './EditAccountSheet';
 import { ReconcileSheet } from './ReconcileSheet';
+import { MergeFlow } from './MergeFlow';
+import { SameAccountAsk, SameAccountCards, useSameAccountQuestions } from './SameAccountAsk';
 import { StatementImportFlow } from './StatementImportFlow';
 import { normalizeIban } from '@/domain/feedIds';
+import { isKeptApart } from '@/domain/importRoute';
 import { takeAccountOpenHandoff } from './openHandoff';
 import { BANK_KINDS, ConnectionHub } from '@/features/connectors/ConnectionsScreen';
 import { takeCatalogueIntent } from '@/features/connectors/catalogueIntent';
@@ -107,17 +112,27 @@ function flashJumpTarget(accountId: string): void {
   watchScrollSettle(target, () => startFlashPulse(target));
 }
 
+/** the feeds among a person's accounts their list of feeds does not name, as one key; empty when it names them all */
+function unnamedFeedsOf(mine: readonly GlobalAccount[], myFeedIds: ReadonlySet<string> | undefined): string {
+  if (!myFeedIds) return '';
+  const unnamed = mine.flatMap((entry) => (entry.feedSpaceId && !myFeedIds.has(entry.feedSpaceId) ? [entry.feedSpaceId] : []));
+  return [...new Set(unnamed)].sort((a, b) => a.localeCompare(b)).join(' ');
+}
+
 function AccountRowButton({
   entry,
   lang,
   showType,
   onOpen,
+  mergedIntoName,
 }: {
   entry: GlobalAccount;
   lang: ReturnType<typeof useLang>['lang'];
   /** #212: only space-owned rows name a type; a global account gets its reading per space at attach */
   showType?: boolean;
   onOpen: (entry: GlobalAccount) => void;
+  /** the account a merge folded this one into */
+  mergedIntoName?: string;
 }) {
   const { t } = useLang();
   const { fmtSensitive } = useDisplayMoney();
@@ -127,6 +142,10 @@ function AccountRowButton({
   const archivedOnly = sharedVia.length > 0 && active.length === 0;
   // #248: no auto-attach nag: the unattached state is a quiet per-row badge
   const unattached = sharedVia.length === 0;
+  // two accounts called alike are told apart by the number each states: an IBAN, a card's, a file's own
+  const number = account.iban ?? account.maskedNumber;
+  const showNumber = !!number && !archivedOnly && (active.length > 0 || mergedIntoName === undefined);
+  const numberTestId = feedSpaceId && active.length > 0 ? `account-via-${account.id}` : `account-number-${account.id}`;
   return (
     <button
       data-testid={`account-row-${account.id}`}
@@ -170,7 +189,12 @@ function AccountRowButton({
             {t(typeDef(account.type).labelKey)}
           </span>
         )}
-        {feedSpaceId && unattached && (
+        {mergedIntoName !== undefined && (
+          <span className="block truncate text-[11px] text-ink-4" data-testid={`account-merged-${account.id}`}>
+            {t('merge.mergedInto', { name: mergedIntoName })}
+          </span>
+        )}
+        {feedSpaceId && unattached && mergedIntoName === undefined && (
           <span className="block truncate text-[11px] text-ink-4" data-testid={`account-via-${account.id}`}>
             <span
               className="inline-block rounded bg-warning-soft px-1.5 py-0.5 text-[10px] font-semibold text-ink-2"
@@ -185,13 +209,10 @@ function AccountRowButton({
             {t('acct.archivedEverywhere')}
           </span>
         )}
-        {feedSpaceId && active.length > 0 && account.iban && (
-          <span className="block truncate font-mono text-[11px] text-ink-4 select-text" data-testid={`account-via-${account.id}`}>
-            {account.iban}
+        {showNumber && (
+          <span className="block truncate font-mono text-[11px] text-ink-4 select-text" data-testid={numberTestId}>
+            {number}
           </span>
-        )}
-        {!feedSpaceId && account.iban && (
-          <span className="block truncate font-mono text-[11px] text-ink-4 select-text">{account.iban}</span>
         )}
         {account.lastSyncedAt && (
           <span className="block truncate text-[11px] text-ink-4" data-testid={`account-synced-${account.id}`}>
@@ -237,6 +258,7 @@ function AccountSection({
   showType?: boolean;
   onOpen: (entry: GlobalAccount) => void;
 }) {
+  const names = new Map(list.map((entry) => [entry.account.id, entry.account.name]));
   if (list.length === 0) return null;
   return (
     <>
@@ -246,7 +268,13 @@ function AccountSection({
           // the DOM id is the echo rows' jump target (#227)
           <div key={entry.account.id} id={`acct-row-${entry.account.id}`}>
             {i > 0 && <div className="mx-4 h-px bg-line-2" />}
-            <AccountRowButton entry={entry} lang={lang} showType={showType} onOpen={onOpen} />
+            <AccountRowButton
+              entry={entry}
+              lang={lang}
+              showType={showType}
+              onOpen={onOpen}
+              mergedIntoName={entry.account.mergedInto ? (names.get(entry.account.mergedInto) ?? '') : undefined}
+            />
           </div>
         ))}
       </div>
@@ -305,6 +333,7 @@ function SharedAccountSheet({
           <p className="px-1 text-[13px] leading-snug text-ink-3" data-testid="shared-info-readonly">
             {t('acct.sharedReadOnly')}
           </p>
+          <AccountConnections account={account} canChoose={false} />
           <div className="overflow-hidden rounded-card border border-line bg-surface">
             {[
               account.iban ? ([t('accounts.ibanLabel'), account.iban] as const) : null,
@@ -493,9 +522,35 @@ interface ReconcileOffer {
   name: string;
   imported: number;
   accountIds: string[];
-  merge?: { importedAccountId: string; bankAccountId: string };
 }
-type ReconcileOfferState = Pick<ReconcileOffer, 'accountIds' | 'merge'>;
+
+interface MergeOffer {
+  name: string;
+  fileId: string;
+  bankId: string;
+}
+
+/** a statement-fed account beside a bank-fed one of the same number, both this person's: the merge is offered */
+function mergeOffersOf(held: readonly GlobalAccount[]): MergeOffer[] {
+  const live = held.filter((entry) => !entry.account.mergedInto && !!entry.account.iban && !isKeptApart(entry.account));
+  const out: MergeOffer[] = [];
+  for (const file of live.filter((entry) => entry.account.source === 'camt053')) {
+    const iban = normalizeIban(file.account.iban!);
+    const bank = live.find((entry) => entry.account.source === 'connector' && normalizeIban(entry.account.iban!) === iban);
+    if (bank) out.push({ name: bank.account.name, fileId: file.account.id, bankId: bank.account.id });
+  }
+  return out;
+}
+
+interface RowSources {
+  linked: boolean;
+  imported: number;
+  firstLinked?: string;
+  lastImported?: string;
+}
+
+/** a file's history from before the bank's first row is nothing a reconcile judges: it would offer an empty pass */
+const reconcilable = (own: RowSources): boolean => !!own.lastImported && !!own.firstLinked && own.lastImported > own.firstLinked;
 
 const sectionHasContent = (
   segment: { spaceId: string; accounts: { account: { archived?: unknown } }[] },
@@ -507,6 +562,7 @@ const sectionHasContent = (
 export function AccountsScreen() {
   const { t, lang } = useLang();
   const { store, repo, spaceId } = useData();
+  const navigate = useNavigate();
   const [addOpen, setAddOpen] = useState(false);
   // #527: the bank picker of the bank connections below — a Connect door elsewhere arrives with it open
   const [bankPick, setBankPick] = useState(() => takeCatalogueIntent());
@@ -534,6 +590,12 @@ export function AccountsScreen() {
 
   const global = useGlobalAccounts(myFeedIds);
   const mine = useMemo(() => (global?.mine ?? []).filter((e) => !e.account.archived), [global]);
+  // a bank connected on this screen brings a feed the first answer could not name: until it is asked again the
+  // account offers no merge, and reads as somebody else's the moment it is attached
+  const unnamedFeeds = useMemo(() => unnamedFeedsOf(mine, myFeedIds), [mine, myFeedIds]);
+  useEffect(() => {
+    if (unnamedFeeds) void fetchKnownFeedIds().then((ids) => ids && setMyFeedIds(ids)).catch(() => undefined);
+  }, [unnamedFeeds]);
   // #288: a deleted feed can leave a ghost echo from a member space; only a LIVE account row counts
   // (archived-only stays: the sharer left)
   const sharedWithMe = useMemo(
@@ -581,47 +643,42 @@ export function AccountsScreen() {
   // offers reconcile (linked = truth)
   const sourcesByAccount = useQuery(store, async () => {
     const { isImportedRow, isLinkedRow } = await import('@/domain/reconcile');
-    const byAccount = new Map<string, { linked: boolean; imported: number }>();
+    const byAccount = new Map<string, RowSources>();
     for (const tx of await store.allRows('transaction')) {
       if (!isShownRow(tx) || !tx.importRef) continue;
       const entry = byAccount.get(tx.accountId) ?? { linked: false, imported: 0 };
-      if (isLinkedRow(tx)) entry.linked = true;
-      else if (isImportedRow(tx)) entry.imported++;
+      if (isLinkedRow(tx)) {
+        entry.linked = true;
+        if (!entry.firstLinked || tx.date < entry.firstLinked) entry.firstLinked = tx.date;
+      } else if (isImportedRow(tx)) {
+        entry.imported++;
+        if (!entry.lastImported || tx.date > entry.lastImported) entry.lastImported = tx.date;
+      }
       byAccount.set(tx.accountId, entry);
     }
     return byAccount;
   }, []);
-  const [reconcileOffer, setReconcileOffer] = useState<ReconcileOfferState | null>(null);
+  const [reconcileOffer, setReconcileOffer] = useState<string[] | null>(null);
+  // the merge may join only accounts this person holds: a signed-in person's holdings are the server's word, so none
+  // until it has answered; a device without an account holds everything on it
+  const signedIn = identity?.kind === 'user';
+  const held = useMemo(
+    () => (signedIn && !myFeedIds ? [] : mine.filter((entry) => !myFeedIds || myFeedIds.has(entry.feedSpaceId!))),
+    [mine, myFeedIds, signedIn],
+  );
+  // by id: the sheet's entry is the row as it was tapped, and the lists are read anew with every change
+  const isAttaching = (entry: GlobalAccount): boolean => entry.account.id === attaching?.account.id;
+  const mergeOffers = useMemo(() => mergeOffersOf(held), [held]);
+  const heldAccounts = useMemo(() => held.map((entry) => entry.account), [held]);
+  const same = useSameAccountQuestions(heldAccounts);
+  // an account fed by both a bank connection and statement uploads reconciles in place (linked = truth)
   const reconcileSuggestions = useMemo(() => {
     if (!sourcesByAccount) return [];
     const out: ReconcileOffer[] = [];
-    const claimed = new Set<string>();
     for (const entry of suggestionPool) {
       const own = sourcesByAccount.get(entry.account.id);
-      if (own?.linked && own.imported > 0) {
+      if (own?.linked && own.imported > 0 && reconcilable(own) && !entry.account.mergedInto) {
         out.push({ name: entry.account.name, imported: own.imported, accountIds: [entry.account.id] });
-        claimed.add(entry.account.id);
-        continue;
-      }
-      // #311: a same-IBAN pair stays TWO accounts: the offer is an explicit merge, never a silent adoption
-      if (!own?.imported || !entry.account.iban || claimed.has(entry.account.id)) continue;
-      const iban = normalizeIban(entry.account.iban);
-      const twin = suggestionPool.find(
-        (other) =>
-          other.account.id !== entry.account.id &&
-          !!other.account.iban &&
-          normalizeIban(other.account.iban) === iban &&
-          sourcesByAccount.get(other.account.id)?.linked,
-      );
-      if (twin) {
-        out.push({
-          name: twin.account.name,
-          imported: own.imported,
-          accountIds: [twin.account.id, entry.account.id],
-          merge: { importedAccountId: entry.account.id, bankAccountId: twin.account.id },
-        });
-        claimed.add(entry.account.id);
-        claimed.add(twin.account.id);
       }
     }
     return out;
@@ -698,19 +755,34 @@ export function AccountsScreen() {
               <button
                 key={suggestion.accountIds.join('+')}
                 data-testid={`account-reconcile-${suggestion.accountIds[suggestion.accountIds.length - 1]}`}
-                onClick={() => setReconcileOffer({ accountIds: suggestion.accountIds, merge: suggestion.merge })}
+                onClick={() => setReconcileOffer(suggestion.accountIds)}
                 className="m-tap mb-2 flex w-full items-center gap-2.5 rounded-card border border-accent bg-accent-soft px-4 py-3 text-left text-[13px] font-medium text-accent-deep"
               >
-                <Icon name={suggestion.merge ? 'source-merge' : 'bank-check'} size={18} />
+                <Icon name="bank-check" size={18} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate">{suggestion.name}</span>
-                  <span className="block text-[11px] font-normal">
-                    {t(suggestion.merge ? 'reconcile.suggestMerge' : 'reconcile.suggest', { n: suggestion.imported })}
-                  </span>
+                  <span className="block text-[11px] font-normal">{t('reconcile.suggest', { n: suggestion.imported })}</span>
                 </span>
                 <Icon name="chevron-right" size={16} />
               </button>
             ))}
+            {/* the same flow as "Merge into…", the pair already picked */}
+            {mergeOffers.map((offer) => (
+              <button
+                key={offer.fileId}
+                data-testid={`account-merge-offer-${offer.fileId}`}
+                onClick={() => void navigate({ to: '/accounts', search: { merge: offer.fileId, with: offer.bankId, offer: '1' } as never })}
+                className="m-tap mb-2 flex w-full items-center gap-2.5 rounded-card border border-accent bg-accent-soft px-4 py-3 text-left text-[13px] font-medium text-accent-deep"
+              >
+                <Icon name="source-merge" size={18} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{offer.name}</span>
+                  <span className="block text-[11px] font-normal">{t('merge.offer')}</span>
+                </span>
+                <Icon name="chevron-right" size={16} />
+              </button>
+            ))}
+            <SameAccountCards questions={same.questions} />
             {/* global first: bank connections and statement imports are user-level, manual accounts live in their space (#212) */}
             <AccountSection title={t('acct.globalCap')} list={mine} lang={lang} onOpen={openEntry} />
             {renderableSections.length > 0 && (
@@ -745,8 +817,14 @@ export function AccountsScreen() {
         open={!!attaching}
         onOpenChange={(open) => !open && setAttaching(null)}
         entry={attaching}
-        canEdit={!!attaching && !global?.sharedWithMe.includes(attaching)}
+        canEdit={!!attaching && !global?.sharedWithMe.some(isAttaching)}
+        holds={held.some(isAttaching)}
+        accounts={mine}
+        sameQuestions={same.questions}
       />
+
+      <MergeFlow held={held} myFeedIds={myFeedIds} />
+      <SameAccountAsk state={same} />
 
       <StatementImportFlow
         open={importOpen}
@@ -757,12 +835,7 @@ export function AccountsScreen() {
       {/* manual is a door here: manual accounts live inside a space; Connect opens this screen's bank picker (#527) */}
       <AddAccountChooser open={addOpen} onOpenChange={setAddOpen} hideManual onImport={() => setImportOpen(true)} onConnect={() => setBankPick(true)} />
 
-      <ReconcileSheet
-        open={reconcileOffer !== null}
-        onOpenChange={(next) => !next && setReconcileOffer(null)}
-        accountIds={reconcileOffer?.accountIds ?? []}
-        merge={reconcileOffer?.merge}
-      />
+      <ReconcileSheet open={reconcileOffer !== null} onOpenChange={(next) => !next && setReconcileOffer(null)} accountIds={reconcileOffer ?? []} />
 
       <EditAccountSheet account={editing} onClose={() => setEditing(null)} />
 

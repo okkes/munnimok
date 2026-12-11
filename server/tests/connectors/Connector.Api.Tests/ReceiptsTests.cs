@@ -84,6 +84,13 @@ public sealed class ReceiptsTests(ShopApiFactory factory)
         var discount = byFixtureReceipt["0001"].GetProperty("items")[0].GetProperty("discount");
         Assert.Equal(-30, discount.GetProperty("amount").GetProperty("value").GetInt64());
 
+        // a line's product and unit cross the control plane as the adapter stated them; a counted line states no unit
+        var lines = byFixtureReceipt["0001"].GetProperty("items");
+        Assert.Equal("mock-p-1001", lines[0].Text("product_id"));
+        Assert.False(lines[0].TryGetProperty("quantity_unit", out _));
+        Assert.Equal("mock-p-1003", lines[2].Text("product_id"));
+        Assert.Equal("kg", lines[2].Text("quantity_unit"));
+
         // a receipt whose items do not reconcile is emitted with the verdict, not dropped
         Assert.False(byFixtureReceipt["0003"].GetProperty("reconciled").GetBoolean());
         Assert.True(byFixtureReceipt["0001"].GetProperty("reconciled").GetBoolean());

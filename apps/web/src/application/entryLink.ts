@@ -1,6 +1,6 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import { isShownRow, spaceAccountLinks, visibleTransactions } from '@/db/joined';
+import { accountFolds, isShownRow, readsThrough, spaceAccountLinks, visibleTransactions } from '@/db/joined';
 import type { AccountRow, EntryBankBefore, TransactionRow } from '@/db/types';
 import { autoLinks, countsInBalance, isEntry } from '@/domain/entryMatch';
 import { isIngCardRow } from '@/domain/rowMatch';
@@ -60,9 +60,12 @@ export async function bankRowsOf(store: StorageBackend, spaceId: string, account
     const account = accounts.get(raw.accountId);
     if (isShownRow(raw) && account && account.source !== 'manual' && !isEntry(raw, account)) rows.set(raw.id, { raw });
   }
-  for (const link of await spaceAccountLinks(store, spaceId)) {
+  const links = await spaceAccountLinks(store, spaceId);
+  const folds = await accountFolds(store, links);
+  for (const link of links) {
     for (const raw of await store.bySpace('transaction', link.feedSpaceId)) {
-      if (isShownRow(raw) && raw.accountId === link.accountId) rows.set(raw.id, { raw, feedSpaceId: link.feedSpaceId });
+      // a merged account's row is the staying account's here, as the lists show it
+      if (isShownRow(raw) && readsThrough(raw, link, folds)) rows.set(raw.id, { raw: { ...raw, accountId: folds.get(raw.accountId) ?? raw.accountId }, feedSpaceId: link.feedSpaceId });
     }
   }
   return rows;

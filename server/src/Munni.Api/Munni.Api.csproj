@@ -28,6 +28,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Accounts\keyword-rules.json" />
+    <EmbeddedResource Include="Shopping\reader-categories.json" />
   </ItemGroup>
 
   <ItemGroup>

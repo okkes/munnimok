@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReceiptItem, ReceiptPick } from '@/db/types';
+import { lineMark } from '@/domain/receiptLineCats';
 import { renderWithData } from '@/test/harness';
 import { ReceiptCatsSheet } from './ReceiptCatsSheet';
 
@@ -50,6 +51,25 @@ describe('categorise by receipt', () => {
     picker.next = 'groceries';
   });
   afterEach(cleanup);
+
+  it('a discount the reader tied to one product comes off that product alone: the coffee stands for €9, the tea keeps its €5', async () => {
+    const items: ReceiptItem[] = [
+      { name: 'Coffee beans', totalCents: 1000 },
+      { name: 'Tea', totalCents: 500 },
+      { name: 'Coffee bonus', totalCents: -100, kind: 'discount' },
+    ];
+    open({ items, netCents: 1400, lineCats: { '2': { of: lineMark(items[2]), s: 'na', off: [0], v: 'c1' } } });
+    await screen.findByTestId('receiptcats-sheet');
+    expect(text('receiptcats-amount-0')).toContain('9.00');
+    expect(text('receiptcats-amount-1')).toContain('5.00');
+
+    // nobody said where it belongs: it comes off both by their size
+    cleanup();
+    open({ items, netCents: 1400 });
+    await screen.findByTestId('receiptcats-sheet');
+    expect(text('receiptcats-amount-0')).toContain('9.33');
+    expect(text('receiptcats-amount-1')).toContain('4.67');
+  });
 
   it('ticked lines take a category and stand for what was paid after the discount; the count of what is left follows; apply hands the picks over', async () => {
     const onApply = open();

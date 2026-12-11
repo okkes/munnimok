@@ -33,8 +33,8 @@ public static class SpaceErasure
         applied.Exists(o => Deletes(o, spaceId)) && (await db.EntityRows.FindAsync([spaceId, SpaceEntity, spaceId], ct))?.Deleted == true;
 
     /// out of reach: no members, links or invites; an account only this space showed is unattached again, still its
-    /// owner's; the caller saves
-    public static async Task SealAsync(AppDbContext db, string spaceId, CancellationToken ct = default)
+    /// owner's; the caller saves. Returns the events this was the last space of: sealed too, their rows go after the save
+    public static async Task<List<string>> SealAsync(AppDbContext db, string spaceId, CancellationToken ct = default)
     {
         db.SpaceMembers.RemoveRange(await db.SpaceMembers.Where(m => m.SpaceId == spaceId).ToListAsync(ct));
         db.SpaceAccountLinks.RemoveRange(await db.SpaceAccountLinks.Where(l => l.SpaceId == spaceId).ToListAsync(ct));
@@ -58,7 +58,9 @@ public static class SpaceErasure
             entry.SourceSpaceId = null;
             entry.SourceTxId = null;
         }
+        var scopes = await Events.EventScopes.UnlinkSpaceAsync(db, spaceId, ct);
         if (await db.ErasedSpaces.FindAsync([spaceId], ct) is null) db.ErasedSpaces.Add(new ErasedSpace { SpaceId = spaceId });
+        return scopes;
     }
 
     /// safe to run again: <see cref="SweepAsync"/> finishes an erase cut short
@@ -68,11 +70,13 @@ public static class SpaceErasure
         {
             // one statement per table: a space holds a hundred thousand ops, far too many to load and remove one by one
             await db.EntityRows.Where(r => r.SpaceId == spaceId).ExecuteDeleteAsync(ct);
+            await db.ReceiptProvenances.Where(p => p.SpaceId == spaceId).ExecuteDeleteAsync(ct);
             await db.SyncOps.Where(o => o.SpaceId == spaceId).ExecuteDeleteAsync(ct);
             await db.Spaces.Where(s => s.Id == spaceId).ExecuteDeleteAsync(ct);
             return;
         }
         db.EntityRows.RemoveRange(await db.EntityRows.Where(r => r.SpaceId == spaceId).ToListAsync(ct));
+        await Shopping.ReceiptProvenances.ForgetSpaceAsync(db, spaceId, ct);
         db.SyncOps.RemoveRange(await db.SyncOps.Where(o => o.SpaceId == spaceId).ToListAsync(ct));
         db.Spaces.RemoveRange(await db.Spaces.Where(s => s.Id == spaceId).ToListAsync(ct));
         await db.SaveChangesAsync(ct);
@@ -102,9 +106,9 @@ public static class SpaceErasure
                 kept++;
                 continue;
             }
-            await SealAsync(db, spaceId, ct);
+            var scopes = await SealAsync(db, spaceId, ct);
             await db.SaveChangesAsync(ct);
-            await EraseRowsAsync(db, spaceId, ct);
+            foreach (var gone in scopes.Prepend(spaceId)) await EraseRowsAsync(db, gone, ct);
             erased++;
         }
         if ((erased > 0 || kept > 0) && logger.IsEnabled(LogLevel.Information))

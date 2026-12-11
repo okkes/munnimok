@@ -15,11 +15,16 @@ import asnLogo from '@/assets/banks/asn.svg';
 import ingLogo from '@/assets/banks/ing.svg';
 import paypalLogo from '@/assets/banks/paypal.svg';
 import { fmtEtaShort, fmtTimeAgo } from '@/lib/text';
-import { apiFeedGateway, fetchMyFeedIds } from './feedGateway';
+import { apiFeedGateway, fetchKnownFeedIds, fetchMyFeedIds } from './feedGateway';
 import { setSpaceAttachIntent } from './openHandoff';
 import { importCamtStatements, statementCoverageEnd } from './importCamt';
-import type { ImportResult } from './importCamt';
-import { isImportedRow } from '@/domain/reconcile';
+import type { ImportPlanAccount, ImportResult } from './importCamt';
+import { importRoutesFor } from './importRoutes';
+import { ImportChoice, OlderHistoryNotes } from './ImportChoice';
+import { steerOf } from '@/domain/importRoute';
+import type { FileChoice, ImportRoute } from '@/domain/importRoute';
+import type { StorageBackend } from '@/db/backend';
+import type { Repo } from '@/db/repo';
 import type { AccountRow } from '@/db/types';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote } from '@/ui/FormBlockerNote';
@@ -80,6 +85,36 @@ interface PendingFile {
   name: string;
 }
 
+// a server that does not answer leaves nothing to ask: the preview opens with the import as it always ran
+const ROUTE_WAIT_MS = 4000;
+
+const PLAIN_ROUTE: ImportRoute = { kind: 'plain' };
+const plainRoutes = (statements: readonly ParsedStatement[]): ImportRoute[] => statements.map(() => PLAIN_ROUTE);
+
+async function routesOf(store: StorageBackend, statements: readonly ParsedStatement[], syncing: boolean): Promise<ImportRoute[]> {
+  if (!syncing) return plainRoutes(statements);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), ROUTE_WAIT_MS);
+  });
+  try {
+    const myFeeds = await Promise.race([fetchKnownFeedIds().catch(() => undefined), late]);
+    return await importRoutesFor(store, statements, myFeeds);
+  } catch {
+    return plainRoutes(statements);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** the space's history names what a file did to an account a bank connection feeds */
+function logRouteActivity(store: StorageBackend, repo: Repo, spaceId: string, accounts: readonly ImportPlanAccount[]): void {
+  for (const account of accounts) {
+    if (account.olderHistory) void logActivity(store, repo, spaceId, 'importOlder', account.accountName);
+    if (account.keptApart) void logActivity(store, repo, spaceId, 'importApart', account.accountName);
+  }
+}
+
 /** reusable so the counterparty picker's Create door can import in place; imported accounts are global */
 export function StatementImportFlow({
   open,
@@ -118,6 +153,10 @@ export function StatementImportFlow({
     return match.provider ? partyName(match.provider) : t('import.fedByParty');
   };
   const [noneBlocked, setNoneBlocked] = useState(false);
+  // per statement index: what an import means for an account a bank connection feeds, and what the person chose
+  const [routes, setRoutes] = useState<readonly ImportRoute[]>([]);
+  const [choices, setChoices] = useState<Readonly<Record<number, FileChoice>>>({});
+  const [choiceBlocked, setChoiceBlocked] = useState(false);
   const etaRef = useRef<EtaState | null>(null);
   const [etaSec, setEtaSec] = useState<number | null>(null);
 
@@ -138,6 +177,7 @@ export function StatementImportFlow({
   const selectedStatements = useMemo(() => (importPreview ?? []).filter((_, i) => !excluded.has(i)), [importPreview, excluded]);
   const toggleStatement = (index: number) => {
     setNoneBlocked(false);
+    setChoiceBlocked(false);
     setExcluded((prev) => {
       const next = new Set(prev);
       if (next.has(index)) next.delete(index);
@@ -146,21 +186,25 @@ export function StatementImportFlow({
     });
   };
 
-  const buildPreview = (files: readonly PendingFile[]) => {
+  const buildPreview = async (files: readonly PendingFile[]) => {
     setExcluded(new Set());
     setNoneBlocked(false);
+    setChoiceBlocked(false);
+    let statements: ParsedStatement[];
     try {
       // several exports in one go: pooled, dedupe refs make overlaps import cleanly
-      const statements: ParsedStatement[] = [];
-      for (const file of files) {
-        statements.push(...parseStatement(file.content, file.name));
-      }
-      setImportPreview(statements);
-      setExcluded(new Set(statements.map((s, i) => (fedBy(s) ? i : -1)).filter((i) => i >= 0)));
+      statements = files.flatMap((file) => parseStatement(file.content, file.name));
     } catch {
       setImportError(true);
       setImportPreview([]); // open the sheet to show the error
+      return;
     }
+    const next = await routesOf(store, statements, identity?.kind === 'user');
+    setRoutes(next);
+    setChoices(Object.fromEntries(next.flatMap((route, i) => (route.kind === 'ask' && route.preselect ? [[i, route.preselect]] : []))));
+    setImportPreview(statements);
+    // the question or its line speaks for a statement of a bank-fed account; one with nothing to ask opts in by its tick
+    setExcluded(new Set(statements.map((s, i) => (next[i].kind === 'plain' && fedBy(s) ? i : -1)).filter((i) => i >= 0)));
   };
 
   const onFilePicked = async (list: FileList | null) => {
@@ -183,13 +227,13 @@ export function StatementImportFlow({
       setMismatch({ found, files });
       return;
     }
-    buildPreview(files);
+    await buildPreview(files);
   };
 
   const confirmMismatch = () => {
     const pending = mismatch;
     setMismatch(null);
-    if (pending) buildPreview(pending.files);
+    if (pending) void buildPreview(pending.files);
   };
   const cancelMismatch = () => {
     setMismatch(null);
@@ -204,6 +248,13 @@ export function StatementImportFlow({
       setNoneBlocked(true);
       return;
     }
+    const chosenIndexes = importPreview.map((_, i) => i).filter((i) => !excluded.has(i));
+    // nothing is written before every question is answered
+    if (chosenIndexes.some((i) => routes[i]?.kind === 'ask' && !choices[i])) {
+      setChoiceBlocked(true);
+      return;
+    }
+    const steers = chosenIndexes.map((i) => (routes[i] ? steerOf(routes[i], choices[i]) : undefined));
     setImporting(true);
     // #184: the count updates every ~1% so an 8000-row statement narrates instead of spinning mutely
     const total = chosen.reduce((sum, stmt) => sum + stmt.entries.length, 0);
@@ -217,8 +268,10 @@ export function StatementImportFlow({
     };
     // syncing identities import into feed spaces; demo/offline keep everything merged in the current space
     const feeds = identity?.kind === 'user' ? apiFeedGateway() : undefined;
+    let result: ImportResult;
     try {
-      setImportResult(await importCamtStatements(repo, store, spaceId, chosen, feeds, onProgress));
+      result = await importCamtStatements(repo, store, spaceId, chosen, feeds, onProgress, steers);
+      setImportResult(result);
     } catch (err) {
       // a failed run must SAY so (a silent screen reads as broken) and leave a trace (#186); the preview stays for a retry
       const { reportError } = await import('@/lib/report');
@@ -233,6 +286,7 @@ export function StatementImportFlow({
     }
     setRunFailed(false);
     void logActivity(store, repo, spaceId, 'importRun', `${chosen.length}`);
+    logRouteActivity(store, repo, spaceId, result.accounts);
     // a just-imported account may BE the counterparty of older rows (and vice versa): retro-link them
     await linkAllCounterparties(store, repo, spaceId).catch(() => undefined);
     await linkPaypalFunding(store, repo, spaceId).catch(() => undefined);
@@ -250,10 +304,19 @@ export function StatementImportFlow({
     setImportError(false);
     setExcluded(new Set());
     setNoneBlocked(false);
+    setRoutes([]);
+    setChoices({});
+    setChoiceBlocked(false);
     if (fileRef.current) fileRef.current.value = '';
   };
 
-  const unattached = (importResult?.accounts ?? []).filter((a) => a.attached === false && a.besideName === undefined);
+  const choose = (index: number, choice: FileChoice) => {
+    setChoiceBlocked(false);
+    setChoices((prev) => ({ ...prev, [index]: choice }));
+  };
+
+  // the bank's own account is no new account to attach: its older-history note says where the rows went
+  const unattached = (importResult?.accounts ?? []).filter((a) => a.attached === false && a.besideName === undefined && !a.olderHistory);
 
   const importLabel =
     (importPreview?.length ?? 0) > 1
@@ -374,66 +437,73 @@ export function StatementImportFlow({
             {(importPreview ?? []).map((stmt, i) => {
               const iban = stmt.iban.replace(/\s/g, '').toUpperCase();
               const match = byIban.get(iban);
+              const route = routes[i] ?? PLAIN_ROUTE;
+              // a statement the question speaks for needs no warning of its own
+              const fed = route.kind === 'plain' ? fedBy(stmt) : null;
               return (
                 // key by index: monthly exports repeat the same IBAN per statement
-                <label key={`${stmt.iban}-${i}`} className="flex items-center gap-3 rounded-card border border-line bg-surface px-4 py-3">
-                  {((importPreview?.length ?? 0) > 1 || fedBy(stmt)) && (
-                    <input
-                      type="checkbox"
-                      data-testid={`import-select-${i}`}
-                      checked={!excluded.has(i)}
-                      onChange={() => toggleStatement(i)}
-                      className="h-5 w-5 shrink-0 accent-[var(--m-accent)]"
-                    />
-                  )}
-                  <Icon name={match ? 'bank-check' : 'bank-plus'} size={22} color="var(--m-accent)" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[14px] font-medium text-ink">
-                      {match?.name ?? t('import.newAccount')}
-                    </span>
-                    <span className="block truncate font-mono text-[11px] text-ink-4">{stmt.iban}</span>
-                    {fedBy(stmt) && (
-                      <span className="block text-[11px] leading-snug text-warning" data-testid={`import-fed-${i}`}>
-                        {t('import.fedBy', { party: fedBy(stmt) ?? '' })}
-                        {/* the merge pairs rows by the parser's own references: a CAMT file carries the bank's */}
-                        {stmt.entries.some((entry) => isImportedRow({ importRef: entry.ref })) && ` ${t('import.fedByMerge')}`}
-                      </span>
+                <div key={`${stmt.iban}-${i}`}>
+                  <label className="flex items-center gap-3 rounded-card border border-line bg-surface px-4 py-3">
+                    {((importPreview?.length ?? 0) > 1 || fed) && (
+                      <input
+                        type="checkbox"
+                        data-testid={`import-select-${i}`}
+                        checked={!excluded.has(i)}
+                        onChange={() => toggleStatement(i)}
+                        className="h-5 w-5 shrink-0 accent-[var(--m-accent)]"
+                      />
                     )}
-                    {/* an old export imports fine and silently misses everything after it: warn BEFORE the import */}
-                    {(() => {
-                      const through = statementCoverageEnd(stmt);
-                      if (!through) return null;
-                      const stale = daysSince(through) > 7;
-                      return (
-                        <span
-                          className={`block text-[11px] leading-snug ${stale ? 'text-warning' : 'text-ink-4'}`}
-                          data-testid={`import-through-${i}`}
-                        >
-                          {t(stale ? 'import.throughStale' : 'import.through', { when: fmtTimeAgo(through, lang) })}
+                    <Icon name={match ? 'bank-check' : 'bank-plus'} size={22} color="var(--m-accent)" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[14px] font-medium text-ink">
+                        {match?.name ?? t('import.newAccount')}
+                      </span>
+                      <span className="block truncate font-mono text-[11px] text-ink-4">{stmt.iban}</span>
+                      {fed && (
+                        <span className="block text-[11px] leading-snug text-warning" data-testid={`import-fed-${i}`}>
+                          {t('import.fedBy', { party: fed })} {t('import.fedByMerge')}
                         </span>
-                      );
-                    })()}
-                    {/* rows before the space's start import fine but sit stored-but-hidden: say so now */}
-                    {(() => {
-                      const start = activeSpace?.historyStartDate;
-                      const preStart = start ? stmt.entries.filter((e) => e.date < start).length : 0;
-                      if (preStart === 0) return null;
-                      return (
-                        <span className="block text-[11px] leading-snug text-ink-4" data-testid={`import-prestart-${i}`}>
-                          {t('import.preStart', { n: preStart })}
-                        </span>
-                      );
-                    })()}
-                  </span>
-                  <span className="text-[12px] text-ink-3">
-                    {stmt.entries.length === 1
-                      ? t('import.txCountOne')
-                      : t('import.txCount', { n: stmt.entries.length })}
-                  </span>
-                </label>
+                      )}
+                      {/* an old export imports fine and silently misses everything after it: warn BEFORE the import */}
+                      {(() => {
+                        const through = statementCoverageEnd(stmt);
+                        if (!through) return null;
+                        const stale = daysSince(through) > 7;
+                        return (
+                          <span
+                            className={`block text-[11px] leading-snug ${stale ? 'text-warning' : 'text-ink-4'}`}
+                            data-testid={`import-through-${i}`}
+                          >
+                            {t(stale ? 'import.throughStale' : 'import.through', { when: fmtTimeAgo(through, lang) })}
+                          </span>
+                        );
+                      })()}
+                      {/* rows before the space's start import fine but sit stored-but-hidden: say so now */}
+                      {(() => {
+                        const start = activeSpace?.historyStartDate;
+                        const preStart = start ? stmt.entries.filter((e) => e.date < start).length : 0;
+                        if (preStart === 0) return null;
+                        return (
+                          <span className="block text-[11px] leading-snug text-ink-4" data-testid={`import-prestart-${i}`}>
+                            {t('import.preStart', { n: preStart })}
+                          </span>
+                        );
+                      })()}
+                    </span>
+                    <span className="text-[12px] text-ink-3">
+                      {stmt.entries.length === 1
+                        ? t('import.txCountOne')
+                        : t('import.txCount', { n: stmt.entries.length })}
+                    </span>
+                  </label>
+                  {!excluded.has(i) && (
+                    <ImportChoice index={i} route={route} total={stmt.entries.length} choice={choices[i]} onChoose={(choice) => choose(i, choice)} />
+                  )}
+                </div>
               );
             })}
             <FormBlockerNote show={noneBlocked} text={t('import.selectNone')} testId="import-select-blocker" className="px-1" />
+            <FormBlockerNote show={choiceBlocked} text={t('import.chooseFirst')} testId="import-choice-blocker" className="px-1" />
             <Button data-testid="import-run" onClick={() => void runImport()} disabled={!importPreview?.length || importing}>
               {importing ? (
                 <span className="inline-flex items-center gap-2" data-testid="import-running">
@@ -482,9 +552,11 @@ export function StatementImportFlow({
                   <p className="mt-0.5 text-[12px] leading-relaxed text-ink-3">
                     {t('import.besideBody', { name: a.besideName ?? '' })}
                     {a.mergeable && ` ${t('import.besideMerge')}`}
+                    {a.keptApart && ` ${t('import.apartKept')}`}
                   </p>
                 </div>
               ))}
+            <OlderHistoryNotes accounts={importResult.accounts} />
             {/* #204: the account is global and NOT attached: say so and door into the explicit attach flow */}
             {unattached.length > 0 && (
               <div className="w-full rounded-card border border-accent/40 bg-accent-soft/30 px-4 py-3 text-left" data-testid="import-unattached-note">

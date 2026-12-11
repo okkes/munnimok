@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Munni.Api.Accounts;
 using Munni.Api.Data;
+using Munni.Api.Shopping;
 using Munni.Api.Social;
 using Munni.Api.Sync;
 
@@ -76,6 +77,7 @@ public class SpaceErasureTests : IClassFixture<SyncApiFactory>
             db.Friendships.Add(new Friendship { Id = friendship, UserAId = aliceId, UserBId = Guid.NewGuid(), RequestedBy = aliceId, Status = "pending", SpaceId = spaceId, SpaceRole = "member", SpaceName = "Trip" });
             db.SplitMembers.Add(new SplitMember { SplitId = $"split-{spaceId}", UserId = aliceId, Role = "owner", AttachedSpaceId = spaceId, AttachedEventId = "ev-1" });
             db.SplitEntries.Add(new SplitEntry { Id = $"entry-{spaceId}", SplitId = $"split-{spaceId}", PaidByUserId = aliceId, Description = "Dinner", Date = "2026-11-01", SharesJson = "[]", SourceSpaceId = spaceId, SourceTxId = "tx-1" });
+            db.ReceiptProvenances.Add(new ReceiptProvenance { SpaceId = spaceId, ReceiptId = "receipt-1", ItemsStamp = "000000150-0000-server", RanOn = "environment" });
             await db.SaveChangesAsync();
         });
 
@@ -91,6 +93,7 @@ public class SpaceErasureTests : IClassFixture<SyncApiFactory>
             Assert.False(await db.SpaceMembers.AnyAsync(m => m.SpaceId == spaceId));
             Assert.False(await db.SpaceAccountLinks.AnyAsync(l => l.SpaceId == spaceId));
             Assert.False(await db.SpaceInvites.AnyAsync(i => i.SpaceId == spaceId));
+            Assert.False(await db.ReceiptProvenances.AnyAsync(p => p.SpaceId == spaceId));
             Assert.True(await db.ErasedSpaces.AnyAsync(e => e.SpaceId == spaceId));
             // what pointed at the space from outside stays, without the pointer
             var request = await db.Friendships.SingleAsync(f => f.Id == friendship);
@@ -164,6 +167,7 @@ public class SpaceErasureTests : IClassFixture<SyncApiFactory>
             db.SyncOps.Add(new SyncOpRow { SpaceId = id, Seq = 1, OpId = $"{id}-1", UserId = owner, Entity = "category", EntityId = "c1", Hlc = "1", PayloadJson = "{}" });
             db.SyncOps.Add(new SyncOpRow { SpaceId = id, Seq = 2, OpId = $"{id}-2", UserId = author, Entity = "space", EntityId = id, Hlc = "2", PayloadJson = "{}", Deleted = true });
             db.SpaceAccountLinks.Add(new SpaceAccountLink { SpaceId = id, FeedSpaceId = $"feed-{id}", AccountId = "a", AttachedBy = owner, HistoryFrom = "2026-01-01", Type = "checking" });
+            db.ReceiptProvenances.Add(new ReceiptProvenance { SpaceId = id, ReceiptId = "r1", ItemsStamp = "1", RanOn = "environment" });
         }
         Deleted("by-owner", owner);
         Deleted("by-contributor", contributor);
@@ -181,6 +185,7 @@ public class SpaceErasureTests : IClassFixture<SyncApiFactory>
         Assert.Equal(["alive", "by-contributor"], await db.EntityRows.Select(r => r.SpaceId).Distinct().OrderBy(id => id).ToListAsync());
         Assert.Equal(["by-contributor"], await db.SyncOps.Select(o => o.SpaceId).Distinct().ToListAsync());
         Assert.Equal(["by-contributor"], await db.SpaceAccountLinks.Select(l => l.SpaceId).ToListAsync());
+        Assert.Equal(["by-contributor"], await db.ReceiptProvenances.Select(p => p.SpaceId).ToListAsync());
         Assert.False(await db.SpaceMembers.AnyAsync(m => m.SpaceId == "by-owner"));
         Assert.Equal(["by-owner", "cut-short"], await db.ErasedSpaces.Select(e => e.SpaceId).OrderBy(id => id).ToListAsync());
         Assert.Equal(0, await SpaceErasure.SweepAsync(db, NullLogger.Instance, CancellationToken.None));

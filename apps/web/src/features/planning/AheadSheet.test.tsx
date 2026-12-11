@@ -9,6 +9,7 @@ import { MunniDB } from '@/db/schema';
 import { planId } from '@/domain/planning';
 import { HlcClock } from '@/sync/hlc';
 import { aheadDiffers } from './AheadSheet';
+import { saveEvent } from '@/application/eventStore';
 
 const SPACE = 's1';
 const TODAY = '2026-03-15';
@@ -29,7 +30,7 @@ describe('the periods ahead against this plan (#128)', () => {
     const model = async () => buildPlanning(await loadPlanningData(store, SPACE), TODAY);
     await repo.upsert('space', SPACE, SPACE, { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
     await repo.upsert('account', SPACE, 'main', { name: 'Main', type: 'checking', currency: 'EUR', balanceCents: 200_000, source: 'manual' });
-    await repo.upsert('event', SPACE, 'party', { name: 'Party', from: '2026-03-20', to: '2026-03-21', budgetCents: 5_000 });
+    await saveEvent(repo, SPACE, 'party', { name: 'Party', from: '2026-03-20', to: '2026-03-21', budgetCents: 5_000 });
     await ops.startPlan(MARCH, { kind: 'empty' });
     await ops.addExpense(march, { name: 'Groceries', catIds: ['groceries'], targetCents: 15_000 });
     await ops.addMirrored(march, 'events', { id: 'party', name: 'Party' });

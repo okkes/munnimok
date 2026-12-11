@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@/db/useQuery';
 import type { GlobalAccount } from '@/application/accounts';
+import type { SameAccountQuestion } from '@/application/sameAccount';
 import { newestTxDate } from '@/application/accounts';
 import { setSpaceAttachIntent } from './openHandoff';
 import { detachFeedFromSpace } from '@/application/accountAttach';
@@ -12,6 +13,7 @@ import { SharedSpaceBadge } from '@/features/spaces/SpaceSwitcher';
 import { useData } from '@/app/data';
 import { useReadOnlySpaceIds, useSpaceRoles } from '@/app/useCanEdit';
 import { mayDetach } from '@/sync/spaceAccess';
+import { isKeptApart } from '@/domain/importRoute';
 import { useLang } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import type { AccountRow, AccountSource } from '@/db/types';
@@ -22,7 +24,10 @@ import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
 import { Sheet } from '@/ui/Sheet';
-import { deleteFeedAccount } from './feedGateway';
+import { deleteFeedAccount, othersHoldFeed } from './feedGateway';
+import { AccountConnections } from './AccountConnections';
+import { connectorsAvailable } from '@/application/connections';
+import { SameAccountNote } from './SameAccountAsk';
 
 interface ImportBatchView {
   id: string;
@@ -51,8 +56,65 @@ export const sourceParamsFor = (account: Pick<AccountRow, 'source' | 'provider'>
   return { party: partyName(account.provider ?? account.source) };
 };
 
+/** q8: the delete says which of the two happens — only this person's own part, or the account for everyone; unknown
+ *  (offline, an older server) keeps the sentence that covers both */
+function deleteWords(t: (key: TranslationKey) => string, othersHold: boolean | undefined): { title: string; body: string; confirm?: string } {
+  if (othersHold === undefined) return { title: t('acct.deleteConfirmTitle'), body: t('acct.deleteConfirmBody') };
+  if (othersHold) return { title: t('acct.deleteSharedTitle'), body: t('acct.deleteSharedBody'), confirm: t('acct.deleteSharedGo') };
+  return { title: t('acct.deleteConfirmTitle'), body: t('acct.deleteLastBody') };
+}
+
 /** rows a party keeps current by itself, as opposed to statements a human uploads */
 export const fetchesItself = (account: Pick<AccountRow, 'source'>): boolean => account.source === 'connector';
+
+/** "Merge into…" for an account this person holds; a merged one, or one that holds another's history, opens its merge */
+function MergeRows({
+  account,
+  holds,
+  accounts,
+  onLeave,
+}: Readonly<{ account: AccountRow; holds: boolean; accounts: readonly GlobalAccount[]; onLeave: () => void }>) {
+  const { t } = useLang();
+  const navigate = useNavigate();
+  const go = (search: Record<string, string>) => {
+    onLeave();
+    void navigate({ to: '/accounts', search: search as never });
+  };
+  const stay = account.mergedInto ? accounts.find((entry) => entry.account.id === account.mergedInto) : undefined;
+  const folded = accounts.filter((entry) => entry.account.mergedInto === account.id);
+  const row = 'm-tap mb-2 flex w-full items-center gap-3 rounded-input border border-line bg-surface px-3 py-2.5 text-left text-[13px] text-ink';
+  return (
+    <>
+      {account.mergedInto && (
+        <button data-testid="attach-merged-open" onClick={() => go({ merged: account.id })} className={row}>
+          <Icon name="source-merge" size={18} color="var(--m-accent-deep)" />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">{t('merge.mergedInto', { name: stay?.account.name ?? '' })}</span>
+            <span className="block text-[11px] text-ink-4">{t('merge.open')}</span>
+          </span>
+          <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
+        </button>
+      )}
+      {folded.map((entry) => (
+        <button key={entry.account.id} data-testid={`attach-holds-${entry.account.id}`} onClick={() => go({ merged: entry.account.id })} className={row}>
+          <Icon name="source-merge" size={18} color="var(--m-accent-deep)" />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">{t('merge.holdsHistory', { name: entry.account.name })}</span>
+            <span className="block text-[11px] text-ink-4">{t('merge.open')}</span>
+          </span>
+          <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
+        </button>
+      ))}
+      {holds && !account.mergedInto && (
+        <button data-testid="attach-merge" onClick={() => go({ merge: account.id })} className={row}>
+          <Icon name="source-merge" size={18} color="var(--m-ink-3)" />
+          <span className="flex-1">{t('merge.into')}</span>
+          <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
+        </button>
+      )}
+    </>
+  );
+}
 
 /** global view of one of YOUR feed accounts: detach-only, attaching happens on each space's own accounts screen */
 export function AttachSheet({
@@ -60,12 +122,21 @@ export function AttachSheet({
   onOpenChange,
   entry,
   canEdit = true,
+  holds = false,
+  accounts = [],
+  sameQuestions = [],
 }: Readonly<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
   entry: GlobalAccount | null;
   /** false for accounts shared WITH me — I don't own their feed */
   canEdit?: boolean;
+  /** this person holds the account: only then may they merge it */
+  holds?: boolean;
+  /** the other accounts on All accounts: a merge names its partner */
+  accounts?: readonly GlobalAccount[];
+  /** the "same account?" questions a "Not now" left for the account's sheet */
+  sameQuestions?: readonly SameAccountQuestion[];
 }>) {
   const { t } = useLang();
   const { store, repo, engine, spaceId } = useData();
@@ -80,6 +151,8 @@ export function AttachSheet({
   const [deleteFailed, setDeleteFailed] = useState(false);
   // #185: a big account deletes in visible stages: server first, then the local purge
   const [deleteStage, setDeleteStage] = useState<'server' | 'local'>('server');
+  // q8: whether another holder keeps the account, so only this person's own connection goes; undefined: not known
+  const [othersHold, setOthersHold] = useState<boolean | undefined>(undefined);
 
   const spaces = useQuery(store, async () => (await store.allRows('space')).filter((s) => s.deleted === 0), []);
   const readOnlySpaces = useReadOnlySpaceIds(); // #505
@@ -171,7 +244,14 @@ export function AttachSheet({
     setDeleteStage('server');
     try {
       // server first: consent revocation + cascade, or partial removal when someone else still covers the account
-      await deleteFeedAccount(feedSpaceId);
+      const { erased } = await deleteFeedAccount(feedSpaceId);
+      if (erased === false) {
+        // another holder keeps it: the server says which spaces keep showing it, and the next round brings that here
+        void logActivity(store, repo, spaceId, 'accountDisconnect', account.name);
+        setDeleteOpen(false);
+        onOpenChange(false);
+        return;
+      }
       // my synced mirrors tombstone via the outbox; the feed's local rows are purged directly (no longer ours)
       // #505: a space this identity only reads gets the server's own tombstones: skipped here, never a halt
       setDeleteStage('local');
@@ -210,6 +290,7 @@ export function AttachSheet({
     .map((space) => ({ space, via: viaBySpace.get(space.id) }))
     .filter((row) => !!row.via);
   const activeSpace = (spaces ?? []).find((s) => s.id === spaceId);
+  const deleteSheet = deleteWords(t, othersHold);
 
   return (
     <>
@@ -246,6 +327,13 @@ export function AttachSheet({
         <span className="text-ink-4">{t('acct.source')}</span>
         <span className="text-ink-2">{t(sourceKeyFor(account), sourceParamsFor(account))}</span>
       </div>
+      {isKeptApart(account) && (
+        <div className="mb-3 rounded-card border border-line bg-bg-2 px-4 py-3" data-testid="attach-kept-apart">
+          <p className="text-[13px] font-medium text-ink">{t('acct.keptApartTitle')}</p>
+          <p className="mt-0.5 text-[12px] leading-relaxed text-ink-3">{t('acct.keptApartBody')}</p>
+        </div>
+      )}
+      <AccountConnections account={account} canChoose={canEdit && connectorsAvailable()} />
       {account.dataThroughDate && (
         <div className="mb-3 flex items-center justify-between px-1 text-[12px]" data-testid="attach-datathrough">
           <span className="text-ink-4">{t('acct.dataThroughLabel')}</span>
@@ -256,6 +344,8 @@ export function AttachSheet({
         <span className="text-ink-4">{t('acct.newestTx')}</span>
         <span className="font-mono text-ink-2">{newestTx ?? '—'}</span>
       </div>
+      {holds && canEdit && <SameAccountNote questions={sameQuestions} accountId={account.id} onLeave={() => onOpenChange(false)} />}
+      <MergeRows account={account} holds={holds && canEdit} accounts={accounts} onLeave={() => onOpenChange(false)} />
       <p className="pb-2 text-[13px] text-ink-3">{t('acct.attachedSpaces')}</p>
       {attachedSpaces.length === 0 && (
         <p className="px-1 text-[13px] text-ink-4" data-testid="attach-none">
@@ -349,7 +439,9 @@ export function AttachSheet({
           data-testid="attach-delete"
           onClick={() => {
             setDeleteFailed(false);
+            setOthersHold(undefined);
             setDeleteOpen(true);
+            void othersHoldFeed(feedSpaceId).then(setOthersHold);
           }}
         >
           {t('acct.deleteAccount')}
@@ -411,8 +503,9 @@ export function AttachSheet({
     <DangerConfirmSheet
       open={deleteOpen}
       onOpenChange={setDeleteOpen}
-      title={t('acct.deleteConfirmTitle')}
-      body={t('acct.deleteConfirmBody')}
+      title={deleteSheet.title}
+      body={deleteSheet.body}
+      confirmLabel={deleteSheet.confirm}
       busy={deleteBusy}
       busyText={deleteStage === 'local' ? t('acct.deleteStageLocal') : t('acct.deleteStageServer')}
       error={deleteFailed ? t('acct.deleteFailed') : null}

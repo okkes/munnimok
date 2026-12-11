@@ -189,6 +189,15 @@ describe('scaleSplitsTo (#141: the split bulk copy)', () => {
     ]);
   });
 
+  it('an odd cent that parts are equally owed goes to the earlier part', () => {
+    const source: TxSplit[] = [
+      { catId: 'g', amountCents: 100 },
+      { catId: 'h', amountCents: 100 },
+      { catId: 'i', amountCents: 400 },
+    ];
+    expect(scaleSplitsTo(source, 200, () => 'x').map((s) => s.amountCents)).toEqual([34, 33, 133]);
+  });
+
   it('refuses degenerate copies: lone parts, zero weights, zero targets, settled slices', () => {
     expect(scaleSplitsTo([{ catId: 'g', amountCents: 10 }], 100, () => 'x')).toEqual([]);
     expect(scaleSplitsTo([{ catId: 'g', amountCents: 0 }, { catId: 'h', amountCents: 0 }], 100, () => 'x')).toEqual([]);

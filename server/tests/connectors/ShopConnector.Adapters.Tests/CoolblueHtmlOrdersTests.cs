@@ -198,6 +198,36 @@ public sealed partial class CoolblueHtmlOrdersTests
         Assert.Equal(1m, line.Quantity);
     }
 
+    // the product page's number names the product: the review link beside the line carries the same one, and the accessory
+    // nobody ordered has its own of the same shape
+    [Fact]
+    public void A_line_names_its_product_by_the_number_of_its_product_page()
+    {
+        Assert.Contains("/product-reviews/940557/", Details, StringComparison.Ordinal);
+        Assert.Contains("/product/999999/", Details, StringComparison.Ordinal);
+
+        Assert.Equal("940557", Assert.Single(CoolblueHtmlOrders.ParseItems(Details, Options)).ProductId);
+    }
+
+    [Theory]
+    [InlineData("/product/940557/testmerk.html", "940557")]
+    [InlineData("https://shop.example.invalid/product/940557/testmerk.html", "940557")]
+    [InlineData("/product/testmerk.html", null)]
+    [InlineData("/product/94a557/testmerk.html", null)]
+    public void Only_a_number_after_the_product_marker_is_a_product(string href, string? expected)
+    {
+        var page =
+            "<html><body><h2>Je bestelling</h2>" +
+            $"<h3><a href=\"{href}\"><span>Testmerk Koelkast RB100</span></a></h3>" +
+            "<div>399,-</div>" +
+            "<h2>Adres- en betaalinformatie</h2></body></html>";
+
+        var line = Assert.Single(CoolblueHtmlOrders.ParseItems(page, Options));
+
+        Assert.Equal(expected, line.ProductId);
+        Assert.Equal(39_900L, line.Total.Value);
+    }
+
     // a real line from a real order; the reader once claimed quantity was not on the page
     [Fact]
     public void A_count_in_front_of_a_product_is_that_lines_quantity()

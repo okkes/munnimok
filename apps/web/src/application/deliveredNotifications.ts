@@ -47,7 +47,7 @@ export async function closeShownWhere(goes: (tag: string) => boolean): Promise<v
   for (const shown of await shownNotifications()) if (goes(shown.tag)) await shown.close();
 }
 
-const ABOUT_NO_SPACE = /^(friend-request|friend-accept|space-invite|space-join|member-removed|member-role|test)$|^split-/;
+const ABOUT_NO_SPACE = /^(friend-request|friend-accept|space-invite|space-join|member-removed|member-role|test)$|^split-|^account-held-/;
 const PLAN_TAG = /^plan-(.+)-\d{4}-\d{2}-\d{2}$/;
 const BUDGET_TAG = /^budget-(.+)-\d{4}-\d{2}-\d{2}$/;
 

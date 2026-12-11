@@ -170,6 +170,50 @@ function deriveViewTypes(row: JoinedRow, facts: SpaceAccountFacts): SpaceTx {
  *  every reader goes through, so a replaced row is hidden from lists, totals, plans and exports alike */
 export const isShownRow = (row: Pick<TransactionRow, 'deleted' | 'replacedBy'>): boolean => row.deleted === 0 && !row.replacedBy;
 
+/** per merged account, the account its rows read as in one space */
+export type AccountFolds = ReadonlyMap<string, string>;
+
+const FOLD_DEPTH = 8;
+
+/** a merged account reads as the furthest account its merges lead to that the space shows; one whose staying account
+ *  the space does not show stays itself there */
+export function foldTargets(accounts: readonly Pick<AccountRow, 'id' | 'deleted' | 'mergedInto'>[], shown: ReadonlySet<string>): Map<string, string> {
+  const byId = new Map(accounts.filter((a) => a.deleted === 0).map((a) => [a.id, a]));
+  const folds = new Map<string, string>();
+  for (const account of byId.values()) {
+    let target: string | undefined;
+    let next = account.mergedInto ?? undefined;
+    for (let step = 0; next && step < FOLD_DEPTH; step++) {
+      // two devices merging a pair each way at once: neither folds until a person settles it
+      if (next === account.id) {
+        target = undefined;
+        break;
+      }
+      if (shown.has(next)) target = next;
+      next = byId.get(next)?.mergedInto ?? undefined;
+    }
+    if (target) folds.set(account.id, target);
+  }
+  return folds;
+}
+
+/** the folds of the accounts a space's links reach: those of the linked feeds, the staying accounts among them */
+export async function accountFolds(store: StorageBackend, links: readonly AccountLinkRow[]): Promise<AccountFolds> {
+  const accounts: AccountRow[] = [];
+  for (const feed of new Set(links.map((link) => link.feedSpaceId))) accounts.push(...(await store.bySpace('account', feed)));
+  if (!accounts.some((account) => account.mergedInto)) return new Map();
+  return foldTargets(accounts, new Set(links.map((link) => link.accountId)));
+}
+
+/** a feed row a link shows: the link's own account's, or one a merge folded into it from the same feed */
+export const readsThrough = (row: Pick<TransactionRow, 'accountId'>, link: Pick<AccountLinkRow, 'accountId'>, folds: AccountFolds): boolean =>
+  row.accountId === link.accountId || folds.get(row.accountId) === link.accountId;
+
+const asFolded = <T extends Pick<TransactionRow, 'accountId'>>(row: T, folds: AccountFolds): T => {
+  const target = folds.get(row.accountId);
+  return target ? { ...row, accountId: target } : row;
+};
+
 export async function visibleTransactions(store: StorageBackend, spaceId: string): Promise<SpaceTx[]> {
   const [own, links, metas, space] = await Promise.all([
     store.bySpace('transaction', spaceId),
@@ -180,6 +224,7 @@ export async function visibleTransactions(store: StorageBackend, spaceId: string
   // the space's own rows respect the history start too: stored in full, filtered at display like attached feed rows
   const startGate = space?.historyStartDate;
   const facts = await accountFacts(store, spaceId, links);
+  const folds = await accountFolds(store, links);
   const { funding } = facts;
   // #152: funding accounts complete the counterparty picture; their transactions never enter the space's lists
   const ownRows = own.filter(
@@ -194,9 +239,9 @@ export async function visibleTransactions(store: StorageBackend, spaceId: string
     // so the setting governs on every device
     const gate = link.historyFrom ?? startGate;
     const feedTxs = (await store.bySpace('transaction', link.feedSpaceId)).filter(
-      (t) => isShownRow(t) && t.accountId === link.accountId && (!gate || t.date >= gate),
+      (t) => isShownRow(t) && readsThrough(t, link, folds) && (!gate || t.date >= gate),
     );
-    for (const raw of feedTxs) out.push(deriveViewTypes(joinTx(raw, metaByTx.get(raw.id), spaceId, link.feedSpaceId), facts));
+    for (const raw of feedTxs) out.push(deriveViewTypes(joinTx(asFolded(raw, folds), metaByTx.get(raw.id), spaceId, link.feedSpaceId), facts));
   }
   return foldEntries(out);
 }
@@ -210,6 +255,7 @@ export async function historyTransactions(store: StorageBackend, spaceId: string
     store.bySpace('txMeta', spaceId),
   ]);
   const facts = await accountFacts(store, spaceId, links);
+  const folds = await accountFolds(store, links);
   const { funding } = facts;
   const metaByTx = new Map(metas.filter((m) => m.deleted === 0).map((m) => [m.txId, m]));
   const out: SpaceTx[] = own
@@ -217,10 +263,8 @@ export async function historyTransactions(store: StorageBackend, spaceId: string
     .map((t) => deriveViewTypes({ ...t }, facts));
   for (const link of links) {
     if (funding.has(link.accountId)) continue;
-    const feedTxs = (await store.bySpace('transaction', link.feedSpaceId)).filter(
-      (t) => isShownRow(t) && t.accountId === link.accountId,
-    );
-    for (const raw of feedTxs) out.push(deriveViewTypes(joinTx(raw, metaByTx.get(raw.id), spaceId, link.feedSpaceId), facts));
+    const feedTxs = (await store.bySpace('transaction', link.feedSpaceId)).filter((t) => isShownRow(t) && readsThrough(t, link, folds));
+    for (const raw of feedTxs) out.push(deriveViewTypes(joinTx(asFolded(raw, folds), metaByTx.get(raw.id), spaceId, link.feedSpaceId), facts));
   }
   return foldEntries(out);
 }
@@ -250,9 +294,11 @@ async function withEntries(store: StorageBackend, account: SpaceAccount, entries
 export async function visibleAccounts(store: StorageBackend, spaceId: string): Promise<SpaceAccount[]> {
   const [own, links] = await Promise.all([store.bySpace('account', spaceId), spaceAccountLinks(store, spaceId)]);
   const out: SpaceAccount[] = own.filter((a) => a.deleted === 0);
+  const folds = await accountFolds(store, links);
   for (const link of links) {
     const account = await store.get('account', link.accountId);
-    if (account?.deleted === 0) {
+    // a merged account is the staying one's history here: its link only lets the space read it
+    if (account?.deleted === 0 && !folds.has(account.id)) {
       out.push({ ...account, name: link.displayName || account.name, type: linkEffectiveType(link, account), link });
     }
   }
@@ -457,10 +503,12 @@ export async function writeTxTransform(repo: Repo, tx: TransformTx, fields: TxTr
   if (!tx.feedSpaceId) {
     await repo.upsert('transaction', tx.spaceId, tx.id, write);
   } else {
-    await repo.upsert('txMeta', tx.spaceId, txMetaId(tx.spaceId, tx.id), {
+    const metaId = txMetaId(tx.spaceId, tx.id);
+    // only a first write brings the caller's review flag along: a row read before a review would put it back in review
+    const live = (await repo.store.get('txMeta', metaId))?.deleted === 0;
+    await repo.upsert('txMeta', tx.spaceId, metaId, {
       txId: tx.id,
-      // first write materializes the current review state alongside the edit
-      needsReview: tx.needsReview,
+      ...(live ? {} : { needsReview: tx.needsReview }),
       ...write,
     });
   }

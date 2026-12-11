@@ -85,13 +85,19 @@ function instrument() {
     const label = query.toString().replaceAll(/\s+/g, ' ').slice(0, 90);
     const counted = async (): Promise<T> => {
       const t0 = performance.now();
+      let value: T | undefined;
       try {
-        return await query();
+        value = await query();
+        return value;
       } finally {
-        const stat = stats.get(label) ?? { runs: 0, ms: 0 };
-        stat.runs += 1;
-        stat.ms += performance.now() - t0;
-        stats.set(label, stat);
+        // a read held inactive (`active` false, as a closed picker's) answers undefined without reading: no run of the
+        // query its label names; every card mounts its own pickers, so such reads come with each new card
+        if (value !== undefined) {
+          const stat = stats.get(label) ?? { runs: 0, ms: 0 };
+          stat.runs += 1;
+          stat.ms += performance.now() - t0;
+          stats.set(label, stat);
+        }
         marks.lastQueryEnd = performance.now();
       }
     };
@@ -164,6 +170,8 @@ describe('ReviewScreen confirm on a large feed (2026-10-09)', () => {
     const before = probe.snapshot();
     probe.marks.writes = 0;
 
+    // the siblings come unticked (#732): the bulk case ticks them all
+    if (bulk) fireEvent.click(await screen.findByTestId('review-bulk-toggle'));
     const t0 = performance.now();
     fireEvent.click(screen.getByTestId('review-confirm-btn'));
     // a bulk over every feed review row lands as ONE update (burst coalesced); the deck moves on to the demo seed's cards

@@ -1,8 +1,9 @@
 import type { Repo } from '@/db/repo';
 import type { StorageBackend } from '@/db/backend';
-import type { EntityName } from '@/db/types';
+import type { ActivityRow, EntityName } from '@/db/types';
 import { useSession } from '@/app/session';
 import { offlineProfileName } from '@/features/auth/offlineProfiles';
+import { eventsOfSpace } from './eventStore';
 
 // newest 200 rows or 90 days, whichever is smaller: the cap bounds sync payloads, the age bound keeps a dormant space
 // from replaying stale history
@@ -50,8 +51,16 @@ export async function logActivity(
 
 /** a line under an id its writers can derive: every device of the space writes the same event as one line, and a
  *  later step can complete it (a scan is named once it is read) */
-export async function logActivityAs(store: StorageBackend, repo: Repo, spaceId: string, id: string, kind: string, detail?: string): Promise<void> {
-  await record(store, repo, spaceId, id, { kind, detail });
+export async function logActivityAs(
+  store: StorageBackend,
+  repo: Repo,
+  spaceId: string,
+  id: string,
+  kind: string,
+  detail?: string,
+  figures?: ActivityFigures,
+): Promise<void> {
+  await record(store, repo, spaceId, id, { kind, detail, ...figures });
 }
 
 /** the line keeps its time and its actor; one already pruned stays gone, and one in a space this identity may not
@@ -81,6 +90,16 @@ export async function logRowActivity(
   } catch {
     // history is a nicety — it must never break the action it records
   }
+}
+
+/** a space's history: its own lines and those of every event it is in, newest first */
+export async function spaceHistory(store: StorageBackend, spaceId: string): Promise<ActivityRow[]> {
+  const scopes = (await eventsOfSpace(store, spaceId)).map((event) => event.spaceId);
+  const lines = await Promise.all([spaceId, ...new Set(scopes)].map((id) => store.bySpace('activity', id)));
+  return lines
+    .flat()
+    .filter((row) => row.deleted === 0)
+    .sort((a, b) => b.at.localeCompare(a.at));
 }
 
 export async function pruneActivity(store: StorageBackend, repo: Repo, spaceId: string): Promise<void> {

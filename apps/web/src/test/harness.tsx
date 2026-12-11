@@ -128,15 +128,18 @@ async function syncHeads(
   spaces: NonNullable<UserAppOptions['spaces']>,
   roles: NonNullable<UserAppOptions['roles']>,
   url: URL,
+  scopes: ReadonlySet<string>,
 ): Promise<Response> {
   const listed = api['GET /me/spaces'] ? await api['GET /me/spaces'](undefined, url) : spaces.map((s) => s.id);
   if (listed instanceof Response) return listed;
-  return json(
-    (listed as string[]).map((spaceId) => {
+  return json([
+    ...(listed as string[]).map((spaceId) => {
       const role = roles[spaceId] ?? spaces.find((s) => s.id === spaceId)?.role;
       return { spaceId, latestSeq: Number.MAX_SAFE_INTEGER, ...(role ? { role } : {}) };
     }),
-  );
+    // an event's scope the test user pushed is theirs to reach, as the real server's maker and link rules have it
+    ...[...scopes].filter((spaceId) => !(listed as string[]).includes(spaceId)).map((spaceId) => ({ spaceId, latestSeq: 0 })),
+  ]);
 }
 
 function pullResponse(spaces: NonNullable<UserAppOptions['spaces']>, url: URL, encodedSpaceId: string): Response {
@@ -146,11 +149,15 @@ function pullResponse(spaces: NonNullable<UserAppOptions['spaces']>, url: URL, e
   return json({ ops: [], latestSeq: since });
 }
 
+/** the scripted server keeps the event scopes it was sent for the whole file, as the real one keeps them across starts */
+const pushedScopes = new Set<string>();
+
 /** the test user against the scripted server, without a render — for screens outside the route tree */
 export function mockUserServer({ spaces = [{ id: 's-user', name: 'Personal' }], roles = {}, api = {} }: UserAppOptions = {}) {
   localStorage.setItem('munni_lang', 'en');
   clearQueryCache(); // #361: no cross-test row bleed (fresh dbs, same ids)
   useSession.getState().login({ kind: 'user', sub: USER_TEST_SUB, testAuth: true });
+  const scopes = pushedScopes;
 
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input instanceof Request ? input.url : input), 'http://localhost');
@@ -166,9 +173,13 @@ export function mockUserServer({ spaces = [{ id: 's-user', name: 'Personal' }], 
     // #569: a round reads every space's head at once; tests name the server's
     // spaces through GET /me/spaces (or `spaces`) — no head is known here, so
     // every one reads as moved and is pulled, as each was before
-    if (url.pathname === '/sync/heads') return syncHeads(api, spaces, roles, url);
+    if (url.pathname === '/sync/heads') return syncHeads(api, spaces, roles, url, scopes);
     if (url.pathname === '/me/spaces') return json(spaces.map((s) => s.id));
-    if (/^\/sync\/[^/]+\/push$/.test(url.pathname)) return json({ lastSeq: 0 });
+    const push = /^\/sync\/([^/]+)\/push$/.exec(url.pathname);
+    if (push) {
+      if (push[1].startsWith('ev-')) scopes.add(decodeURIComponent(push[1]));
+      return json({ lastSeq: 0 });
+    }
     const pull = /^\/sync\/([^/]+)\/pull$/.exec(url.pathname);
     if (pull) return pullResponse(spaces, url, pull[1]);
     // the scripted server hands out history only (what a test scripts is its pull): "no snapshot for you", as the
@@ -197,5 +208,5 @@ export function renderAppAsUser(path: string, options: UserAppOptions = {}) {
       </ThemeProvider>
     </LogtoAppProvider>,
   );
-  return { ...result, fetchMock };
+  return { ...result, fetchMock, router };
 }

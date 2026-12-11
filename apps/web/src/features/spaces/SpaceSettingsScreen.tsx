@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@/db/useQuery';
 import { useNavigate, useParams, useRouter } from '@tanstack/react-router';
 import { useLang } from '@/i18n';
+import type { TFunc } from '@/i18n';
 import { downscaleImage } from '@/lib/image';
 import type { ImageFocus } from '@/lib/imageFocus';
 import { ImageFocusFrame } from '@/ui/ImageFocusFrame';
@@ -10,6 +11,9 @@ import { usePictureSource } from '@/ui/PictureSource';
 import { apiFetch } from '@/lib/api';
 import { useData } from '@/app/data';
 import { logActivity } from '@/application/activity';
+import { spaceEventFates } from '@/application/eventStore';
+import type { SpaceEventFates } from '@/application/eventStore';
+import { unlinkSpaceEvents } from '@/application/events';
 import { useSession } from '@/app/session';
 import { leaveSpace, useMyRole } from './SpaceSharing';
 import { ReadOnlyNote } from './ReadOnlyNote';
@@ -109,6 +113,17 @@ export function SpacePhotoStrip({
   );
 }
 
+/** what deleting the space does to its events, one sentence per outcome that happens */
+function eventFateLines(t: TFunc, fates: SpaceEventFates | null): string[] {
+  if (!fates) return [];
+  const lines: string[] = [];
+  const kept = fates.kept.length;
+  const deleted = fates.deleted.length;
+  if (kept > 0) lines.push(kept === 1 ? t('events.share.spaceDeleteKeptOne') : t('events.share.spaceDeleteKept', { n: kept }));
+  if (deleted > 0) lines.push(deleted === 1 ? t('events.share.spaceDeleteGoneOne') : t('events.share.spaceDeleteGone', { n: deleted }));
+  return lines;
+}
+
 // a space's identity only (name, image/icon, color) plus leave/delete;
 // period, currency and history start live on the Settings tab
 export function SpaceSettingsScreen() {
@@ -132,6 +147,8 @@ export function SpaceSettingsScreen() {
   const [focus, setFocus] = useState<ImageFocus | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [eventFates, setEventFates] = useState<SpaceEventFates | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [memberCount, setMemberCount] = useState(0);
   const webcamDoor = useWebcamDoor();
@@ -218,13 +235,21 @@ export function SpaceSettingsScreen() {
       setDeleteError(t('space.cannotDeleteOnly'));
       return;
     }
+    setEventFates(await spaceEventFates(store, space.id));
     setConfirmDelete(true);
   };
 
   const deleteSpace = async () => {
-    if (!space) return;
-    await repo.remove('space', space.id, space.id);
-    goBack();
+    if (!space || deleting) return;
+    setDeleting(true);
+    try {
+      // an event that is in another space too stays there: the space lets go of its events before it goes
+      await unlinkSpaceEvents(store, repo, space.id);
+      await repo.remove('space', space.id, space.id);
+      goBack();
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
@@ -346,7 +371,8 @@ export function SpaceSettingsScreen() {
         open={confirmDelete}
         onOpenChange={setConfirmDelete}
         title={t('space.deleteConfirmTitle')}
-        body={t('space.deleteConfirmNote')}
+        body={[t('space.deleteConfirmNote'), ...eventFateLines(t, eventFates)].join(' ')}
+        busy={deleting}
         onConfirm={() => void deleteSpace()}
         testId="space-delete"
       />

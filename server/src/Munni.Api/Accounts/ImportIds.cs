@@ -57,7 +57,7 @@ public static class ImportIds
 
     public static string Normalize(string iban) => iban.Replace(" ", "").ToUpperInvariant();
 
-    private static Guid V5(string name)
+    internal static Guid V5(string name)
     {
         var namespaceBytes = Namespace.ToByteArray();
         SwapByteOrder(namespaceBytes);

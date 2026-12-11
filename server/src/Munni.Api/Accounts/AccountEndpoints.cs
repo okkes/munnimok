@@ -24,7 +24,9 @@ public sealed record AccountLinkDto(
     string Type,
     bool Archived,
     string? AttachedByName = null);
-public sealed record MyFeedDto(string FeedSpaceId, string AccountRef);
+/// OthersHold: someone else still covers the account, so deleting it removes only the caller's own connection.
+/// Brought: the feed's accounts whose source the caller brought — only they may delete a merged account's old data
+public sealed record MyFeedDto(string FeedSpaceId, string AccountRef, bool OthersHold = false, IReadOnlyList<string>? Brought = null);
 
 /// the ONLY way a feed space is born (closes deterministic-id squatting, security S1);
 /// attachments derive members' read access
@@ -94,18 +96,27 @@ public static class AccountEndpoints
     private static async Task<IResult> MyFeeds(AppDbContext db, HttpContext http)
     {
         var me = http.GetUserId();
-        var feeds = await db.FeedSpaces.Where(f => f.OwnerUserId == me)
-            .Select(f => new MyFeedDto(f.Id, f.AccountRef))
-            .ToListAsync();
         // #240: co-owned feeds are MINE too — the client sorts everything
         // in this list under "assets", never "shared with me"; a capped holding is read-only, so it is not one of them
         var coOwnedIds = db.FeedOwners.Where(o => o.UserId == me && o.ReadCapSeq == null).Select(o => o.FeedSpaceId);
-        var known = feeds.Select(f => f.FeedSpaceId).ToHashSet();
-        var coOwned = await db.FeedSpaces.Where(f => coOwnedIds.Contains(f.Id))
-            .Select(f => new MyFeedDto(f.Id, f.AccountRef))
+        var feeds = await db.FeedSpaces.Where(f => f.OwnerUserId == me || coOwnedIds.Contains(f.Id)).ToListAsync();
+        var kept = await FeedDeletion.KeptByOthersAsync(db, feeds, me);
+        var brought = await BroughtAsync(db, me);
+        return Results.Ok(feeds.Select(f => new MyFeedDto(f.Id, f.AccountRef, kept.Contains(f.Id), brought.GetValueOrDefault(f.Id) ?? [])).ToList());
+    }
+
+    /// a retired source was still brought by its holder
+    private static async Task<Dictionary<string, IReadOnlyList<string>>> BroughtAsync(AppDbContext db, Guid me)
+    {
+        var sources = await db.AccountSources.Where(s => s.UserId == me)
+            .Select(s => new { s.FeedSpaceId, s.AccountEntityId })
             .ToListAsync();
-        feeds.AddRange(coOwned.Where(f => !known.Contains(f.FeedSpaceId)));
-        return Results.Ok(feeds);
+        return sources
+            .GroupBy(s => s.FeedSpaceId, StringComparer.Ordinal)
+            .ToDictionary(
+                g => g.Key,
+                g => (IReadOnlyList<string>)g.Select(s => s.AccountEntityId).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList(),
+                StringComparer.Ordinal);
     }
 
     private static async Task<IResult> ListLinks(string spaceId, AppDbContext db, HttpContext http)
@@ -119,7 +130,7 @@ public static class AccountEndpoints
         return Results.Ok(links.Select(l => ToDto(l, names.GetValueOrDefault(l.AttachedBy))).ToList());
     }
 
-    private static async Task<IResult> Attach(string spaceId, AttachAccountRequest request, AppDbContext db, HttpContext http)
+    private static async Task<IResult> Attach(string spaceId, AttachAccountRequest request, AppDbContext db, Push.PushNotifier push, HttpContext http)
     {
         var me = http.GetUserId();
         var myRole = (await db.SpaceMembers.FirstOrDefaultAsync(m => m.SpaceId == spaceId && m.UserId == me))?.Role;
@@ -135,6 +146,8 @@ public static class AccountEndpoints
 
         var link = await db.SpaceAccountLinks.FirstOrDefaultAsync(l =>
             l.SpaceId == spaceId && l.FeedSpaceId == request.FeedSpaceId && l.AccountId == request.AccountId);
+        // a space the account was never in: its other holders are told where it shows now (q8)
+        var arrives = link is null && !await db.SpaceAccountLinks.AnyAsync(l => l.SpaceId == spaceId && l.FeedSpaceId == request.FeedSpaceId);
         if (link is null)
         {
             link = new SpaceAccountLink
@@ -169,7 +182,9 @@ public static class AccountEndpoints
             db.Entry(link).State = Microsoft.EntityFrameworkCore.EntityState.Detached;
             link = await db.SpaceAccountLinks.FirstAsync(l =>
                 l.SpaceId == spaceId && l.FeedSpaceId == request.FeedSpaceId && l.AccountId == request.AccountId);
+            arrives = false;
         }
+        if (arrives) await HolderNotices.AttachedAsync(db, push, link, me, http.RequestAborted);
         return Results.Ok(ToDto(link));
     }
 

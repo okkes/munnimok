@@ -79,7 +79,7 @@ describe('what the device still shows (#614)', () => {
     await repo.upsert('budget', 's1', 'b1', { name: 'Groceries', amountCents: 10_000, every: 'month', anchor: '2026-11-01' });
     await repo.upsert('recurring', 's2', 'r1', { name: 'Rent', amountCents: 90_000, every: 'month', active: 1 });
 
-    for (const tag of ['friend-request', 'space-invite', 'member-role', 'split-settled-get-sp1', 'test']) {
+    for (const tag of ['friend-request', 'space-invite', 'member-role', 'split-settled-get-sp1', 'test', 'account-held-joined', 'account-held-attached']) {
       expect(await scopeOfTag(store, tag)).toBe('general');
     }
     expect(await scopeOfTag(store, 'new-tx-s1')).toBe('s1');
