@@ -654,6 +654,7 @@ public class ReceiptReadEndpointsTests
         Assert.Equal(Catalog.Keys, keys);
         Assert.Contains("quantity_unit", line.GetProperty("required").EnumerateArray().Select(name => name.GetString()));
         Assert.Contains("server-side-fallback-2026-07-01", string.Join(',', provider.Betas));
+        Assert.NotEqual(JsonValueKind.Null, body.GetProperty("fallbacks").ValueKind);
 
         var usage = Assert.Single(log.Lines);
         Assert.Contains("input 812", usage);
@@ -677,6 +678,8 @@ public class ReceiptReadEndpointsTests
         Assert.Equal("claude-haiku-5-5", body.GetProperty("model").GetString());
         // a model without the provider's fallback is asked without it
         Assert.DoesNotContain("server-side-fallback", string.Join(',', provider.Betas));
+        // not even as null
+        Assert.False(body.TryGetProperty("fallbacks", out _));
         var system = body.GetProperty("system").EnumerateArray().ToList();
         Assert.Equal(ClaudeReceiptReader.SystemBlocks(Catalog, "task")[0].Text, system[0].GetProperty("text").GetString());
         Assert.All(system, block => Assert.Equal("ephemeral", block.GetProperty("cache_control").GetProperty("type").GetString()));
