@@ -7,10 +7,11 @@ import { LOCALES, useLang } from '@/i18n';
 import type { Lang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
-import { useEventOps, useEvents, useEventSpaces, useEventsElsewhere } from '@/application/events';
+import { useEventOps, useEvents, useEventSpaces, useEventsElsewhere, useSharedClaims } from '@/application/events';
 import type { EventSpaceName } from '@/application/events';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useSpaceTransactions } from '@/application/transactions';
+import { unitRefsIn, wholeEvent } from '@/domain/eventClaims';
 import { eventNetText, eventTotals } from '@/domain/events';
 import type { EventRow } from '@/db/types';
 import { focusStyle } from '@/lib/imageFocus';
@@ -330,6 +331,7 @@ export function EventsScreen() {
   const [formInitial, setFormInitial] = useState<EventRow | 'new' | null>(null);
   const canEdit = useCanEdit(); // #505
   const elsewhere = useEventsElsewhere();
+  const sharedClaims = useSharedClaims();
   const alsoIn = (spaces: readonly EventSpaceName[]) => spaceList(spaces, lang, t('events.share.anotherSpace'));
 
   const fmtRange = (event: EventRow) => {
@@ -339,7 +341,9 @@ export function EventsScreen() {
   };
 
   const renderCard = (event: EventRow) => {
-    const totals = eventTotals(txs ?? [], event.id);
+    // a shared event's card counts every space's payments, a payment two spaces hold once
+    const own = eventTotals(txs ?? [], event.id);
+    const { totals } = wholeEvent(own, unitRefsIn(txs ?? [], event.id), sharedClaims?.get(event.id), spaceId, currency);
     const cost = Math.max(totals.netCents, 0);
     const overBudget = !!event.budgetCents && totals.netCents > event.budgetCents;
     return (
