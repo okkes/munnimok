@@ -21,7 +21,7 @@ public static partial class EventScopes
     private const string ActivityEntity = "activity";
 
     private const string LinkedSpaceField = "linkedSpaceId";
-    private const string EventIdField = "eventId";
+    internal const string EventIdField = "eventId";
 
     /// <summary>The entities that live in a scope and nowhere else.</summary>
     public static readonly IReadOnlySet<string> ScopeEntities =
@@ -87,9 +87,9 @@ public static partial class EventScopes
     private static IQueryable<EventSpace> Unlinked(AppDbContext db) =>
         db.EventSpaces.Where(e => !db.SpaceEventLinks.Any(l => l.EventSpaceId == e.Id));
 
-    private static Dictionary<string, JsonElement> Parse(string json) =>
+    internal static Dictionary<string, JsonElement> Parse(string json) =>
         JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json) ?? new();
 
-    private static string? Text(IReadOnlyDictionary<string, JsonElement> fields, string name) =>
+    internal static string? Text(IReadOnlyDictionary<string, JsonElement> fields, string name) =>
         fields.TryGetValue(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 }

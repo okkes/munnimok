@@ -70,6 +70,8 @@ public static partial class EventScopes
     {
         [InfoEntity] = (admitting, op) => Task.FromResult(admitting.Info(op)),
         [LinkEntity] = (admitting, op) => admitting.LinkAsync(op),
+        [TxEntity] = (admitting, op) => admitting.Claims.ClaimAsync(op),
+        [FileEntity] = (admitting, op) => admitting.Claims.FileAsync(op),
         // anyone who writes the scope writes these, and the gate before the rules saw to that
         [SplitEntity] = (_, _) => Task.FromResult(Verdict.Admit),
         [ActivityEntity] = (_, _) => Task.FromResult(Verdict.Admit),
@@ -82,21 +84,30 @@ public static partial class EventScopes
         var storedLinks = await db.SpaceEventLinks.CountAsync(l => l.EventSpaceId == scope.Id);
         var admitting = new Admitting(db, scope, userId, storedLinks);
         var verdicts = new Verdict[ops.Count];
-        // links first: a rule may lean on a link the same push makes
-        foreach (var index in Enumerable.Range(0, ops.Count).OrderBy(i => ops[i].Entity == LinkEntity ? 0 : 1))
+        // links first, then claims: a rule may lean on a link or a claim the same push makes
+        foreach (var index in Enumerable.Range(0, ops.Count).OrderBy(i => AdmitOrder(ops[i].Entity)))
         {
             var op = ops[index];
             var verdict = Rules.TryGetValue(op.Entity, out var rule) ? await rule(admitting, op) : Verdict.Drop;
             if (verdict == Verdict.Unborn) return new Admission([], true);
             verdicts[index] = verdict;
         }
-        return new Admission([.. ops.Where((_, index) => verdicts[index] == Verdict.Admit)], false);
+        return new Admission([.. ops.Where((_, index) => verdicts[index] == Verdict.Admit).Select(op => op.Entity == TxEntity ? EventClaimCard.Cleaned(op) : op)], false);
     }
+
+    private static int AdmitOrder(string entity) => entity switch
+    {
+        LinkEntity => 0,
+        TxEntity => 1,
+        _ => 2,
+    };
 
     private sealed class Admitting(AppDbContext db, EventSpace scope, Guid userId, int storedLinks)
     {
         private readonly Dictionary<string, Verdict> _spaces = new(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _linkedInPush = new(StringComparer.Ordinal);
+
+        public Claiming Claims { get; } = new(db, scope, userId);
 
         /// the event's own row; removing it is removing the event, which only its last space does
         public Verdict Info(SyncOpDto op) =>
@@ -114,6 +125,7 @@ public static partial class EventScopes
                 _spaces[linked] = verdict;
             }
             if (verdict == Verdict.Admit) _linkedInPush[op.EntityId] = linked;
+            if (verdict == Verdict.Admit && !op.Deleted) Claims.Linked(linked);
             return verdict;
         }
 
