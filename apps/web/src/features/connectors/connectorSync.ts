@@ -312,7 +312,7 @@ interface Arrived {
 }
 
 // a resumed job over older history is no regular pass: stamped as one, it moved the last fetch past days never asked for
-async function land(storage: StorageBackend, row: ConnectorConnRow, bundle: string, options: SyncOptions): Promise<Arrived> {
+async function land(storage: StorageBackend, row: ConnectorConnRow, bundle: string, options: SyncOptions, since: string | undefined): Promise<Arrived> {
   const resumed = await resumePending(storage, row, bundle, options);
   if (resumed && ('asked' in resumed || resumed.window.until === undefined)) return { landed: resumed, carried: [], backfill: row.backfill };
   let backfill = row.backfill;
@@ -321,7 +321,7 @@ async function land(storage: StorageBackend, row: ConnectorConnRow, bundle: stri
     await patchRow(storage, row.id, { backfill });
   }
   const current = (await readBundle(storage, row.id)) ?? bundle;
-  const landed = await passOnce(storage, row, current, { since: sinceFor(row, await metaOf(storage, row.id)) }, options);
+  const landed = await passOnce(storage, row, current, { since }, options);
   return { landed, carried: resumed?.ingested ? [resumed.ingested] : [], backfill };
 }
 
@@ -346,6 +346,27 @@ export function nextBackfill(
   // either bound absent means the party's floor, the earliest of all
   return withSince(since && current.since ? lowest(since, current.since) : undefined, current.until > oldest ? current.until : oldest);
 }
+
+/** the accounts the relay lists for this connection; null when it cannot say (offline, a relay away) */
+async function reachedAccounts(connectionId: string): Promise<Set<string> | null> {
+  try {
+    return new Set((await connectorApi.accounts()).filter((l) => l.connectionId === connectionId).map((l) => l.accountId));
+  } catch {
+    return null;
+  }
+}
+
+// a regular pass asks one since for every account, so an account it reached for the first time has nothing from before
+// it: the older history then goes down to the party's floor, for all of them (the ingest absorbs what is held already)
+async function newAccountReached(before: Set<string> | null, connectionId: string): Promise<boolean> {
+  if (!before) return false;
+  const after = await reachedAccounts(connectionId);
+  return !!after && [...after].some((id) => !before.has(id));
+}
+
+const downToFloor = (current: ConnectorBackfill | undefined, since: string): ConnectorBackfill => ({
+  until: current && current.until > since ? current.until : since,
+});
 
 /** a refusal no older pass can get past: the session is gone, or the party stopped it */
 const ENDS_SESSION = new Set([...SIGN_IN_CODES, 'blocked_by_provider']);
@@ -391,14 +412,28 @@ async function fetchOlder(storage: StorageBackend, row: ConnectorConnRow, start:
 const sum = (counts: IngestedCounts[], key: 'receipts' | 'accounts' | 'transactions'): number =>
   counts.reduce((total, c) => total + c[key], 0);
 
+type Passed = Extract<Landed, { window: PassWindow }>;
+
+/** the older history a landed regular pass leaves: what its cap cut off, and all below it once it reached a new account */
+async function backfillAfter(before: ConnectorBackfill | undefined, landed: Passed, reached: Set<string> | null, connectionId: string): Promise<ConnectorBackfill | undefined> {
+  const next = nextBackfill(before, landed.window, landed);
+  const { since, until } = landed.window;
+  if (since === undefined || until !== undefined || !(await newAccountReached(reached, connectionId))) return next;
+  return downToFloor(next, since);
+}
+
 async function run(storage: StorageBackend, repo: Repo, row: ConnectorConnRow, bundle: string, options: SyncOptions): Promise<SyncReport> {
   try {
-    const { landed, carried, backfill: before } = await land(storage, row, bundle, options);
+    const meta = await metaOf(storage, row.id);
+    const since = sinceFor(row, meta);
+    // only a bank's accounts come and go under one connection; a first sync asks the floor for all of them anyway
+    const reached = meta?.kind === 'bank' && since ? await reachedAccounts(row.id) : null;
+    const { landed, carried, backfill: before } = await land(storage, row, bundle, options, since);
     if ('asked' in landed) {
       await patchRow(storage, row.id, { lastError: undefined });
       return { ...empty(), status: 'asking', jobId: landed.asked.jobId };
     }
-    const backfill = nextBackfill(before, landed.window, landed);
+    const backfill = await backfillAfter(before, landed, reached, row.id);
     const at = new Date().toISOString();
     await patchRow(storage, row.id, { state: 'active', lastSyncAt: at, lastError: undefined, backfill });
     await noteFetched(storage, repo, row.id, at);

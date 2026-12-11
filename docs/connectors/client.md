@@ -144,7 +144,14 @@ them at once: pass after pass with `until = oldest` (the frontier day is
 asked again; a cap can cut a day in half), each one relay sync and,
 when it outruns its window, a job collected with that same window
 (`pendingJob.until`), until a pass comes back whole or reaches no
-further. Such a job a device left uncollected is resumed at the next sync
+further. A bank connection's regular pass asks one `since` for all its
+accounts, so an account it reaches for the first time (#730: the relay's
+`GET /connectors/accounts` for the connection, read before and after the
+pass, names one it did not) has nothing from before that `since`: the older
+history then reaches down to the party's floor (`until` = the pass's
+`since`), for every account of the connection — the ingest absorbs what is
+held already. A relay that cannot say (offline) adds nothing.
+Such a job a device left uncollected is resumed at the next sync
 and moves the backfill like any older pass; that sync still makes its
 regular pass, and only the regular pass moves the last fetch. The hub's line reads *Fetching older history… (date so far)*
 meanwhile. These passes run while the person is there — attended, so the

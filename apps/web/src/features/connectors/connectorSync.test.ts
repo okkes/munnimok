@@ -527,6 +527,42 @@ describe('#730 — a sync asks from the connection’s last fetch', () => {
     expect((await metaOf())?.fetchedOn).toBe('2026-11-01');
   });
 
+  describe('an account a bank connection reaches for the first time', () => {
+    const link = (accountId: string) => ({ connectionId: CONN, provider: PROVIDER, feedSpaceId: `feed-${accountId}`, accountId });
+
+    beforeEach(async () => {
+      await repo.upsert('storeConn', 'feed', CONN, { kind: 'bank', fetchedOn: '2026-11-20' });
+    });
+
+    it('gets its history: the sync goes on below its window, down to the party’s floor', async () => {
+      vi.spyOn(connectorApi, 'accounts')
+        .mockResolvedValueOnce([link('acct-current')])
+        .mockResolvedValue([link('acct-current'), link('acct-savings')]);
+      const sync = vi.spyOn(connectorApi, 'sync').mockResolvedValueOnce(whole(4)).mockResolvedValue(whole(120));
+
+      const report = await syncConnection(backend, repo, CONN);
+
+      expect(sync.mock.calls.map((c) => c[1])).toEqual([
+        { connectionId: CONN, bundle: 'sb_v1.old', since: '2026-11-19' },
+        { connectionId: CONN, bundle: 'sb_v1.old', until: '2026-11-19' },
+      ]);
+      expect(report).toMatchObject({ status: 'ok', transactions: 124, olderPending: false });
+    });
+
+    it('the accounts it already reached ask nothing older, and a relay that cannot say asks nothing either', async () => {
+      const accounts = vi.spyOn(connectorApi, 'accounts').mockResolvedValue([link('acct-current')]);
+      const sync = vi.spyOn(connectorApi, 'sync').mockResolvedValue(whole(4));
+      await syncConnection(backend, repo, CONN);
+      expect(sync).toHaveBeenCalledTimes(1);
+
+      accounts.mockReset();
+      accounts.mockRejectedValueOnce(new TypeError('offline')).mockResolvedValue([link('acct-current'), link('acct-savings')]);
+      sync.mockClear();
+      await syncConnection(backend, repo, CONN);
+      expect(sync).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('a sync that landed nothing leaves the connection’s last fetch where it was', async () => {
     await repo.upsert('storeConn', 'feed', CONN, { fetchedOn: '2026-11-20' });
     vi.spyOn(connectorApi, 'sync').mockRejectedValue(new ConnectorError(502, envelope('provider_changed')));
