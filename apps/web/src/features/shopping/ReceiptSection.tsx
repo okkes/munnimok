@@ -268,6 +268,7 @@ export function ReceiptSection({
         open={catsOpen}
         onOpenChange={setCatsOpen}
         items={receipt?.items}
+        lineCats={receipt?.lineCats}
         receiptCents={foreignTotal(receipt, tx.currency)}
         currency={tx.currency}
         netCents={money.netCents}
