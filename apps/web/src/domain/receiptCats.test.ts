@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CategoryRow, ReceiptItem } from '@/db/types';
+import type { CategoryRow, LineCat, ReceiptItem } from '@/db/types';
 import { buildCatalog } from './catalog';
 import {
   categorisedItems,
@@ -11,6 +11,7 @@ import {
   picksStand,
   readerCategories,
   readerListKey,
+  receiptBalance,
   receiptFiling,
   receiptLines,
   suggestedCat,
@@ -18,6 +19,7 @@ import {
   txMoneyOf,
   uncategorisedNames,
 } from './receiptCats';
+import { lineMark } from './receiptLineCats';
 
 // the ticket's own receipt: four lines of 110 together, 10 off, 100 paid
 const ITEMS: ReceiptItem[] = [
@@ -283,6 +285,217 @@ describe('receipt lines as categories', () => {
     expect(uncategorisedNames({ items, itemCats, itemCatsFor: ['list-a', 'list-b'] }, 'list-b')).toEqual([]);
     expect(uncategorisedNames({ items, itemCats, itemCatsFor: ['list-a'] }, 'list-b')).toEqual(['Gift Card']);
     expect(uncategorisedNames({ items, itemCats }, 'list-a')).toEqual(['Gift Card']);
+  });
+});
+
+const answer = (items: readonly ReceiptItem[], line: number, rest: Omit<LineCat, 'of' | 'v'>): Record<string, LineCat> => ({
+  [String(line)]: { of: lineMark(items[line]), v: 'c1', ...rest },
+});
+const offOf = (items: readonly ReceiptItem[], line: number, off: LineCat['off']) => answer(items, line, { s: 'na', off });
+const paidOf = (items: readonly ReceiptItem[], lineCats?: Record<string, LineCat>): number[] =>
+  receiptLines(items, lineCats).map((line) => line.paidCents);
+
+describe('discounts over a receipt’s lines', () => {
+  const COFFEE: ReceiptItem[] = [
+    { name: 'Coffee beans', totalCents: 1000 },
+    { name: 'Tea', totalCents: 500 },
+    { name: 'Coffee bonus', totalCents: -100, kind: 'discount' },
+  ];
+
+  it('a discount that belongs to a product comes off that product alone: the coffee costs €9, the tea stays whole', () => {
+    expect(paidOf(COFFEE, offOf(COFFEE, 2, [0]))).toEqual([900, 500]);
+    // nobody said which product it belongs to: it comes off both by their size
+    expect(paidOf(COFFEE)).toEqual([933, 467]);
+    expect(paidOf(COFFEE, offOf(COFFEE, 2, 'r'))).toEqual([933, 467]);
+  });
+
+  it('a discount over several products comes off those, by their size', () => {
+    const items: ReceiptItem[] = [
+      { name: 'Yoghurt', totalCents: 200 },
+      { name: 'Yoghurt', totalCents: 200 },
+      { name: 'Cheese', totalCents: 300 },
+      { name: 'Second at half price', totalCents: -200, kind: 'discount' },
+    ];
+    expect(paidOf(items, offOf(items, 3, [0, 1]))).toEqual([100, 100, 300]);
+  });
+
+  it('a receipt-wide discount comes off the products only, to the cent, a tie going to the earlier line; deposits and fees keep theirs', () => {
+    const items: ReceiptItem[] = [
+      { name: 'Bread', totalCents: 300 },
+      { name: 'Butter', totalCents: 300 },
+      { name: 'Deposit', totalCents: 15, kind: 'deposit' },
+      { name: 'Bag', totalCents: 25, kind: 'fee' },
+      { name: 'Member discount', totalCents: -61, kind: 'discount' },
+    ];
+    expect(paidOf(items)).toEqual([269, 270, 15, 25]);
+    expect(paidOf(items, offOf(items, 4, 'r'))).toEqual([269, 270, 15, 25]);
+  });
+
+  it('a tie is a tie in whole cents: the earlier line takes the cent, whatever a float would say', () => {
+    const items: ReceiptItem[] = [
+      { name: 'Cake', totalCents: 400 },
+      { name: 'Milk', totalCents: 100 },
+      { name: 'Eggs', totalCents: 100 },
+      { name: 'Discount', totalCents: -200, kind: 'discount' },
+    ];
+    expect(paidOf(items)).toEqual([266, 67, 67]);
+  });
+
+  it('returned bottles lower the whole receipt, whatever the reader said they belong to', () => {
+    const items: ReceiptItem[] = [
+      { name: 'Cola', totalCents: 300 },
+      { name: 'Crisps', totalCents: 200 },
+      { name: 'Bottles returned', totalCents: -50, kind: 'deposit' },
+    ];
+    expect(paidOf(items, offOf(items, 2, [0]))).toEqual([270, 180]);
+  });
+
+  it('a relation said for a line the shop changed since, or naming no product, counts as unknown', () => {
+    const stale = { '2': { of: lineMark({ name: 'Coffee bonus', totalCents: -150 }), s: 'na' as const, off: [0], v: 'c1' } };
+    expect(paidOf(COFFEE, stale)).toEqual([933, 467]);
+    const items: ReceiptItem[] = [...COFFEE.slice(0, 2), { name: 'Deposit', totalCents: 25, kind: 'deposit' }, { ...COFFEE[2] }];
+    expect(paidOf(items, offOf(items, 3, [2, 3, 9]))).toEqual([933, 467, 25]);
+  });
+
+  it('a product’s own discounts first, the receipt’s after, over what each line has left', () => {
+    const items: ReceiptItem[] = [...COFFEE, { name: 'Ten percent off', totalCents: -140, kind: 'discount' }];
+    expect(paidOf(items, offOf(items, 2, [0]))).toEqual([810, 450]);
+  });
+
+  it('what a discount cannot take from its own lines comes off the rest of the receipt; nothing goes below nothing', () => {
+    const items: ReceiptItem[] = [
+      { name: 'Coffee beans', totalCents: 100 },
+      { name: 'Tea', totalCents: 500 },
+      { name: 'Coffee bonus', totalCents: -150, kind: 'discount' },
+    ];
+    expect(paidOf(items, offOf(items, 2, [0]))).toEqual([0, 450]);
+    const more = [...items.slice(0, 2), { name: 'Delivery', totalCents: 50, kind: 'fee' as const }, { name: 'Voucher', totalCents: -5000, kind: 'discount' as const }];
+    expect(paidOf(more)).toEqual([0, 0, 0]);
+  });
+
+  it('once no product has money left the rest comes off deposits and fees — and a receipt of nothing else spreads over those', () => {
+    const items: ReceiptItem[] = [
+      { name: 'Coffee beans', totalCents: 100 },
+      { name: 'Delivery', totalCents: 300, kind: 'fee' },
+      { name: 'Voucher', totalCents: -200, kind: 'discount' },
+    ];
+    expect(paidOf(items)).toEqual([0, 200]);
+    const noGoods: ReceiptItem[] = [
+      { name: 'Delivery', totalCents: 300, kind: 'fee' },
+      { name: 'Deposit', totalCents: 100, kind: 'deposit' },
+      { name: 'Voucher', totalCents: -100, kind: 'discount' },
+    ];
+    expect(paidOf(noGoods)).toEqual([225, 75]);
+  });
+
+  it('the receipt balances: what was paid by category and without one makes its total, the discounts apart', () => {
+    const items: ReceiptItem[] = [...COFFEE, { name: 'Deposit', totalCents: 30, kind: 'deposit' }, { name: 'Bag', totalCents: 20, kind: 'fee' }];
+    const lineCats = { ...answer(items, 0, { s: 'cat', k: 'groceryCoffee' }), ...offOf(items, 2, [0]) };
+    expect(receiptBalance({ totalCents: 1450, items, lineCats })).toEqual({
+      categorised: 900,
+      uncategorised: 550,
+      deposits: 30,
+      fees: 20,
+      discounts: 100,
+      sum: 1450,
+      ok: true,
+    });
+    // a space's own choices instead of the reader's
+    const chosen = new Map([[1, 'grocerySnacks'], [4, 'household']]);
+    expect(receiptBalance({ totalCents: 1450, items, lineCats }, chosen)).toMatchObject({ categorised: 520, uncategorised: 930, ok: true });
+    expect(receiptBalance({ totalCents: 1500, items, lineCats }).ok).toBe(false);
+    expect(receiptBalance({ totalCents: 1451, items, lineCats }).ok).toBe(true);
+    // a discount bigger than its line: the lines cannot hold what is printed
+    expect(receiptBalance({ totalCents: -50, items: [{ name: 'Gratis', totalCents: 100, discountCents: -150 }] }).ok).toBe(false);
+    expect(receiptBalance({ totalCents: 0 })).toEqual({ categorised: 0, uncategorised: 0, deposits: 0, fees: 0, discounts: 0, sum: 0, ok: true });
+  });
+
+  it('a payment filed from its receipt files each product after its own discount', () => {
+    const items: ReceiptItem[] = [{ ...COFFEE[0], catId: 'groceryCoffee' }, { ...COFFEE[1], catId: 'grocerySnacks' }, COFFEE[2]];
+    const payment = { amountCents: -1400, txType: 'expense' as const, catId: 'groceries' };
+    expect(receiptFiling(payment, { totalCents: 1400, items, lineCats: offOf(items, 2, [0]) }, new Map(), known)?.cats).toEqual([
+      { catId: 'groceryCoffee', amountCents: 900 },
+      { catId: 'grocerySnacks', amountCents: 500 },
+    ]);
+  });
+});
+
+// a fixed seed: the same receipts on every run and every machine
+function seeded(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let mixed = Math.imul(state ^ (state >>> 15), state | 1);
+    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296;
+  };
+}
+
+function generatedReceipt(next: () => number): { items: ReceiptItem[]; lineCats: Record<string, LineCat> } {
+  const cents = (most: number) => 1 + Math.floor(next() * most);
+  const items: ReceiptItem[] = Array.from({ length: cents(12) }, (_, at): ReceiptItem => {
+    const roll = next();
+    if (roll < 0.55) {
+      const totalCents = cents(5000);
+      // a shop never states more off a line than the line
+      return { name: `Product ${at}`, totalCents, ...(next() < 0.2 ? { discountCents: -cents(Math.min(300, totalCents)) } : {}) };
+    }
+    if (roll < 0.65) return { name: `Fee ${at}`, totalCents: cents(500), kind: 'fee' };
+    if (roll < 0.75) return { name: `Deposit ${at}`, totalCents: (next() < 0.3 ? -1 : 1) * cents(150), kind: 'deposit' };
+    if (roll < 0.95) return { name: `Discount ${at}`, totalCents: -cents(1500), kind: 'discount' };
+    return { name: `Adjustment ${at}`, totalCents: -cents(200), kind: 'adjustment' };
+  });
+  const lineCats: Record<string, LineCat> = {};
+  items.forEach((item, at) => {
+    if (item.totalCents >= 0 || next() < 0.3) return;
+    const named = items.flatMap((_, line) => (next() < 0.3 ? [line] : []));
+    const off = next() < 0.25 ? 'r' : [...named, items.length + 2];
+    lineCats[String(at)] = { of: next() < 0.1 ? 'stale' : lineMark(item), s: 'na', off, v: 'c1' };
+  });
+  return { items, lineCats };
+}
+
+describe('discounts over generated receipts', () => {
+  const next = seeded(20_261_211);
+  const receipts = Array.from({ length: 400 }, () => generatedReceipt(next));
+  const own = (item: ReceiptItem) => Math.max(0, item.totalCents + Math.min(0, item.discountCents ?? 0));
+  const positive = (items: readonly ReceiptItem[]) => items.filter((item) => item.totalCents > 0);
+  const off = (items: readonly ReceiptItem[]) => items.reduce((sum, item) => sum - Math.min(0, item.totalCents), 0);
+
+  it('what was paid is what the lines cost less every discount — never below nothing, never above a line’s own price', () => {
+    for (const { items, lineCats } of receipts) {
+      const lines = receiptLines(items, lineCats);
+      const owed = positive(items).reduce((sum, item) => sum + own(item), 0);
+      expect(lines.reduce((sum, line) => sum + line.paidCents, 0)).toBe(owed - Math.min(owed, off(items)));
+      for (const line of lines) {
+        expect(line.paidCents).toBeGreaterThanOrEqual(0);
+        expect(line.paidCents).toBeLessThanOrEqual(own(items[line.index]));
+      }
+    }
+  });
+
+  it('while the products can carry the discounts, deposits and fees keep their whole amount', () => {
+    for (const { items, lineCats } of receipts) {
+      const goods = positive(items).filter((item) => !item.kind).reduce((sum, item) => sum + own(item), 0);
+      if (goods < off(items)) continue;
+      for (const line of receiptLines(items, lineCats).filter((at) => items[at.index].kind)) expect(line.paidCents).toBe(line.printedCents);
+    }
+  });
+
+  it('the receipt balances to its total whenever the discounts fit inside it, and comes out the same every time', () => {
+    let balanced = 0;
+    for (const { items, lineCats } of receipts) {
+      const totalCents = items.reduce((sum, item) => sum + item.totalCents + (item.discountCents ?? 0), 0);
+      const balance = receiptBalance({ totalCents, items, lineCats });
+      expect(balance.categorised + balance.uncategorised + balance.discounts).toBe(positive(items).reduce((sum, item) => sum + item.totalCents, 0));
+      const owed = positive(items).reduce((sum, item) => sum + own(item), 0);
+      if (off(items) <= owed) {
+        expect(balance.ok).toBe(true);
+        balanced += 1;
+      }
+      expect(receiptLines(structuredClone(items), structuredClone(lineCats))).toEqual(receiptLines(items, lineCats));
+    }
+    expect(balanced).toBeGreaterThan(200);
   });
 });
 
