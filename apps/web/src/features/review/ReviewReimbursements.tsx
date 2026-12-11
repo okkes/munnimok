@@ -103,8 +103,7 @@ export interface ReviewReimbursements {
   stagedFor: (partId?: string) => readonly PickedLink[];
   open: (partId?: string) => void;
   unstage: (partId: string | undefined, key: string) => void;
-  /** a fresh card, or a split that resets the card's own decisions */
-  reset: () => void;
+  /** a split that resets the card's own decisions */
   dropWhole: () => void;
   wholeStaged: boolean;
   /** the picker owns the screen: the review stays mounted beneath, its place kept */
@@ -186,7 +185,6 @@ export function useReviewReimbursements(args: {
     stagedFor,
     open,
     unstage: (target, key) => stage(target, stagedFor(target).filter((link) => link.key !== key)),
-    reset: () => setStaged({}),
     dropWhole: () => setStaged((prev) => ({ ...prev, [WHOLE]: [] })),
     wholeStaged: stagedFor().length > 0,
     picking,
