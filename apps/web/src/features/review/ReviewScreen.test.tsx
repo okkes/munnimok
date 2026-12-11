@@ -1897,7 +1897,8 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     const context = await screen.findByTestId('receipt-queue-context', {}, { timeout: 8000 });
     expect(context.textContent).toContain('1/1');
     expect(screen.getByTestId('review-card').getAttribute('data-held')).toBe('1');
-    fireEvent.click(screen.getByTestId(`receipt-queue-pick-${SECOND}`));
+    // the receipts on offer are read apart from the queue's header: they may land a moment after it
+    fireEvent.click(await screen.findByTestId(`receipt-queue-pick-${SECOND}`, {}, { timeout: 5000 }));
     fireEvent.click(await screen.findByTestId('receipt-queue-peek-attach'));
     await waitFor(() => expect(screen.queryByTestId('receipt-queue-context')).toBeNull(), { timeout: 5000 });
     const db = new MunniDB('munni_demo');
