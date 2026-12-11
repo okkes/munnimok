@@ -530,6 +530,7 @@ describe('#460 — older history after a partial pass', () => {
     // a regular pass says nothing about the older passes' misses; an older pass that moved the frontier does
     const waiting = { ...pending, misses: 2 };
     expect(nextBackfill(waiting, { since: '2026-11-01' }, { partial: true, oldest: '2026-11-05' })).toEqual({ since: '2025-01-01', until: '2026-11-05', misses: 2 });
+    expect(nextBackfill({ ...waiting, first: true }, { since: '2026-11-01' }, { partial: true, oldest: '2026-11-05' })).toMatchObject({ misses: 2, first: true });
     expect(nextBackfill(waiting, { since: '2026-11-01' }, { partial: false })).toBe(waiting);
     expect(nextBackfill(waiting, waiting, { partial: true, oldest: '2025-03-01' })).toEqual({ since: '2025-01-01', until: '2025-03-01' });
   });
@@ -632,6 +633,16 @@ describe('#730 — a sync asks from the connection’s last fetch', () => {
         { connectionId: CONN, bundle: 'sb_v1.old', until: '2026-11-19' },
       ]);
       expect(report).toMatchObject({ status: 'ok', transactions: 124, olderPending: false });
+    });
+
+    it('older history that waits keeps waiting, now down to the floor: no sync spends a run on it by itself', async () => {
+      await backend.connectorConnPut({ ...(await backend.connectorConnGet(CONN))!, backfill: { until: '2026-03-10', misses: 2 } });
+      vi.spyOn(connectorApi, 'accounts').mockResolvedValueOnce([link('acct-current')]).mockResolvedValue([link('acct-current'), link('acct-savings')]);
+      const sync = vi.spyOn(connectorApi, 'sync').mockResolvedValue(whole(4));
+
+      expect(await syncConnection(backend, repo, CONN)).toMatchObject({ status: 'ok', olderWaits: '2026-11-19' });
+      expect(sync).toHaveBeenCalledTimes(1);
+      expect((await backend.connectorConnGet(CONN))?.backfill).toEqual({ until: '2026-11-19', misses: 2 });
     });
 
     it('the accounts it already reached ask nothing older, and a relay that cannot say asks nothing either', async () => {
