@@ -6,23 +6,28 @@ import { takeAfterLogin } from '@/app/afterLogin';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { MunniDB } from '@/db/schema';
+import { DEMO_SPACE_ID } from '@/db/seed';
 import { HlcClock } from '@/sync/hlc';
-import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
+import { OFFLINE_TEST_SPACE, USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
 import { saveEvent } from '@/application/eventStore';
 import type { EventFields } from '@/application/eventStore';
-import { eventSplitId } from '@/domain/eventIds';
+import type { EventSplitRow } from '@/db/types';
+import { eventScopeId, eventSpaceId, eventSplitId } from '@/domain/eventIds';
+import { accountLinkId, txMetaId } from '@/domain/feedIds';
 import { resetDemoSplits } from './demoSplits';
-import { bindSplit, skipSuggestion } from './splitEvents';
+import { boundEvents, eventSuggestions, skipSuggestion } from './splitEvents';
+
+/** a split's bond as whichever device linked it left it in the event's scope */
+const bond = (repo: Repo, eventId: string, splitId: string, more: Partial<Pick<EventSplitRow, 'name' | 'skips'>> = {}) =>
+  repo.upsert('eventSplit', eventScopeId(eventId), eventSplitId(eventId, splitId), { eventId, splitId, ...more });
 
 /** the test user's events, written as their device writes them: each in its own scope, queued for the server */
 async function seedEvents(events: [string, EventFields, string?, string[]?][]): Promise<void> {
   const db = new MunniDB(USER_TEST_DB);
-  const store = new DexieBackend(db);
-  const repo = new Repo(store, new HlcClock('seed-events'), { trackOutbox: true });
+  const repo = new Repo(new DexieBackend(db), new HlcClock('seed-events'), { trackOutbox: true });
   for (const [id, fields, splitId, skips] of events) {
     await saveEvent(repo, 's-user', id, fields);
-    if (splitId) await bindSplit(store, repo, id, splitId);
-    for (const txId of skips ?? []) await skipSuggestion(store, repo, id, ID, txId);
+    if (splitId) await bond(repo, id, splitId, { name: 'Barcelona', ...(skips ? { skips } : {}) });
   }
   db.close();
 }
@@ -539,7 +544,7 @@ describe('Splits', () => {
     expect(screen.queryByTestId(`split-row-${ID}`)).toBeNull();
   }, 15_000);
 
-  it('an owner changes the split’s facts; its currency stands once something was entered; it is linked to several regular events', async () => {
+  it('an owner changes the split’s facts; its currency stands once something was entered; it sits on one regular event, and ticking another moves it there', async () => {
     await seedEvents([
       ['ev-rome', { name: 'Rome weekend' }],
       ['ev-ski', { name: 'Ski week', archived: 1, note: 'Chalet with the cousins' }],
@@ -555,7 +560,7 @@ describe('Splits', () => {
     await waitFor(() => expect(sent('update')).toHaveLength(1));
     expect(sent('update')[0]).toMatchObject({ name: 'Barcelona 2026', currency: 'EUR', picture: '/events/beach.jpg' });
 
-    // the bond is the event's own fact: two events name this split, and one lets go again
+    // the bond is the event's own fact: one event of mine carries this split at a time, and lets go again
     expect(text('split-event-row')).toContain('Not linked to an event');
     fireEvent.click(screen.getByTestId('split-event-row'));
     // #537: an archived event waits behind one row; unfolded it says so and comes after the running ones; the eye shows
@@ -575,17 +580,23 @@ describe('Splits', () => {
     expect((await screen.findByTestId('split-event-ev-ski-preview')).textContent).toContain('Chalet with the cousins');
     expect(text('split-event-row')).toContain('Not linked to an event');
     fireEvent.click(screen.getByTestId('split-event-ev-rome'));
+    await waitFor(() => expect(text('split-event-row')).toBe('Rome weekend'));
+    expect(screen.queryByTestId('split-events-moved')).toBeNull();
     fireEvent.click(screen.getByTestId('split-event-ev-ski'));
     await waitFor(() => expect(screen.getByTestId('split-event-ev-ski').getAttribute('aria-pressed')).toBe('true'));
-    await waitFor(() => expect(text('split-event-row')).toBe('Rome weekend, Ski week'));
+    await waitFor(() => expect(text('split-event-row')).toBe('Ski week'));
+    expect(screen.getByTestId('split-event-ev-rome').getAttribute('aria-pressed')).toBe('false');
+    expect(text('split-events-moved')).toBe('No longer on “Rome weekend”: a split sits on one of your events.');
     const check = new MunniDB(USER_TEST_DB);
-    expect(await bondOf(check, 'ev-ski')).toMatchObject({ eventId: 'ev-ski', splitId: ID, deleted: 0 });
+    // the link carries the split's name for the event's people who are not in it
+    expect(await bondOf(check, 'ev-ski')).toMatchObject({ eventId: 'ev-ski', splitId: ID, name: 'Barcelona 2026', deleted: 0 });
+    expect((await bondOf(check, 'ev-rome'))?.deleted).toBe(1);
     // folded again, the ticked archived event stays in view, and with nothing left behind it the row goes
     fireEvent.click(fold);
     expect(screen.getByTestId('split-event-ev-ski').getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByTestId('split-event-archived-toggle')).toBeNull();
     fireEvent.click(screen.getByTestId('split-event-ev-ski'));
-    await waitFor(() => expect(text('split-event-row')).toBe('Rome weekend'));
+    await waitFor(() => expect(text('split-event-row')).toBe('Not linked to an event'));
     expect((await bondOf(check, 'ev-ski'))?.deleted).toBe(1);
     // unticked, it keeps its place instead of vanishing under the finger
     await waitFor(() => expect(screen.getByTestId('split-event-ev-ski').getAttribute('aria-pressed')).toBe('false'));
@@ -665,7 +676,7 @@ describe('Splits', () => {
 
     cleanup();
     renderAppAsUser('/events/ev-rome', { api });
-    expect((await screen.findByTestId('event-split-pending')).textContent).toBe('1 payment of this event is not in the split');
+    expect((await screen.findByTestId(`event-split-pending-${ID}`)).textContent).toBe('1 payment of this event is not in the split');
   }, 20_000);
 
   it('the join screen says where I stand with a link: its picture and inviter, approval asked first, waiting, taken out, my own, already in', async () => {
@@ -754,10 +765,10 @@ describe('Splits', () => {
     await seedEvents([['ev-rome', { name: 'Rome weekend' }, ID]]);
     const { api } = server();
     renderAppAsUser('/events/ev-rome', { api });
-    const summary = await screen.findByTestId('event-split-summary');
+    const summary = await screen.findByTestId(`event-split-summary-${ID}`);
     expect(summary.textContent).toContain('Barcelona');
-    expect(text('event-split-total')).toBe('€30.00');
-    expect(text('event-split-standing')).toBe('you get €15.00');
+    expect(text(`event-split-total-${ID}`)).toBe('€30.00');
+    expect(text(`event-split-standing-${ID}`)).toBe('you get €15.00');
     fireEvent.click(summary);
     await screen.findByTestId('screen-split-detail');
 
@@ -769,6 +780,153 @@ describe('Splits', () => {
     fireEvent.click(screen.getByTestId('home-splits-all'));
     await screen.findByTestId('screen-splits');
   }, 15_000);
+
+  it('an event carries several splits: each I am in shows its own cost and what is missing from it, one I am not in is only named', async () => {
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed'), { trackOutbox: false });
+    await repo.upsert('space', 's-user', 's-user', { name: 'Home', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await repo.upsert('account', 's-user', 'acc', { name: 'Card', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    for (const [id, merchant, cents] of [['tx-pasta', 'Trattoria', -6400], ['tx-wine', 'Enoteca', -3000]] as const) {
+      await repo.upsert('transaction', 's-user', id, { accountId: 'acc', date: '2026-11-09', amountCents: cents, currency: 'EUR', merchant, needsReview: 0, txType: 'expense', eventId: 'ev-rome' } as never);
+    }
+    db.close();
+    await seedEvents([['ev-rome', { name: 'Rome weekend' }, ID]]);
+    const more = new MunniDB(USER_TEST_DB);
+    const moreRepo = new Repo(new DexieBackend(more), new HlcClock('seed-more'), { trackOutbox: true });
+    await bond(moreRepo, 'ev-rome', 'split-2', { name: 'Lisbon' });
+    // someone else in the space linked a split this person is not in
+    await bond(moreRepo, 'ev-rome', 'split-9', { name: 'Office party' });
+    more.close();
+
+    const { api } = server({ entries: [entry('e-pasta', 'Trattoria', 6400, ME, [[ME, 3200], [ANNA, 3200]], { sourceTxId: 'tx-pasta', sourceSpaceId: 's-user' })] });
+    const lisbon = {
+      id: 'split-2', name: 'Lisbon', currency: 'EUR', status: 'open', role: 'contributor', state: 'active', picture: null, startDate: null, endDate: null,
+      attachedSpaceId: null, attachedEventId: null, deleteAt: null, memberCount: 2, entryCount: 0, totalCents: 0, myBalanceCents: 0,
+    };
+    const both = {
+      ...api,
+      'GET /splits': (body: unknown, url: URL) => [...(api['GET /splits'](body, url) as Json[]), lisbon],
+      'GET /splits/split-2': () => ({ split: lisbon, members: [member(ME, 'Me'), member(ANNA, 'Anna', 'owner')], entries: [], payments: [], requests: [], friendInvites: [] }),
+    };
+    renderAppAsUser('/events/ev-rome', { api: both });
+    expect((await screen.findByTestId(`event-split-summary-${ID}`)).textContent).toContain('Barcelona');
+    expect(text(`event-split-total-${ID}`)).toBe('€64.00');
+    expect(text(`event-split-standing-${ID}`)).toBe('you get €32.00');
+    expect(text('event-split-summary-split-2')).toContain('Lisbon');
+    expect(text('event-split-standing-split-2')).toBe('you are even');
+    // each split is compared with the event on its own
+    await waitFor(() => expect(text(`event-split-pending-${ID}`)).toBe('1 payment of this event is not in the split'));
+    await waitFor(() => expect(text('event-split-pending-split-2')).toBe('2 payments of this event are not in the split'));
+    const other = screen.getByTestId('event-split-linked-split-9');
+    expect(other.textContent).toBe('Linked to the split “Office party”');
+    expect(other.tagName).not.toBe('BUTTON');
+    expect(screen.queryByTestId('event-split-summary-split-9')).toBeNull();
+    const order = [...screen.getByTestId('event-splits').children].map((node) => node.getAttribute('data-testid'));
+    expect(order).toEqual([`event-split-summary-${ID}`, 'event-split-summary-split-2', 'event-split-linked-split-9']);
+
+    cleanup();
+    renderAppAsUser(`/splits/${ID}`, { api: both });
+    const toSplit = await screen.findByTestId('split-suggest-to-split');
+    expect(toSplit.textContent).toContain('Enoteca');
+    expect(toSplit.textContent).not.toContain('Trattoria');
+  }, 20_000);
+
+  it('a split sits on one of the events a person sees: another takes it over, an event they only read is refused, and older double links stay until changed', async () => {
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed'), { trackOutbox: false });
+    await repo.upsert('space', 's-user', 's-user', { name: 'Personal', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await repo.upsert('space', 's-family', 's-family', { name: 'Family', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    // the family's event as its writers left it: this person only reads it
+    await saveEvent(repo, 's-family', 'ev-fam', { name: 'Family dinner' });
+    db.close();
+    // both links were made before a split sat on one event
+    await seedEvents([
+      ['ev-rome', { name: 'Rome weekend' }, ID],
+      ['ev-ski', { name: 'Ski week' }, ID],
+    ]);
+    const { api } = server();
+    const family = eventScopeId('ev-fam');
+    const options = {
+      spaces: [
+        { id: 's-user', name: 'Personal' },
+        { id: 's-family', name: 'Family', kind: 'shared' as const, role: 'reader' as const },
+      ],
+      roles: { [family]: 'reader' as const },
+      api: { ...api, 'GET /me/spaces': () => ['s-user', 's-family', family] },
+    };
+    renderAppAsUser(`/splits/${ID}`, options);
+    await waitFor(() => expect(text('split-event-row')).toBe('Rome weekend, Ski week'));
+    fireEvent.click(screen.getByTestId('split-event-row'));
+    await waitFor(() => expect(text('split-event-ev-fam-row')).toContain('Family · read only'));
+    expect(screen.getByTestId('split-event-ev-rome').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('split-event-ev-ski').getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(screen.getByTestId('split-event-ev-ski'));
+    await waitFor(() => expect(text('split-event-row')).toBe('Rome weekend'));
+    fireEvent.click(screen.getByTestId('split-event-ev-ski'));
+    await waitFor(() => expect(text('split-event-row')).toBe('Ski week'));
+    expect(text('split-events-moved')).toBe('No longer on “Rome weekend”: a split sits on one of your events.');
+    const check = new MunniDB(USER_TEST_DB);
+    expect((await bondOf(check, 'ev-rome'))?.deleted).toBe(1);
+    expect(await bondOf(check, 'ev-ski')).toMatchObject({ deleted: 0, name: 'Barcelona' });
+
+    fireEvent.click(screen.getByTestId('split-event-ev-fam'));
+    expect((await screen.findByTestId('split-events-refused')).textContent).toBe('You can only read “Family dinner”, so its splits stay as they are.');
+    expect(await bondOf(check, 'ev-fam')).toBeUndefined();
+    expect(text('split-event-row')).toBe('Ski week');
+    check.close();
+
+    // a writer of the family put the split on their dinner too: it stays there, and nothing of mine takes it away
+    cleanup();
+    const theirs = new MunniDB(USER_TEST_DB);
+    await bond(new Repo(new DexieBackend(theirs), new HlcClock('family-writer'), { trackOutbox: false }), 'ev-fam', ID, { name: 'Barcelona' });
+    theirs.close();
+    renderAppAsUser(`/splits/${ID}`, options);
+    await waitFor(() => expect(text('split-event-row')).toBe('Family dinner, Ski week'));
+    fireEvent.click(screen.getByTestId('split-event-row'));
+    await waitFor(() => expect(text('split-event-ev-fam-row')).toContain('read only'));
+    fireEvent.click(screen.getByTestId('split-event-ev-rome'));
+    expect((await screen.findByTestId('split-events-refused')).textContent).toBe('This split is on “Family dinner”, which you can only read, so it stays there.');
+    expect(screen.getByTestId('split-event-ev-rome').getAttribute('aria-pressed')).toBe('false');
+    const after = new MunniDB(USER_TEST_DB);
+    expect((await bondOf(after, 'ev-rome'))?.deleted).toBe(1);
+    expect((await bondOf(after, 'ev-fam'))?.deleted).toBe(0);
+    after.close();
+  }, 25_000);
+
+  it('in a profile without an account, an event names the splits it carries and nothing more', async () => {
+    const identity = await seedOfflineProfile(async (repo) => {
+      await saveEvent(repo, OFFLINE_TEST_SPACE, 'ev-lake', { name: 'Lake cabin' });
+      await bond(repo, 'ev-lake', ID, { name: 'Barcelona' });
+      await bond(repo, 'ev-lake', 'split-old');
+    });
+    renderApp('/events/ev-lake', { identity });
+    expect((await screen.findByTestId(`event-split-linked-${ID}`)).textContent).toBe('Linked to the split “Barcelona”');
+    expect(text('event-split-linked-split-old')).toBe('Linked to a split');
+    expect(screen.queryByTestId(`event-split-summary-${ID}`)).toBeNull();
+  });
+
+  it('in the demo, one event carries two splits, each with its own card', async () => {
+    renderApp('/splits');
+    await screen.findByTestId('splits-demo-note');
+    const db = new MunniDB('munni_demo');
+    await saveEvent(new Repo(new DexieBackend(db), new HlcClock('seed-demo'), { trackOutbox: false }), DEMO_SPACE_ID, 'ev-alps', { name: 'Alps week' });
+    db.close();
+    cleanup();
+    renderApp('/splits/demo-split-ski');
+    fireEvent.click(await screen.findByTestId('split-event-row'));
+    fireEvent.click(await screen.findByTestId('split-event-ev-alps'));
+    await waitFor(() => expect(text('split-event-row')).toBe('Alps week'));
+    cleanup();
+    renderApp('/splits/demo-split-antwerp');
+    fireEvent.click(await screen.findByTestId('split-event-row'));
+    fireEvent.click(await screen.findByTestId('split-event-ev-alps'));
+    await waitFor(() => expect(text('split-event-row')).toBe('Alps week'));
+    cleanup();
+    renderApp('/events/ev-alps');
+    expect((await screen.findByTestId('event-split-summary-demo-split-ski')).textContent).toContain('Wintersport Val Thorens');
+    expect((await screen.findByTestId('event-split-summary-demo-split-antwerp')).textContent).toContain('Weekend Antwerpen');
+  }, 20_000);
 
   it('the demo shows example splits — running, planned, being settled, archived — and they work on the device', async () => {
     renderApp('/splits');
@@ -806,6 +964,54 @@ describe('Splits', () => {
     fireEvent.click(await screen.findByTestId('split-payment-toggle-demo-pay-2'));
     await waitFor(() => expect(screen.getByTestId('split-status').getAttribute('data-status')).toBe('archived'));
   }, 30_000);
+});
+
+describe('Splits: an event in two spaces', () => {
+  it('a payment both spaces show is offered once, and ignoring it hides it in both', async () => {
+    indexedDB.deleteDatabase('splits-two-spaces');
+    const db = new MunniDB('splits-two-spaces');
+    const store = new DexieBackend(db);
+    const repo = new Repo(store, new HlcClock('two-spaces'), { trackOutbox: false });
+    const [HOME, FAMILY, FEED] = ['s-home', 's-family', 'feed-joint'];
+    for (const [id, name] of [[HOME, 'Home'], [FAMILY, 'Family']]) {
+      await repo.upsert('space', id, id, { name, kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+      await repo.upsert('accountLink', id, accountLinkId(id, FEED), { feedSpaceId: FEED, accountId: 'acc-joint', historyFrom: '2026-01-01' });
+    }
+    await repo.upsert('account', FEED, 'acc-joint', { name: 'Joint', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+    const paid = (id: string, spaceId: string, merchant: string, cents: number, more: Record<string, unknown> = {}) =>
+      repo.upsert('transaction', spaceId, id, { accountId: 'acc-joint', date: '2026-11-09', amountCents: cents, currency: 'EUR', merchant, needsReview: 0, txType: 'expense', ...more } as never);
+    await paid('tx-dinner', FEED, 'Lakeside dinner', -8000);
+    await paid('tx-hotel', FEED, 'Lake hotel', -20_000);
+    await paid('tx-taxi', FEED, 'Taxi', -2500);
+    const meta = (spaceId: string, txId: string, fields: Record<string, unknown>) => repo.upsert('txMeta', spaceId, txMetaId(spaceId, txId), { txId, ...fields });
+    for (const spaceId of [HOME, FAMILY]) {
+      await meta(spaceId, 'tx-dinner', { eventId: 'ev-lake' });
+      await meta(spaceId, 'tx-hotel', { eventId: 'ev-lake' });
+    }
+    // the family added the hotel to the split already: its mark in one space is enough
+    await meta(FAMILY, 'tx-hotel', { splitRef: { splitId: ID, name: 'Barcelona' } });
+    await repo.upsert('account', FAMILY, 'acc-cash', { name: 'Cash', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('transaction', FAMILY, 'tx-boat', { accountId: 'acc-cash', date: '2026-11-10', amountCents: -1500, currency: 'EUR', merchant: 'Boat rental', needsReview: 0, txType: 'expense', eventId: 'ev-lake' } as never);
+    await saveEvent(repo, HOME, 'ev-lake', { name: 'Lake trip' });
+    await repo.upsert('eventSpace', eventScopeId('ev-lake'), eventSpaceId('ev-lake', FAMILY), { eventId: 'ev-lake', linkedSpaceId: FAMILY, spaceName: 'Family' });
+    await bond(repo, 'ev-lake', ID, { name: 'Barcelona' });
+
+    const [event] = await boundEvents(store, ID);
+    const entries = [entry('e-taxi', 'Taxi', 2500, ME, [[ME, 1250], [ANNA, 1250]], { sourceTxId: 'tx-taxi', sourceSpaceId: HOME })] as never;
+    const ids = (found: { tx: { id: string } }[]) => found.map((suggestion) => suggestion.tx.id).sort((a, b) => a.localeCompare(b));
+    let found = await eventSuggestions(store, ID, [event], entries);
+    expect(ids(found.toSplit)).toEqual(['tx-boat', 'tx-dinner']);
+    expect(ids(found.toEvent)).toEqual(['tx-taxi']);
+    // added to the event from a space this person may change
+    expect((await eventSuggestions(store, ID, [event], entries, (spaceId) => spaceId !== HOME)).toEvent[0].tx.spaceId).toBe(FAMILY);
+    expect((await eventSuggestions(store, ID, [event], entries, () => false)).toEvent).toEqual([]);
+
+    // the ignore lives on the event's link to the split, which both spaces share
+    await skipSuggestion(store, repo, 'ev-lake', ID, 'tx-dinner');
+    found = await eventSuggestions(store, ID, [event], entries);
+    expect(ids(found.toSplit)).toEqual(['tx-boat']);
+    db.close();
+  });
 });
 
 describe('Splits: the demo’s stand-in', () => {
