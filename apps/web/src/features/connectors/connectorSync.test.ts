@@ -371,7 +371,7 @@ describe('#460 — older history after a partial pass', () => {
     expect((await backend.connectorConnGet(CONN))?.backfill).toBeUndefined();
   });
 
-  it('a pass that reaches no further ends it, and a sign-in refusal mid-way is the sync’s to speak', async () => {
+  it('a pass that reaches no further ends it; a party that stops the session mid-way is the sync’s to speak', async () => {
     const sync = vi.spyOn(connectorApi, 'sync')
       .mockResolvedValueOnce(outcome({ transactions: 200, complete: false, oldest: '2026-03-10' }))
       // a cap filled by the frontier day alone: nothing older came
@@ -382,9 +382,55 @@ describe('#460 — older history after a partial pass', () => {
     sync.mockReset();
     sync
       .mockResolvedValueOnce(outcome({ transactions: 5, complete: false, oldest: '2026-03-10' }))
-      .mockRejectedValueOnce(new ConnectorError(401, envelope('session_expired', { userAction: 'reauth' })));
-    expect((await syncConnection(backend, repo, CONN)).status).toBe('signin');
-    expect((await backend.connectorConnGet(CONN))?.state).toBe('needs_reauth');
+      .mockRejectedValueOnce(new ConnectorError(403, envelope('blocked_by_provider', { userAction: 'wait' })));
+    expect((await syncConnection(backend, repo, CONN)).status).toBe('blocked');
+    expect((await backend.connectorConnGet(CONN))?.state).toBe('blocked');
+  });
+
+  describe('#730 — a party whose session ends after one pass', () => {
+    const ended = () => new ConnectorError(401, envelope('session_expired', { userAction: 'reauth' }));
+    const signInAgain = async (backfill: Record<string, unknown>) =>
+      backend.connectorConnPut({ ...(await backend.connectorConnGet(CONN))!, bundle: 'sb_v1.again', state: 'active', backfill: backfill as never });
+
+    it('an older pass the party refuses right after the regular pass is a miss: what the regular pass brought is reported, the row asks for a sign-in, the days stay', async () => {
+      vi.spyOn(connectorApi, 'sync').mockResolvedValueOnce(outcome({ transactions: 5, complete: false, oldest: '2026-03-10' })).mockRejectedValueOnce(ended());
+
+      const report = await syncConnection(backend, repo, CONN);
+
+      expect(report).toMatchObject({ status: 'ok', transactions: 5, olderPending: true });
+      const row = await backend.connectorConnGet(CONN);
+      expect(row?.state).toBe('needs_reauth');
+      expect(row?.lastError).toBeUndefined();
+      expect(row?.lastSyncAt).toBeTruthy();
+      expect(row?.backfill).toEqual({ until: '2026-03-10', misses: 1 });
+      expect(await readBundle(backend, CONN)).toBeUndefined();
+      expect(await readInbox(backend)).toEqual([]);
+    });
+
+    it('after two misses in a row the older history waits: no sync spends a run on it, the days stay, and the line says so', async () => {
+      await signInAgain({ until: '2026-03-10', misses: 1 });
+      const sync = vi.spyOn(connectorApi, 'sync').mockResolvedValueOnce(outcome({ transactions: 3, complete: true })).mockRejectedValueOnce(ended());
+      expect(await syncConnection(backend, repo, CONN)).toMatchObject({ status: 'ok', olderPending: false, olderWaits: '2026-03-10' });
+      expect((await backend.connectorConnGet(CONN))?.backfill).toEqual({ until: '2026-03-10', misses: 2 });
+
+      await signInAgain({ until: '2026-03-10', misses: 2 });
+      sync.mockReset();
+      sync.mockResolvedValue(outcome({ transactions: 2, complete: true }));
+      expect(await syncConnection(backend, repo, CONN)).toMatchObject({ status: 'ok', transactions: 2, olderPending: false, olderWaits: '2026-03-10' });
+      expect(sync).toHaveBeenCalledTimes(1);
+      expect((await backend.connectorConnGet(CONN))?.state).toBe('active');
+    });
+
+    it('an older pass that moves the frontier clears the misses', async () => {
+      await signInAgain({ until: '2026-03-10', misses: 1 });
+      vi.spyOn(connectorApi, 'sync')
+        .mockResolvedValueOnce(outcome({ complete: true }))
+        .mockResolvedValueOnce(outcome({ transactions: 200, complete: false, oldest: '2025-11-02' }))
+        .mockRejectedValueOnce(new ConnectorError(503, envelope('provider_unavailable', { retriable: true, userAction: 'retry' })));
+
+      expect(await syncConnection(backend, repo, CONN)).toMatchObject({ status: 'ok', olderPending: true });
+      expect((await backend.connectorConnGet(CONN))?.backfill).toEqual({ until: '2025-11-02' });
+    });
   });
 
   it('an older pass whose job failed is not remembered: the next sync starts with its regular pass and tries that window again', async () => {
@@ -451,6 +497,11 @@ describe('#460 — older history after a partial pass', () => {
     expect(nextBackfill(pending, pending, { partial: true, oldest: '2025-03-01' })).toEqual({ since: '2025-01-01', until: '2025-03-01' });
     expect(nextBackfill(pending, pending, { partial: false, oldest: '2025-03-01' })).toBeUndefined();
     expect(nextBackfill(pending, pending, { partial: true })).toBeUndefined();
+    // a regular pass says nothing about the older passes' misses; an older pass that moved the frontier does
+    const waiting = { ...pending, misses: 2 };
+    expect(nextBackfill(waiting, { since: '2026-11-01' }, { partial: true, oldest: '2026-11-05' })).toEqual({ since: '2025-01-01', until: '2026-11-05', misses: 2 });
+    expect(nextBackfill(waiting, { since: '2026-11-01' }, { partial: false })).toBe(waiting);
+    expect(nextBackfill(waiting, waiting, { partial: true, oldest: '2025-03-01' })).toEqual({ since: '2025-01-01', until: '2025-03-01' });
   });
 
   it('the receipts screen says how far back a running sync reached, and that older history follows', () => {
@@ -459,6 +510,10 @@ describe('#460 — older history after a partial pass', () => {
     expect(activityLine({ ...base, phase: 'fetching', older: '2025-11-02' }, t as never, 'en')?.text).toContain('conn.syncOlder');
     const done = { ...base, phase: 'done' as const, finishedAt: Date.now(), report: { status: 'ok' as const, added: 3, accounts: 0, transactions: 0, linked: 0, proposed: 0, olderPending: true } };
     expect(activityLine(done, t as never, 'en')?.text).toContain('conn.syncOlderLater');
+    const waiting = { ...done, report: { ...done.report, olderPending: false, olderWaits: '2026-03-10' } };
+    const line = activityLine(waiting, t as never, 'en')?.text ?? '';
+    expect(line).toContain('conn.syncOlderWaits');
+    expect(line).not.toContain('conn.syncOlderLater');
   });
 });
 

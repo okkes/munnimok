@@ -40,7 +40,7 @@ import { usePendingLogins } from './pendingLogins';
 import type { PendingLogin } from './pendingLogins';
 import { ConnectionSheet } from './ConnectionSheet';
 import { JoinAccountSheet } from './JoinAccountSheet';
-import { olderLine, rangeLine } from './ConnectionReceiptsScreen';
+import { olderAfter, olderLine, rangeLine } from './ConnectionReceiptsScreen';
 import { RESULT_TTL_MS, resultStillFresh, useSyncActivity } from './syncActivity';
 import { ReportAsk } from './ReportAsk';
 import { ConnectionSyncCard } from './ConnectionSyncCard';
@@ -90,7 +90,7 @@ function flashIntoView(elementId: string): boolean {
 
 type Translate = ReturnType<typeof useLang>['t'];
 
-function okLine(state: SyncReport, t: Translate): string {
+function okLine(state: SyncReport, t: Translate, lang: Lang): string {
   let text: string;
   if (state.transactions > 0 || state.accounts > 0) {
     text = t('conn.syncAddedTx', { n: state.transactions });
@@ -100,9 +100,7 @@ function okLine(state: SyncReport, t: Translate): string {
   }
   if (state.linked > 0) text += ` · ${t('conn.syncLinked', { n: state.linked })}`;
   if (state.proposed > 0) text += ` · ${t('conn.syncProposed', { n: state.proposed })}`;
-  if (state.partial) text += ` · ${t('conn.syncPartial')}`;
-  if (state.olderPending) text += ` · ${t('conn.syncOlderLater')}`;
-  return text;
+  return text + olderAfter(state, t, lang);
 }
 
 const REFUSAL_KEYS: Partial<Record<SyncReport['status'], TranslationKey>> = {
@@ -124,7 +122,7 @@ function SyncResultLine({ id, state, found, older }: Readonly<{ id: string; stat
     );
   }
   const ok = state.status === 'ok';
-  const text = ok ? okLine(state, t) : t(REFUSAL_KEYS[state.status] ?? errorKey(state.error?.code));
+  const text = ok ? okLine(state, t, lang) : t(REFUSAL_KEYS[state.status] ?? errorKey(state.error?.code));
   return (
     <span className={`block text-[11px] ${ok ? 'text-accent-deep' : 'text-negative'}`} data-testid={`conn-result-${id}`}>
       {text}

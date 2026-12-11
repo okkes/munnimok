@@ -144,23 +144,38 @@ them at once: pass after pass with `until = oldest` (the frontier day is
 asked again; a cap can cut a day in half), each one relay sync and,
 when it outruns its window, a job collected with that same window
 (`pendingJob.until`), until a pass comes back whole or reaches no
-further. A bank connection's regular pass asks one `since` for all its
-accounts, so an account it reaches for the first time (#730: the relay's
+further. Such a job a device left uncollected is resumed at the next sync
+and moves the backfill like any older pass; that sync still makes its
+regular pass, and only the regular pass moves the last fetch. The hub's
+line reads *Fetching older history… (date so far)* meanwhile. These passes
+run while the person is there — attended, so the party's unattended budget
+never sees them — and at most ten a sync (the relay's per-person budget is
+sixty an hour); a cap, the party's pause or a passing fault leaves the rest
+on the row for the next sync (*older history follows on the next sync*),
+and a party that stops the session (`blocked_by_provider`) is the sync's to
+speak. The relay's scheduler takes one such pass per run for the
+connections it keeps (relay.md, "Scheduled syncs").
+
+A bank connection's regular pass asks one `since` for all its accounts, so
+an account it reaches for the first time (#730: the relay's
 `GET /connectors/accounts` for the connection, read before and after the
 pass, names one it did not) has nothing from before that `since`: the older
 history then reaches down to the party's floor (`until` = the pass's
 `since`), for every account of the connection — the ingest absorbs what is
 held already. A relay that cannot say (offline) adds nothing.
-Such a job a device left uncollected is resumed at the next sync
-and moves the backfill like any older pass; that sync still makes its
-regular pass, and only the regular pass moves the last fetch. The hub's line reads *Fetching older history… (date so far)*
-meanwhile. These passes run while the person is there — attended, so the
-party's unattended budget never sees them — and at most ten a sync (the
-relay's per-person budget is sixty an hour); a cap, the party's pause or
-a passing fault leaves the rest on the row for the next sync (*older
-history follows on the next sync*), and only a refusal that ends the
-session is spoken. The relay's scheduler takes one such pass per run for
-the connections it keeps (relay.md, "Scheduled syncs").
+
+**A party whose session ends after one pass (#730).** ING ends its session
+after a sync, so the older pass right after the regular pass is refused
+(`session_expired` or another sign-in code). That refusal is a *miss*, not
+the sync's failure: the sync reports what the regular pass brought, the
+session is over (bundle dropped, `needs_reauth`: the card asks for the
+sign-in the next sync needs anyway) without a failure line, a report
+question or a bell, and `backfill.misses` counts it. An older pass that
+moves the frontier clears the count; a regular pass leaves it as it is. At
+two misses in a row the older history waits: no sync spends a run on it,
+the days stay on the row, and the result line says *older history before
+{date} waits: the session ends after one fetch* instead of *follows on the
+next sync*.
 
 A refusal is spoken in the connector's envelope: `session_expired`,
 `invalid_credentials`, `mfa_failed`, `consent_expired` and

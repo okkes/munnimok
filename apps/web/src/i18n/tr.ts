@@ -3678,6 +3678,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'conn.syncPartial': 'tarafta tek seferde alınandan fazlası var',
   'conn.syncOlder': 'Eski geçmiş alınıyor… (şimdiye kadar {date})',
   'conn.syncOlderLater': 'eski geçmiş bir sonraki eşitlemede gelir',
+  'conn.syncOlderWaits': '{date} öncesi eski geçmiş bekliyor: oturum tek alımdan sonra bitiyor',
   'conn.range': 'Alındı {from} – {to} · {n}',
   'conn.rangeNone': 'Henüz bir şey alınmadı',
   'receipts.globalTitle': 'Tüm fişlerin',
