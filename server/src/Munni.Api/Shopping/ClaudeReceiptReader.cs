@@ -144,18 +144,17 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
 
     private static MessageCreateParams Request(string model, List<BetaTextBlockParam> system, Dictionary<string, JsonElement> schema, List<BetaContentBlockParam> content)
     {
-        var fallback = FallbackModels.Contains(model);
-        return new MessageCreateParams
+        var request = new MessageCreateParams
         {
             Model = model,
             MaxTokens = MaxTokens,
             System = system,
-            // a declined request is re-run on another model inside the same call, where the model offers that
-            Betas = fallback ? [FallbackBeta] : null,
-            Fallbacks = fallback ? (BetaFallbacksParam)new Default() : null,
             OutputConfig = new BetaOutputConfig { Effort = Effort.Low, Format = new BetaJsonOutputFormat { Schema = schema } },
             Messages = [new BetaUserMessageParam { Content = content }],
         };
+        // a declined request is re-run on another model inside the same call, where the model offers that; a model
+        // that does not is sent no fallback field at all — set to null it would still be in the request
+        return FallbackModels.Contains(model) ? request with { Betas = [FallbackBeta], Fallbacks = new Default() } : request;
     }
 
     /// <summary>The answer's text, and the model that gave it — a fallback may have.</summary>
