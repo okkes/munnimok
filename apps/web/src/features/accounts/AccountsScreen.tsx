@@ -13,6 +13,7 @@ import { AccountConnections } from './AccountConnections';
 import { EditAccountSheet } from './EditAccountSheet';
 import { ReconcileSheet } from './ReconcileSheet';
 import { MergeFlow } from './MergeFlow';
+import { SameAccountAsk, SameAccountCards, useSameAccountQuestions } from './SameAccountAsk';
 import { StatementImportFlow } from './StatementImportFlow';
 import { normalizeIban } from '@/domain/feedIds';
 import { isKeptApart } from '@/domain/importRoute';
@@ -652,6 +653,8 @@ export function AccountsScreen() {
     [mine, myFeedIds, signedIn],
   );
   const mergeOffers = useMemo(() => mergeOffersOf(held), [held]);
+  const heldAccounts = useMemo(() => held.map((entry) => entry.account), [held]);
+  const same = useSameAccountQuestions(heldAccounts);
   // an account fed by both a bank connection and statement uploads reconciles in place (linked = truth)
   const reconcileSuggestions = useMemo(() => {
     if (!sourcesByAccount) return [];
@@ -763,6 +766,7 @@ export function AccountsScreen() {
                 <Icon name="chevron-right" size={16} />
               </button>
             ))}
+            <SameAccountCards questions={same.questions} />
             {/* global first: bank connections and statement imports are user-level, manual accounts live in their space (#212) */}
             <AccountSection title={t('acct.globalCap')} list={mine} lang={lang} onOpen={openEntry} />
             {renderableSections.length > 0 && (
@@ -800,9 +804,11 @@ export function AccountsScreen() {
         canEdit={!!attaching && !global?.sharedWithMe.includes(attaching)}
         holds={!!attaching && held.includes(attaching)}
         accounts={mine}
+        sameQuestions={same.questions}
       />
 
       <MergeFlow held={held} myFeedIds={myFeedIds} />
+      <SameAccountAsk state={same} />
 
       <StatementImportFlow
         open={importOpen}
