@@ -18,6 +18,28 @@ interface Found {
   spaceName: string;
 }
 
+type SplitMark = NonNullable<SpaceTx['splitRef']>;
+
+/** per payment, the split mark it carries in any space that shows it: this split's first */
+function marksOf(rows: readonly Found[], splitId: string): Map<string, SplitMark> {
+  const marks = new Map<string, SplitMark>();
+  for (const { tx } of rows) {
+    if (tx.splitRef && (!marks.has(tx.id) || tx.splitRef.splitId === splitId)) marks.set(tx.id, tx.splitRef);
+  }
+  return marks;
+}
+
+/** a payment two spaces show is one payment: listed once, as the space the person is in has it, else as the first of
+ *  the spaces in the app's order has it */
+function onceEach(rows: readonly Found[], here: string): Found[] {
+  const byTx = new Map<string, Found>();
+  for (const row of rows) {
+    const first = byTx.get(row.tx.id);
+    if (!first || (row.tx.spaceId === here && first.tx.spaceId !== here)) byTx.set(row.tx.id, row);
+  }
+  return [...byTx.values()];
+}
+
 // reads the space's own view (bank-fed and imported payments included);
 // the split gets a copy of title, amount and day (#538)
 export function SplitTxPickSheet({
@@ -34,7 +56,7 @@ export function SplitTxPickSheet({
   onPick: (seed: EntrySeed) => void;
 }>) {
   const { t, lang } = useLang();
-  const { store } = useData();
+  const { store, spaceId: here } = useData();
   const [spaces, setSpaces] = useState<{ id: string; name: string }[]>([]);
   const [rows, setRows] = useState<Found[] | null>(null);
   const [spaceFilter, setSpaceFilter] = useState<string | null>(null);
@@ -63,11 +85,13 @@ export function SplitTxPickSheet({
   }, [open, store]);
 
   const dayOf = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
+  const marks = useMemo(() => marksOf(rows ?? [], splitId), [rows, splitId]);
   const shown = useMemo(() => {
     const needle = query.trim().toLowerCase();
     const amountNeedle = needle.replace(',', '.');
-    return (rows ?? [])
-      .filter(({ tx }) => !spaceFilter || tx.spaceId === spaceFilter)
+    // a space's chip lists that space's own rows; all spaces together list each payment once
+    const listed = spaceFilter ? (rows ?? []).filter(({ tx }) => tx.spaceId === spaceFilter) : onceEach(rows ?? [], here);
+    return listed
       .filter(
         ({ tx }) =>
           !needle ||
@@ -79,7 +103,7 @@ export function SplitTxPickSheet({
       )
       .slice(0, SHOWN);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, spaceFilter, query, lang]);
+  }, [rows, spaceFilter, query, lang, here]);
 
   const pick = ({ tx }: Found) => {
     onPick({ description: txTitle(tx), amountCents: Math.abs(tx.amountCents), date: tx.date, currency: tx.currency, sourceTxId: tx.id, sourceSpaceId: tx.spaceId });
@@ -112,20 +136,21 @@ export function SplitTxPickSheet({
           )}
           {shown.map((found) => {
             const { tx } = found;
-            // in this split already — by this person, or by someone they share the space with
-            const here = taken.has(tx.id) || tx.splitRef?.splitId === splitId;
+            // one payment, whichever space marked it: in this split already, by this person or someone they share a space with
+            const mark = marks.get(tx.id);
+            const inThisSplit = taken.has(tx.id) || mark?.splitId === splitId;
             return (
               <button
                 key={`${tx.spaceId}:${tx.id}`}
                 data-testid={`split-tx-${tx.id}`}
-                disabled={here}
+                disabled={inThisSplit}
                 onClick={() => pick(found)}
                 className="m-tap flex w-full items-center gap-3 border-b border-line-2 bg-transparent px-4 py-2.5 text-left last:border-0 disabled:opacity-50"
               >
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] text-ink">{txTitle(tx)}</span>
                   <span className="block truncate text-[11px] text-ink-4">
-                    {[dayOf(tx.date), spaces.length > 1 ? found.spaceName : '', tx.splitRef ? t('splits.inSplit', { name: tx.splitRef.name }) : ''].filter(Boolean).join(' · ')}
+                    {[dayOf(tx.date), spaces.length > 1 ? found.spaceName : '', mark ? t('splits.inSplit', { name: mark.name }) : ''].filter(Boolean).join(' · ')}
                   </span>
                 </span>
                 <span className="m-num shrink-0 text-[14px] font-semibold text-ink">{fmtCents(Math.abs(tx.amountCents), tx.currency, lang)}</span>
