@@ -16,6 +16,7 @@ import {
 import { visibleTransactions } from '@/db/joined';
 import type { CamtStatement } from '@/lib/camt053/parse';
 import { importCamtStatements, statementCoverageEnd } from './importCamt';
+import { importRoutesFor } from './importRoutes';
 
 let counter = 0;
 
@@ -458,5 +459,120 @@ describe('importCamtStatements', () => {
 
     expect(result.accounts[0].accountId).toBe(canonicalAccountId(iban));
     expect((await db.transactions.where('spaceId').equals(copy).toArray()).every((tx) => tx.accountId === canonicalAccountId(iban))).toBe(true);
+  });
+});
+
+describe('a file for an account a bank connection feeds (#238)', () => {
+  const IBAN = 'NL00TEST0123456789';
+  const FEED = feedSpaceId(IBAN);
+  const BANK = canonicalAccountId(IBAN);
+  const NOW = Date.parse('2026-07-06T12:00:00Z');
+  let db: MunniDB;
+  let repo: Repo;
+  let store: DexieBackend;
+  let wall = 2_000_000;
+
+  const file = () => statement({ iban: IBAN });
+  const gateway = (feedId = FEED) => ({ register: async () => feedId, attach: async () => undefined });
+
+  beforeEach(async () => {
+    db = new MunniDB(`camt_route_${++counter}`);
+    store = new DexieBackend(db);
+    repo = new Repo(store, new HlcClock('dev', undefined, () => ++wall), { trackOutbox: false });
+    await repo.upsert('space', 's1', 's1', { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month' });
+    await repo.upsert('account', FEED, BANK, {
+      name: 'Betaal', type: 'checking', source: 'connector', provider: 'enablebanking', connectionId: 'conn-1',
+      currency: 'EUR', balanceCents: 500, balanceAsOf: '2026-07-06', iban: IBAN, lastSyncedAt: '2026-07-06T03:00:00Z',
+    });
+    // the bank's own rows begin on 25 June; a row a file brought earlier is the file's
+    for (const [id, date, batch] of [['b1', '2026-06-25', undefined], ['b2', '2026-07-01', undefined], ['f0', '2026-06-01', 'old']] as const) {
+      await repo.upsert('transaction', FEED, id, {
+        accountId: BANK, date, amountCents: -100, currency: 'EUR', merchant: 'X', importRef: `BANK-${id}`, ...(batch ? { importBatchId: batch } : {}),
+      });
+    }
+  });
+  afterEach(async () => db.delete());
+
+  it('only the rows before the bank’s first one join its account, as the file’s; the bank keeps its balance and remembers', async () => {
+    const result = await importCamtStatements(repo, store, 's1', [file()], gateway(), undefined, [
+      { choice: 'older', bankAccountId: BANK, cutOver: '2026-06-25' },
+    ]);
+
+    expect(result).toMatchObject({ imported: 1, skipped: 0 });
+    expect(result.accounts[0]).toMatchObject({ accountId: BANK, accountName: 'Betaal', isNew: false, attached: false, txCount: 1, olderHistory: { cutOver: '2026-06-25', left: 2 } });
+    const fileRows = (await db.transactions.where('spaceId').equals(FEED).toArray()).filter((tx) => tx.importRef?.startsWith('REF-'));
+    expect(fileRows.map((tx) => [tx.importRef, tx.accountId, !!tx.importBatchId])).toEqual([['REF-003', BANK, true]]);
+    expect(await db.accounts.get(BANK)).toMatchObject({ source: 'connector', balanceCents: 500, balanceAsOf: '2026-07-06', fileChoice: 'older' });
+    expect(await db.accounts.get(importAccountId(IBAN))).toBeUndefined();
+  });
+
+  it('a server that names another feed than the bank’s has the last word: the file lands in that feed as before', async () => {
+    const copy = personalFeedSpaceId(IBAN, 'sub-b');
+    const result = await importCamtStatements(repo, store, 's1', [file()], gateway(copy), undefined, [
+      { choice: 'older', bankAccountId: BANK, cutOver: '2026-06-25' },
+    ]);
+
+    expect(result.accounts[0]).toMatchObject({ accountId: forkAccountId(IBAN, copy), txCount: 3 });
+    expect(result.accounts[0].olderHistory).toBeUndefined();
+    expect((await db.accounts.get(BANK))?.fileChoice).toBeUndefined();
+  });
+
+  it('kept apart: the whole file goes to the separate account, which says so and is offered for no merge', async () => {
+    const result = await importCamtStatements(repo, store, 's1', [file()], gateway(), undefined, [{ choice: 'apart', bankAccountId: BANK }]);
+
+    expect(result.accounts[0]).toMatchObject({ accountId: importAccountId(IBAN), keptApart: true, txCount: 3 });
+    expect(result.accounts[0].mergeable).toBeUndefined();
+    expect(await db.accounts.get(importAccountId(IBAN))).toMatchObject({ source: 'camt053', keptApart: 1, spaceId: FEED });
+    expect((await db.accounts.get(BANK))?.fileChoice).toBe('apart');
+  });
+
+  it('kept apart by someone who does not hold the account: their own copy carries the mark, the bank’s feed gets nothing', async () => {
+    const copy = personalFeedSpaceId(IBAN, 'sub-b');
+    await importCamtStatements(repo, store, 's1', [file()], gateway(copy), undefined, [{ choice: 'apart' }]);
+
+    expect(await db.accounts.get(forkAccountId(IBAN, copy))).toMatchObject({ keptApart: 1, spaceId: copy });
+    expect((await db.accounts.get(BANK))?.fileChoice).toBeUndefined();
+  });
+
+  it('an earlier separate account takes the mark when the person keeps the next file apart', async () => {
+    await repo.upsert('account', FEED, importAccountId(IBAN), { name: 'Export', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0, iban: IBAN });
+    await importCamtStatements(repo, store, 's1', [file()], gateway(), undefined, [{ choice: 'apart', bankAccountId: BANK }]);
+    expect((await db.accounts.get(importAccountId(IBAN)))?.keptApart).toBe(1);
+  });
+
+  describe('importRoutesFor', () => {
+    const HOLDS = new Set([FEED]);
+
+    it('the person’s own live bank: the bank’s own first row cuts, the rows are counted on each side', async () => {
+      const [route] = await importRoutesFor(store, [file()], HOLDS, NOW);
+      expect(route).toMatchObject({
+        kind: 'ask', cutOver: '2026-06-25', older: 1, newer: 2,
+        bank: { accountId: BANK, feedSpaceId: FEED, name: 'Betaal', provider: 'enablebanking', holder: true },
+      });
+    });
+
+    it('the remembered choice and the separate account it lands in travel with the question', async () => {
+      await repo.upsert('account', FEED, BANK, { fileChoice: 'apart' });
+      await repo.upsert('account', FEED, importAccountId(IBAN), { name: 'Export', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0, iban: IBAN, keptApart: 1 });
+      const [route] = await importRoutesFor(store, [file()], HOLDS, NOW);
+      expect(route).toMatchObject({ kind: 'ask', preselect: 'apart', apart: { accountId: importAccountId(IBAN), name: 'Export', keptApart: true } });
+    });
+
+    it('an account the person does not hold: only apart; without the server’s list, or with no live bank: nothing to ask', async () => {
+      expect((await importRoutesFor(store, [file()], new Set(), NOW))[0]).toMatchObject({ kind: 'apart', bank: { holder: false } });
+      expect((await importRoutesFor(store, [file()], undefined, NOW))[0]).toEqual({ kind: 'plain' });
+      expect((await importRoutesFor(store, [file()], HOLDS, NOW + 30 * 86_400_000))[0]).toEqual({ kind: 'plain' });
+      await repo.upsert('storeConn', 'stores', 'conn-1', { store: 'enablebanking', displayName: 'EB', connectedAt: '2026-01-01', status: 'ok' });
+      expect((await importRoutesFor(store, [file()], HOLDS, NOW + 30 * 86_400_000))[0]).toMatchObject({ kind: 'ask' });
+    });
+
+    it('a bank row in the person’s own copy of the account takes the file as before', async () => {
+      const copy = personalFeedSpaceId(IBAN, 'sub-b');
+      await repo.remove('account', FEED, BANK);
+      await repo.upsert('account', copy, forkAccountId(IBAN, copy), {
+        name: 'Mine', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0, iban: IBAN, lastSyncedAt: '2026-07-06T03:00:00Z',
+      });
+      expect((await importRoutesFor(store, [file()], new Set([copy]), NOW))[0]).toEqual({ kind: 'plain' });
+    });
   });
 });

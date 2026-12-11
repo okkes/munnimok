@@ -22,9 +22,10 @@ import { isImportedRow } from '@/domain/reconcile';
 import { walletForAutoLink } from '@/application/defaultAccounts';
 import { visibleAccounts, writeTxTransform } from '@/db/joined';
 import { DEFAULT_HISTORY_MONTHS, isoMonthsAgo } from '@/features/spaces/spaceDefaults';
+import type { FileChoice, ImportSteer } from '@/domain/importRoute';
 import type { Repo } from '@/db/repo';
 import type { StorageBackend } from '@/db/backend';
-import type { AccountType } from '@/db/types';
+import type { AccountRow, AccountType } from '@/db/types';
 
 // fixed namespace: the same bank entry always yields the same tx id, so a re-import (or a second device) cannot duplicate
 const IMPORT_NS = '5f3c9a70-0d3e-4e0f-9a57-6d2b3a1c8e42';
@@ -40,6 +41,10 @@ export interface ImportPlanAccount {
   besideName?: string;
   /** whether the Accounts merge offer can take this file's rows: it pairs rows by the parser's own references */
   mergeable?: boolean;
+  /** the file's older history went into the bank's account; its rows from `cutOver` on were left to the bank */
+  olderHistory?: { cutOver: string; left: number };
+  /** the person keeps the file's account apart from the bank's on purpose */
+  keptApart?: boolean;
   txCount: number;
 }
 
@@ -67,6 +72,7 @@ async function createStatementAccount(
   accountId: string,
   stmt: ParsedStatement,
   iban: string,
+  keptApart = false,
 ): Promise<void> {
   await repo.upsert('account', spaceId, accountId, {
     name: stmt.accountName ?? `Bank · ${iban.slice(-4)}`,
@@ -78,6 +84,7 @@ async function createStatementAccount(
     ...(stmt.balanceAsOf ? { balanceAsOf: stmt.balanceAsOf } : {}),
     iban: stmt.iban,
     lastSyncedAt: new Date().toISOString(),
+    ...(keptApart ? { keptApart: 1 as const } : {}),
   });
 }
 
@@ -208,6 +215,7 @@ export interface FeedGateway {
 
 export type ImportProgress = (done: number) => void;
 
+/** steers: per statement (same order), what the person decided for an account a bank connection already feeds */
 export async function importCamtStatements(
   repo: Repo,
   store: StorageBackend,
@@ -215,10 +223,11 @@ export async function importCamtStatements(
   statements: ParsedStatement[],
   feeds?: FeedGateway,
   onProgress?: ImportProgress,
+  steers?: readonly (ImportSteer | undefined)[],
 ): Promise<ImportResult> {
   // demo/offline identities never sync: raw and transformation stay merged in the current space
   return feeds
-    ? importIntoFeeds(repo, store, spaceId, statements, feeds, onProgress)
+    ? importIntoFeeds({ repo, store, spaceId, feeds, onProgress }, statements, steers ?? [])
     : importMerged(repo, store, spaceId, statements, onProgress);
 }
 
@@ -356,79 +365,159 @@ async function keepFeedAccount(
   repo: Repo,
   feedId: string,
   accountId: string,
-  account: { spaceId: string; balanceAsOf?: string; dataThroughDate?: string } | undefined,
+  account: { spaceId: string; balanceAsOf?: string; dataThroughDate?: string; keptApart?: 0 | 1 } | undefined,
   stmt: ParsedStatement,
   iban: string,
+  keptApart: boolean,
 ): Promise<void> {
-  if (account?.spaceId !== feedId) await createStatementAccount(repo, feedId, accountId, stmt, iban);
-  else if (statementBalanceWins(account, stmt))
-    await repo.upsert('account', feedId, accountId, {
-      balanceCents: stmt.closingBalanceCents!,
-      ...(stmt.balanceAsOf ? { balanceAsOf: stmt.balanceAsOf } : {}),
-    });
+  if (account?.spaceId !== feedId) await createStatementAccount(repo, feedId, accountId, stmt, iban, keptApart);
+  else {
+    if (keptApart && account.keptApart !== 1) await repo.upsert('account', feedId, accountId, { keptApart: 1 });
+    if (statementBalanceWins(account, stmt))
+      await repo.upsert('account', feedId, accountId, {
+        balanceCents: stmt.closingBalanceCents!,
+        ...(stmt.balanceAsOf ? { balanceAsOf: stmt.balanceAsOf } : {}),
+      });
+  }
   // coverage only moves forward, so a just-recreated row is safe here
   await stampCoverage(repo, feedId, accountId, account, stmt);
 }
 
-/** a file kept beside the bank's account says whether the Accounts merge offer can take its rows */
-const withMergeOffer = (attachment: Attachment, stmt: ParsedStatement): Attachment & Pick<ImportPlanAccount, 'mergeable'> =>
-  attachment.besideName === undefined
+/** a file kept beside the bank's account says whether the Accounts merge offer can take its rows; one kept apart on
+ *  purpose is never offered */
+const withMergeOffer = (attachment: Attachment, stmt: ParsedStatement, keptApart: boolean): Attachment & Pick<ImportPlanAccount, 'mergeable'> =>
+  attachment.besideName === undefined || keptApart
     ? attachment
     : { ...attachment, mergeable: stmt.entries.some((entry) => isImportedRow({ importRef: entry.ref })) };
 
+interface FeedRunBase {
+  repo: Repo;
+  store: StorageBackend;
+  spaceId: string;
+  feeds: FeedGateway;
+  onProgress?: ImportProgress;
+}
+
+interface FeedRun extends FeedRunBase {
+  memory: SpaceMemory;
+  keywordRules?: readonly { catId: string; keywords: string[] }[];
+  counterCandidates: readonly ClueAccount[];
+  importedBy?: string;
+  /** rows written, rows already there, rows left to the bank: all three move the progress count */
+  tally: { imported: number; skipped: number; left: number };
+}
+
+type ApartSteer = Extract<ImportSteer, { choice: 'apart' }>;
+
+interface EntryTarget {
+  feedId: string;
+  accountId: string;
+  iban: string;
+  forkFeedId?: string;
+}
+
+async function importEntries(run: FeedRun, target: EntryTarget, entries: ParsedStatement['entries']): Promise<number> {
+  const { repo, store, spaceId, memory, keywordRules, counterCandidates, importedBy, tally } = run;
+  const ctx = { repo, store, spaceId, memory, keywordRules, counterCandidates, importedBy, ...target, batchId: crypto.randomUUID() };
+  let txCount = 0;
+  for (const entry of entries) {
+    if (await importFeedEntry(ctx, target.feedId, entry)) {
+      tally.imported++;
+      txCount++;
+    } else {
+      tally.skipped++;
+    }
+    run.onProgress?.(tally.imported + tally.skipped + tally.left);
+  }
+  return txCount;
+}
+
+/** the bank's account remembers the last file's choice; written only into the feed the server named for this import */
+async function rememberChoice(run: FeedRun, feedId: string, bankAccountId: string, choice: FileChoice): Promise<void> {
+  const bank = await run.store.get('account', bankAccountId);
+  if (bank?.deleted === 0 && bank.spaceId === feedId && bank.fileChoice !== choice) {
+    await run.repo.upsert('account', feedId, bankAccountId, { fileChoice: choice });
+  }
+}
+
+/** today's import: the statement's own account in the feed the server named, kept apart on purpose when the person said so */
+async function importStatement(run: FeedRun, stmt: ParsedStatement, feedId: string, apart: ApartSteer | undefined): Promise<ImportPlanAccount> {
+  const { repo, store, spaceId, feeds } = run;
+  const iban = normalizeIban(stmt.iban);
+  const accountId = await importTargetAccountId(store, feedId, iban);
+  const forkFeedId = accountId === forkAccountId(iban, feedId) ? feedId : undefined;
+  const keptApart = apart !== undefined;
+  const account = await store.get('account', accountId);
+  await keepFeedAccount(repo, feedId, accountId, account, stmt, iban, keptApart);
+  if (apart?.bankAccountId) await rememberChoice(run, feedId, apart.bankAccountId, 'apart');
+
+  const txCount = await importEntries(run, { feedId, accountId, iban, forkFeedId }, stmt.entries);
+  const attachment = await refreshExistingAttachment(repo, store, feeds, spaceId, feedId, accountId, iban);
+  return {
+    iban: stmt.iban,
+    accountId,
+    accountName: account?.name ?? `Bank · ${iban.slice(-4)}`,
+    isNew: !account,
+    ...withMergeOffer(attachment, stmt, keptApart),
+    ...(keptApart ? { keptApart } : {}),
+    txCount,
+  };
+}
+
+// the bank's rows are the facts from its first one on: only the file's rows before that day join its account, and the
+// bank's balance and dates stay its own
+async function importOlderHistory(run: FeedRun, stmt: ParsedStatement, bank: AccountRow, cutOver: string): Promise<ImportPlanAccount> {
+  const older = stmt.entries.filter((entry) => entry.date < cutOver);
+  const left = stmt.entries.length - older.length;
+  const txCount = await importEntries(run, { feedId: bank.spaceId, accountId: bank.id, iban: normalizeIban(stmt.iban) }, older);
+  run.tally.left += left;
+  run.onProgress?.(run.tally.imported + run.tally.skipped + run.tally.left);
+  await rememberChoice(run, bank.spaceId, bank.id, 'older');
+  const link = await run.store.get('accountLink', accountLinkId(run.spaceId, bank.spaceId));
+  const shown = link?.deleted === 0 && link.accountId === bank.id;
+  return {
+    iban: stmt.iban,
+    accountId: bank.id,
+    accountName: (shown && link.displayName) || bank.name,
+    isNew: false,
+    attached: shown && !link.archived,
+    olderHistory: { cutOver, left },
+    txCount,
+  };
+}
+
+/** the bank's account an older-history steer may write: only in the IBAN's own feed, and only where the server named it */
+async function olderHistoryTarget(store: StorageBackend, steer: ImportSteer | undefined, feedId: string, iban: string): Promise<AccountRow | undefined> {
+  if (steer?.choice !== 'older' || feedId !== feedSpaceId(iban)) return undefined;
+  const bank = await store.get('account', steer.bankAccountId);
+  return bank?.deleted === 0 && bank.spaceId === feedId ? bank : undefined;
+}
+
 // raw facts go once into the account's feed space; the space gets the txMeta overlay, an accountLink only if attached (#204)
-async function importIntoFeeds(
-  repo: Repo,
-  store: StorageBackend,
-  spaceId: string,
-  statements: ParsedStatement[],
-  feeds: FeedGateway,
-  onProgress?: ImportProgress,
-): Promise<ImportResult> {
-  const memory = await buildSpaceMerchantMemory(store, spaceId);
-  const importedBy = await uploaderName(store);
-  const keywordRules = (await cachedCatalog(store))?.keywords;
-  const counterCandidates = await visibleAccounts(store, spaceId);
-  let imported = 0;
-  let skipped = 0;
+async function importIntoFeeds(base: FeedRunBase, statements: ParsedStatement[], steers: readonly (ImportSteer | undefined)[]): Promise<ImportResult> {
+  const { store, spaceId } = base;
+  const run: FeedRun = {
+    ...base,
+    memory: await buildSpaceMerchantMemory(store, spaceId),
+    importedBy: await uploaderName(store),
+    keywordRules: (await cachedCatalog(store))?.keywords,
+    counterCandidates: await visibleAccounts(store, spaceId),
+    tally: { imported: 0, skipped: 0, left: 0 },
+  };
   const accounts: ImportPlanAccount[] = [];
 
-  for (const stmt of statements) {
+  for (const [index, stmt] of statements.entries()) {
     if (emptyStatement(stmt)) continue;
     const iban = normalizeIban(stmt.iban);
-    const feedId = await feeds.register(iban);
-    const accountId = await importTargetAccountId(store, feedId, iban);
-    const forkFeedId = accountId === forkAccountId(iban, feedId) ? feedId : undefined;
-
-    const account = await store.get('account', accountId);
-    await keepFeedAccount(repo, feedId, accountId, account, stmt, iban);
-
-    let txCount = 0;
-    const batchId = crypto.randomUUID();
-    for (const entry of stmt.entries) {
-      const ctx = { repo, store, spaceId, accountId, iban, memory, keywordRules, counterCandidates, batchId, importedBy, forkFeedId };
-      if (await importFeedEntry(ctx, feedId, entry)) {
-        imported++;
-        txCount++;
-      } else {
-        skipped++;
-      }
-      onProgress?.(imported + skipped);
-    }
-
-    const attachment = await refreshExistingAttachment(repo, store, feeds, spaceId, feedId, accountId, iban);
-
-    accounts.push({
-      iban: stmt.iban,
-      accountId,
-      accountName: account?.name ?? `Bank · ${iban.slice(-4)}`,
-      isNew: !account,
-      ...withMergeOffer(attachment, stmt),
-      txCount,
-    });
+    const feedId = await base.feeds.register(iban);
+    const steer = steers[index];
+    // a server that names another feed than the bank's has the last word: the file then lands as it always did
+    const bank = await olderHistoryTarget(store, steer, feedId, iban);
+    if (bank && steer?.choice === 'older') accounts.push(await importOlderHistory(run, stmt, bank, steer.cutOver));
+    else accounts.push(await importStatement(run, stmt, feedId, steer?.choice === 'apart' ? steer : undefined));
   }
 
-  return { imported, skipped, accounts };
+  return { imported: run.tally.imported, skipped: run.tally.skipped, accounts };
 }
 
 async function importFeedEntry(
