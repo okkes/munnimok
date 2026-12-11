@@ -6,7 +6,7 @@ import { takeAfterLogin } from '@/app/afterLogin';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { MunniDB } from '@/db/schema';
-import { DEMO_SPACE_ID } from '@/db/seed';
+import { DEMO_SPACE_ID, isoDaysAgo } from '@/db/seed';
 import { HlcClock } from '@/sync/hlc';
 import { OFFLINE_TEST_SPACE, USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
 import { saveEvent } from '@/application/eventStore';
@@ -1012,6 +1012,50 @@ describe('Splits: an event in two spaces', () => {
     expect(ids(found.toSplit)).toEqual(['tx-boat']);
     db.close();
   });
+
+  it('From your transactions lists a payment two spaces show once: the row of the space the person is in, else of the first space; each space keeps its own row under its chip', async () => {
+    renderApp('/splits');
+    await screen.findByTestId('splits-demo-note');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-once'), { trackOutbox: false });
+    // Family comes before Demo in the app's order of spaces, Trips after it
+    const [FAMILY, TRIPS] = ['a-family', 'z-trips'];
+    await repo.upsert('space', FAMILY, FAMILY, { name: 'Family', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await repo.upsert('space', TRIPS, TRIPS, { name: 'Trips', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    const feed = async (feedId: string, spaces: string[], txId: string, merchant: string) => {
+      await repo.upsert('account', feedId, `acc-${feedId}`, { name: 'Joint', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+      for (const spaceId of spaces) await repo.upsert('accountLink', spaceId, accountLinkId(spaceId, feedId), { feedSpaceId: feedId, accountId: `acc-${feedId}`, historyFrom: isoDaysAgo(400) });
+      await repo.upsert('transaction', feedId, txId, { accountId: `acc-${feedId}`, date: isoDaysAgo(3), amountCents: -6_400, currency: 'EUR', merchant, needsReview: 0 } as never);
+    };
+    await feed('feed-joint', [DEMO_SPACE_ID, FAMILY], 'tx-dinner', 'Lakeside dinner');
+    await feed('feed-club', [FAMILY, TRIPS], 'tx-ferry', 'Lakeside ferry');
+    // Family added the dinner to this split already: its mark in one space is enough
+    await repo.upsert('txMeta', FAMILY, txMetaId(FAMILY, 'tx-dinner'), { txId: 'tx-dinner', needsReview: 0, splitRef: { splitId: 'demo-split-ski', name: 'Wintersport Val Thorens' } });
+    await db.meta.put({ key: 'activeSpaceId', value: DEMO_SPACE_ID });
+    db.close();
+    cleanup();
+
+    renderApp('/splits/demo-split-ski');
+    fireEvent.click(await screen.findByTestId('split-add-entry'));
+    fireEvent.click(await screen.findByTestId('split-add-from-tx'));
+    // the demo's own payments fill the first page: the search keeps to these two
+    await screen.findByTestId('split-tx-search');
+    type('split-tx-search', 'lakeside');
+    await screen.findAllByTestId('split-tx-tx-ferry', {}, { timeout: 8000 });
+    expect(screen.getAllByTestId('split-tx-tx-dinner')).toHaveLength(1);
+    expect(screen.getAllByTestId('split-tx-tx-ferry')).toHaveLength(1);
+    expect(text('split-tx-tx-dinner')).toContain('Demo');
+    expect(text('split-tx-tx-dinner')).toContain('in split “Wintersport Val Thorens”');
+    expect((screen.getByTestId('split-tx-tx-dinner') as HTMLButtonElement).disabled).toBe(true);
+    expect(text('split-tx-tx-ferry')).toContain('Family');
+
+    fireEvent.click(screen.getByTestId(`split-tx-space-${TRIPS}`));
+    await waitFor(() => expect(text('split-tx-tx-ferry')).toContain('Trips'));
+    expect(screen.queryByTestId('split-tx-tx-dinner')).toBeNull();
+    fireEvent.click(screen.getByTestId(`split-tx-space-${FAMILY}`));
+    await waitFor(() => expect(text('split-tx-tx-dinner')).toContain('Family'));
+    expect(screen.getAllByTestId('split-tx-tx-dinner')).toHaveLength(1);
+  }, 20_000);
 });
 
 describe('Splits: the demo’s stand-in', () => {
