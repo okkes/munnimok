@@ -189,7 +189,7 @@ describe('AccountsScreen (demo identity)', () => {
     fetchMock.mockRestore();
   }, 15_000);
 
-  it('an unattached account wears a quiet badge on its own row', async () => {
+  it('an unattached account wears a quiet badge and the number it states on its own row', async () => {
     indexedDB.deleteDatabase(USER_TEST_DB);
     const { MunniDB } = await import('@/db/schema');
     const { Repo } = await import('@/db/repo');
@@ -218,6 +218,7 @@ describe('AccountsScreen (demo identity)', () => {
     });
 
     expect(await screen.findByTestId('account-unattached-feedacct-1', {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.getByTestId('account-number-feedacct-1').textContent).toBe('NL69INGB0123456789');
   }, 15_000);
 
   it('#318: a link-less account doors into "Attach to {space}" — the intent pre-aims the space attach sheet', async () => {

@@ -190,5 +190,23 @@ export function sameAccountEvidence(a: AccountSide, b: AccountSide, naming: Part
   return looksLike ? { kind: kindOf(a.account), party, digits, name, payments } : null;
 }
 
+type Named = Pick<AccountRow, 'name' | 'iban' | 'maskedNumber'>;
+
+const statedNumber = (account: Named): string => (account.iban ?? account.maskedNumber ?? '').replaceAll(/\s/g, '');
+
+/** the two names as a sentence about both can use them: accounts called alike carry the number each states — its end,
+ * or all of it when both end alike — and stay bare when no number tells them apart */
+export function toldApartNames(a: Named, b: Named): [string, string] {
+  const numberA = statedNumber(a);
+  const numberB = statedNumber(b);
+  if (nameKey(a.name) !== nameKey(b.name) || numberA === numberB) return [a.name, b.name];
+  const whole = numberA.slice(-4) === numberB.slice(-4);
+  const told = (name: string, number: string): string => {
+    if (!number) return name;
+    return `${name} (${whole ? number : `…${number.slice(-4)}`})`;
+  };
+  return [told(a.name, numberA), told(b.name, numberB)];
+}
+
 /** one key per pair of accounts, whichever comes first */
 export const pairKeyOf = (a: string, b: string): string => (a < b ? `${a}:${b}` : `${b}:${a}`);

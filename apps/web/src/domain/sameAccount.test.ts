@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AccountRow, TransactionRow } from '@/db/types';
-import { hasIban, lastDigitsOf, pairKeyOf, partyOf, recentPayments, refPrefixOf, sameAccountEvidence, verdictOf } from './sameAccount';
+import { hasIban, lastDigitsOf, pairKeyOf, partyOf, recentPayments, refPrefixOf, sameAccountEvidence, toldApartNames, verdictOf } from './sameAccount';
 import type { AccountSide, PartyNaming } from './sameAccount';
 
 const naming: PartyNaming = {
@@ -113,6 +113,14 @@ describe('the same account without an IBAN', () => {
     const recent = recentPayments(side(a, [old, row('a', '2026-05-01', -100), row('a', '2026-06-01', -200)]), side(b, [oldTwin, row('b', '2026-05-02', -100), row('b', '2026-06-01', -200)]));
     expect(recent).toEqual({ from: '2026-03-03', to: '2026-06-01', pairs: 2, here: 2, there: 2 });
     expect(recentPayments(side(a, [row('a', '2026-01-01', -1)]), side(b, [row('b', '2026-02-01', -1)]))).toBeNull();
+  });
+
+  it('two accounts called alike are named with the number each states; other names stay as they are', () => {
+    expect(toldApartNames({ name: 'Card', iban: '11114321' }, { name: 'CARD', iban: '33339876' })).toEqual(['Card (…4321)', 'CARD (…9876)']);
+    expect(toldApartNames({ name: 'Card', iban: '11114321' }, { name: 'Card', maskedNumber: '2222 **** 4321' })).toEqual(['Card (11114321)', 'Card (2222****4321)']);
+    expect(toldApartNames({ name: 'Card', iban: '11114321' }, { name: 'Card' })).toEqual(['Card (…4321)', 'Card']);
+    expect(toldApartNames({ name: 'Card', iban: '11114321' }, { name: 'Card', iban: '1111 4321' })).toEqual(['Card', 'Card']);
+    expect(toldApartNames({ name: 'Card', iban: '11114321' }, { name: 'Wallet', iban: '33339876' })).toEqual(['Card', 'Wallet']);
   });
 
   it('a pair has one key whichever account comes first', () => {

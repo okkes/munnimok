@@ -135,6 +135,10 @@ function AccountRowButton({
   const archivedOnly = sharedVia.length > 0 && active.length === 0;
   // #248: no auto-attach nag: the unattached state is a quiet per-row badge
   const unattached = sharedVia.length === 0;
+  // two accounts called alike are told apart by the number each states: an IBAN, a card's, a file's own
+  const number = account.iban ?? account.maskedNumber;
+  const showNumber = !!number && !archivedOnly && (active.length > 0 || mergedIntoName === undefined);
+  const numberTestId = feedSpaceId && active.length > 0 ? `account-via-${account.id}` : `account-number-${account.id}`;
   return (
     <button
       data-testid={`account-row-${account.id}`}
@@ -198,13 +202,10 @@ function AccountRowButton({
             {t('acct.archivedEverywhere')}
           </span>
         )}
-        {feedSpaceId && active.length > 0 && account.iban && (
-          <span className="block truncate font-mono text-[11px] text-ink-4 select-text" data-testid={`account-via-${account.id}`}>
-            {account.iban}
+        {showNumber && (
+          <span className="block truncate font-mono text-[11px] text-ink-4 select-text" data-testid={numberTestId}>
+            {number}
           </span>
-        )}
-        {!feedSpaceId && account.iban && (
-          <span className="block truncate font-mono text-[11px] text-ink-4 select-text">{account.iban}</span>
         )}
         {account.lastSyncedAt && (
           <span className="block truncate text-[11px] text-ink-4" data-testid={`account-synced-${account.id}`}>
