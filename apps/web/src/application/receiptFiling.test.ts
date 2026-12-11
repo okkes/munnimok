@@ -72,15 +72,15 @@ describe('a payment filed by its receipt', () => {
     expect(await fileByReceipt(store, repo, SPACE, 't1', known)).toBe(false);
   });
 
-  it('what the person filed before outranks the reader, across receipts — and a payment still to review stays to review', async () => {
-    await payment('old', -1000, { cats: undefined });
-    await receipt('r0', 'old', 1000, { date: '2026-11-01', items: [{ name: 'chocolade', totalCents: 1000 }] }, { picks: { old: [{ line: 0, catId: 'coffee', amountCents: 1000 }] } });
+  it('a new receipt is filed by its own reading, whatever the space filed the same product under before — and a payment still to review stays to review', async () => {
+    await payment('old', -800, { cats: undefined });
+    await receipt('r0', 'old', 800, { date: '2026-11-01', items: [{ name: 'Chocolade', totalCents: 800 }], lineCats: {} }, { picks: { old: [{ line: 0, catId: 'coffee', amountCents: 800 }] } });
     await payment('t2', -2310, { needsReview: 1 });
     await receipt('r2', 't2', 2310);
     expect(await fileByReceipt(store, repo, SPACE, 't2', known)).toBe(true);
     const tx = await viewed('t2');
-    expect(tx.cats?.find((entry) => entry.catId === 'coffee')?.amountCents).toBe(722);
-    expect(tx.cats?.some((entry) => entry.catId === 'sweets')).toBe(false);
+    expect(tx.cats?.find((entry) => entry.catId === 'sweets')?.amountCents).toBe(722);
+    expect(tx.cats?.some((entry) => entry.catId === 'coffee')).toBe(false);
     expect(tx.needsReview).toBe(1);
   });
 

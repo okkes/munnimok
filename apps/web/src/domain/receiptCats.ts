@@ -1,6 +1,7 @@
 import type { LineCat, ReceiptItem, ReceiptPick, TxSplit, TxSplitCat, TxType } from '@/db/types';
 import { REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType } from './categories';
 import { lineCatOf } from './receiptLineCats';
+import type { LineCatsOf } from './receiptLineCats';
 import { inOtherCurrency, receiptAsk, settles } from './storeReceipts';
 import type { ConvertOnDay } from './storeReceipts';
 import { largestRemainder } from './txSlices';
@@ -147,42 +148,22 @@ export function linesDisagree(receipt: { reconciled?: boolean; totalCents: numbe
   return Math.abs(receiptBalance(receipt).sum - receipt.totalCents) > ADD_UP_TOLERANCE_CENTS;
 }
 
-/** the same product under one key, however the shop spaces or capitalises its name */
-export const itemKey = (name: string): string => name.toLocaleLowerCase().replace(/\s+/g, ' ').trim();
-
-export type ItemMemory = ReadonlyMap<string, string>;
-
-/** what the space's receipts were filed as, line by line — the later receipt's say wins */
-export function itemMemoryOf(links: readonly { date: string; items?: ReceiptItem[]; picks?: Record<string, ReceiptPick[]> }[]): ItemMemory {
-  const memory = new Map<string, string>();
-  for (const link of [...links].sort((a, b) => a.date.localeCompare(b.date))) {
-    for (const picks of Object.values(link.picks ?? {})) {
-      for (const pick of picks) {
-        const item = link.items?.[pick.line];
-        if (item) memory.set(itemKey(item.name), pick.catId);
-      }
-    }
-  }
-  return memory;
-}
-
-/** #567: what the person chose before outranks the reader's guess; a category that is gone suggests nothing */
-export function suggestedCat(item: Pick<ReceiptItem, 'name' | 'catId'>, memory: ItemMemory, known: (catId: string) => boolean): string | undefined {
-  const remembered = memory.get(itemKey(item.name));
-  if (remembered && known(remembered)) return remembered;
-  return item.catId && known(item.catId) ? item.catId : undefined;
+// a line's suggestion is what the reader said of this receipt's line — a new scan is read afresh, and what a space
+// filed the same product under before suggests nothing; a key the space's catalogue does not hold suggests nothing
+export function suggestedCat(receipt: LineCatsOf, index: number, known: (catId: string) => boolean): string | undefined {
+  const said = lineCatOf(receipt, index);
+  return said?.s === 'cat' && said.k && known(said.k) ? said.k : undefined;
 }
 
 /** `lines` are the items' own unless they were carried over into another currency */
 export function suggestedPicks(
-  items: readonly ReceiptItem[] | undefined,
-  memory: ItemMemory,
+  receipt: LineCatsOf,
   known: (catId: string) => boolean,
-  lines: readonly ReceiptLine[] = receiptLines(items),
+  lines: readonly ReceiptLine[] = receiptLines(receipt.items, receipt.lineCats),
 ): ReceiptPick[] {
   const picks: ReceiptPick[] = [];
   for (const line of lines) {
-    const catId = suggestedCat((items ?? [])[line.index], memory, known);
+    const catId = suggestedCat(receipt, line.index, known);
     if (catId) picks.push({ line: line.index, catId, amountCents: line.paidCents });
   }
   return picks;
@@ -254,7 +235,6 @@ function linesForPayment(receipt: FilingReceipt, currency: string | undefined, n
 export function receiptFiling(
   payment: FilingPayment,
   receipt: FilingReceipt | null | undefined,
-  memory: ItemMemory,
   known: (catId: string) => boolean,
   convert?: ConvertOnDay,
 ): { cats: TxSplitCat[]; picks: ReceiptPick[] } | null {
@@ -263,7 +243,7 @@ export function receiptFiling(
   const netCents = Math.abs(payment.amountCents);
   const lines = linesForPayment(receipt, payment.currency, netCents, convert);
   if (!lines) return null;
-  const picks = suggestedPicks(receipt.items, memory, known, lines);
+  const picks = suggestedPicks(receipt, known, lines);
   const rest = netCents - picksTotal(picks);
   if (picks.length === 0 || rest < 0) return null;
   const { restCatId } = txMoneyOf(payment);

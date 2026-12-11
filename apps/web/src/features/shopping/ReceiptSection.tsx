@@ -6,7 +6,7 @@ import { useCanEdit } from '@/app/useCanEdit';
 import { useQuery } from '@/db/useQuery';
 import { receiptImageIds, useReceiptFiles } from '@/application/receiptFiles';
 import { isTwin, useReceiptOps } from '@/application/receipts';
-import { useItemMemory, useProposedMatches, useTxReceiptEntry } from '@/application/receiptLinks';
+import { useProposedMatches, useTxReceiptEntry } from '@/application/receiptLinks';
 import { useAttachableReceipts } from '@/application/connections';
 import { useReceiptConverter } from '@/application/receiptMatching';
 import { useSpaceTransactions } from '@/application/transactions';
@@ -155,7 +155,6 @@ export function ReceiptSection({
   };
   const [busy, setBusy] = useState(false);
   const [catsOpen, setCatsOpen] = useState(false);
-  const memory = useItemMemory();
   const cats = useCategories();
   const fileByReceipt = useFileByReceipt();
   /** #567: a receipt that lands on the payment files it by its lines where both say the same amount */
@@ -165,8 +164,8 @@ export function ReceiptSection({
   const money = useMemo(() => txMoneyOf(tx), [tx]);
   const suggestions = useMemo(() => {
     const known = (catId: string) => catId !== UNCATEGORIZED_ID && cats.byId(catId).id === catId;
-    return new Map(suggestedPicks(receipt?.items, memory, known).map((pick) => [pick.line, pick.catId]));
-  }, [receipt?.items, memory, cats]);
+    return new Map(suggestedPicks(receipt ?? {}, known).map((pick) => [pick.line, pick.catId]));
+  }, [receipt, cats]);
   const storedPicks = entry?.picks?.[tx.id];
   const standingPicks = picksStand(storedPicks, receipt?.items, money.held) ? (storedPicks ?? []) : [];
   const categorisable = filesByLines(!!onCategorise, entry?.linkId, receipt?.items, money.netCents);
