@@ -107,14 +107,14 @@ export function EventShareSheet({ event }: Readonly<{ event: EventRow }>) {
           </p>
         )}
         {!!targets?.length && (
-          <div className="flex flex-col rounded-card border border-line bg-surface px-3 py-1" role="radiogroup" data-testid="eventshare-list">
+          <div className="flex flex-col rounded-card border border-line bg-surface px-3 py-1" data-testid="eventshare-list">
             {targets.map((space) => {
               const selected = space.id === picked;
               return (
                 <button
                   key={space.id}
-                  role="radio"
-                  aria-checked={selected}
+                  type="button"
+                  aria-pressed={selected}
                   data-testid={`eventshare-space-${space.id}`}
                   onClick={() => setPicked(space.id)}
                   className="m-tap flex w-full items-center gap-3 border-b border-line-2 bg-transparent py-2.5 text-left last:border-0"
