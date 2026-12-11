@@ -64,6 +64,9 @@ public sealed class ReaderCatalog
 
     public string? MainOf(string key) => _byKey.TryGetValue(key, out var entry) ? entry.Main : null;
 
+    /// <summary>The key that stands for a main as a whole; null when the list has none for it.</summary>
+    public string? OtherOf(string main) => Entries.FirstOrDefault(e => e.Main == main && e.Other)?.Key;
+
     /// <summary>The bundled list with the operator's published catalogue over it: a name it gives wins, a category it
     /// hides or tombstones leaves, a sub it adds under one of these mains joins before the main's Other.</summary>
     public static ReaderCatalog Build(string? publishedJson)

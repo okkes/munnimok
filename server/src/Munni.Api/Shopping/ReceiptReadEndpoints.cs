@@ -242,10 +242,14 @@ public static class ReceiptReadEndpoints
 
         await CountMonthAsync(db, month, ct);
         if (answer is null) return new LinesOutcome(Unavailable, AllFailed(call.Open), null);
-        var judged = ReceiptReadCheck.Answers(answer.Lines, call.Open, receipt.Lines, call.Catalog);
+        var judged = ReceiptReadCheck.Answers(answer.Lines, call.Open, receipt, call.Catalog);
         if (await memory.MayLearnFromAsync(call.Row, ct))
         {
-            foreach (var said in judged.Lines) memory.Learn(call.Stored.Source, receipt.Lines[said.Line], said, call.Catalog, answer.Model);
+            // a bag's answer belongs to the basket it carried: the same bag carries another basket next time
+            foreach (var said in judged.Lines.Where(l => !judged.Bags.Contains(l.Line)))
+            {
+                memory.Learn(call.Stored.Source, receipt.Lines[said.Line], said, call.Catalog, answer.Model);
+            }
         }
         var tally = judged.Counts;
         services.Logs.CreateLogger(LogCategory).LogInformation(

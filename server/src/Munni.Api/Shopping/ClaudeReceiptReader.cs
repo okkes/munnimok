@@ -14,6 +14,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
     private const string FallbackBeta = "server-side-fallback-2026-07-01";
     private const int MaxTokens = 16000;
     private const string NotShown = "unknown";
+    private const string CarrierBag = "carrier_bag";
 
     /// <summary>The models whose declined requests the API can hand to another model inside the same call.</summary>
     private static readonly string[] FallbackModels = ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"];
@@ -31,6 +32,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
         - Read an unclear line with the help of the whole receipt: the shop, the lines around it, its price and its quantity.
         - For a discount or another line that lowers the price, say in discount_of what it takes off: scope "lines" with the numbers of the product lines it belongs to, "receipt" when it is for the whole purchase, "unknown" when the receipt does not show it. Name only lines it clearly belongs to; never guess a product. discount_of is null on every other line.
         - category is a key from the list when result is "category", and null otherwise. Never make up a key.
+        - carrier_bag is true only for a bag sold to carry this purchase in: a paper, plastic or cooler bag bought at the till. It is false for every other line; a handbag, a backpack, bin bags and freezer bags are products. A carrier bag is a product line of its own, never a fee, a deposit or an adjustment, and its result and category are chosen as for any other product.
         """;
 
     private const string ReadTask =
@@ -43,7 +45,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
 
         - Money is in cents, as whole numbers: 12.50 is 1250.
         - lines: every line of the purchase, in the order printed. Leave out subtotals, VAT summaries, payment, change and loyalty-point lines. A line's number is its place in your lines array, counted from 0.
-        - kind: "item" for a product; "discount" for a discount, bonus or coupon line, with total_cents the amount it takes off as a positive number; "deposit" for a deposit such as statiegeld; "fee" for a bag, service or delivery charge and for a tip.
+        - kind: "item" for a product, a carrier bag included; "discount" for a discount, bonus or coupon line, with total_cents the amount it takes off as a positive number; "deposit" for a deposit such as statiegeld; "fee" for a service or delivery charge and for a tip.
         - quantity, quantity_unit and unit_cents when the receipt shows them: 2 x 1.99 gives quantity 2, quantity_unit "count" and unit_cents 199; 0.456 kg at 2.99 per kg gives quantity 0.456, quantity_unit "kg" and unit_cents 299. Use "g", "l" or "ml" only where the receipt states the quantity in that unit. A line without a quantity has null in all three.
         - total_cents: what the line adds to the receipt.
         - result, category and discount_of: for every line, by the rules above.
@@ -73,7 +75,8 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
         [property: JsonPropertyName("kind")] string? Kind,
         [property: JsonPropertyName("result")] string? Result,
         [property: JsonPropertyName("category")] string? Category,
-        [property: JsonPropertyName("discount_of")] Relation? DiscountOf);
+        [property: JsonPropertyName("discount_of")] Relation? DiscountOf,
+        [property: JsonPropertyName("carrier_bag")] bool? CarrierBag = null);
 
     private sealed record Answer(
         [property: JsonPropertyName("merchant")] string? Merchant,
@@ -88,7 +91,8 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
         [property: JsonPropertyName("line")] int? Line,
         [property: JsonPropertyName("result")] string? Result,
         [property: JsonPropertyName("category")] string? Category,
-        [property: JsonPropertyName("discount_of")] Relation? DiscountOf);
+        [property: JsonPropertyName("discount_of")] Relation? DiscountOf,
+        [property: JsonPropertyName("carrier_bag")] bool? CarrierBag = null);
 
     private sealed record LinesAnswer([property: JsonPropertyName("lines")] List<LinesAnswerLine>? Lines);
 
@@ -342,7 +346,8 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
             },
             { "type": "null" }
           ]
-        }
+        },
+        "{{CarrierBag}}": { "type": "boolean" }
         """;
 
     internal static Dictionary<string, JsonElement> ReadSchema(ReaderCatalog catalog) => JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
@@ -363,7 +368,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["name", "quantity", "quantity_unit", "unit_cents", "total_cents", "kind", "result", "category", "discount_of"],
+                "required": ["name", "quantity", "quantity_unit", "unit_cents", "total_cents", "kind", "result", "category", "discount_of", "{{CarrierBag}}"],
                 "properties": {
                   "name": { "type": "string" },
                   "quantity": { "type": ["number", "null"] },
@@ -391,7 +396,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["line", "result", "category", "discount_of"],
+                "required": ["line", "result", "category", "discount_of", "{{CarrierBag}}"],
                 "properties": {
                   "line": { "type": "integer" },
                   {{AnswerFields(catalog)}}
@@ -409,7 +414,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
             var answer = JsonSerializer.Deserialize<Answer>(json);
             if (answer is null) return null;
             var lines = (answer.Lines ?? [])
-                .Select(l => new ReadLine(l.Name, l.Quantity, l.UnitCents, l.TotalCents, l.Kind, l.Result, l.Category, l.DiscountOf?.Said(), l.QuantityUnit))
+                .Select(l => new ReadLine(l.Name, l.Quantity, l.UnitCents, l.TotalCents, l.Kind, l.Result, l.Category, l.DiscountOf?.Said(), l.QuantityUnit, l.CarrierBag == true))
                 .ToList();
             return new ReadReceipt(answer.Merchant, answer.Date, answer.Currency, answer.TotalCents, lines, answer.Time, answer.Number);
         }
@@ -424,7 +429,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
         try
         {
             var answer = JsonSerializer.Deserialize<LinesAnswer>(json);
-            return answer?.Lines?.Select(l => new LineAnswer(l.Line, l.Result, l.Category, l.DiscountOf?.Said())).ToList();
+            return answer?.Lines?.Select(l => new LineAnswer(l.Line, l.Result, l.Category, l.DiscountOf?.Said(), l.CarrierBag == true)).ToList();
         }
         catch (JsonException)
         {
