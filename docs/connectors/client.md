@@ -25,7 +25,9 @@ in `sessionStorage` and the row carries none — it dies with the tab, and
 the card reads *sign in to sync on this device* next time. The bundle is
 never synced through spaces and never exported; the E2EE device sync
 ([architecture.md §7b](../architecture.md)) ferries it as ciphertext
-between the owner's devices.
+between the owner's devices. A sibling's fresher row is adopted for its
+bundle and session, not its memory: this device keeps the later
+`lastSyncAt` of the two and the older history either still owes (#730).
 
 ## The hub (`ConnectionsScreen`)
 
