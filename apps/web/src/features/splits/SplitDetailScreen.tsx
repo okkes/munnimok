@@ -79,11 +79,6 @@ function Notes({ detail, busy, onKeep }: Readonly<{ detail: SplitDetail; busy: b
           )}
         </div>
       )}
-      {split.state !== 'active' && (
-        <p className="mt-3 px-1 text-[12px] text-ink-4" data-testid="split-former-note">
-          {t(`splits.formerNote.${split.state}`)}
-        </p>
-      )}
       {split.status !== 'open' && (
         <p className="mt-3 px-1 text-[12px] text-ink-4" data-testid="split-closed-note">
           {t(`splits.closedNote.${split.status}`)}

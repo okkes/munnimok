@@ -8,7 +8,9 @@ using Munni.Api.Validation;
 
 namespace Munni.Api.Accounts;
 
-public sealed record RegisterFeedRequest(string FeedSpaceId, string AccountRef);
+/// FeedSpaceId: a receipt feed's own id; for a bank account the server names the feed, and an id sent must be one it could
+public sealed record RegisterFeedRequest(string? FeedSpaceId, string AccountRef);
+/// <summary>The feed the caller writes the account into; Owned is always true: the named feed is theirs to write.</summary>
 public sealed record RegisterFeedResponse(string FeedSpaceId, bool Owned);
 /// HistoryFrom is required, never silently unlimited; Type is the space's pick, else the account row's own type
 public sealed record AttachAccountRequest(string FeedSpaceId, string AccountId, string HistoryFrom, string? Type = null);
@@ -45,40 +47,49 @@ public static class AccountEndpoints
         group.MapDelete("/me/feeds/{feedSpaceId}", FeedDeletion.DeleteFeedAccount);
     }
 
+    // a statement names an IBAN, which proves nothing: the importer writes into the IBAN's feed only when they hold it
+    // uncapped or nobody does yet, otherwise into their own copy of the account. It names the feed and never refuses
+    // (a 409 told anyone that someone held the IBAN); a feed nobody holds any more is not claimed by naming it
     private static async Task<IResult> RegisterFeed(RegisterFeedRequest request, AppDbContext db, HttpContext http)
     {
         var me = http.GetUserId();
-        if (!FeedAccess.IsFeedShaped(request.FeedSpaceId))
-            return Results.BadRequest(new { error = "not a feed-shaped id" });
+        if (await db.Users.FindAsync(me) is not { } caller) return Results.Forbid();
+        var accountRef = ImportIds.Normalize(request.AccountRef);
+        var personal = ImportIds.PersonalFeedSpaceId(accountRef, caller.Sub);
+        var isAccount = AccountSourceBook.IsAccountFeed(accountRef);
+        var shared = isAccount ? ImportIds.FeedSpaceId(accountRef) : null;
+        var named = request.FeedSpaceId;
+        if (named is null ? !isAccount : named != personal && named != shared)
+            return Results.BadRequest(new { error = "the feed id is not one this account reference names for the caller" });
 
-        var existing = await db.FeedSpaces.FindAsync(request.FeedSpaceId);
-        if (existing is not null)
+        var feedId = shared is not null && await MayImportIntoAsync(db, me, shared) ? shared : personal;
+        var existing = await db.FeedSpaces.FindAsync(feedId);
+        if (existing is not null) return Results.Ok(new RegisterFeedResponse(feedId, true));
+
+        await AddFeedAsync(db, me, feedId, isAccount ? accountRef : request.AccountRef);
+        // only a statement import registers a bank account's feed, and into a feed it creates it writes the account's first row
+        if (isAccount)
         {
-            if (existing.OwnerUserId == me)
-                return Results.Ok(new RegisterFeedResponse(existing.Id, true));
-
-            // an ORPHANED feed (owner row gone) is claimable, else re-importing after a wipe 409s forever on one's own IBAN.
-            // a feed with a LIVING other owner stays a conflict, so a squatter never observes another user's data
-            var ownerAlive = await db.Users.AnyAsync(u => u.Id == existing.OwnerUserId);
-            if (ownerAlive)
-                return Results.Conflict(new { error = "feed registered by another user" });
-
-            existing.OwnerUserId = me;
-            if (!await db.SpaceMembers.AnyAsync(m => m.SpaceId == existing.Id && m.UserId == me))
-                db.SpaceMembers.Add(new SpaceMember { SpaceId = existing.Id, UserId = me, Role = SpaceRoles.Owner });
-            await db.SaveChangesAsync();
-            return Results.Ok(new RegisterFeedResponse(existing.Id, true));
+            var account = feedId == shared ? ImportIds.AccountId(accountRef) : ImportIds.ForkAccountId(accountRef, feedId);
+            await AccountSourceBook.RecordFileAsync(db, feedId, account, me, DateTimeOffset.UtcNow, http.RequestAborted);
         }
-
-        db.FeedSpaces.Add(new FeedSpace { Id = request.FeedSpaceId, OwnerUserId = me, AccountRef = request.AccountRef });
-        if (await db.Spaces.FindAsync(request.FeedSpaceId) is null)
-            db.Spaces.Add(new Space { Id = request.FeedSpaceId });
-        // owner membership lets the existing push path accept raw writes
-        if (!await db.SpaceMembers.AnyAsync(m => m.SpaceId == request.FeedSpaceId && m.UserId == me))
-            db.SpaceMembers.Add(new SpaceMember { SpaceId = request.FeedSpaceId, UserId = me, Role = SpaceRoles.Owner });
         await db.SaveChangesAsync();
-        return Results.Ok(new RegisterFeedResponse(request.FeedSpaceId, true));
+        return Results.Ok(new RegisterFeedResponse(feedId, true));
     }
+
+    private static async Task AddFeedAsync(AppDbContext db, Guid me, string feedId, string accountRef)
+    {
+        db.FeedSpaces.Add(new FeedSpace { Id = feedId, OwnerUserId = me, AccountRef = accountRef });
+        if (await db.Spaces.FindAsync(feedId) is null)
+            db.Spaces.Add(new Space { Id = feedId });
+        // owner membership lets the existing push path accept raw writes
+        if (!await db.SpaceMembers.AnyAsync(m => m.SpaceId == feedId && m.UserId == me))
+            db.SpaceMembers.Add(new SpaceMember { SpaceId = feedId, UserId = me, Role = SpaceRoles.Owner });
+    }
+
+    /// <summary>Nobody holds the IBAN's feed yet, or the caller does uncapped: a co-owner's import lands in the joint feed.</summary>
+    private static async Task<bool> MayImportIntoAsync(AppDbContext db, Guid me, string shared) =>
+        await db.FeedSpaces.FindAsync(shared) is null || await FeedAccess.IsFeedOwner(db, me, shared);
 
     private static async Task<IResult> MyFeeds(AppDbContext db, HttpContext http)
     {
@@ -87,8 +98,8 @@ public static class AccountEndpoints
             .Select(f => new MyFeedDto(f.Id, f.AccountRef))
             .ToListAsync();
         // #240: co-owned feeds are MINE too — the client sorts everything
-        // in this list under "assets", never "shared with me"
-        var coOwnedIds = db.FeedOwners.Where(o => o.UserId == me).Select(o => o.FeedSpaceId);
+        // in this list under "assets", never "shared with me"; a capped holding is read-only, so it is not one of them
+        var coOwnedIds = db.FeedOwners.Where(o => o.UserId == me && o.ReadCapSeq == null).Select(o => o.FeedSpaceId);
         var known = feeds.Select(f => f.FeedSpaceId).ToHashSet();
         var coOwned = await db.FeedSpaces.Where(f => coOwnedIds.Contains(f.Id))
             .Select(f => new MyFeedDto(f.Id, f.AccountRef))
@@ -187,11 +198,10 @@ public static class AccountEndpoints
         if (!SpaceRoles.CanWrite(myRole)) return SpaceRoles.ReadOnly();
 
         var link = await db.SpaceAccountLinks.FirstOrDefaultAsync(l => l.Id == linkId && l.SpaceId == spaceId);
-        if (link is not null)
-        {
-            db.SpaceAccountLinks.Remove(link);
-            await db.SaveChangesAsync();
-        }
+        if (link is null) return Results.Ok();
+        if (!await FeedAccess.MayDetachAsync(db, myRole, me, link.FeedSpaceId)) return Results.Forbid();
+        db.SpaceAccountLinks.Remove(link);
+        await db.SaveChangesAsync();
         return Results.Ok();
     }
 

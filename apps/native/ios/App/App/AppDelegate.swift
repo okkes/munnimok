@@ -41,9 +41,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         NotificationCenter.default.post(name: .capacitorDidFailToRegisterForRemoteNotifications, object: error)
     }
 
-    // quick actions reuse the munni:// deep-link path (deepLinkToPath accepts it in both channels)
+    // quick actions reuse the munni:// deep-link path (deepLinkToPath accepts it in both channels); the stamp lets the page
+    // follow one it missed from the launch url (the event dies with a reclaimed web process), and only once
     func application(_ application: UIApplication, performActionFor shortcutItem: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void) {
-        if let url = URL(string: "munni://\(shortcutItem.type)") {
+        let stamp = Int64(Date().timeIntervalSince1970 * 1000)
+        if let url = URL(string: "munni://\(shortcutItem.type)?at=\(stamp)") {
             _ = ApplicationDelegateProxy.shared.application(application, open: url, options: [:])
             completionHandler(true)
             return

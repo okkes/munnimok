@@ -295,8 +295,7 @@ public sealed class PersistentProfileTests(ShopApiFactory factory)
 
         var job = Db.LatestJob(factory, connected.Session);
 
-        Assert.NotNull(job.InputsJson);
-        Assert.Contains("54321", job.InputsJson, StringComparison.Ordinal);
+        Assert.Contains("54321", Db.InputsOf(factory, job).Values);
     }
 
     // only what the manifest declared is accepted: otherwise the manifest turns advisory on this flow

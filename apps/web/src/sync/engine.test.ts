@@ -25,6 +25,7 @@ vi.mock('@/lib/perf', () => ({
 }));
 import { DEFAULT_PAUSE_MS, PUSH_CHARS, SyncEngine } from './engine';
 import { cursorKey, drainPull } from './drain';
+import { READABLE_FROM_KEY } from './readableFrom';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
@@ -49,6 +50,8 @@ class InMemoryServer implements SyncBackend {
   rejectedSpaces = new Set<string>(); // 400s (a poisoned op) — never 403
   /** the pull (and the heads) answer with this status instead (429: the server's pause, 500: a fault) */
   pullStatus: number | null = null;
+  /** a push answers with this status instead */
+  pushStatus: number | null = null;
   retryAfterMs: number | undefined = undefined;
   headsCalls = 0;
   pulledSpaces: string[] = [];
@@ -61,6 +64,7 @@ class InMemoryServer implements SyncBackend {
   async push(spaceId: string, _clientId: string, ops: Op[]): Promise<PushResult> {
     this.pushAttempts.push(spaceId);
     this.denied(spaceId);
+    if (this.pushStatus !== null) throw new SyncHttpError(this.pushStatus, this.retryAfterMs);
     if (this.readerSpaces.has(spaceId)) throw new SyncHttpError(403);
     if (this.rejectedSpaces.has(spaceId)) throw new SyncHttpError(400);
     if (this.maxOpsPerPush !== null && ops.length > this.maxOpsPerPush) throw new SyncHttpError(413);
@@ -81,6 +85,15 @@ class InMemoryServer implements SyncBackend {
   /** old servers predate the nextSince cursor — the client must survive */
   omitNextSince = false;
   pullCalls = 0;
+  /** a feed the device's identity obtains only from a date: no transaction row dated before it is sent, nor any op of one */
+  readableFrom = new Map<string, string>();
+  /** a feed the identity also reads another way, up to this point in its log: nothing up to it is held back */
+  readsWholeUpTo = new Map<string, number>();
+  private hidden(spaceId: string, entity: string, entityId: string): boolean {
+    const from = this.readableFrom.get(spaceId);
+    const date = this.state.get(`${entity}:${entityId}`)?.date;
+    return entity === 'transaction' && !!from && typeof date === 'string' && date < from;
+  }
 
   async pull(spaceId: string, since: number): Promise<PullResult> {
     this.denied(spaceId);
@@ -88,9 +101,10 @@ class InMemoryServer implements SyncBackend {
     this.pullCalls++;
     this.pulledSpaces.push(spaceId);
     const all = this.ops.filter((o) => o.seq > since && o.spaceId === spaceId);
-    const page = all.slice(0, this.pageSize);
+    const read = all.slice(0, this.pageSize);
+    const page = read.filter((o) => o.seq <= (this.readsWholeUpTo.get(spaceId) ?? 0) || !this.hidden(spaceId, o.entity, o.entityId));
     this.opsServed += page.length;
-    const nextSince = page.length > 0 ? page.at(-1)!.seq : since;
+    const nextSince = read.length > 0 ? read.at(-1)!.seq : since;
     return {
       ops: page,
       latestSeq: this.lastSeq,
@@ -117,7 +131,7 @@ class InMemoryServer implements SyncBackend {
     const keys = [...this.state.keys()].filter((key) => this.rowSpace.get(key) === spaceId && (after === undefined || key > after)).sort((a, b) => (a < b ? -1 : 1));
     const page = keys.slice(0, this.snapshotPage);
     return {
-      rows: page.map((key) => {
+      rows: page.filter((key) => !this.hidden(spaceId, key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1))).map((key) => {
         const { fieldVersions, deleted: _deleted, ...data } = this.state.get(key)!;
         const at = key.indexOf(':');
         return { entity: key.slice(0, at), entityId: key.slice(at + 1), data, fieldVersions };
@@ -139,6 +153,8 @@ class InMemoryServer implements SyncBackend {
       spaceId,
       latestSeq: Math.max(0, ...this.ops.filter((o) => o.spaceId === spaceId).map((o) => o.seq)),
       role: this.readerSpaces.has(spaceId) ? 'reader' : 'owner',
+      ...(this.readableFrom.has(spaceId) ? { readableFrom: this.readableFrom.get(spaceId) } : {}),
+      ...(this.readsWholeUpTo.has(spaceId) ? { readsOlder: true } : {}),
     }));
   }
 }
@@ -442,6 +458,38 @@ describe('SyncEngine', () => {
     expect(server.headsCalls).toBe(heads + 1);
     expect(await a.db.outbox.count()).toBe(0);
     expect(a.engine.getStatus()).toBe('idle');
+  });
+
+  it('a push the server asks to pause (429) keeps every queued write, signs nobody out, and the writes land once the pause is over', async () => {
+    let w = 1_000_000;
+    let now = 0;
+    const a = device('devA', () => ++w, server, () => now);
+    dbs.push(a.db);
+    await a.repo.upsert('space', 's1', 's1', { name: 'Paced', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await a.engine.syncAll();
+    for (const n of [1, 2, 3]) await a.repo.upsert('account', 's1', `acc-${n}`, { name: `Account ${n}` });
+    const queued = await a.db.outbox.count();
+    expect(queued).toBeGreaterThan(0);
+    vi.mocked(reportError).mockClear();
+
+    server.pushStatus = 429;
+    server.retryAfterMs = 20_000;
+    await a.engine.syncAll();
+    expect(await a.db.outbox.count()).toBe(queued);
+    expect(a.engine.getStatus()).toBe('offline');
+    expect(reportError).not.toHaveBeenCalled();
+
+    server.pushStatus = null;
+    now += 21_000;
+    await a.engine.syncAll();
+    expect(await a.db.outbox.count()).toBe(0);
+    expect(a.engine.getStatus()).toBe('idle');
+
+    let wb = 2_000_000;
+    const b = device('devB', () => ++wb, server);
+    dbs.push(b.db);
+    await b.engine.syncAll();
+    expect((await b.db.accounts.toArray()).map((row) => row.name).sort()).toEqual(['Account 1', 'Account 2', 'Account 3']);
   });
 
   it('#569: a trigger that meets a running round is folded into one more round after it, never dropped', async () => {
@@ -869,6 +917,89 @@ describe('SyncEngine', () => {
     await a.engine.syncAll();
     expect(await a.db.meta.get('parkedOps_s1')).toBeUndefined();
     expect(await a.db.spaces.get('s1')).toBeUndefined();
+  });
+
+  it('a reader’s device follows the date the server reads a feed from: a later one drops the older rows it holds, an earlier one fetches the feed again from its start', async () => {
+    let wa = 1_000_000;
+    let wb = 2_000_000;
+    const a = device('devA', () => ++wa, server);
+    const b = device('devB', () => ++wb, server);
+    dbs.push(a.db, b.db);
+    await a.repo.upsert('account', 'feed-1', 'acc-1', { name: 'Shared ING' });
+    await a.repo.upsert('transaction', 'feed-1', 'tx-old', { accountId: 'acc-1', date: '2025-03-01', amountCents: -1200 });
+    await a.repo.upsert('transaction', 'feed-1', 'tx-new', { accountId: 'acc-1', date: '2026-11-20', amountCents: -3400 });
+    await a.engine.syncAll();
+    // fetched whole before the server named a date
+    await b.engine.syncAll();
+    expect(await b.db.transactions.get('tx-old')).toBeDefined();
+
+    server.readableFrom.set('feed-1', '2026-11-01');
+    await b.engine.syncAll();
+    expect(await b.db.transactions.get('tx-old')).toBeUndefined();
+    expect(await b.db.transactions.get('tx-new')).toBeDefined();
+    expect(await b.db.accounts.get('acc-1')).toBeDefined();
+
+    // the feed's head did not move; the earlier date alone fetches it again
+    server.readableFrom.set('feed-1', '2025-01-01');
+    await b.engine.syncAll();
+    expect((await b.db.transactions.get('tx-old'))?.amountCents).toBe(-1200);
+
+    server.readableFrom.set('feed-1', '2026-11-01');
+    await b.engine.syncAll();
+    expect(await b.db.transactions.get('tx-old')).toBeUndefined();
+    // made a contributor: the server names no date, and the whole feed comes again
+    server.readableFrom.delete('feed-1');
+    await b.engine.syncAll();
+    expect(await b.db.transactions.get('tx-old')).toBeDefined();
+  });
+
+  it('a device that reads a feed’s older rows another way keeps those when a date arrives, and gets nothing older past them', async () => {
+    let wa = 1_000_000;
+    let wb = 2_000_000;
+    const a = device('devA', () => ++wa, server);
+    const b = device('devB', () => ++wb, server);
+    dbs.push(a.db, b.db);
+    await a.repo.upsert('account', 'feed-1', 'acc-1', { name: 'Shared ING' });
+    await a.repo.upsert('transaction', 'feed-1', 'tx-held', { accountId: 'acc-1', date: '2025-03-01', amountCents: -1200 });
+    await a.engine.syncAll();
+    await b.engine.syncAll();
+    const heldUpTo = (await server.heads()).find((h) => h.spaceId === 'feed-1')?.latestSeq ?? 0;
+    await a.repo.upsert('transaction', 'feed-1', 'tx-old-later', { accountId: 'acc-1', date: '2025-04-01', amountCents: -800 });
+    await a.repo.upsert('transaction', 'feed-1', 'tx-new', { accountId: 'acc-1', date: '2026-11-20', amountCents: -3400 });
+    await a.engine.syncAll();
+
+    server.readableFrom.set('feed-1', '2026-11-01');
+    server.readsWholeUpTo.set('feed-1', heldUpTo);
+    await b.engine.syncAll();
+
+    expect((await b.db.transactions.get('tx-held'))?.amountCents).toBe(-1200);
+    expect(await b.db.transactions.get('tx-new')).toBeDefined();
+    expect(await b.db.transactions.get('tx-old-later')).toBeUndefined();
+  });
+
+  it('the first date a device hears for a feed fetches it again once: an older app never followed a date that moved earlier', async () => {
+    let wa = 1_000_000;
+    let wb = 2_000_000;
+    const a = device('devA', () => ++wa, server);
+    const b = device('devB', () => ++wb, server);
+    dbs.push(a.db, b.db);
+    await a.repo.upsert('account', 'feed-1', 'acc-1', { name: 'Shared ING' });
+    await a.repo.upsert('transaction', 'feed-1', 'tx-old', { accountId: 'acc-1', date: '2025-03-01', amountCents: -1200 });
+    await a.repo.upsert('transaction', 'feed-1', 'tx-mid', { accountId: 'acc-1', date: '2026-06-01', amountCents: -2300 });
+    await a.engine.syncAll();
+    await b.engine.syncAll();
+    // an older app's store: no date ever written, and a row it never got while the date stood later, its cursor at the head
+    await b.db.meta.delete(READABLE_FROM_KEY);
+    await b.db.transactions.delete('tx-mid');
+
+    server.readableFrom.set('feed-1', '2026-01-01');
+    await b.engine.syncAll();
+    expect((await b.db.transactions.get('tx-mid'))?.amountCents).toBe(-2300);
+    expect(await b.db.transactions.get('tx-old')).toBeUndefined();
+
+    server.pulledSpaces = [];
+    await b.engine.syncAll();
+    expect(server.pulledSpaces).not.toContain('feed-1');
   });
 
   it('feed data of a space the server no longer grants is purged (left-space ghost accounts)', async () => {

@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { LOCALES, useLang } from '@/i18n';
 import { useAttachableReceipts } from '@/application/connections';
 import { useProposedMatches, useTxReceiptEntry } from '@/application/receiptLinks';
-import { useReceiptOps } from '@/application/receipts';
+import { isTwin, useReceiptOps } from '@/application/receipts';
 import { useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/db/joined';
 import type { ReceiptRow } from '@/db/types';
@@ -10,8 +10,9 @@ import { autoReceiptFor } from '@/features/review/reviewReceipt';
 import { fmtCents } from '@/lib/money';
 import { txTitle } from '@/lib/text';
 import { InfoHint } from '@/ui/InfoHint';
-import { ReceiptCaptureRungs } from './ReceiptCapture';
+import { TwinNote } from './ReceiptDuplicate';
 import { ReceiptPickSheet } from './ReceiptPickSheet';
+import { ReceiptShotsStep, useKeepLabel, useReceiptShots } from './ReceiptShots';
 import { applyPick, attachedElsewhere, candidatesFor, describeTxFor, suggestionsFor } from './receiptPick';
 
 function ReceiptQueueStep({
@@ -28,6 +29,10 @@ function ReceiptQueueStep({
   const txs = useSpaceTransactions();
   const ops = useReceiptOps();
   const [busy, setBusy] = useState(false);
+  const shots = useReceiptShots();
+  const doneLabel = useKeepLabel();
+  // #726: a picture kept before stores nothing; this turn stays open with the receipt that holds it on offer
+  const [twin, setTwin] = useState<ReceiptRow | null>(null);
   const working = useRef(false);
   const proposal = (proposals ?? []).find((link) => link.proposedTxId === tx.id && !link.txId);
   const candidates = useMemo(() => candidatesFor(tx, attachable, proposal?.receiptId), [tx, attachable, proposal?.receiptId]);
@@ -36,18 +41,28 @@ function ReceiptQueueStep({
   const attached = entry?.data ?? null;
   const auto = proposal || attached ? null : autoReceiptFor(tx, candidates);
 
-  const answer = async (work: () => Promise<void>) => {
+  /** `work` answers false when this turn is not over after all */
+  const answer = async (work: () => Promise<boolean | void>) => {
     if (working.current) return;
     working.current = true;
     setBusy(true);
+    let done: boolean | void = true;
     try {
-      await work();
+      done = await work();
     } finally {
       working.current = false;
       setBusy(false);
     }
-    onAnswered();
+    if (done !== false) onAnswered();
   };
+  const keepPictures = (files: File[]) =>
+    answer(async () => {
+      const kept = await ops.attachPhoto(tx, files);
+      if (!isTwin(kept)) return true;
+      shots.clear();
+      setTwin(kept.twinOf);
+      return false;
+    });
   const pick = (row: ReceiptRow | null) =>
     answer(async () => {
       if (row && proposal?.receiptId === row.id) {
@@ -106,7 +121,14 @@ function ReceiptQueueStep({
       onPick={(row) => void pick(row)}
       context={context}
     >
-      <ReceiptCaptureRungs testIdPrefix="receipt-queue" busy={busy} onFile={(file) => void answer(async () => void (await ops.attachPhoto(tx, file)))} />
+      {twin && (
+        <TwinNote
+          twin={twin}
+          testIdPrefix="receipt-queue"
+          onUse={twin.id !== attached?.id && (attachable?.rows ?? []).some((row) => row.id === twin.id) ? () => void pick(twin) : undefined}
+        />
+      )}
+      <ReceiptShotsStep testIdPrefix="receipt-queue" shots={shots} busy={busy} doneLabel={doneLabel} onDone={(files) => void keepPictures(files)} />
     </ReceiptPickSheet>
   );
 }

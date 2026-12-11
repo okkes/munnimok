@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
-import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactions';
+import { useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import { useEvents } from '@/application/events';
 import { EventPickList } from '@/features/events/EventPickList';
@@ -25,9 +25,7 @@ import { applyHistoryMove } from '@/application/historyStart';
 import { catName, catParts, useCategories } from '@/features/categories/useCategories';
 import { localToday, useRecurrings } from '@/application/recurring';
 import { fmtCents, parseCents } from '@/lib/money';
-import { wouldOverpayCents } from '@/application/loanBalance';
-import { loanRemainingCents } from '@/domain/debts';
-import { cleanBankText } from '@/lib/text';
+import { loanOwedOf, wouldOverpayCents } from '@/application/loanBalance';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { Chip } from '@/ui/primitives';
 import { focusEntryMode, nextAmountEntry } from '@/lib/amountRegister';
@@ -43,7 +41,7 @@ import { Icon } from '@/ui/Icon';
 import { InfoHint } from '@/ui/InfoHint';
 import { Sheet } from '@/ui/Sheet';
 import { CatsSheet } from './PartCatsSheet';
-import { ReimburseLinkPicker } from './ReimburseLinkScreen';
+import { ReimburseLinkPicker, StagedLinkRows, linkEntriesFor } from './ReimburseLinkScreen';
 import type { PickedLink } from './ReimburseLinkScreen';
 import { useReimburseLinks } from './useReimburseLinks';
 import { minaSuggestedTx } from '@/features/mina/steps';
@@ -773,20 +771,13 @@ function useStagedReimbursements(args: {
     },
     write: (saved: SpaceTx) => {
       if (held.length === 0) return;
-      const expense = saved.amountCents < 0;
-      linkMany(
-        held.map((link) =>
-          expense
-            ? { expense: saved, credit: link.row, cents: link.cents, creditPartId: link.creditPartId }
-            : { expense: link.row, credit: saved, cents: link.cents, partId: link.partId },
-        ),
-      );
+      linkMany(linkEntriesFor(saved, undefined, held));
     },
   };
 }
 
 /** #693: a new payment larger than what its loan still owes says so before it is saved — an entry being edited
- *  already sits in that balance, and a balance correction pays nobody */
+ *  already sits in that balance, and a balance correction pays nobody. Nothing is said until the loan's rows are read */
 function loanOverNoteFor(
   t: TFunc,
   lang: Lang,
@@ -797,16 +788,17 @@ function loanOverNoteFor(
     cents: number | null;
     date: string;
     loan: (Parameters<typeof wouldOverpayCents>[0] & { name: string; currency: string }) | undefined;
+    rows: readonly SpaceTx[] | undefined;
   },
 ): string | undefined {
-  const { loan, cents } = entry;
-  if (entry.editing || entry.adjustment || !entry.isExpense || !loan || !cents) return undefined;
-  const over = wouldOverpayCents(loan, { amountCents: -cents, date: entry.date });
+  const { loan, cents, rows } = entry;
+  if (entry.editing || entry.adjustment || !entry.isExpense || !loan || !cents || !rows) return undefined;
+  const over = wouldOverpayCents(loan, { amountCents: -cents, date: entry.date }, rows);
   if (over <= 0) return undefined;
   return t('tx.loanWouldOverpay', {
     amount: fmtCents(over, loan.currency, lang),
     name: loan.name,
-    owed: fmtCents(loanRemainingCents(loan), loan.currency, lang),
+    owed: fmtCents(loanOwedOf(loan, rows), loan.currency, lang),
   });
 }
 
@@ -913,7 +905,9 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const adjustDelta = adjustDeltaFor(adjustment, adjustTarget, cents, adjustBase, isExpense);
   const adjustNoop = adjustTarget && adjustDelta === 0;
   const counterMissing = movementCounterMissing(adjustment, catId, linkedAccountId);
-  const loanOverNote = loanOverNoteFor(t, lang, { editing: !!tx, adjustment, isExpense, cents, date, loan: linkedAccount });
+  // #693: what the loan still owes reads its own rows too; only a new payment asks
+  const loanRows = useSpaceHistoryTransactions(!tx && !adjustment && (linkedAccount?.type === 'loan' || linkedAccount?.type === 'mortgage'));
+  const loanOverNote = loanOverNoteFor(t, lang, { editing: !!tx, adjustment, isExpense, cents, date, loan: linkedAccount, rows: loanRows });
   const zeroCounts = landsOnBalance(adjustment, adjustTarget);
   const noAmount = amountMissing(cents, zeroCounts);
   const formCurrency = accounts?.find((a) => a.id === effectiveAccount)?.currency ?? 'EUR';
@@ -1376,15 +1370,7 @@ function StoryRows({
             </span>
             <Icon name="chevron-right" size={18} color="var(--m-ink-4)" />
           </button>
-          {staged.map((link) => (
-            <div key={link.key} className="flex items-center gap-2 border-t border-line-2 py-1.5 pr-1 pl-12 text-[13px] text-ink-2" data-testid={`txform-reimb-staged-${link.row.id}`}>
-              <span className="min-w-0 flex-1 truncate">{cleanBankText(link.row.merchant)}</span>
-              <span className="m-num shrink-0">{fmtCents(link.cents, currency, lang)}</span>
-              <IconButton label={t('txform.reimbUnstage', { name: cleanBankText(link.row.merchant) })} testId={`txform-reimb-unstage-${link.row.id}`} onClick={() => onUnstage(link.key)}>
-                <Icon name="close" size={16} color="var(--m-ink-4)" />
-              </IconButton>
-            </div>
-          ))}
+          <StagedLinkRows staged={staged} currency={currency} testIdPrefix="txform-reimb" indentCls="pl-12" onUnstage={onUnstage} />
         </div>
       )}
       <FormBlockerNote show={canLinkReimb && !!note} text={note} testId="txform-reimb-note" />

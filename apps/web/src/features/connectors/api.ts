@@ -44,9 +44,14 @@ const POLL_TIMEOUT_MS = 20_000;
 const pollSignal = (): AbortSignal | undefined => (typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(POLL_TIMEOUT_MS) : undefined);
 
 /** a failed answer that is not the envelope (a validation problem, a bare 404) still speaks it */
-function envelopeOf(status: number, body: unknown): ErrorEnvelope {
+function envelopeOf(status: number, body: unknown, retryAfter: string | null): ErrorEnvelope {
   const error = (body as { error?: unknown } | null)?.error;
   if (error && typeof error === 'object' && 'code' in error) return error as ErrorEnvelope;
+  // munni's own limit answers without an envelope: a pause to wait out, never a failure for the bell
+  if (status === 429) {
+    const seconds = Number(retryAfter);
+    return { code: 'rate_limited', retriable: true, userAction: 'wait', messageKey: 'connect.error.rate_limited', retryAfterSeconds: Number.isFinite(seconds) && seconds > 0 ? seconds : null };
+  }
   if (status >= 500) return { code: 'provider_unavailable', retriable: true, userAction: 'retry', messageKey: 'connect.error.provider_unavailable' };
   const code = status === 404 ? 'unsupported_resource' : 'invalid_request';
   return { code, retriable: false, userAction: 'none', messageKey: `connect.error.${code}` };
@@ -59,7 +64,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<{ status: 
   // point must not file it as an unexpected server answer
   const response = await apiFetch(`${BASE}${path}`, { ...init, headers }, { expectStatuses: [503], partyAuth: true });
   const body = (await response.json().catch(() => null)) as T;
-  if (!response.ok) throw new ConnectorError(response.status, envelopeOf(response.status, body));
+  if (!response.ok) throw new ConnectorError(response.status, envelopeOf(response.status, body, response.headers.get('Retry-After')));
   return { status: response.status, body };
 }
 
@@ -111,7 +116,7 @@ export const connectorApi = {
     const response = await apiFetch(`${BASE}/providers`, { headers }, { expectStatuses: [503] });
     if (response.status === 304) return null;
     const body = (await response.json().catch(() => null)) as Catalogue | null;
-    if (!response.ok || !body) throw new ConnectorError(response.status, envelopeOf(response.status, body));
+    if (!response.ok || !body) throw new ConnectorError(response.status, envelopeOf(response.status, body, response.headers.get('Retry-After')));
     return { catalogue: body, etag: response.headers.get('ETag') };
   },
 
@@ -172,7 +177,7 @@ export const connectorApi = {
       { expectStatuses: [503] },
     );
     if (response.status === 204) return null;
-    if (!response.ok) throw new ConnectorError(response.status, envelopeOf(response.status, await response.json().catch(() => null)));
+    if (!response.ok) throw new ConnectorError(response.status, envelopeOf(response.status, await response.json().catch(() => null), response.headers.get('Retry-After')));
     const [width, height] = (response.headers.get('X-Live-Size') ?? '390x844').split('x').map(Number);
     // a relay that lost the sequence header hands back the caller's own mark: the view polls at its idle pace instead of
     // asking again at once (the storm of 2026-10-01)
@@ -193,7 +198,7 @@ export const connectorApi = {
       { headers: { 'X-Device-Class': deviceClass(), Accept: 'text/event-stream' }, signal },
       { expectStatuses: [503] },
     );
-    if (!response.ok) throw new ConnectorError(response.status, envelopeOf(response.status, await response.json().catch(() => null)));
+    if (!response.ok) throw new ConnectorError(response.status, envelopeOf(response.status, await response.json().catch(() => null), response.headers.get('Retry-After')));
     return response;
   },
 
@@ -231,12 +236,23 @@ export const connectorApi = {
     return { running: status === 202, job };
   },
 
-  /** always removes the binding; signs out at the party when a bundle rides along */
-  async disconnect(provider: string, sessionId: string, bundle?: string): Promise<{ loggedOut: boolean; jobId?: string; reason?: string }> {
+  /** hands a consent the relay fetches by itself over to it; nothing is fetched */
+  async custody(provider: string, connectionId: string, bundle: string): Promise<void> {
+    await call<null>(`/${provider}/custody`, json({ connectionId, bundle }));
+  },
+
+  /** always removes the binding; signs out at the party when a bundle rides along. The connection id reaches what a
+   *  connection whose sign-in had ended left on the relay: that sign-in took its binding along */
+  async disconnect(
+    provider: string,
+    sessionId: string,
+    bundle?: string,
+    connectionId?: string,
+  ): Promise<{ loggedOut: boolean; jobId?: string; reason?: string }> {
     return (
       await call<{ loggedOut: boolean; jobId?: string; reason?: string }>(`/${provider}/sessions/${sessionId}`, {
         method: 'DELETE',
-        body: JSON.stringify(bundle ? { bundle } : {}),
+        body: JSON.stringify({ ...(bundle ? { bundle } : {}), ...(connectionId ? { connectionId } : {}) }),
       })
     ).body;
   },

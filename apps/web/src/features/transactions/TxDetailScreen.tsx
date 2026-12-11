@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { useQuery } from '@/db/useQuery';
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { useLgViewport } from '@/lib/viewport';
-import { useSpaceAccount, useSpaceAccounts, useSpaceTransaction, useSpaceTransactions, useTxTransform } from '@/application/transactions';
+import { useSpaceAccount, useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransaction, useSpaceTransactions, useTxTransform } from '@/application/transactions';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { RecurringFormSheet, formFromTx } from '@/features/recurring/RecurringFormSheet';
 import { EventFormSheet } from '@/features/events/EventsScreen';
@@ -1124,8 +1124,8 @@ function PartSiblingRows({
   );
 }
 
-// write-through: the split is already complete; container-only facts (notes, reimbursements, receipts, delete)
-// stay on the whole transaction (#126)
+// write-through: the split is already complete; a part keeps its own note and reimbursements, the payment's receipt
+// is shown on every part, and delete stays on the whole transaction
 function PartDetailBody({
   tx,
   part,
@@ -1429,6 +1429,12 @@ function PartDetailBody({
         {partLinks.length === 0 && givenLinks.length === 0 && <div className="px-4 py-3" />}
       </div>
 
+      {/* a receipt is linked to the payment, never to a part: every part shows the one receipt, its lines file no part */}
+      <ReceiptSection tx={tx} />
+      <p className="mt-1 px-1 text-[11px] leading-snug text-ink-4" data-testid="tx-part-receipt-note">
+        {t('split.receiptWholeNote')}
+      </p>
+
       {/* a deliberate duplicate of the parent's bank facts: no trip to the container needed (#199) */}
       <DetailFacts tx={tx} givenOut={givenOutFor(tx, allTxs)} />
 
@@ -1641,10 +1647,11 @@ function DetailAccountBlock({
   const loanCount = readOnly ? null : loanCountOffer(tx, account, linkedAccount, peer);
   // #693: this payment took its loan past zero — said on the payment and on the loan's own leg of it
   const loanSide = [linkedAccount, account].find((candidate) => candidate?.type === 'loan' || candidate?.type === 'mortgage');
-  const ledger = useSpaceTransactions();
+  // every row of the loan, as its page reads them: one borrowed before the space's start is still owed
+  const ledger = useSpaceHistoryTransactions(!!loanSide);
   const overpaid = useMemo(() => {
-    if (!loanSide) return 0;
-    const by = overpaidByPayment(loanSide, ledger ?? []);
+    if (!loanSide || !ledger) return 0;
+    const by = overpaidByPayment(loanSide, ledger);
     return by.get(tx.id) ?? (tx.transferPeerId ? by.get(tx.transferPeerId) : undefined) ?? 0;
   }, [loanSide, ledger, tx.id, tx.transferPeerId]);
   // one-shot with a busy latch: the liveQuery re-emit that hides the offer trails the write; a double-tap applied the delta twice

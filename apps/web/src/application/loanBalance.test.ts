@@ -6,7 +6,18 @@ import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
 import { writeTxTransform } from '@/db/joined';
-import { applyLoanLinkDelta, countPreAnchorTx, countsTowardLoan, isPristineLoan, loanStepOf, overpaidByPayment, settlePristineLoans, wouldOverpayCents } from './loanBalance';
+import {
+  applyLoanLinkDelta,
+  countPreAnchorTx,
+  countsTowardLoan,
+  isPristineLoan,
+  loanOverpaidOf,
+  loanOwedOf,
+  loanStepOf,
+  overpaidByPayment,
+  settlePristineLoans,
+  wouldOverpayCents,
+} from './loanBalance';
 
 const SPACE = 's1';
 
@@ -108,17 +119,82 @@ describe('#693: a loan paid back beyond what it owed', () => {
   it('before a payment is linked: what it pays beyond what the loan still owes — nothing where the link moves nothing', () => {
     const owing = { ...loan, balanceCents: -80_000 };
     const pay = { amountCents: -150_000, date: '2026-11-24' };
-    expect(wouldOverpayCents(owing, pay)).toBe(70_000);
-    expect(wouldOverpayCents(owing, { ...pay, amountCents: -80_000 })).toBe(0);
-    expect(wouldOverpayCents({ ...owing, balanceCents: 0 }, { ...pay, amountCents: -1_000 })).toBe(1_000);
+    expect(wouldOverpayCents(owing, pay, [])).toBe(70_000);
+    expect(wouldOverpayCents(owing, { ...pay, amountCents: -80_000 }, [])).toBe(0);
+    expect(wouldOverpayCents({ ...owing, balanceCents: 0 }, { ...pay, amountCents: -1_000 }, [])).toBe(1_000);
     // money coming in is a draw; a mirrored pair moved the loan when it was made; an old row is inside the balance
-    expect(wouldOverpayCents(owing, { ...pay, amountCents: 150_000 })).toBe(0);
-    expect(wouldOverpayCents(owing, { ...pay, transferPeerId: 'leg' })).toBe(0);
-    expect(wouldOverpayCents(owing, { ...pay, date: '2026-05-01' })).toBe(0);
+    expect(wouldOverpayCents(owing, { ...pay, amountCents: 150_000 }, [])).toBe(0);
+    expect(wouldOverpayCents(owing, { ...pay, transferPeerId: 'leg' }, [])).toBe(0);
+    expect(wouldOverpayCents(owing, { ...pay, date: '2026-05-01' }, [])).toBe(0);
     // the bank keeps a fetched loan's balance; a card and an ordinary account are no loan to overpay
-    expect(wouldOverpayCents({ ...owing, source: 'connector' }, pay)).toBe(0);
-    expect(wouldOverpayCents({ ...owing, type: 'credit' }, pay)).toBe(0);
-    expect(wouldOverpayCents({ ...owing, type: 'savings' }, pay)).toBe(0);
+    expect(wouldOverpayCents({ ...owing, source: 'connector' }, pay, [])).toBe(0);
+    expect(wouldOverpayCents({ ...owing, type: 'credit' }, pay, [])).toBe(0);
+    expect(wouldOverpayCents({ ...owing, type: 'savings' }, pay, [])).toBe(0);
+  });
+});
+
+describe('#693: a loan created owing nothing, borrowed on its first day and repaid later', () => {
+  // typed as 0 on 1 Nov: what is dated that day or before never moved the balance, the repayments after it did
+  const loan = { id: 'loan9', type: 'loan' as const, source: 'manual' as const, balanceAsOf: '2026-11-01' };
+  // a linked payment and the loan's leg of it, as linking makes them
+  const pair = (id: string, date: string, amountCents: number) => [
+    { id, accountId: 'main', date, amountCents, linkedAccountId: 'loan9', transferPeerId: `m-${id}` },
+    { id: `m-${id}`, accountId: 'loan9', date, amountCents: -amountCents, linkedAccountId: 'main', transferPeerId: id },
+  ];
+  const borrowed = [...pair('borrow-a', '2026-10-28', 70_000), ...pair('borrow-b', '2026-11-01', 50_000)];
+
+  it('repaid to exactly zero: nothing was too much', () => {
+    const txs = [...borrowed, ...pair('repay-a', '2026-11-10', -60_000), ...pair('repay-b', '2026-11-24', -60_000)];
+    expect(loanOverpaidOf({ ...loan, balanceCents: 120_000 }, txs)).toBe(0);
+    expect(overpaidByPayment({ ...loan, balanceCents: 120_000 }, txs).size).toBe(0);
+  });
+
+  it('repaid more than it borrowed: only the excess, on the repayment that crossed zero', () => {
+    const txs = [...borrowed, ...pair('repay-a', '2026-11-10', -60_000), ...pair('repay-b', '2026-11-24', -80_000)];
+    expect(loanOverpaidOf({ ...loan, balanceCents: 140_000 }, txs)).toBe(20_000);
+    expect([...overpaidByPayment({ ...loan, balanceCents: 140_000 }, txs)]).toEqual([['m-repay-b', 20_000]]);
+  });
+
+  it('borrowed again after a repayment: that borrowing is owed too', () => {
+    // all 1,200 paid back on 10 Nov, 300 borrowed on 15 Nov (after the balance date, so it moved the balance), 400 paid back on 24 Nov
+    const before = [...borrowed, ...pair('repay-a', '2026-11-10', -120_000), ...pair('borrow-c', '2026-11-15', 30_000)];
+    expect(loanOwedOf({ ...loan, balanceCents: 90_000 }, before)).toBe(30_000);
+    expect(wouldOverpayCents({ ...loan, balanceCents: 90_000 }, { amountCents: -40_000, date: '2026-11-24' }, before)).toBe(10_000);
+    const txs = [...before, ...pair('repay-b', '2026-11-24', -40_000)];
+    expect([...overpaidByPayment({ ...loan, balanceCents: 130_000 }, txs)]).toEqual([['m-repay-b', 10_000]]);
+  });
+
+  it('before a repayment is filed: what the loan still owes counts what it borrowed', () => {
+    const owing = { ...loan, balanceCents: 0 };
+    expect(loanOwedOf(owing, borrowed)).toBe(120_000);
+    expect(wouldOverpayCents(owing, { amountCents: -60_000, date: '2026-11-10' }, borrowed)).toBe(0);
+    expect(wouldOverpayCents(owing, { amountCents: -130_000, date: '2026-11-10' }, borrowed)).toBe(10_000);
+  });
+
+  it('linked as munni links them: the borrowings leave the balance where it was typed, and nothing reads as too much', async () => {
+    const store = new DexieBackend(new MunniDB(`munni_loan693_${Math.random().toString(36).slice(2)}`));
+    const repo = new Repo(store, new HlcClock('l693'), { trackOutbox: false });
+    try {
+      await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
+      await repo.upsert('account', SPACE, 'loan9', { name: 'Loan from a friend', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 0, balanceAsOf: '2026-11-01' });
+      const linked = async (id: string, date: string, amountCents: number) => {
+        const catId = amountCents > 0 ? 'debtBorrowed' : 'loanRepayment';
+        await repo.upsert('transaction', SPACE, id, { accountId: 'main', date, amountCents, currency: 'EUR', merchant: 'A friend', catId, needsReview: 0 });
+        await writeTxTransform(repo, { id, spaceId: SPACE, feedSpaceId: undefined, needsReview: 0 }, { linkedAccountId: 'loan9' });
+      };
+      await linked('borrow-a', '2026-10-28', 70_000);
+      await linked('borrow-b', '2026-11-01', 50_000);
+      expect((await store.get('account', 'loan9'))?.balanceCents).toBe(0);
+      await linked('repay-a', '2026-11-10', -60_000);
+      await linked('repay-b', '2026-11-24', -60_000);
+      const stored = await store.get('account', 'loan9');
+      expect(stored?.balanceCents).toBe(120_000);
+      const txs = (await store.bySpace('transaction', SPACE)).filter((t) => t.deleted === 0);
+      expect(loanOverpaidOf(stored!, txs)).toBe(0);
+      expect(overpaidByPayment(stored!, txs).size).toBe(0);
+    } finally {
+      await store.destroy();
+    }
   });
 });
 

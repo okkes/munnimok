@@ -13,6 +13,8 @@ interface CapacitorGlobal {
   Plugins?: {
     App?: CapacitorPluginListener & {
       getInfo?: () => Promise<{ id?: string; build?: string; version?: string }>;
+      /** iOS: the last url the shell was opened with, for as long as the app process lives */
+      getLaunchUrl?: () => Promise<{ url?: string } | undefined>;
     };
     /** the platform auth session (AppDelegate.swift): a sheet the app can end itself */
     AuthSession?: {
@@ -140,9 +142,58 @@ export function closeInAppBrowser(): void {
   void plugins?.Browser?.close?.()?.catch(() => undefined);
 }
 
+/** the stamp of the last quick action followed; it outlives the page, which the shell may reload under it */
+const SHORTCUT_TAKEN_KEY = 'munni_shortcut_taken';
+/** screens a quick action opens afresh when it lands on them again (the scan screen's camera) */
+const ARRIVAL_TARGETS = new Set(['/scan']);
+
+const splitPath = (path: string): { route: string; params: URLSearchParams } => {
+  const [route, query = ''] = path.split('?');
+  return { route, params: new URLSearchParams(query) };
+};
+
+/** false when this quick action was followed already: the event and the launch url both tell of the same one */
+function takeShortcut(stamp: string): boolean {
+  try {
+    if (localStorage.getItem(SHORTCUT_TAKEN_KEY) === stamp) return false;
+    localStorage.setItem(SHORTCUT_TAKEN_KEY, stamp);
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+/** a quick action's hash route: an arrival target carries a stamp of its own, so landing on it again is a navigation too */
+function shortcutHash(route: string, params: URLSearchParams, stamp: string | null): string {
+  params.delete('at');
+  if (ARRIVAL_TARGETS.has(route)) params.set('at', stamp ?? String(Date.now()));
+  const query = params.toString();
+  return query ? `/#${route}?${query}` : `/#${route}`;
+}
+
+/** the hash route an app path (not a callback) opens; null for a quick action already followed */
+function hashTarget(path: string): string | null {
+  const { route, params } = splitPath(path);
+  const stamp = params.get('at');
+  if (!stamp && !ARRIVAL_TARGETS.has(route)) return `/#${path}`;
+  if (stamp && !takeShortcut(stamp)) return null;
+  return shortcutHash(route, params, stamp);
+}
+
+// the shell reloads a page whose process iOS reclaimed in the background, at the screen it showed, and a quick
+// action told to the dead page is lost with it; the launch url still holds it, stamped so it is followed once
+async function followMissedShortcut(): Promise<void> {
+  const launch = await capacitor()?.Plugins?.App?.getLaunchUrl?.().catch(() => undefined);
+  const path = launch?.url ? deepLinkToPath(launch.url) : null;
+  if (!path || !splitPath(path).params.get('at')) return;
+  const target = hashTarget(path);
+  if (target) globalThis.location.assign(target);
+}
+
 // both callback screens live OUTSIDE the hash router on real paths: a full navigation is the re-entry
 export function initDeepLinks(): void {
   if (!isNativeApp()) return;
+  void followMissedShortcut();
   const app = capacitor()?.Plugins?.App;
   app?.addListener?.('appUrlOpen', (data: { url?: string }) => {
     const url = data.url ?? '';
@@ -156,8 +207,12 @@ export function initDeepLinks(): void {
     }
     if (path.startsWith('/gc-callback')) closeInAppBrowser();
     // callbacks live on real paths; everything else (app shortcuts like munni://review) is a hash route
-    const realPath = path.startsWith('/auth-callback') || path.startsWith('/gc-callback');
-    globalThis.location.assign(realPath ? path : `/#${path}`);
+    if (path.startsWith('/auth-callback') || path.startsWith('/gc-callback')) {
+      globalThis.location.assign(path);
+      return;
+    }
+    const target = hashTarget(path);
+    if (target) globalThis.location.assign(target);
   });
 }
 

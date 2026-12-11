@@ -1,5 +1,13 @@
 import { v5 as uuidv5 } from 'uuid';
-import { accountLinkId, canonicalAccountId, feedSpaceId, importAccountId, txMetaId } from '@/domain/feedIds';
+import {
+  accountLinkId,
+  canonicalAccountId,
+  feedSpaceId,
+  forkAccountId,
+  forkTransactionId,
+  importAccountId,
+  txMetaId,
+} from '@/domain/feedIds';
 import type { ParsedStatement } from '@/lib/statements/parseStatement';
 import { predictTx } from '@/domain/predictCategory';
 import { cachedCatalog } from '@/sync/catalogSync';
@@ -10,6 +18,7 @@ import { defaultFamilyFor } from '@/domain/defaultAccounts';
 import { matchCounterAccount } from '@/domain/counterClue';
 import type { ClueAccount } from '@/domain/counterClue';
 import { movementCatFor } from '@/domain/txType';
+import { isImportedRow } from '@/domain/reconcile';
 import { walletForAutoLink } from '@/application/defaultAccounts';
 import { visibleAccounts, writeTxTransform } from '@/db/joined';
 import { DEFAULT_HISTORY_MONTHS, isoMonthsAgo } from '@/features/spaces/spaceDefaults';
@@ -27,6 +36,10 @@ export interface ImportPlanAccount {
   isNew: boolean;
   /** #204: whether this space already carries the account (imports never attach); absent on the merged offline path */
   attached?: boolean;
+  /** #238: the name of the account this space shows for the same bank account — the file was kept beside it */
+  besideName?: string;
+  /** whether the Accounts merge offer can take this file's rows: it pairs rows by the parser's own references */
+  mergeable?: boolean;
   txCount: number;
 }
 
@@ -103,6 +116,8 @@ interface EntryContext {
   batchId: string;
   /** uploader display name, frozen at import time */
   importedBy?: string;
+  /** the feed of the person's own copy of the account: its rows' ids carry it */
+  forkFeedId?: string;
 }
 
 async function uploaderName(store: StorageBackend): Promise<string | undefined> {
@@ -185,8 +200,9 @@ async function importEntry(ctx: EntryContext, entry: ParsedStatement['entries'][
 
 /** injected so the importer stays unit-testable and demo/offline identities can pass nothing */
 export interface FeedGateway {
-  /** the GRANTED id: the deterministic one, or the caller's personal fallback when someone else owns it (S1) */
-  register(preferredFeedId: string, accountRef: string): Promise<string>;
+  /** the feed the server names for the account: the IBAN's own while the caller holds it or nobody does, else the
+   *  caller's own copy — the answer never says which, and the import follows it */
+  register(accountRef: string): Promise<string>;
   attach(spaceId: string, feedSpaceId: string, accountId: string, historyFrom?: string, type?: AccountType): Promise<void>;
 }
 
@@ -290,7 +306,10 @@ async function importMerged(
   return { imported, skipped, accounts };
 }
 
+type Attachment = Pick<ImportPlanAccount, 'attached' | 'besideName'>;
+
 // #204: importing never attaches: joining a space is an explicit step; only an already attached account refreshes its link
+// #238: a space shows one account per bank account — a link naming another one (the bank's) is never taken over
 async function refreshExistingAttachment(
   repo: Repo,
   store: StorageBackend,
@@ -298,11 +317,16 @@ async function refreshExistingAttachment(
   spaceId: string,
   feedId: string,
   accountId: string,
-): Promise<boolean> {
+  iban: string,
+): Promise<Attachment> {
   const linkId = accountLinkId(spaceId, feedId);
   const existingLink = await store.get('accountLink', linkId);
-  if (existingLink?.deleted !== 0) return false;
-  if (existingLink.archived) return false;
+  if (existingLink?.deleted !== 0) return { attached: false };
+  if (existingLink.accountId !== accountId) {
+    const shown = await store.get('account', existingLink.accountId);
+    return { attached: false, besideName: existingLink.displayName || shown?.name || `Bank · ${iban.slice(-4)}` };
+  }
+  if (existingLink.archived) return { attached: false };
   const historyFrom =
     existingLink.historyFrom ?? (await store.get('space', spaceId))?.historyStartDate ?? isoMonthsAgo(DEFAULT_HISTORY_MONTHS);
   // the link's own type, else the account row's: the server keeps a type on every link
@@ -314,16 +338,43 @@ async function refreshExistingAttachment(
     historyFrom,
     ...(type ? { type } : {}),
   });
-  return true;
+  return { attached: true };
 }
 
-/** #311: a bank-fed row owning the canonical `acct:{iban}` id makes the import keep its own account */
+/** #311: a bank-fed row owning the canonical `acct:{iban}` id makes the import keep its own account; in the person's
+ *  own copy the ids carry the copy's feed, unless the copy already holds the canonical row from before they did */
 async function importTargetAccountId(store: StorageBackend, feedId: string, iban: string): Promise<string> {
   const canonicalId = canonicalAccountId(iban);
   const canonical = await store.get('account', canonicalId);
+  if (feedId !== feedSpaceId(iban)) return canonical?.spaceId === feedId ? canonicalId : forkAccountId(iban, feedId);
   const bankOwnsCanonical = canonical?.spaceId === feedId && canonical.deleted === 0 && canonical.source === 'connector';
   return bankOwnsCanonical ? importAccountId(iban) : canonicalId;
 }
+
+/** the statement's account in its feed: made when the feed has none, its balance moved when the statement's is the newer */
+async function keepFeedAccount(
+  repo: Repo,
+  feedId: string,
+  accountId: string,
+  account: { spaceId: string; balanceAsOf?: string; dataThroughDate?: string } | undefined,
+  stmt: ParsedStatement,
+  iban: string,
+): Promise<void> {
+  if (account?.spaceId !== feedId) await createStatementAccount(repo, feedId, accountId, stmt, iban);
+  else if (statementBalanceWins(account, stmt))
+    await repo.upsert('account', feedId, accountId, {
+      balanceCents: stmt.closingBalanceCents!,
+      ...(stmt.balanceAsOf ? { balanceAsOf: stmt.balanceAsOf } : {}),
+    });
+  // coverage only moves forward, so a just-recreated row is safe here
+  await stampCoverage(repo, feedId, accountId, account, stmt);
+}
+
+/** a file kept beside the bank's account says whether the Accounts merge offer can take its rows */
+const withMergeOffer = (attachment: Attachment, stmt: ParsedStatement): Attachment & Pick<ImportPlanAccount, 'mergeable'> =>
+  attachment.besideName === undefined
+    ? attachment
+    : { ...attachment, mergeable: stmt.entries.some((entry) => isImportedRow({ importRef: entry.ref })) };
 
 // raw facts go once into the account's feed space; the space gets the txMeta overlay, an accountLink only if attached (#204)
 async function importIntoFeeds(
@@ -345,23 +396,18 @@ async function importIntoFeeds(
   for (const stmt of statements) {
     if (emptyStatement(stmt)) continue;
     const iban = normalizeIban(stmt.iban);
-    const feedId = await feeds.register(feedSpaceId(iban), iban);
+    const feedId = await feeds.register(iban);
     const accountId = await importTargetAccountId(store, feedId, iban);
+    const forkFeedId = accountId === forkAccountId(iban, feedId) ? feedId : undefined;
 
     const account = await store.get('account', accountId);
-    if (account?.spaceId !== feedId) await createStatementAccount(repo, feedId, accountId, stmt, iban);
-    else if (statementBalanceWins(account, stmt))
-      await repo.upsert('account', feedId, accountId, {
-        balanceCents: stmt.closingBalanceCents!,
-        ...(stmt.balanceAsOf ? { balanceAsOf: stmt.balanceAsOf } : {}),
-      });
-    // coverage only moves forward, so a just-recreated row is safe here
-    await stampCoverage(repo, feedId, accountId, account, stmt);
+    await keepFeedAccount(repo, feedId, accountId, account, stmt, iban);
 
     let txCount = 0;
     const batchId = crypto.randomUUID();
     for (const entry of stmt.entries) {
-      if (await importFeedEntry({ repo, store, spaceId, accountId, iban, memory, keywordRules, counterCandidates, batchId, importedBy }, feedId, entry)) {
+      const ctx = { repo, store, spaceId, accountId, iban, memory, keywordRules, counterCandidates, batchId, importedBy, forkFeedId };
+      if (await importFeedEntry(ctx, feedId, entry)) {
         imported++;
         txCount++;
       } else {
@@ -370,14 +416,14 @@ async function importIntoFeeds(
       onProgress?.(imported + skipped);
     }
 
-    const attached = await refreshExistingAttachment(repo, store, feeds, spaceId, feedId, accountId);
+    const attachment = await refreshExistingAttachment(repo, store, feeds, spaceId, feedId, accountId, iban);
 
     accounts.push({
       iban: stmt.iban,
       accountId,
       accountName: account?.name ?? `Bank · ${iban.slice(-4)}`,
       isNew: !account,
-      attached,
+      ...withMergeOffer(attachment, stmt),
       txCount,
     });
   }
@@ -390,7 +436,7 @@ async function importFeedEntry(
   feedId: string,
   entry: ParsedStatement['entries'][number],
 ): Promise<boolean> {
-  const txId = uuidv5(`tx:${ctx.iban}:${entry.ref}`, IMPORT_NS);
+  const txId = ctx.forkFeedId ? forkTransactionId(ctx.iban, ctx.forkFeedId, entry.ref) : uuidv5(`tx:${ctx.iban}:${entry.ref}`, IMPORT_NS);
   if (await ctx.store.get('transaction', txId)) return false;
 
   await ctx.repo.upsert('transaction', feedId, txId, {

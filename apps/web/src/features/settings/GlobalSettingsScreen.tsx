@@ -31,6 +31,7 @@ import {
   writeLockConfig,
 } from '@/features/lock/lock';
 import { PinChallengeSheet } from '@/features/lock/PinChallengeSheet';
+import { openAccountSecurity } from '@/features/auth/accountPage';
 
 const LANGS: { code: Lang; labelKey: 'lang.en' | 'lang.nl' | 'lang.tr'; badge: string }[] = [
   { code: 'en', labelKey: 'lang.en', badge: 'EN' },
@@ -230,6 +231,16 @@ export function GlobalSettingsScreen() {
               title={t('devices.title')}
               sub={t('devices.rowSub')}
               onClick={() => void navigate({ to: '/devices' })}
+            />
+          )}
+          {/* the second steps live with the sign-in itself: the sign-in service's own account page sets them up */}
+          {identity?.kind === 'user' && (
+            <Row
+              testId="settings-security-row"
+              icon="shield-check-outline"
+              title={t('security.title')}
+              sub={t('security.rowSub')}
+              onClick={() => void openAccountSecurity(lang)}
             />
           )}
           <Row

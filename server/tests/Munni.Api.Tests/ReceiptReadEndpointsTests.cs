@@ -89,6 +89,8 @@ public class ReceiptReadEndpointsTests
     private static readonly string[] ThreeLines = ["Melk", " Mystery ", "Zegels"];
     private static readonly string[] OneBlank = ["Melk", " "];
     private static readonly object[] Categories = [new { id = "groceries", name = "Groceries" }, new { id = "household", name = "Household" }];
+    private static readonly string[] MadeUpLines = ["Steak Pack", "Bean Jar", "Crumb Tart"];
+    private static readonly object[] GroupedCategories = [new { id = "groceries", name = "Groceries" }, new { id = "groceryMeat", name = "Groceries › Meat" }];
 
     private static HttpClient ClientFor(ReceiptReadApiFactory factory, string sub, string? scope = null)
     {
@@ -143,12 +145,41 @@ public class ReceiptReadEndpointsTests
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await factory.CreateClient().PostAsJsonAsync("/receipts/read", new { images = new[] { Jpeg } })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, await Post(new { images = Array.Empty<string>() }));
-        Assert.Equal(HttpStatusCode.BadRequest, await Post(new { images = new[] { Jpeg, Jpeg, Jpeg, Jpeg, Jpeg } }));
+        Assert.Equal(HttpStatusCode.BadRequest, await Post(new { images = Enumerable.Repeat(Jpeg, ReceiptReadEndpoints.MaxPhotos + 1) }));
         foreach (var notAPhoto in NotPhotos)
         {
             Assert.Equal(HttpStatusCode.BadRequest, await Post(new { images = new[] { notAPhoto } }));
         }
         Assert.Equal(0, factory.Reader.Reads);
+    }
+
+    private static string JpegOf(int size, byte mark)
+    {
+        var bytes = new byte[size];
+        bytes[0] = 0xFF;
+        bytes[1] = 0xD8;
+        bytes[^1] = mark;
+        return "data:image/jpeg;base64," + Convert.ToBase64String(bytes);
+    }
+
+    /// <summary>#722: a long receipt photographed in parts is one reading of all its parts, in the order taken.</summary>
+    [Fact]
+    public async Task The_parts_of_one_long_receipt_are_read_together_in_order_and_count_as_one_read()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        var client = ClientFor(factory, "shopper");
+        var parts = Enumerable.Range(1, ReceiptReadEndpoints.MaxPhotos).Select(part => JpegOf(16, (byte)part)).ToArray();
+
+        Assert.Equal("ok", (await ReadAsync(client, parts)).GetProperty("state").GetString());
+        Assert.Equal([1, 2, 3, 4, 5, 6], factory.Reader.LastPhotos!.Select(photo => (int)photo.Bytes[^1]));
+        Assert.Equal(1, factory.Reader.Reads);
+
+        // each part may be large; together they stay under what one request to the provider may carry
+        var heavy = Enumerable.Range(1, 5).Select(part => JpegOf(4_300_000, (byte)part)).ToArray();
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/receipts/read", new { images = heavy, categories = Categories })).StatusCode);
+        Assert.Equal(1, factory.Reader.Reads);
+
+        Assert.Equal("Part 2 of 3 of the receipt:", ClaudeReceiptReader.PartLabel(1, 3));
     }
 
     [Fact]
@@ -283,6 +314,22 @@ public class ReceiptReadEndpointsTests
         Assert.Null(ReceiptReadCheck.Normalize(new ReadReceipt("Shop", null, null, 100, []), categories));
     }
 
+    /// <summary>#726: the time and the receipt's own number tell two equal purchases apart; what is neither is left out.</summary>
+    [Fact]
+    public void The_time_and_the_receipt_number_are_kept_only_when_they_are_one()
+    {
+        ReadCategory[] none = [];
+        ReadLine[] lines = [new("Melk", 1, 129, 129, "item", null)];
+        var read = ReceiptReadCheck.Normalize(new ReadReceipt("Shop", "2026-11-12", "EUR", 129, lines, "14:32:10", " 0042 / 1187 "), none)!;
+        Assert.Equal(("14:32", "0042/1187"), (read.Time, read.Number));
+        var vague = ReceiptReadCheck.Normalize(new ReadReceipt("Shop", null, null, 129, lines, "afternoon", "no number"), none)!;
+        Assert.Null(vague.Time);
+        Assert.Null(vague.Number);
+
+        var parsed = ClaudeReceiptReader.Parse("""{"merchant":"AH","date":"2026-11-12","time":"09:05","receipt_number":"T-7781","currency":"EUR","total_cents":129,"lines":[]}""")!;
+        Assert.Equal(("09:05", "T-7781"), (parsed.Time, parsed.Number));
+    }
+
     /// <summary>#710: a restaurant's service charge is a fee and a category of its own; no other line that is not a product is one.</summary>
     [Fact]
     public void A_fee_may_name_a_category_and_a_discount_or_a_deposit_may_not()
@@ -322,8 +369,9 @@ public class ReceiptReadEndpointsTests
         var reply = await response.Content.ReadFromJsonAsync<JsonElement>();
 
         Assert.Equal("ok", reply.GetProperty("state").GetString());
-        // an id the app did not offer counts for nothing
+        // an id the app did not offer counts for nothing: no category, and named as no answer — unlike a null, which is none fits
         Assert.Equal(["groceries", null, null], reply.GetProperty("categories").EnumerateArray().Select(id => id.GetString()).ToList());
+        Assert.Equal([1], reply.GetProperty("unanswered").EnumerateArray().Select(index => index.GetInt32()).ToList());
         Assert.Equal("Corner Shop", factory.Reader.LastMerchant);
         Assert.Equal(["Melk", "Mystery", "Zegels"], factory.Reader.LastNames);
         Assert.Equal(["groceries", "household"], factory.Reader.LastCategories!.Select(c => c.Id));
@@ -333,6 +381,22 @@ public class ReceiptReadEndpointsTests
         var tooShort = await (await client.PostAsJsonAsync("/receipts/categorise", new { names = MilkAndBread, categories = Categories })).Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("unavailable", tooShort.GetProperty("state").GetString());
         Assert.Equal(2, factory.Reader.Reads);
+    }
+
+    /// <summary>#724: a main as a whole is an entry of the list beside its subcategories; an id made up from the group is none.</summary>
+    [Fact]
+    public async Task A_main_offered_as_a_whole_comes_back_and_an_id_made_up_from_its_group_does_not()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        var client = ClientFor(factory, "shopper");
+        factory.Reader.Categorised = _ => ["groceryMeat", "groceries", "groceryPantry"];
+
+        var reply = await (await client.PostAsJsonAsync("/receipts/categorise", new { names = MadeUpLines, categories = GroupedCategories })).Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.Equal("ok", reply.GetProperty("state").GetString());
+        Assert.Equal(["groceryMeat", "groceries", null], reply.GetProperty("categories").EnumerateArray().Select(id => id.GetString()).ToList());
+        Assert.Equal([2], reply.GetProperty("unanswered").EnumerateArray().Select(index => index.GetInt32()).ToList());
+        Assert.Equal(["groceries", "groceryMeat"], factory.Reader.LastCategories!.Select(c => c.Id));
     }
 
     [Fact]
@@ -372,9 +436,13 @@ public class ReceiptReadEndpointsTests
         Assert.Equal("Shop: Corner Shop\nLines (number — name):\n0 — Melk\n1 — Brood\n", ClaudeReceiptReader.LineList("Corner Shop", ["Melk", "Brood"]));
         Assert.StartsWith("Shop: unknown\n", ClaudeReceiptReader.LineList(null, ["Melk"]));
 
-        // a line it skipped stays without a category, a number it invented is ignored
-        Assert.Equal(["groceries", null, "household"], ClaudeReceiptReader.ParseCategories(
-            """{"lines":[{"index":2,"category_id":"household"},{"index":0,"category_id":"groceries"},{"index":7,"category_id":"groceries"}]}""", 3));
+        // a line it skipped has no answer — unlike null, its "none fits" — and a number it invented is ignored
+        var laidOut = ClaudeReceiptReader.ParseCategories(
+            """{"lines":[{"index":2,"category_id":"household"},{"index":0,"category_id":"groceries"},{"index":7,"category_id":"groceries"}]}""", 3);
+        Assert.Equal(["groceries", "", "household"], laidOut);
+        var checkedAnswer = ReceiptReadCheck.Categories(laidOut, 3, [new("groceries", "Groceries"), new("household", "Household")])!;
+        Assert.Equal(["groceries", null, "household"], checkedAnswer.Ids);
+        Assert.Equal([1], checkedAnswer.Unanswered);
         Assert.Null(ClaudeReceiptReader.ParseCategories("no json", 3));
         Assert.Null(ClaudeReceiptReader.ParseCategories("{}", 3));
     }

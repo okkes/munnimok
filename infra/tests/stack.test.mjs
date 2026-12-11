@@ -12,14 +12,14 @@ const {
 } = await import('../modules/stack.mjs');
 test.after(() => fx.cleanup());
 
-test('services (#560): every host of a stack becomes a named service with the page to open; the api adds its docs; a host the names do not know keeps its key', () => {
+test('services (#560): every host of a stack becomes a named service with the page to open; a host the names do not know keeps its key', () => {
   const prod = loadStack('munni-nas-prod');
   const services = stackServices(prod);
-  assert.deepEqual(services.map((s) => s.key), ['web', 'admin', 'api', 'apiDocs', 'lab', 'connector', 'logto', 'logtoAdmin'].filter((k) => k !== 'connector' || prod.urls.connector));
+  assert.deepEqual(services.map((s) => s.key), ['web', 'admin', 'api', 'lab', 'connector', 'logto', 'logtoAdmin'].filter((k) => k !== 'connector' || prod.urls.connector));
   const byKey = Object.fromEntries(services.map((s) => [s.key, s]));
   assert.equal(byKey.web.url, `https://munni-prod-nas.${DOMAIN}`);
   assert.equal(byKey.api.url, `https://munni-prod-nas-api.${DOMAIN}/health`);
-  assert.equal(byKey.apiDocs.url, `https://munni-prod-nas-api.${DOMAIN}/scalar`);
+  assert.ok(!services.some((s) => s.url.endsWith('/scalar')), 'the api serves its reference in Development only, which no environment here runs');
   assert.equal(byKey.logto.url, `https://munni-prod-nas-logto.${DOMAIN}/oidc/.well-known/openid-configuration`);
   assert.equal(byKey.logtoAdmin.name, 'Logto console');
   assert.deepEqual(stackServices(loadStack('munni-nas-shared')).map((s) => s.name), ['GlitchTip', 'Vault', 'Control cockpit', 'pgAdmin']);

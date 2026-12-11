@@ -233,6 +233,64 @@ export async function applySignUpPolicy(stack, creds, { fetchImpl = localAwareFe
   return { inviteOnly, changed: true };
 }
 
+/** the claims the api ties a device to its sign-in by (server DeviceGrants.cs): disconnecting a device ends that grant only */
+export const TOKEN_CLAIMS_SCRIPT = `const getCustomJwtClaims = async ({ token }) => ({
+  munni_grant: token.grantId,
+  munni_session: token.sessionUid,
+});`;
+
+// every person's access token carries its grant and session; machine tokens (client credentials) get none.
+// the api (Auth__GrantClaim=required) demands them from the first token it sees carrying them: this step may run
+// before or after the deploy that brings that api
+export async function applyTokenClaims(stack, creds, { fetchImpl = localAwareFetch } = {}) {
+  const call = await client(stack, creds, fetchImpl);
+  const all = (await call('/configs/jwt-customizer')) ?? [];
+  const current = (Array.isArray(all) ? all : []).find((c) => c.key === 'jwt.accessToken')?.value;
+  if (current?.script === TOKEN_CLAIMS_SCRIPT) return { changed: false, replaced: false };
+  await call('/configs/jwt-customizer/access-token', { method: 'PUT', body: JSON.stringify({ script: TOKEN_CLAIMS_SCRIPT, environmentVariables: {} }) });
+  return { changed: true, replaced: Boolean(current) };
+}
+
+/** the second steps a person may add: an authenticator app, a passkey, and backup codes for a lost phone */
+export const MFA_FACTORS = ['Totp', 'WebAuthn', 'BackupCode'];
+// offered at sign-in and skippable; 'PromptOnlyAtSignInMandatory' would make it compulsory (sign-up stays closed)
+export const MFA_POLICY = 'PromptOnlyAtSignIn';
+export const PASSKEY_SIGN_IN = { enabled: true, showPasskeyButton: true, allowAutofill: true };
+// the account page app's Security row opens: only the second steps are shown there, nothing else of the profile
+export const ACCOUNT_FIELDS = { mfa: 'Edit', passkey: 'Edit' };
+
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// two-step verification and passkey sign-in, and Logto's own account page to set them up
+// the mfa object is written whole (Logto resets a field left out), so what is there stays
+export async function applyTwoStep(stack, creds, { fetchImpl = localAwareFetch } = {}) {
+  const call = await client(stack, creds, fetchImpl);
+  const exp = (await call('/sign-in-exp')) ?? {};
+  const mfa = { ...(exp.mfa ?? {}), factors: MFA_FACTORS, policy: MFA_POLICY };
+  const passkeySignIn = { ...(exp.passkeySignIn ?? {}), ...PASSKEY_SIGN_IN };
+  const signIn = !sameJson(exp.mfa, mfa) || !sameJson(exp.passkeySignIn, passkeySignIn);
+  if (signIn) await call('/sign-in-exp', { method: 'PATCH', body: JSON.stringify({ mfa, passkeySignIn }) });
+  const center = (await call('/account-center')) ?? {};
+  const fields = { ...(center.fields ?? {}), ...ACCOUNT_FIELDS };
+  const account = center.enabled !== true || !sameJson(center.fields, fields);
+  if (account) await call('/account-center', { method: 'PATCH', body: JSON.stringify({ enabled: true, fields }) });
+  return { changed: signIn || account, accountPage: `${stack.urls.logto}/account/security` };
+}
+
+// Logto locks a person per check: wrong passwords share one count, each second step keeps its own, all under this
+// one policy over a fixed hour. 5 is "a couple of tries" at a 6-digit code (3 of 1,000,000 accepted, at most 5 guesses
+// an hour); the same 5 wrong passwords lock that person's password sign-in too, which is why the closure is a quarter
+// of an hour: someone a guessing bot ran into waits no longer than that
+export const SENTINEL_POLICY = { maxAttempts: 5, lockoutDuration: 15 };
+
+export async function applyLockout(stack, creds, { fetchImpl = localAwareFetch } = {}) {
+  const call = await client(stack, creds, fetchImpl);
+  const exp = (await call('/sign-in-exp')) ?? {};
+  const changed = !sameJson(exp.sentinelPolicy, SENTINEL_POLICY);
+  if (changed) await call('/sign-in-exp', { method: 'PATCH', body: JSON.stringify({ sentinelPolicy: SENTINEL_POLICY }) });
+  return { changed, ...SENTINEL_POLICY };
+}
+
 export const CONNECTOR_SCOPE = 'connector:admin';
 
 export function connectorDefinitions(stack) {

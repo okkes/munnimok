@@ -1,6 +1,7 @@
-import { v7 as uuidv7 } from 'uuid';
+import { v5 as uuidv5, v7 as uuidv7 } from 'uuid';
+import { encodeHlc } from '@/sync/hlc';
 import type { HlcClock } from '@/sync/hlc';
-import { applyOp } from '@/sync/merge';
+import { DELETED_FIELD, applyOp } from '@/sync/merge';
 import type { Op, SyncEnvelope } from '@/sync/merge';
 import { reportError } from '@/lib/report';
 import { SpaceReadOnlyError } from '@/sync/spaceAccess';
@@ -19,12 +20,44 @@ export interface RepoOptions {
   readOnly?: (spaceId: string) => boolean;
   /** #505: the upkeep view — a write into a read-only space is skipped instead of refused */
   skipReadOnly?: boolean;
+  /** the derived view: stamps and op ids come from what a write replaces, not from the clock */
+  derive?: boolean;
 }
+
+const DERIVED_NS = '0b7c9d2e-6a41-4f6e-9c3b-2e8f5a7d1c64';
+/** below every stamp a device writes: a field nobody wrote yet is replaced from here */
+const FLOOR_STAMP = encodeHlc({ wallMs: 0, counter: 0, deviceId: 'derived' });
+
+function fingerprint(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.codePointAt(i) ?? 0;
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36).padStart(7, '0');
+}
+
+/** right behind the newest stamp among what the write replaces (its fields and the row's tombstone; a removal replaces
+ *  the whole row): ahead of what was seen, behind any later edit; the content's fingerprint orders two different writes
+ *  from the same state alike on every device */
+export function derivedStamp(fieldVersions: Readonly<Record<string, string>> | undefined, fields: Record<string, unknown>, deleted: boolean): string {
+  const keys = deleted ? Object.keys(fieldVersions ?? {}) : [...Object.keys(fields), DELETED_FIELD];
+  const replaced = keys.map((field) => fieldVersions?.[field]).filter((stamp): stamp is string => !!stamp);
+  const newest = replaced.reduce((max, stamp) => (stamp > max ? stamp : max), FLOOR_STAMP);
+  // behind a stamp that is itself derived: one more "~" in place of its fingerprint ("~" sorts after every character a
+  // fingerprint has), so a row carried and taken apart again and again keeps a stamp the server has room for
+  const [, clock, behind] = /^([^~]*)(~*)/.exec(newest) as RegExpExecArray;
+  return `${clock}${behind}~${fingerprint(JSON.stringify([fields, deleted]))}`;
+}
+
+/** the longest stamp the server takes */
+const STAMP_ROOM = 64;
 
 // the only write path to synced tables: every write merges via LWW and queues an outbox op,
 // so local and remote edits are one operation
 export class Repo {
   private upkeepView: Repo | null = null;
+  private derivedView: Repo | null = null;
 
   constructor(
     readonly store: StorageBackend,
@@ -46,6 +79,14 @@ export class Repo {
     if (this.options.skipReadOnly) return this;
     this.upkeepView ??= new Repo(this.store, this.clock, { ...this.options, skipReadOnly: true });
     return this.upkeepView;
+  }
+
+  /** for work every device may do on its own from the same synced rows: the same writes become the same ops, so a second
+   *  device changes nothing and the server keeps one; a person's later edit outranks every one of them */
+  derived(): Repo {
+    if (this.options.derive) return this;
+    this.derivedView ??= new Repo(this.store, this.clock, { ...this.options, derive: true });
+    return this.derivedView;
   }
 
   /** false: the write is skipped (upkeep); a refused one throws before anything changed */
@@ -129,11 +170,21 @@ export class Repo {
     deleted: boolean,
   ): Promise<void> {
     if (!this.admits(spaceId)) return;
-    const op = this.opFor(entity, spaceId, entityId, fields, deleted);
+    let changed = true;
     await this.store.transact([entity, 'outbox'], async () => {
-      await this.mergeLocal(op, deleted);
+      const op = this.options.derive ? await this.derivedOp(entity, spaceId, entityId, fields, deleted) : this.opFor(entity, spaceId, entityId, fields, deleted);
+      changed = await this.mergeLocal(op, deleted);
     });
-    this.options.onWrite?.();
+    if (changed) this.options.onWrite?.();
+  }
+
+  private async derivedOp(entity: EntityName, spaceId: string, entityId: string, fields: Record<string, unknown>, deleted: boolean): Promise<OutboxRow> {
+    const local = (await this.store.get(entity, entityId)) as SyncEnvelope | undefined;
+    const hlc = derivedStamp(local?.fieldVersions, fields, deleted);
+    // no room left behind that stamp: a refused op would hold up everything queued after it, so it is written as the
+    // ordinary edit it then is
+    if (hlc.length > STAMP_ROOM) return this.opFor(entity, spaceId, entityId, fields, deleted);
+    return { ...this.opFor(entity, spaceId, entityId, fields, deleted, hlc), opId: uuidv5(`${spaceId}|${entity}|${entityId}|${hlc}`, DERIVED_NS) };
   }
 
   private async mergeLocal(op: OutboxRow, deleted: boolean): Promise<boolean> {

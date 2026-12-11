@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { scratchPlatforms, DOMAIN } from './fixture.mjs';
 
 const fx = scratchPlatforms();
-const { renderStack, templatePlaceholders, sharedNet } = await import('../modules/render.mjs');
+const { renderStack, templatePlaceholders, sharedNet, GATE_ROUTES, GATE_AT_ONCE, GATE_RATE } = await import('../modules/render.mjs');
 const { loadStack, loadPlatform, savePlatform } = await import('../modules/stack.mjs');
 test.after(() => fx.cleanup());
 
@@ -93,8 +93,8 @@ test('shared stack in LAN mode: the family Caddy takes 443 and fronts every envi
     ].sort());
     assert.equal(proxyOf(caddy, `https://munni-prod-lcl.${d}`), 'web-prod:80');
     assert.equal(proxyOf(caddy, `https://munni-prod-lcl-api.${d}`), 'api-prod:8080');
-    assert.equal(proxyOf(caddy, `https://munni-prod-lcl-logto.${d}`), 'logto-prod:3201');
-    assert.equal(proxyOf(caddy, `https://munni-dev-lcl-logto-admin.${d}`), 'logto-dev:3302', 'each environment\'s Logto on its slot ports');
+    assert.equal(proxyOf(caddy, `https://munni-prod-lcl-logto.${d}`), 'logto-gate-prod:3201', 'the sign-in pages through the environment\'s gate, as on the NAS');
+    assert.equal(proxyOf(caddy, `https://munni-dev-lcl-logto-admin.${d}`), 'logto-gate-dev:3302', 'each environment\'s Logto on its slot ports');
     assert.equal(proxyOf(caddy, `https://glitchtip-lcl.${d}`), 'glitchtip:8000');
     assert.equal(proxyOf(caddy, `https://vault-lcl.${d}`), 'vaultwarden:80');
     assert.match(caddy, /header \/root\.crt Content-Type application\/x-x509-ca-cert/, 'the root certificate downloads as a certificate');
@@ -145,8 +145,8 @@ test('shared stack with no environment yet (mid create/delete): renders with the
 test('environment stack on nas: env-suffixed services with plain in-stack aliases, own Postgres + own Logto (public hostnames resolved via host-gateway), the api\'s CORS with the control cockpit when it powers it', () => {
   const { compose, env, stack } = render('munni-nas-prod');
   assert.match(compose, /^name: munni-nas-prod$/m);
-  assert.deepEqual(servicesOf(compose), ['postgres-prod', 'web-prod', 'admin-prod', 'lab-prod', 'api-prod', 'logto-prod']);
-  for (const [svc, alias] of [['postgres-prod', 'postgres'], ['web-prod', 'web'], ['admin-prod', 'admin'], ['lab-prod', 'lab'], ['api-prod', 'api'], ['logto-prod', 'logto']]) {
+  assert.deepEqual(servicesOf(compose), ['postgres-prod', 'web-prod', 'admin-prod', 'lab-prod', 'api-prod', 'logto-prod', 'logto-gate-prod']);
+  for (const [svc, alias] of [['postgres-prod', 'postgres'], ['web-prod', 'web'], ['admin-prod', 'admin'], ['lab-prod', 'lab'], ['api-prod', 'api'], ['logto-prod', 'logto'], ['logto-gate-prod', 'logto-gate']]) {
     assert.match(block(compose, svc), new RegExp(`aliases: \\[${alias}\\]`), `${svc} answers to "${alias}" inside the stack`);
     assert.match(block(compose, svc), /^      shared: \{\}$/m, `${svc} joins the platform's shared network`);
   }
@@ -169,8 +169,9 @@ test('environment stack on nas: env-suffixed services with plain in-stack aliase
   const api = envOf(block(compose, 'api-prod'));
   assert.equal(api.Auth__Authority, `https://munni-prod-nas-logto.${DOMAIN}/oidc`);
   assert.equal(api.Auth__Audience, `https://munni-prod-nas-api.${DOMAIN}`);
-  assert.deepEqual(Object.keys(api).filter((k) => k.startsWith('Auth__')), ['Auth__Authority', 'Auth__Audience', 'Auth__InviteOnly'], 'hosted: https-strict, metadata from the authority itself');
+  assert.deepEqual(Object.keys(api).filter((k) => k.startsWith('Auth__')), ['Auth__Authority', 'Auth__Audience', 'Auth__InviteOnly', 'Auth__GrantClaim'], 'hosted: https-strict, metadata from the authority itself');
   assert.equal(api.Auth__InviteOnly, '"false"', 'registration open unless features.inviteOnly says otherwise — the api reports the flag in /health capabilities (user 2026-10-07)');
+  assert.equal(api.Auth__GrantClaim, 'required', 'every person\'s token names its sign-in grant: a disconnected device is refused by it, whatever device name it sends');
   assert.equal(api.Web__Url, api.Cors__Origins__0, 'the api knows the web app by its own setting (the invitation link) - the first CORS origin');
   assert.deepEqual(corsOf(block(compose, 'api-prod')), [`https://munni-prod-nas.${DOMAIN}`, `https://munni-prod-nas-admin.${DOMAIN}`, `https://munni-prod-nas-lab.${DOMAIN}`, `https://control-nas.${DOMAIN}`, 'https://localhost', 'capacitor://localhost']);
   assert.equal(api.ConnectionStrings__Db, 'Host=postgres;Database=munni;Username=munni;Password=${POSTGRES_PASSWORD}');
@@ -182,7 +183,8 @@ test('environment stack on nas: env-suffixed services with plain in-stack aliase
   const logto = envOf(block(compose, 'logto-prod'));
   assert.deepEqual(logto, { TRUST_PROXY_HEADER: '"1"', DB_URL: 'postgres://munni:${POSTGRES_PASSWORD}@postgres:5432/logto', ENDPOINT: `https://munni-prod-nas-logto.${DOMAIN}`, ADMIN_ENDPOINT: `https://munni-prod-nas-logto-admin.${DOMAIN}`, PORT: '"3201"', ADMIN_PORT: '"3202"' });
   assert.deepEqual(under(block(compose, 'logto-prod'), 'extra_hosts'), [`- "munni-prod-nas-logto.${DOMAIN}:host-gateway"`, `- "munni-prod-nas-logto-admin.${DOMAIN}:host-gateway"`]);
-  assert.deepEqual(portsOf(block(compose, 'logto-prod')), ['3201:3201', '3202:3202']);
+  assert.deepEqual(portsOf(block(compose, 'logto-prod')), [], 'Logto is reached through its gate alone');
+  assert.deepEqual(portsOf(block(compose, 'logto-gate-prod')), ['3201:3201', '3202:3202'], 'DSM\'s proxy rules keep their ports: the gate answers on them now');
   assert.match(block(compose, 'logto-prod'), /db seed -- --swe && npm run alteration deploy latest && npm start/, 'seed before alteration');
   assert.match(render('munni-nas-prod').read('initdb/01-create-databases.sql'), /CREATE DATABASE logto;/);
   assert.match(env, /TEMPLATE — CI fills the placeholders from the GitHub environment "nas-prod"/);
@@ -196,15 +198,44 @@ test('environment stack on nas: env-suffixed services with plain in-stack aliase
   assert.equal(new Set(templatePlaceholders(stack)).size, templatePlaceholders(stack).length, 'each placeholder named once');
 
   const staging = render('munni-nas-staging');
-  assert.deepEqual(servicesOf(staging.compose), ['postgres-staging', 'web-staging', 'admin-staging', 'lab-staging', 'api-staging', 'logto-staging']);
+  assert.deepEqual(servicesOf(staging.compose), ['postgres-staging', 'web-staging', 'admin-staging', 'lab-staging', 'api-staging', 'logto-staging', 'logto-gate-staging']);
   assert.deepEqual(portsOf(block(staging.compose, 'web-staging')), ['8480:80']);
-  assert.deepEqual(portsOf(block(staging.compose, 'logto-staging')), ['3301:3301', '3302:3302']);
+  assert.deepEqual(portsOf(block(staging.compose, 'logto-gate-staging')), ['3301:3301', '3302:3302']);
   assert.equal(envOf(block(staging.compose, 'web-staging')).MUNNI_CHANNEL, 'staging');
   // a staging environment is the test ground: every trace, on the web app and the api alike
   assert.equal(envOf(block(staging.compose, 'web-staging')).MUNNI_TRACES_SAMPLE_RATE, '"1"');
   assert.equal(envOf(block(staging.compose, 'api-staging')).Sentry__TracesSampleRate, '"1"');
   assert.deepEqual(corsOf(block(staging.compose, 'api-staging')), [`https://munni-staging-nas.${DOMAIN}`, `https://munni-staging-nas-admin.${DOMAIN}`, `https://munni-staging-nas-lab.${DOMAIN}`, 'https://localhost', 'capacitor://localhost']);
   assert.match(staging.env, /^TAG=dev$/m);
+});
+
+// both read the caller's address for their limits: one that believed any X-Forwarded-For would let a caller choose it
+test('the api and the control plane believe a forwarded address only from the environment\'s own proxy: DSM\'s through the container\'s gateway on the NAS, the family Caddy in LAN mode, nobody on plain localhost', () => {
+  const trustedOf = (svc) => Object.entries(envOf(svc)).filter(([k]) => k.startsWith('TrustedProxies__')).map(([k, v]) => `${k}=${v}`);
+  const lclValues = { POSTGRES_PASSWORD: 'pg', CONNECTOR_SEAL_KEY_K1: 'seal', CONNECTOR_ENROLLMENT_HMAC: 'hmac', CONNECTOR_SUBJECT_SALT: 'salt', CONNECTOR_FLEET_CODE: 'AGNT-AAAA-BBBB' };
+  fx.writeEnv('nas', { env: 'staging', slot: 1, channel: 'dev', features: { android: true, connectors: true } });
+  fx.writeEnv('lcl', { env: 'dev', slot: 1, channel: 'dev', features: { connectors: true } });
+  try {
+    const nas = render('munni-nas-staging').compose;
+    assert.deepEqual(trustedOf(block(nas, 'api-staging')), ['TrustedProxies__0=gateway']);
+    assert.deepEqual(trustedOf(block(nas, 'connector-staging')), ['TrustedProxies__0=gateway']);
+
+    const plain = render('munni-lcl-dev', lclValues).compose;
+    assert.deepEqual(trustedOf(block(plain, 'api-dev')), [], 'browsers reach the published port straight');
+    assert.deepEqual(trustedOf(block(plain, 'connector-dev')), []);
+
+    fx.lanOn('192.168.1.50');
+    try {
+      const lan = render('munni-lcl-dev', lclValues).compose;
+      assert.deepEqual(trustedOf(block(lan, 'api-dev')), ['TrustedProxies__0=family-tls']);
+      assert.deepEqual(trustedOf(block(lan, 'connector-dev')), ['TrustedProxies__0=family-tls']);
+    } finally {
+      fx.lanOff();
+    }
+  } finally {
+    fx.writeEnv('nas', { env: 'staging', slot: 1, channel: 'dev', features: { android: true } });
+    fx.writeEnv('lcl', { env: 'dev', slot: 1, channel: 'dev' });
+  }
 });
 
 test('environment stack: features.inviteOnly reaches the api as Auth__InviteOnly — the policy itself lives in Logto (Bootstrap), the api only reports it (user 2026-10-07)', () => {
@@ -256,4 +287,58 @@ test('environment stack on lcl: in-network Logto metadata over http, CORS with t
   } finally {
     fx.lanOff();
   }
+});
+
+test('environment stack: the sign-in pages sit behind a gate that answers 429 to an address guessing passwords or codes — only the routes that check them count, everything else passes; its configuration travels inside the compose file', async () => {
+  const { compose, files } = render('munni-nas-prod');
+  assert.ok(!files.some((f) => /gate/.test(f)), 'no file beside the compose file: a deploy ships only what the default branch\'s workflow lists');
+  const gate = block(compose, 'logto-gate-prod');
+  assert.match(gate, /image: nginx:\d+\.\d+-alpine/, 'the gate image is pinned to a minor line');
+  assert.doesNotMatch(gate, /volumes:/, 'nothing is mounted');
+  assert.ok(gate.includes(`- printf '%s\\n' "$$GATE_CONF" > /etc/nginx/conf.d/default.conf && exec nginx -g 'daemon off;'`), 'the container writes its own configuration, then runs nginx');
+  assert.deepEqual(under(gate, 'depends_on'), ['logto-prod:']);
+
+  // the configuration as the container gets it: the block under GATE_CONF, its indent taken off and compose's "$$" read as "$"
+  const lines = gate.split('\n');
+  const from = lines.findIndex((l) => l.trim() === 'GATE_CONF: |') + 1;
+  const to = lines.findIndex((l, i) => i >= from && /^ {4}\S/.test(l));
+  const carried = lines.slice(from, to);
+  assert.ok(carried.every((l) => l === '' || l.startsWith('        ')), 'every line sits inside the block');
+  assert.ok(!carried.some((l) => /(^|[^$])\$([^$]|$)/.test(l)), 'no single "$" is left for compose to read as its own variable');
+  const conf = `${carried.map((l) => l.slice(8)).join('\n').replaceAll('$$', '$')}\n`;
+  assert.equal(GATE_AT_ONCE, 10);
+  assert.equal(GATE_RATE, '1r/m');
+  assert.match(conf, /limit_req zone=credentials burst=9 nodelay;/, 'ten at once: the request in rate plus nine more');
+  assert.match(conf, /limit_req_zone \$gate_key zone=credentials:10m rate=1r\/m;/);
+  assert.match(conf, /limit_req_status 429;/);
+  assert.match(conf, /real_ip_header X-Forwarded-For;\nreal_ip_recursive off;/, 'the last address the proxy appended, never one the client wrote');
+  assert.doesNotMatch(conf, /set_real_ip_from 0\.0\.0\.0/, 'only private hops are trusted to name the client');
+  const servers = conf.split(/^server \{$/m).slice(1);
+  assert.deepEqual(servers.map((s) => /listen (\d+);/.exec(s)?.[1]), ['3201', '3202']);
+  for (const s of servers) {
+    const port = /listen (\d+);/.exec(s)[1];
+    assert.ok(s.includes(`set $logto_upstream http://logto:${port};`), `port ${port} reaches Logto's own ${port}`);
+  }
+  assert.match(conf, /proxy_set_header Host \$http_host;/);
+  assert.doesNotMatch(conf, /proxy_set_header X-Forwarded-For/, 'Logto sees the forwarded headers exactly as before');
+  assert.match(conf, /"~\*\^nl" "Te veel inlogpogingen/);
+  assert.match(conf, /"~\*\^tr" "Ağınızdan çok fazla/);
+
+  // the map's patterns, read as the regular expressions nginx makes of them
+  const patterns = [...conf.matchAll(/^ {4}"~\*(.+)" 1;$/gm)].map((m) => new RegExp(m[1], 'i'));
+  assert.equal(patterns.length, GATE_ROUTES.length);
+  const counted = (line) => patterns.some((re) => re.test(line));
+  for (const line of [
+    'POST /api/experience/verification/password', 'POST /api/experience/verification/totp/verify', 'POST /api/experience/verification/backup-code/verify',
+    'POST /api/experience/verification/web-authn/authentication/verify', 'POST /api/experience/verification/sign-in-passkey/authentication/verify',
+    'POST /api/experience/verification/verification-code/verify', 'POST /api/experience/verification/mfa-verification-code/verify', 'POST /api/experience/verification/one-time-token/verify',
+    'POST /api/verifications/password', 'PUT /api/interaction', 'PATCH /api/interaction/identifiers', 'PUT /api/interaction/mfa',
+    'post /API/Experience/Verification/Password/',
+  ]) assert.ok(counted(line), `${line} counts`);
+  for (const line of [
+    'GET /sign-in', 'GET /oidc/.well-known/openid-configuration', 'POST /oidc/token', 'GET /oidc/jwks', 'GET /assets/index.js',
+    'PUT /api/experience', 'POST /api/experience/submit', 'POST /api/experience/verification/totp/secret', 'POST /api/experience/identification',
+    'GET /api/experience/verification/password', 'POST /api/experience/verification/password-reset', 'DELETE /api/interaction',
+  ]) assert.ok(!counted(line), `${line} passes untouched`);
+
 });

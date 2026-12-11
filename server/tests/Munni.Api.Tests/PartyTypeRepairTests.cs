@@ -25,12 +25,8 @@ public class PartyTypeRepairTests : IClassFixture<FeedsApiFactory>
         return client;
     }
 
-    /// <summary>valid uuid with version nibble 5 — feed-shaped, unique per call</summary>
-    private static string FeedId()
-    {
-        var g = Guid.NewGuid().ToString();
-        return g[..14] + '5' + g[15..];
-    }
+    /// <summary>A made-up IBAN per call; its feed is the one a first registration creates.</summary>
+    private static string Iban() => $"NL00TEST{Random.Shared.NextInt64(10_000_000_000):D10}";
 
     private static SyncOpDto Account(string feed, string id, params (string Name, string Value)[] fields) =>
         new(Guid.NewGuid().ToString("N"), feed, "account", id, fields.ToDictionary(f => f.Name, f => JsonSerializer.SerializeToElement(f.Value)), "000000100-0000-dev");
@@ -53,9 +49,10 @@ public class PartyTypeRepairTests : IClassFixture<FeedsApiFactory>
     [Fact]
     public async Task Accounts_a_party_typed_say_so_from_now_on_and_the_others_stay_the_space_s_choice()
     {
-        var feed = FeedId();
+        var iban = Iban();
+        var feed = ImportIds.FeedSpaceId(iban);
         var client = ClientFor($"partytype_{Guid.NewGuid():N}");
-        await client.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, "NL55INGB0123456781"));
+        await client.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, iban));
         var push = await client.PostAsJsonAsync($"/sync/{feed}/push", new PushRequest("dev1",
         [
             Account(feed, "loan", ("source", "connector"), ("provider", "ing-nl"), ("type", "loan")),

@@ -23,5 +23,8 @@
   },
   "devDependencies": {
     "patch-package": "^8.0.1"
+  },
+  "overrides": {
+    "tar": "^8.1.5"
   }
 }

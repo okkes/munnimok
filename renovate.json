@@ -62,9 +62,9 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "the platform stacks' Logto, GlitchTip and Vaultwarden images are pinned in a JS template the docker-compose manager cannot see — Logto has the same depName as the dev-source compose, so both bump in one PR; GlitchTip names its major only, so the next major is a PR that waits for approval instead of arriving with a deploy; Vaultwarden names its full version (#601)",
+      "description": "the platform stacks' Logto, GlitchTip, Vaultwarden and sign-in gate images are pinned in a JS template the docker-compose manager cannot see — Logto has the same depName as the dev-source compose, so both bump in one PR; GlitchTip names its major only, so the next major is a PR that waits for approval instead of arriving with a deploy; Vaultwarden names its full version (#601); the gate's nginx names its minor line on alpine",
       "managerFilePatterns": ["infra/modules/render.mjs"],
-      "matchStrings": ["image: (?<depName>svhd/logto):(?<currentValue>[0-9.]+)", "image: (?<depName>glitchtip/glitchtip):(?<currentValue>[0-9.]+)", "image: (?<depName>vaultwarden/server):(?<currentValue>[0-9.]+)"],
+      "matchStrings": ["image: (?<depName>svhd/logto):(?<currentValue>[0-9.]+)", "image: (?<depName>glitchtip/glitchtip):(?<currentValue>[0-9.]+)", "image: (?<depName>vaultwarden/server):(?<currentValue>[0-9.]+)", "image: (?<depName>nginx):(?<currentValue>[0-9.]+-alpine)"],
       "datasourceTemplate": "docker"
     }
   ]

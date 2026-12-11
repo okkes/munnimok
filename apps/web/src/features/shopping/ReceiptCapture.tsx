@@ -15,12 +15,19 @@ export function ReceiptCaptureRungs({
   busy,
   onFile,
   onConnections,
+  multiple = false,
+  more = false,
 }: Readonly<{
   testIdPrefix: string;
   busy: boolean;
+  /** once per picture, in the order picked */
   onFile: (file: File) => void;
   /** the stores door — absent where leaving would drop a flow (the review, the bulk walk) */
   onConnections?: () => void;
+  /** #722: the upload takes several files at once (the parts of a long receipt) */
+  multiple?: boolean;
+  /** #722: pictures are already taken — the rungs add another */
+  more?: boolean;
 }>) {
   const { t } = useLang();
   const webcam = useWebcamDoor();
@@ -34,24 +41,24 @@ export function ReceiptCaptureRungs({
   const take = () => (isNativeApp() ? viaNative('CAMERA') : cameraRef.current?.click());
   const upload = () => (isNativeApp() ? viaNative('PHOTOS') : uploadRef.current?.click());
   const picked = (input: HTMLInputElement) => {
-    const file = input.files?.[0];
+    const files = [...(input.files ?? [])];
     input.value = ''; // the same picture twice still reports a change
-    if (file) onFile(file);
+    for (const file of multiple ? files : files.slice(0, 1)) onFile(file);
   };
   return (
     <>
       <input ref={cameraRef} data-testid={id('file')} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => picked(e.currentTarget)} />
-      <input ref={uploadRef} data-testid={id('upload-file')} type="file" accept="image/*" className="hidden" onChange={(e) => picked(e.currentTarget)} />
+      <input ref={uploadRef} data-testid={id('upload-file')} type="file" accept="image/*" multiple={multiple} className="hidden" onChange={(e) => picked(e.currentTarget)} />
       <div className="flex gap-2">
         {phone && (
           <Button variant="outline" className="min-w-0 flex-1" data-testid={id('take-photo')} disabled={busy} onClick={take}>
-            <Icon name="camera-outline" size={16} />
-            {t('receipt.takePhoto')}
+            <Icon name={more ? 'camera-plus-outline' : 'camera-outline'} size={16} />
+            {t(more ? 'receipt.shots.takeMore' : 'receipt.takePhoto')}
           </Button>
         )}
         <Button variant="outline" className="min-w-0 flex-1" data-testid={id('upload')} disabled={busy} onClick={upload}>
           <Icon name="upload-outline" size={16} />
-          {t('receipt.upload')}
+          {t(more ? 'receipt.shots.uploadMore' : 'receipt.upload')}
         </Button>
         {!phone && webcam && (
           <Button variant="outline" className="min-w-0 flex-1" data-testid={id('webcam')} disabled={busy} onClick={() => setWebcamOpen(true)}>

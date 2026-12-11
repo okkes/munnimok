@@ -1,3 +1,4 @@
+import { ownPicture } from '@/lib/image';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@/db/useQuery';
 import { useNavigate, useParams } from '@tanstack/react-router';
@@ -243,8 +244,8 @@ export function GoalDetailScreen() {
         <HeroCard
           testId="goaldetail-hero"
           tile={
-            goal.picture ? (
-              <img src={goal.picture} alt="" className="h-12 w-12 shrink-0 rounded-2xl object-cover" data-testid="goal-cover" />
+            ownPicture(goal.picture) ? (
+              <img src={ownPicture(goal.picture)} alt="" className="h-12 w-12 shrink-0 rounded-2xl object-cover" data-testid="goal-cover" />
             ) : (
               <Tile size={48} icon={goal.icon ?? 'flag-outline'} />
             )

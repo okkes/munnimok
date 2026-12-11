@@ -290,8 +290,9 @@ function familyCaddyfile(shared) {
       site(`https://${env.host('api')}`, `api-${env.env}:8080`),
       // household agents dial the control plane from outside (#367); only an environment that runs connectors has the host
       env.hosts.connector ? site(`https://${env.host('connector')}`, `connector-${env.env}:8080`) : '',
-      site(`https://${env.host('logto')}`, `logto-${env.env}:${env.ports.logto}`),
-      site(`https://${env.host('logtoAdmin')}`, `logto-${env.env}:${env.ports.logtoAdmin}`),
+      // the sign-in pages through the environment's gate, as on the NAS
+      site(`https://${env.host('logto')}`, `logto-gate-${env.env}:${env.ports.logto}`),
+      site(`https://${env.host('logtoAdmin')}`, `logto-gate-${env.env}:${env.ports.logtoAdmin}`),
     ].join('')).join('');
     sites += envSites
       + site(`https://${shared.host('glitchtip')}`, 'glitchtip:8000')
@@ -304,6 +305,99 @@ function familyCaddyfile(shared) {
   return `{\n\tlocal_certs\n}\n${sites}`;
 }
 
+/** per client address: this many at once, then one a minute — ten quiet minutes give them all back */
+export const GATE_AT_ONCE = 10;
+export const GATE_RATE = '1r/m';
+
+// every Logto route that checks a password, a code, a passkey or a backup code — the Experience API, the older
+// interaction API (still served, PUT/PATCH) and the account page's re-verification; matched without case and with
+// a trailing slash, the way Logto's router matches them
+export const GATE_ROUTES = [
+  ['POST', '/api/experience/verification/(password|verification-code/verify|mfa-verification-code/verify|totp/verify|backup-code/verify|web-authn/authentication/verify|sign-in-passkey/authentication/verify|one-time-token/verify)'],
+  ['POST', '/api/verifications/(password|verification-code/verify)'],
+  ['PUT', '/api/interaction'],
+  ['PATCH', '/api/interaction/identifiers'],
+  ['PUT', '/api/interaction/mfa'],
+];
+
+const GATE_MESSAGES = {
+  nl: 'Te veel inlogpogingen vanaf je netwerk. Wacht een minuut en probeer het opnieuw.',
+  tr: 'Ağınızdan çok fazla oturum açma denemesi yapıldı. Bir dakika bekleyip tekrar deneyin.',
+  en: 'Too many sign-in attempts from your network. Wait a minute and try again.',
+};
+
+export function logtoGateConf(s) {
+  const routes = GATE_ROUTES.map(([method, path]) => `    "~*^${method} ${path}/?$" 1;`).join('\n');
+  const server = (port) => `
+server {
+    listen ${port};
+    location / {
+        limit_req zone=credentials burst=${GATE_AT_ONCE - 1} nodelay;
+        error_page 429 = @throttled;
+        # resolved per request: a recreated Logto container comes back under a new address
+        set $logto_upstream http://logto:${port};
+        proxy_pass $logto_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+    }
+    location @throttled {
+        default_type "application/json; charset=utf-8";
+        add_header Retry-After 60 always;
+        return 429 '{"code":"request.too_many_requests","message":"$gate_message"}';
+    }
+}
+`;
+  return `# ${s.stack} — RENDERED by infra/bootstrap.mjs (render.mjs logtoGateConf), do not edit by hand.
+# The gate in front of the environment's Logto: the routes that check a password, a code, a passkey or a backup
+# code take ${GATE_AT_ONCE} requests at once per client address, then one a minute (${GATE_RATE}); past that they answer 429.
+# Every other request (pages, assets, OIDC discovery, token and JWKS) passes untouched. X-Forwarded-* pass through.
+
+# the address the proxy in front saw: DSM's reverse proxy (or the family Caddy) appends it last to X-Forwarded-For
+# and reaches this container from a private docker address; a client's own X-Forwarded-For entries come before it
+set_real_ip_from 10.0.0.0/8;
+set_real_ip_from 172.16.0.0/12;
+set_real_ip_from 192.168.0.0/16;
+set_real_ip_from 127.0.0.0/8;
+set_real_ip_from fc00::/7;
+set_real_ip_from ::1;
+real_ip_header X-Forwarded-For;
+real_ip_recursive off;
+
+# an IPv6 client counts by its /64 when the address spells it out: one home network, however many addresses it rotates
+map $remote_addr $gate_client {
+    "~^(?<net64>[0-9a-f]{1,4}:[0-9a-f]{1,4}:[0-9a-f]{1,4}:[0-9a-f]{1,4}):" $net64;
+    default $remote_addr;
+}
+map "$request_method $uri" $gate_credential {
+    default 0;
+${routes}
+}
+# an empty key is never counted: only the credential checks share the client's allowance
+map $gate_credential $gate_key {
+    1 $gate_client;
+    default "";
+}
+map $http_accept_language $gate_message {
+    "~*^nl" "${GATE_MESSAGES.nl}";
+    "~*^tr" "${GATE_MESSAGES.tr}";
+    default "${GATE_MESSAGES.en}";
+}
+limit_req_zone $gate_key zone=credentials:10m rate=${GATE_RATE};
+limit_req_status 429;
+limit_req_log_level warn;
+
+resolver 127.0.0.11 valid=10s ipv6=off;
+server_tokens off;
+access_log off;
+client_max_body_size 16m;
+${server(s.ports.logto)}${server(s.ports.logtoAdmin)}`;
+}
+
+// inside the compose file a "$" is doubled, or compose would read nginx's variables as its own
+const gateConfBlock = (s) =>
+  logtoGateConf(s).trimEnd().split('\n').map((line) => (line ? `        ${line.replaceAll('$', '$$$$')}` : '')).join('\n');
+
 function pgadminServers(shared) {
   const server = (name, host, db = 'munni') => ({ Name: name, Group: `munni ${shared.platform}`, Host: host, Port: 5432, MaintenanceDB: db, Username: 'munni', SSLMode: 'prefer' });
   const servers = {};
@@ -312,6 +406,16 @@ function pgadminServers(shared) {
   servers[i] = server('glitchtip (shared)', 'glitchtip-db', 'glitchtip');
   return JSON.stringify({ Servers: servers }, null, 2);
 }
+
+/** the only peer whose X-Forwarded-For the api and the control plane believe: DSM's proxy reaches the published ports
+ * through the container's default gateway, LAN mode's is the family Caddy, plain localhost has none */
+export function trustedProxies(s) {
+  if (s.delivery === 'synology') return ['gateway'];
+  if (s.delivery === 'docker' && s.lan) return ['family-tls'];
+  return [];
+}
+
+const trustedProxyLines = (s) => trustedProxies(s).map((p, i) => `\n      TrustedProxies__${i}: ${p}`).join('');
 
 function corsOrigins(s) {
   const origins = [s.urls.web, s.urls.admin, s.urls.lab];
@@ -442,6 +546,9 @@ services:
       Auth__Audience: ${s.urls.api}
       # invitation-only sign-up (features.inviteOnly, user 2026-10-07): the api reports it in /health capabilities; the policy itself lives in Logto (Bootstrap)
       Auth__InviteOnly: "${s.features.inviteOnly ? 'true' : 'false'}"
+      # a person's token must name its sign-in grant. The api demands it from the first token it sees carrying one, so a
+      # deploy may come before the Bootstrap that puts Logto's token customizer in place
+      Auth__GrantClaim: required
       Web__Url: ${s.urls.web}
 ${corsOrigins(s).map((o, i) => `      Cors__Origins__${i}: ${o}`).join('\n')}
       Push__VapidPublicKey: \${PUSH_VAPID_PUBLIC_KEY:-}
@@ -456,7 +563,7 @@ ${corsOrigins(s).map((o, i) => `      Cors__Origins__${i}: ${o}`).join('\n')}
       Sentry__TracesSampleRate: "${s.tracing.sampleRate}"
       Logto__M2mAppId: \${LOGTO_M2M_APP_ID:-}
       Logto__M2mAppSecret: \${LOGTO_M2M_APP_SECRET:-}
-      BUILD_NUMBER: \${TAG}
+      BUILD_NUMBER: \${TAG}${trustedProxyLines(s)}
       Ocr__BaseUrl: http://ocr:8884${s.features.connectors ? `
       # the connector relay (#367): the control plane in-network, its audience, the machine app the logto module
       # writes back (until then the relay stays off and the api says why), the subject salt, the address household agents dial
@@ -465,7 +572,9 @@ ${corsOrigins(s).map((o, i) => `      Cors__Origins__${i}: ${o}`).join('\n')}
       Connectors__M2mAppId: \${CONNECTOR_M2M_APP_ID:-}
       Connectors__M2mAppSecret: \${CONNECTOR_M2M_APP_SECRET:-}
       Connectors__SubjectSalt: \${CONNECTOR_SUBJECT_SALT}
-      Connectors__AgentPublicUrl: ${s.urls.connector}/` : ''}
+      Connectors__AgentPublicUrl: ${s.urls.connector}/
+      # the stand-in banks and shops: people may connect them only where nobody's real ledger is; the lab reaches them everywhere
+      Connectors__OfferFixtures: "${s.appChannel === 'production' ? 'false' : 'true'}"` : ''}
     ports:
       - "${p.api}:8080"
     depends_on:
@@ -479,7 +588,7 @@ ${corsOrigins(s).map((o, i) => `      Cors__Origins__${i}: ${o}`).join('\n')}
       shared: {}
 ${s.features.connectors ? connectorService(s) : ''}${s.features.connectors ? pooledAgents(s) : ''}${s.features.connectors ? privateAgents(s) : ''}
   logto-${e}:
-    image: svhd/logto:1.43
+    image: svhd/logto:1.47
     restart: unless-stopped
     # SEED FIRST: alteration-before-seed on an empty db half-creates tables and seed --swe then skips forever
     entrypoint: ["sh", "-c", "npm run cli db seed -- --swe && npm run alteration deploy latest && npm start"]
@@ -494,15 +603,39 @@ ${s.features.connectors ? connectorService(s) : ''}${s.features.connectors ? poo
     extra_hosts:
       - "${s.host('logto')}:host-gateway"
       - "${s.host('logtoAdmin')}:host-gateway"`}
-    ports:
-      - "${p.logto}:${p.logto}"
-      - "${p.logtoAdmin}:${p.logtoAdmin}"
+    # no published port: the sign-in pages are reached through logto-gate-${e} alone
     depends_on:
       postgres-${e}:
         condition: service_healthy
     networks:
       default:
         aliases: [logto]
+      shared: {}
+
+  # guessing passwords and codes: past a short burst per client address the routes that check them answer 429
+  # for a while (GATE_CONF below); every other request passes untouched. Logto's ports are published here
+  logto-gate-${e}:
+    image: nginx:1.30-alpine
+    restart: unless-stopped
+    # the gate's configuration travels in this file: nothing beside it has to reach the host (a deploy started by an
+    # image build runs the workflow as the default branch has it, with that branch's list of files), and a changed
+    # configuration is a changed service, so compose up recreates the container to load it
+    environment:
+      GATE_CONF: |
+${gateConfBlock(s)}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - printf '%s\\n' "$$GATE_CONF" > /etc/nginx/conf.d/default.conf && exec nginx -g 'daemon off;'
+    ports:
+      - "${p.logto}:${p.logto}"
+      - "${p.logtoAdmin}:${p.logtoAdmin}"
+    depends_on:
+      logto-${e}:
+        condition: service_started
+    networks:
+      default:
+        aliases: [logto-gate]
       shared: {}
 
 volumes:
@@ -543,7 +676,7 @@ function connectorService(s) {
       # crash reports (2026-10-05): the connector project of this environment, shared with its agents
       Sentry__Dsn: \${CONNECTOR_SENTRY_DSN:-}
       Sentry__TracesSampleRate: "${s.tracing.sampleRate}"
-      BUILD_NUMBER: \${TAG}
+      BUILD_NUMBER: \${TAG}${trustedProxyLines(s)}
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/v1/health >/dev/null || exit 1"]
       interval: 10s

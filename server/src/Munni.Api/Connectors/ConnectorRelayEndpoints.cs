@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
+using FluentValidation;
 using Microsoft.AspNetCore.Cors;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
@@ -27,7 +28,10 @@ public sealed record ConnectorLoginRequest(
 
 public sealed record ConnectorAnswerRequest(string ChallengeId, string? Value = null);
 
-public sealed record ConnectorDisconnectRequest(string? Bundle = null);
+// ConnectionId: the app's own connection, which an ended sign-in no longer leaves a binding to find it by
+public sealed record ConnectorDisconnectRequest(string? Bundle = null, string? ConnectionId = null);
+
+public sealed record ConnectorCustodyRequest(string ConnectionId, string Bundle);
 
 public sealed record ConnectorEnrollmentRequest(string Name);
 
@@ -128,7 +132,7 @@ public static partial class ConnectorRelayEndpoints
         return Results.Ok(new
         {
             service = ConnectorJson.ToCamel(document["service"]),
-            providers = providers?.Count ?? 0,
+            providers = providers?.Count(p => OfferedToPeople(options, p)) ?? 0,
             householdAgents = !string.IsNullOrWhiteSpace(options.AgentPublicUrl),
         });
     }
@@ -147,9 +151,9 @@ public static partial class ConnectorRelayEndpoints
             http.Response.Headers.ETag = etag;
         }
         var view = ConnectorJson.ToCamel(document);
-        if (!options.OfferFixtures && view?["providers"] is JsonArray providers)
+        if (view?["providers"] is JsonArray providers)
         {
-            foreach (var fixture in providers.Where(IsFixture).ToList()) providers.Remove(fixture);
+            foreach (var fixture in providers.Where(p => !OfferedToPeople(options, p)).ToList()) providers.Remove(fixture);
         }
         return Results.Json(view);
     }
@@ -161,6 +165,9 @@ public static partial class ConnectorRelayEndpoints
     /// <summary>A stand-in party (#526): the manifest says so itself.</summary>
     internal static bool IsFixture(JsonNode? manifest) =>
         manifest is JsonObject node && node["fixture"] is JsonValue flag && flag.TryGetValue<bool>(out var fixture) && fixture;
+
+    // people only; the lab's bench and canaries reach every party through their own routes
+    internal static bool OfferedToPeople(ConnectorOptions options, JsonNode? manifest) => options.OfferFixtures || !IsFixture(manifest);
 
     // #524: the references the ingest keeps per person, so the app files an account under the connection that fetches it
     private static async Task<IResult> MyAccounts(HttpContext http, ConnectorRelay relay)
@@ -188,11 +195,11 @@ public static partial class ConnectorRelayEndpoints
     }
 
     private static async Task<IResult> Login(
-        string provider, ConnectorLoginRequest request, HttpContext http, ConnectorRelay relay, ConnectorOptions options, CancellationToken ct)
+        string provider, ConnectorLoginRequest request, HttpContext http, ConnectorRelay relay, ConnectorOptions options, ConnectorScheduleService schedule, CancellationToken ct)
     {
         var userId = http.GetUserId();
         // a stand-in party this environment does not offer is no party a person may sign in to (#526)
-        if (!options.OfferFixtures && IsFixture(await relay.Catalogue.ProviderAsync(relay.Client, provider, ct))) return UnknownSession(http);
+        if (!OfferedToPeople(options, await relay.Catalogue.ProviderAsync(relay.Client, provider, ct))) return UnknownSession(http);
         if (!relay.Budget.TrySpend(userId, ConnectorBudget.Login, out var retryAfter)) return BudgetExceeded(http, retryAfter);
 
         var subject = relay.Minter.For(userId);
@@ -221,12 +228,13 @@ public static partial class ConnectorRelayEndpoints
         var view = reply.Object;
         var sessionId = view.Text(SessionIdField) ?? throw new InvalidOperationException("the connector answered a login without a session id");
         var row = await BindAsync(relay.Db, userId, provider, request.ConnectionId, view, relay.Time, ct);
-        await KeepAsync(relay, provider, row, view, ct);
+        await KeepAsync(relay, schedule, provider, row, view, ct);
         FollowWhileRunning(relay.Bridge, userId, subject, provider, sessionId, view);
         return Results.Json(ConnectorJson.ToCamel(view), statusCode: (int)reply.Status);
     }
 
-    private static async Task<IResult> GetSession(string provider, string sessionId, HttpContext http, ConnectorRelay relay, CancellationToken ct)
+    private static async Task<IResult> GetSession(
+        string provider, string sessionId, HttpContext http, ConnectorRelay relay, ConnectorScheduleService schedule, CancellationToken ct)
     {
         var userId = http.GetUserId();
         var row = await OwnedAsync(relay.Db, userId, provider, sessionId);
@@ -237,7 +245,7 @@ public static partial class ConnectorRelayEndpoints
         if (!reply.IsSuccess) return await RelayOrForgetAsync(http, relay.Db, row, reply, ct);
 
         await TouchAsync(relay.Db, row, reply.Object, relay.Time, ct);
-        await KeepAsync(relay, provider, row, reply.Object, ct);
+        await KeepAsync(relay, schedule, provider, row, reply.Object, ct);
         FollowWhileRunning(relay.Bridge, userId, subject, provider, sessionId, reply.Object);
         return Results.Json(ConnectorJson.ToCamel(reply.Object));
     }
@@ -352,11 +360,18 @@ public static partial class ConnectorRelayEndpoints
         [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ConnectorDisconnectRequest? request,
         HttpContext http,
         ConnectorRelay relay,
+        ConnectorDisconnector disconnector,
         CancellationToken ct)
     {
         if (request?.Bundle is { Length: > ConnectorLoginRequest.BundleMaximumLength })
         {
             return Results.BadRequest(new { error = "bundle too large" });
+        }
+        // the body may be empty, which the shared validation filter refuses
+        var validator = http.RequestServices.GetRequiredService<IValidator<ConnectorDisconnectRequest>>();
+        if (request is not null && await validator.ValidateAsync(request, ct) is { IsValid: false } invalid)
+        {
+            return Results.ValidationProblem(invalid.ToDictionary());
         }
 
         var userId = http.GetUserId();
@@ -366,11 +381,12 @@ public static partial class ConnectorRelayEndpoints
             Body = new WireDisconnect(request?.Bundle),
         }, ct);
 
-        var row = await OwnedAsync(relay.Db, userId, provider, sessionId);
-        if (row is not null && (reply.IsSuccess || reply.Error?.Code is "unsupported_resource" or "session_expired"))
+        // the connection's account references go with the binding, or their reserved rows never settle
+        if (reply.IsSuccess || reply.Error?.Code is "unsupported_resource" or "session_expired")
         {
-            relay.Db.ConnectorSessions.Remove(row);
-            await relay.Db.SaveChangesAsync(ct);
+            var row = await OwnedAsync(relay.Db, userId, provider, sessionId);
+            if (row is not null) await disconnector.ForgetSessionAsync(row, ct);
+            else if (request?.ConnectionId is { } connectionId) await disconnector.ForgetConnectionAsync(userId, provider, connectionId, ct);
         }
 
         return reply.IsSuccess ? Results.Json(ConnectorJson.ToCamel(reply.Object)) : Relay(http, reply);
@@ -506,14 +522,23 @@ public static partial class ConnectorRelayEndpoints
     internal static bool KeepsBundle(JsonObject? manifest) =>
         manifest?.Text("secret_custody") is "agent" or "server";
 
+    // server custody is the open-banking aggregators, whose banks allow a handful of fetches per account a day:
+    // the relay's schedule alone fetches such a party and counts every run (BankFetchBudget)
+    internal static bool FetchedByServer(JsonObject? manifest) =>
+        manifest?.Text("secret_custody") is "server";
+
     /// <summary>The single delivery of a bundle, kept when — and only when — the provider's custody says the agent holds the secret.</summary>
-    private static async Task KeepAsync(ConnectorRelay relay, string provider, ConnectorSession row, JsonObject view, CancellationToken ct)
+    private static async Task KeepAsync(
+        ConnectorRelay relay, ConnectorScheduleService schedule, string provider, ConnectorSession row, JsonObject view, CancellationToken ct)
     {
         if (view.Text("bundle") is not { Length: > 0 } bundle) return;
-        if (!KeepsBundle(await relay.Catalogue.ProviderAsync(relay.Client, provider, ct))) return;
+        var manifest = await relay.Catalogue.ProviderAsync(relay.Client, provider, ct);
+        if (!KeepsBundle(manifest)) return;
         row.KeptBundle = bundle;
         row.LastScheduleError = null;
         await relay.Db.SaveChangesAsync(ct);
+        // the app does not fetch such a party: its first fetch is the scheduler's, now rather than within the hour
+        if (FetchedByServer(manifest)) schedule.Wake();
     }
 
     /// <summary>Records the state the connector reported; a session the connector no longer keeps is forgotten here too.</summary>

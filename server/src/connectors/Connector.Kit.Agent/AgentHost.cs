@@ -1,6 +1,7 @@
 #pragma warning disable S107 // the host is composed from its collaborators; the count is the number of them
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Net;
 using Connector.Kit.Adapters;
 using Connector.Kit.Agent.Browsing;
 using Connector.Kit.Agent.Execution;
@@ -376,6 +377,14 @@ public sealed class AgentHost : BackgroundService
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 return false;
+            }
+            catch (ControlPlaneException ex) when (ex.Status == HttpStatusCode.TooManyRequests)
+            {
+                // the control plane pauses every enrollment for a while after wrong codes from anyone: no verdict on ours
+                _logger.LogWarning(
+                    ex, "{Connection}: the control plane is pausing enrollments; retrying in {Backoff}", Name, backoff);
+                await SafeDelayAsync(backoff, ct).ConfigureAwait(false);
+                backoff = Next(backoff);
             }
             catch (ControlPlaneException ex) when (!ex.IsTransient)
             {

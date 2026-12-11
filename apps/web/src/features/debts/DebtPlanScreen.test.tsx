@@ -290,34 +290,30 @@ describe('Payoff planner (#413)', () => {
     await screen.findByTestId('debtplan-hero');
     await screen.findByTestId('debtplan-order-loan-card');
     expect(screen.getByTestId('debtplan-debt-by-loan-card-note').textContent).toMatch(/Pick a month/);
-    // #513: the month field keeps to its card on a phone: no native look, free to shrink, as wide as the fields beside it
-    for (const id of ['debtplan-debt-by-loan-card', 'debtplan-free-by']) {
-      const field = screen.getByTestId(id);
-      expect(field.className).toContain('appearance-none');
-      expect(field.className).toContain('min-w-0');
-      expect(field.className).toContain('w-full');
-      // its text sits in the middle of the field's height: iOS does that through the field's flex box
-      expect(field.className.split(' ')).toContain('items-center');
-      expect(field.className.split(' ')).not.toContain('block');
-    }
     // the card (€6,000 at 12%, €150 a month) paid off in about two years
     const now = new Date();
     const inMonths = (n: number) => {
       const d = new Date(now.getFullYear(), now.getMonth() + n, 1);
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     };
-    fireEvent.change(screen.getByTestId('debtplan-debt-by-loan-card'), { target: { value: inMonths(24) } });
+    // #513: a month list and a year list, which every browser has; desktop Safari has no month input
+    const pickMonth = (id: string, yyyymm: string) => {
+      const [year, month] = yyyymm.split('-');
+      fireEvent.change(screen.getByTestId(`${id}-month`), { target: { value: month } });
+      fireEvent.change(screen.getByTestId(`${id}-year`), { target: { value: year } });
+    };
+    pickMonth('debtplan-debt-by-loan-card', inMonths(24));
     await waitFor(() => expect(screen.getByTestId('debtplan-debt-by-loan-card-note').textContent).toMatch(/€[1-9][0-9.,]* extra a month gets it done by/));
     const extra = Number((screen.getByTestId('debtplan-debt-extra-loan-card') as HTMLInputElement).value);
     expect(extra).toBeGreaterThan(0);
     expect(screen.getByTestId('debtplan-debt-numbers-loan-card').textContent).toMatch(/Paid off.+24 months|Paid off.+2[0-3] months/);
-    fireEvent.change(screen.getByTestId('debtplan-debt-by-loan-card'), { target: { value: inMonths(240) } });
+    pickMonth('debtplan-debt-by-loan-card', inMonths(240));
     await waitFor(() => expect(screen.getByTestId('debtplan-debt-by-loan-card-note').textContent).toMatch(/No extra needed/));
     expect((screen.getByTestId('debtplan-debt-extra-loan-card') as HTMLInputElement).value).toBe('');
     fireEvent.click(screen.getByTestId('debtplan-debt-extra-chip-loan-card-5000'));
     await waitFor(() => expect(screen.getByTestId('debtplan-debt-by-loan-card-note').textContent).toMatch(/Pick a month/));
 
-    fireEvent.change(screen.getByTestId('debtplan-free-by'), { target: { value: inMonths(12) } });
+    pickMonth('debtplan-free-by', inMonths(12));
     await waitFor(() => expect(screen.getByTestId('debtplan-free-by-note').textContent).toMatch(/extra a month gets it done by/));
     expect(Number((screen.getByTestId('debtplan-extra') as HTMLInputElement).value)).toBeGreaterThan(0);
     expect(screen.getByTestId('debtplan-overall-numbers').textContent).toMatch(/Debt-free/);

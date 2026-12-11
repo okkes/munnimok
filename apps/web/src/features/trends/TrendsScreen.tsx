@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@/db/useQuery';
 import { LOCALES, useLang } from '@/i18n';
+import type { TranslationKey } from '@/i18n';
 import { useData } from '@/app/data';
 import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactions';
 import { localToday, useRecurrings } from '@/application/recurring';
@@ -13,12 +14,20 @@ import { convertCents } from '@/lib/rates';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Line } from '@/ui/charts/Line';
 import { Icon } from '@/ui/Icon';
+import { SlideSwitch } from '@/ui/SlideSwitch';
 import { CashflowTab } from './CashflowTab';
 import { RecurringTab } from './RecurringTab';
 import { SpendingTab } from './SpendingTab';
 
 /** the tab ids double as testids (`trends-view-<id>`): the tour and the guide captures anchor on them */
-type View = 'categories' | 'cashflow' | 'networth' | 'recurring';
+const VIEWS = ['categories', 'cashflow', 'networth', 'recurring'] as const;
+type View = (typeof VIEWS)[number];
+const VIEW_LABEL: Record<View, TranslationKey> = {
+  categories: 'trends.viewSpending',
+  cashflow: 'trends.viewCashflow',
+  networth: 'trends.viewNetworth',
+  recurring: 'trends.viewRecurring',
+};
 const PERIOD_COUNT = 12;
 const NONE: never[] = [];
 
@@ -70,14 +79,7 @@ export function TrendsScreen() {
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-8">
         <div className="mt-1 flex rounded-xl bg-bg-2 p-0.5">
-          {(
-            [
-              ['categories', t('trends.viewSpending')],
-              ['cashflow', t('trends.viewCashflow')],
-              ['networth', t('trends.viewNetworth')],
-              ['recurring', t('trends.viewRecurring')],
-            ] as const
-          ).map(([value, label]) => (
+          {VIEWS.map((value) => (
             <button
               key={value}
               data-testid={`trends-view-${value}`}
@@ -86,59 +88,60 @@ export function TrendsScreen() {
                 view === value ? 'bg-surface font-semibold text-ink shadow-sm' : 'bg-transparent text-ink-3'
               }`}
             >
-              {label}
+              {t(VIEW_LABEL[value])}
             </button>
           ))}
         </div>
 
-        <div key={view} className="m-fade">
-        {view === 'categories' && (
-          <SpendingTab
-            space={space}
-            periods={periods}
-            labels={labels}
-            txs={txs ?? NONE}
-            today={today}
-            currency={currency}
-            fmt={fmt}
-            inSpace={inSpace}
-          />
-        )}
-
-        {view === 'cashflow' && (
-          <CashflowTab
-            space={space}
-            periods={periods}
-            periodType={periodType}
-            periodDay={periodDay}
-            txs={txs ?? NONE}
-            accounts={accounts ?? NONE}
-            recurrings={recurrings ?? NONE}
-            today={today}
-            fmt={fmtBalance}
-            inSpace={inSpace}
-          />
-        )}
-
-        {view === 'recurring' && <RecurringTab space={space} txs={txs ?? NONE} recurrings={recurrings ?? NONE} today={today} currency={currency} fmt={fmt} />}
-
-        {view === 'networth' && (
-          <div className="mt-4 rounded-card border border-line bg-surface p-4">
-            <Line
-              testId="trends-worth-chart"
-              values={worth.map((point) => point.cents)}
+        {/* #540: the tabs change like a card's views; between switches the box follows its cards at once, they ease themselves */}
+        <SlideSwitch viewKey={view} index={VIEWS.indexOf(view)} heightEases="switch" testId="trends-views">
+          {view === 'categories' && (
+            <SpendingTab
+              space={space}
+              periods={periods}
               labels={labels}
-              color="var(--m-accent-deep)"
+              txs={txs ?? NONE}
+              today={today}
+              currency={currency}
+              fmt={fmt}
+              inSpace={inSpace}
             />
-            <div className="mt-2 flex items-baseline justify-between text-[11px] text-ink-4">
-              <span>{t('trends.worthNote')}</span>
-              <span className="m-num text-[13px] font-semibold text-ink" data-testid="trends-worth-now">
-                {fmtBalance(worth.at(-1)?.cents ?? 0)}
-              </span>
+          )}
+
+          {view === 'cashflow' && (
+            <CashflowTab
+              space={space}
+              periods={periods}
+              periodType={periodType}
+              periodDay={periodDay}
+              txs={txs ?? NONE}
+              accounts={accounts ?? NONE}
+              recurrings={recurrings ?? NONE}
+              today={today}
+              fmt={fmtBalance}
+              inSpace={inSpace}
+            />
+          )}
+
+          {view === 'recurring' && <RecurringTab space={space} txs={txs ?? NONE} recurrings={recurrings ?? NONE} today={today} currency={currency} fmt={fmt} />}
+
+          {view === 'networth' && (
+            <div className="mt-4 rounded-card border border-line bg-surface p-4">
+              <Line
+                testId="trends-worth-chart"
+                values={worth.map((point) => point.cents)}
+                labels={labels}
+                color="var(--m-accent-deep)"
+              />
+              <div className="mt-2 flex items-baseline justify-between text-[11px] text-ink-4">
+                <span>{t('trends.worthNote')}</span>
+                <span className="m-num text-[13px] font-semibold text-ink" data-testid="trends-worth-now">
+                  {fmtBalance(worth.at(-1)?.cents ?? 0)}
+                </span>
+              </div>
             </div>
-          </div>
-        )}
-        </div>
+          )}
+        </SlideSwitch>
       </div>
     </div>
   );

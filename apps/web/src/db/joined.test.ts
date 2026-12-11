@@ -6,7 +6,7 @@ import { accountLinkId, feedSpaceId, txMetaId } from '@/domain/feedIds';
 import { MunniDB } from './schema';
 import { Repo } from './repo';
 import { DexieBackend } from './backend';
-import { asSpaceAccount, visibleAccounts, visibleTransactions, writeTxTransform } from './joined';
+import { asSpaceAccount, historyTransactions, isShownRow, visibleAccounts, visibleTransactions, writeTxTransform } from './joined';
 
 let counter = 0;
 let db: MunniDB;
@@ -63,6 +63,24 @@ describe('feature B join layer', () => {
     expect(tx.merchant).toBe('Albert Heijn');
     expect(tx.txType).toBe('expense');
     expect(tx.needsReview).toBe(1);
+  });
+
+  it('a replaced row is hidden from every view, its space’s own rows and the full history alike, until the mark is cleared', async () => {
+    await seedFeed();
+    const store = new DexieBackend(db);
+    await repo.upsert('accountLink', SPACE, accountLinkId(SPACE, FEED), { feedSpaceId: FEED, accountId: 'acct1', historyFrom: '2026-01-01' });
+    await repo.upsert('transaction', SPACE, 'own1', { accountId: 'cash', date: '2026-07-02', amountCents: -500, currency: 'EUR', merchant: 'Kiosk', needsReview: 0 });
+    await repo.upsert('transaction', SPACE, 'own2', { accountId: 'cash', date: '2026-07-02', amountCents: -500, currency: 'EUR', merchant: 'KIOSK', needsReview: 0 });
+    await repo.upsert('transaction', FEED, 'raw1', { replacedBy: 'raw2' });
+    await repo.upsert('transaction', SPACE, 'own1', { replacedBy: 'own2' });
+
+    const ids = async () => (await visibleTransactions(store, SPACE)).map((t) => t.id).sort((a, b) => a.localeCompare(b));
+    expect(await ids()).toEqual(['own2', 'raw2']);
+    expect((await historyTransactions(store, SPACE)).map((t) => t.id).sort((a, b) => a.localeCompare(b))).toEqual(['own2', 'raw2']);
+    expect(isShownRow({ deleted: 0, replacedBy: null })).toBe(true);
+
+    await repo.upsert('transaction', FEED, 'raw1', { replacedBy: null });
+    expect(await ids()).toEqual(['own2', 'raw1', 'raw2']);
   });
 
   it('a pending (reserved) feed transaction is visible but never review material', async () => {

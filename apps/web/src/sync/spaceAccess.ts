@@ -10,6 +10,11 @@ export const UNSAVED_UNDONE_KEY = 'unsavedUndone';
 
 const ROLES: ReadonlySet<string> = new Set<SpaceRole>(['owner', 'contributor', 'reader']);
 
+/** the server's rule for taking an account or a shop out of a space: an owner any, a contributor only one they hold
+ *  (their own data stays theirs to withdraw), a reader none; a space the server never named is this identity's own */
+export const mayDetach = (role: SpaceRole | undefined, holdsFeed: boolean): boolean =>
+  role === undefined || role === 'owner' || (role === 'contributor' && holdsFeed);
+
 // #505: thrown by the Repo before the row changes or an op is queued: the server would refuse the push, and a change
 // kept only here would show the reader something no other member sees
 export class SpaceReadOnlyError extends Error {

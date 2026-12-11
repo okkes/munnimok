@@ -1,4 +1,7 @@
 import type { AccountRow, TransactionRow } from '@/db/types';
+import { daysApart, fitsMatch, matchRows, titleLikeness } from './rowMatch';
+
+export { titleLikeness } from './rowMatch';
 
 // #547: "your entry" is a hand-typed transaction on an account the bank or a statement fills: it counts until the bank's own
 // transaction arrives, then links to it; nothing here reads or writes storage
@@ -6,9 +9,7 @@ import type { AccountRow, TransactionRow } from '@/db/types';
 type Entry = Pick<TransactionRow, 'id' | 'accountId' | 'date' | 'amountCents' | 'merchant' | 'titleOverride' | 'bankTxId' | 'noBankTxIds' | 'deleted'>;
 type BankTx = Pick<TransactionRow, 'id' | 'accountId' | 'date' | 'amountCents' | 'merchant' | 'description' | 'deleted'>;
 
-/** the bank's date may lie this many days from the entry's for the two to be linked without asking */
-export const AUTO_LINK_DAYS = 2;
-/** …and this many for the pair to be offered */
+/** the bank's date may lie this many days from the entry's for the pair to be offered */
 export const SUGGEST_DAYS = 7;
 /** an offered pair may differ this share in amount (a tip, a rounded exchange rate) */
 export const SUGGEST_AMOUNT_SHARE = 0.02;
@@ -16,31 +17,15 @@ export const SUGGEST_AMOUNT_SHARE = 0.02;
 export const PASSED_DAYS = 2;
 
 const DAY_MS = 86_400_000;
-const daysApart = (a: string, b: string): number => Math.abs(Math.round((Date.parse(a) - Date.parse(b)) / DAY_MS));
 const daysAfter = (later: string, earlier: string): number => Math.round((Date.parse(later) - Date.parse(earlier)) / DAY_MS);
-
-const wordsOf = (text: string | undefined): string[] =>
-  (text ?? '')
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter((word) => word.length > 1);
-
-export function titleLikeness(a: string | undefined, b: string | undefined): number {
-  const left = new Set(wordsOf(a));
-  const right = new Set(wordsOf(b));
-  if (left.size === 0 || right.size === 0) return 0;
-  let shared = 0;
-  for (const word of left) if (right.has(word)) shared += 1;
-  return shared / Math.min(left.size, right.size);
-}
 
 const titleOf = (entry: Entry): string => entry.titleOverride || entry.merchant;
 const bankTitle = (bank: BankTx): string => `${bank.merchant} ${bank.description ?? ''}`;
 const sameWay = (a: number, b: number): boolean => a < 0 === b < 0;
 const refused = (entry: Entry, bank: BankTx): boolean => entry.noBankTxIds?.includes(bank.id) === true;
 
-export const fitsExactly = (entry: Entry, bank: BankTx): boolean =>
-  entry.accountId === bank.accountId && entry.amountCents === bank.amountCents && daysApart(entry.date, bank.date) <= AUTO_LINK_DAYS;
+/** what the shared matcher would take for one payment: linked without asking when nothing else fits as well */
+export const fitsExactly = (entry: Entry, bank: BankTx, wide = false): boolean => entry.accountId === bank.accountId && fitsMatch(entry, bank, wide);
 
 /** a wider fit, only ever offered: within a week and within 2 % of the amount */
 export const fitsLoosely = (entry: Entry, bank: BankTx): boolean =>
@@ -52,37 +37,18 @@ export const fitsLoosely = (entry: Entry, bank: BankTx): boolean =>
 /** lower is closer: the days apart first, the title only to decide between rows as near */
 const distance = (entry: Entry, bank: BankTx): number => daysApart(entry.date, bank.date) * 10 + (1 - titleLikeness(titleOf(entry), bankTitle(bank)));
 
-interface Claim {
-  entryId: string;
-  bankId: string;
-  distance: number;
-}
-
-function bestFor(entry: Entry, bankRows: readonly BankTx[], taken: ReadonlySet<string>): Claim | null {
-  const fits = bankRows
-    .filter((bank) => bank.deleted === 0 && !taken.has(bank.id) && !refused(entry, bank) && fitsExactly(entry, bank))
-    .map((bank) => ({ entryId: entry.id, bankId: bank.id, distance: distance(entry, bank) }))
-    .sort((a, b) => a.distance - b.distance);
-  if (fits.length === 0) return null;
-  return fits.length > 1 && fits[1].distance === fits[0].distance ? null : fits[0];
-}
-
-// where two rows fit an entry equally well, or two entries the same row, nothing is linked: the person picks;
-// `taken` are bank rows already linked; a pair a person took apart is never made again
-export function autoLinks(entries: readonly Entry[], bankRows: readonly BankTx[], taken: ReadonlySet<string>): Map<string, string> {
-  const byBank = new Map<string, Claim[]>();
-  for (const entry of entries) {
-    if (entry.deleted !== 0 || entry.bankTxId) continue;
-    const claim = bestFor(entry, bankRows, taken);
-    if (claim) byBank.set(claim.bankId, [...(byBank.get(claim.bankId) ?? []), claim]);
-  }
-  const links = new Map<string, string>();
-  for (const [bankId, claims] of byBank) {
-    claims.sort((a, b) => a.distance - b.distance);
-    if (claims.length > 1 && claims[1].distance === claims[0].distance) continue;
-    links.set(claims[0].entryId, bankId);
-  }
-  return links;
+// the shared matcher pairs them: where two rows fit an entry equally well, or two entries the same row, nothing is linked
+// and the person picks; `taken` are bank rows already linked; a pair a person took apart is never made again
+export function autoLinks(
+  entries: readonly Entry[],
+  bankRows: readonly BankTx[],
+  taken: ReadonlySet<string>,
+  wide?: (row: Entry | BankTx) => boolean,
+): Map<string, string> {
+  const free = entries.filter((entry) => entry.deleted === 0 && !entry.bankTxId);
+  const open = bankRows.filter((bank) => bank.deleted === 0 && !taken.has(bank.id));
+  const { pairs } = matchRows(free, open, { wide, allowed: (entry, bank) => entry.accountId === bank.accountId && !refused(entry, bank) });
+  return new Map(pairs.map((pair) => [pair.left.id, pair.right.id]));
 }
 
 export function linkCandidates<B extends BankTx>(entry: Entry, bankRows: readonly B[], taken: ReadonlySet<string>): B[] {

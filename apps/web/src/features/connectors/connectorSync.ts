@@ -7,6 +7,8 @@ import { includedSpaces, reevaluateSpace, rematchSpaces } from '@/application/re
 import { myReceiptFeedId } from '@/application/storeFeed';
 import { ConnectorError, connectorApi } from './api';
 import { dropBundle, keepBundle, readBundle } from './bundles';
+import { cachedManifest } from './catalogueCache';
+import { fetchedByServer } from './connectionRules';
 import { subscribeConnectorFrames } from './events';
 import { useSyncActivity } from './syncActivity';
 import type { ErrorEnvelope, IngestedCounts, JobView } from './types';
@@ -15,7 +17,8 @@ import type { ErrorEnvelope, IngestedCounts, JobView } from './types';
 // a fetch that outran its window is a job, followed to its end
 
 export interface SyncReport {
-  status: 'ok' | 'signin' | 'blocked' | 'wait' | 'error' | 'asking';
+  /** 'server': a party the relay's schedule alone fetches — nothing was asked */
+  status: 'ok' | 'signin' | 'blocked' | 'wait' | 'error' | 'asking' | 'server';
   /** receipts the relay filed this pass */
   added: number;
   accounts: number;
@@ -43,6 +46,7 @@ export const syncTuning = { pollMs: 2_000, pollMisses: 15 };
 // a first fetch of a long history (Amazon opens a page per order) runs for a quarter of an hour and more
 const JOB_CEILING_MS = 45 * 60 * 1_000;
 const SIGN_IN_CODES = new Set(['session_expired', 'invalid_credentials', 'mfa_failed', 'consent_expired', 'unsupported_resource']);
+const FETCHED_BY_SERVER = 'fetched_by_server';
 const TERMINAL_JOB = new Set(['succeeded', 'failed', 'expired']);
 // #460: cap on older passes per sync; they run attended, and the cap spares the relay's hourly budget
 // (the rest follows on the next sync)
@@ -224,6 +228,8 @@ async function collectJob(
 
 async function refused(storage: StorageBackend, connectionId: string, err: ConnectorError): Promise<SyncReport> {
   const envelope = err.envelope;
+  // a device that never read the catalogue asked the relay anyway: its word on who fetches, not a failure
+  if (envelope.code === FETCHED_BY_SERVER) return { ...empty(), status: 'server' };
   const report: SyncReport = { ...empty(), error: envelope, retryAfterSeconds: envelope.retryAfterSeconds ?? undefined };
   let state: ConnectorSessionState | undefined;
   if (SIGN_IN_CODES.has(envelope.code)) {
@@ -399,6 +405,8 @@ export function syncConnection(storage: StorageBackend, repo: Repo, connectionId
 async function syncOnce(storage: StorageBackend, repo: Repo, connectionId: string, options: SyncOptions): Promise<SyncReport> {
   const row = await storage.connectorConnGet(connectionId);
   if (!row) return empty();
+  // nothing on a device fetches such a party — not Sync now, the keep-alive, an app open or older history
+  if (fetchedByServer(await cachedManifest(storage, row.provider))) return { ...empty(), status: 'server' };
   const bundle = await readBundle(storage, connectionId);
   if (!bundle) return { ...empty(), status: 'signin' };
 
@@ -412,10 +420,27 @@ async function syncOnce(storage: StorageBackend, repo: Repo, connectionId: strin
   };
   try {
     const report = await run(storage, repo, row, bundle, followed);
-    useSyncActivity.getState().end(connectionId, report);
+    if (report.status === 'server') useSyncActivity.getState().forget(connectionId);
+    else useSyncActivity.getState().end(connectionId, report);
     return report;
   } catch (err) {
     useSyncActivity.getState().forget(connectionId);
     throw err;
+  }
+}
+
+// a consent only this device holds goes to the relay once, so the night has it; nothing is fetched, and a device that
+// holds no such consent asks nothing
+export async function handOverCustody(storage: StorageBackend): Promise<void> {
+  const held: { row: ConnectorConnRow; bundle: string }[] = [];
+  for (const row of await storage.connectorConnAll()) {
+    if (row.state !== 'active' || !fetchedByServer(await cachedManifest(storage, row.provider))) continue;
+    const bundle = await readBundle(storage, row.id);
+    if (bundle) held.push({ row, bundle });
+  }
+  if (held.length === 0) return;
+  const kept = new Set((await connectorApi.sessions()).filter((binding) => binding.scheduled).map((binding) => binding.connectionId));
+  for (const { row, bundle } of held) {
+    if (!kept.has(row.id)) await connectorApi.custody(row.provider, row.id, bundle).catch(() => undefined);
   }
 }

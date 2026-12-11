@@ -14,7 +14,7 @@ import type { EventRow } from '@/db/types';
 import { focusStyle } from '@/lib/imageFocus';
 import type { ImageFocus } from '@/lib/imageFocus';
 import { ImageFocusFrame } from '@/ui/ImageFocusFrame';
-import { downscaleImage } from '@/lib/image';
+import { downscaleImage, ownPicture } from '@/lib/image';
 import { usePictureSource } from '@/ui/PictureSource';
 import { parseCents } from '@/lib/money';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
@@ -43,7 +43,7 @@ export const EVENT_PICTURES = [
   '/events/concert.jpg',
 ] as const;
 
-export const eventPicture = (event: Pick<EventRow, 'picture'>): string => event.picture || EVENT_PICTURES[0];
+export const eventPicture = (event: Pick<EventRow, 'picture'>): string => ownPicture(event.picture) ?? EVENT_PICTURES[0];
 
 /** #446: the card, hero and Home tile each crop their own frame at the ONE stored focus */
 export const eventPictureStyle = (event: Pick<EventRow, 'pictureFocus'>): ReturnType<typeof focusStyle> => focusStyle(event.pictureFocus);

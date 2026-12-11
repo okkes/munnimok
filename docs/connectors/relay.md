@@ -17,8 +17,9 @@ one stream the app already holds. This page is written from that code.
 | `M2mAppId`, `M2mAppSecret`, `Audience` | Production transport: a Logto machine-to-machine application minting a client-credentials token for the connector's audience (`Auth:Authority` names the issuer). Required when `DevKey` is empty. The token is minted once and reused until a minute before it expires. |
 | `AgentPublicUrl` | Where a household agent dials in from the outside, as the platform publishes it. Absent, enrollment answers a code with no address and the app says household agents are not offered here. |
 | `LoginsPerHour`, `SyncsPerHour` | Per-user budgets on the two calls that reach a party (defaults 20 and 60 since 5.7.1: four connections syncing on every app open spent twelve within the hour), on top of the connector's own per-provider interval. |
+| `BankRunsPerDay` | #238: the fetch runs a party fetched by the relay alone (server custody: the open-banking aggregators) may make per account and bank day — connect, nightly and older history together (default 4, as few as such banks allow). The API test host raises it, as its stand-in banks hand everyone the same IBANs. |
 | `TimeoutSeconds` | One call's ceiling (default 60; a fetch waits at most 25 s at the control plane before it answers 202). |
-| `OfferFixtures` | Whether the app's catalogue offers the platform's stand-in parties (`fixture` manifests, the mocks; #526). Off by default: `GET /connectors/providers` leaves them out and a login to one answers `unsupported_resource`. The lab's bench reaches them through its own door either way; the API test host turns it on. |
+| `OfferFixtures` | Whether the app's catalogue offers the platform's stand-in parties (`fixture` manifests, the mocks; #526). Off by default: `GET /connectors/providers` leaves them out, `GET /connectors` does not count them, a login or a sync at one answers `unsupported_resource` (404), and the scheduler leaves a kept session at one alone. The lab's bench and canaries reach them through their own door either way. The wizard renders it on for every environment but production (`appChannel` production); the local and test compose files and the API test host turn it on. Each start logs how many people's connections point at a stand-in (a count; nothing is changed). |
 
 A configured relay with a setting that cannot be right (a base URL that is
 not one, no salt, half a machine pair) refuses to start with the setting's
@@ -62,12 +63,16 @@ An unconfigured one is simply absent — never a stand-in.
   (404) for a session that is not yours, `provider_unavailable` (503) when the
   control plane cannot be reached.
 - **The live view has buckets of its own** (`ApiRateLimits`): the frame
-  poll and the input batches ride `RateLimits:LiveTokens` /
-  `LiveRefillPer10s` (1500 / 400), the pushed stream's OPENS ride
-  `RateLimits:LiveStreamOpens` / `LiveStreamOpensPer10s` (20 / 5) — one
+  poll and the input batches ride `RateLimits:Live:Tokens` /
+  `RefillPer10s` (1500 / 400), the pushed stream's OPENS ride
+  `RateLimits:LiveStream:Tokens` / `RefillPer10s` (20 / 5) — one
   stream is one request for a whole login, so what is bounded is how often
   one opens (a reconnect after a dropped network), each open holding a
-  stream to the control plane. Neither touches the global bucket.
+  stream to the control plane. Neither touches the person's other budgets.
+  Starting a sign-in or a fetch (`POST …/login`, `POST …/sync`) rides the
+  person's budget for costly calls (`RateLimits:Costly`, 30 / 5); a bare
+  `429` from that limit reads in the app as `rate_limited` with its
+  `Retry-After`, never as a failure.
 
 ## Routes (`/connectors`, signed-in user)
 
@@ -86,12 +91,13 @@ An unconfigured one is simply absent — never a stand-in.
 | `GET …/login/{sessionId}/challenges/{challengeId}/image` | the picture |
 | `GET …/challenges/{challengeId}/live/frame?after=n`, `POST …/live/input` | the live view: the newest JPEG frame past `n` (`X-Live-*` headers relayed), the human's taps and keys |
 | `GET …/challenges/{challengeId}/live/stream` | #429: the live view pushed. The app holds ONE response here for the whole login; the relay holds one stream to the control plane (`…/live/stream?after=`) and hands each event on as it arrives — so the device talks to this API alone, the control plane and the agents stay on the private network, and the taps still travel through `…/live/input` above. `Last-Event-ID` (or `?after=`) names the picture the app drew; a reconnect gets only a newer one. Frames are re-written from what was validated (`id` = sequence; `{ sequence, width, height, origin?, jpeg }`, nothing else), `: keep-alive` comments are passed on, `end` (`{ code }`) is final; a stream the control plane refuses keeps its status and envelope (404 not yours, 410 over, 400 a `Last-Event-ID` that is not a number). One stream per viewer: a second one for the same user and challenge takes over, and the first is sent `event: superseded` and lets its upstream go (a phone that switched networks; a second tab, which then polls). An upstream silent 30 s is dropped. Headers `text/event-stream`, `no-store`, `X-Accel-Buffering: no`; never a Sentry transaction; opens ride their own rate bucket (below) |
-| `POST /connectors/{provider}/sync` | `{ connectionId, bundle, since?, until? }` → resume, fetch every resource the manifest declares, ingest, acknowledge; 200 `{ sessionId, state, ingested, complete, oldest?, session? }` — `complete` is false when the party holds more history than one pass fetches (the adapters walk newest first and cap themselves; the relay runs a resource once per sync), and `oldest` is then the oldest day the pass brought. `until` makes it a pass over older history (#460): only the resources that take an `until` (accounts are all of them already), nothing past the party's floor or before the pass's own `since`, and the pending mirror left alone — the caller passes `until = oldest` (the frontier day is asked again: a cap can cut a day in half) until a pass comes back whole or reaches no further. `session.bundle` only when the provider rotated it, and then the app persists it; 202 `{ jobId, … }` when a fetch outran its window or stopped for a question |
+| `POST /connectors/{provider}/sync` | `{ connectionId, bundle, since?, until? }` → resume, fetch every resource the manifest declares, ingest, acknowledge; 200 `{ sessionId, state, ingested, complete, oldest?, session? }` — `complete` is false when the party holds more history than one pass fetches (the adapters walk newest first and cap themselves; the relay runs a resource once per sync), and `oldest` is then the oldest day the pass brought. `until` makes it a pass over older history (#460): only the resources that take an `until` (accounts are all of them already), nothing past the party's floor or before the pass's own `since`, and the pending mirror left alone — the caller passes `until = oldest` (the frontier day is asked again: a cap can cut a day in half) until a pass comes back whole or reaches no further. `session.bundle` only when the provider rotated it, and then the app persists it; 202 `{ jobId, … }` when a fetch outran its window or stopped for a question. #238: a party the relay alone fetches (server custody, the open-banking aggregators) is refused before anything reaches it — 409 `fetched_by_server` (`connect.error.fetched_by_server`, not retriable), as is a collect of one of its jobs |
+| `POST /connectors/{provider}/custody` | #238: `{ connectionId, bundle }` → 204. A server-custody consent only a device holds (from before the relay kept every one, or lost at the single delivery) is handed over once: the control plane checks the bundle is the caller's and alive (a resume, nothing fetched), the connection is bound to it and the bundle kept for the scheduler. A binding that already keeps one, or one of another session — a newer sign-in — is left as it is; a party the relay does not fetch answers 400 `invalid_request` |
 | `GET …/jobs/{jobId}` | the job's view, without its page of records |
 | `POST …/jobs/{jobId}/answer` | `{ challengeId, value }` |
 | `POST …/jobs/{jobId}/collect` | `{ bundle, since?, until? }` (the window the sync asked with) once the job succeeded: ingests its page, acknowledges it, then walks on to the resources after the job's — each pass may become a job of its own, answered as 202 with THAT job's view, to follow and collect in turn; 200 with the view, `ingested` (the walk's total) and `complete` once the walk is done; 202 with the job's own view while it still runs. The walk used to end at the collect (2026-10-04: a bank's accounts pass outran its window and the transactions were never asked for) |
 | `POST …/jobs/{jobId}/artifacts/share`, `DELETE …/jobs/{jobId}/artifacts` | #441 L1: the person's answer to "report this failure?". A session or job view whose `artifactsJobId` is set says a failed run left a picture that waits on them; yes relays the share under their subject and answers `{ jobId, expiresAt }`, no deletes it (204). Both close the open question on the binding: the relay's scheduler records a failed run's `artifactsJobId` on the row (`PendingArtifactsJobId`) and `GET /sessions` carries it, so the hub can ask for a run nobody was there for |
-| `DELETE /connectors/{provider}/sessions/{sessionId}` | `{ bundle? }` → `{ loggedOut, jobId?, reason? }`; the binding row is removed. Reaches the control plane row or no row: a caller must always be able to remove a connection |
+| `DELETE /connectors/{provider}/sessions/{sessionId}` | `{ bundle?, connectionId? }` → `{ loggedOut, jobId?, reason? }`; once the party ended the session (or no longer had it) the caller's binding row is removed with the connection's account references, and the reserved rows they tracked go to another live reference of the account or are tombstoned (`ConnectorDisconnector`). Without a binding row — a sign-in that ended took it along — the `connectionId` the app names finds the caller's own references of that connection, unless the caller still has a binding for it under another session. Reaches the control plane with a binding row or without one: a caller must always be able to remove a connection |
 | `GET /connectors/private-agents/mine`, `POST /connectors/private-agents/requests`, `DELETE …/requests/{requestId}`, `DELETE /connectors/private-agents/mine` | hosted private agents (#420 A2): the caller's standing `{ offered, free, request?, agent? }` — whether the environment hosts any slot, how many are free, their latest request (`pending`, `approved`, `denied`, `withdrawn`, `released`), the slot bound to them; a request (asking twice is one request; refused where no slot exists or one is already theirs); withdrawing a pending request; giving the slot back (it wipes its profiles before the next person). `DELETE /connectors/agents/{agentId}` on a hosted agent gives it back too — munni's container is never revoked by a user |
 | `GET /connectors/agents`, `POST /connectors/agents/enrollment`, `DELETE /connectors/agents/{agentId}`, `GET …/{agentId}/profiles` | the caller's household agents; enrollment answers `{ code, expiresAt, controlPlaneUrl, composeCommand }` — the one line beside `deploy/connectors/household-agent.yml` |
 
@@ -106,7 +112,10 @@ the accounts it reaches — so the relay keeps those bundles
 followed through every rotation) and `ConnectorScheduleService` drives
 them the way the api's own open-banking service once did:
 
-- an hourly tick over every kept and active session; a session runs when
+- an hourly tick over every kept and active session — and one at once
+  when the relay keeps a server-custody consent (#238: the app never
+  fetches such a party, so its first fetch is this one; the loop starts
+  two minutes after the api); a session runs when
   the provider fetches unattended, its own `min_interval_seconds` has
   passed since the last scheduled run, no `retryAfterSeconds` a
   `rate_limited` refusal set stands (`ScheduleNotBefore`; a refusal without
@@ -131,11 +140,27 @@ them the way the api's own open-banking service once did:
   that went through, ONE pass over it follows, declared as
   `X-Connector-Trigger: backfill` — the control plane holds those to the
   party's interval on a clock of their own, so a party sees the schedule's
-  pass and one older pass per interval (an open-banking consent: two
-  unattended reads a night where PSD2 allows four). Its refusals leave the
+  pass and one older pass per interval. Its refusals leave the
   backfill for the next run; only one the person must act on touches the
-  session. The app does the same right away while the person is there
-  (attended: up to ten passes a sync, see client.md);
+  session. For client and agent custody the app does the same right away
+  while the person is there (attended: up to ten passes a sync, see
+  client.md);
+- a server-custody party (#238: Enable Banking, GoCardless — their banks
+  allow as few as four fetches per account a day, and GoCardless counts
+  every endpoint) is fetched by this scheduler alone and within a budget:
+  every run — the one at connect, the night's, an older pass — counts once
+  for every account the connection reaches on the bank's calendar day
+  (`BankFetchDays`: provider, account reference, day, count; the bank's
+  zone as above, as no party states its window; days past are pruned). A
+  night makes ONE run; the older pass is a run of its own in a later tick,
+  only after that night's run of the same bank day and only while the most
+  any of its accounts spent is under half of `BankRunsPerDay` — so it never
+  takes the slots a reconnect needs and never runs in a day before that
+  day's night. A night whose accounts already spent the day's budget waits
+  for the bank's next midnight (`ScheduleNotBefore`) and logs the counts,
+  never the person or the account. A run calls each bank endpoint once:
+  the details while unlearned, the balance with the accounts, the
+  transactions (adapters.md);
 - a refusal the person must act on (`session_expired`,
   `invalid_credentials`, `mfa_failed`, `consent_expired`,
   `unsupported_resource`, `agent_revoked`) drops the kept bundle and marks
@@ -188,6 +213,22 @@ its last account, and lives on for the others otherwise, the account left
 where the party lists it (`ConnectorAccountRef.Excluded`) until the person
 connects it again. Deleting the munni account ends every consent.
 
+A removal an older app made, or one that never reached the relay, is
+settled at every start (`RemovedConnectionSweep`): only the references
+whose connection the person's own feed holds as removed (its `storeConn`
+row tombstoned, no live row of it anywhere) and that no binding names. A
+binding alone proves nothing either way — an ended sign-in drops it while
+the connection waits to be signed in again. A binding such a proven
+removal left standing (the person removed the connection while the server
+was out of reach, so the scheduler kept fetching it) is ended the way the
+relay's disconnect ends one: `ConnectorDisconnector.DisconnectSessionAsync`
+signs it out at the control plane with the kept bundle where there is one,
+an aggregator's consent ending with it (best effort), then forgets the
+binding and its references, which retires its source. That runs at every
+start and when the tombstoned `storeConn` row arrives by `/sync/{space}/push`.
+Without a control plane to end it at, the binding is only counted. The
+start's log line carries counts only.
+
 ## Events
 
 Whenever the relay answers with a run still in flight — a login that stopped
@@ -217,13 +258,57 @@ carries its accounts too.
 | Record | Lands as | Where |
 | --- | --- | --- |
 | receipt | `receipt` row: `source` = provider, `date` (the merchant's day), `totalCents`, `currency`, `merchant`, `items` (with `kind` for a line that is not a product), `payment`, `storeRef`, `instanceId` = connection, `documents[]` (`mime`, `filename`, `sizeBytes`, `fileId`) when the manifest offers invoices — what an invoice holds is a `receiptFile` row (`ownerId`, `dataUrl`) written before the receipt that names it (#630) | the owner's store feed (`feed:STORES:{sub}`, registered like `POST /feeds`) |
-| account | `account` row: `source: connector`, `provider`, `iban`, `currency`, name and type seeded once, `balanceCents`/`balanceAsOf`, `lastSyncedAt` | the IBAN's feed (co-owned when someone else connected it first); a card or wallet without an IBAN in a personal `CONN:{provider}:{external id}` feed |
+| account | `account` row: `source: connector`, `provider`, `iban`, `currency`, name and type seeded once, `balanceCents`/`balanceAsOf`, `lastSyncedAt` | the IBAN's feed (co-owned when someone else connected it first and this source is verified; else the person's own copy, below); a card or wallet without an IBAN in a personal `CONN:{provider}:{external id}` feed |
 | transaction | `transaction` row: `accountId`, `date`, `amountCents`, `currency`, `merchant`, `description`, `importRef`, `counterIban` | the account's feed; `ConnectorAccountRefs` remembers which feed and row each connector account id maps to, so a job collected later files its rows |
 | credit_registration | a liability `account`: type from the registry's kind (instalment → loan, revolving/deferred → credit, mortgage, lease → loan), `originalCents` = the registered amount, `balanceCents` the same while running and 0 (archived) when ended, `paymentCents`/`paymentEvery` when stated, `note` with the registry's own label and arrears code | the personal registry feed (`feed:REG:{sub}`) |
 | student_debt | a `loan` account named after the provider: `balanceCents` = the total, `balanceAsOf` = the day interest was calculated to (`as_of`), `originalCents` = what was owed when repayment began, `paymentCents`/`paymentEvery`/`paymentDay` from the instalment and its due day, `interestPctYear`, `note` with the registry's own phase and regime. The sync asks for the `ledger` include, where DUO states its instalment and its booked movements (#566); the movements themselves do not land as transactions | the personal registry feed |
 
 Attaching to a space stays the user's explicit step; ingest never writes a
 link and never an overlay.
+
+Every account a page lands also records the fetching person's source for it
+in `AccountSources` (feed, account row, person, provider, connection): an
+aggregator's consent (`enablebanking`, `gocardless`) is `aggregator` and
+verified; any other party is told by the page's or job's `ran_on` —
+`environment` is `munni_agent` and verified, `own_machine` is `own_agent` and
+asserted, absent is `legacy`. The first verified fetch proves it (`ProvenAt`),
+every fetch dates it (`LastFetchAt`); a stronger kind is never downgraded by a
+later run elsewhere. A forgotten, superseded or swept connection retires its
+source (`CountsUntil`) and keeps the row. A statement import — `POST /feeds`
+creating a bank account's feed, a push carrying `source: camt053` or
+`importBatchId` rows or writing the `:import` account, the watch folder — is
+the importer's `file` source. Roles are handed out once: the first verified
+source is `primary`, a later one `standby`, a file or a source with no
+connection `history`. A start-up fold
+(`fold:account-sources:2026-12-10`) records the holders the feeds already had,
+asking `POST /v1/admin/sessions/ran-on` where their sessions ran, and logs a
+census of counts only.
+
+**Who shares an IBAN's feed.** An IBAN names an account and
+proves nothing, so the proof decides (`FeedHolders`): a verified source
+(an aggregator's consent, a sign-in on this environment's machines) joins
+the IBAN's feed as a holder; an asserted one (the person's own computer, an
+untold run) creates the feed when nobody holds it and keeps writing where
+the person already is an uncapped holder, and otherwise lands in that
+person's own copy of the account — `PersonalFeedSpaceId(iban, sub)`, its
+account and rows under `ForkAccountId` / `ForkTransactionId`, which carry the
+copy's feed id so a device holding both never takes one row for the other.
+When a verified holder arrives, every holder nobody verified is capped at
+the feed's head at that moment (`FeedOwners.ReadCapSeq`; an owner among them
+hands the feed to the verified holder): pull, bootstrap and `/sync/heads`
+hand them nothing past it (heads say `reader`, bootstrap answers 204), their
+push is refused read-only, and an attachment they made reads no further.
+A space the account is attached to by an uncapped holder reads it as before.
+Their own verified source later lifts the cap; a feed whose owner is gone is
+taken over by the next verified connection. A holder who removes their own
+verified connection keeps reading (the source is retired, not erased).
+`POST /feeds` (the statement import) names the feed to write: the IBAN's own
+while nobody holds it or the caller holds it uncapped, else the caller's
+copy, in one answer shape; a feed nobody holds any more is not claimed by
+naming its IBAN. A start-up fold (`fold:feed-read-caps:2026-12-10`, after the
+source fold) caps the holders nobody verified beside a verified one at the
+last Seq before the connector's first account row, deletes and moves
+nothing, and logs counts only.
 
 ## Operator (`/lab`, `/control/connectors`, the `admin` scope)
 

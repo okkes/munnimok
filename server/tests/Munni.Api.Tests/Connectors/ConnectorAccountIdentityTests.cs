@@ -3,8 +3,11 @@ using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using BankConnector.Adapters.MockBank;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Munni.Api.Connectors;
+using Munni.Api.Data;
 
 namespace Munni.Api.Tests.Connectors;
 
@@ -214,5 +217,73 @@ public class ConnectorAccountIdentityTests(ConnectorApiFactory factory) : IClass
         again.Headers.TryAddWithoutValidation("If-None-Match", own);
         using var confirmed = await client.SendAsync(again);
         Assert.Equal(HttpStatusCode.NotModified, confirmed.StatusCode);
+    }
+
+    [Fact]
+    public async Task Where_stand_in_parties_are_not_offered_a_person_cannot_sync_one_and_the_overview_counts_only_what_is_offered()
+    {
+        const string sub = "fixture-syncer";
+        using var offered = factory.ClientFor(sub);
+        using var login = await offered.PostAsJsonAsync("/connectors/mock-store-simple/login", new { connectionId = "conn-fixture-sync", inputs = new { username = "u", password = "p" } });
+        var bundle = (await login.Content.ReadFromJsonAsync<JsonObject>())!["bundle"]!.GetValue<string>();
+        var everything = (await offered.GetFromJsonAsync<JsonObject>("/connectors/providers"))!["providers"]!.AsArray().Count;
+        Assert.Equal(everything, (await offered.GetFromJsonAsync<JsonObject>("/connectors"))!["providers"]!.GetValue<int>());
+
+        using var plain = factory.WithWebHostBuilder(builder => builder.UseSetting("Connectors:OfferFixtures", "false"));
+        using var client = plain.CreateClient();
+        client.DefaultRequestHeaders.Add("X-User-Sub", sub);
+        client.DefaultRequestHeaders.Add("X-Munni-Device", $"device-{sub}");
+
+        var real = (await client.GetFromJsonAsync<JsonObject>("/connectors/providers"))!["providers"]!.AsArray().Count;
+        Assert.True(real < everything);
+        Assert.Equal(real, (await client.GetFromJsonAsync<JsonObject>("/connectors"))!["providers"]!.GetValue<int>());
+
+        var before = factory.Read(db => db.ConnectorSessions.Single(s => s.ConnectionId == "conn-fixture-sync").LastSeenAt);
+        using var sync = await client.PostAsJsonAsync("/connectors/mock-store-simple/sync", new { connectionId = "conn-fixture-sync", bundle });
+        Assert.Equal(HttpStatusCode.NotFound, sync.StatusCode);
+        Assert.Equal("unsupported_resource", (await sync.Content.ReadFromJsonAsync<JsonObject>())!["error"]!["code"]!.GetValue<string>());
+        Assert.Equal(before, factory.Read(db => db.ConnectorSessions.Single(s => s.ConnectionId == "conn-fixture-sync").LastSeenAt));
+    }
+
+    [Fact]
+    public async Task A_start_counts_peoples_connections_to_stand_in_parties_and_changes_none_of_them()
+    {
+        await using var db = new AppDbContext(
+            new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase($"stand-ins-{Guid.NewGuid():N}").Options);
+        var someone = Guid.NewGuid();
+        var another = Guid.NewGuid();
+        db.ConnectorSessions.AddRange(
+            new ConnectorSession { Id = "ses_si_1", UserId = someone, Provider = "mock-bank-simple", ConnectionId = "c1", State = "active" },
+            new ConnectorSession { Id = "ses_si_2", UserId = someone, Provider = "mock-store-simple", ConnectionId = "c2", State = "active" },
+            new ConnectorSession { Id = "ses_si_3", UserId = another, Provider = "mock-bank-sca", ConnectionId = "c3", State = "needs_reauth" },
+            new ConnectorSession { Id = "ses_si_4", UserId = another, Provider = "enablebanking", ConnectionId = "c4", State = "active" });
+        await db.SaveChangesAsync();
+        var log = new CapturingLogger();
+
+        var counted = await StandInConnections.CountAsync(db, offered: false, log, CancellationToken.None);
+
+        Assert.Equal(new StandInConnectionCount(3, 2), counted);
+        var line = Assert.Single(log.Lines);
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Contains("3 connection(s) of 2 person(s)", line.Message, StringComparison.Ordinal);
+        Assert.Equal(4, await db.ConnectorSessions.CountAsync());
+        Assert.Equal(["active", "active", "needs_reauth", "active"], await db.ConnectorSessions.OrderBy(s => s.Id).Select(s => s.State).ToListAsync());
+
+        log.Lines.Clear();
+        await StandInConnections.CountAsync(db, offered: true, log, CancellationToken.None);
+        Assert.Equal(LogLevel.Information, Assert.Single(log.Lines).Level);
+    }
+
+    private sealed class CapturingLogger : ILogger
+    {
+        public List<(LogLevel Level, string Message)> Lines { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Lines.Add((logLevel, formatter(state, exception)));
     }
 }

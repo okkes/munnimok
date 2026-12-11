@@ -186,7 +186,7 @@ public sealed class FetchRunner(
                       ?? throw ConnectorException.SessionExpired("session no longer exists");
 
         await interval.RequireElapsedAsync(
-            RequestContext.TriggerOf(http), manifest, session.Subject, JobKind.Fetch, resource.Id, ct);
+            RequestContext.TriggerOf(http), manifest, session.Subject, JobKind.Fetch, resource.Id, session.Id, ct);
         await RequireProfileHolderOnlineAsync(session, ct);
 
         // an in-flight fetch of this resource for this connection IS the caller's fetch, if it asks the same (prod 2026-10-06:
@@ -239,6 +239,7 @@ public sealed class FetchRunner(
                     Complete = settled.Complete,
                     Notes = Infrastructure.ConnectorJson.DeserializeOr<IReadOnlyList<string>>(settled.NotesJson, []),
                     Session = rotated is null ? null : new SessionBundle { Bundle = rotated, Rotated = true },
+                    RanOn = await RunPlace.OfJobAsync(db, options.Value, settled, ct),
                 });
             }
 

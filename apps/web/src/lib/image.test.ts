@@ -1,10 +1,24 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { downscaleImage, fitWithin, hasTransparency, isDataImage } from './image';
+import { downscaleImage, fitWithin, hasTransparency, isDataImage, ownPicture } from './image';
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe('ownPicture — what a synced picture may point at', () => {
+  it('lets through what the app made: an embedded image, a preview, one of its own files', () => {
+    for (const mine of ['data:image/jpeg;base64,AAAA', 'data:image/webp;base64,AAAA', 'blob:https://app.example/1b2c', '/events/beach.jpg', '/goals/house.jpg']) {
+      expect(ownPicture(mine)).toBe(mine);
+    }
+  });
+
+  it('holds back every address that would be fetched from somewhere else, and an empty one', () => {
+    for (const other of ['https://tracker.example/p.png', 'http://tracker.example/p.png', '//tracker.example/p.png', 'javascript:alert(1)', 'data:text/html,<p>x</p>', 'tracker.example/p.png', '', null, undefined]) {
+      expect(ownPicture(other)).toBeUndefined();
+    }
+  });
 });
 
 describe('fitWithin', () => {

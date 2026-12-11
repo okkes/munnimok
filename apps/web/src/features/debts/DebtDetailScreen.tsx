@@ -7,7 +7,7 @@ import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { logActivity } from '@/application/activity';
 import { useLoanStatuses } from '@/application/debts';
-import { overpaidByPayment } from '@/application/loanBalance';
+import { loanOverpaidOf, overpaidByPayment } from '@/application/loanBalance';
 import { useSpaceHistoryTransactions } from '@/application/transactions';
 import { localToday } from '@/application/recurring';
 import { estimatePaymentPlan, hasNoFixedPayment, paymentsPerYear, projectPayoff } from '@/domain/debts';
@@ -61,13 +61,15 @@ export function DebtDetailScreen() {
       .slice(0, 50);
   }, [status, txs]);
 
-  // #693: the payments that took the loan past zero, with the part of each that was too much
-  const overBy = useMemo(() => (status ? overpaidByPayment(status.account, payments) : new Map<string, number>()), [status, payments]);
+  // #693: the payments that took the loan past zero, with the part of each that was too much — read from every row of
+  // the loan, not the newest fifty the list shows
+  const overBy = useMemo(() => (status && txs ? overpaidByPayment(status.account, txs) : new Map<string, number>()), [status, txs]);
+  const overpaidCents = useMemo(() => (status && txs ? loanOverpaidOf(status.account, txs) : 0), [status, txs]);
 
   const { fmt, fmtSensitive } = useDisplayMoney();
   if (!status) return <div className="h-full" data-testid="screen-debt-detail" />;
 
-  const { account, remainingCents, progress, overpaidCents } = status;
+  const { account, remainingCents, progress } = status;
   const canChange = loanWritable(account);
   const currency = space?.currency ?? 'EUR';
   const money = (cents: number) => fmt(cents, currency);

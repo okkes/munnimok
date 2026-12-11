@@ -4,8 +4,8 @@ import { useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { useQuery } from '@/db/useQuery';
-import { useReceiptFile } from '@/application/receiptFiles';
-import { useReceiptOps } from '@/application/receipts';
+import { receiptImageIds, useReceiptFiles } from '@/application/receiptFiles';
+import { isTwin, useReceiptOps } from '@/application/receipts';
 import { useItemMemory, useProposedMatches, useTxReceiptEntry } from '@/application/receiptLinks';
 import { useAttachableReceipts } from '@/application/connections';
 import { useReceiptConverter } from '@/application/receiptMatching';
@@ -22,10 +22,10 @@ import { fmtCents } from '@/lib/money';
 import { Icon } from '@/ui/Icon';
 import { ReceiptAiRead } from './ReceiptAiRead';
 import type { ReceiptReadOutcome } from './ReceiptAiRead';
-import { ReceiptCaptureRungs } from './ReceiptCapture';
 import { ReceiptCatsSheet } from './ReceiptCatsSheet';
+import { ReceiptShotsStep, useKeepLabel, useReceiptShots } from './ReceiptShots';
 import { ReceiptItems } from './ReceiptItems';
-import { keepRead } from './keepRead';
+import { DuplicateNote, OfferedTwinNote, useDuplicateKeeper } from './ReceiptDuplicate';
 import { markFreshPhoto, receiptPhotoCleanup } from './receiptAi';
 import { ReceiptPickSheet, ReceiptProposalCard } from './ReceiptPickSheet';
 import { applyPick, attachedElsewhere, candidatesFor, describeTxFor, dropAttached, suggestionsFor } from './receiptPick';
@@ -36,6 +36,7 @@ export { rankForTx } from './receiptPick';
 
 /** more lines than this fold away: a long receipt must not bury the rest of the transaction */
 const CARD_LINES = 8;
+const NO_PICTURES: string[] = [];
 
 function AttachedReceiptCard({
   receipt,
@@ -59,12 +60,23 @@ function AttachedReceiptCard({
   const photo = receipt.source === 'photo';
   const who = photo ? t('receipt.sourcePhoto') : (receipt.merchant ?? partyName(receipt.source));
   const items = receipt.items?.length ? ` · ${receipt.items.length} ${t('receipt.items')}` : '';
-  const picture = useReceiptFile(receipt.imageId);
+  const pictures = useReceiptFiles(receiptImageIds(receipt)) ?? NO_PICTURES;
+  const picture = pictures[0];
   const own = receipt.currency ?? currency;
   return (
     <div className="overflow-hidden rounded-card border border-line bg-surface">
       <button data-testid="receipt-card" onClick={onOpen} className="m-tap block w-full border-none bg-transparent p-0 text-left">
-        {picture && <img src={picture} alt={t('receipt.title')} className="max-h-40 w-full object-cover" data-testid="receipt-card-picture" />}
+        {picture && (
+          <span className="relative block">
+            <img src={picture} alt={t('receipt.title')} className="max-h-40 w-full object-cover" data-testid="receipt-card-picture" />
+            {pictures.length > 1 && (
+              <span className="absolute right-2 bottom-2 flex items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-[11px] font-semibold text-ink shadow-sm" data-testid="receipt-card-pictures">
+                <Icon name="image-multiple-outline" size={13} />
+                {pictures.length}
+              </span>
+            )}
+          </span>
+        )}
         <span className="flex items-center gap-2 px-4 py-2.5">
           <Icon name={photo ? 'camera-outline' : 'storefront-outline'} size={15} color="var(--m-ink-3)" />
           <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink">{`${who}${items}`}</span>
@@ -96,13 +108,13 @@ function AttachedReceiptCard({
         <Icon name="swap-horizontal" size={14} />
         {t('receipt.change')}
       </button>
-      {photo && picture && onRead && <ReceiptAiRead variant="row" testIdPrefix="receipt-card-ai" images={[picture]} hasItems={!!receipt.items?.length} freshId={freshId} onRead={onRead} />}
+      {photo && picture && onRead && <ReceiptAiRead variant="row" testIdPrefix="receipt-card-ai" images={pictures} hasItems={!!receipt.items?.length} freshId={freshId} onRead={onRead} />}
     </div>
   );
 }
 
 /** using a photo's lines says its reading is right: with that standing order the photo goes */
-const photoGoes = (receipt: ReceiptRow, ops: { canEdit: (receipt: ReceiptRow) => boolean }): boolean =>
+export const photoGoes = (receipt: ReceiptRow, ops: { canEdit: (receipt: ReceiptRow) => boolean }): boolean =>
   receipt.source === 'photo' && receiptPhotoCleanup() !== 'off' && ops.canEdit(receipt);
 
 /** the receipt is attached, has lines, and the payment has money of the person's own to file by them */
@@ -129,6 +141,18 @@ export function ReceiptSection({
   const proposals = useProposedMatches();
   const receiptOps = useReceiptOps();
   const [attachOpen, setAttachOpen] = useState(false);
+  const shots = useReceiptShots();
+  const doneLabel = useKeepLabel();
+  // pictures not kept are let go with the sheet
+  const [twin, setTwin] = useState<ReceiptRow | null>(null);
+  const [dupNote, setDupNote] = useState<'same' | 'updated' | null>(null);
+  const openAttach = (open: boolean) => {
+    if (!open) {
+      shots.clear();
+      setTwin(null);
+    }
+    setAttachOpen(open);
+  };
   const [busy, setBusy] = useState(false);
   const [catsOpen, setCatsOpen] = useState(false);
   const memory = useItemMemory();
@@ -166,16 +190,30 @@ export function ReceiptSection({
 
   const openReceipt = (receiptId: string) => void navigate({ to: '/receipts/$receiptId', params: { receiptId }, search: { from: tx.id } });
 
-  const onFile = async (file: File) => {
+  const onFiles = async (files: File[]) => {
     setBusy(true);
     try {
-      markFreshPhoto(await receiptOps.attachPhoto(tx, file));
+      const kept = await receiptOps.attachPhoto(tx, files);
+      // #726: a picture kept before stores nothing; the sheet says which receipt holds it
+      if (isTwin(kept)) {
+        shots.clear();
+        setTwin(kept.twinOf);
+        return;
+      }
+      markFreshPhoto(kept);
       // taken from Change, the photo replaces the attached receipt — its link is in before the old one goes
       if (entry) await dropAttached(receiptOps, entry, tx.id);
-      setAttachOpen(false);
+      openAttach(false);
     } finally {
       setBusy(false);
     }
+  };
+
+  const dup = useDuplicateKeeper(entry, (_kept, updated) => setDupNote(updated ? 'updated' : 'same'), 'receipt-card-dup');
+  const pick = (row: ReceiptRow | null) => {
+    openAttach(false);
+    if (row) attached(applyPick(receiptOps, tx.id, entry ?? null, row));
+    else void applyPick(receiptOps, tx.id, entry ?? null, row);
   };
 
   if (entry === undefined) return null;
@@ -217,9 +255,15 @@ export function ReceiptSection({
           onOpen={() => openReceipt(receipt.id)}
           onChange={() => setAttachOpen(true)}
           onCategorise={categorisable ? () => setCatsOpen(true) : undefined}
-          onRead={aiReader && canEdit && entry && receiptOps.canEdit(entry.data) ? (outcome) => keepRead(receiptOps, fileByReceipt, entry, outcome) : undefined}
+          onRead={aiReader && canEdit && entry && receiptOps.canEdit(entry.data) ? dup.keep : undefined}
           freshId={entry?.linkId}
         />
+      )}
+      {dup.panel && <div className="mt-2">{dup.panel}</div>}
+      {dupNote && (
+        <div className="mt-2">
+          <DuplicateNote updated={dupNote === 'updated'} testId="receipt-card-dup-note" onClose={() => setDupNote(null)} />
+        </div>
       )}
       <ReceiptCatsSheet
         open={catsOpen}
@@ -237,7 +281,7 @@ export function ReceiptSection({
 
       <ReceiptPickSheet
         open={attachOpen}
-        onOpenChange={setAttachOpen}
+        onOpenChange={openAttach}
         title={t('receipt.attach')}
         testIdPrefix="receipt-pick"
         pickTestIdPrefix="receipt-pick"
@@ -253,19 +297,23 @@ export function ReceiptSection({
         describeTx={describeTx}
         onAccept={(link) => {
           attached(receiptOps.acceptMatch(link));
-          setAttachOpen(false);
+          openAttach(false);
         }}
         onReject={(link) => {
           void receiptOps.rejectMatch(link);
-          setAttachOpen(false);
+          openAttach(false);
         }}
-        onPick={(row) => {
-          setAttachOpen(false);
-          if (row) attached(applyPick(receiptOps, tx.id, entry, row));
-          else void applyPick(receiptOps, tx.id, entry, row);
-        }}
+        onPick={pick}
       >
-        <ReceiptCaptureRungs testIdPrefix="receipt" busy={busy} onFile={(file) => void onFile(file)} onConnections={() => void navigate({ to: '/connections' })} />
+        {twin && <OfferedTwinNote twin={twin} testIdPrefix="receipt" attachedId={receipt?.id} offered={all} onUse={() => pick(twin)} />}
+        <ReceiptShotsStep
+          testIdPrefix="receipt"
+          shots={shots}
+          busy={busy}
+          doneLabel={doneLabel}
+          onDone={(files) => void onFiles(files)}
+          onConnections={() => void navigate({ to: '/connections' })}
+        />
       </ReceiptPickSheet>
     </>
   );

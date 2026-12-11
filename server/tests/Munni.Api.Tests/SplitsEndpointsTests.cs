@@ -67,7 +67,7 @@ public class SplitsEndpointsTests
         // any authed request materializes the user row (test auth); a device hears what the person is told
         await client.GetAsync("/me");
         var id = await IdOf(sub);
-        Write(db => db.PushSubscriptions.Add(new PushSubscriptionRow { Id = Guid.NewGuid(), UserId = id, Endpoint = $"https://push.test/{sub}" }));
+        Write(db => db.PushSubscriptions.Add(new PushSubscriptionRow { Id = Guid.NewGuid(), UserId = id, Endpoint = $"https://fcm.googleapis.com/fcm/send/{sub}" }));
         return client;
     }
 
@@ -290,15 +290,13 @@ public class SplitsEndpointsTests
         Assert.Equal(HttpStatusCode.OK, (await ann.DeleteAsync($"/splits/ro-1/members/{bobId}")).StatusCode);
         Assert.Contains("removed", ToldTo(bobId));
 
-        // taken out: still reads (they may owe), adds nothing, and no link brings them back
-        var seen = await DetailAsync(bob, "ro-1");
-        Assert.Equal("removed", seen.GetProperty("split").GetProperty("state").GetString());
-        Assert.Equal(HttpStatusCode.Forbidden, await ExpenseAsync(bob, "ro-1", "ro-e1", 1000));
+        // taken out: the event is gone for them, and no link brings them back
+        Assert.Equal(HttpStatusCode.NotFound, (await bob.GetAsync("/splits/ro-1")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await bob.PostAsJsonAsync($"/splits/invites/{token}/accept", new { })).StatusCode);
-        Assert.Equal(2, seen.GetProperty("split").GetProperty("memberCount").GetInt32());
+        Assert.Equal(2, (await DetailAsync(owner, "ro-1")).GetProperty("split").GetProperty("memberCount").GetInt32());
 
         Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync("/splits/ro-1/leave", null)).StatusCode);
-        Assert.Equal("left", (await DetailAsync(owner, "ro-1")).GetProperty("split").GetProperty("state").GetString());
+        Assert.Equal(HttpStatusCode.NotFound, (await owner.GetAsync("/splits/ro-1")).StatusCode);
         Assert.True((await JsonAsync(await ann.PostAsync("/splits/ro-1/leave", null))).GetProperty("deleted").GetBoolean());
         Assert.Equal(HttpStatusCode.NotFound, (await owner.GetAsync("/splits/ro-1")).StatusCode);
         Assert.Equal(0, Read(db => db.SplitMembers.Count(m => m.SplitId == "ro-1")));
@@ -312,6 +310,47 @@ public class SplitsEndpointsTests
         Assert.Equal("joined", await UseLinkAsync(owner, await LinkAsync(ann, "ro-2")));
         Assert.Equal("contributor", (await DetailAsync(owner, "ro-2")).GetProperty("split").GetProperty("role").GetString());
         Assert.Equal(ownerId, Read(db => db.SplitMembers.Single(m => m.SplitId == "ro-2" && m.UserId == ownerId && m.State == "active").UserId));
+    }
+
+    [Fact]
+    public async Task Someone_taken_out_of_an_event_or_who_left_it_reads_nothing_of_it_and_what_they_added_stays_for_the_others()
+    {
+        var owner = await PersonAsync("out-owner");
+        var ann = await PersonAsync("out-ann");
+        var bob = await PersonAsync("out-bob");
+        await CreateAsync(owner, "out-1");
+        var token = await LinkAsync(owner, "out-1");
+        await UseLinkAsync(ann, token);
+        await UseLinkAsync(bob, token);
+        var (annId, bobId) = (await IdOf("out-ann"), await IdOf("out-bob"));
+        Assert.True((await bob.PostAsJsonAsync("/splits/out-1/entries", new { id = "out-bob-paid", kind = "expense", description = "Dinner", amountCents = 3000, date = "2026-11-10", receipt = "data:image/jpeg;base64,AAAA" })).IsSuccessStatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await owner.DeleteAsync($"/splits/out-1/members/{bobId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await ann.PostAsync("/splits/out-1/leave", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, await ExpenseAsync(owner, "out-1", "out-after", 1200));
+        Assert.Equal("settled", (await JsonAsync(await owner.PostAsync("/splits/out-1/settle", null))).GetProperty("status").GetString());
+        var toBob = (await DetailAsync(owner, "out-1")).GetProperty("payments").EnumerateArray().First(p => p.GetProperty("toUserId").GetGuid() == bobId).GetProperty("id").GetString();
+
+        foreach (var (gone, goneId) in new[] { (ann, annId), (bob, bobId) })
+        {
+            Assert.Empty((await JsonAsync(await gone.GetAsync("/splits"))).EnumerateArray());
+            foreach (var path in new[] { "/splits/out-1", "/splits/out-1/settlement", "/splits/out-1/invites", "/splits/out-1/entries/out-bob-paid/receipt" })
+            {
+                Assert.Equal(HttpStatusCode.NotFound, (await gone.GetAsync(path)).StatusCode);
+            }
+            Assert.Equal(HttpStatusCode.NotFound, (await gone.PostAsJsonAsync($"/splits/out-1/payments/{toBob}/paid", new { paid = true })).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await gone.PostAsJsonAsync("/splits/out-1/attach", new { eventId = "ev-x" })).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await gone.PostAsync("/splits/out-1/leave", null)).StatusCode);
+            Assert.DoesNotContain("settled", ToldTo(goneId));
+        }
+
+        // what bob put in stays as it was for who is still in, receipt and all, and he stays in the arithmetic
+        var seen = await DetailAsync(owner, "out-1");
+        Assert.Contains(seen.GetProperty("entries").EnumerateArray(), e => e.GetProperty("id").GetString() == "out-bob-paid" && e.GetProperty("hasReceipt").GetBoolean());
+        Assert.Equal("removed", seen.GetProperty("members").EnumerateArray().Single(m => m.GetProperty("userId").GetGuid() == bobId).GetProperty("state").GetString());
+        Assert.Equal(HttpStatusCode.OK, (await owner.GetAsync("/splits/out-1/entries/out-bob-paid/receipt")).StatusCode);
+        Assert.Equal("settled", (await JsonAsync(await owner.PostAsJsonAsync($"/splits/out-1/payments/{toBob}/paid", new { paid = true }))).GetProperty("status").GetString());
+        Assert.DoesNotContain("payment-paid", ToldTo(bobId));
     }
 
     [Fact]
@@ -502,7 +541,7 @@ public class SplitsEndpointsTests
     public void The_fewest_payments_are_found_exactly_and_past_the_limit_never_more_than_one_each()
     {
         Guid Id(int n) => new($"00000000-0000-0000-0000-{n:D12}");
-        Dictionary<Guid, long> Of(params long[] cents) => cents.Select((c, i) => (Id(i + 1), c)).ToDictionary(p => p.Item1, p => p.c);
+        Dictionary<Guid, Int128> Of(params long[] cents) => cents.Select((c, i) => (Id(i + 1), c)).ToDictionary(p => p.Item1, p => (Int128)p.c);
 
         // +5 +7 −5 −4 −3: pairing the largest with the largest takes four payments, three are enough
         var plan = SplitSettlement.Plan(Of(500, 700, -500, -400, -300));
@@ -513,7 +552,7 @@ public class SplitsEndpointsTests
         Assert.Equal(plan, SplitSettlement.Plan(Of(500, 700, -500, -400, -300)));
 
         Assert.Empty(SplitSettlement.Plan(Of(0, 0)));
-        Assert.Empty(SplitSettlement.Plan(new Dictionary<Guid, long>()));
+        Assert.Empty(SplitSettlement.Plan(new Dictionary<Guid, Int128>()));
         Assert.Throws<InvalidOperationException>(() => SplitSettlement.Plan(Of(100, -50)));
 
         // two pairs and a triple among seven: 7 − 3 groups = 4 payments
@@ -529,7 +568,65 @@ public class SplitsEndpointsTests
             balances[payment.From] += payment.Cents;
             balances[payment.To] -= payment.Cents;
         }
-        Assert.All(balances.Values, cents => Assert.Equal(0, cents));
+        Assert.All(balances.Values, cents => Assert.Equal(Int128.Zero, cents));
+    }
+
+    [Fact]
+    public async Task A_one_use_link_lets_in_one_person_however_many_accept_at_the_same_moment()
+    {
+        var owner = await PersonAsync("rc-owner");
+        var crowd = new List<HttpClient>();
+        for (var i = 0; i < 8; i++) crowd.Add(await PersonAsync($"rc-{i}"));
+        await CreateAsync(owner, "rc-1");
+        var once = await LinkAsync(owner, "rc-1", new { maxUses = 1 });
+
+        var answers = await Task.WhenAll(crowd.Select(person => person.PostAsJsonAsync($"/splits/invites/{once}/accept", new { })));
+
+        Assert.Single(answers, answer => answer.StatusCode == HttpStatusCode.OK);
+        Assert.All(answers.Where(answer => answer.StatusCode != HttpStatusCode.OK), answer => Assert.Equal(HttpStatusCode.NotFound, answer.StatusCode));
+        Assert.Equal(2, Read(db => db.SplitMembers.Count(m => m.SplitId == "rc-1" && m.State == "active")));
+        Assert.Equal(1, Read(db => db.SplitInvites.Single(link => link.Token == once).Uses));
+    }
+
+    [Fact]
+    public async Task An_amount_past_the_ceiling_is_refused_and_one_stored_before_it_breaks_nothing()
+    {
+        var owner = await PersonAsync("big-owner");
+        var ann = await PersonAsync("big-ann");
+        await CreateAsync(owner, "big-1");
+        await UseLinkAsync(ann, await LinkAsync(owner, "big-1"));
+        var (ownerId, annId) = (await IdOf("big-owner"), await IdOf("big-ann"));
+        const long ceiling = SplitRules.MaxEntryCents;
+
+        Assert.Equal(HttpStatusCode.BadRequest, await ExpenseAsync(owner, "big-1", "big-over", ceiling + 1));
+        Assert.Equal(HttpStatusCode.BadRequest, await ExpenseAsync(owner, "big-1", "big-share", 1000, ownerId, new[] { new { userId = annId, cents = long.MaxValue }, new { userId = ownerId, cents = long.MaxValue } }, "exact"));
+        Assert.Equal(HttpStatusCode.BadRequest, await ExpenseAsync(owner, "big-1", "big-pct", 1000, ownerId, new[] { new { userId = annId, pct = 79_000_000_000_000_000_000_000_000_000m }, new { userId = ownerId, pct = 79_000_000_000_000_000_000_000_000_000m } }, "percent"));
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostAsJsonAsync("/splits/big-1/entries", new
+        {
+            id = "big-orig", kind = "expense", description = "x", amountCents = 100, date = "2026-11-10", originalCurrency = "CHF", originalCents = ceiling + 1,
+        })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, await ExpenseAsync(owner, "big-1", "big-a", ceiling));
+        Assert.Equal(HttpStatusCode.OK, await ExpenseAsync(owner, "big-1", "big-b", ceiling));
+        Assert.Equal(2 * ceiling, (await DetailAsync(ann, "big-1")).GetProperty("split").GetProperty("totalCents").GetInt64());
+
+        // rows from before the ceiling: two of them overflowed every sum the event makes
+        var shares = JsonSerializer.Serialize(new List<SplitShareDto> { new(annId, long.MaxValue) });
+        Write(db => db.SplitEntries.AddRange(
+            new SplitEntry { Id = "big-old-1", SplitId = "big-1", Kind = "expense", PaidByUserId = ownerId, Description = "old", AmountCents = long.MaxValue, Date = "2026-11-01", ShareMode = "exact", SharesJson = shares, CreatedBy = ownerId },
+            new SplitEntry { Id = "big-old-2", SplitId = "big-1", Kind = "expense", PaidByUserId = ownerId, Description = "old", AmountCents = long.MaxValue, Date = "2026-11-01", ShareMode = "exact", SharesJson = shares, CreatedBy = ownerId }));
+
+        var asAnn = (await DetailAsync(ann, "big-1")).GetProperty("split");
+        Assert.Equal(long.MaxValue, asAnn.GetProperty("totalCents").GetInt64());
+        Assert.Equal(-long.MaxValue, asAnn.GetProperty("myBalanceCents").GetInt64());
+        Assert.Equal(long.MaxValue, (await DetailAsync(owner, "big-1")).GetProperty("split").GetProperty("myBalanceCents").GetInt64());
+        Assert.Equal(long.MaxValue, (await JsonAsync(await owner.GetAsync("/splits")))[0].GetProperty("totalCents").GetInt64());
+        var plan = await JsonAsync(await ann.GetAsync("/splits/big-1/settlement"));
+        Assert.Equal(annId, Assert.Single(plan.EnumerateArray()).GetProperty("fromUserId").GetGuid());
+        Assert.Equal(long.MaxValue, plan[0].GetProperty("amountCents").GetInt64());
+
+        Assert.Equal("settled", (await JsonAsync(await owner.PostAsync("/splits/big-1/settle", null))).GetProperty("status").GetString());
+        Assert.Equal(long.MaxValue, Assert.Single((await DetailAsync(ann, "big-1")).GetProperty("payments").EnumerateArray()).GetProperty("amountCents").GetInt64());
+        Assert.Equal(-long.MaxValue, _factory.Push.Sent.Single(s => s.UserId == annId && s.Payload.GetProperty("kind").GetString() == "settled").Payload.GetProperty("cents").GetInt64());
     }
 
     [Theory]

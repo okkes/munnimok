@@ -2,12 +2,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scratchPlatforms, DOMAIN } from './fixture.mjs';
+import { scratchPlatforms, DOMAIN, PLATFORMS } from './fixture.mjs';
 
 const fx = scratchPlatforms();
 const { renderStack, templatePlaceholders } = await import('../modules/render.mjs');
 const { loadStack, loadPlatform, savePlatform, hostsFor } = await import('../modules/stack.mjs');
-const { MANIFEST, entriesFor, featureOn, generateValue, mirroredEntries } = await import('../modules/secrets.mjs');
+const { MANIFEST, STANDING_CODES, entriesFor, featureOn, generateValue, mirroredEntries, standingCodeItems } = await import('../modules/secrets.mjs');
 const { ensureConnectorAccess, ensureLabReader, labReaderToken, connectorDefinitions, removeApps, CONNECTOR_SCOPE, LAB_READ_SCOPE, MACHINE_SECRET_NAME } = await import('../modules/logto.mjs');
 test.after(() => fx.cleanup());
 
@@ -113,6 +113,20 @@ test('on this computer the control plane fetches its Logto in-network over http 
   }
 });
 
+test('people are offered the stand-in banks and shops everywhere but production: a production api is rendered with them off, every other with them on', () => {
+  const lclValues = { POSTGRES_PASSWORD: 'pg', CONNECTOR_SEAL_KEY_K1: 'seal', CONNECTOR_ENROLLMENT_HMAC: 'hmac', CONNECTOR_SUBJECT_SALT: 'salt', CONNECTOR_FLEET_CODE: 'AGNT-AAAA-BBBB' };
+  for (const [platform, env, offered] of [['nas', 'staging', '"true"'], ['nas', 'prod', '"false"'], ['lcl', 'dev', '"true"'], ['lcl', 'prod', '"false"']]) {
+    const original = PLATFORMS[platform].envs[env];
+    withConnectors(platform, env, original);
+    try {
+      const { compose } = render(`munni-${platform}-${env}`, platform === 'lcl' ? lclValues : undefined);
+      assert.equal(envOf(block(compose, `api-${env}`)).Connectors__OfferFixtures, offered, `${platform} ${env}`);
+    } finally {
+      fx.writeEnv(platform, original);
+    }
+  }
+});
+
 test('the pooled browser agents are rendered beside the environment\'s control plane (#420): one replica per count, each enrolling with the environment\'s fleet code, the jobs at once the environment names, outbound only; the shared stack runs none', () => {
   const { compose: shared, env: sharedEnv } = render('munni-nas-shared');
   assert.equal(block(shared, 'connector-agent'), null, 'the shared stack has no agent any more');
@@ -212,10 +226,27 @@ test('the manifest: an environment that runs connectors owns its seal key, enrol
   // Convert.FromBase64String on the control plane: standard base64 of 32 bytes
   assert.match(generateValue('CONNECTOR_SEAL_KEY_K1'), /^[A-Za-z0-9+/]{43}=$/);
   assert.equal(Buffer.from(generateValue('CONNECTOR_ENROLLMENT_HMAC'), 'base64').length, 32);
-  assert.match(generateValue('CONNECTOR_FLEET_CODE'), /^AGNT-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/);
+  // a standing code lives for years: 256 random bits, where a person's hand-typed one-time code has 40 for 15 minutes
+  assert.match(generateValue('CONNECTOR_FLEET_CODE'), /^AGNT-[0-9a-f]{64}$/);
   assert.match(generateValue('CONNECTOR_SUBJECT_SALT'), /^[A-Za-z0-9_-]{43}$/, 'a salt is any 32-byte token');
-  assert.match(generateValue('CONNECTOR_PRIVATE_CODE'), /^AGNT-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/, 'a private-slot code in the control plane\'s own shape (#420 A2)');
+  assert.match(generateValue('CONNECTOR_PRIVATE_CODE'), /^AGNT-[0-9a-f]{64}$/, 'a private-slot code as long-lived as the fleet\'s (#420 A2)');
   assert.notEqual(generateValue('CONNECTOR_PRIVATE_CODE'), generateValue('CONNECTOR_FLEET_CODE'));
+});
+
+test('the standing enrollment codes are filed in the vault under their own names: nowhere else can an operator read one back', () => {
+  const items = standingCodeItems({ CONNECTOR_FLEET_CODE: 'AGNT-made-up-fleet', CONNECTOR_PRIVATE_CODE: 'AGNT-made-up-slot', POSTGRES_PASSWORD: 'pg' });
+  assert.deepEqual(items.map((i) => [i.name, i.password]), [['CONNECTOR_FLEET_CODE', 'AGNT-made-up-fleet'], ['CONNECTOR_PRIVATE_CODE', 'AGNT-made-up-slot']]);
+  assert.match(items[0].notes, /pooled browser agents/, 'the note says what the code is for and what rotating does');
+  assert.match(items[1].notes, /private slots/);
+  // an environment without private slots has no second code; a run that was handed none files none
+  assert.deepEqual(standingCodeItems({ CONNECTOR_FLEET_CODE: 'AGNT-made-up-fleet', CONNECTOR_PRIVATE_CODE: '' }).map((i) => i.name), ['CONNECTOR_FLEET_CODE']);
+  assert.deepEqual(standingCodeItems({}), []);
+
+  // the bootstrap run is handed both, so a run that mints nothing still files the codes the environment runs with
+  const workflow = readFileSync(join(import.meta.dirname, '..', '..', '.github', 'workflows', 'iac.yml'), 'utf8');
+  const bootstrap = readFileSync(join(import.meta.dirname, '..', 'bootstrap.mjs'), 'utf8');
+  for (const name of STANDING_CODES) assert.ok(workflow.includes(`${name}: \${{ secrets.${name} }}`), `${name} reaches the bootstrap run`);
+  assert.match(bootstrap, /for \(const item of standingCodeItems\(values\)\) add\(item\)/);
 });
 
 function fakeLogto() {

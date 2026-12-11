@@ -1,9 +1,9 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { HlcClock } from '@/sync/hlc';
+import { HlcClock, compareHlc } from '@/sync/hlc';
 import { SpaceReadOnlyError } from '@/sync/spaceAccess';
 import { MunniDB } from './schema';
-import { Repo } from './repo';
+import { Repo, derivedStamp } from './repo';
 import { DexieBackend } from './backend';
 import type { AccountRow } from './types';
 
@@ -63,6 +63,56 @@ describe('Repo', () => {
     await repo.remove('category', 's1', 'c1');
     const row = (await db.categories.get('c1'))!;
     expect(row.deleted).toBe(1);
+  });
+
+  it('the derived view: the same write from the same row is the same op, right behind what it replaces and behind any later edit', async () => {
+    const repo = makeRepo('devA', db, () => ++wallMs);
+    const account = { name: 'Wallet', type: 'cash' as const, source: 'manual' as const, currency: 'EUR', balanceCents: 0 };
+    await repo.upsert('account', 's1', 'a1', account);
+    const seen = (await db.accounts.get('a1'))!.fieldVersions.balanceCents;
+    await db.outbox.clear();
+
+    await repo.derived().upsert('account', 's1', 'a1', { balanceCents: 500 });
+    const [op] = await db.outbox.toArray();
+    expect(op.hlc.startsWith(`${seen}~`)).toBe(true);
+    expect(op.hlc).toBe(derivedStamp({ balanceCents: seen }, { balanceCents: 500 }, false));
+    // the op a second device wrote from the same row is this very op: arriving here, it changes nothing
+    const before = await db.accounts.get('a1');
+    await repo.applyRemoteOps([{ ...op }]);
+    expect(await db.accounts.get('a1')).toEqual(before);
+    expect(await db.outbox.count()).toBe(1);
+
+    // a person's later edit outranks it; a derived removal replaces every field, a derived write on a removed row revives it
+    await repo.upsert('account', 's1', 'a1', { balanceCents: 700 });
+    expect(compareHlc((await db.accounts.get('a1'))!.fieldVersions.balanceCents, op.hlc)).toBeGreaterThan(0);
+    await repo.derived().remove('account', 's1', 'a1');
+    expect((await db.accounts.get('a1'))!.deleted).toBe(1);
+    await repo.derived().upsert('account', 's1', 'a1', { name: 'Wallet again' });
+    expect(await db.accounts.get('a1')).toMatchObject({ deleted: 0, name: 'Wallet again', balanceCents: 700 });
+  });
+
+  it('the derived view: a row derived again and again keeps a short stamp, each ahead of the last, and with no room left it is an ordinary edit', async () => {
+    const repo = makeRepo('devA', db, () => ++wallMs);
+    await repo.upsert('account', 's1', 'a1', { name: 'Wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    const first = (await db.accounts.get('a1'))!.fieldVersions.balanceCents;
+    let last = first;
+    for (let round = 1; round <= 12; round++) {
+      await repo.derived().upsert('account', 's1', 'a1', { balanceCents: round });
+      const now = (await db.accounts.get('a1'))!.fieldVersions.balanceCents;
+      expect(now > last).toBe(true);
+      expect(now).toHaveLength(first.length + round + 7);
+      last = now;
+    }
+    expect((await db.accounts.get('a1'))!.balanceCents).toBe(12);
+
+    const [op] = await db.outbox.toArray();
+    const crowded = `${first}${'~'.repeat(64 - first.length - 4)}`;
+    await repo.applyRemoteOps([{ ...op, opId: 'crowded', fields: { balanceCents: 99 }, hlc: crowded }]);
+    await repo.derived().upsert('account', 's1', 'a1', { balanceCents: 100 });
+    const row = (await db.accounts.get('a1'))!;
+    expect(row.balanceCents).toBe(100);
+    expect(row.fieldVersions.balanceCents).not.toContain('~');
+    expect((await db.outbox.toArray()).every((queued) => queued.hlc.length <= 64)).toBe(true);
   });
 
   it('trackOutbox=false (demo/offline) writes rows but never queues ops', async () => {

@@ -69,4 +69,7 @@ public class FeedOwner
     public Guid UserId { get; set; }
 
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+
+    /// <summary>The feed's last Seq this holder reads up to; null: no limit.</summary>
+    public long? ReadCapSeq { get; set; }
 }

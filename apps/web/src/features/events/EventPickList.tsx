@@ -20,6 +20,7 @@ export function EventPickList({
   testIdPrefix,
   variant = 'check',
   subOf,
+  foldArchived = false,
 }: Readonly<{
   events: readonly EventRow[];
   selectedId?: string | null;
@@ -32,24 +33,53 @@ export function EventPickList({
   variant?: 'check' | 'multi';
   /** a second line under the dates — the space an event lives in, where the list crosses spaces */
   subOf?: (event: EventRow) => string | undefined;
+  /** the archived events wait behind one "Show archived" row; a ticked one stays in view, or a linked event would hide */
+  foldArchived?: boolean;
 }>) {
+  const { t } = useLang();
   const [peekId, setPeekId] = useState<string | null>(null);
+  const [unfolded, setUnfolded] = useState(false);
+  // an archived event ticked while folded keeps its place above the fold: one the user unticks must not vanish under the finger
+  const [kept, setKept] = useState<ReadonlySet<string>>(() => new Set());
+  const isPicked = (event: EventRow) => (selectedIds ? selectedIds.has(event.id) : selectedId === event.id);
   const ordered = [...events].filter((e) => e.deleted === 0).sort((a, b) => (a.archived ?? 0) - (b.archived ?? 0));
+  const isArchived = (event: EventRow) => event.archived === 1;
+  if (foldArchived && !unfolded) {
+    const fresh = ordered.filter((event) => isArchived(event) && isPicked(event) && !kept.has(event.id));
+    if (fresh.length > 0) setKept(new Set([...kept, ...fresh.map((event) => event.id)]));
+  }
+  const inView = foldArchived ? ordered.filter((event) => !isArchived(event) || kept.has(event.id)) : ordered;
+  const folded = foldArchived ? ordered.filter((event) => isArchived(event) && !kept.has(event.id)) : [];
+  const row = (event: EventRow) => (
+    <EventPickRow
+      key={event.id}
+      event={event}
+      selected={isPicked(event)}
+      peeking={peekId === event.id}
+      onPick={() => onPick(event.id)}
+      onPeek={() => setPeekId((id) => (id === event.id ? null : event.id))}
+      testId={`${testIdPrefix}${event.id}`}
+      variant={variant}
+      sub={subOf?.(event)}
+    />
+  );
   return (
     <>
-      {ordered.map((event) => (
-        <EventPickRow
-          key={event.id}
-          event={event}
-          selected={selectedIds ? selectedIds.has(event.id) : selectedId === event.id}
-          peeking={peekId === event.id}
-          onPick={() => onPick(event.id)}
-          onPeek={() => setPeekId((id) => (id === event.id ? null : event.id))}
-          testId={`${testIdPrefix}${event.id}`}
-          variant={variant}
-          sub={subOf?.(event)}
-        />
-      ))}
+      {inView.map(row)}
+      {folded.length > 0 && (
+        <div className="border-b border-line-2 last:border-0">
+          <button
+            data-testid={`${testIdPrefix}archived-toggle`}
+            aria-expanded={unfolded}
+            onClick={() => setUnfolded((open) => !open)}
+            className="m-tap flex w-full items-center gap-2 border-none bg-transparent px-1 py-3 text-left text-[12px] font-medium text-ink-3"
+          >
+            <Icon name={unfolded ? 'chevron-up' : 'chevron-down'} size={15} />
+            {unfolded ? t('events.hideArchived') : t('events.showArchived', { n: folded.length })}
+          </button>
+        </div>
+      )}
+      {unfolded && folded.map(row)}
     </>
   );
 }

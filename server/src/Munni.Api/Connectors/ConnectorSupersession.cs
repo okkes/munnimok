@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Munni.Api.Accounts;
 using Munni.Api.Data;
 
 namespace Munni.Api.Connectors;
@@ -41,6 +42,7 @@ public sealed class ConnectorSupersession(AppDbContext db, ConnectorClient clien
             db.ConnectorSessions.Remove(session);
         }
 
+        await AccountSourceBook.RetireAsync(db, reached, DateTimeOffset.UtcNow, ct);
         // the reserved rows the old connection tracked go to the new one's references of
         // the same accounts, whose next complete pass settles them (#508)
         await PendingHandover.HandOverAsync(db, reached, ct);

@@ -39,6 +39,8 @@ services:
       Connectors__BaseUrl: http://connector:8080/
       Connectors__DevKey: localtest-connector-key
       Connectors__SubjectSalt: localtest-subject-salt
+      # the stand-in banks and shops are offered to people here; production keeps them for the lab
+      Connectors__OfferFixtures: "true"
     ports:
       - "8180:8080"
     volumes:
@@ -81,7 +83,7 @@ services:
 
   logto:
     restart: unless-stopped
-    image: svhd/logto:1.43
+    image: svhd/logto:1.47
     # seed FIRST: alteration before seed on an empty db half-creates tables and seed then skips (RLS crash-loop)
     entrypoint: ["sh", "-c", "npm run cli db seed -- --swe && npm run alteration deploy latest && npm start"]
     environment:

@@ -5,9 +5,9 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { listStacks, loadStack, platformEnvStacks, removeEnv, sharedOf } from './modules/stack.mjs';
 import { publishPlatform, writeApplied } from './modules/config.mjs';
-import { deleteEnvironment, ensureSecrets, foldFallbacks, satisfiedBy, setEnvSecret, setPlatformSecret, setPlatformVariable, verifySecrets } from './modules/secrets.mjs';
+import { deleteEnvironment, ensureSecrets, foldFallbacks, satisfiedBy, setEnvSecret, setPlatformSecret, setPlatformVariable, standingCodeItems, verifySecrets } from './modules/secrets.mjs';
 import { ensureLocalSecrets, stackValues, loadLocalValues, saveLocalValues, stackManifestEntries } from './modules/localstore.mjs';
-import { applyApps, applyBranding, applySignUpPolicy, applySocialConnectors, claimConsole, ensureAdminRole, ensureConnectorAccess, ensureLabReader, ensureManagementAccess, logtoAnswers, removeApps, writeBack, writeBackConnector, LAB_READER_ITEM, LAB_READ_SCOPE } from './modules/logto.mjs';
+import { applyApps, applyBranding, applySignUpPolicy, applySocialConnectors, applyLockout, applyTokenClaims, applyTwoStep, claimConsole, ensureAdminRole, ensureConnectorAccess, ensureLabReader, ensureManagementAccess, logtoAnswers, removeApps, writeBack, writeBackConnector, LAB_READER_ITEM, LAB_READ_SCOPE } from './modules/logto.mjs';
 import { vaultPlatformValues, vaultReplaceFolder } from './modules/vault.mjs';
 import { applyGlitchTip, glitchtipAnswers, removeProjects, writeBackDsns } from './modules/glitchtip.mjs';
 import { renderStack } from './modules/render.mjs';
@@ -85,6 +85,7 @@ async function keepInVault(values, fresh = []) {
     if (values.LOGTO_INFRA_M2M_ID) add({ name: 'Logto infra M2M', username: values.LOGTO_INFRA_M2M_ID, password: values.LOGTO_INFRA_M2M_SECRET ?? '', uri: stack.urls.logto, notes: 'Machine credential for Logto as code (Management API) — the wizard\'s Access tab uses it to list users and grant admin.' });
     if (values.LOGTO_ADMIN_M2M_ID) add({ name: 'Logto admin-tenant M2M', username: values.LOGTO_ADMIN_M2M_ID, password: values.LOGTO_ADMIN_M2M_SECRET ?? '', uri: stack.urls.logtoAdmin, notes: 'Machine credential that claimed the console admin.' });
     if (values.POSTGRES_PASSWORD) add({ name: `Postgres (${stack.stack})`, username: 'munni', password: values.POSTGRES_PASSWORD, notes: 'The environment\'s database server (munni + logto databases).' });
+    for (const item of standingCodeItems(values)) add(item);
     // the item the operator looks for first, with no password: the admin portal takes the operator's own app account
     add({ name: 'Admin portal + lab (no password)', kind: 'note', notes: `${stack.urls.admin}\n${stack.urls.lab}\n\nNo account of its own: sign in with the account you use in the app (${stack.urls.web}) — Google, Apple or e-mail. Then, in the setup wizard, environment "${stack.env}" → Access → switch admin on for that account (a session opened before that signs out and in again). The "Logto console" item is Logto's own console at ${stack.urls.logtoAdmin}, not the admin portal.` });
   }
@@ -203,6 +204,34 @@ async function applyLogto(values, write, fresh) {
   } catch (e) {
     state.managementAccess = false;
     console.log(`  logto: Management API access not ensured (${e.message}) — retried next run`);
+  }
+  // device sign-ins: every person's token names its grant, so disconnecting a device ends that sign-in only;
+  // the api demands the claims only once it sees a token carrying them, so this step and the deploy come in either order
+  try {
+    const claims = await applyTokenClaims(stack, creds);
+    state.tokenClaims = true;
+    console.log(`  logto: access tokens carry their grant and session ${claims.changed ? `— customizer ${claims.replaced ? 'replaced' : 'put in place'} now` : '(in place)'} — "disconnect a device" ends that device's sign-in`);
+  } catch (e) {
+    state.tokenClaims = false;
+    console.log(`  logto: token claims not applied (${e.message}) — retried next run; until then a disconnected device is refused by its name only`);
+  }
+  // two-step verification is offered at sign-in and may be skipped; the app's Security row opens the account page
+  try {
+    const twoStep = await applyTwoStep(stack, creds);
+    state.twoStep = true;
+    console.log(`  logto: two-step verification (authenticator app, passkey, backup codes) offered at sign-in, skippable; passkey sign-in on${twoStep.changed ? ' — applied now' : ''}; set up on ${twoStep.accountPage}`);
+  } catch (e) {
+    state.twoStep = false;
+    console.log(`  logto: two-step verification not applied (${e.message}) — retried next run`);
+  }
+  // a person is locked only after a few wrong answers to one check; guessing across people is the gate's (the logto-gate service)
+  try {
+    const lockout = await applyLockout(stack, creds);
+    state.lockout = true;
+    console.log(`  logto: ${lockout.maxAttempts} wrong answers to one check within an hour lock it for that person for ${lockout.lockoutDuration} minutes${lockout.changed ? ' — applied now' : ''}`);
+  } catch (e) {
+    state.lockout = false;
+    console.log(`  logto: lockout policy not applied (${e.message}) — retried next run`);
   }
   // invitation-only sign-up (features.inviteOnly): applied on EVERY run, so switching the flag off opens registration again
   try {

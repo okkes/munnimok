@@ -166,6 +166,10 @@ function deriveViewTypes(row: JoinedRow, facts: SpaceAccountFacts): SpaceTx {
   return { ...row, txType, ...(cats ? { cats } : {}), ...(splits ? { splits } : {}) };
 }
 
+/** a row a space can see at all: live, and not replaced by another source's record of the same payment — the one test
+ *  every reader goes through, so a replaced row is hidden from lists, totals, plans and exports alike */
+export const isShownRow = (row: Pick<TransactionRow, 'deleted' | 'replacedBy'>): boolean => row.deleted === 0 && !row.replacedBy;
+
 export async function visibleTransactions(store: StorageBackend, spaceId: string): Promise<SpaceTx[]> {
   const [own, links, metas, space] = await Promise.all([
     store.bySpace('transaction', spaceId),
@@ -179,7 +183,7 @@ export async function visibleTransactions(store: StorageBackend, spaceId: string
   const { funding } = facts;
   // #152: funding accounts complete the counterparty picture; their transactions never enter the space's lists
   const ownRows = own.filter(
-    (t) => t.deleted === 0 && !funding.has(t.accountId) && (!startGate || t.date >= startGate),
+    (t) => isShownRow(t) && !funding.has(t.accountId) && (!startGate || t.date >= startGate),
   );
   const metaByTx = new Map(metas.filter((m) => m.deleted === 0).map((m) => [m.txId, m]));
 
@@ -190,7 +194,7 @@ export async function visibleTransactions(store: StorageBackend, spaceId: string
     // so the setting governs on every device
     const gate = link.historyFrom ?? startGate;
     const feedTxs = (await store.bySpace('transaction', link.feedSpaceId)).filter(
-      (t) => t.deleted === 0 && t.accountId === link.accountId && (!gate || t.date >= gate),
+      (t) => isShownRow(t) && t.accountId === link.accountId && (!gate || t.date >= gate),
     );
     for (const raw of feedTxs) out.push(deriveViewTypes(joinTx(raw, metaByTx.get(raw.id), spaceId, link.feedSpaceId), facts));
   }
@@ -209,12 +213,12 @@ export async function historyTransactions(store: StorageBackend, spaceId: string
   const { funding } = facts;
   const metaByTx = new Map(metas.filter((m) => m.deleted === 0).map((m) => [m.txId, m]));
   const out: SpaceTx[] = own
-    .filter((t) => t.deleted === 0 && !funding.has(t.accountId))
+    .filter((t) => isShownRow(t) && !funding.has(t.accountId))
     .map((t) => deriveViewTypes({ ...t }, facts));
   for (const link of links) {
     if (funding.has(link.accountId)) continue;
     const feedTxs = (await store.bySpace('transaction', link.feedSpaceId)).filter(
-      (t) => t.deleted === 0 && t.accountId === link.accountId,
+      (t) => isShownRow(t) && t.accountId === link.accountId,
     );
     for (const raw of feedTxs) out.push(deriveViewTypes(joinTx(raw, metaByTx.get(raw.id), spaceId, link.feedSpaceId), facts));
   }
@@ -285,6 +289,8 @@ export type TxTransformFields = Partial<
     | 'loanCounted'
     | 'splitRef'
     | 'autoFill'
+    | 'carriedFrom'
+    | 'carryBefore'
   >
 >;
 

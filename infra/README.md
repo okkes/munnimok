@@ -143,7 +143,8 @@ browser agents enroll with it at the control plane beside them; so is
 `CONNECTOR_PRIVATE_CODE` (#420 A2), which its hosted private slots enroll
 with — a different code on purpose, because a slot must serve nobody until
 the operator binds it (the control plane refuses to start when the two are
-equal).
+equal). Every Bootstrap files both in the environment's vault folder under
+their own names; GitHub never hands a secret back.
 Repository-level secrets and variables are not used, except the first-boot
 latch `MUNNI_INITIALIZED` the wizard sets at Connect.
 
@@ -172,8 +173,9 @@ their Settings.
 - **Quick access** (#560), at the top of the page and a chip in the stepper:
   every service of the picked platform with its address and an Open link —
   the shared stack (GlitchTip, the vault, the control cockpit, pgAdmin) and per
-  environment the app, the admin portal, the lab, the API with its health and
-  its docs (`/scalar`), the connector control plane, Logto and its console.
+  environment the app, the admin portal, the lab, the API with its health
+  (its reference, `/scalar`, is served only by an api running as
+  Development), the connector control plane, Logto and its console.
   The helper derives the list from the stack config (`GET /api/services`,
   `stackServices` in `modules/stack.mjs`), so a new host appears by itself; a
   dot says whether it answers (this computer: the helper's probe; the NAS:

@@ -28,10 +28,12 @@ afterEach(async () => {
 
 interface Shown {
   sourceId?: string;
-  segment?: 'recurring' | 'goals';
+  segment?: 'recurring' | 'goals' | 'debts';
   setAsideBefore?: number;
   pace?: 'catchUp';
   funded?: number;
+  /** what October paid toward the subject's cost or loan */
+  spent?: number;
   editability?: PlanEditability;
 }
 
@@ -45,8 +47,14 @@ async function show(opts: Shown = {}) {
   await repo.upsert('recurring', SPACE, 'ins', { name: 'Insurance', kind: 'fixed', amountCents: 100_000, every: 'year', dueDay: 20, dueMonth: 5, active: 1 });
   await repo.upsert('recurring', SPACE, 'rent', { name: 'Rent', kind: 'fixed', amountCents: 90_000, every: 'month', dueDay: 1, active: 1 });
   await repo.upsert('goal', SPACE, 'bike', { name: 'Bike', targetCents: 120_000, allocatedCents: 0, targetDate: '2027-05-31' });
+  // paid back whenever: the plan has no target for it
+  await repo.upsert('account', SPACE, 'family', { name: 'Family loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -300_000, paymentCents: 0 });
   const sourceId = opts.sourceId ?? 'ins';
   const segment = opts.segment ?? 'recurring';
+  if (opts.spent) {
+    const paid = segment === 'debts' ? { linkedAccountId: sourceId, catId: 'loanRepayment' } : { recurringId: sourceId, catId: 'housingRent' };
+    await repo.upsert('transaction', SPACE, 'paid', { accountId: 'main', date: '2026-10-05', amountCents: -opts.spent, currency: 'EUR', merchant: 'Payee', needsReview: 0, ...paid });
+  }
   const subject = (plan: string, fundedCents: number, pace?: 'catchUp') =>
     repo.upsert('planSubject', SPACE, mirroredSubjectId(plan, segment, sourceId), { planId: plan, segment, order: 0, name: 'Insurance', sourceId, fundedCents, ...(pace ? { pace } : {}) });
   if (opts.setAsideBefore) {
@@ -111,6 +119,43 @@ describe('a plan subject on its own page (#692)', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(ops.fund).toHaveBeenCalledWith(subjectId, 35_025);
     expect(ops.setPace).not.toHaveBeenCalled();
+  });
+
+  it('spent past its target, the middle action fills to what was spent; spent below it, to the target', async () => {
+    await show({ sourceId: 'rent', spent: 95_000 });
+    expect(text('plan-page-target')).toBe('Target €900.00');
+    expect(text('plan-page-second')).toBe('Overspent€950.00');
+    expect(text('plan-fund-fill')).toBe('Fill to spent');
+    fireEvent.click(screen.getByTestId('plan-fund-fill'));
+    expect(input().value).toBe('950.00');
+    expect(text('plan-page-second')).toBe('Not funded€0.00');
+    expect(disabled('plan-fund-fill')).toBe(true);
+    fireEvent.change(input(), { target: { value: '900' } });
+    expect(disabled('plan-fund-fill')).toBe(false);
+    cleanup();
+
+    // already holding what it spent: nothing to fill
+    await show({ sourceId: 'rent', spent: 95_000, funded: 95_000 });
+    expect(text('plan-fund-fill')).toBe('Fill to spent');
+    expect(disabled('plan-fund-fill')).toBe(true);
+    cleanup();
+
+    await show({ sourceId: 'rent', spent: 40_000 });
+    expect(text('plan-fund-fill')).toBe('Fill to target');
+    fireEvent.click(screen.getByTestId('plan-fund-fill'));
+    expect(input().value).toBe('900.00');
+  });
+
+  it('a subject without a target fills to what it spent, and has nothing to fill to before it spends', async () => {
+    await show({ sourceId: 'family', segment: 'debts', spent: 20_000 });
+    expect(screen.queryByTestId('plan-page-target')).toBeNull();
+    expect(text('plan-fund-fill')).toBe('Fill to spent');
+    fireEvent.click(screen.getByTestId('plan-fund-fill'));
+    expect(input().value).toBe('200.00');
+    cleanup();
+    await show({ sourceId: 'family', segment: 'debts' });
+    expect(text('plan-fund-fill')).toBe('Fill to target');
+    expect(disabled('plan-fund-fill')).toBe(true);
   });
 
   it('money that leaves in a later period has a funding plan: closed it says the way, opened it offers both', async () => {

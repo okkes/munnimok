@@ -153,7 +153,12 @@ see its README): an environment with `features.connectors` gets
   agent's own token; the health route alone is anonymous and carries no
   data. It is published on purpose, not hidden on the private network:
   household agents have to reach it from home, and a token-protected host is
-  the honest way to do that;
+  the honest way to do that. The control plane and the api both believe a
+  forwarded address only from the environment's own proxy (`TrustedProxies`:
+  `gateway` on the NAS, where DSM's proxy reaches the published port through
+  the container's default gateway; `family-tls` in LAN mode; nothing on plain
+  localhost), so the enrollment door counts wrong codes per caller and the
+  api's limits are per caller;
 - **the api's relay settings** `Connectors:*` — the in-network base url,
   the audience, the subject salt, the machine app the Logto module writes
   back (until then the relay stays off and the api says why), and the
@@ -222,8 +227,13 @@ may read is in [lab.md](lab.md).
 the control plane and its agents and tagged by role; only an adapter that
 threw, a party whose site changed or a reconciliation that failed is an
 event — a refusal the person can act on never is);
-per platform, generated — `CONNECTOR_FLEET_CODE` (`AGNT-XXXX-XXXX`),
+per platform, generated — `CONNECTOR_FLEET_CODE` (`AGNT-` and 64 hex digits, 256 random bits),
 mirrored into every environment. `deploy-nas.yml` passes each by name.
+Every Bootstrap files the environment's standing codes (`CONNECTOR_FLEET_CODE`,
+`CONNECTOR_PRIVATE_CODE`) in its vault folder under their own names: GitHub
+never hands a secret back, so the vault is where an operator reads one.
+A Bootstrap with `rotate` naming them mints new ones; the agents enroll again
+on their next start.
 
 **The wizard**: the environment form's *Connectors* tick and its *pooled
 browser agents* count + jobs at once (with the sizing recommendation), the

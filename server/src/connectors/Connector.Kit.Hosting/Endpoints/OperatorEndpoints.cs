@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Connector.Kit.Adapters;
 using Connector.Kit.Errors;
+using Connector.Kit.Hosting.Agents;
 using Connector.Kit.Hosting.Data;
 using Connector.Kit.Hosting.Infrastructure;
 using Connector.Kit.Hosting.Jobs;
@@ -12,6 +13,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 
 namespace Connector.Kit.Hosting.Endpoints;
@@ -49,6 +51,24 @@ internal static class OperatorEndpoints
             .Produces(StatusCodes.Status404NotFound);
         admin.MapGet("/health", HealthAsync);
         admin.MapPost("/canaries/{id}/run", RunCanaryAsync);
+        admin.MapPost("/sessions/ran-on", RanOnAsync);
+    }
+
+    /// For the consumer's own records of runs it collected before results carried ran_on; it answers places, never who.
+    private static async Task<ConnectorJsonResult<RunPlaceResponse>> RanOnAsync(
+        RunPlaceRequest request,
+        ConnectorDbContext db,
+        IOptions<ConnectorOptions> options,
+        CancellationToken ct)
+    {
+        if (request.SessionIds.Count > RunPlaceRequest.Max)
+            throw ConnectorException.InvalidRequest($"at most {RunPlaceRequest.Max} sessions per call");
+
+        var places = await RunPlace.OfSessionsAsync(db, options.Value, request.SessionIds, ct);
+        return ConnectorResults.Json(new RunPlaceResponse
+        {
+            Sessions = [.. places.Select(p => new SessionRunPlace { SessionId = p.Key, RanOn = p.Value })],
+        });
     }
 
     private static async Task<ConnectorJsonResult<JobListResponse>> ListAsync(

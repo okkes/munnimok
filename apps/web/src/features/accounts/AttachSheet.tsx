@@ -10,7 +10,8 @@ import { logActivity } from '@/application/activity';
 import { settleSpaceReimbursements } from '@/application/catalogMaintenance';
 import { SharedSpaceBadge } from '@/features/spaces/SpaceSwitcher';
 import { useData } from '@/app/data';
-import { useReadOnlySpaceIds } from '@/app/useCanEdit';
+import { useReadOnlySpaceIds, useSpaceRoles } from '@/app/useCanEdit';
+import { mayDetach } from '@/sync/spaceAccess';
 import { useLang } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import type { AccountRow, AccountSource } from '@/db/types';
@@ -82,6 +83,7 @@ export function AttachSheet({
 
   const spaces = useQuery(store, async () => (await store.allRows('space')).filter((s) => s.deleted === 0), []);
   const readOnlySpaces = useReadOnlySpaceIds(); // #505
+  const roles = useSpaceRoles();
   // live link rows, not the entry snapshot: the checkboxes must flip as soon as a toggle writes to Dexie
   const accountId = entry?.account.id;
   const liveLinks = useQuery(
@@ -295,8 +297,8 @@ export function AttachSheet({
                   {t('acct.archivedReconnect')}
                 </span>
               )}
-              {/* #505: a space this identity only reads keeps its accounts */}
-              {!via?.archived && !readOnlySpaces.has(space.id) && (
+              {/* #505: a space this identity only reads keeps its accounts; a contributor takes out only an account they hold */}
+              {!via?.archived && mayDetach(roles[space.id], canEdit) && (
                 <button
                   aria-label={t('acct.detach')}
                   data-testid={`attach-detach-${space.id}`}

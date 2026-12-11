@@ -25,6 +25,9 @@ public sealed record ConnectorIngestCounts(int Receipts, int Accounts, int Trans
         Dropped + other.Dropped);
 }
 
+/// <summary>Who fetched, through which connection, and where the control plane says the run ran (<c>ran_on</c>).</summary>
+public sealed record ConnectorFetch(Guid UserId, string Provider, string ProviderName, string ConnectionId, string? RanOn = null);
+
 public sealed record ConnectorIngestResult(
     ConnectorIngestCounts Counts,
     IReadOnlySet<string> TouchedSpaces,
@@ -86,9 +89,14 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, Connecto
 
     // a page is not one shape (a transactions pass carries its accounts): records are filed by their own id prefix,
     // the resource's declared shape only stands in for a record without one
-    public async Task<ConnectorIngestResult> IngestAsync(
-        Guid userId, string provider, string providerName, string connectionId, string shape, JsonArray records, CancellationToken ct)
+    public Task<ConnectorIngestResult> IngestAsync(
+        Guid userId, string provider, string providerName, string connectionId, string shape, JsonArray records, CancellationToken ct) =>
+        IngestAsync(new ConnectorFetch(userId, provider, providerName, connectionId), shape, records, ct);
+
+    public async Task<ConnectorIngestResult> IngestAsync(ConnectorFetch fetch, string shape, JsonArray records, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(fetch);
+        var (userId, provider, providerName, connectionId, _) = fetch;
         var user = await db.Users.FindAsync([userId], ct) ?? throw new InvalidOperationException($"user {userId} missing");
         var touched = new HashSet<string>(StringComparer.Ordinal);
         var pending = new List<ConnectorPendingTx>();
@@ -101,7 +109,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, Connecto
             if (!byShape.Remove(kind, out var items)) continue;
             counts = counts.Plus(kind switch
             {
-                AccountEntity => await AccountsAsync(user, provider, connectionId, items, touched, ct),
+                AccountEntity => await AccountsAsync(user, fetch, items, touched, ct),
                 TransactionEntity => await TransactionsAsync(user, provider, items, touched, pending, fresh, ct),
                 ReceiptEntity => await ReceiptsAsync(user, provider, connectionId, items, touched, ct),
                 "credit_registration" => await RegistrationsAsync(user, provider, items, touched, ct),
@@ -248,11 +256,12 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, Connecto
     };
 
     private async Task<ConnectorIngestCounts> AccountsAsync(
-        User user, string provider, string connectionId, List<JsonObject> records, HashSet<string> touched, CancellationToken ct)
+        User user, ConnectorFetch fetch, List<JsonObject> records, HashSet<string> touched, CancellationToken ct)
     {
+        var (_, provider, _, connectionId, ranOn) = fetch;
         var written = 0;
         var dropped = 0;
-        var pass = new AccountPass(user, provider, connectionId, time.GetUtcNow(), records.Count(IsNamedWallet) == 1);
+        var pass = new AccountPass(user, provider, connectionId, time.GetUtcNow(), records.Count(IsNamedWallet) == 1, ranOn);
         var reached = new List<string>(records.Count);
 
         foreach (var account in records)
@@ -277,7 +286,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, Connecto
     // AccountRef is null when the person dropped the account
     private sealed record AccountLanding(int Accepted, string? AccountRef, bool NamesTheAccount = false);
 
-    private sealed record AccountPass(User User, string Provider, string ConnectionId, DateTimeOffset Now, bool OneWallet);
+    private sealed record AccountPass(User User, string Provider, string ConnectionId, DateTimeOffset Now, bool OneWallet, string? RanOn);
 
     private static bool IsNamedWallet(JsonObject account) =>
         string.IsNullOrWhiteSpace(account.Text("iban")) && account.Text("identity") is { Length: > 0 };
@@ -285,7 +294,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, Connecto
     // Accepted is zero when this minute already wrote the same row, which a transactions pass carrying its accounts does
     private async Task<AccountLanding?> AccountAsync(AccountPass pass, JsonObject account, HashSet<string> touched, CancellationToken ct)
     {
-        var (user, provider, connectionId, now, _) = pass;
+        var (user, provider, connectionId, now, _, ranOn) = pass;
         var id = account.Text("id");
         var externalId = account.Text(ExternalIdField);
         if (id is null || externalId is null) return null;
@@ -298,10 +307,11 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, Connecto
             ? await CardRefAsync(pass, id, externalId, identity, ct)
             : ImportIds.Normalize(iban);
         var isIban = !accountRef.StartsWith("CONN:", StringComparison.Ordinal);
+        var verified = AccountSourceBook.Classify(provider, ranOn).Proof == SourceProofs.Verified;
         var feed = isIban
-            ? await EnsureIbanFeedAsync(user, accountRef, ct)
+            ? await EnsureIbanFeedAsync(user, accountRef, verified, ct)
             : await EnsurePersonalFeedAsync(user, accountRef, ct);
-        var accountEntityId = isIban ? await BankAccountEntityIdAsync(feed.Id, accountRef) : ImportIds.AccountId(accountRef);
+        var accountEntityId = await AccountEntityIdAsync(feed.Id, accountRef, isIban);
 
         var reference = new ConnectorAccountRef
         {
@@ -323,6 +333,8 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, Connecto
         var op = Op(feed.Id, AccountEntity, accountEntityId, fields, $"conn:{accountEntityId}:{provider}:{now:yyyy-MM-ddTHH:mm}");
         var accepted = await ApplyAsync(feed, [op], touched);
 
+        await AccountSourceBook.RecordFetchAsync(
+            db, new AccountSourceBook.Fetch(feed.Id, accountEntityId, user.Id, provider, connectionId, ranOn), now, ct);
         await RememberAccountAsync(reference, ct);
         return new AccountLanding(accepted, accountRef, isIban || identity is not null);
     }
@@ -331,7 +343,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, Connecto
     // an earlier ref with the same identity lends its reference
     private async Task<string> CardRefAsync(AccountPass pass, string id, string externalId, string? identity, CancellationToken ct)
     {
-        var (user, provider, _, _, _) = pass;
+        var (user, provider, _, _, _, _) = pass;
         var perSession = $"CONN:{provider}:{externalId}";
         if (identity is null) return perSession;
         var known = await db.ConnectorAccountRefs
@@ -422,7 +434,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, Connecto
         foreach (var tx in records)
         {
             var account = tx.Text("account_id") is { } accountId ? known.GetValueOrDefault(accountId) : null;
-            if (account is not null && tx.Text(ExternalIdField) is { } externalId) incoming.Add(ImportIds.TransactionId(account.AccountRef, externalId));
+            if (account is not null && tx.Text(ExternalIdField) is { } externalId) incoming.Add(TransactionIdOf(account, externalId));
         }
         var reconciler = new DerivedRowReconciler(db, incoming);
         var batch = new TransactionBatch();
@@ -557,7 +569,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, Connecto
         var amount = Money(tx[AmountField]);
         if (externalId is null || bookedAt is null || amount is null) return null;
 
-        var entityId = ImportIds.TransactionId(account.AccountRef, externalId);
+        var entityId = TransactionIdOf(account, externalId);
         var pending = externalId.StartsWith(PendingPrefix, StringComparison.Ordinal);
         var counterparty = tx["counterparty"] as JsonObject;
         var description = tx.Text("description") ?? string.Empty;
@@ -849,9 +861,9 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, Connecto
         return await EnsureSpaceAsync(feedId, user.Id, ct);
     }
 
-    // an IBAN feed is shared by construction: the first to connect the account owns it, later connectors co-own it
-    // (#240: the IBAN proves it is the same account)
-    private async Task<Space> EnsureIbanFeedAsync(User user, string iban, CancellationToken ct)
+    // the first to connect an IBAN's account creates its feed; an IBAN alone proves nothing, so only a verified source
+    // joins a feed someone else holds (a joint account's co-owners), and any other lands in the person's own copy of it
+    private async Task<Space> EnsureIbanFeedAsync(User user, string iban, bool verified, CancellationToken ct)
     {
         var feedId = ImportIds.FeedSpaceId(iban);
         var feed = await db.FeedSpaces.FindAsync([feedId], ct);
@@ -859,13 +871,28 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, Connecto
         {
             db.FeedSpaces.Add(new FeedSpace { Id = feedId, OwnerUserId = user.Id, AccountRef = ImportIds.Normalize(iban) });
         }
-        else if (feed.OwnerUserId != user.Id
-                 && !await db.FeedOwners.AnyAsync(o => o.FeedSpaceId == feedId && o.UserId == user.Id, ct))
+        else if (verified)
         {
-            db.FeedOwners.Add(new FeedOwner { FeedSpaceId = feedId, UserId = user.Id });
+            await FeedHolders.AdmitVerifiedAsync(db, feed, user.Id, ct);
+        }
+        else if (await FeedHolders.HoldingOfAsync(db, feed, user.Id, ct) != FeedHolders.Holding.Uncapped)
+        {
+            return await EnsurePersonalFeedAsync(user, iban, ct);
         }
         return await EnsureSpaceAsync(feedId, user.Id, ct);
     }
+
+    private async Task<string> AccountEntityIdAsync(string feedId, string accountRef, bool isIban)
+    {
+        if (!isIban) return ImportIds.AccountId(accountRef);
+        return ImportIds.IsFork(accountRef, feedId) ? ImportIds.ForkAccountId(accountRef, feedId) : await BankAccountEntityIdAsync(feedId, accountRef);
+    }
+
+    /// <summary>A row's id in the account's own feed, salted with the feed's id in a person's own copy of it.</summary>
+    private static string TransactionIdOf(ConnectorAccountRef account, string externalId) =>
+        ImportIds.IsFork(account.AccountRef, account.FeedSpaceId)
+            ? ImportIds.ForkTransactionId(account.AccountRef, account.FeedSpaceId, externalId)
+            : ImportIds.TransactionId(account.AccountRef, externalId);
 
     private async Task<Space> EnsureSpaceAsync(string feedId, Guid userId, CancellationToken ct)
     {

@@ -5,9 +5,24 @@ import type { ReactNode } from 'react';
 const GROW_MS = 240;
 
 /** #540: the box's height eases to its content's, clipping only while it moves; plain auto height until measured */
-export function AutoHeight({ children, className, testId }: Readonly<{ children: ReactNode; className?: string; testId?: string }>) {
+export function AutoHeight({
+  children,
+  className,
+  testId,
+  ease = true,
+}: Readonly<{
+  children: ReactNode;
+  className?: string;
+  testId?: string;
+  /** false: the height follows the content at once — a box around cards whose own heights ease would trail them and clip */
+  ease?: boolean;
+}>) {
   const outer = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
+  const easing = useRef(ease);
+  useLayoutEffect(() => {
+    easing.current = ease;
+  });
   useLayoutEffect(() => {
     const box = outer.current;
     const content = inner.current;
@@ -17,7 +32,7 @@ export function AutoHeight({ children, className, testId }: Readonly<{ children:
     const observer = new ResizeObserver(() => {
       const next = content.getBoundingClientRect().height;
       if (next === last) return;
-      if (last !== null) {
+      if (last !== null && easing.current) {
         box.style.overflow = 'hidden';
         clearTimeout(settle);
         settle = setTimeout(() => {
@@ -34,7 +49,7 @@ export function AutoHeight({ children, className, testId }: Readonly<{ children:
     };
   }, []);
   return (
-    <div ref={outer} className={className} style={{ transition: `height ${GROW_MS}ms ease-out` }} data-testid={testId}>
+    <div ref={outer} className={className} style={{ transition: ease ? `height ${GROW_MS}ms ease-out` : undefined }} data-testid={testId}>
       {/* flow-root: the content's own margins stay inside what is measured */}
       <div ref={inner} className="flow-root">
         {children}

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -78,6 +79,32 @@ public class ConnectorScheduleTests(ConnectorApiFactory factory) : IClassFixture
         Assert.Equal("needs_reauth", row.State);
         Assert.Null(row.KeptBundle);
         Assert.Equal(0, await service.RunOnceAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Where_stand_in_parties_are_not_offered_the_scheduler_leaves_a_kept_session_at_one_untouched()
+    {
+        const string sub = "scheduler-stand-in";
+        var (sessionId, bundle) = await LoginAsync(sub, "conn-stand-in");
+        await KeepAsync(sessionId, bundle);
+
+        try
+        {
+            using var plain = factory.WithWebHostBuilder(builder => builder.UseSetting("Connectors:OfferFixtures", "false"));
+            var service = plain.Services.GetRequiredService<ConnectorScheduleService>();
+            Assert.Equal(0, await service.RunOnceAsync(CancellationToken.None));
+
+            var row = factory.Read(db => db.ConnectorSessions.Single(s => s.Id == sessionId));
+            Assert.Null(row.LastScheduledSyncAt);
+            Assert.Null(row.LastScheduleError);
+            Assert.Equal("active", row.State);
+            Assert.Equal(bundle, row.KeptBundle);
+        }
+        finally
+        {
+            // the suite's other runs count what is due in the same database
+            await PatchAsync(sessionId, s => s.KeptBundle = null);
+        }
     }
 
     /// A deploy or restart during the preferred hour's tick used to cost a whole night (prod 2026-10-08):

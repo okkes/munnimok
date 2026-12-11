@@ -48,6 +48,9 @@ public sealed class MockBankScaAdapter : MockBankAdapter
     {
     }
 
+    /// how long the stand-in's approval takes to arrive by itself
+    public TimeSpan ApprovalSeenAfter { get; init; } = TimeSpan.FromSeconds(5);
+
     public override ProviderManifest Describe() => Instance;
 
     public override async Task<LoginResult> LoginAsync(IJobContext ctx, CancellationToken ct)
@@ -111,13 +114,27 @@ public sealed class MockBankScaAdapter : MockBankAdapter
 
         ctx.Progress(JobStep.AwaitingHuman);
 
-        // passive: nothing to type, so the answer's value is empty by design
-        _ = await ctx.AskAsync(new Challenge
+        // raised, not awaited, as a real bank's approval is: the app offers no button for it, so the stand-in sees its own
+        // approval after a moment (an answer from an older app still counts)
+        using var ask = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var asked = ctx.AskAsync(new Challenge
         {
             Type = ChallengeType.AppApproval,
             PromptKey = "connect.mock_bank.challenge.app_approval",
             ExpiresAt = Time.GetUtcNow().AddMinutes(3),
-        }, ct).ConfigureAwait(false);
+        }, ask.Token);
+
+        try
+        {
+            var first = await Task.WhenAny(asked, Task.Delay(ApprovalSeenAfter, Time, ask.Token)).ConfigureAwait(false);
+            if (first == asked) _ = await asked.ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+        }
+        finally
+        {
+            await ask.CancelAsync().ConfigureAwait(false);
+            _ = asked.ContinueWith(static settled => _ = settled.Exception, TaskScheduler.Default);
+        }
     }
 
     private static bool IsResponseCode(string? value) =>

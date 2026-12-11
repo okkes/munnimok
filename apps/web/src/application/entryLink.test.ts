@@ -64,6 +64,14 @@ describe('your entry and the bank’s transaction read as one', () => {
     expect((await visibleTransactions(store, OTHER)).map((tx) => [tx.id, tx.catId, tx.entry])).toEqual([['b1', undefined, undefined]]);
   });
 
+  it('a bank row another source replaced is no row to link to', async () => {
+    await entry('e1', '2026-11-10', -1250, 'Lunch at Bagels');
+    await feedRow('b-old', '2026-11-11', -1250, 'BAGELS & BEANS');
+    await repo.upsert('transaction', FEED, 'b-old', { replacedBy: 'b-elsewhere' });
+    expect(await linkEntries(store, repo)).toBe(0);
+    expect((await rowOf('e1')).bankTxId ?? null).toBeNull();
+  });
+
   it('taken apart, both are back: the entry with the story as it stands, the bank’s row as it was — and the pair is not made again', async () => {
     await feedRow('b1', '2026-11-11', -1250, 'BAGELS & BEANS');
     // the review had filed the bank's row before the entry was linked to it by hand

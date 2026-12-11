@@ -8,6 +8,11 @@ export function fitWithin(w: number, h: number, max: number): { width: number; h
 
 export const isDataImage = (value: string | null | undefined): boolean => !!value?.startsWith('data:image/');
 
+/** A picture that sits in a synced row is drawn only when the app made it: an embedded image, a preview of one, or one of
+ *  the app's own files. Any other address would be fetched by everyone who looks at the row, telling its writer who and when. */
+export const ownPicture = (value: string | null | undefined): string | undefined =>
+  value && (value.startsWith('data:image/') || value.startsWith('blob:') || (value.startsWith('/') && !value.startsWith('//'))) ? value : undefined;
+
 /** pictures up to this size are faces and logos — they keep their transparency; larger ones are photos and receipts */
 const KEEP_ALPHA_MAX_PX = 512;
 /** characters a see-through picture may take: the server refuses a profile picture over 65,536, and every other one is a synced field of its row */
