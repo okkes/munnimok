@@ -732,6 +732,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'act.reconcile': '{actor} içe aktarılan verileri bankayla eşleştirdi ({detail})',
   'act.rowsReplaced': '{actor} bu alanın emeğini eski kopyaların yerini alan {detail} işleme taşıdı',
   'act.rowsRestored': '{actor} yerine başkası geçen {detail} işlemi yeniden ayırdı; emekleri onlara geri döndü',
+  'act.accountDisconnect': '{actor}, {detail} ile kendi bağlantısını kaldırdı; hesap onu tutan diğerleri için kalıyor',
   'act.importRollback': '{actor} bir içe aktarmayı geri aldı ({detail} satır)',
   'imports.section': 'Yüklenen ekstreler',
   'imports.batch': '{n} işlem · {from} – {to}',
@@ -2066,6 +2067,12 @@ export const tr: Partial<Record<TranslationKey, string>> = {
     'Bu, banka bağlantısını keser ve hesabı, işlemlerini ve bunlara dayalı her şeyi tüm alanlardan siler. Bu hesabı başka biri de bağladıysa yalnızca senin bağlantın kaldırılır. Bu işlem geri alınamaz.',
   'acct.deleteManualBody': 'Bu, hesabı bu alandan kaldırır. Kaydedilmiş işlemler kalır.',
   'acct.deleteFailed': 'Silinemedi — bağlantını kontrol edip tekrar dene.',
+  'acct.deleteLastBody':
+    'Bu hesabı yalnızca sen tutuyorsun. Bu, banka bağlantısını keser ve hesabı, işlemlerini ve bunlara dayalı her şeyi tüm alanlardan siler. Bu işlem geri alınamaz.',
+  'acct.deleteSharedTitle': 'Bağlantın kaldırılsın mı?',
+  'acct.deleteSharedBody':
+    'Bu hesabı başka biri de tutuyor. Yalnızca kendi bağlantın ve senin payın gider: hesap, işlemleri ve diğer bağlantılar kalır, bulunduğu her alan onu göstermeye devam eder. Artık istemiyorsan onu oradaki kendi alanından çıkar.',
+  'acct.deleteSharedGo': 'Bağlantımı kaldır',
   'acct.source': 'Veri kaynağı',
   'acct.typeRow': 'Hesap türü',
   'acct.spaceName': 'Bu alandaki ad',

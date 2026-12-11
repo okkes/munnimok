@@ -558,6 +558,52 @@ describe('AccountsScreen (demo identity)', () => {
     await waitFor(() => expect(screen.queryByTestId('account-row-feedacct-1')).toBeNull(), { timeout: 5000 });
   }, 15_000);
 
+  it('q8: one of several holders is told only their own part goes, and after it every space keeps showing the account; the last holder is told it goes for everyone', async () => {
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('account', 'feed-1', 'feedacct-1', { name: 'Joint ING', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 5000, iban: 'NL00TEST0123456789' });
+    await repo.upsert('accountLink', 's-user', 'link-1', { feedSpaceId: 'feed-1', accountId: 'feedacct-1', type: 'checking' });
+    db.close();
+
+    let othersHold = true;
+    let deleted = 0;
+    const api = {
+      'GET /health': () => ({ status: 'ok', capabilities: {}, protocol: CLIENT_PROTOCOL, minClientProtocol: 1 }),
+      'GET /me/spaces': () => ['s-user', 'feed-1'],
+      'GET /me/feeds': () => [{ feedSpaceId: 'feed-1', accountRef: 'NL00TEST0123456789', othersHold }],
+      'DELETE /me/feeds/feed-1': () => {
+        deleted++;
+        return { erased: !othersHold };
+      },
+    };
+    renderAppAsUser('/accounts', { spaces: [{ id: 's-user', name: 'Personal' }], api });
+
+    fireEvent.click(await screen.findByTestId('account-row-feedacct-1', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('attach-delete'));
+    await screen.findByText(/Someone else also holds this account/, {}, { timeout: 5000 });
+    expect(screen.getByText('Remove your connection?')).toBeTruthy();
+    fireEvent.click(await screen.findByText('Remove my connection'));
+    await waitFor(() => expect(deleted).toBe(1), { timeout: 5000 });
+    await waitFor(() => expect(screen.queryByText(/Someone else also holds this account/)).toBeNull(), { timeout: 5000 });
+
+    const after = new MunniDB(USER_TEST_DB);
+    await waitFor(async () => expect((await after.activities.toArray()).map((row) => row.kind)).toContain('accountDisconnect'), { timeout: 5000 });
+    expect((await after.accountLinks.get('link-1'))?.deleted).toBe(0);
+    expect((await after.accounts.get('feedacct-1'))?.deleted).toBe(0);
+    after.close();
+
+    othersHold = false;
+    fireEvent.click(await screen.findByTestId('account-row-feedacct-1', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('attach-delete'));
+    expect(await screen.findByText(/You are the only one who holds this account/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.getByText('Delete this account?')).toBeTruthy();
+  }, 25_000);
+
   it('#185: a slow feed delete narrates its server stage in the busy note', async () => {
     indexedDB.deleteDatabase(USER_TEST_DB);
     const { MunniDB } = await import('@/db/schema');
