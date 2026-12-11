@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@/db/useQuery';
 import type { GlobalAccount } from '@/application/accounts';
+import type { SameAccountQuestion } from '@/application/sameAccount';
 import { newestTxDate } from '@/application/accounts';
 import { setSpaceAttachIntent } from './openHandoff';
 import { detachFeedFromSpace } from '@/application/accountAttach';
@@ -26,6 +27,7 @@ import { Sheet } from '@/ui/Sheet';
 import { deleteFeedAccount, othersHoldFeed } from './feedGateway';
 import { AccountConnections } from './AccountConnections';
 import { connectorsAvailable } from '@/application/connections';
+import { SameAccountNote } from './SameAccountAsk';
 
 interface ImportBatchView {
   id: string;
@@ -122,6 +124,7 @@ export function AttachSheet({
   canEdit = true,
   holds = false,
   accounts = [],
+  sameQuestions = [],
 }: Readonly<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -132,6 +135,8 @@ export function AttachSheet({
   holds?: boolean;
   /** the other accounts on All accounts: a merge names its partner */
   accounts?: readonly GlobalAccount[];
+  /** the "same account?" questions a "Not now" left for the account's sheet */
+  sameQuestions?: readonly SameAccountQuestion[];
 }>) {
   const { t } = useLang();
   const { store, repo, engine, spaceId } = useData();
@@ -339,6 +344,7 @@ export function AttachSheet({
         <span className="text-ink-4">{t('acct.newestTx')}</span>
         <span className="font-mono text-ink-2">{newestTx ?? '—'}</span>
       </div>
+      {holds && canEdit && <SameAccountNote questions={sameQuestions} accountId={account.id} onLeave={() => onOpenChange(false)} />}
       <MergeRows account={account} holds={holds && canEdit} accounts={accounts} onLeave={() => onOpenChange(false)} />
       <p className="pb-2 text-[13px] text-ink-3">{t('acct.attachedSpaces')}</p>
       {attachedSpaces.length === 0 && (

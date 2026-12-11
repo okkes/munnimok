@@ -118,6 +118,9 @@ function popVisual(id: number) {
 /** true while any sheet is open — global gestures (edge-swipe back) must stand down */
 export const hasOpenSheet = (): boolean => visualStack.length > 0;
 
+/** hasOpenSheet as state: a sheet that opens by itself waits until no other is open */
+export const useAnySheetOpen = (): boolean => useSyncExternalStore(subscribeStack, hasOpenSheet);
+
 // #136: the Mina overlay (z-60) outranks every sheet and pierced those stacked above its anchor:
 // the tutorial stands its glow down when this says no
 export function elementOnTopLayer(el: HTMLElement): boolean {

@@ -791,6 +791,9 @@ export interface InsightDismissRow extends SyncEnvelope {
   id: string;
   spaceId: string;
   insightId: string;
+  /** in a person's private state space, their answer to "is this the same account as …?": never ask again, or ask
+   *  once more from the account's sheet */
+  answer?: 'no' | 'later';
 }
 
 export type PlanSegmentKind = 'recurring' | 'debts' | 'expenses' | 'budgets' | 'events' | 'goals';

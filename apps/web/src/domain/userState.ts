@@ -19,6 +19,9 @@ export const txSeenBaseId = (forSpaceId: string): string => uuidv5(`txseenbase:$
 export const txSeenRowId = (forSpaceId: string, txId: string): string =>
   uuidv5(`txseen:${forSpaceId}:${txId}`, USER_STATE_NS);
 
+/** the person's answer to "is this the same account as …?" for one pair — one row per pair on every device */
+export const sameAccountAnswerId = (pairKey: string): string => uuidv5(`sameaccount:${pairKey}`, USER_STATE_NS);
+
 /** the earliest wall-clock any field of the row was written — a row
  *  born before the baseline is known history, never "new" */
 export function bornAtMs(fieldVersions: Record<string, string> | undefined): number {
