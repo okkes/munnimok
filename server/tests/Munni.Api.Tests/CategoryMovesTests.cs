@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Munni.Api.Data;
@@ -144,6 +145,43 @@ public class CategoryMovesTests : IClassFixture<FeedsApiFactory>
         // each field sits right behind the value it replaced, and a second run finds nothing
         Assert.Equal($"{hlc}~", Stamp(spaceId, "transaction", "t-soft", "catId"));
         Assert.Equal(hlc, Stamp(spaceId, "transaction", "t-soft", "amountCents"));
+        Assert.Equal(0, await RepairAsync(spaceId));
+    }
+
+    /// <summary>The app's categoryMoves.test.ts pins the same id, stamp and contents for the same row: whichever writes
+    /// second changes nothing.</summary>
+    [Fact]
+    public async Task The_readers_answers_follow_a_merged_key_with_the_very_op_a_device_writes()
+    {
+        const string spaceId = "sp-lines";
+        const string old = "000000100-0000-devA";
+        var client = ClientFor($"catmoves_{Guid.NewGuid():N}");
+        (await client.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("devA",
+        [
+            Op(spaceId, "space", spaceId, old, new { name = "P" }),
+            Op(spaceId, "receipt", "rcp-lines", old, new
+            {
+                source = "photo",
+                date = "2026-11-01",
+                totalCents = 380,
+                items = new[] { new { name = "Cola", totalCents = 250 }, new { name = "Melk", totalCents = 130 } },
+                lineCats = new Dictionary<string, object>
+                {
+                    ["0"] = new { of = "m0", s = "cat", k = "softDrinks", v = "c1" },
+                    ["1"] = new { of = "m1", s = "cat", k = "groceryDairy", v = "c1" },
+                },
+            }),
+        ]))).EnsureSuccessStatusCode();
+
+        Assert.Equal(1, await RepairAsync(spaceId));
+
+        using var scope = _factory.Services.CreateScope();
+        var op = await scope.ServiceProvider.GetRequiredService<AppDbContext>().SyncOps.AsNoTracking()
+            .SingleAsync(o => o.SpaceId == spaceId && o.OpId == "3e32f9fc-aa1e-55a2-a123-741b26ba0dbc");
+        Assert.Equal(("receipt", "rcp-lines", $"{old}~"), (op.Entity, op.EntityId, op.Hlc));
+        Assert.True(JsonNode.DeepEquals(
+            JsonNode.Parse("""{"lineCats":{"0":{"of":"m0","s":"cat","k":"coffee","v":"c1"},"1":{"of":"m1","s":"cat","k":"groceryDairy","v":"c1"}}}"""),
+            JsonNode.Parse(op.PayloadJson)));
         Assert.Equal(0, await RepairAsync(spaceId));
     }
 
