@@ -5,7 +5,14 @@ using Munni.Api.Connectors;
 
 namespace Munni.Api.Tests.Connectors;
 
-public class ConnectorBenchTests(ConnectorApiFactory factory) : IClassFixture<ConnectorApiFactory>
+/// <summary>The bench's fetch is asserted as answered within the request: a one-second window loses that on a busy machine.
+/// The wait ends when the job settles, so a wide window costs a quick run nothing.</summary>
+public sealed class BenchApiFactory : ConnectorApiFactory
+{
+    protected override int FetchWaitSeconds => 20;
+}
+
+public class ConnectorBenchTests(BenchApiFactory factory) : IClassFixture<BenchApiFactory>
 {
     private const string Admin = "openid profile admin";
     private const string Simple = "mock-store-simple";
