@@ -63,21 +63,73 @@ function deleteWords(t: (key: TranslationKey) => string, othersHold: boolean | u
 /** rows a party keeps current by itself, as opposed to statements a human uploads */
 export const fetchesItself = (account: Pick<AccountRow, 'source'>): boolean => account.source === 'connector';
 
+/** "Merge into…" for an account this person holds; a merged one, or one that holds another's history, opens its merge */
+function MergeRows({
+  account,
+  holds,
+  accounts,
+  onLeave,
+}: Readonly<{ account: AccountRow; holds: boolean; accounts: readonly GlobalAccount[]; onLeave: () => void }>) {
+  const { t } = useLang();
+  const navigate = useNavigate();
+  const go = (search: Record<string, string>) => {
+    onLeave();
+    void navigate({ to: '/accounts', search: search as never });
+  };
+  const stay = account.mergedInto ? accounts.find((entry) => entry.account.id === account.mergedInto) : undefined;
+  const folded = accounts.filter((entry) => entry.account.mergedInto === account.id);
+  const row = 'm-tap mb-2 flex w-full items-center gap-3 rounded-input border border-line bg-surface px-3 py-2.5 text-left text-[13px] text-ink';
+  return (
+    <>
+      {account.mergedInto && (
+        <button data-testid="attach-merged-open" onClick={() => go({ merged: account.id })} className={row}>
+          <Icon name="source-merge" size={18} color="var(--m-accent-deep)" />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">{t('merge.mergedInto', { name: stay?.account.name ?? '' })}</span>
+            <span className="block text-[11px] text-ink-4">{t('merge.open')}</span>
+          </span>
+          <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
+        </button>
+      )}
+      {folded.map((entry) => (
+        <button key={entry.account.id} data-testid={`attach-holds-${entry.account.id}`} onClick={() => go({ merged: entry.account.id })} className={row}>
+          <Icon name="source-merge" size={18} color="var(--m-accent-deep)" />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">{t('merge.holdsHistory', { name: entry.account.name })}</span>
+            <span className="block text-[11px] text-ink-4">{t('merge.open')}</span>
+          </span>
+          <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
+        </button>
+      ))}
+      {holds && !account.mergedInto && (
+        <button data-testid="attach-merge" onClick={() => go({ merge: account.id })} className={row}>
+          <Icon name="source-merge" size={18} color="var(--m-ink-3)" />
+          <span className="flex-1">{t('merge.into')}</span>
+          <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
+        </button>
+      )}
+    </>
+  );
+}
+
 /** global view of one of YOUR feed accounts: detach-only, attaching happens on each space's own accounts screen */
 export function AttachSheet({
   open,
   onOpenChange,
   entry,
   canEdit = true,
-  onMergeInto,
+  holds = false,
+  accounts = [],
 }: Readonly<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
   entry: GlobalAccount | null;
   /** false for accounts shared WITH me — I don't own their feed */
   canEdit?: boolean;
-  /** an account kept apart on purpose can still be merged by hand: the button shows once a merge flow is given */
-  onMergeInto?: (account: AccountRow) => void;
+  /** this person holds the account: only then may they merge it */
+  holds?: boolean;
+  /** the other accounts on All accounts: a merge names its partner */
+  accounts?: readonly GlobalAccount[];
 }>) {
   const { t } = useLang();
   const { store, repo, engine, spaceId } = useData();
@@ -272,12 +324,6 @@ export function AttachSheet({
         <div className="mb-3 rounded-card border border-line bg-bg-2 px-4 py-3" data-testid="attach-kept-apart">
           <p className="text-[13px] font-medium text-ink">{t('acct.keptApartTitle')}</p>
           <p className="mt-0.5 text-[12px] leading-relaxed text-ink-3">{t('acct.keptApartBody')}</p>
-          {canEdit && onMergeInto && (
-            <Button size="sm" variant="outline" className="mt-2" data-testid="attach-kept-apart-merge" onClick={() => onMergeInto(account)}>
-              <Icon name="source-merge" size={16} />
-              {t('acct.keptApartMerge')}
-            </Button>
-          )}
         </div>
       )}
       {account.dataThroughDate && (
@@ -290,6 +336,7 @@ export function AttachSheet({
         <span className="text-ink-4">{t('acct.newestTx')}</span>
         <span className="font-mono text-ink-2">{newestTx ?? '—'}</span>
       </div>
+      <MergeRows account={account} holds={holds && canEdit} accounts={accounts} onLeave={() => onOpenChange(false)} />
       <p className="pb-2 text-[13px] text-ink-3">{t('acct.attachedSpaces')}</p>
       {attachedSpaces.length === 0 && (
         <p className="px-1 text-[13px] text-ink-4" data-testid="attach-none">

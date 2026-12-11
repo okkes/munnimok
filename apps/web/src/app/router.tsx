@@ -271,7 +271,13 @@ const hubSearch = (search: Record<string, unknown>): { connect?: string; reconne
   };
   return Object.fromEntries(Object.entries(out).filter(([, value]) => value !== undefined));
 };
-const accountsRoute = createRoute({ getParentRoute: () => appRoute, path: '/accounts', component: AccountsScreen, validateSearch: hubSearch });
+// "Merge into…": each step of the flow is a history entry, so back walks it step by step
+const accountsSearch = (search: Record<string, unknown>) => {
+  const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
+  const flow = { merge: text(search.merge), with: text(search.with), diff: text(search.diff), offer: text(search.offer), merged: text(search.merged) };
+  return { ...hubSearch(search), ...Object.fromEntries(Object.entries(flow).filter(([, value]) => value !== undefined)) };
+};
+const accountsRoute = createRoute({ getParentRoute: () => appRoute, path: '/accounts', component: AccountsScreen, validateSearch: accountsSearch });
 const categoriesRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/categories',

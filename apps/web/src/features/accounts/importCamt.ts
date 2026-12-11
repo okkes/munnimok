@@ -18,7 +18,6 @@ import { defaultFamilyFor } from '@/domain/defaultAccounts';
 import { matchCounterAccount } from '@/domain/counterClue';
 import type { ClueAccount } from '@/domain/counterClue';
 import { movementCatFor } from '@/domain/txType';
-import { isImportedRow } from '@/domain/reconcile';
 import { walletForAutoLink } from '@/application/defaultAccounts';
 import { visibleAccounts, writeTxTransform } from '@/db/joined';
 import { DEFAULT_HISTORY_MONTHS, isoMonthsAgo } from '@/features/spaces/spaceDefaults';
@@ -383,12 +382,10 @@ async function keepFeedAccount(
   await stampCoverage(repo, feedId, accountId, account, stmt);
 }
 
-/** a file kept beside the bank's account says whether the Accounts merge offer can take its rows; one kept apart on
- *  purpose is never offered */
-const withMergeOffer = (attachment: Attachment, stmt: ParsedStatement, keptApart: boolean): Attachment & Pick<ImportPlanAccount, 'mergeable'> =>
-  attachment.besideName === undefined || keptApart
-    ? attachment
-    : { ...attachment, mergeable: stmt.entries.some((entry) => isImportedRow({ importRef: entry.ref })) };
+/** a file kept beside the bank's account: All accounts offers to merge the two, whatever the file's kind; one kept
+ *  apart on purpose is never offered */
+const withMergeOffer = (attachment: Attachment, keptApart: boolean): Attachment & Pick<ImportPlanAccount, 'mergeable'> =>
+  attachment.besideName === undefined || keptApart ? attachment : { ...attachment, mergeable: true };
 
 interface FeedRunBase {
   repo: Repo;
@@ -458,7 +455,7 @@ async function importStatement(run: FeedRun, stmt: ParsedStatement, feedId: stri
     accountId,
     accountName: account?.name ?? `Bank · ${iban.slice(-4)}`,
     isNew: !account,
-    ...withMergeOffer(attachment, stmt, keptApart),
+    ...withMergeOffer(attachment, keptApart),
     ...(keptApart ? { keptApart } : {}),
     txCount,
   };

@@ -138,6 +138,8 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string; bare?: Tra
   rowsRestored: { key: 'act.rowsRestored', icon: 'call-split' },
   accountJoin: { key: 'act.accountJoin', icon: 'bank-plus' },
   accountDisconnect: { key: 'act.accountDisconnect', icon: 'bank-minus' },
+  accountMerge: { key: 'act.accountMerge', icon: 'source-merge' },
+  oldDataDeleted: { key: 'act.oldDataDeleted', icon: 'delete-outline' },
   importRollback: { key: 'act.importRollback', icon: 'file-undo' },
   importOlder: { key: 'act.importOlder', icon: 'history', bare: 'act.importOlderBare' },
   importApart: { key: 'act.importApart', icon: 'call-split', bare: 'act.importApartBare' },

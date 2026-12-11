@@ -21,7 +21,6 @@ import { importCamtStatements, statementCoverageEnd } from './importCamt';
 import type { ImportPlanAccount, ImportResult } from './importCamt';
 import { importRoutesFor } from './importRoutes';
 import { ImportChoice, OlderHistoryNotes } from './ImportChoice';
-import { isImportedRow } from '@/domain/reconcile';
 import { steerOf } from '@/domain/importRoute';
 import type { FileChoice, ImportRoute } from '@/domain/importRoute';
 import type { StorageBackend } from '@/db/backend';
@@ -462,9 +461,7 @@ export function StatementImportFlow({
                       <span className="block truncate font-mono text-[11px] text-ink-4">{stmt.iban}</span>
                       {fed && (
                         <span className="block text-[11px] leading-snug text-warning" data-testid={`import-fed-${i}`}>
-                          {t('import.fedBy', { party: fed })}
-                          {/* the merge pairs rows by the parser's own references: a CAMT file carries the bank's */}
-                          {stmt.entries.some((entry) => isImportedRow({ importRef: entry.ref })) && ` ${t('import.fedByMerge')}`}
+                          {t('import.fedBy', { party: fed })} {t('import.fedByMerge')}
                         </span>
                       )}
                       {/* an old export imports fine and silently misses everything after it: warn BEFORE the import */}

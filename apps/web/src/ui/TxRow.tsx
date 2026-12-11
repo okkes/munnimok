@@ -178,6 +178,11 @@ export function TxRow({
               {t('entry.waitingBadge')}
             </Pill>
           )}
+          {tx.unconfirmed === 1 && (
+            <Pill className="ml-1.5" testId={`tx-row-unconfirmed-${tx.id}`}>
+              {t('merge.unconfirmed')}
+            </Pill>
+          )}
           {tx.needsReview === 1 && !hideUnreviewed && (
             <Pill tone="warning" className={hideCategory && !showDate ? '' : 'ml-1.5'}>
               {t('tx.unreviewed')}
