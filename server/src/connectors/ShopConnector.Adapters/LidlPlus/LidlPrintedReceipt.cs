@@ -95,7 +95,7 @@ internal static partial class LidlPrintedReceipt
         return items;
     }
 
-    /// <summary>"0,850 kg x 1,79": the weight the till printed, and that it is one.</summary>
+    /// <summary>"0,850 kg x 1,79": the till's own word that the quantity is a weight, and in kilos.</summary>
     [GeneratedRegex(@"(?<weight>\d+(?:,\d+)?)\s*kg\s*x", RegexOptions.IgnoreCase)]
     private static partial Regex PrintedWeight { get; }
 
