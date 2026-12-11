@@ -223,6 +223,35 @@ describe('AccountsScreen (demo identity)', () => {
     expect(screen.getByTestId('account-number-feedacct-1').textContent).toBe('NL69INGB0123456789');
   }, 15_000);
 
+  it('an account from a connection made on this screen is the person’s own at once: its sheet offers the merge', async () => {
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('account', 'feed-1', 'feedacct-1', { name: 'Wallet', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 5000 });
+    db.close();
+
+    // the list of feeds was read before the connection existed: only a second ask names its feed
+    let asked = 0;
+    renderAppAsUser('/accounts', {
+      spaces: [{ id: 's-user', name: 'Personal' }],
+      api: {
+        'GET /health': () => ({ status: 'ok', capabilities: {}, protocol: CLIENT_PROTOCOL, minClientProtocol: 1 }),
+        'GET /me/spaces': () => ['s-user', 'feed-1'],
+        'GET /me/feeds': () => {
+          asked += 1;
+          return asked === 1 ? [] : [{ feedSpaceId: 'feed-1' }];
+        },
+      },
+    });
+
+    fireEvent.click(await screen.findByTestId('account-row-feedacct-1', {}, { timeout: 5000 }));
+    expect(await screen.findByTestId('attach-merge', {}, { timeout: 5000 })).toBeTruthy();
+  }, 15_000);
+
   it('#318: a link-less account doors into "Attach to {space}" — the intent pre-aims the space attach sheet', async () => {
     indexedDB.deleteDatabase(USER_TEST_DB);
     const { MunniDB } = await import('@/db/schema');

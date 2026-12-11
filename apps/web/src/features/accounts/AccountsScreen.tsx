@@ -7,7 +7,7 @@ import { useSession } from '@/app/session';
 import { linkAllCounterparties } from '@/application/counterLink';
 import { applyTitleMemory } from '@/application/titleMemory';
 import { linkPaypalFunding } from '@/application/paypalLink';
-import { fetchMyFeedIds } from './feedGateway';
+import { fetchKnownFeedIds, fetchMyFeedIds } from './feedGateway';
 import { AttachSheet, fetchesItself } from './AttachSheet';
 import { AccountConnections } from './AccountConnections';
 import { EditAccountSheet } from './EditAccountSheet';
@@ -110,6 +110,13 @@ function flashJumpTarget(accountId: string): void {
   delete target.dataset.flash;
   target.scrollIntoView({ behavior: 'smooth', block: 'center' });
   watchScrollSettle(target, () => startFlashPulse(target));
+}
+
+/** the feeds among a person's accounts their list of feeds does not name, as one key; empty when it names them all */
+function unnamedFeedsOf(mine: readonly GlobalAccount[], myFeedIds: ReadonlySet<string> | undefined): string {
+  if (!myFeedIds) return '';
+  const unnamed = mine.flatMap((entry) => (entry.feedSpaceId && !myFeedIds.has(entry.feedSpaceId) ? [entry.feedSpaceId] : []));
+  return [...new Set(unnamed)].sort((a, b) => a.localeCompare(b)).join(' ');
 }
 
 function AccountRowButton({
@@ -583,6 +590,12 @@ export function AccountsScreen() {
 
   const global = useGlobalAccounts(myFeedIds);
   const mine = useMemo(() => (global?.mine ?? []).filter((e) => !e.account.archived), [global]);
+  // a bank connected on this screen brings a feed the first answer could not name: until it is asked again the
+  // account offers no merge, and reads as somebody else's the moment it is attached
+  const unnamedFeeds = useMemo(() => unnamedFeedsOf(mine, myFeedIds), [mine, myFeedIds]);
+  useEffect(() => {
+    if (unnamedFeeds) void fetchKnownFeedIds().then((ids) => ids && setMyFeedIds(ids)).catch(() => undefined);
+  }, [unnamedFeeds]);
   // #288: a deleted feed can leave a ghost echo from a member space; only a LIVE account row counts
   // (archived-only stays: the sharer left)
   const sharedWithMe = useMemo(
