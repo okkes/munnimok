@@ -255,6 +255,9 @@ function onEngineStatus(status: SyncStatus, store: StorageBackend, upkeep: Repo)
   if (status === 'idle') {
     void import('@/application/reservedCarry')
       .then(({ carryReservedOpinionsWhenDue }) => carryReservedOpinionsWhenDue(store, upkeep))
+      // a new primary connection's rows of the overlap pair with the old one's, and the switch is told once
+      .then(() => import('@/application/sourceSwitch'))
+      .then(({ settleSourceSwitches }) => settleSourceSwitches(store, upkeep))
       // a replacement or a pair taken apart on another device reaches this one's spaces
       .then(() => import('@/application/rowReplace'))
       .then(({ settleReplacedRowsAfterSync }) => settleReplacedRowsAfterSync(store, upkeep))

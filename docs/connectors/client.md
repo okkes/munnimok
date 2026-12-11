@@ -258,6 +258,30 @@ label reads "Fetched by munni from {party}". Beside a statement import
 of the same IBAN the bank keeps its own `acct:{iban}:bank` row until the
 explicit merge — the ingest follows #311 r4 exactly as open banking does.
 
+Several connections may reach one account; the server makes one its
+primary and the others standby (relay.md "Ingest") and tells the app on
+the account row: `sources` (the live ones, primary first) and
+`sourceSwitch` (the last change of primary), every fetched row naming the
+connection that wrote it (`fetchedBy`, `domain/accountSources.ts`). The
+account's sheet lists them where there is a standby (`AccountConnections`:
+the person's own connection by its name, another holder's by its party)
+with *Make primary* on a standby — `POST
+/feeds/{feed}/accounts/{account}/primary`, the history line written under
+the switch's own id; the bank card's account lines say *Primary* or
+*Standby · {primary} fetches it* (`ConnectionRole`). After a sync cycle
+`application/sourceSwitch.ts` looks after every switch of the last thirty
+days: the old connection's rows from `countsFrom` on are paired with the new
+one's by `domain/rowMatch.ts` and the old row is marked replaced by the new
+(the stage-5 carry moves each space's work), and a switch munni made — not
+one the person chose — is told once: a line in each space's history its
+writers keep, and a bell notice per space. A connection that only stands
+by is left out of the app-open sync. A fresh sign-in whose bank a
+connection of the same party already reaches (the institution picked
+matched against the accounts' `bankId`; a party that is one bank by the
+party alone) asks first: *Renew* signs in again as that connection — the
+same card, `reconnect` throughout — and *Add another login* makes a new
+connection (`sameBank.ts`, the `same` phase of `ConnectFlowSheet`).
+
 ## Registries (M5)
 
 A registry (BKR, DUO, the mock registries) is the bank pattern: the

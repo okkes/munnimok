@@ -24,6 +24,8 @@ import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
 import { Sheet } from '@/ui/Sheet';
 import { deleteFeedAccount, othersHoldFeed } from './feedGateway';
+import { AccountConnections } from './AccountConnections';
+import { connectorsAvailable } from '@/application/connections';
 
 interface ImportBatchView {
   id: string;
@@ -326,6 +328,7 @@ export function AttachSheet({
           <p className="mt-0.5 text-[12px] leading-relaxed text-ink-3">{t('acct.keptApartBody')}</p>
         </div>
       )}
+      <AccountConnections account={account} canChoose={canEdit && connectorsAvailable()} />
       {account.dataThroughDate && (
         <div className="mb-3 flex items-center justify-between px-1 text-[12px]" data-testid="attach-datathrough">
           <span className="text-ink-4">{t('acct.dataThroughLabel')}</span>

@@ -140,6 +140,8 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string; bare?: Tra
   accountDisconnect: { key: 'act.accountDisconnect', icon: 'bank-minus' },
   accountMerge: { key: 'act.accountMerge', icon: 'source-merge' },
   oldDataDeleted: { key: 'act.oldDataDeleted', icon: 'delete-outline' },
+  sourcePrimary: { key: 'act.sourcePrimary', icon: 'swap-horizontal' },
+  sourceSwitch: { key: 'act.sourceSwitch', icon: 'swap-horizontal' },
   importRollback: { key: 'act.importRollback', icon: 'file-undo' },
   importOlder: { key: 'act.importOlder', icon: 'history', bare: 'act.importOlderBare' },
   importApart: { key: 'act.importApart', icon: 'call-split', bare: 'act.importApartBare' },
@@ -150,7 +152,7 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string; bare?: Tra
 };
 const GENERIC_VISUAL: { key: TranslationKey; icon: string } = { key: 'act.generic', icon: 'history' };
 
-const INBOX_VISUAL: Record<InboxKind, { icon: string; to?: '/recurring' | '/debts' | '/insights' | '/planning' | '/connections' }> = {
+const INBOX_VISUAL: Record<InboxKind, { icon: string; to?: '/recurring' | '/debts' | '/insights' | '/planning' | '/connections' | '/accounts' }> = {
   whatsnew: { icon: 'bullhorn-variant-outline' },
   recurringDue: { icon: 'autorenew', to: '/recurring' },
   debtRate: { icon: 'scale-balance', to: '/debts' },
@@ -158,6 +160,7 @@ const INBOX_VISUAL: Record<InboxKind, { icon: string; to?: '/recurring' | '/debt
   planOverspent: { icon: 'clipboard-alert-outline', to: '/planning' },
   syncFailed: { icon: 'sync-alert', to: '/connections' },
   rowsReplaced: { icon: 'source-merge' },
+  sourceSwitched: { icon: 'swap-horizontal', to: '/accounts' },
 };
 
 /** #614: the name of a part of the list — "General", then the open space */
@@ -190,6 +193,13 @@ function InboxRow({ entry, line, age, onOpen }: Readonly<{ entry: InboxEntry; li
   );
 }
 
+const SWITCHED_KEYS: Record<string, TranslationKey> = {
+  ended: 'notif.sourceSwitched.ended',
+  removed: 'notif.sourceSwitched.removed',
+  stronger: 'notif.sourceSwitched.stronger',
+};
+const switchedKey = (reason: string | undefined): TranslationKey => SWITCHED_KEYS[reason ?? ''] ?? 'notif.sourceSwitched.ended';
+
 function inboxLine(t: TFunc, entry: InboxEntry): string {
   const p = entry.payload ?? {};
   if (entry.kind === 'whatsnew') return t('notif.whatsnewRow', { version: p.version ?? '' });
@@ -198,6 +208,7 @@ function inboxLine(t: TFunc, entry: InboxEntry): string {
   if (entry.kind === 'planOverspent') return t('notif.planOverspentRow', { names: p.names ?? '' });
   if (entry.kind === 'syncFailed') return t('notif.syncFailedRow', { name: p.name ?? '', what: t(errorKey(p.code)) });
   if (entry.kind === 'rowsReplaced') return t('notif.rowsReplacedRow', { from: p.from ?? '', to: p.to ?? '' });
+  if (entry.kind === 'sourceSwitched') return t(switchedKey(p.reason), { account: p.account ?? '', from: p.from ?? '', to: p.to ?? '' });
   return t('ins.digestBody', { n: p.n ?? '' });
 }
 
