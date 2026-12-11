@@ -9,7 +9,7 @@ import type { OldDataRemoved } from '@/application/rowReplace';
 import type { AccountRow, TransactionRow } from '@/db/types';
 import { useQuery } from '@/db/useQuery';
 import { UNCOVERED_AFTER_MS } from '@/domain/accountCoverage';
-import { verdictOf } from '@/domain/sameAccount';
+import { toldApartNames, verdictOf } from '@/domain/sameAccount';
 import { isOpenBanking } from '@/features/connectors/BankPickerSheet';
 import { useCatalogue } from '@/features/connectors/useCatalogue';
 import { useLang } from '@/i18n';
@@ -84,6 +84,12 @@ const numberLine = (account: AccountRow): string => {
   const number = account.iban ?? account.maskedNumber;
   return number ? ` · ${number}` : '';
 };
+
+/** the names a sentence about both accounts uses: two called alike say which is which */
+function namesOf(old: AccountRow, stay: AccountRow): { oldName: string; stayName: string } {
+  const [oldName, stayName] = toldApartNames(old, stay);
+  return { oldName, stayName };
+}
 
 function TxLine({ tx }: Readonly<{ tx: TransactionRow }>) {
   const { lang } = useLang();
@@ -207,11 +213,12 @@ function useMergeRun(): [Run, (request: Parameters<typeof applyAccountMerge>[2])
 function RunNotes({ run, plan }: Readonly<{ run: Run; plan: MergePlan }>) {
   const { t } = useLang();
   const { leave } = useMergeSteps();
+  const { stayName } = namesOf(plan.old, plan.stay);
   if (run.outcome) {
     return (
       <div className="flex flex-col items-center gap-3 pt-4 text-center" data-testid="merge-done">
         <Icon name="check-circle-outline" size={40} color="var(--m-accent)" />
-        <p className="text-[14px] text-ink-2">{t('merge.done', { stayName: plan.stay.name, replaced: run.outcome.replaced, kept: run.outcome.kept })}</p>
+        <p className="text-[14px] text-ink-2">{t('merge.done', { stayName, replaced: run.outcome.replaced, kept: run.outcome.kept })}</p>
         <p className="text-[12px] text-ink-3">{t('merge.doneHint')}</p>
         <Button variant="outline" data-testid="merge-close" onClick={leave}>
           {t('action.done')}
@@ -222,7 +229,7 @@ function RunNotes({ run, plan }: Readonly<{ run: Run; plan: MergePlan }>) {
   if (!run.failed) return null;
   return (
     <p className="rounded-card bg-negative-soft px-3 py-2 text-[12px] text-ink" data-testid="merge-failed">
-      {run.failed === 'server' ? t('merge.needsServer', { stayName: plan.stay.name }) : t('reconcile.failed')}
+      {run.failed === 'server' ? t('merge.needsServer', { stayName }) : t('reconcile.failed')}
     </p>
   );
 }
@@ -232,7 +239,7 @@ const DATE_INPUT =
 
 function OverlapSummary({ plan }: Readonly<{ plan: MergePlan }>) {
   const { t } = useLang();
-  const names = { oldName: plan.old.name, stayName: plan.stay.name };
+  const names = namesOf(plan.old, plan.stay);
   if (!plan.overlap) {
     return <p className="px-1 text-[13px] leading-relaxed text-ink-2" data-testid="merge-overlap">{t('merge.overlapNoneLine', names)}</p>;
   }
@@ -264,7 +271,7 @@ function usePlan(oldId: string | undefined, stayId: string | undefined, from: st
 /** the cut-over day and what it does, before anything is merged */
 function CutOver({ plan, setFrom }: Readonly<{ plan: MergePlan; setFrom: (date: string | null) => void }>) {
   const { t } = useLang();
-  const names = { oldName: plan.old.name, stayName: plan.stay.name };
+  const names = namesOf(plan.old, plan.stay);
   return (
     <>
       {plan.from && (
@@ -278,11 +285,11 @@ function CutOver({ plan, setFrom }: Readonly<{ plan: MergePlan; setFrom: (date: 
       )}
       {plan.proposed && plan.from !== plan.proposed && (
         <button data-testid="merge-cutover-reset" onClick={() => setFrom(null)} className="m-tap self-start border-none bg-transparent px-1 text-[12px] text-accent-deep">
-          {t('merge.cutOverReset', { date: plan.proposed, stayName: plan.stay.name })}
+          {t('merge.cutOverReset', { date: plan.proposed, stayName: names.stayName })}
         </button>
       )}
       <p className="px-1 text-[12px] text-ink-2" data-testid="merge-effect">
-        {t('merge.effect', { stayName: plan.stay.name, replaced: plan.pairs.length, kept: plan.onlyOld.length })}
+        {t('merge.effect', { stayName: names.stayName, replaced: plan.pairs.length, kept: plan.onlyOld.length })}
       </p>
       {plan.twiceBefore > 0 && (
         <p className="rounded-card bg-warning-soft px-3 py-2 text-[12px] text-ink" data-testid="merge-twice">
@@ -307,7 +314,7 @@ function PlanDetails({ plan, staying, setFrom }: Readonly<{ plan: MergePlan; sta
         <SideCard side={staying.old} label={t('merge.goes')} testId="merge-goes" />
       </div>
       <button data-testid="merge-swap" onClick={swap} className="m-tap self-start border-none bg-transparent px-1 text-[12px] font-medium text-accent-deep">
-        <Icon name="swap-horizontal" size={14} /> {t('merge.swap', { name: staying.old.account.name })}
+        <Icon name="swap-horizontal" size={14} /> {t('merge.swap', { name: namesOf(staying.old.account, staying.stay.account).oldName })}
       </button>
       <OverlapSummary plan={plan} />
       <CutOver plan={plan} setFrom={setFrom} />
@@ -421,6 +428,7 @@ function DiffSheet({ choices }: Readonly<{ choices: Choices }>) {
   const plan = usePlan(staying?.old.account.id, staying?.stay.account.id, from, true);
   const [run, start] = useMergeRun();
   const open = !!staying && !!search.diff;
+  const names = plan ? namesOf(plan.old, plan.stay) : { oldName: '', stayName: '' };
   return (
     <Sheet open={open} onOpenChange={(next) => !next && back()} title={t('merge.diffTitle')} size="tall" wide busyNote={run.busy ? t('merge.busy') : null}>
       {plan?.overlap && (
@@ -428,22 +436,22 @@ function DiffSheet({ choices }: Readonly<{ choices: Choices }>) {
           {!run.outcome && (
             <>
               <p className="px-1 text-[12px] leading-relaxed text-ink-3">
-                {t('merge.diffBody', { from: plan.overlap.from, oldName: plan.old.name, stayName: plan.stay.name })}
+                {t('merge.diffBody', { from: plan.overlap.from, ...names })}
               </p>
               <Section title={t('merge.diffPairs', { n: plan.pairs.length })}>
                 <div className="overflow-hidden rounded-card border border-line bg-surface">
                   {plan.pairs.map((one) => (
-                    <PairRow key={one.left.id} pair={one} oldName={plan.old.name} stayName={plan.stay.name} />
+                    <PairRow key={one.left.id} pair={one} oldName={names.oldName} stayName={names.stayName} />
                   ))}
                 </div>
               </Section>
               {plan.onlyOld.length > 0 && (
-                <Section title={t('merge.diffOnly', { name: plan.old.name, n: plan.onlyOld.length })} sub={t('merge.diffOnlyOldSub')}>
+                <Section title={t('merge.diffOnly', { name: names.oldName, n: plan.onlyOld.length })} sub={t('merge.diffOnlyOldSub')}>
                   <RowList rows={plan.onlyOld} testId="merge-diff-old" />
                 </Section>
               )}
               {plan.onlyStay.length > 0 && (
-                <Section title={t('merge.diffOnly', { name: plan.stay.name, n: plan.onlyStay.length })}>
+                <Section title={t('merge.diffOnly', { name: names.stayName, n: plan.onlyStay.length })}>
                   <RowList rows={plan.onlyStay} testId="merge-diff-stay" />
                 </Section>
               )}
@@ -535,7 +543,8 @@ function MergedSheet({ accountId, myFeedIds }: Readonly<{ accountId: string; myF
   const [apart, setApart] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [removed, setRemoved] = useState<OldDataRemoved | null>(null);
-  const names = { name: account?.name ?? '', stayName: stay?.name ?? '' };
+  const [name, stayName] = account && stay ? toldApartNames(account, stay) : [account?.name ?? '', stay?.name ?? ''];
+  const names = { name, stayName };
 
   const takeOne = async (oldId: string) => {
     setApart(oldId);
