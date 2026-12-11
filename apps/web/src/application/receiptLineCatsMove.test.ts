@@ -6,7 +6,8 @@ import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { HlcClock } from '@/sync/hlc';
 import type { ReceiptRow } from '@/db/types';
-import { foldLineCats } from './receiptLineCatsMove';
+import { lineMark } from '@/domain/receiptLineCats';
+import { foldLineCats, plainNameKey, turkishNameKey } from './receiptLineCatsMove';
 
 const SPACE = 'space-1';
 const FEED = 'feed-ah';
@@ -152,11 +153,51 @@ describe('the reader’s answers kept before move to one answer per line', () =>
     expect(await foldLineCats(backend, repo)).toBe(0);
   });
 
+  it('a name kept by a device set to Turkish finds its answer; one an older build kept with a final sigma finds none and is asked again', async () => {
+    await arrive(FEED, 'rcp2:ah:conn-1:o-2', {
+      source: 'ah',
+      date: '2026-11-04',
+      totalCents: 628,
+      items: [
+        { name: 'KIKKERERWTEN', totalCents: 178 },
+        { name: 'SIMIT', totalCents: 150 },
+        { name: '\u039a\u0391\u03a6\u0395\u03a3', totalCents: 300 },
+      ],
+      itemCats: { 'k\u0131kkererwten': 'groceryVegetables', simit: 'groceryBread', '\u03ba\u03b1\u03c6\u03b5\u03c2': 'groceryCoffee' },
+    });
+
+    await foldLineCats(backend, repo);
+
+    expect((await stored('rcp2:ah:conn-1:o-2')).lineCats).toEqual({
+      '0': { of: lineMark({ name: 'KIKKERERWTEN', totalCents: 178 }), s: 'cat', k: 'groceryVegetables', v: '0' },
+      '1': { of: lineMark({ name: 'SIMIT', totalCents: 150 }), s: 'cat', k: 'groceryBread', v: '0' },
+    });
+  });
+
   it('a copy that never syncs moves its own rows the same way', async () => {
     const local = new Repo(backend, new HlcClock('dev'), { trackOutbox: false });
     await oldPhoto();
 
     expect(await foldLineCats(backend, local)).toBe(1);
     expect((await stored(PHOTO)).lineCats?.['0']).toMatchObject({ s: 'cat', k: 'grocerySnacks', v: '0' });
+  });
+});
+
+// ReceiptLineCatsFoldTests pins the same vectors: a device and the server key a name alike
+describe('the key a line’s name is looked up by', () => {
+  it('lowercases as .NET’s invariant lowercase does: İ keeps its dot, Σ is σ wherever it stands', () => {
+    expect(plainNameKey('KIKKERERWTEN')).toBe('kikkererwten');
+    expect(plainNameKey('\u0130SKENDER D\u00d6NER')).toBe('i\u0307skender d\u00f6ner');
+    expect(plainNameKey('\u039a\u0391\u03a6\u0395\u03a3')).toBe('\u03ba\u03b1\u03c6\u03b5\u03c3');
+  });
+
+  it('a device set to Turkish: I is ı, İ is i', () => {
+    expect(turkishNameKey('KIKKERERWTEN')).toBe('k\u0131kkererwten');
+    expect(turkishNameKey('\u0130SKENDER D\u00d6NER')).toBe('iskender d\u00f6ner');
+  });
+
+  it('every run of white space is one space, none at either end: a no-break space, a tab, two spaces alike', () => {
+    expect(plainNameKey('\u3000Melk\u00a0Halfvol\tVers  1L\u2028')).toBe('melk halfvol vers 1l');
+    expect(turkishNameKey(' \ufeffMelk\u00a0Halfvol\tVers  1L ')).toBe('melk halfvol vers 1l');
   });
 });
