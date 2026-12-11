@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Connector.Kit.Challenges;
 using Connector.Kit.Manifests;
 using Microsoft.Playwright;
@@ -42,6 +43,15 @@ public interface ILoginPage
 
     // false when nothing matched: the answer went nowhere
     Task<bool> AnswerAsync(IReadOnlyList<string> selectors, string value, int timeoutMs, CancellationToken ct);
+
+    // false when nothing qualifies; a page that cannot tell a control's form or wrappers finds nothing rather than guessing
+    Task<bool> ClickControlAsync(ControlSearch search, int timeoutMs, CancellationToken ct) => Task.FromResult(false);
+
+    // a submit that did not take leaves the typed value in place; the answer never carries the value itself
+    Task<FieldFill> FieldAsync(IReadOnlyList<string> selectors, CancellationToken ct) => Task.FromResult(FieldFill.Absent);
+
+    // for an operator's diagnosis (PageControls); null when the page cannot say
+    Task<string?> ControlsAsync(CancellationToken ct) => Task.FromResult<string?>(null);
 }
 
 public sealed class PlaywrightLoginPage : ILoginPage
@@ -187,6 +197,95 @@ public sealed class PlaywrightLoginPage : ILoginPage
         await input.FillAsync(value, new() { Timeout = timeoutMs }).ConfigureAwait(false);
         await input.PressAsync("Enter", new() { Timeout = timeoutMs }).ConfigureAwait(false);
         return true;
+    }
+
+    // polled rather than waited per selector: every candidate is weighed on each pass, so a long list costs no extra time
+    public async Task<bool> ClickControlAsync(ControlSearch search, int timeoutMs, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(search);
+
+        var deadline = DateTimeOffset.UtcNow.AddMilliseconds(timeoutMs);
+
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            if (ControlPick.Choose(search, await FactsAsync(search).ConfigureAwait(false)) is { } pick
+                && await ElementAsync(search.Selectors[pick.Selector], pick.Nth).ConfigureAwait(false) is { } target)
+            {
+                await target.ClickAsync(new() { Timeout = timeoutMs }).ConfigureAwait(false);
+                return true;
+            }
+
+            if (DateTimeOffset.UtcNow >= deadline) return false;
+
+            await Task.Delay(PageOps.SettlePollMs, ct).ConfigureAwait(false);
+        }
+    }
+
+    public async Task<FieldFill> FieldAsync(IReadOnlyList<string> selectors, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        try
+        {
+            return ControlPick.ReadField(
+                await _page.EvaluateAsync<string?>(ControlPick.FieldScript, selectors).ConfigureAwait(false));
+        }
+        catch (Exception ex) when (PageOps.IsSelectorMiss(ex))
+        {
+            // a page mid-navigation has no field to speak of: the round trip is under way
+            return FieldFill.Absent;
+        }
+    }
+
+    public async Task<string?> ControlsAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        try
+        {
+            return PageControls.Describe(
+                await _page.EvaluateAsync<JsonElement>(PageControls.Script, PageControls.Cap).ConfigureAwait(false));
+        }
+        catch (Exception ex) when (PageOps.IsSelectorMiss(ex))
+        {
+            return null;
+        }
+    }
+
+    private async Task<IReadOnlyList<ControlFacts>> FactsAsync(ControlSearch search)
+    {
+        try
+        {
+            var answer = await _page.EvaluateAsync<JsonElement>(
+                ControlPick.FactsScript,
+                new object?[] { search.Selectors, search.InFormOf, ControlPick.WrapperDepth, ControlPick.PerSelector })
+                .ConfigureAwait(false);
+
+            return ControlPick.Read(answer);
+        }
+        catch (Exception ex) when (PageOps.IsSelectorMiss(ex))
+        {
+            // the page navigated under the probe: nothing to weigh on this pass
+            return [];
+        }
+    }
+
+    private async Task<IElementHandle?> ElementAsync(string selector, int nth)
+    {
+        try
+        {
+            var handle = await _page.EvaluateHandleAsync(
+                "([s, n]) => document.querySelectorAll(s)[n] || null", new object[] { selector, nth })
+                .ConfigureAwait(false);
+
+            return handle.AsElement();
+        }
+        catch (Exception ex) when (PageOps.IsSelectorMiss(ex))
+        {
+            return null;
+        }
     }
 
     // a copy of the redactor's rule (it lives in the agent, which an adapter cannot reach): the two lists must agree, same order

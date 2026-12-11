@@ -159,7 +159,12 @@ that fails is a provider that changed shape.
    egress requirement, whether it declares a logout.
 2. Write the adapter: `LoginAsync` (drive the sign-in; raise challenges
    through `ctx.AskAsync`; return the session material), `FetchAsync` (return
-   normalised records for a resource request), `LogoutAsync`.
+   normalised records for a resource request), `LogoutAsync`. Press a sign-in
+   control by what it is (`ILoginPage.ClickControlAsync` with a
+   `ControlSearch`: named selectors, the form of the step's own field, the
+   words that rule a control out), never the document's first submit; a
+   sign-in that ends without a verdict puts the page's drawn controls
+   (`ILoginPage.ControlsAsync`, structure only) in its error detail.
 3. Write the fixture tests in the pack's test project: the parser against
    recorded pages, the manifest through `ManifestValidator`, the adapter
    against a `PageShape` stub or a mock page.
