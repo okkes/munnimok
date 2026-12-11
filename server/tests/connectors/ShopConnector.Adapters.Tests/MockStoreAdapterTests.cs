@@ -2,6 +2,7 @@ using Connector.Kit.Adapters;
 using Connector.Kit.Challenges;
 using Connector.Kit.Errors;
 using Connector.Kit.Jobs;
+using Connector.Kit.Normalization;
 using ShopConnector.Adapters.Mock;
 using ShopConnector.Adapters.Tests.Support;
 using Xunit;
@@ -96,6 +97,28 @@ public sealed class MockStoreAdapterTests
         Assert.Equal("ideal", ideal.Payment?.Method);
         Assert.Null(ideal.Payment?.CardLast4);
         Assert.Equal("4300", ideal.Payment?.IbanTail);
+    }
+
+    // what a consumer's tests key shared answers on: every line names its product, and one is weighed
+    [Fact]
+    public async Task The_simple_mock_names_every_product_and_weighs_one_line()
+    {
+        using var ctx = new FakeJobContext { Inputs = GoodCredentials };
+
+        var result = await Adapter(MockStoreAdapters.Simple)
+            .FetchAsync(ctx, Requests.Receipts(), CancellationToken.None);
+
+        var lines = result.Receipts.SelectMany(r => r.Items).ToList();
+        Assert.All(lines, line => Assert.StartsWith("mock-p-", line.ProductId, StringComparison.Ordinal));
+        Assert.Equal(lines.Count, lines.Select(line => line.ProductId).Distinct(StringComparer.Ordinal).Count());
+
+        var weighed = Assert.Single(lines, line => line.QuantityUnit is not null);
+        Assert.Equal("Bananen los", weighed.Name);
+        Assert.Equal(QuantityUnits.Kilogram, weighed.QuantityUnit);
+
+        // the quantity is the weight itself: 1.2 kg at 1,99 a kilo is the 2,39 charged
+        Assert.Equal(1.2m, weighed.Quantity);
+        Assert.Equal(weighed.Total.Value, decimal.Round(weighed.Quantity!.Value * weighed.UnitPrice!.Value.Value));
     }
 
     [Fact]

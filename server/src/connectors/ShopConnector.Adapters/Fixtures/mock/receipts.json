@@ -15,6 +15,7 @@
       "items": [
         {
           "name": "Melk halfvol 1L",
+          "product_id": "mock-p-1001",
           "quantity": 2,
           "unit_price_minor": 119,
           "total_minor": 238,
@@ -25,18 +26,22 @@
         },
         {
           "name": "Volkorenbrood heel",
+          "product_id": "mock-p-1002",
           "quantity": 1,
           "unit_price_minor": 189,
           "total_minor": 189
         },
         {
           "name": "Bananen los",
+          "product_id": "mock-p-1003",
           "quantity": 1.2,
+          "quantity_unit": "kg",
           "unit_price_minor": 199,
           "total_minor": 239
         },
         {
           "name": "Kipfilet 300g",
+          "product_id": "mock-p-1004",
           "quantity": 1,
           "unit_price_minor": 449,
           "total_minor": 449
@@ -56,12 +61,14 @@
       "items": [
         {
           "name": "Koffiebonen 500g",
+          "product_id": "mock-p-1005",
           "quantity": 1,
           "unit_price_minor": 699,
           "total_minor": 699
         },
         {
           "name": "Appelsap 1L",
+          "product_id": "mock-p-1006",
           "quantity": 3,
           "unit_price_minor": 129,
           "total_minor": 387,
@@ -85,6 +92,7 @@
       "items": [
         {
           "name": "Tandpasta 75ml",
+          "product_id": "mock-p-1007",
           "quantity": 1,
           "unit_price_minor": 329,
           "total_minor": 329
