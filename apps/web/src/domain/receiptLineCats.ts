@@ -1,4 +1,4 @@
-import type { LineCat, ReceiptItem } from '@/db/types';
+import type { LineCat, ReceiptItem, ShownItem } from '@/db/types';
 import { hasCategory } from './catalog';
 import type { Catalog } from './catalog';
 
@@ -155,18 +155,13 @@ export const readerOffers =
     return cat.id === key && !cat.hidden;
   };
 
-/** the lines as a screen shows them: each with the reader's key where it gave one, whatever an older build kept on the
- *  line. Shown only, never written back; the same lines where nothing differs, so a screen redraws nothing */
-export function answeredItems(receipt: LineCatsOf): readonly ReceiptItem[] | undefined {
+/** the lines as a screen shows them: each with the reader's key where it gave one. Shown only, never written back; the
+ *  same lines where nothing is answered, so a screen redraws nothing */
+export function answeredItems(receipt: LineCatsOf): readonly ShownItem[] | undefined {
   const items = receipt.items;
-  const shown = items?.map((item, index) => {
+  const shown = items?.map((item, index): ShownItem => {
     const said = lineCatOf(receipt, index);
-    const catId = said?.s === 'cat' ? said.k : undefined;
-    if (item.catId === catId) return item;
-    const line: ReceiptItem = { ...item };
-    if (catId) line.catId = catId;
-    else delete line.catId;
-    return line;
+    return said?.s === 'cat' && said.k ? { ...item, catId: said.k } : item;
   });
   return shown?.every((line, index) => line === items?.[index]) ? items : shown;
 }

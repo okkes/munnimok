@@ -7,7 +7,7 @@ import type { LineCatsOf } from '@/domain/receiptLineCats';
 import { catParts, useCategories } from '@/features/categories/useCategories';
 import { fmtCents } from '@/lib/money';
 import { Icon } from '@/ui/Icon';
-import type { ReceiptItem, ReceiptPick } from '@/db/types';
+import type { ReceiptItem, ReceiptPick, ShownItem } from '@/db/types';
 
 /** #648: a sub's name alone reads as another main's often enough ("Other", "Drinks"): the main stands before it,
  *  with the sub's own icon; a main's Other is the main */
@@ -138,7 +138,7 @@ export function ReceiptItems({
   testIdPrefix = 'receipt',
   limit,
 }: Readonly<{
-  items: readonly ReceiptItem[];
+  items: readonly ShownItem[];
   currency: string;
   /** the reader's answers: which lines a discount comes off */
   lineCats?: LineCatsOf['lineCats'];
