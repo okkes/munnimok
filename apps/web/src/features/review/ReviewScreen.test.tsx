@@ -1627,24 +1627,18 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     const seed = new MunniDB('munni_demo');
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revfile'), { trackOutbox: false });
     const { receiptLinkId } = await import('@/domain/feedIds');
-    // the Amazon receipt's lines — and an older photo whose coffee beans the person filed under Coffee
+    // the Amazon receipt's lines, the reader's answer on the beans
+    const beans = { name: 'Koffiebonen 1 kg', totalCents: 4000 };
     await seedRepo.upsert('receipt', AMZ_FEED, AMAZON, {
-      items: [
-        { name: 'Koffiebonen 1 kg', totalCents: 4000 },
-        { name: 'USB-C kabel', totalCents: 1956 },
-      ],
-    });
-    await seedRepo.upsert('receipt', DEMO_SPACE_ID, 'older_photo', { source: 'photo', date: '2025-12-01', totalCents: 4000, items: [{ name: 'koffiebonen 1 KG', totalCents: 4000 }] });
-    await seedRepo.upsert('receiptLink', DEMO_SPACE_ID, receiptLinkId(DEMO_SPACE_ID, 'older_photo'), {
-      receiptId: 'older_photo', feedSpaceId: DEMO_SPACE_ID, txId: 'dm101', auto: 0,
-      picks: { dm101: [{ line: 0, catId: 'coffee', amountCents: 4000 }] },
+      items: [beans, { name: 'USB-C kabel', totalCents: 1956 }],
+      lineCats: { '0': { of: lineMark(beans), s: 'cat', k: 'coffee', v: 'c1' } },
     });
     seed.close();
 
     renderApp('/review');
     await screen.findByTestId('review-card');
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('suggested'), { timeout: 5000 });
-    // the beans as the person filed beans before, the cable under what the card suggested anyway
+    // the beans as the reader answered, the cable under what the card suggested anyway
     // #711: each row says its main too, and the rest under Groceries › Other reads as Groceries
     await waitFor(() => expect(screen.getByTestId('review-cats').textContent).toMatch(/Coffee & Cafés · Eating out/));
     expect(screen.getByTestId('review-cats').textContent).toMatch(/Groceries/);

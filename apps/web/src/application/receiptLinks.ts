@@ -1,9 +1,6 @@
-import { useMemo } from 'react';
 import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
 import { receiptLinkId } from '@/domain/feedIds';
-import { itemMemoryOf } from '@/domain/receiptCats';
-import type { ItemMemory } from '@/domain/receiptCats';
 import { answeredItems } from '@/domain/receiptLineCats';
 import type { Repo } from '@/db/repo';
 import type { StorageBackend } from '@/db/backend';
@@ -198,11 +195,6 @@ export async function spaceReceipts(store: StorageBackend, spaceId: string): Pro
 export function useSpaceReceipts(): LinkedReceipt[] | undefined {
   const { store, spaceId } = useData();
   return useQuery(store, async () => spaceReceipts(store, spaceId), [spaceId]);
-}
-
-export function useItemMemory(): ItemMemory {
-  const links = useSpaceReceipts();
-  return useMemo(() => itemMemoryOf(links ?? []), [links]);
 }
 
 export type ReceiptKind = 'link' | 'global';

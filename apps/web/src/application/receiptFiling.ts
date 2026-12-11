@@ -2,7 +2,7 @@ import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import type { Repo } from '@/db/repo';
 import type { StorageBackend } from '@/db/backend';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
-import { itemMemoryOf, receiptFiling } from '@/domain/receiptCats';
+import { receiptFiling } from '@/domain/receiptCats';
 import { inOtherCurrency } from '@/domain/storeReceipts';
 import { txTitle } from '@/lib/text';
 import { logActivity } from './activity';
@@ -26,7 +26,7 @@ export async function fileByReceipt(
   // #648: what a person verified and categorised is theirs — a receipt landing later offers its categories, it does not write them
   if (tx.needsReview === 0 && !!tx.catId && tx.catId !== UNCATEGORIZED_ID) return false;
   const convert = inOtherCurrency(link, tx.currency) ? await receiptConverter(store, [link.date]) : undefined;
-  const filing = receiptFiling(tx, link, itemMemoryOf(links), known, convert);
+  const filing = receiptFiling(tx, link, known, convert);
   if (!filing) return false;
   const primary = filing.cats.reduce((best, entry) => (entry.amountCents > best.amountCents ? entry : best), filing.cats[0]);
   await repo.batch(async () => {

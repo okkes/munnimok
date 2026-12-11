@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LineCat, ReceiptItem } from '@/db/types';
 import {
-  itemKey,
-  itemMemoryOf,
   linesDisagree,
   linesInPayment,
   picksSpread,
@@ -25,6 +23,11 @@ const ITEMS: ReceiptItem[] = [
   { name: 'Discount', totalCents: -1000, kind: 'discount' },
 ];
 const known = (catId: string) => catId !== 'gone';
+/** lines with the reader's key on some of them, as a reading keeps them */
+const keyed = (items: readonly ReceiptItem[], keys: Record<number, string>): { items: ReceiptItem[]; lineCats: Record<string, LineCat> } => ({
+  items: [...items],
+  lineCats: Object.fromEntries(Object.entries(keys).map(([line, k]) => [line, { of: lineMark(items[Number(line)]), s: 'cat', k, v: 'c1' }])),
+});
 
 describe('receipt lines as categories', () => {
   it('a line that costs money is a line; a discount comes off the others by their size, to the cent', () => {
@@ -61,38 +64,33 @@ describe('receipt lines as categories', () => {
     expect(receiptLines([{ name: 'Milk', totalCents: 100 }, { name: 'Off', totalCents: -500, kind: 'discount' }])[0].paidCents).toBe(0);
   });
 
-  it('what a person filed before is remembered by product, the later receipt winning — and outranks the reader’s guess', () => {
-    const memory = itemMemoryOf([
-      { date: '2026-11-10', items: [{ name: 'Eggs', totalCents: 300 }], picks: { t2: [{ line: 0, catId: 'breakfast', amountCents: 300 }] } },
-      { date: '2026-11-01', items: [{ name: '  EGGS ', totalCents: 300 }, { name: 'Soap', totalCents: 200 }], picks: { t1: [{ line: 0, catId: 'groceries', amountCents: 300 }, { line: 1, catId: 'gone', amountCents: 200 }, { line: 9, catId: 'x', amountCents: 1 }] } },
-      { date: '2026-11-11', items: [{ name: 'Eggs', totalCents: 300 }] },
-    ]);
-    expect(itemKey('  EGGS   free  range ')).toBe('eggs free range');
-    expect(memory.get('eggs')).toBe('breakfast');
-    expect(suggestedCat({ name: 'eggs', catId: 'snacks' }, memory, known)).toBe('breakfast');
-    expect(suggestedCat({ name: 'Bread', catId: 'groceries' }, memory, known)).toBe('groceries');
-    expect(suggestedCat({ name: 'Soap', catId: 'household' }, memory, known)).toBe('household');
-    expect(suggestedCat({ name: 'Soap' }, memory, known)).toBeUndefined();
-    expect(suggestedCat({ name: 'Tea', catId: 'gone' }, memory, known)).toBeUndefined();
+  it('a line’s suggestion is the reader’s answer for that line of this receipt, where the space’s catalogue holds the key', () => {
+    // a new scan of eggs the space once filed under Breakfast: its own reading says Groceries, and that is what it suggests
+    const receipt = keyed(ITEMS, { 0: 'groceries', 1: 'gone', 2: 'snacks' });
+    expect(suggestedCat(receipt, 0, known)).toBe('groceries');
+    expect(suggestedCat(receipt, 2, known)).toBe('snacks');
+    expect(suggestedCat(receipt, 1, known)).toBeUndefined();
+    expect(suggestedCat(receipt, 3, known)).toBeUndefined();
+    // "none fits" is no suggestion, nor an answer said for the line before the shop changed it
+    expect(suggestedCat({ items: ITEMS, lineCats: answer(ITEMS, 3, { s: 'none' }) }, 3, known)).toBeUndefined();
+    expect(suggestedCat({ ...receipt, items: ITEMS.map((item, index) => (index === 0 ? { ...item, totalCents: 2999 } : item)) }, 0, known)).toBeUndefined();
   });
 
   it('the suggestions as picks: every line with a category, at what was paid for it', () => {
-    const memory = itemMemoryOf([{ date: '2026-11-01', items: ITEMS, picks: { t1: [{ line: 0, catId: 'groceries', amountCents: 2727 }] } }]);
-    const items = ITEMS.map((item, index) => (index === 2 ? { ...item, catId: 'snacks' } : item));
-    expect(suggestedPicks(items, memory, known)).toEqual([
+    expect(suggestedPicks(keyed(ITEMS, { 0: 'groceries', 2: 'snacks' }), known)).toEqual([
       { line: 0, catId: 'groceries', amountCents: 2727 },
       { line: 2, catId: 'snacks', amountCents: 4091 },
     ]);
-    expect(suggestedPicks(undefined, memory, known)).toEqual([]);
+    expect(suggestedPicks({}, known)).toEqual([]);
   });
 
   it('#710: a fee the reader gave a category (a service charge) is a pick like any line; a fee without one stays with the rest', () => {
     const bill: ReceiptItem[] = [
-      { name: 'Set menu', totalCents: 4400, catId: 'restaurants' },
-      { name: 'Service charge 12.5%', totalCents: 550, kind: 'fee', catId: 'tips' },
+      { name: 'Set menu', totalCents: 4400 },
+      { name: 'Service charge 12.5%', totalCents: 550, kind: 'fee' },
       { name: 'Bag', totalCents: 25, kind: 'fee' },
     ];
-    expect(suggestedPicks(bill, new Map(), known)).toEqual([
+    expect(suggestedPicks(keyed(bill, { 0: 'restaurants', 1: 'tips' }), known)).toEqual([
       { line: 0, catId: 'restaurants', amountCents: 4400 },
       { line: 1, catId: 'tips', amountCents: 550 },
     ]);
@@ -142,11 +140,10 @@ describe('receipt lines as categories', () => {
   });
 
   it('a receipt that says the payment’s own amount files it by its lines; anything else leaves it to the person', () => {
-    const memory = itemMemoryOf([{ date: '2026-11-01', items: ITEMS, picks: { t1: [{ line: 0, catId: 'breakfast', amountCents: 2727 }] } }]);
-    const items = ITEMS.map((item, index) => (index === 2 ? { ...item, catId: 'sweets' } : item));
     const payment = { amountCents: -10_000, txType: 'expense' as const, catId: 'groceries' };
-    const receipt = { totalCents: 10_000, items };
-    expect(receiptFiling(payment, receipt, memory, known)).toEqual({
+    const receipt = { totalCents: 10_000, ...keyed(ITEMS, { 0: 'breakfast', 2: 'sweets' }) };
+    const { items } = receipt;
+    expect(receiptFiling(payment, receipt, known)).toEqual({
       cats: [
         { catId: 'breakfast', amountCents: 2727 },
         { catId: 'sweets', amountCents: 4091 },
@@ -158,20 +155,19 @@ describe('receipt lines as categories', () => {
       ],
     });
 
-    expect(receiptFiling(payment, { totalCents: 9990, items }, memory, known)).toBeNull();
-    expect(receiptFiling(payment, null, memory, known)).toBeNull();
-    expect(receiptFiling({ ...payment, amountCents: 10_000 }, receipt, memory, known)).toBeNull();
-    expect(receiptFiling({ ...payment, txType: 'transfer' }, receipt, memory, known)).toBeNull();
-    expect(receiptFiling({ ...payment, splits: [{ catId: 'groceries', amountCents: 10_000 }] }, receipt, memory, known)).toBeNull();
-    expect(receiptFiling({ ...payment, cats: [{ catId: 'reimbursed', amountCents: 7500 }] }, receipt, memory, known)).toBeNull();
-    expect(receiptFiling({ ...payment, linkedAccountId: 'savings' }, receipt, memory, known)).toBeNull();
-    expect(receiptFiling(payment, { totalCents: 10_000, items: ITEMS }, new Map(), known)).toBeNull();
-    expect(receiptFiling({ ...payment, catId: undefined }, receipt, memory, known)).toBeNull();
-    const over = [{ name: 'Eggs', totalCents: 12_000 }];
-    expect(receiptFiling(payment, { totalCents: 10_000, items: over }, new Map([['eggs', 'breakfast']]), known)).toBeNull();
-    const all = [{ name: 'Eggs', totalCents: 10_000 }];
-    expect(receiptFiling({ ...payment, catId: undefined }, { totalCents: 10_000, items: all }, memory, known)?.cats).toEqual([{ catId: 'breakfast', amountCents: 10_000 }]);
-    expect(receiptFiling({ ...payment, catId: 'breakfast' }, { totalCents: 10_000, items: all }, memory, known)).toBeNull();
+    expect(receiptFiling(payment, { ...receipt, totalCents: 9990, items }, known)).toBeNull();
+    expect(receiptFiling(payment, null, known)).toBeNull();
+    expect(receiptFiling({ ...payment, amountCents: 10_000 }, receipt, known)).toBeNull();
+    expect(receiptFiling({ ...payment, txType: 'transfer' }, receipt, known)).toBeNull();
+    expect(receiptFiling({ ...payment, splits: [{ catId: 'groceries', amountCents: 10_000 }] }, receipt, known)).toBeNull();
+    expect(receiptFiling({ ...payment, cats: [{ catId: 'reimbursed', amountCents: 7500 }] }, receipt, known)).toBeNull();
+    expect(receiptFiling({ ...payment, linkedAccountId: 'savings' }, receipt, known)).toBeNull();
+    expect(receiptFiling(payment, { totalCents: 10_000, items: ITEMS }, known)).toBeNull();
+    expect(receiptFiling({ ...payment, catId: undefined }, receipt, known)).toBeNull();
+    expect(receiptFiling(payment, { totalCents: 10_000, ...keyed([{ name: 'Eggs', totalCents: 12_000 }], { 0: 'breakfast' }) }, known)).toBeNull();
+    const all = { totalCents: 10_000, ...keyed([{ name: 'Eggs', totalCents: 10_000 }], { 0: 'breakfast' }) };
+    expect(receiptFiling({ ...payment, catId: undefined }, all, known)?.cats).toEqual([{ catId: 'breakfast', amountCents: 10_000 }]);
+    expect(receiptFiling({ ...payment, catId: 'breakfast' }, all, known)).toBeNull();
   });
 
   it('#712: lines in another currency are carried over to the payment in proportion — with what they leave of the receipt, to the cent', () => {
@@ -191,24 +187,23 @@ describe('receipt lines as categories', () => {
 
   it('#712: a receipt in another currency files its payment through the day’s rate, the parts adding up to the payment; no rate or outside the band leaves it to the person', () => {
     const pound = (cents: number, from: string, to: string) => (from === 'GBP' && to === 'EUR' ? Math.round((cents * 120) / 100) : null);
-    const memory = new Map([['tea', 'coffee'], ['scones', 'sweets']]);
-    const items: ReceiptItem[] = [{ name: 'Tea', totalCents: 1000 }, { name: 'Scones', totalCents: 1000 }];
+    const lines = keyed([{ name: 'Tea', totalCents: 1000 }, { name: 'Scones', totalCents: 1000 }], { 0: 'coffee', 1: 'sweets' });
     // £20.00 is €24.00 by the rate; the card was charged €24.70
-    const receipt = { totalCents: 2000, items, currency: 'GBP', date: '2026-11-12' };
+    const receipt = { totalCents: 2000, ...lines, currency: 'GBP', date: '2026-11-12' };
     const payment = { amountCents: -2470, currency: 'EUR', txType: 'expense' as const, catId: 'groceries' };
-    const filed = receiptFiling(payment, receipt, memory, known, pound);
+    const filed = receiptFiling(payment, receipt, known, pound);
     expect(filed?.cats).toEqual([
       { catId: 'coffee', amountCents: 1235 },
       { catId: 'sweets', amountCents: 1235 },
     ]);
     expect(filed?.picks.reduce((sum, pick) => sum + pick.amountCents, 0)).toBe(2470);
-    expect(receiptFiling(payment, receipt, memory, known)).toBeNull();
-    expect(receiptFiling({ ...payment, amountCents: -2600 }, receipt, memory, known, pound)).toBeNull();
+    expect(receiptFiling(payment, receipt, known)).toBeNull();
+    expect(receiptFiling({ ...payment, amountCents: -2600 }, receipt, known, pound)).toBeNull();
     // the bare number is no reason
-    expect(receiptFiling({ ...payment, amountCents: -2000 }, receipt, memory, known, pound)).toBeNull();
-    expect(receiptFiling(payment, { ...receipt, date: undefined }, memory, known, pound)).toBeNull();
+    expect(receiptFiling({ ...payment, amountCents: -2000 }, receipt, known, pound)).toBeNull();
+    expect(receiptFiling(payment, { ...receipt, date: undefined }, known, pound)).toBeNull();
     // a receipt without a currency is the payment's own, as ever
-    expect(receiptFiling({ ...payment, amountCents: -2000 }, { totalCents: 2000, items }, memory, known)?.cats).toHaveLength(2);
+    expect(receiptFiling({ ...payment, amountCents: -2000 }, { totalCents: 2000, ...lines }, known)?.cats).toHaveLength(2);
   });
 
   it('stored picks stand while the transaction’s categories still hold them; a change by hand makes them history', () => {
@@ -367,9 +362,10 @@ describe('discounts over a receipt’s lines', () => {
   });
 
   it('a payment filed from its receipt files each product after its own discount', () => {
-    const items: ReceiptItem[] = [{ ...COFFEE[0], catId: 'groceryCoffee' }, { ...COFFEE[1], catId: 'grocerySnacks' }, COFFEE[2]];
+    const items: ReceiptItem[] = [...COFFEE];
+    const lineCats = { ...keyed(items, { 0: 'groceryCoffee', 1: 'grocerySnacks' }).lineCats, ...offOf(items, 2, [0]) };
     const payment = { amountCents: -1400, txType: 'expense' as const, catId: 'groceries' };
-    expect(receiptFiling(payment, { totalCents: 1400, items, lineCats: offOf(items, 2, [0]) }, new Map(), known)?.cats).toEqual([
+    expect(receiptFiling(payment, { totalCents: 1400, items, lineCats }, known)?.cats).toEqual([
       { catId: 'groceryCoffee', amountCents: 900 },
       { catId: 'grocerySnacks', amountCents: 500 },
     ]);
