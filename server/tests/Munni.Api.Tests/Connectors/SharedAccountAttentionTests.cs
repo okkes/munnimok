@@ -180,9 +180,10 @@ public class SharedAccountAttentionTests(ConnectorApiFactory factory) : IClassFi
         Assert.Equal((HolderNotices.JoinActivity, "attention-reader-join", "Made-up Reader", "Made-up joint account"),
             (line.Fields["kind"].GetString(), line.Fields["actorSub"].GetString(), line.Fields["actorName"].GetString(), line.Fields["detail"].GetString()));
 
-        // the next fetch of the same sign-in joins nobody anew
-        await ConnectsAsync(home.ReaderId, "attention-reader-join", iban, "reader-row-join-2", fresh: false);
+        // the next fetch of the same sign-in joins nobody anew, and a payment the holder's sign-in brought before is the same row
+        await ConnectsAsync(home.ReaderId, "attention-reader-join", iban, "holder-row-join", fresh: false);
         Assert.Single(factory.Pushes.SentTo(told));
+        Assert.Equal(2, factory.Read(db => db.EntityRows.Count(r => r.SpaceId == home.FeedId && r.Entity == "transaction")));
     }
 
     [Fact]
