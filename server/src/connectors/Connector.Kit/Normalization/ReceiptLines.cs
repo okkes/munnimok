@@ -25,12 +25,7 @@ public static class ProductIds
         var id = raw?.Trim();
         if (string.IsNullOrEmpty(id) || id.Length > MaxLength) return null;
 
-        foreach (var c in id)
-        {
-            if (!Allowed(c)) return null;
-        }
-
-        return id;
+        return id.All(Allowed) ? id : null;
     }
 
     private static bool Allowed(char c) => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or ':' or '/' or '-';
