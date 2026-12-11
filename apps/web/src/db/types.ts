@@ -729,6 +729,8 @@ export interface ConnectorBackfill {
   until: string;
   /** older passes in a row whose session the party ended right after the regular pass; at two the passes wait */
   misses?: number;
+  /** the person spends the next sync on this older history instead of new transactions */
+  first?: boolean;
 }
 
 // DEVICE-ONLY connection state (#367): never synced in plaintext, never exported, never on our server; the E2EE

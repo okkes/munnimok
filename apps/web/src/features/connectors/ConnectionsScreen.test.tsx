@@ -893,6 +893,27 @@ describe('Connections hub (signed-in user)', () => {
     await waitFor(() => expect(screen.getByTestId('conn-state-c-failed').textContent).toMatch(/Last attempt failed · The party changed its site/), { timeout: 5000 });
   }, 15_000);
 
+  it('#730: older history that waits says so under the card, and the person can spend the next sync on it — or take that back', async () => {
+    // the party ended the session after the last sync: the card asks for the sign-in, the older history waits
+    await seedConnection('c-waits', { state: 'needs_reauth', bundle: undefined, lastSyncAt: new Date().toISOString(), backfill: { until: '2026-03-10', misses: 2 } });
+    const backfill = async () => {
+      const db = await userDb();
+      const row = await db.connectorConns.get('c-waits');
+      db.close();
+      return row?.backfill;
+    };
+    renderAppAsUser('/connections', { api: catalogue });
+    const line = await screen.findByTestId('conn-older-c-waits', {}, { timeout: 5000 });
+    expect(line.textContent).toContain('Older history before 10 Mar 2026 waits');
+
+    fireEvent.click(screen.getByTestId('conn-older-next-c-waits'));
+    await waitFor(async () => expect(await backfill()).toEqual({ until: '2026-03-10', misses: 2, first: true }));
+    await waitFor(() => expect(screen.getByTestId('conn-older-c-waits').textContent).toContain('The next sync fetches the older history before 10 Mar 2026'));
+
+    fireEvent.click(screen.getByTestId('conn-older-next-c-waits'));
+    await waitFor(async () => expect(await backfill()).toEqual({ until: '2026-03-10', misses: 2 }));
+  }, 15_000);
+
   it('a connection whose session died reads "reconnect"; removing it signs the party out and takes its receipts off every payment, feed and all (#648)', async () => {
     await seedConnection('c-dead', { state: 'needs_reauth', bundle: undefined });
     const feed = await seedReceipts('c-dead');

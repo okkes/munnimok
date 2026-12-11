@@ -35,7 +35,7 @@ import type { SyncReport } from './connectorSync';
 
 type Translate = ReturnType<typeof useLang>['t'];
 
-const fmtDay = (iso: string, lang: Lang) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
+export const fmtDay = (iso: string, lang: Lang) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
 
 export function rangeLine(range: FetchedRange | undefined, t: Translate, lang: Lang): string {
   if (!range || range.count === 0) return t('conn.rangeNone');

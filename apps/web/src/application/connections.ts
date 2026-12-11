@@ -307,6 +307,8 @@ export interface ConnectionOps {
   /** #441 L1: yes keeps the failure picture for the people who run munni, no deletes it */
   answerReport: (connectionId: string, jobId: string, share: boolean) => Promise<void>;
   setReportFailures: (connectionId: string, always: boolean) => Promise<void>;
+  /** older history that waits: the next sync fetches it instead of new transactions (on), or stays a regular one (off) */
+  setOlderFirst: (connectionId: string, on: boolean) => Promise<void>;
 }
 
 const hashIdentity = async (provider: string, identity: string): Promise<string> => {
@@ -497,6 +499,12 @@ export function useConnectionOps(): ConnectionOps {
     setReportFailures: async (connectionId, always) => {
       const row = await storage.connectorConnGet(connectionId);
       if (row) await storage.connectorConnPut({ ...row, reportFailures: always || undefined });
+    },
+    setOlderFirst: async (connectionId, on) => {
+      const row = await storage.connectorConnGet(connectionId);
+      if (!row?.backfill) return;
+      const { first: _was, ...rest } = row.backfill;
+      await storage.connectorConnPut({ ...row, backfill: on ? { ...rest, first: true } : rest });
     },
     setIncludedSpaces: async (connectionId, spaceIds) => {
       const meta = await metaOf(storage, connectionId);
