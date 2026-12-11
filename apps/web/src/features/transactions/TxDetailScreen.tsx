@@ -32,7 +32,7 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Pill } from '@/ui/primitives';
 import { Sheet, hasOpenSheet } from '@/ui/Sheet';
-import { givenCents, netAmountCents, netCreditCents, partNetCents, reimbursedInCats, totalReimbursedCents } from '@/domain/reimbursement';
+import { givenCents, partNetCents, reimbursedInCats, rowNetCents, totalReimbursedCents } from '@/domain/reimbursement';
 import { EXPECTED_REIMBURSE_ID, REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType, stampMovementSub } from '@/domain/categories';
 import { cashWalletId, defaultFamilyFor } from '@/domain/defaultAccounts';
 import { isEventMoney } from '@/domain/events';
@@ -1989,7 +1989,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   if (!tx)
     return <div className="h-full" data-testid="screen-tx-detail" />;
 
-  const netCents = tx.amountCents > 0 ? netCreditCents(tx, givenOut) : netAmountCents(tx);
+  const netCents = rowNetCents(tx, givenOut);
   const headlineAmount = fmt(netCents, tx.currency, { sign: true, date: tx.date });
 
   const cat = cats.byId(tx.catId);

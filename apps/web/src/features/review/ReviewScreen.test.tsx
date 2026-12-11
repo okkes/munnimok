@@ -2102,6 +2102,10 @@ describe('reimbursements on the review card', () => {
     expect(screen.getByTestId('review-reimb-row').textContent).toContain('1 picked');
     expect(screen.getByTestId('review-reimb-row').textContent).toContain('linked when you confirm');
     expect(screen.getByTestId('review-reimb-staged-rb-cred').textContent).toMatch(/€12\.00/);
+    // #717: the pick names its day, and the card's amount already reads what the pick makes of it
+    expect(screen.getByTestId('review-reimb-staged-day-rb-cred').textContent).toBe('Wed 4 Mar');
+    expect(screen.getByTestId('review-card-amount').firstChild?.textContent).toBe('-€8.00');
+    expect(screen.getByTestId('review-card-gross').textContent).toBe('-€20.00');
     const db = new MunniDB('munni_demo');
     expect((await db.transactions.get('rb-exp'))?.reimbursements ?? null).toBeNull();
 
@@ -2132,10 +2136,16 @@ describe('reimbursements on the review card', () => {
     await pickInPicker('rc-exp', 'CONCERTTICKETS');
     await waitFor(() => expect(screen.getByTestId('review-category-chip').textContent).toContain('Received reimbursement'));
     expect(screen.getByTestId('review-reimb-staged-rc-exp').textContent).toMatch(/€15\.00/);
+    // #717: money that pays an expense back in full reads nothing left on its card the moment it is picked
+    expect(screen.getByTestId('review-reimb-staged-day-rc-exp').textContent).toBe('Thu 27 Feb');
+    expect(screen.getByTestId('review-card-amount').firstChild?.textContent).toBe('€0.00');
+    expect(screen.getByTestId('review-card-gross').textContent).toBe('+€15.00');
 
     fireEvent.click(screen.getByTestId('review-reimb-unstage-rc-exp'));
     await waitFor(() => expect(screen.queryByTestId('review-reimb-staged-rc-exp')).toBeNull());
     expect(screen.getByTestId('review-reimb-row').textContent).toContain('Link the expense it pays back');
+    expect(screen.getByTestId('review-card-amount').textContent).toBe('+€15.00');
+    expect(screen.queryByTestId('review-card-gross')).toBeNull();
 
     fireEvent.click(screen.getByTestId('review-reimb-row'));
     await pickInPicker('rc-exp', 'CONCERTTICKETS');
@@ -2146,6 +2156,36 @@ describe('reimbursements on the review card', () => {
     const db = new MunniDB('munni_demo');
     expect((await db.transactions.get('rc-exp'))?.reimbursements ?? null).toBeNull();
     expect((await db.transactions.get('rc-cred'))?.needsReview).toBe(1);
+    db.close();
+  }, 25_000);
+
+  it('#717: the card reads what its pick makes of it before Confirm — 20.00 back on a 50.00 expense leaves 30.00, an incoming 20.00 paying back 20.00 leaves 0.00; nothing is written', async () => {
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await seedRows({
+      'rn-exp': { date: '2020-04-01', amountCents: -5000, merchant: 'BIKESHOP', catId: 'restaurants', needsReview: 1 },
+      'rn-cred': { date: '2020-04-02', amountCents: 2000, merchant: 'KIMPAYSBACK', catId: 'uncategorized', needsReview: 1 },
+      'rn-old': { date: '2020-03-20', amountCents: -2000, merchant: 'CONCERTDUO', catId: 'restaurants', needsReview: 0 },
+    });
+    await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('BIKESHOP'), { timeout: 5000 });
+    expect(screen.getByTestId('review-card-amount').textContent).toBe('-€50.00');
+
+    fireEvent.click(screen.getByTestId('review-reimb-row'));
+    await pickInPicker('rn-cred', 'KIMPAYSBACK');
+    await waitFor(() => expect(screen.getByTestId('review-card-amount').firstChild?.textContent).toBe('-€30.00'));
+    expect(screen.getByTestId('review-card-gross').textContent).toBe('-€50.00');
+    fireEvent.click(screen.getByTestId('review-skip-btn'));
+
+    await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('KIMPAYSBACK'), { timeout: 10_000 });
+    expect(screen.getByTestId('review-card-amount').textContent).toBe('+€20.00');
+    fireEvent.click(screen.getByTestId('review-reimb-row'));
+    await pickInPicker('rn-old', 'CONCERTDUO');
+    await waitFor(() => expect(screen.getByTestId('review-card-amount').firstChild?.textContent).toBe('€0.00'));
+    expect(screen.getByTestId('review-card-gross').textContent).toBe('+€20.00');
+
+    const db = new MunniDB('munni_demo');
+    expect((await db.transactions.get('rn-old'))?.reimbursements ?? null).toBeNull();
+    expect((await db.transactions.get('rn-exp'))?.reimbursements ?? null).toBeNull();
     db.close();
   }, 25_000);
 
@@ -2186,6 +2226,11 @@ describe('reimbursements on the review card', () => {
     await pickInPicker('rp-cred', 'ALEXPAYSBACK');
     await waitFor(() => expect(screen.getByTestId('deck-reimb-1-row').textContent).toContain('1 picked'));
     expect(screen.getByTestId('review-card').textContent).toContain('DINNERCLUB');
+    // #717: the part reads what the pick leaves of it, and the card the sum of its parts, as the list will
+    expect(screen.getByTestId('deck-amount-1').firstChild?.textContent).toBe('€0.00');
+    expect(screen.getByTestId('deck-amount-1').textContent).toContain('€10.00');
+    expect(screen.getByTestId('review-card-amount').firstChild?.textContent).toBe('-€20.00');
+    expect(screen.getByTestId('review-card-gross').textContent).toBe('-€30.00');
 
     fireEvent.click(screen.getByTestId('review-confirm-btn'));
     const db = new MunniDB('munni_demo');

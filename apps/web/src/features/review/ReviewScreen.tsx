@@ -37,7 +37,7 @@ import { defaultFamilyFor } from '@/domain/defaultAccounts';
 import type { DefaultFamily } from '@/application/defaultAccounts';
 import { hapticNotify } from '@/lib/platform';
 import { measure } from '@/lib/perf';
-import { TxRow } from '@/ui/TxRow';
+import { StruckGross, TxRow } from '@/ui/TxRow';
 import { fetchSettlementCandidates } from '@/features/splits/settlementCandidates';
 import type { SettlementCandidate } from '@/features/splits/settlementCandidates';
 import { useSession } from '@/app/session';
@@ -759,6 +759,7 @@ export function ReviewPartDeck({
   onSplits,
   onPickExisting,
   renderPartRows,
+  netOf,
 }: Readonly<{
   splits: readonly TxSplit[] | undefined;
   /** the container's type: what untyped parts inherit */
@@ -776,6 +777,8 @@ export function ReviewPartDeck({
   onPickExisting?: (stage: () => void) => void;
   /** rows only the host can answer (the payment's receipt, a part's reimbursements): they stand above the note */
   renderPartRows?: (part: TxSplit, index: number) => ReactNode;
+  /** what a part comes to once its reimbursements count (a magnitude): shown with its own amount struck through */
+  netOf?: (part: TxSplit) => number;
 }>) {
   const { t, lang } = useLang();
   const cats = useCategories();
@@ -836,6 +839,11 @@ export function ReviewPartDeck({
   const peeking = parts.map((slice, i) => ({ slice, i })).filter(({ i }) => i !== openIdx);
   const deckDirection: 'debit' | 'credit' = tx.amountCents < 0 ? 'debit' : 'credit';
   const needsAttention = (slice: TxSplit) => attention && slice.catId === UNCATEGORIZED_ID;
+  const faceOf = (slice: TxSplit): { cents: number; struck?: number } => {
+    const net = netOf?.(slice);
+    return net === undefined || net === Math.abs(slice.amountCents) ? { cents: slice.amountCents } : { cents: net, struck: slice.amountCents };
+  };
+  const activeFace = faceOf(active);
 
   return (
     <div className="mt-3" data-testid="review-part-deck">
@@ -887,7 +895,7 @@ export function ReviewPartDeck({
                 {partLabel(slice, i)}
                 <span className="text-[11px] font-normal text-ink-4"> · {catParts(sliceCat, cats, t).name}</span>
               </span>
-              <span className="m-num text-[12px] text-ink-2">{fmtCents(slice.amountCents, tx.currency, lang)}</span>
+              <span className="m-num text-[12px] text-ink-2">{fmtCents(faceOf(slice).cents, tx.currency, lang)}</span>
             </button>
           );
         })}
@@ -921,8 +929,9 @@ export function ReviewPartDeck({
               }}
               className="h-9 min-w-0 flex-1 rounded-input border border-line bg-bg-2 px-3 text-[13px] text-ink outline-none placeholder:text-ink-4"
             />
-            <span data-testid={`deck-amount-${openIdx}`} className="m-num text-[14px] font-semibold text-ink">
-              {fmtCents(active.amountCents, tx.currency, lang)}
+            <span data-testid={`deck-amount-${openIdx}`} className="m-num text-right text-[14px] font-semibold text-ink">
+              {fmtCents(activeFace.cents, tx.currency, lang)}
+              {activeFace.struck !== undefined && <StruckGross text={fmtCents(activeFace.struck, tx.currency, lang)} />}
             </span>
           </div>
           {(activeRealCats.length ? activeRealCats : [null]).map((entry, entryIdx) => {
@@ -2276,7 +2285,13 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
                 {txTitle(tx)}
                 <TitleSearchButton query={txTitle(tx)} testId="review-search-web" />
               </span>
-              <span className="m-num shrink-0 text-[18px] leading-snug text-ink">{fmtCents(tx.amountCents, tx.currency, lang, { sign: true })}</span>
+              {/* what the picked reimbursements make of it, before Confirm writes anything: the list's net, the gross struck */}
+              <span className="m-num shrink-0 text-right text-[18px] leading-snug text-ink" data-testid="review-card-amount">
+                {fmtCents(reimbs.netCents, tx.currency, lang, { sign: true })}
+                {reimbs.netCents !== tx.amountCents && (
+                  <StruckGross text={fmtCents(tx.amountCents, tx.currency, lang, { sign: true })} testId="review-card-gross" />
+                )}
+              </span>
             </div>
             {tx.description && (
               // tap to read everything — the clamp sits on an INNER
@@ -2410,6 +2425,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
           onOpenValues={() => setSplitOpen(true)}
           onSplits={(next) => setStagedDraft(withSplits(draft, next))}
           onPickExisting={(stage) => stageWithBulkWarning(similar.length, stage, setPickWarn)}
+          netOf={reimbs.partNetCents}
           renderPartRows={(part, index) => (
             <>
               {/* a part links its own reimbursements; a part stored without an id has nothing a link could name */}
