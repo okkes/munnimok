@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLang } from '@/i18n';
-import type { ReceiptItem, ReceiptPick } from '@/db/types';
+import type { LineCat, ReceiptItem, ReceiptPick } from '@/db/types';
 import { linesInPayment, receiptLines } from '@/domain/receiptCats';
 import type { ReceiptLine } from '@/domain/receiptCats';
 import { CategoryPicker } from '@/features/categories/CategoryPicker';
@@ -85,6 +85,7 @@ export function ReceiptCatsSheet({
   open,
   onOpenChange,
   items,
+  lineCats,
   receiptCents,
   currency,
   netCents,
@@ -97,6 +98,8 @@ export function ReceiptCatsSheet({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   items: readonly ReceiptItem[] | undefined;
+  /** the reader's answers: a discount comes off the products it names */
+  lineCats?: Readonly<Record<string, LineCat>>;
   /** #712: the receipt's total where it is in another currency than the transaction: its lines are carried over to the
    *  whole payment (what was paid back included) in proportion, so every amount here is in the payment's money */
   receiptCents?: number;
@@ -115,9 +118,9 @@ export function ReceiptCatsSheet({
   const cats = useCategories();
   const catPath = useCatPath();
   const lines = useMemo(() => {
-    const own = receiptLines(items);
+    const own = receiptLines(items, lineCats);
     return receiptCents === undefined ? own : linesInPayment(own, receiptCents, netCents + settledCents);
-  }, [items, receiptCents, netCents, settledCents]);
+  }, [items, lineCats, receiptCents, netCents, settledCents]);
   const [states, setStates] = useState<ReadonlyMap<number, LineState>>(new Map());
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [valueFor, setValueFor] = useState<number | null>(null);

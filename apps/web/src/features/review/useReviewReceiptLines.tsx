@@ -47,6 +47,7 @@ function LinesSheet({
         if (!next) onClose();
       }}
       items={receipt.items}
+      lineCats={receipt.lineCats}
       receiptCents={foreignTotal(receipt, currency)}
       currency={currency}
       netCents={money.netCents}
