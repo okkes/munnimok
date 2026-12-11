@@ -32,22 +32,25 @@ export interface SyncableConnection {
   hasBundle: boolean;
 }
 
-/** a session the party ends on its own clock is gone once that clock ran out: signing in again goes first */
-export const sessionOver = (view: SyncableConnection, manifest: Pick<ProviderManifest, 'auth'> | undefined, now = Date.now()): boolean => {
-  if (!view.hasBundle || view.device?.state !== 'active') return true;
-  const ttl = manifest?.auth.session.ttlSeconds;
-  if (!ttl || manifest.auth.session.refreshable || !view.device.refreshedAt) return false;
-  return Date.parse(view.device.refreshedAt) + ttl * 1000 <= now;
-};
-
 // the app's own syncs come twelve hours apart at most (on open): a sign-in that lapses sooner never carries one by itself
 const OWN_SYNC_GAP_SECONDS = 12 * 60 * 60;
 
-type NeedManifest = Pick<ProviderManifest, 'unattendedFetch' | 'secretCustody' | 'auth'>;
+type ClockManifest = Pick<ProviderManifest, 'unattendedFetch' | 'auth'>;
+type NeedManifest = ClockManifest & Pick<ProviderManifest, 'secretCustody'>;
 
 /** every sync needs the person: no refresh, and the party's sign-in lapses before the app's next sync (an app approval, a code) */
-export const asksEverySync = (manifest: NeedManifest): boolean =>
+export const asksEverySync = (manifest: ClockManifest): boolean =>
   !manifest.unattendedFetch && !manifest.auth.session.refreshable && manifest.auth.session.ttlSeconds < OWN_SYNC_GAP_SECONDS;
+
+/** a session the party ends on its own clock is gone once that clock ran out: signing in again goes first */
+// the clock is a certainty only for a party that ends its session before the app's next sync; elsewhere the manifest's
+// lifetime is an estimate that use outlasts, so the kept session is tried and the party's own answer decides
+export const sessionOver = (view: SyncableConnection, manifest: ClockManifest | undefined, now = Date.now()): boolean => {
+  if (!view.hasBundle || view.device?.state !== 'active') return true;
+  const ttl = manifest?.auth.session.ttlSeconds;
+  if (!ttl || !asksEverySync(manifest) || !view.device.refreshedAt) return false;
+  return Date.parse(view.device.refreshedAt) + ttl * 1000 <= now;
+};
 
 /** what a sync of a connection needs from the person: a question answered, a sign-in renewed, or them at every sync */
 export type PersonNeed = 'asking' | 'renew' | 'every';

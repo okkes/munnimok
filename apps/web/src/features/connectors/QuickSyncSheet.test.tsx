@@ -31,6 +31,11 @@ const EB = manifestOf({ id: 'enablebanking', name: 'Enable Banking', kind: 'bank
 
 const catalogue = (...providers: ProviderManifest[]) => ({ 'GET /connectors/providers': () => catalogueOf(...providers) });
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+const expired = () =>
+  new Response(JSON.stringify({ error: { code: 'session_expired', retriable: false, userAction: 'reauth', messageKey: 'connect.error.session_expired', detailId: null, retryAfterSeconds: null } }), {
+    status: 401,
+    headers: { 'Content-Type': 'application/json' },
+  });
 
 async function seed(rows: { id: string; manifest: ProviderManifest; device: Record<string, unknown> | null }[]) {
   const { MunniDB } = await import('@/db/schema');
@@ -67,7 +72,9 @@ describe('the quick sync on Home (#548)', () => {
       { id: 'c-ing', manifest: ING, device: {} },
       { id: 'c-ah', manifest: AH, device: {} },
       { id: 'c-shop', manifest: SHOP, device: {} },
-      { id: 'c-shop-old', manifest: SHOP, device: { refreshedAt: daysAgo(40) } },
+      // past the month its manifest estimates, yet every sync kept it alive: it is tried, not ended
+      { id: 'c-shop-long', manifest: SHOP, device: { refreshedAt: daysAgo(60) } },
+      { id: 'c-shop-ended', manifest: SHOP, device: { state: 'needs_reauth' } },
       { id: 'c-eb', manifest: EB, device: null },
     ]);
     renderAppAsUser('/', { api: catalogue(ING, AH, SHOP, EB) });
@@ -76,11 +83,40 @@ describe('the quick sync on Home (#548)', () => {
     expect(row.textContent).toContain('ING thuis');
     expect(screen.getByTestId('quick-sync-state-c-ing').textContent).toBe('ING asks for you at every sync');
     expect(screen.getByTestId('quick-sync-last-c-ing').textContent).toBe('Synced 5 minutes ago');
-    expect(screen.getByTestId('quick-sync-state-c-shop-old').textContent).toBe('The sign-in at Webshop has ended — sign in again to sync');
-    expect(screen.getByTestId('quick-sync-go-c-shop-old').textContent).toBe('Sign in');
-    for (const id of ['c-ah', 'c-shop', 'c-eb']) expect(screen.queryByTestId(`quick-sync-${id}`)).toBeNull();
+    expect(screen.getByTestId('quick-sync-state-c-shop-ended').textContent).toBe('The sign-in at Webshop has ended — sign in again to sync');
+    expect(screen.getByTestId('quick-sync-go-c-shop-ended').textContent).toBe('Sign in');
+    for (const id of ['c-ah', 'c-shop', 'c-shop-long', 'c-eb']) expect(screen.queryByTestId(`quick-sync-${id}`)).toBeNull();
     expect(screen.getByTestId('quick-sync-others').textContent).toContain('Your other connections sync by themselves');
   }, 15_000);
+
+  it('Sync on a kept month-long session past its estimated lifetime tries it — and only the shop saying it ended brings the sign-in', async () => {
+    await seed([
+      { id: 'c-ing', manifest: ING, device: {} },
+      { id: 'c-shop', manifest: SHOP, device: { refreshedAt: daysAgo(60) } },
+    ]);
+    // a question waiting is what lists a session that still works
+    const binding = { sessionId: 'ses-c-shop', provider: SHOP.id, connectionId: 'c-shop', state: 'awaiting_input', createdAt: '2026-09-01T00:00:00Z', lastSeenAt: '2026-09-01T00:00:00Z', scheduled: false };
+    let synced = 0;
+    renderAppAsUser('/', {
+      api: {
+        ...catalogue(ING, SHOP),
+        'GET /connectors/sessions': () => [binding],
+        [`POST /connectors/${SHOP.id}/sync`]: () => {
+          synced += 1;
+          return synced === 1 ? { sessionId: 'ses-c-shop', state: 'active', ingested: { ...NO_INGEST, records: 2, receipts: 2 } } : expired();
+        },
+      },
+    });
+    fireEvent.click(await screen.findByTestId('home-quick-sync', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('quick-sync-go-c-shop', {}, { timeout: 5000 }));
+    await waitFor(() => expect(synced).toBe(1), { timeout: 5000 });
+    expect(screen.queryByTestId('connect-form')).toBeNull();
+    // the shop's own word that the session ended: the sign-in follows at once
+    await waitFor(() => expect((screen.getByTestId('quick-sync-go-c-shop') as HTMLButtonElement).disabled).toBe(false), { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('quick-sync-go-c-shop'));
+    await waitFor(() => expect(synced).toBe(2), { timeout: 5000 });
+    expect(await screen.findByTestId('connect-form', {}, { timeout: 5000 })).toBeTruthy();
+  }, 20_000);
 
   it('the last sync is the newest the app knows — the server’s stamp on the accounts a connection made on another device fetched', async () => {
     await seed([{ id: 'c-ing', manifest: ING, device: null }]);
@@ -110,7 +146,7 @@ describe('the quick sync on Home (#548)', () => {
   }, 15_000);
 
   it('once nothing needs the person the sheet says so, never an empty box', async () => {
-    await seed([{ id: 'c-shop', manifest: SHOP, device: { refreshedAt: daysAgo(40) } }]);
+    await seed([{ id: 'c-shop', manifest: SHOP, device: { state: 'needs_reauth' } }]);
     renderAppAsUser('/', { api: catalogue(SHOP) });
     fireEvent.click(await screen.findByTestId('home-quick-sync', {}, { timeout: 5000 }));
     await screen.findByTestId('quick-sync-c-shop', {}, { timeout: 5000 });
@@ -120,7 +156,7 @@ describe('the quick sync on Home (#548)', () => {
     const db = new MunniDB(USER_TEST_DB);
     const backend = new DexieBackend(db);
     const row = await backend.connectorConnGet('c-shop');
-    await backend.connectorConnPut({ ...row!, refreshedAt: new Date().toISOString() });
+    await backend.connectorConnPut({ ...row!, state: 'active', refreshedAt: new Date().toISOString() });
     db.close();
     // Home's button and the sheet each read the change on their own: whichever answers first, the open sheet stays
     expect((await screen.findByTestId('quick-sync-none', {}, { timeout: 12_000 })).textContent).toContain('Nothing needs you right now');
