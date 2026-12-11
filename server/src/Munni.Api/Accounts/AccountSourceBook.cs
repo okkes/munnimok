@@ -19,13 +19,41 @@ public static class AccountSourceBook
 
     public const string RanOnOwnMachine = "own_machine";
 
+    /// <summary>
+    /// How far before the old primary's last fetch a new primary's rows count: a card payment is booked up to two weeks
+    /// after its day, and the app pairs the two sources' rows of those days by the one matcher.
+    /// </summary>
+    public const int OverlapDays = 14;
+
     private const string AccountEntity = "account";
     private const string TransactionEntity = "transaction";
     private const string DayFormat = "yyyy-MM-dd";
 
     public sealed record Fetch(string FeedSpaceId, string AccountEntityId, Guid UserId, string Provider, string? ConnectionId, string? RanOn);
 
+    /// <summary>The source a fetch is, and every source of its account as it stands after the fetch.</summary>
+    public sealed record Recorded(AccountSource Mine, IReadOnlyList<AccountSource> Sources);
+
     private sealed record Key(string FeedSpaceId, string AccountEntityId, Guid UserId, string Provider, string? ConnectionId);
+
+    /// <summary>A connection as the relay binds it: whose, which party, which connection.</summary>
+    public sealed record ConnectionKey(Guid UserId, string Provider, string ConnectionId);
+
+    /// <summary>
+    /// Which connections have a session at all, and which of those can still fetch. A source no session speaks for is
+    /// judged only when another source of the same account has one: without any, nothing is known and all may lead.
+    /// </summary>
+    public sealed record Health(IReadOnlySet<ConnectionKey> Bound, IReadOnlySet<ConnectionKey> Able)
+    {
+        public static Health Unknown { get; } = new(new HashSet<ConnectionKey>(), new HashSet<ConnectionKey>());
+
+        public bool Knows(IEnumerable<AccountSource> sources) => sources.Any(s => KeyOfConnection(s) is { } key && Bound.Contains(key));
+
+        public bool CanFetch(AccountSource source) => KeyOfConnection(source) is { } key && Able.Contains(key);
+    }
+
+    /// <summary>Session states after which a connection fetches nothing until its person signs in again.</summary>
+    private static readonly HashSet<string> EndedStates = new(StringComparer.Ordinal) { "needs_reauth", "blocked", "failed", "expired", "disabled" };
 
     // the place is the control plane's word from the machine's enrolment, never the class an agent declares
     public static (string Kind, string Proof) Classify(string provider, string? ranOn)
@@ -47,13 +75,14 @@ public static class AccountSourceBook
                && !reference.StartsWith(ImportIds.Normalize(ImportIds.ReceiptFeedRef(string.Empty)), StringComparison.Ordinal);
     }
 
-    public static async Task RecordFetchAsync(AppDbContext db, Fetch fetch, DateTimeOffset now, CancellationToken ct)
+    public static async Task<Recorded> RecordFetchAsync(AppDbContext db, Fetch fetch, DateTimeOffset now, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(db);
         ArgumentNullException.ThrowIfNull(fetch);
         var (kind, proof) = Classify(fetch.Provider, fetch.RanOn);
         var sources = await AccountSourcesAsync(db, fetch.FeedSpaceId, fetch.AccountEntityId, ct);
         var mine = sources.Find(s => s.UserId == fetch.UserId && s.Provider == fetch.Provider && s.ConnectionId == fetch.ConnectionId);
+        var arriving = mine is null || mine.Role == SourceRoles.Retired;
         if (mine is null)
         {
             mine = New(new Key(fetch.FeedSpaceId, fetch.AccountEntityId, fetch.UserId, fetch.Provider, fetch.ConnectionId), kind, proof);
@@ -69,7 +98,10 @@ public static class AccountSourceBook
         Revive(mine, SourceRoles.Standby);
         if (mine.Proof == SourceProofs.Verified) mine.ProvenAt ??= now;
         mine.LastFetchAt = now;
-        Settle(sources);
+        var lead = sources.Find(s => s.Role == SourceRoles.Primary);
+        Settle(sources, new Settling(now, await HealthAsync(db, sources, ct), Arriving: arriving ? mine : null));
+        await HandOverReservedAsync(db, lead, ct);
+        return new Recorded(mine, sources);
     }
 
     public static Task RecordFileAsync(AppDbContext db, string feedSpaceId, string accountEntityId, Guid userId, DateTimeOffset now, CancellationToken ct) =>
@@ -170,7 +202,10 @@ public static class AccountSourceBook
         {
             var gone = account.Select(KeyOf).Where(k => !staying.Contains(k)).ToHashSet();
             var sources = await AccountSourcesAsync(db, account.Key.FeedSpaceId, account.Key.AccountEntityId, ct);
-            Retire(sources, s => gone.Contains(KeyOf(s)), now);
+            if (await RetireAsync(db, sources, s => gone.Contains(KeyOf(s)), now, ct))
+            {
+                await AccountSourceView.WriteAsync(db, account.Key.FeedSpaceId, account.Key.AccountEntityId, sources, ct);
+            }
         }
     }
 
@@ -181,7 +216,11 @@ public static class AccountSourceBook
         var sources = await db.AccountSources.Where(s => s.FeedSpaceId == feedSpaceId).ToListAsync(ct);
         foreach (var account in sources.GroupBy(s => s.AccountEntityId))
         {
-            Retire([.. account], s => s.UserId == userId, now);
+            List<AccountSource> listed = [.. account];
+            if (await RetireAsync(db, listed, s => s.UserId == userId, now, ct))
+            {
+                await AccountSourceView.WriteAsync(db, feedSpaceId, account.Key, listed, ct);
+            }
         }
     }
 
@@ -199,23 +238,164 @@ public static class AccountSourceBook
         db.AccountSources.RemoveRange(await db.AccountSources.Where(s => s.UserId == userId).ToListAsync(ct));
     }
 
-    // roles are handed out once: the first verified source leads, a later one waits beside it, a file and a source that
-    // feeds nothing any more are history; an asserted lead gives way to the first verified source only
-    internal static void Settle(IReadOnlyCollection<AccountSource> sources)
+    public enum Choice
     {
+        Chosen,
+        AlreadyPrimary,
+        Unknown,
+        NotLive,
+        Unverified,
+    }
+
+    /// <summary>A holder makes a standby the primary by hand; a source that cannot fetch, or one nobody verified beside a
+    /// verified one that can, is refused, since the next fetch would hand the lead straight back.</summary>
+    public static async Task<(Choice Choice, IReadOnlyList<AccountSource> Sources)> ChooseAsync(
+        AppDbContext db, string feedSpaceId, string accountEntityId, Guid sourceId, DateTimeOffset now, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        var sources = await AccountSourcesAsync(db, feedSpaceId, accountEntityId, ct);
+        var chosen = sources.Find(s => s.Id == sourceId);
+        if (chosen is null || chosen.Role is not (SourceRoles.Primary or SourceRoles.Standby)) return (Choice.Unknown, sources);
+        if (chosen.Role == SourceRoles.Primary) return (Choice.AlreadyPrimary, sources);
+        var health = await HealthAsync(db, sources, ct);
+        var able = Able(Live(sources), health);
+        if (!able.Contains(chosen)) return (Choice.NotLive, sources);
+        if (chosen.Proof == SourceProofs.Asserted && able.Exists(s => s.Proof == SourceProofs.Verified)) return (Choice.Unverified, sources);
+
+        var primary = sources.Find(s => s.Role == SourceRoles.Primary);
+        if (primary is null) Lead(chosen, SwitchReasons.Chosen, now);
+        else Switch(primary, chosen, SwitchReasons.Chosen, now);
+        foreach (var source in Live(sources)) source.Role = ReferenceEquals(source, chosen) ? SourceRoles.Primary : SourceRoles.Standby;
+        await HandOverReservedAsync(db, primary, ct);
+        return (Choice.Chosen, sources);
+    }
+
+    /// <summary>
+    /// Every account whose primary can no longer fetch while a standby can: the strongest such standby takes over from
+    /// the day the old one stopped. Answers the accounts that switched, their views written.
+    /// </summary>
+    public static async Task<IReadOnlyList<(string FeedSpaceId, string AccountEntityId)>> TakeOverAsync(AppDbContext db, DateTimeOffset now, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        var health = await HealthAsync(db, null, ct);
+        var stuck = (await db.AccountSources.Where(s => s.Role == SourceRoles.Primary && s.ConnectionId != null).ToListAsync(ct))
+            .Where(p => !health.CanFetch(p))
+            .ToList();
+        if (stuck.Count == 0) return [];
+        var ready = (await db.AccountSources.Where(s => s.Role == SourceRoles.Standby && s.ConnectionId != null).ToListAsync(ct))
+            .Where(health.CanFetch)
+            .Select(s => (s.FeedSpaceId, s.AccountEntityId))
+            .ToHashSet();
+        var switched = new List<(string, string)>();
+        foreach (var primary in stuck.Where(p => ready.Contains((p.FeedSpaceId, p.AccountEntityId))))
+        {
+            var sources = await AccountSourcesAsync(db, primary.FeedSpaceId, primary.AccountEntityId, ct);
+            Settle(sources, new Settling(now, health));
+            if (primary.Role == SourceRoles.Primary) continue;
+            await HandOverReservedAsync(db, primary, ct);
+            await AccountSourceView.WriteAsync(db, primary.FeedSpaceId, primary.AccountEntityId, sources, ct);
+            switched.Add((primary.FeedSpaceId, primary.AccountEntityId));
+        }
+        return switched;
+    }
+
+    /// <summary>The sources a connection's fetch writes through, by feed and account: what its rows count for.</summary>
+    public static async Task<Dictionary<(string FeedSpaceId, string AccountEntityId, string ConnectionId), AccountSource>> OfConnectionsAsync(
+        AppDbContext db, Guid userId, string provider, IReadOnlyCollection<string> connectionIds, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        var rows = await db.AccountSources
+            .Where(s => s.UserId == userId && s.Provider == provider && s.ConnectionId != null && connectionIds.Contains(s.ConnectionId))
+            .ToListAsync(ct);
+        var added = db.AccountSources.Local.Where(s =>
+            s.UserId == userId && s.Provider == provider && s.ConnectionId != null && connectionIds.Contains(s.ConnectionId)
+            && db.Entry(s).State == Microsoft.EntityFrameworkCore.EntityState.Added);
+        return rows.Concat(added.Except(rows)).ToDictionary(s => (s.FeedSpaceId, s.AccountEntityId, s.ConnectionId!));
+    }
+
+    /// <summary>A row of the source counts for its account: the primary's, from the day its turn began.</summary>
+    public static bool Counts(AccountSource? source, string bookedAt)
+    {
+        if (source is null) return true;
+        if (source.Role != SourceRoles.Primary) return false;
+        return source.CountsFrom is not { } from
+               || !DateOnly.TryParseExact(bookedAt, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var day)
+               || day >= from;
+    }
+
+    /// <summary>A connection that only waits beside others: it has sources, none of them the primary.</summary>
+    public static async Task<bool> StandsByOnlyAsync(AppDbContext db, Guid userId, string provider, string connectionId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        var roles = await db.AccountSources
+            .Where(s => s.UserId == userId && s.Provider == provider && s.ConnectionId == connectionId && s.Role != SourceRoles.Retired)
+            .Select(s => s.Role)
+            .ToListAsync(ct);
+        return roles.Count > 0 && !roles.Contains(SourceRoles.Primary);
+    }
+
+    /// <summary>What one settling knows: when, which connections can fetch, and the source that just arrived or left.</summary>
+    internal sealed record Settling(DateTimeOffset? Now = null, Health? Health = null, AccountSource? Arriving = null, AccountSource? Leaving = null);
+
+    // a file and a source that feeds nothing any more are history; the lead goes to the strongest source that can fetch,
+    // and only moves when the primary cannot fetch, leaves, is asserted beside a verified one, or a stronger kind arrives
+    // where nobody chose the lead by hand
+    internal static void Settle(IReadOnlyCollection<AccountSource> sources, Settling? settling = null)
+    {
+        settling ??= new Settling();
         foreach (var source in sources.Where(s => s.Role != SourceRoles.Retired && !IsLive(s))) source.Role = SourceRoles.History;
-        var live = sources.Where(s => s.Role != SourceRoles.Retired && IsLive(s)).ToList();
+        var live = Live(sources);
         if (live.Count == 0) return;
 
-        var best = live
-            .OrderByDescending(s => Rank(s.Kind))
-            .ThenBy(s => s.ProvenAt ?? DateTimeOffset.MaxValue)
-            .ThenBy(s => s.LastFetchAt ?? DateTimeOffset.MaxValue)
-            .ThenBy(s => s.Id)
-            .First();
         var primary = live.Find(s => s.Role == SourceRoles.Primary);
-        if (primary is null || (primary.Proof == SourceProofs.Asserted && best.Proof == SourceProofs.Verified)) primary = best;
-        foreach (var source in live) source.Role = ReferenceEquals(source, primary) ? SourceRoles.Primary : SourceRoles.Standby;
+        var (next, reason) = NextPrimary(live, Able(live, settling.Health), primary, settling.Arriving);
+        var before = primary ?? settling.Leaving;
+        if (!ReferenceEquals(next, primary) && before is not null && settling.Now is { } now) Switch(before, next, reason, now);
+        foreach (var source in live) source.Role = ReferenceEquals(source, next) ? SourceRoles.Primary : SourceRoles.Standby;
+    }
+
+    private static (AccountSource Next, string Reason) NextPrimary(List<AccountSource> live, List<AccountSource> able, AccountSource? primary, AccountSource? arriving)
+    {
+        var best = Strongest(able) ?? Strongest(live)!;
+        if (primary is null) return (best, SwitchReasons.Removed);
+        if (!able.Contains(primary) && able.Count > 0) return (best, SwitchReasons.Ended);
+        if (primary.Proof == SourceProofs.Asserted && best.Proof == SourceProofs.Verified) return (best, SwitchReasons.Stronger);
+        var stronger = arriving is not null && able.Contains(arriving) && arriving.Proof == SourceProofs.Verified
+                       && Rank(arriving.Kind) > Rank(primary.Kind) && primary.PrimaryBecause != SwitchReasons.Chosen;
+        return stronger ? (arriving!, SwitchReasons.Stronger) : (primary, string.Empty);
+    }
+
+    private static AccountSource? Strongest(IEnumerable<AccountSource> sources) => sources
+        .OrderByDescending(s => Rank(s.Kind))
+        .ThenBy(s => s.ProvenAt ?? DateTimeOffset.MaxValue)
+        .ThenBy(s => s.LastFetchAt ?? DateTimeOffset.MaxValue)
+        .ThenBy(s => s.Id)
+        .FirstOrDefault();
+
+    private static List<AccountSource> Live(IEnumerable<AccountSource> sources) =>
+        [.. sources.Where(s => s.Role != SourceRoles.Retired && IsLive(s))];
+
+    private static List<AccountSource> Able(List<AccountSource> live, Health? health) =>
+        health is null || !health.Knows(live) ? live : [.. live.Where(health.CanFetch)];
+
+    // the new primary's rows count from a little before the old one's last fetch, so a payment booked late is not lost
+    private static void Switch(AccountSource from, AccountSource to, string reason, DateTimeOffset now)
+    {
+        var day = DateOnly.FromDateTime(now.UtcDateTime);
+        var seen = from.LastFetchAt is { } at ? DateOnly.FromDateTime(at.UtcDateTime) : day;
+        Lead(to, reason, now);
+        to.CountsFrom = (seen < day ? seen : day).AddDays(-OverlapDays);
+        to.TookOverFrom = from.Id;
+        if (from.Role != SourceRoles.Retired) from.CountsUntil = day;
+    }
+
+    // whole seconds in UTC: the moment names the switch to every device, and must read the same after the database kept it
+    private static void Lead(AccountSource source, string reason, DateTimeOffset now)
+    {
+        var utc = now.ToUniversalTime();
+        source.CountsUntil = null;
+        source.PrimarySince = new DateTimeOffset(utc.Ticks - (utc.Ticks % TimeSpan.TicksPerSecond), TimeSpan.Zero);
+        source.PrimaryBecause = reason;
     }
 
     /// <summary>Aggregator over this environment's machines over the person's own machine over an untold run over a file.</summary>
@@ -253,17 +433,51 @@ public static class AccountSourceBook
         source.CountsUntil = null;
     }
 
-    private static void Retire(List<AccountSource> sources, Func<AccountSource, bool> leaving, DateTimeOffset now)
+    private static async Task<bool> RetireAsync(AppDbContext db, List<AccountSource> sources, Func<AccountSource, bool> leaving, DateTimeOffset now, CancellationToken ct)
     {
         var retired = sources.Where(s => s.Role != SourceRoles.Retired && leaving(s)).ToList();
-        if (retired.Count == 0) return;
+        if (retired.Count == 0) return false;
+        var wasPrimary = retired.Find(s => s.Role == SourceRoles.Primary);
         foreach (var source in retired)
         {
             source.Role = SourceRoles.Retired;
             source.CountsUntil = DateOnly.FromDateTime(now.UtcDateTime);
         }
-        Settle(sources);
+        Settle(sources, new Settling(now, await HealthAsync(db, sources, ct), Leaving: wasPrimary));
+        return true;
     }
+
+    // a reserved row is settled only by the connection that tracks it: the old lead fetches no more, so the account's
+    // other references take its reserved rows over, and the new lead's next complete pass settles them (§15)
+    private static async Task HandOverReservedAsync(AppDbContext db, AccountSource? before, CancellationToken ct)
+    {
+        if (before is not { Role: not SourceRoles.Primary, ConnectionId: { } connection }) return;
+        var refs = await db.ConnectorAccountRefs
+            .Where(a => a.UserId == before.UserId && a.Provider == before.Provider && a.ConnectionId == connection
+                        && a.FeedSpaceId == before.FeedSpaceId && a.AccountEntityId == before.AccountEntityId)
+            .ToListAsync(ct);
+        await PendingHandover.HandOverAsync(db, refs, ct);
+    }
+
+    /// <summary>The sessions behind the given sources, or behind every connection when none are given.</summary>
+    internal static async Task<Health> HealthAsync(AppDbContext db, IReadOnlyCollection<AccountSource>? sources, CancellationToken ct)
+    {
+        var query = db.ConnectorSessions.AsQueryable();
+        if (sources is not null)
+        {
+            var users = sources.Select(s => s.UserId).Distinct().ToList();
+            var connections = sources.Select(s => s.ConnectionId).OfType<string>().Distinct().ToList();
+            if (connections.Count == 0) return Health.Unknown;
+            query = query.Where(s => users.Contains(s.UserId) && connections.Contains(s.ConnectionId));
+        }
+        var sessions = await query.Select(s => new { s.UserId, s.Provider, s.ConnectionId, s.State }).ToListAsync(ct);
+        var bound = sessions.Select(s => new ConnectionKey(s.UserId, s.Provider, s.ConnectionId)).ToHashSet();
+        var able = sessions.Where(s => !EndedStates.Contains(s.State)).Select(s => new ConnectionKey(s.UserId, s.Provider, s.ConnectionId)).ToHashSet();
+        return new Health(bound, able);
+    }
+
+    private static ConnectionKey? KeyOfConnection(AccountSource source) =>
+        source.ConnectionId is { } connection ? new ConnectionKey(source.UserId, source.Provider, connection) : null;
 
     private static Key KeyOf(ConnectorAccountRef reference) =>
         new(reference.FeedSpaceId, reference.AccountEntityId, reference.UserId, reference.Provider, reference.ConnectionId);

@@ -36,6 +36,30 @@ public class AccountSource
     public DateTimeOffset? ProvenAt { get; set; }
 
     public DateTimeOffset? LastFetchAt { get; set; }
+
+    /// <summary>When it last became the primary; null for a source that never took over from another.</summary>
+    public DateTimeOffset? PrimarySince { get; set; }
+
+    /// <summary>One of <see cref="SwitchReasons"/>: why it took over; null for the first primary of an account.</summary>
+    public string? PrimaryBecause { get; set; }
+
+    /// <summary>The source it took over from.</summary>
+    public Guid? TookOverFrom { get; set; }
+}
+
+public static class SwitchReasons
+{
+    /// <summary>A holder made it the primary by hand; a stronger arrival then leaves it in place.</summary>
+    public const string Chosen = "chosen";
+
+    /// <summary>The primary's sign-in or consent ended (expired, blocked) while this one was live.</summary>
+    public const string Ended = "ended";
+
+    /// <summary>The primary was removed.</summary>
+    public const string Removed = "removed";
+
+    /// <summary>A source of a stronger kind arrived, or the first verified one beside an asserted lead.</summary>
+    public const string Stronger = "stronger";
 }
 
 public static class SourceKinds

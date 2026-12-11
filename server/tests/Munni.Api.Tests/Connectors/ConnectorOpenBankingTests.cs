@@ -166,7 +166,7 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
     }
 
     [Fact]
-    public async Task An_open_banking_feed_is_never_taken_over_by_a_lesser_party_feeding_the_same_account()
+    public async Task Only_the_primary_connection_stamps_the_account_and_lands_its_balance_the_others_wait_beside_it()
     {
         const string sub = "feed-rank";
         using var client = factory.ClientFor(sub);
@@ -183,20 +183,20 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
         Assert.Contains("\"provider\":\"enablebanking\"", Row());
         Assert.Contains("\"connectionId\":\"conn-eb\"", Row());
 
-        // the bank's own login reaches the same IBAN: its balance lands, the account stays Enable Banking's
+        // the bank's own login and a second open-banking consent reach the same IBAN: both wait, the balance stays the primary's
         await ingest.IngestAsync(userId, "ing-nl", "ING", "conn-ing", "account", [Account("acc_rank_ing", 12_000)], ct);
-        var afterIng = Row();
-        Assert.Contains("\"balanceCents\":12000", afterIng);
-        Assert.Contains("\"provider\":\"enablebanking\"", afterIng);
-        Assert.Contains("\"connectionId\":\"conn-eb\"", afterIng);
-        Assert.DoesNotContain("conn-ing", afterIng);
-
-        // another open-banking consent takes the stamps over (equal rank), the bank login still cannot
         await ingest.IngestAsync(userId, "gocardless", "GoCardless", "conn-gc", "account", [Account("acc_rank_gc", 12_500)], ct);
-        Assert.Contains("\"connectionId\":\"conn-gc\"", Row());
-        await ingest.IngestAsync(userId, "ing-nl", "ING", "conn-ing", "account", [Account("acc_rank_ing", 13_000)], ct);
-        Assert.Contains("\"connectionId\":\"conn-gc\"", Row());
-        Assert.Contains("\"provider\":\"gocardless\"", Row());
+        var after = Row();
+        Assert.Contains("\"balanceCents\":10000", after);
+        Assert.Contains("\"provider\":\"enablebanking\"", after);
+        Assert.Contains("\"connectionId\":\"conn-eb\"", after);
+        using (var sources = JsonDocument.Parse(after))
+        {
+            var listed = sources.RootElement.GetProperty(AccountSourceView.SourcesField).EnumerateArray()
+                .Select(s => (s.GetProperty("connectionId").GetString(), s.GetProperty("role").GetString()))
+                .ToList();
+            Assert.Equal([("conn-eb", "primary"), ("conn-gc", "standby"), ("conn-ing", "standby")], listed);
+        }
 
         const string own = "NL91MOCK0000000780";
         await ingest.IngestAsync(userId, "ing-nl", "ING", "conn-ing", "account", [new JsonObject { ["id"] = "acc_rank_solo", ["external_id"] = own, ["iban"] = own, ["display_name"] = "Spaar", ["currency"] = "EUR", ["type"] = "savings" }], ct);
@@ -436,42 +436,8 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
         Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);
     }
 
-    /// Prod 2026-10-08: a reconnect into a new connection left the old session bound and scheduled, and the two burnt
-    /// the bank's daily budget; the new session's accounts pass retires every other session reaching the same accounts.
     [Fact]
-    public async Task A_reconnect_into_a_new_session_supersedes_the_old_one_that_reached_the_same_accounts()
-    {
-        const string sub = "consent-reconnector";
-        var (first, userId) = await ConnectAsync(sub, "conn-first");
-        var service = factory.Services.GetRequiredService<ConnectorScheduleService>();
-        Assert.Equal(1, await service.RunOnceAsync(CancellationToken.None));
-        var currentIban = ImportIds.Normalize(MockBankLedger.CurrentIban);
-        Assert.Equal("conn-first", factory.Read(db => db.ConnectorAccountRefs.Single(a => a.UserId == userId && a.AccountRef == currentIban).ConnectionId));
-
-        var (second, _) = await ConnectAsync(sub, "conn-second");
-        Assert.Equal(2, factory.Read(db => db.ConnectorSessions.Count(s => s.UserId == userId)));
-        using var client = factory.ClientFor(sub);
-        Assert.NotNull(factory.Read(db => db.ConnectorSessions.Single(s => s.Id == second).KeptBundle));
-        Assert.Equal(1, await service.RunOnceAsync(CancellationToken.None));   // the new consent's first fetch, the scheduler's
-
-        Assert.Equal([second], factory.Read(db => db.ConnectorSessions.Where(s => s.UserId == userId).Select(s => s.Id).ToList()));
-        var refs = factory.Read(db => db.ConnectorAccountRefs.Where(a => a.UserId == userId).ToList());
-        var ibans = refs.Where(r => !r.AccountRef.StartsWith("CONN:", StringComparison.Ordinal)).ToList();
-        Assert.NotEmpty(ibans);
-        Assert.All(ibans, r => Assert.Equal("conn-second", r.ConnectionId));
-        Assert.Single(ibans, r => r.AccountRef == currentIban);
-        // the ledger's card without an IBAN is keyed per session and proves nothing: its old reference is left where it was
-        Assert.Contains(refs, r => r.AccountRef.StartsWith("CONN:", StringComparison.Ordinal) && r.ConnectionId == "conn-first");
-        var listed = await client.GetFromJsonAsync<JsonArray>("/connectors/sessions");
-        Assert.Equal([second], listed!.OfType<JsonObject>().Select(s => s["sessionId"]!.GetValue<string>()));
-        Assert.Equal(0, await service.RunOnceAsync(CancellationToken.None));   // the superseded one is never fetched again
-        Assert.Equal(Connector.Kit.Sessions.SessionState.Disabled, await factory.ControlPlane.SessionStateAsync(first));
-        Assert.Equal(Connector.Kit.Sessions.SessionState.Active, await factory.ControlPlane.SessionStateAsync(second));
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/connectors/{Consent}/login/{first}")).StatusCode);
-    }
-
-    [Fact]
-    public async Task A_session_that_reaches_other_accounts_keeps_its_place_and_a_card_without_an_iban_proves_nothing()
+    public async Task A_session_that_reaches_another_sessions_account_waits_beside_it_and_none_is_ended_for_it()
     {
         const string sub = "consent-sibling";
         using var client = factory.ClientFor(sub);
@@ -497,13 +463,18 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
         Assert.Equal(["ses_sib_a", "ses_sib_b"], Sessions());
 
         await ingest.IngestAsync(userId, Consent, "Mock", "conn-sib-b", "account", [Account("acc_sib_b2", "NL91MOCK0000000781")], ct);
-        Assert.Equal(["ses_sib_b"], Sessions());
+        Assert.Equal(["ses_sib_a", "ses_sib_b"], Sessions());
         var refs = factory.Read(db => db.ConnectorAccountRefs.Where(a => a.UserId == userId).Select(a => a.Id).OrderBy(id => id).ToList());
-        Assert.Equal(["acc_sib_b", "acc_sib_b2", "acc_sib_card_a", "acc_sib_card_b"], refs);
+        Assert.Equal(["acc_sib_a", "acc_sib_b", "acc_sib_b2", "acc_sib_card_a", "acc_sib_card_b"], refs);
+        var shared = factory.Read(db => db.ConnectorAccountRefs.Single(a => a.Id == "acc_sib_a"));
+        var roles = factory.Read(db => db.AccountSources
+            .Where(s => s.FeedSpaceId == shared.FeedSpaceId && s.AccountEntityId == shared.AccountEntityId)
+            .ToDictionary(s => s.ConnectionId!, s => s.Role));
+        Assert.Equal((SourceRoles.Primary, SourceRoles.Standby), (roles["conn-sib-a"], roles["conn-sib-b"]));
     }
 
-    /// #508: a superseded or disconnected connection's references took the reserved row's tracking with them, so once
-    /// booked it stood beside its twin; the new connection's references take it over, else it is tombstoned.
+    /// A disconnected connection's references took the reserved row's tracking with them, so once booked it stood
+    /// beside its twin; the account's other references take it over, else it is tombstoned.
     [Fact]
     public async Task A_reserved_row_outlives_its_connection_only_as_long_as_another_one_tracks_it()
     {
@@ -519,12 +490,12 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
         var ct = CancellationToken.None;
         const string iban = "NL91MOCK0000000790";
         static JsonObject Account(string id) => new() { ["id"] = id, ["external_id"] = iban, ["iban"] = iban, ["display_name"] = "Betaal", ["currency"] = "EUR", ["type"] = "current" };
-        static JsonObject Reserved(string account, string reference) => new()
+        static JsonObject Reserved(string account, string reference, string bookedAt = "2026-10-06") => new()
         {
             ["id"] = $"txn_{reference}",
             ["external_id"] = $"pending:{reference}",
             ["account_id"] = account,
-            ["booked_at"] = "2026-10-06",
+            ["booked_at"] = bookedAt,
             ["amount"] = new JsonObject { ["value"] = -1300L, ["currency"] = "EUR" },
             ["counterparty"] = new JsonObject { ["name"] = "PAY.nl*X TU DELFT" },
             ["description"] = "PAY.nl*X TU DELFT",
@@ -538,17 +509,22 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
         var reservedId = ImportIds.TransactionId(ImportIds.Normalize(iban), "pending:R-1");
         Assert.Equal(["acc_res_a"], TrackedBy(reservedId));
 
+        // a second connection of the account waits beside the first: the first still tracks its reserved row
         await ingest.IngestAsync(userId, Consent, "Mock", "conn-res-b", "account", [Account("acc_res_b")], ct);
+        Assert.Equal(["acc_res_a"], TrackedBy(reservedId));
+        var disconnector = scope.ServiceProvider.GetRequiredService<ConnectorDisconnector>();
+        Assert.NotNull(await disconnector.DisconnectSessionAsync("ses_res_a", ct));
         Assert.Equal(["acc_res_b"], TrackedBy(reservedId));
         Assert.False(Deleted(reservedId));
         Assert.Equal(1, await ingest.SettlePendingAsync(userId, Consent, "conn-res-b", ["acc_res_b"], [], ct));
         Assert.True(Deleted(reservedId));
 
-        var second = await ingest.IngestAsync(userId, Consent, "Mock", "conn-res-b", "transaction", [Reserved("acc_res_b", "R-2")], ct);
+        // the standby took over when the first went: its rows count from a little before that day
+        var today = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var second = await ingest.IngestAsync(userId, Consent, "Mock", "conn-res-b", "transaction", [Reserved("acc_res_b", "R-2", today)], ct);
         await ingest.SettlePendingAsync(userId, Consent, "conn-res-b", ["acc_res_b"], second.PendingRows, ct);
         var lastId = ImportIds.TransactionId(ImportIds.Normalize(iban), "pending:R-2");
         Assert.False(Deleted(lastId));
-        var disconnector = scope.ServiceProvider.GetRequiredService<ConnectorDisconnector>();
         Assert.NotNull(await disconnector.DisconnectSessionAsync("ses_res_b", ct));
         Assert.True(Deleted(lastId));
         Assert.Empty(TrackedBy(lastId));

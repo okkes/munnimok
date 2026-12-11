@@ -173,7 +173,8 @@ public class FeedOwnershipTests(ConnectorApiFactory factory) : IClassFixture<Con
 
         var body = await claimer.GetStringAsync($"/sync/{feedId}/pull?since=0");
         Assert.Contains("holder-row-lift", body);
-        Assert.Contains("claimer-bank-row", body);
+        // a second connection of the same kind waits as the account's standby: its rows are the primary's to tell
+        Assert.DoesNotContain("claimer-bank-row", body);
         Assert.Null(factory.Read(db => db.FeedOwners.Single(o => o.FeedSpaceId == feedId && o.UserId == claimerId).ReadCapSeq));
         Assert.True((await claimer.PostAsJsonAsync($"/sync/{feedId}/push", new PushRequest("dev1", [Imported(feedId, "claimer-later")]))).IsSuccessStatusCode);
     }
@@ -253,7 +254,8 @@ public class FeedOwnershipTests(ConnectorApiFactory factory) : IClassFixture<Con
         var first = await UserAsync("feed-joint-first");
         var second = await UserAsync("feed-joint-second");
         await HolderConnectsAsync("feed-joint-first", first, iban, "joint-row-before");
-        await HolderConnectsAsync("feed-joint-second", second, iban, "joint-row-second");
+        // the co-owner's own connection joins as the account's standby
+        await ConnectsAsync(second, "feed-joint-second", iban, "joint-row-second", AccountSourceBook.RanOnEnvironment);
 
         using (var scope = factory.Services.CreateScope())
         {

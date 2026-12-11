@@ -181,17 +181,22 @@ public static partial class ConnectorRelayEndpoints
         return Results.Ok(rows.OrderBy(r => r.ConnectionId, StringComparer.Ordinal).ThenBy(r => r.AccountId, StringComparer.Ordinal));
     }
 
+    // a renewal signing in stands beside the session it renews: the connection is told by the one that fetches
     private static async Task<IResult> MySessions(HttpContext http, ConnectorRelay relay)
     {
         var userId = http.GetUserId();
         var rows = await relay.Db.ConnectorSessions
             .Where(s => s.UserId == userId)
             .OrderBy(s => s.CreatedAt)
+            .ToListAsync();
+        var listed = rows
+            .GroupBy(s => (s.Provider, s.ConnectionId))
+            .Select(g => g.OrderByDescending(s => s.State == "active").ThenByDescending(s => s.CreatedAt).First())
+            .OrderBy(s => s.CreatedAt)
             .Select(s => new ConnectorSessionDto(
                 s.Id, s.Provider, s.ConnectionId, s.State, s.Label, s.CreatedAt, s.LastSeenAt,
-                s.KeptBundle != null, s.LastScheduledSyncAt, s.LastScheduleError, s.ScheduleNotBefore, s.PendingArtifactsJobId))
-            .ToListAsync();
-        return Results.Ok(rows);
+                s.KeptBundle != null, s.LastScheduledSyncAt, s.LastScheduleError, s.ScheduleNotBefore, s.PendingArtifactsJobId));
+        return Results.Ok(listed);
     }
 
     private static async Task<IResult> Login(
@@ -478,19 +483,33 @@ public static partial class ConnectorRelayEndpoints
     private static Task<ConnectorSession?> OwnedAsync(AppDbContext db, Guid userId, string provider, string sessionId) =>
         db.ConnectorSessions.FirstOrDefaultAsync(s => s.Id == sessionId && s.UserId == userId && s.Provider == provider);
 
-    /// <summary>One row per connection: the session that answered the login replaces whatever the connection had.</summary>
+    /// <summary>
+    /// One row per connection: the session that answered the login replaces whatever the connection had, except a
+    /// consent that still fetches, which stays beside its renewal until the renewal has fetched: an abandoned renewal
+    /// must not cost the person a working connection.
+    /// </summary>
     internal static async Task<ConnectorSession> BindAsync(
         AppDbContext db, Guid userId, string provider, string connectionId, JsonObject view, TimeProvider time, CancellationToken ct)
     {
         var sessionId = view.Text(SessionIdField) ?? throw new InvalidOperationException("a session view without a session id");
         var now = time.GetUtcNow();
 
+        var row = await db.ConnectorSessions.FindAsync([sessionId], ct);
+        var replaces = row?.ReplacesSessionId;
         var stale = await db.ConnectorSessions
             .Where(s => s.UserId == userId && s.Provider == provider && s.ConnectionId == connectionId && s.Id != sessionId)
             .ToListAsync(ct);
-        db.ConnectorSessions.RemoveRange(stale);
+        foreach (var other in stale)
+        {
+            if (other.ReplacesSessionId == sessionId || other.Id == replaces) continue;
+            if (row is null && replaces is null && other is { State: "active", KeptBundle: not null })
+            {
+                replaces = other.Id;
+                continue;
+            }
+            db.ConnectorSessions.Remove(other);
+        }
 
-        var row = await db.ConnectorSessions.FindAsync([sessionId], ct);
         if (row is null)
         {
             row = new ConnectorSession
@@ -503,6 +522,7 @@ public static partial class ConnectorRelayEndpoints
                 Label = view.Text(LabelField),
                 CreatedAt = now,
                 LastSeenAt = now,
+                ReplacesSessionId = replaces,
             };
             db.ConnectorSessions.Add(row);
         }

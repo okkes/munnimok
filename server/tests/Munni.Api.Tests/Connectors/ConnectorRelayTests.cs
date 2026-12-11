@@ -415,8 +415,8 @@ public class ConnectorRelayTests(ConnectorApiFactory factory) : IClassFixture<Co
         }
         Assert.Equal(
             // PendingArtifactsJobId (#441 L1) is a job id: the open question a scheduled failure left, never the picture itself.
-            // BackfillSince/Until (#460) are the days older history still spans
-            ["BackfillSince", "BackfillUntil", "ConnectionId", "CreatedAt", "Id", "KeptBundle", "Label", "LastScheduledSyncAt", "LastScheduleError", "LastSeenAt", "PendingArtifactsJobId", "Provider", "ScheduleNotBefore", "State", "UserId"],
+            // BackfillSince/Until (#460) are the days older history still spans. ReplacesSessionId names the session a renewal ends
+            ["BackfillSince", "BackfillUntil", "ConnectionId", "CreatedAt", "Id", "KeptBundle", "Label", "LastScheduledSyncAt", "LastScheduleError", "LastSeenAt", "PendingArtifactsJobId", "Provider", "ReplacesSessionId", "ScheduleNotBefore", "State", "UserId"],
             typeof(ConnectorSession).GetProperties().Select(p => p.Name).Order().ToArray());
         Assert.Equal(
             // Identity (#491) is the party's opaque hash naming an account across consents — a reference like the rest

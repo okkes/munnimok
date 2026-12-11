@@ -66,14 +66,32 @@ public sealed class ConnectorDisconnector(ConnectorRelay relay, ILogger<Connecto
         return new SessionDisconnectOutcome(party, error, await ForgetSessionAsync(session, ct));
     }
 
-    // for a caller that already had the party end the session: a second sign-out there would only be refused
+    // for a caller that already had the party end the session: a second sign-out there would only be refused. A renewal
+    // still signing in, or the session it renews, goes with it: the connection is gone, not one of its sign-ins
     public async Task<int> ForgetSessionAsync(ConnectorSession session, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(session);
         relay.Db.ConnectorSessions.Remove(session);
+        var siblings = await relay.Db.ConnectorSessions
+            .Where(s => s.UserId == session.UserId && s.Provider == session.Provider && s.ConnectionId == session.ConnectionId && s.Id != session.Id)
+            .ToListAsync(ct);
+        foreach (var sibling in siblings) await EndAsync(sibling, ct);
         var forgotten = await ForgetReferencesAsync(session.UserId, session.Provider, session.ConnectionId, ct);
         await relay.Db.SaveChangesAsync(ct);
         return forgotten;
+    }
+
+    /// <summary>A renewal that fetched in full ends the session it renews at the party, the old consent with it; the
+    /// connection, its references and its sources stay, now the renewal's.</summary>
+    public async Task EndRenewedAsync(ConnectorSession renewal, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(renewal);
+        if (renewal.ReplacesSessionId is not { } replaced) return;
+        renewal.ReplacesSessionId = null;
+        var old = await relay.Db.ConnectorSessions.FirstOrDefaultAsync(
+            s => s.Id == replaced && s.UserId == renewal.UserId && s.ConnectionId == renewal.ConnectionId, ct);
+        if (old is not null) await EndAsync(old, ct);
+        await relay.Db.SaveChangesAsync(ct);
     }
 
     // an ended sign-in took its binding along, so only the connection id the app names still reaches its references,

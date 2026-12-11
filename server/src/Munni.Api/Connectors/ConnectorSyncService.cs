@@ -26,6 +26,7 @@ public sealed class ConnectorSyncService(
     ConnectorCatalogue catalogue,
     ConnectorIngest ingest,
     SpaceEventBroadcaster events,
+    ConnectorDisconnector disconnector,
     ILogger<ConnectorSyncService> logger,
     Munni.Api.Push.PushNotifier? notifier = null)
 {
@@ -71,6 +72,7 @@ public sealed class ConnectorSyncService(
         // scheduled sync resumes from the material the provider issued last
         if (row.KeptBundle is not null) row.KeptBundle = run.Bundle;
         await relay.Db.SaveChangesAsync(ct);
+        await disconnector.EndRenewedAsync(row, ct);
         Wake(run.Touched);
         await NotifyAsync(run.Trigger, run.NewBySpace, ct);
 
@@ -102,6 +104,8 @@ public sealed class ConnectorSyncService(
         if (resourceId is null || shape is null) return null;
         // a backfill pass past the party's history (or before its own since) has nothing left to ask for
         if (run.Request.Until is { } until && !Reaches(resource, run.Manifest, run.Request.Since, until, relay.Time.GetUtcNow())) return null;
+        // a connection that only stands by keeps none of its rows: the accounts pass before told which it reaches
+        if (shape == "transaction" && await Accounts.AccountSourceBook.StandsByOnlyAsync(relay.Db, run.UserId, run.Provider, run.Request.ConnectionId, ct)) return null;
 
         var query = QueryFor(resource, run.Manifest, run.Request.Since, run.Request.Until);
         var fetch = await relay.Client.GetAsync($"v1/{run.Provider}/{resourceId}{query}", new ConnectorCall
@@ -298,6 +302,7 @@ public sealed class ConnectorSyncService(
             row.LastSeenAt = relay.Time.GetUtcNow();
             if (row.KeptBundle is not null) row.KeptBundle = run.Bundle;
             await relay.Db.SaveChangesAsync(ct);
+            await disconnector.EndRenewedAsync(row, ct);
         }
         Wake(run.Touched);
         await NotifyAsync(run.Trigger, run.NewBySpace, ct);

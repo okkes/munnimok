@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using Munni.Api.Accounts;
 using Munni.Api.Data;
 
 namespace Munni.Api.Connectors;
@@ -128,13 +129,18 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
             options.BankRunsPerDay);
         // two days back: a bank day ahead of UTC or behind it stays countable
         await BankFetchBudget.PruneAsync(relay.Db, DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime).AddDays(-2), ct);
+        await TakeOverAsync(scope.ServiceProvider, relay.Db, ct);
         var due = await relay.Db.ConnectorSessions
             .Where(s => s.KeptBundle != null && s.State == "active")
             .OrderBy(s => s.LastScheduledSyncAt)
             .ToListAsync(ct);
+        var renewed = due.Select(s => s.ReplacesSessionId).OfType<string>().ToHashSet(StringComparer.Ordinal);
         var ran = 0;
         foreach (var row in due)
         {
+            // a renewal that can fetch speaks for its connection now; a standby costs the bank no fetch
+            if (renewed.Contains(row.Id)) continue;
+            if (await AccountSourceBook.StandsByOnlyAsync(relay.Db, row.UserId, row.Provider, row.ConnectionId, ct)) continue;
             var manifest = await relay.Catalogue.ProviderAsync(relay.Client, row.Provider, ct);
             // skipped, not refused: a refusal would mark the person's connection as needing a new sign-in
             if (manifest is null || !ConnectorRelayEndpoints.OfferedToPeople(options, manifest)) continue;
@@ -145,6 +151,20 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
             if (started) ran++;
         }
         return ran;
+    }
+
+    // a primary whose sign-in ended hands the account to a standby that can still fetch, before anything is due
+    private async Task TakeOverAsync(IServiceProvider services, AppDbContext db, CancellationToken ct)
+    {
+        var switched = await AccountSourceBook.TakeOverAsync(db, time.GetUtcNow(), ct);
+        if (switched.Count == 0) return;
+        await db.SaveChangesAsync(ct);
+        var events = services.GetService<Sync.SpaceEventBroadcaster>();
+        foreach (var feed in switched.Select(s => s.FeedSpaceId).Distinct(StringComparer.Ordinal)) events?.Publish(feed);
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation("{Count} account(s) switched to a standby connection: their primary's sign-in ended", switched.Count);
+        }
     }
 
     private async Task<bool> UnbudgetedAsync(Cycle cycle, ConnectorSession row, JsonObject manifest, TimeZoneInfo zone, CancellationToken ct)
