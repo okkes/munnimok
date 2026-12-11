@@ -1,5 +1,7 @@
+import { NO_CATALOG, lineMark } from '@/domain/receiptLineCats';
 import type { Repo } from './repo';
 import { DEMO_SPACE_ID } from './seed';
+import type { LineCat, ReceiptItem } from './types';
 
 // date-relative seed data: the profile never ages, and demo logout wipes the db so a login reseeds clean
 
@@ -58,6 +60,24 @@ async function seedConnections(repo: Repo): Promise<void> {
 
   // #648: a connection's receipts live in a feed of their own, which the demo space reads
   const receipt = (id: string, fields: Record<string, unknown>) => repo.upsert('receipt', demoReceiptFeedId(ah), `rcp2:ah:${ah}:${id}`, fields as never);
+  // the reader's answers as a fetched receipt carries them: each said of the line at its place
+  const answers = (items: readonly ReceiptItem[], said: readonly Omit<LineCat, 'of' | 'v'>[]): Record<string, LineCat> =>
+    Object.fromEntries(said.map((answer, index) => [String(index), { of: lineMark(items[index]), ...answer, v: NO_CATALOG }]));
+  const cat = (k: string): Omit<LineCat, 'of' | 'v'> => ({ s: 'cat', k });
+  const weekly: ReceiptItem[] = [
+    { name: 'Halfvolle melk', qty: 2, totalCents: 258 },
+    { name: 'Bananen', qty: 0.75, unit: 'kg', unitCents: 252, totalCents: 189 },
+    { name: 'Kipfilet', totalCents: 649 },
+    { name: 'Volkoren brood', totalCents: 251 },
+    { name: 'Griekse yoghurt', totalCents: 1_000 },
+  ];
+  const stockUp: ReceiptItem[] = [
+    { name: 'Wasmiddel', totalCents: 899 },
+    { name: 'Koffiebonen', totalCents: 1_499 },
+    { name: 'Bonus koffiebonen', totalCents: -200, kind: 'discount' },
+    { name: 'Statiegeld', totalCents: -75, kind: 'deposit' },
+    { name: 'Boodschappen', totalCents: 1_997 },
+  ];
   await receipt('r1', {
     source: 'ah',
     date: daysAgo(2),
@@ -66,13 +86,8 @@ async function seedConnections(repo: Repo): Promise<void> {
     merchant: 'Albert Heijn',
     storeRef: 'ah:r1',
     instanceId: ah,
-    items: [
-      { name: 'Halfvolle melk', qty: 2, totalCents: 258 },
-      { name: 'Bananen', totalCents: 189 },
-      { name: 'Kipfilet', totalCents: 649 },
-      { name: 'Volkoren brood', totalCents: 251 },
-      { name: 'Griekse yoghurt', totalCents: 1_000 },
-    ],
+    items: weekly,
+    lineCats: answers(weekly, [cat('groceryDairy'), cat('groceryFruit'), cat('groceryMeat'), cat('groceryBread'), cat('groceryDairy')]),
     payment: { method: 'PINNEN', accountTail: '1234' },
   });
   await receipt('r2', {
@@ -83,12 +98,8 @@ async function seedConnections(repo: Repo): Promise<void> {
     merchant: 'Albert Heijn',
     storeRef: 'ah:r2',
     instanceId: ah,
-    items: [
-      { name: 'Wasmiddel', totalCents: 899 },
-      { name: 'Koffiebonen', totalCents: 1_299 },
-      { name: 'Statiegeld', totalCents: -75, kind: 'deposit' },
-      { name: 'Boodschappen', totalCents: 1_997 },
-    ],
+    items: stockUp,
+    lineCats: answers(stockUp, [cat('groceryHousehold'), cat('groceryCoffee'), { s: 'na', off: [1] }, { s: 'na' }, cat('groceries')]),
   });
 }
 
