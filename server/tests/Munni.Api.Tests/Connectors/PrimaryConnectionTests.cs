@@ -216,7 +216,7 @@ public class PrimaryChoiceTests(ConnectorApiFactory factory) : IClassFixture<Con
 
 public class ConsentRenewalTests(ConnectorApiFactory factory) : IClassFixture<ConnectorApiFactory>
 {
-    private async Task<string> StartLoginAsync(HttpClient client, string connectionId)
+    private static async Task<string> StartLoginAsync(HttpClient client, string connectionId)
     {
         using var response = await client.PostAsJsonAsync($"/connectors/{PrimaryStory.Consent}/login", new
         {
@@ -229,7 +229,7 @@ public class ConsentRenewalTests(ConnectorApiFactory factory) : IClassFixture<Co
         return view["sessionId"]!.GetValue<string>();
     }
 
-    private async Task<List<string>> ListedAsync(HttpClient client) =>
+    private static async Task<List<string>> ListedAsync(HttpClient client) =>
         [.. (await client.GetFromJsonAsync<JsonArray>("/connectors/sessions"))!.OfType<JsonObject>()
             .Where(s => s["connectionId"]!.GetValue<string>() == "conn-renew")
             .Select(s => s["sessionId"]!.GetValue<string>())];

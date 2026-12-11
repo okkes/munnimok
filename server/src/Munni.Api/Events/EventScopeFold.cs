@@ -263,6 +263,12 @@ public static class EventScopeFold
             _splitNames[splitId] = name;
             return name;
         }
+
+        private static Dictionary<string, JsonElement> Parse(string json) =>
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json) ?? new();
+
+        private static string? Text(Dictionary<string, JsonElement> data, string field) =>
+            data.TryGetValue(field, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
     }
 
     // ── the legacy member binding ──────────────────────────────────────────────────────────────────────────────────────
@@ -321,12 +327,6 @@ public static class EventScopeFold
         return rows.Count > 0 && rows.TrueForAll(stamps => !StampsOf(stamps).ContainsKey(SplitIdField));
     }
 
-    private static Dictionary<string, JsonElement> Parse(string json) =>
-        JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json) ?? new();
-
     private static Dictionary<string, string> StampsOf(string json) =>
         JsonSerializer.Deserialize<Dictionary<string, string>>(json) ?? new();
-
-    private static string? Text(Dictionary<string, JsonElement> data, string field) =>
-        data.TryGetValue(field, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 }

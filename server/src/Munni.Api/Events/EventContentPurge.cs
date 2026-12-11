@@ -111,7 +111,7 @@ public static class EventContentPurge
         return JsonSerializer.Serialize(fields.Where(field => keeps.Contains(field.Key)).ToDictionary(field => field.Key, field => field.Value));
     }
 
-    private static async Task EndAsync(AppDbContext db, Space scope, IReadOnlyList<EntityRow> rows)
+    private static async Task EndAsync(AppDbContext db, Space scope, List<EntityRow> rows)
     {
         if (rows.Count == 0) return;
         var ends = rows.Select((row, i) => new SyncOpDto(Guid.NewGuid().ToString(), scope.Id, row.Entity, row.EntityId, new(), Over(row, ServerHlc.Now(i)), Deleted: true));

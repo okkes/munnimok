@@ -154,7 +154,7 @@ public static class SyncEndpoints
         var (opened, refused) = await EventScopes.OpenAsync(db, scopeId, userId, space, ops);
         if (opened is null) return refused!;
         var admission = await EventScopes.AdmitAsync(db, opened.Scope, userId, ops);
-        if (admission.Unborn) return EventScopes.Unborn();
+        if (admission.SpaceUnborn) return EventScopes.Unborn();
         var (lastSeq, accepted) = await new SyncWriter(db).ApplyAsync(opened.Space, userId, admission.Admitted);
         var sharedWith = await EventScopes.SharedWithAsync(db, scopeId, admission.Admitted);
         var erased = await EventScopes.AfterApplyAsync(db, scopeId, userId, admission.Admitted);

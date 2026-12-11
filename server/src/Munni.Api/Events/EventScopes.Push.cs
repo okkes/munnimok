@@ -15,7 +15,7 @@ public static partial class EventScopes
 
     public sealed record Opened(Space Space, EventSpace Scope);
 
-    public sealed record Admission(List<SyncOpDto> Admitted, bool Unborn);
+    public sealed record Admission(List<SyncOpDto> Admitted, bool SpaceUnborn);
 
     // Drop first: a verdict not given yet never admits
     private enum Verdict { Drop, Admit, Unborn }

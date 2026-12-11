@@ -102,27 +102,27 @@ public static class FcmTexts
 
     public const string AccountHeld = "account-held";
 
+    private const string HeldJoined = "joined";
+    private const string HeldAttached = "attached";
+    private const string FromNameField = "fromName";
+    private const string SpaceNameField = "spaceName";
+    private const string NameSlot = "{name}";
+
     /// <summary>q8: someone else connected an account the receiver holds with their own sign-in, or showed it in a space</summary>
-    private static readonly Dictionary<string, Dictionary<string, string>> AccountHeldTexts = new()
+    private static readonly Dictionary<string, (string Joined, string Attached, string AnAccount)> AccountHeldTexts = new()
     {
-        ["en"] = new()
-        {
-            ["joined"] = "{name} connected {account} with their own bank sign-in and holds it too now",
-            ["attached"] = "{name} added {account} to \"{space}\"",
-            ["account"] = "an account",
-        },
-        ["nl"] = new()
-        {
-            ["joined"] = "{name} heeft {account} met een eigen bankaanmelding verbonden en houdt de rekening nu ook",
-            ["attached"] = "{name} heeft {account} toegevoegd aan \"{space}\"",
-            ["account"] = "een rekening",
-        },
-        ["tr"] = new()
-        {
-            ["joined"] = "{name}, {account} hesabını kendi banka girişiyle bağladı ve artık hesabın sahiplerinden biri",
-            ["attached"] = "{name}, {account} hesabını \"{space}\" alanına ekledi",
-            ["account"] = "bir hesap",
-        },
+        ["en"] = (
+            "{name} connected {account} with their own bank sign-in and holds it too now",
+            "{name} added {account} to \"{space}\"",
+            "an account"),
+        ["nl"] = (
+            "{name} heeft {account} met een eigen bankaanmelding verbonden en houdt de rekening nu ook",
+            "{name} heeft {account} toegevoegd aan \"{space}\"",
+            "een rekening"),
+        ["tr"] = (
+            "{name}, {account} hesabını kendi banka girişiyle bağladı ve artık hesabın sahiplerinden biri",
+            "{name}, {account} hesabını \"{space}\" alanına ekledi",
+            "bir hesap"),
     };
 
     public const string EventShared = "event-shared";
@@ -139,17 +139,16 @@ public static class FcmTexts
     {
         var (sentence, anEvent) = EventSharedTexts.GetValueOrDefault(lang, EventSharedTexts["en"]);
         string Or(string name, string fallback) => Text(payload, name) is { Length: > 0 } value ? value : fallback;
-        return sentence.Replace("{name}", Or("fromName", someone)).Replace("{event}", Or("eventName", anEvent)).Replace("{space}", Or("spaceName", aSpace));
+        return sentence.Replace(NameSlot, Or(FromNameField, someone)).Replace("{event}", Or("eventName", anEvent)).Replace("{space}", Or(SpaceNameField, aSpace));
     }
 
     private static string? AccountHeldBody(JsonElement payload, string lang, string someone, string aSpace)
     {
-        var texts = AccountHeldTexts.GetValueOrDefault(lang) ?? AccountHeldTexts["en"];
-        var kind = Text(payload, "kind");
-        if (kind is not ("joined" or "attached")) return null;
-        var template = texts[kind];
+        var texts = AccountHeldTexts.GetValueOrDefault(lang, AccountHeldTexts["en"]);
+        var template = Text(payload, "kind") switch { HeldJoined => texts.Joined, HeldAttached => texts.Attached, _ => null };
+        if (template is null) return null;
         string Or(string name, string fallback) => Text(payload, name) is { Length: > 0 } value ? value : fallback;
-        return template.Replace("{name}", Or("fromName", someone)).Replace("{account}", Or("accountName", texts["account"])).Replace("{space}", Or("spaceName", aSpace));
+        return template.Replace(NameSlot, Or(FromNameField, someone)).Replace("{account}", Or("accountName", texts.AnAccount)).Replace("{space}", Or(SpaceNameField, aSpace));
     }
 
     /// <summary>The sentence for a split event's notice, or null for a kind this build does not word.</summary>
@@ -163,7 +162,7 @@ public static class FcmTexts
         var texts = Split.GetValueOrDefault(lang) ?? Split["en"];
         if (!texts.TryGetValue(kind, out var template)) return null;
         var amount = $"{(Math.Abs(cents) / 100m).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)} {Str("currency", "")}".Trim();
-        return template.Replace("{name}", Str("fromName", someone)).Replace("{split}", Str("splitName", "")).Replace("{amount}", amount);
+        return template.Replace(NameSlot, Str(FromNameField, someone)).Replace("{split}", Str("splitName", "")).Replace("{amount}", amount);
     }
 
     private static readonly System.Text.RegularExpressions.Regex SpaceIdShape =
@@ -182,7 +181,7 @@ public static class FcmTexts
             NewTransactions => $"new-tx-{Shaped(SpaceIdShape, Text(payload, "spaceId"), "all")}",
             "split" => $"split-{SplitKind(payload)}-{Shaped(SplitIdShape, Text(payload, "splitId"), "")}",
             "friend-request" or "friend-accept" or "space-invite" or "space-join" or "member-removed" or "member-role" or "test" => type,
-            AccountHeld => Text(payload, "kind") is "joined" or "attached" ? $"{AccountHeld}-{Text(payload, "kind")}" : null,
+            AccountHeld => Text(payload, "kind") is HeldJoined or HeldAttached ? $"{AccountHeld}-{Text(payload, "kind")}" : null,
             EventShared => SplitIdShape.IsMatch(Text(payload, "eventId")) ? $"{EventShared}-{Text(payload, "eventId")}" : EventShared,
             _ => null,
         };
@@ -211,7 +210,7 @@ public static class FcmTexts
         string Str(string name, string fallback) =>
             payload.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? fallback : fallback;
         string Social(string template) =>
-            template.Replace("{name}", Str("fromName", texts.Someone)).Replace("{space}", Str("spaceName", texts.ASpace));
+            template.Replace(NameSlot, Str(FromNameField, texts.Someone)).Replace("{space}", Str(SpaceNameField, texts.ASpace));
         string Role() => texts.Roles.GetValueOrDefault(Str("role", "")) ?? Str("role", "");
 
         var body = type switch
@@ -234,7 +233,7 @@ public static class FcmTexts
         if (body is null) return null;
         // #551: a notification about one space wears its name as the title — the lock screen already says
         // "munni" above it; the social ones name their space in the sentence
-        var spaceName = Str("spaceName", "").Trim();
+        var spaceName = Str(SpaceNameField, "").Trim();
         var title = (type is NewTransactions or "test") && spaceName.Length > 0 ? spaceName : "munni";
         return (title, body);
     }

@@ -574,6 +574,11 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             pending.Add(new ConnectorPendingTx { AccountRefId = account.Id, EntityId = row.EntityId });
             return;   // a pending row is a fact the bank may still withdraw: no opinion on it yet
         }
+        await ShowInSpacesAsync(account, row, batch, ct);
+    }
+
+    private async Task ShowInSpacesAsync(ConnectorAccountRef account, TransactionRow row, TransactionBatch batch, CancellationToken ct)
+    {
         if (!batch.SpacesOf.TryGetValue(account.Id, out var spaces)) batch.SpacesOf[account.Id] = spaces = await AttachedSpacesAsync(account, ct);
         foreach (var space in spaces)
         {

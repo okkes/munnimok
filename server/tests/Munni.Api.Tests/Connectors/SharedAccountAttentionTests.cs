@@ -139,7 +139,7 @@ public class SharedAccountAttentionTests(ConnectorApiFactory factory) : IClassFi
         Assert.Empty((await FeedHeadAsync(importer, registered!.FeedSpaceId)).Attention!);
     }
 
-    private async Task<string> PushEndpointAsync(HttpClient client, string tag)
+    private static async Task<string> PushEndpointAsync(HttpClient client, string tag)
     {
         var endpoint = $"https://fcm.googleapis.com/fcm/send/{tag}";
         Assert.True((await client.PostAsJsonAsync("/me/push-subscriptions", new Munni.Api.Push.SubscribeRequest(endpoint, "p", "a"))).IsSuccessStatusCode);

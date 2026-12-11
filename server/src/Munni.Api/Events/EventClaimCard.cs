@@ -16,24 +16,24 @@ public static partial class EventClaimCard
     // a real IBAN carries at least this many digits; prose that only starts like one does not
     private const int IbanDigits = 10;
 
-    private abstract record Shape;
+    private interface IShape { }
 
     // a value that names rows: kept as it came, a mask would break the id it is part of
-    private sealed record Id : Shape;
+    private sealed record Id : IShape;
 
-    private sealed record Value : Shape;
+    private sealed record Value : IShape;
 
-    private sealed record Fields(IReadOnlyDictionary<string, Shape> Of) : Shape;
+    private sealed record Fields(IReadOnlyDictionary<string, IShape> ByName) : IShape;
 
-    private sealed record Many(Shape Item) : Shape;
+    private sealed record Many(IShape Item) : IShape;
 
     private static readonly Id AnId = new();
     private static readonly Value AValue = new();
 
-    private static Fields Of(params (string Name, Shape Shape)[] fields) =>
+    private static Fields Of(params (string Name, IShape Shape)[] fields) =>
         new(fields.ToDictionary(f => f.Name, f => f.Shape, StringComparer.Ordinal));
 
-    private static Fields Values(params string[] names) => Of([.. names.Select(name => (name, (Shape)AValue))]);
+    private static Fields Values(params string[] names) => Of([.. names.Select(name => (name, (IShape)AValue))]);
 
     private static readonly Fields Category = Values("name", "nameKey", "icon", "color");
 
@@ -61,13 +61,13 @@ public static partial class EventClaimCard
         var fields = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         foreach (var (name, value) in op.Fields)
         {
-            if (Claim.Of.TryGetValue(name, out var shape) && Clean(value, shape) is (true, var node))
+            if (Claim.ByName.TryGetValue(name, out var shape) && Clean(value, shape) is (true, var node))
                 fields[name] = JsonSerializer.SerializeToElement(node);
         }
         return op with { Fields = fields };
     }
 
-    private static (bool Kept, JsonNode? Node) Clean(JsonElement value, Shape shape) => (value.ValueKind, shape) switch
+    private static (bool Kept, JsonNode? Node) Clean(JsonElement value, IShape shape) => (value.ValueKind, shape) switch
     {
         (JsonValueKind.Null, _) => (true, null),
         (JsonValueKind.String, Value) => (true, JsonValue.Create(Masked(value.GetString()!))),
@@ -82,7 +82,7 @@ public static partial class EventClaimCard
         var cleaned = new JsonObject();
         foreach (var property in value.EnumerateObject())
         {
-            if (fields.Of.TryGetValue(property.Name, out var shape) && Clean(property.Value, shape) is (true, var node))
+            if (fields.ByName.TryGetValue(property.Name, out var shape) && Clean(property.Value, shape) is (true, var node))
                 cleaned[property.Name] = node;
         }
         return cleaned;
