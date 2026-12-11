@@ -114,7 +114,7 @@ public static class AccountEndpoints
         return Results.Ok(links.Select(l => ToDto(l, names.GetValueOrDefault(l.AttachedBy))).ToList());
     }
 
-    private static async Task<IResult> Attach(string spaceId, AttachAccountRequest request, AppDbContext db, HttpContext http)
+    private static async Task<IResult> Attach(string spaceId, AttachAccountRequest request, AppDbContext db, Push.PushNotifier push, HttpContext http)
     {
         var me = http.GetUserId();
         var myRole = (await db.SpaceMembers.FirstOrDefaultAsync(m => m.SpaceId == spaceId && m.UserId == me))?.Role;
@@ -130,6 +130,8 @@ public static class AccountEndpoints
 
         var link = await db.SpaceAccountLinks.FirstOrDefaultAsync(l =>
             l.SpaceId == spaceId && l.FeedSpaceId == request.FeedSpaceId && l.AccountId == request.AccountId);
+        // a space the account was never in: its other holders are told where it shows now (q8)
+        var arrives = link is null && !await db.SpaceAccountLinks.AnyAsync(l => l.SpaceId == spaceId && l.FeedSpaceId == request.FeedSpaceId);
         if (link is null)
         {
             link = new SpaceAccountLink
@@ -164,7 +166,9 @@ public static class AccountEndpoints
             db.Entry(link).State = Microsoft.EntityFrameworkCore.EntityState.Detached;
             link = await db.SpaceAccountLinks.FirstAsync(l =>
                 l.SpaceId == spaceId && l.FeedSpaceId == request.FeedSpaceId && l.AccountId == request.AccountId);
+            arrives = false;
         }
+        if (arrives) await HolderNotices.AttachedAsync(db, push, link, me, http.RequestAborted);
         return Results.Ok(ToDto(link));
     }
 

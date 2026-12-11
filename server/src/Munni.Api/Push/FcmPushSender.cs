@@ -100,6 +100,41 @@ public static class FcmTexts
         },
     };
 
+    public const string AccountHeld = "account-held";
+
+    /// <summary>q8: someone else connected an account the receiver holds with their own sign-in, or showed it in a space</summary>
+    private static readonly Dictionary<string, Dictionary<string, string>> AccountHeldTexts = new()
+    {
+        ["en"] = new()
+        {
+            ["joined"] = "{name} connected {account} with their own bank sign-in and holds it too now",
+            ["attached"] = "{name} added {account} to \"{space}\"",
+            ["account"] = "an account",
+        },
+        ["nl"] = new()
+        {
+            ["joined"] = "{name} heeft {account} met een eigen bankaanmelding verbonden en houdt de rekening nu ook",
+            ["attached"] = "{name} heeft {account} toegevoegd aan \"{space}\"",
+            ["account"] = "een rekening",
+        },
+        ["tr"] = new()
+        {
+            ["joined"] = "{name}, {account} hesabını kendi banka girişiyle bağladı ve artık hesabın sahiplerinden biri",
+            ["attached"] = "{name}, {account} hesabını \"{space}\" alanına ekledi",
+            ["account"] = "bir hesap",
+        },
+    };
+
+    private static string? AccountHeldBody(JsonElement payload, string lang, string someone, string aSpace)
+    {
+        var texts = AccountHeldTexts.GetValueOrDefault(lang) ?? AccountHeldTexts["en"];
+        var kind = Text(payload, "kind");
+        if (kind is not ("joined" or "attached")) return null;
+        var template = texts[kind];
+        string Or(string name, string fallback) => Text(payload, name) is { Length: > 0 } value ? value : fallback;
+        return template.Replace("{name}", Or("fromName", someone)).Replace("{account}", Or("accountName", texts["account"])).Replace("{space}", Or("spaceName", aSpace));
+    }
+
     /// <summary>The sentence for a split event's notice, or null for a kind this build does not word.</summary>
     private static string? SplitBody(JsonElement payload, string lang, string someone)
     {
@@ -130,6 +165,7 @@ public static class FcmTexts
             NewTransactions => $"new-tx-{Shaped(SpaceIdShape, Text(payload, "spaceId"), "all")}",
             "split" => $"split-{SplitKind(payload)}-{Shaped(SplitIdShape, Text(payload, "splitId"), "")}",
             "friend-request" or "friend-accept" or "space-invite" or "space-join" or "member-removed" or "member-role" or "test" => type,
+            AccountHeld => Text(payload, "kind") is "joined" or "attached" ? $"{AccountHeld}-{Text(payload, "kind")}" : null,
             _ => null,
         };
     }
@@ -172,6 +208,7 @@ public static class FcmTexts
             "member-removed" => Social(texts.MemberRemoved),
             "member-role" => Social(texts.MemberRole).Replace("{role}", Role()),
             "split" => SplitBody(payload, lang, texts.Someone),
+            AccountHeld => AccountHeldBody(payload, lang, texts.Someone, texts.ASpace),
             "test" => texts.Test,
             _ => null,
         };
