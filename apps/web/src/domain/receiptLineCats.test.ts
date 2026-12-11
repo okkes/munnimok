@@ -169,7 +169,9 @@ describe('what the reader said, as the receipt keeps it', () => {
     const row = { items, lineCats: { '0': said(0, { s: 'cat', k: 'grocerySnacks', v: 'c1' }), '2': said(4, { s: 'none', v: 'c1' }) } };
     expect(answeredItems(row)?.map((item) => item.catId)).toEqual(['grocerySnacks', undefined, undefined]);
     expect(items[0].catId).toBe('c-old-custom');
-    expect(answeredItems({ items: [ITEMS[4]] })?.[0]).toBe(ITEMS[4]);
+    // nothing to show differently: the very same lines, so a screen has nothing to redraw
+    const plain = [ITEMS[0], ITEMS[4]];
+    expect(answeredItems({ items: plain, lineCats: { '1': said(4, { s: 'none', v: 'c1' }) } })).toBe(plain);
     expect(answeredItems({})).toBeUndefined();
   });
 });

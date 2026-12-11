@@ -156,9 +156,10 @@ export const readerOffers =
   };
 
 /** the lines as a screen shows them: each with the reader's key where it gave one, whatever an older build kept on the
- *  line. Shown only, never written back */
-export function answeredItems(receipt: LineCatsOf): ReceiptItem[] | undefined {
-  return receipt.items?.map((item, index) => {
+ *  line. Shown only, never written back; the same lines where nothing differs, so a screen redraws nothing */
+export function answeredItems(receipt: LineCatsOf): readonly ReceiptItem[] | undefined {
+  const items = receipt.items;
+  const shown = items?.map((item, index) => {
     const said = lineCatOf(receipt, index);
     const catId = said?.s === 'cat' ? said.k : undefined;
     if (item.catId === catId) return item;
@@ -167,4 +168,5 @@ export function answeredItems(receipt: LineCatsOf): ReceiptItem[] | undefined {
     else delete line.catId;
     return line;
   });
+  return shown?.every((line, index) => line === items?.[index]) ? items : shown;
 }
