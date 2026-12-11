@@ -143,8 +143,12 @@ function healOnceKnown(copyConfirmed: Promise<boolean>, cancelled: () => boolean
   return copyConfirmed
     .then(async (confirmed) => {
       if (cancelled()) return;
-      await measure('app.boot.heal', () => bootHeals(store, upkeep, confirmed), undefined, { parent: null });
-      if (confirmed) onConfirmed();
+      try {
+        await measure('app.boot.heal', () => bootHeals(store, upkeep, confirmed), undefined, { parent: null });
+      } finally {
+        // a heal that failed leaves the copy as confirmed as it was
+        if (confirmed) onConfirmed();
+      }
     })
     .catch(() => undefined);
 }
@@ -226,8 +230,12 @@ async function bootHeals(store: StorageBackend, upkeep: Repo, confirmed: boolean
   if (confirmed) await dropUnlinkedScopes(store);
   // the spaces of a shared event take each other's attaches and detaches; only on a confirmed copy, where a stale one
   // would let go of what another space attached since
+  // once a start it reads every picture a card names, so one a pass cut short never copied is copied after all
   const { followEvents } = await import('@/application/eventFollow');
-  if (confirmed) await followEvents(store, upkeep).catch((err: unknown) => reportError('eventFollow', err));
+  if (confirmed) await followEvents(store, upkeep, undefined, { checkFiles: true }).catch((err: unknown) => reportError('eventFollow', err));
+  // what an ended claim or picture held leaves the device, on any copy: nothing is written, only emptied here
+  const { stripGone } = await import('@/application/eventCard');
+  await stripGone(store).catch((err: unknown) => reportError('eventStrip', err));
 }
 
 async function startFirstSync(
@@ -293,6 +301,9 @@ function onEngineStatus(status: SyncStatus, store: StorageBackend, upkeep: Repo)
       // then the spaces of a shared event take what another space attached or let go of
       .then(() => import('@/application/eventFollow'))
       .then(({ followEventsAfterSync }) => followEventsAfterSync(store, upkeep))
+      // and a claim another space ended takes what it showed off this device
+      .then(() => import('@/application/eventCard'))
+      .then(({ stripGone }) => stripGone(store))
       .catch(() => undefined);
   }
 }
