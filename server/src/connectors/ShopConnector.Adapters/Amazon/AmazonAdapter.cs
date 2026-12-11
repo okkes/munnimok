@@ -116,7 +116,7 @@ public sealed class AmazonAdapter : IProviderAdapter
         if (!await page.FillAsync(_options.UsernameSelectors, username, _options.SelectorTimeoutMs, ct)
                 .ConfigureAwait(false))
         {
-            throw Missing("e-mail field", _options.UsernameSelectors);
+            throw await MissingAsync(page, "e-mail field", _options.UsernameSelectors, ct).ConfigureAwait(false);
         }
 
         // Amazon may ask for the credentials on two screens: probed so a one-page form still works.
@@ -127,28 +127,28 @@ public sealed class AmazonAdapter : IProviderAdapter
             // advancing the wizard submits the e-mail: latch first, or a lost lease requeues a login that reached Amazon
             ctx.CredentialSubmitted();
 
-            if (!await page.ClickAsync(_options.ContinueSelectors, _options.SelectorTimeoutMs, ct)
-                    .ConfigureAwait(false))
+            if (await FirstStepAsync(ctx, page, watcher, ct).ConfigureAwait(false) is FirstStep.Landed)
             {
-                throw Missing("continue button", _options.ContinueSelectors);
+                ctx.Progress(JobStep.Finalizing);
+                return Result();
             }
 
             if (!await page.FillAsync(_options.PasswordSelectors, password, _options.SelectorTimeoutMs, ct)
                     .ConfigureAwait(false))
             {
-                throw Missing("password field, on either the first or the second screen", _options.PasswordSelectors);
+                throw await MissingAsync(
+                    page, "password field, on either the first or the second screen", _options.PasswordSelectors, ct)
+                    .ConfigureAwait(false);
             }
         }
 
         // idempotent. After this a lost lease fails the job: a retried login locks an account and Amazon may have sent a code
         ctx.CredentialSubmitted();
 
-        if (!await page.ClickAsync(_options.SubmitSelectors, _options.SelectorTimeoutMs, ct).ConfigureAwait(false))
-        {
-            throw Missing("sign-in submit", _options.SubmitSelectors);
-        }
+        await ClickSubmitAsync(page, _options.SubmitSelectors, _options.PasswordSelectors, "sign-in submit", ct)
+            .ConfigureAwait(false);
 
-        await SettleAsync(ctx, page, watcher, ct).ConfigureAwait(false);
+        await SettleAsync(ctx, page, watcher, password, ct).ConfigureAwait(false);
 
         ctx.Progress(JobStep.Finalizing);
         return Result();
@@ -171,22 +171,44 @@ public sealed class AmazonAdapter : IProviderAdapter
         Landed,
 
         Unpassed,
+
+        /// the submit and the one Enter after it both left the password where it was typed: nothing was sent
+        Stalled,
+    }
+
+    private enum FirstStep
+    {
+        Password,
+
+        /// a wall after the address step was handed to the person, who finished the sign-in in the live view
+        Landed,
     }
 
     private sealed class SettleState
     {
+        /// kept for the one Enter a submit that did not take is given
+        public required string Password { get; init; }
+
+        public required DateTimeOffset SubmittedAt { get; set; }
+
         public bool ChallengeSeen { get; set; }
 
         public bool CodeAnswered { get; set; }
+
+        public bool Resubmitted { get; set; }
+
+        public bool CameBackEmpty { get; set; }
+
+        public bool Stalled { get; set; }
     }
 
     /// the last case is not invalid_credentials: guessing "wrong password" from silence is permanent, as it is never retried
-    internal async Task SettleAsync(
-        IJobContext ctx, ILoginPage page, IRedirectWaiter watcher, CancellationToken ct)
+    private async Task SettleAsync(
+        IJobContext ctx, ILoginPage page, IRedirectWaiter watcher, string password, CancellationToken ct)
     {
         var deadline = _time.GetUtcNow().AddSeconds(_options.LoginSettleSeconds);
         var poll = TimeSpan.FromSeconds(_options.RedirectPollSeconds);
-        var settle = new SettleState();
+        var settle = new SettleState { Password = password, SubmittedAt = _time.GetUtcNow() };
 
         while (true)
         {
@@ -195,7 +217,7 @@ public sealed class AmazonAdapter : IProviderAdapter
             var outcome = await SettleOnceAsync(ctx, page, watcher, poll, settle, ct).ConfigureAwait(false);
 
             if (outcome is SettleOutcome.Landed) return;
-            if (outcome is SettleOutcome.Unpassed) break;
+            if (outcome is SettleOutcome.Unpassed or SettleOutcome.Stalled) break;
 
             if (outcome is SettleOutcome.Restart)
             {
@@ -208,14 +230,191 @@ public sealed class AmazonAdapter : IProviderAdapter
 
         // the password out of the DOM before failing: the runner photographs a failed page and the redactor refuses while a secret
         // field holds content, which lost the one capture showing what the browser saw
+        if (settle.ChallengeSeen)
+        {
+            await page.ClearSecretsAsync(ct).ConfigureAwait(false);
+            throw ConnectorException.Blocked(
+                $"{ProviderId}: a challenge stood between the sign-in and the order list and was not passed");
+        }
+
+        throw await NoVerdictAsync(
+            page, $"the sign-in neither reached the order list nor stated an error{Why(settle)}", ct).ConfigureAwait(false);
+    }
+
+    private static string Why(SettleState settle) => settle switch
+    {
+        { Stalled: true } =>
+            "; the password stayed in its field after the submit and after one Enter in it, so nothing was sent",
+        { CameBackEmpty: true } =>
+            "; the password field came back empty, so a round trip happened without a verdict",
+        _ => string.Empty,
+    };
+
+    /// the step nobody has seen describes itself: which controls it draws, so the next failure names the one to press
+    private static async Task<ConnectorException> NoVerdictAsync(ILoginPage page, string what, CancellationToken ct)
+    {
+        // read before the password leaves the page: whether its field still held it is half the diagnosis
+        var diagnosis = await DiagnosisAsync(page, ct).ConfigureAwait(false);
         await page.ClearSecretsAsync(ct).ConfigureAwait(false);
 
-        throw settle.ChallengeSeen
-            ? ConnectorException.Blocked(
-                $"{ProviderId}: a challenge stood between the sign-in and the order list and was not passed")
-            : ConnectorException.ProviderChanged(
-                $"{ProviderId}: the sign-in neither reached the order list nor stated an error; " +
-                $"last url was '{page.Url}'");
+        return ConnectorException.ProviderChanged($"{ProviderId}: {what}; {diagnosis}");
+    }
+
+    private static async Task<ConnectorException> MissingAsync(
+        ILoginPage page, string what, IReadOnlyList<string> selectors, CancellationToken ct) =>
+        await NoVerdictAsync(page, $"no element for the {what}; tried [{string.Join(", ", selectors)}]", ct)
+            .ConfigureAwait(false);
+
+    // operator-only (the error detail never reaches the person): the path without host or query, and structure without values
+    private static async Task<string> DiagnosisAsync(ILoginPage page, CancellationToken ct)
+    {
+        var controls = await page.ControlsAsync(ct).ConfigureAwait(false);
+        return $"last path was '{PageControls.PathOf(page.Url)}'; drawn controls: {controls ?? "not readable"}";
+    }
+
+    /// by what the control is, never the document's first submit: on a password page that grew a passkey button,
+    /// that button was the first submit, and it opens a prompt nobody answers
+    private async Task ClickSubmitAsync(
+        ILoginPage page, IReadOnlyList<string> named, IReadOnlyList<string> field, string what, CancellationToken ct)
+    {
+        // the step's field is drawn already, so a control named for what it is shows at once or not at all
+        if (await page.ClickControlAsync(
+                new ControlSearch(named) { Avoid = _options.AvoidControlWords }, _options.PasswordProbeMs, ct)
+                .ConfigureAwait(false))
+        {
+            return;
+        }
+
+        var inForm = new ControlSearch(_options.FormSubmitSelectors) { InFormOf = field, Avoid = _options.AvoidControlWords };
+        if (await page.ClickControlAsync(inForm, _options.SelectorTimeoutMs, ct).ConfigureAwait(false)) return;
+
+        IReadOnlyList<string> tried = [.. named, .. _options.FormSubmitSelectors];
+        throw await MissingAsync(page, what, tried, ct).ConfigureAwait(false);
+    }
+
+    /// where the address step ended: the password step, a verdict the shop stated, a wall, or nothing anybody recognised
+    private async Task<FirstStep> FirstStepAsync(
+        IJobContext ctx, ILoginPage page, IRedirectWaiter watcher, CancellationToken ct)
+    {
+        await ClickSubmitAsync(page, _options.ContinueSelectors, _options.UsernameSelectors, "continue button", ct)
+            .ConfigureAwait(false);
+
+        var deadline = _time.GetUtcNow().AddMilliseconds(_options.SelectorTimeoutMs);
+        var probe = TimeSpan.FromMilliseconds(_options.ProbeMs);
+
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            if (await page.FindAsync(_options.PasswordSelectors, _options.PasswordProbeMs, ct).ConfigureAwait(false)
+                is not null)
+            {
+                return FirstStep.Password;
+            }
+
+            await ThrowIfClaimRefusedAsync(page, ct).ConfigureAwait(false);
+
+            var overdue = _time.GetUtcNow() >= deadline;
+            var faced = await FaceAddressWallAsync(ctx, page, watcher, overdue, ct).ConfigureAwait(false);
+
+            if (faced is SettleOutcome.Landed) return FirstStep.Landed;
+
+            if (faced is SettleOutcome.Restart)
+            {
+                deadline = _time.GetUtcNow().AddMilliseconds(_options.SelectorTimeoutMs);
+                continue;
+            }
+
+            if (overdue)
+            {
+                throw await MissingAsync(
+                    page, "password field, on either the first or the second screen", _options.PasswordSelectors, ct)
+                    .ConfigureAwait(false);
+            }
+
+            _ = await watcher.WaitAsync(probe, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// null while no wall stands; Landed when the person finished the sign-in, Restart when an answered picture came down
+    private async Task<SettleOutcome?> FaceAddressWallAsync(
+        IJobContext ctx, ILoginPage page, IRedirectWaiter watcher, bool overdue, CancellationToken ct)
+    {
+        // the address each pass, the markup once the step is overdue: ruling a wall's markup out costs seconds of probes
+        if (!overdue && !OnChallengePage(page)) return null;
+
+        var wall = await DetectWallAsync(page, ct).ConfigureAwait(false);
+        if (wall.Kind is CaptchaKind.None) return null;
+
+        var faced = await FaceWallAsync(ctx, page, watcher, wall, ct).ConfigureAwait(false);
+        return faced is SettleOutcome.Unpassed
+            ? throw ConnectorException.Blocked($"{ProviderId}: a challenge after the address step was not passed")
+            : faced;
+    }
+
+    /// statements the address step makes about itself; anything else is the password step or a wall
+    private async Task ThrowIfClaimRefusedAsync(ILoginPage page, CancellationToken ct)
+    {
+        // a stated verdict, not silence: the shop offers to CREATE an account, and that page is only ever read
+        if (Any(page.Url, _options.NoAccountUrlMarkers))
+        {
+            throw ConnectorException.InvalidCredentials(
+                $"{ProviderId}: the shop offers to create an account for this address, so it has none; " +
+                "nothing on that page was clicked");
+        }
+
+        if (await page.FindAsync(_options.ClaimErrorSelectors, _options.ProbeMs, ct).ConfigureAwait(false) is not null)
+        {
+            throw ConnectorException.InvalidCredentials(
+                $"{ProviderId}: the address step stated that the address or number is empty or not valid");
+        }
+
+        if (await page.FindAsync(_options.ShopErrorSelectors, _options.ProbeMs, ct).ConfigureAwait(false) is not null)
+        {
+            throw new ConnectorException(
+                ErrorCode.ProviderUnavailable,
+                $"{ProviderId}: the address step stated that something went wrong on the shop's side");
+        }
+
+        await ThrowIfPasskeyPromptAsync(page, ct).ConfigureAwait(false);
+    }
+
+    // never started on purpose: a passkey prompt means a press landed on the wrong control, and another press would not help
+    private async Task ThrowIfPasskeyPromptAsync(ILoginPage page, CancellationToken ct)
+    {
+        if (await page.FindAsync(_options.PasskeyErrorSelectors, _options.ProbeMs, ct).ConfigureAwait(false) is null) return;
+
+        throw await NoVerdictAsync(
+            page, "the page says a passkey prompt was started, so a press landed on the wrong control", ct)
+            .ConfigureAwait(false);
+    }
+
+    /// nothing moved yet: the typed password still in its drawn field means nothing left, an emptied one a round trip
+    /// that came back without a verdict
+    private async Task<SettleOutcome> SubmitTookAsync(ILoginPage page, SettleState settle, CancellationToken ct)
+    {
+        if (settle.CameBackEmpty || _time.GetUtcNow() < settle.SubmittedAt.AddSeconds(_options.SubmitTakesSeconds))
+        {
+            return SettleOutcome.Waiting;
+        }
+
+        var field = await page.FieldAsync(_options.PasswordSelectors, ct).ConfigureAwait(false);
+        if (field is FieldFill.Empty) settle.CameBackEmpty = true;
+        if (field is not FieldFill.Filled) return SettleOutcome.Waiting;
+
+        // once only: a second try at a password that did reach the shop can lock the account
+        if (settle.Resubmitted)
+        {
+            settle.Stalled = true;
+            return SettleOutcome.Stalled;
+        }
+
+        _ = await page.AnswerAsync(_options.PasswordSelectors, settle.Password, _options.SelectorTimeoutMs, ct)
+            .ConfigureAwait(false);
+
+        settle.Resubmitted = true;
+        settle.SubmittedAt = _time.GetUtcNow();
+        return SettleOutcome.Waiting;
     }
 
     private async Task<SettleOutcome> SettleOnceAsync(
@@ -263,7 +462,7 @@ public sealed class AmazonAdapter : IProviderAdapter
         if (settle.ChallengeSeen) return SettleOutcome.Waiting;
 
         var wall = await DetectWallAsync(page, ct).ConfigureAwait(false);
-        if (wall.Kind is CaptchaKind.None) return SettleOutcome.Waiting;
+        if (wall.Kind is CaptchaKind.None) return await SubmitTookAsync(page, settle, ct).ConfigureAwait(false);
 
         settle.ChallengeSeen = true;
         return await FaceWallAsync(ctx, page, watcher, wall, ct).ConfigureAwait(false);
@@ -280,13 +479,15 @@ public sealed class AmazonAdapter : IProviderAdapter
                 "this is a refusal by Amazon, not a credential problem");
         }
 
-        // the ONLY path that may report invalid_credentials
+        // with the address step's statements, the ONLY paths that may report invalid_credentials
         if (await page.FindAsync(_options.LoginErrorSelectors, _options.ProbeMs, ct).ConfigureAwait(false)
             is not null)
         {
             throw ConnectorException.InvalidCredentials(
                 $"{ProviderId}: the sign-in page stated a credential error");
         }
+
+        await ThrowIfPasskeyPromptAsync(page, ct).ConfigureAwait(false);
     }
 
     private async Task<CaptchaWall> DetectWallAsync(ILoginPage page, CancellationToken ct)

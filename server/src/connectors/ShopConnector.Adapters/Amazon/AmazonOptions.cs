@@ -314,20 +314,56 @@ public sealed record AmazonOptions
         "input[type='password']",
     ];
 
+    // by what the control is: the first step's continue lost its id (CONFIRMED) and kept its aria-labelledby
     public IReadOnlyList<string> ContinueSelectors { get; init; } =
     [
         "input#continue",
         "#continue input[type='submit']",
-        "input[type='submit'][aria-labelledby*='continue']",
+        "input[type='submit'][aria-labelledby='continue-announce']",
+        "input[type='submit'][aria-labelledby*='continue' i]",
+        "button[type='submit'][aria-labelledby*='continue' i]",
     ];
 
+    // UNCONFIRMED past the first entries: the password step has not been seen since it changed. A bare document-wide
+    // submit is never listed, as the first one in the document can be the passkey button beside the sign-in
     public IReadOnlyList<string> SubmitSelectors { get; init; } =
     [
         "input#signInSubmit",
         "#signInSubmit input[type='submit']",
+        "#auth-signin-button input[type='submit']",
+        "input[type='submit'][aria-labelledby='auth-signin-button-announce']",
+        "input[type='submit'][aria-labelledby*='signin' i]",
+        "button[type='submit'][aria-labelledby*='signin' i]",
+    ];
+
+    // the last resort for both steps, and only inside the form that holds the step's own field
+    public IReadOnlyList<string> FormSubmitSelectors { get; init; } =
+    [
+        ".a-button-primary input[type='submit']",
         "input[type='submit']",
         "button[type='submit']",
     ];
+
+    // in a control's or its wrapper's id, name or aria-labelledby: a passkey control opens a prompt nobody answers,
+    // and pressing it from an unwatched browser is never what the person asked for
+    public IReadOnlyList<string> AvoidControlWords { get; init; } = ["passkey", "webauthn"];
+
+    // the offer to create an account (CONFIRMED): the shop's statement that the address has none.
+    // Nothing on it is ever clicked, as its one button starts a registration
+    public IReadOnlyList<string> NoAccountUrlMarkers { get; init; } = ["/ax/claim/intent"];
+
+    // the first step's alerts, present but undrawn until they apply (CONFIRMED)
+    public IReadOnlyList<string> ClaimErrorSelectors { get; init; } =
+    [
+        "#invalid-email-alert",
+        "#invalid-phone-alert",
+        "#empty-claim-alert",
+    ];
+
+    public IReadOnlyList<string> ShopErrorSelectors { get; init; } = ["#error-alert"];
+
+    // a passkey prompt was started, which this adapter never does on purpose: the submit hit the wrong control
+    public IReadOnlyList<string> PasskeyErrorSelectors { get; init; } = ["#passkey-error-alert"];
 
     // narrow on purpose: only phrasings stating a CREDENTIAL failure.
     // invalid_credentials is never retried, so a false one is permanent
@@ -503,6 +539,10 @@ public sealed record AmazonOptions
     public int ProbeMs { get; init; } = 500;
 
     public int LoginSettleSeconds { get; init; } = 240;
+
+    // a submit that left answers within this, so the typed password still in its field after it means nothing was sent;
+    // short, as the click that did not take once cost a four-minute wait
+    public int SubmitTakesSeconds { get; init; } = 10;
 
     public int RedirectPollSeconds { get; init; } = 5;
 

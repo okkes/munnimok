@@ -497,6 +497,243 @@ public sealed class AmazonLoginTests
         Assert.Empty(page.Visited);
     }
 
+    private const string Address = "shopper@example.test";
+    private const string Secret = "made-up passphrase";
+    private const string ContinuePress = "input[aria-labelledby='continue-announce']";
+    private const string SignInPress = "input[aria-labelledby='auth-signin-button-announce']";
+
+    private static FakeJobContext Shopper(Func<Challenge, string>? answer = null) => new()
+    {
+        Inputs = new Dictionary<string, string>(StringComparer.Ordinal) { ["username"] = Address, ["password"] = Secret },
+        Answer = answer ?? (challenge => throw new InvalidOperationException($"unexpected challenge {challenge.Type}")),
+    };
+
+    private static (AmazonAdapter Adapter, StepClock Clock, ClockedWaiter Waiter) Clocked(AmazonOptions? options = null)
+    {
+        var clock = new StepClock(Now);
+        return (new AmazonAdapter(options ?? Options, clock), clock, new ClockedWaiter(clock));
+    }
+
+    private static AmazonHtmlPage AddressStep() => new(AmazonSignInPages.SignInUrl, AmazonSignInPages.AddressStep);
+
+    private static AmazonHtmlPage ToPasswordStep(string html = AmazonSignInPages.PasswordStep) =>
+        AddressStep().OnPress(ContinuePress, page => page.Open(AmazonSignInPages.ClaimUrl, html));
+
+    [Fact]
+    public void The_password_steps_first_submit_is_the_passkey_button_the_old_bare_fallback_pressed()
+    {
+        // what makes the tests below mean something: the document-wide first submit is not the sign-in
+        var dom = HtmlParser.Parse(AmazonSignInPages.PasswordStep);
+
+        Assert.Equal(
+            "auth-passkey-signin-button-announce",
+            HtmlQuery.First(dom, "input[type='submit']")?.Attribute("aria-labelledby"));
+
+        Assert.DoesNotContain(Options.SubmitSelectors, s => s is "input[type='submit']" or "button[type='submit']");
+    }
+
+    [Fact]
+    public async Task The_address_step_as_it_is_today_leads_to_the_sign_in_and_never_to_the_passkey_button_before_it()
+    {
+        var page = ToPasswordStep().OnPress(SignInPress, p => p.SignIn());
+        using var ctx = Shopper();
+        var (adapter, _, waiter) = Clocked();
+
+        await adapter.LoginAsync(ctx, page, waiter, CancellationToken.None);
+
+        // the undrawn autofill twin of the password field is passed over on the address step
+        string[] filled = ["input#ap_email_login", "input#ap_password"];
+        Assert.Equal(filled, page.Filled);
+
+        string[] pressed =
+        [
+            "click input[aria-labelledby=continue-announce]",
+            "click input[aria-labelledby=auth-signin-button-announce]",
+        ];
+        Assert.Equal(pressed, page.Pressed);
+
+        // the address step's webauthn inputs and undrawn alerts are no wall
+        Assert.Empty(ctx.Asked);
+        Assert.True(ctx.CredentialWasSubmitted);
+    }
+
+    [Fact]
+    public async Task A_passkey_button_named_like_the_sign_in_is_passed_over_even_where_it_comes_first()
+    {
+        var page = ToPasswordStep().OnPress(SignInPress, p => p.SignIn());
+        using var ctx = Shopper();
+        var (adapter, _, waiter) = Clocked(Options with
+        {
+            SubmitSelectors = ["input[type='submit'][aria-labelledby*='signin' i]"],
+        });
+
+        await adapter.LoginAsync(ctx, page, waiter, CancellationToken.None);
+
+        Assert.Equal("click input[aria-labelledby=auth-signin-button-announce]", page.Pressed[^1]);
+    }
+
+    [Fact]
+    public async Task Where_nothing_names_the_sign_in_the_submit_inside_the_password_form_is_pressed()
+    {
+        // first in the document: another form's submit, then a passkey button whose wrapper alone says what it is
+        var page = ToPasswordStep(AmazonSignInPages.UnnamedPasswordStep)
+            .OnPress("form[name='signIn'] > input[type='submit']", p => p.SignIn());
+
+        using var ctx = Shopper();
+        var (adapter, _, waiter) = Clocked();
+
+        await adapter.LoginAsync(ctx, page, waiter, CancellationToken.None);
+
+        Assert.Equal("click input.a-button-input", page.Pressed[^1]);
+        Assert.DoesNotContain(page.Pressed, p => p.Contains("nav-search", StringComparison.Ordinal));
+        Assert.DoesNotContain(page.Pressed, p => p.Contains("a-autoid-0", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_submit_that_did_not_take_gets_one_Enter_in_the_password_field_within_seconds()
+    {
+        // the sign-in's click moves nothing; the form still answers Enter in its own field
+        var page = ToPasswordStep().OnPress("#ap_password", p => p.SignIn());
+        using var ctx = Shopper();
+        var (adapter, clock, waiter) = Clocked();
+
+        await adapter.LoginAsync(ctx, page, waiter, CancellationToken.None);
+
+        Assert.Equal("enter input#ap_password", page.Pressed[^1]);
+        Assert.Single(page.Pressed, p => p.StartsWith("enter", StringComparison.Ordinal));
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), $"took {clock.Elapsed}");
+    }
+
+    /// asserted whole: the next failure on the live step is read from this sentence, so every part of it is the contract
+    [Fact]
+    public async Task Nothing_taking_fails_in_seconds_naming_the_drawn_controls_and_never_a_value_or_a_text()
+    {
+        var page = ToPasswordStep();
+        using var ctx = Shopper();
+        var (adapter, clock, waiter) = Clocked();
+
+        var error = await Assert.ThrowsAsync<ConnectorException>(
+            () => adapter.LoginAsync(ctx, page, waiter, CancellationToken.None));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+        Assert.Equal(
+            "amazon-nl: the sign-in neither reached the order list nor stated an error; "
+            + "the password stayed in its field after the submit and after one Enter in it, so nothing was sent; "
+            + "last path was '/ax/claim'; drawn controls: "
+            + "input[type=submit][aria-labelledby=auth-passkey-signin-button-announce] in form auth-password-form, "
+            + "input[type=password]#ap_password[name=password] in form auth-password-form (filled), "
+            + "input[type=submit][aria-labelledby=auth-signin-button-announce] in form auth-password-form",
+            error.Detail);
+
+        foreach (var never in new[] { Address, Secret, "Inloggen", "Wijzigen", "toegangssleutel", "arb", "www.", "?" })
+        {
+            Assert.DoesNotContain(never, error.Detail, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // one Enter, never a third press of anything, and minutes earlier than the settle budget
+        Assert.Single(page.Pressed, p => p.StartsWith("enter", StringComparison.Ordinal));
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), $"took {clock.Elapsed}");
+
+        // the photograph of the failed page is only possible once the password left it
+        Assert.Equal(string.Empty, page.ValueOf("#ap_password"));
+    }
+
+    [Fact]
+    public async Task A_password_field_that_came_back_empty_is_never_submitted_again()
+    {
+        // a round trip that brought the same step back without a word: a second try could lock the account
+        var page = ToPasswordStep().OnPress(SignInPress, p => p.Open(AmazonSignInPages.ClaimUrl, AmazonSignInPages.PasswordStep));
+        using var ctx = Shopper();
+        var (adapter, clock, waiter) = Clocked(Options with { LoginSettleSeconds = 60 });
+
+        var error = await Assert.ThrowsAsync<ConnectorException>(
+            () => adapter.LoginAsync(ctx, page, waiter, CancellationToken.None));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+        Assert.Contains("the password field came back empty", error.Detail, StringComparison.Ordinal);
+        Assert.Contains("#ap_password[name=password] in form auth-password-form (empty)", error.Detail, StringComparison.Ordinal);
+
+        Assert.Single(page.Pressed, p => p.Contains("auth-signin-button-announce", StringComparison.Ordinal));
+        Assert.DoesNotContain(page.Pressed, p => p.StartsWith("enter", StringComparison.Ordinal));
+
+        // no verdict is guessed early: the budget is waited out as before
+        Assert.True(clock.Elapsed >= TimeSpan.FromSeconds(60), $"took {clock.Elapsed}");
+    }
+
+    [Fact]
+    public async Task A_passkey_prompt_means_the_press_hit_the_wrong_control_and_fails_at_once()
+    {
+        var page = ToPasswordStep().OnPress(SignInPress, p => p.Reveal("#passkey-error-alert"));
+        using var ctx = Shopper();
+        var (adapter, clock, waiter) = Clocked();
+
+        var error = await Assert.ThrowsAsync<ConnectorException>(
+            () => adapter.LoginAsync(ctx, page, waiter, CancellationToken.None));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+        Assert.Contains("passkey prompt was started", error.Detail, StringComparison.Ordinal);
+        Assert.Contains("drawn controls: input[type=submit]", error.Detail, StringComparison.Ordinal);
+
+        Assert.DoesNotContain(page.Pressed, p => p.StartsWith("enter", StringComparison.Ordinal));
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(Options.SubmitTakesSeconds), $"took {clock.Elapsed}");
+    }
+
+    [Fact]
+    public async Task An_address_without_an_account_is_a_stated_credential_error_and_the_offer_to_create_one_is_never_pressed()
+    {
+        var page = AddressStep().OnPress(ContinuePress, p => p.Open(AmazonSignInPages.IntentUrl, AmazonSignInPages.IntentStep));
+        using var ctx = Shopper();
+        var (adapter, _, waiter) = Clocked();
+
+        var error = await Assert.ThrowsAsync<ConnectorException>(
+            () => adapter.LoginAsync(ctx, page, waiter, CancellationToken.None));
+
+        Assert.Equal(ErrorCode.InvalidCredentials, error.Code);
+
+        string[] onlyTheContinue = ["click input[aria-labelledby=continue-announce]"];
+        Assert.Equal(onlyTheContinue, page.Pressed);
+    }
+
+    [Theory]
+    [InlineData("#invalid-email-alert", ErrorCode.InvalidCredentials)]
+    [InlineData("#invalid-phone-alert", ErrorCode.InvalidCredentials)]
+    [InlineData("#empty-claim-alert", ErrorCode.InvalidCredentials)]
+    [InlineData("#error-alert", ErrorCode.ProviderUnavailable)]
+    [InlineData("#passkey-error-alert", ErrorCode.ProviderChanged)]
+    public async Task What_the_address_step_draws_is_its_verdict(string alert, ErrorCode expected)
+    {
+        var page = AddressStep().OnPress(ContinuePress, p => p.Reveal(alert));
+        using var ctx = Shopper();
+        var (adapter, _, waiter) = Clocked();
+
+        var error = await Assert.ThrowsAsync<ConnectorException>(
+            () => adapter.LoginAsync(ctx, page, waiter, CancellationToken.None));
+
+        Assert.Equal(expected, error.Code);
+        Assert.Single(page.Pressed);
+    }
+
+    [Fact]
+    public async Task A_puzzle_after_the_address_step_goes_to_the_person_through_the_live_view()
+    {
+        var page = AddressStep().OnPress(ContinuePress, p => p.Open(AmazonSignInPages.WallUrl, AmazonSignInPages.Wall));
+        using var ctx = Shopper(_ =>
+        {
+            page.SignIn();
+            return string.Empty;
+        });
+
+        var (adapter, _, waiter) = Clocked();
+
+        await adapter.LoginAsync(ctx, page, waiter, CancellationToken.None);
+
+        Assert.Equal(ChallengeType.LiveView, Assert.Single(ctx.Asked).Type);
+
+        // nobody typed the password into the puzzle's page: the person finished the sign-in in the live view
+        string[] onlyTheAddress = ["input#ap_email_login"];
+        Assert.Equal(onlyTheAddress, page.Filled);
+    }
+
     private static Dictionary<string, string> Credentials() => new(StringComparer.Ordinal)
     {
         ["username"] = "j.devries@example.nl",
