@@ -107,10 +107,11 @@ var receiptAiKey = builder.Configuration["ReceiptAi:ApiKey"];
 var receiptAiEnabled = !string.IsNullOrEmpty(receiptAiKey);
 builder.Services.AddSingleton<ReceiptReadCounts>();
 builder.Services.AddSingleton<ReaderCatalogSource>();
+builder.Services.AddSingleton<ReaderUsage>();
 if (receiptAiEnabled)
 {
     builder.Services.AddSingleton<IReceiptReader>(services => new ClaudeReceiptReader(
-        new Anthropic.AnthropicClient { ApiKey = receiptAiKey }, services.GetRequiredService<ILogger<ClaudeReceiptReader>>()));
+        new Anthropic.AnthropicClient { ApiKey = receiptAiKey }, services.GetRequiredService<ILogger<ClaudeReceiptReader>>(), services.GetRequiredService<ReaderUsage>()));
 }
 
 var imageSearchEnabled = !string.IsNullOrEmpty(builder.Configuration["ImageSearch:BraveKey"]);

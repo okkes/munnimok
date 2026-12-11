@@ -65,7 +65,7 @@ public static class ReceiptReadEndpoints
     {
         // mapped without a key too, so the portal can say the reader is off
         var admin = app.MapGroup("/admin").RequireAuthorization(AdminScope.Policy);
-        admin.MapGet("/receipt-reading", async (AppDbContext db, ReceiptReadCounts counts, IServiceProvider services, CancellationToken ct) =>
+        admin.MapGet("/receipt-reading", async (AppDbContext db, ReceiptReadCounts counts, ReaderUsage usage, IServiceProvider services, CancellationToken ct) =>
             Results.Ok(new
             {
                 enabled,
@@ -75,6 +75,7 @@ public static class ReceiptReadEndpoints
                 dailyPerUser = await LimitAsync(db, DailyLimitKey, DefaultDailyPerUser, ct),
                 monthlyCap = await LimitAsync(db, MonthlyCapKey, DefaultMonthlyCap, ct),
                 readThisMonth = await MonthCountAsync(db, counts.MonthKey, ct),
+                usage = usage.Rows(),
             }));
         admin.MapPut("/receipt-reading", SaveSettingsAsync);
 
