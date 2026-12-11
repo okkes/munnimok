@@ -226,6 +226,24 @@ async function followOnce(store: StorageBackend, repo: Repo, only: ReadonlySet<s
 let running = false;
 const PULLED_KEY = 'eventFollowPulled';
 
+/** one pass at a time on a device: the passes after a write and after a sync round read what the other may be writing */
+async function alone<T>(busy: T, pass: () => Promise<T>): Promise<T> {
+  if (running) return busy;
+  running = true;
+  try {
+    return await pass();
+  } finally {
+    running = false;
+  }
+}
+
+/** right after a local write: false when another pass was running, so the caller tries again */
+export const followEventsNow = (store: StorageBackend, repo: Repo): Promise<boolean> =>
+  alone(false, async () => {
+    await followEvents(store, repo);
+    return true;
+  });
+
 /** what a sync round can have changed for the pass: the cursors of the spaces in shared events, their feeds and the
  *  events' scopes */
 async function pulledState(store: StorageBackend): Promise<string> {
@@ -242,16 +260,12 @@ async function pulledState(store: StorageBackend): Promise<string> {
 }
 
 /** after a sync round that ended idle: what another space or device did reaches this one's spaces */
-export async function followEventsAfterSync(store: StorageBackend, repo: Repo): Promise<number> {
-  if (running) return 0;
-  running = true;
-  try {
+export function followEventsAfterSync(store: StorageBackend, repo: Repo): Promise<number> {
+  return alone(0, async () => {
     const pulled = await pulledState(store);
     if (pulled === '' || (await store.metaGet(PULLED_KEY))?.value === pulled) return 0;
     const changed = await followEvents(store, repo);
     await store.metaPut(PULLED_KEY, pulled);
     return changed;
-  } finally {
-    running = false;
-  }
+  });
 }

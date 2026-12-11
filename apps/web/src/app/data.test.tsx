@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setOidcSignIn } from '@/app/authToken';
 import { useBootStep } from '@/app/bootStep';
@@ -13,6 +13,8 @@ import { DexieBackend } from '@/db/backend';
 import { writeTxTransform } from '@/db/joined';
 import { defaultAccountId, retireDefaultAccounts } from '@/application/defaultAccounts';
 import { settlePristineLoans } from '@/application/loanBalance';
+import { saveEvent, shareEvent } from '@/application/eventStore';
+import { DEMO_SPACE_ID } from '@/db/seed';
 import { wasDeviceDisconnected } from '@/features/auth/deviceDisconnected';
 import { mirrorTxId } from '@/domain/feedIds';
 import type { Op } from '@/sync/merge';
@@ -421,4 +423,52 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
       await other.store.destroy();
     }
   }, 20_000);
+});
+
+describe('DataProvider: a write that changes what a shared event holds reaches the event’s other spaces while the app is open', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+  });
+
+  it('a payment created with a shared event chosen in the form shows in the event’s other space without a restart', async () => {
+    renderApp('/events');
+    await screen.findByTestId('screen-events', {}, { timeout: 8000 });
+    await bootChain();
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('seed-picnic'), { trackOutbox: false });
+    await seedRepo.upsert('space', 'family', 'family', { name: 'Family', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await saveEvent(seedRepo, DEMO_SPACE_ID, 'ev-picnic', { name: 'Park picnic' });
+    await shareEvent(seedRepo, 'ev-picnic', 'family');
+    seed.close();
+    cleanup();
+
+    const app = renderApp('/transactions');
+    await screen.findByTestId('tx-list', {}, { timeout: 8000 });
+    // the start's own pass is over: what follows is the form's write alone
+    await bootChain();
+    fireEvent.click(screen.getByTestId('tx-add'));
+    await screen.findByTestId('txform-save');
+    fireEvent.click(await screen.findByTestId('txform-account'));
+    fireEvent.click(await screen.findByTestId('txform-account-demo_main'));
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '12,50' } });
+    fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Picnic basket' } });
+    fireEvent.click(screen.getByTestId('txform-event'));
+    fireEvent.click(await screen.findByTestId('txform-event-ev-picnic'));
+    await waitFor(() => expect(screen.getByTestId('txform-event').textContent).toContain('Park picnic'));
+    fireEvent.click(screen.getByTestId('txform-save'));
+
+    const db = new MunniDB('munni_demo');
+    try {
+      const claimed = async () => (await db.eventTxs.toArray()).find((claim) => claim.deleted === 0 && claim.title === 'Picnic basket');
+      await waitFor(async () => expect((await claimed())?.claimSpaceId).toBe(DEMO_SPACE_ID), { timeout: 8000 });
+      const claim = (await claimed())!;
+      await app.router.navigate({ to: '/events/$eventId', params: { eventId: 'ev-picnic' }, search: { space: 'family' } as never });
+      expect((await screen.findByTestId(`eventdetail-other-${claim.id}`, {}, { timeout: 8000 })).textContent).toContain('Picnic basket');
+      expect(screen.getByTestId(`eventdetail-other-space-${claim.id}`).textContent).toBe('Demo');
+    } finally {
+      db.close();
+    }
+  }, 30_000);
 });
