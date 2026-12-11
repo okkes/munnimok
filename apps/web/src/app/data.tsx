@@ -668,6 +668,14 @@ export function useData(): DataContextValue {
   return ctx;
 }
 
+/** a part of a screen that lists another of the person's spaces reads it as that space does: its categories, events and
+ *  account names; the active space itself does not change */
+export function SpaceLens({ spaceId, children }: Readonly<{ spaceId: string; children: ReactNode }>) {
+  const ctx = useData();
+  const value = useMemo(() => ({ ...ctx, spaceId }), [ctx, spaceId]);
+  return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
+}
+
 // one module-level listener; the identity it wipes follows the active DataProvider
 let revokedWipeIdentity: Identity | null = null;
 

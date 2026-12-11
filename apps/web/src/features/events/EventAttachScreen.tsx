@@ -2,17 +2,22 @@ import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { useLang } from '@/i18n';
-import { useData } from '@/app/data';
-import { useCanEdit } from '@/app/useCanEdit';
-import { useEventSpaces, useEvents, useSharedClaims } from '@/application/events';
+import { SpaceLens, useData } from '@/app/data';
+import { useCanEdit, useSpaceRoles } from '@/app/useCanEdit';
+import { sharedClaimsOf, useEventSpaces, useEvents, useSharedClaims } from '@/application/events';
+import type { EventSpaceName } from '@/application/events';
+import { eventsOfSpace } from '@/application/eventStore';
 import { logActivity } from '@/application/activity';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import { setUnitsEvent } from '@/application/eventAttach';
 import type { UnitPick } from '@/application/eventAttach';
+import type { StorageBackend } from '@/db/backend';
+import { visibleTransactions } from '@/db/joined';
+import type { Repo } from '@/db/repo';
 import type { EventRow, EventTxRow, TxSplit } from '@/db/types';
-import { heldElsewhere, unitOfPart, wholeUnit } from '@/domain/eventClaims';
+import { heldElsewhere, unitOfPart, unitRef, wholeUnit } from '@/domain/eventClaims';
 import { eventNetText, isEventMoney, suggestableTxs } from '@/domain/events';
 import { filterTxs } from '@/domain/txFilter';
 import { partNetCents } from '@/domain/reimbursement';
@@ -23,6 +28,8 @@ import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { MoreRows, PAGE_ROWS } from '@/ui/MoreRows';
+import { Chip } from '@/ui/primitives';
+import { ScrollRow } from '@/ui/ScrollRow';
 import { SearchField } from '@/ui/SearchField';
 import { TxRow } from '@/ui/TxRow';
 import { TxPartRow } from '@/ui/TxPartRow';
@@ -68,6 +75,275 @@ function heldPicks(txs: readonly SpaceTx[] | undefined, claims: readonly EventTx
   return out;
 }
 
+/** what one pick adds: the unit it is (a payment two spaces show is one unit), and its amount in its space's currency */
+interface PickFacts {
+  ref: string;
+  cents: number;
+  currency: string;
+}
+
+/** per space, its picks by pick key: a pick under another space's chip is that space's */
+type Picks = ReadonlyMap<string, ReadonlyMap<string, PickFacts>>;
+
+function factsOf(tx: SpaceTx, key: string, currency: string): PickFacts | undefined {
+  const entries = partEntries(tx);
+  if (entries.length <= 1) {
+    const unit = wholeUnit(tx);
+    return unit && { ref: unitRef(tx.id, unit.key), cents: -tx.amountCents, currency };
+  }
+  const entry = entries.find((e) => partPickKey(tx.id, e.idx) === key);
+  const unit = entry && unitOfPart(tx, entry.idx);
+  if (!entry || !unit) return undefined;
+  const sign = tx.amountCents < 0 ? -1 : 1;
+  return { ref: unitRef(tx.id, unit.key), cents: -(sign * partNetCents(entry.part)), currency };
+}
+
+const keysOfTx = (tx: SpaceTx): string[] => {
+  const entries = partEntries(tx);
+  return entries.length > 1 ? entries.map((e) => partPickKey(tx.id, e.idx)) : [tx.id];
+};
+
+function factsOfKeys(txs: readonly SpaceTx[], keys: ReadonlySet<string>, currency: string): Map<string, PickFacts> {
+  const out = new Map<string, PickFacts>();
+  for (const tx of txs) {
+    for (const key of keysOfTx(tx)) {
+      const facts = keys.has(key) ? factsOf(tx, key, currency) : undefined;
+      if (facts) out.set(key, facts);
+    }
+  }
+  return out;
+}
+
+/** what the picks of every space come to: a payment picked under two chips counts once, and an amount in another
+ *  currency than the space looked from is left out of the total */
+function pickedSum(picks: Picks, from: string, held: ReadonlyMap<string, string>, currency: string): { n: number; cents: number } {
+  const seen = new Set<string>();
+  let cents = 0;
+  for (const [spaceId, ofSpace] of picks) {
+    for (const [key, facts] of ofSpace) {
+      if ((spaceId === from && held.has(key)) || seen.has(facts.ref)) continue;
+      seen.add(facts.ref);
+      if (facts.currency === currency) cents += facts.cents;
+    }
+  }
+  return { n: seen.size, cents };
+}
+
+/** the unit keys of one payment its picks name; a unit already in the event (another space's attach reached it) is
+ *  left as it is */
+function unitKeysOf(tx: SpaceTx, wanted: (key: string) => boolean, eventId: string): string[] {
+  const entries = partEntries(tx);
+  // #143: multi-part rows attach part by part; the container stays bare
+  if (entries.length > 1) {
+    return entries.filter((e) => wanted(partPickKey(tx.id, e.idx)) && (e.part.eventId ?? tx.eventId) !== eventId).flatMap((e) => unitOfPart(tx, e.idx)?.key ?? []);
+  }
+  const unit = wanted(tx.id) && tx.eventId !== eventId ? wholeUnit(tx) : undefined;
+  return unit ? [unit.key] : [];
+}
+
+/** the units a space's picks put into the event, read from the space's payments as they stand now */
+function unitPicksOf(txs: readonly SpaceTx[], keys: ReadonlySet<string>, held: ReadonlyMap<string, string>, eventId: string): UnitPick[] {
+  const wanted = (key: string) => keys.has(key) && !held.has(key);
+  return txs.flatMap((tx) => {
+    const unitKeys = unitKeysOf(tx, wanted, eventId);
+    return unitKeys.length > 0 ? [{ tx, keys: unitKeys }] : [];
+  });
+}
+
+/** each space's picks go in as that space's own word, exactly as an attach made in that space, with its history line */
+async function attachPicks(store: StorageBackend, repo: Repo, event: EventRow, picks: Picks, order: readonly string[]): Promise<void> {
+  const claims = await sharedClaimsOf(store, event.id);
+  for (const spaceId of order) {
+    const keys = new Set(picks.get(spaceId)?.keys() ?? []);
+    if (keys.size === 0) continue;
+    const txs = await visibleTransactions(store, spaceId);
+    const n = await setUnitsEvent(repo, unitPicksOf(txs, keys, heldPicks(txs, claims, spaceId), event.id), event.id);
+    if (n > 0) await logActivity(store, repo, spaceId, 'txLink', `${event.name} +${n}`);
+  }
+}
+
+/** the spaces whose payments the picker offers: the one it is opened from, then the event's other spaces this person
+ *  holds and may write. Someone who only reads the space they look from adds nothing here, from any space */
+export function pickerSpaces(linked: readonly EventSpaceName[], held: ReadonlySet<string>, canWrite: (spaceId: string) => boolean, here: string): EventSpaceName[] {
+  const writable = linked.filter((space) => held.has(space.spaceId) && canWrite(space.spaceId));
+  return writable.some((space) => space.spaceId === here) ? writable : [];
+}
+
+interface LookedSpace {
+  txs: SpaceTx[];
+  events: EventRow[];
+  currency: string;
+}
+
+/** the payments, events and currency of the space the list shows: undefined until that very space's are read */
+function useLookedSpace(from: string): LookedSpace | undefined {
+  const { store, spaceId } = useData();
+  const txs = useSpaceTransactions();
+  const events = useEvents();
+  const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
+  const other = useQuery(
+    store,
+    async () => {
+      if (from === spaceId) return null;
+      const [rows, ofSpace, row] = await Promise.all([visibleTransactions(store, from), eventsOfSpace(store, from), store.get('space', from)]);
+      return { from, txs: rows, events: ofSpace, currency: row?.currency ?? 'EUR' };
+    },
+    [from, spaceId],
+  );
+  if (from !== spaceId) return other?.from === from ? other : undefined;
+  return txs && events ? { txs, events, currency: space?.currency ?? 'EUR' } : undefined;
+}
+
+/** the event's spaces whose payments may be added, as the app's pressed-button picks: a filter of the list, not a step */
+function SpaceChips({ spaces, current, onPick }: Readonly<{ spaces: readonly EventSpaceName[]; current: string; onPick: (spaceId: string) => void }>) {
+  const { t } = useLang();
+  return (
+    <ScrollRow testId="eventpick-spaces" className="mb-2">
+      {spaces.map((space) => (
+        <Chip key={space.spaceId} selected={space.spaceId === current} onClick={() => onPick(space.spaceId)} testId={`eventpick-space-${space.spaceId}`}>
+          {space.name ?? t('events.share.anotherSpace')}
+        </Chip>
+      ))}
+    </ScrollRow>
+  );
+}
+
+interface PickListProps {
+  rows: readonly SpaceTx[];
+  eventId: string;
+  mode: 'range' | 'all';
+  picked: ReadonlySet<string>;
+  held: ReadonlyMap<string, string>;
+  /** the events of the space the rows are listed from */
+  events: readonly EventRow[];
+  money: (cents: number) => string;
+  spaceNameOf: (spaceId: string) => string;
+  filtered: boolean;
+  onToggle: (tx: SpaceTx, key: string) => void;
+  onPeek: (peek: { tx: SpaceTx; key: string; part?: TxSplit }) => void;
+}
+
+function PickList({ rows, eventId, mode, picked, held, events, money, spaceNameOf, filtered, onToggle, onPeek }: Readonly<PickListProps>) {
+  const { t } = useLang();
+  return (
+    <div className="divide-y divide-line-2 rounded-card border border-line bg-surface px-3 py-1" data-testid="eventpick-list">
+      {rows.flatMap((tx) =>
+        // #143: a split offers its parts, never the container; #570: a tap on a row peeks at it, the box picks
+        offeredKeys(tx, eventId, mode).map(({ key, part, ordinal }) => {
+          const checked = picked.has(key);
+          const sign = tx.amountCents < 0 ? -1 : 1;
+          const elsewhere = otherEventOf(tx, part, eventId, events);
+          const heldBy = held.get(key);
+          return (
+            <div key={key} className="flex items-center gap-2">
+              <button
+                data-testid={part ? `eventpick-${tx.id}-part-${key.slice(tx.id.length + 1)}` : `eventpick-${tx.id}`}
+                aria-label={tx.merchant}
+                aria-pressed={checked}
+                disabled={!!heldBy}
+                onClick={() => onToggle(tx, key)}
+                className={`m-tap ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
+                  checked ? 'border-accent bg-accent text-white' : 'border-line bg-surface'
+                } ${heldBy ? 'opacity-40' : ''}`}
+              >
+                {checked && <Icon name="check" size={12} />}
+              </button>
+              <div className="min-w-0 flex-1">
+                {part ? (
+                  <TxPartRow tx={tx} part={part} index={ordinal ?? 0} amountText={money(sign * partNetCents(part))} onClick={() => onPeek({ tx, key, part })} showDate />
+                ) : (
+                  <TxRow tx={tx} showDate hideCategory={false} onClick={() => onPeek({ tx, key })} />
+                )}
+                {elsewhere && (
+                  <span className="-mt-1.5 block truncate pb-1.5 pl-[3.25rem] text-[11px] text-ink-4" data-testid={`eventpick-elsewhere-${key}`}>
+                    {t('events.inOther', { name: elsewhere.name })}
+                  </span>
+                )}
+                {heldBy && (
+                  <span className="-mt-1.5 block pb-1.5 pl-[3.25rem] text-[11px] leading-snug text-ink-3" data-testid={`eventpick-held-${key}`}>
+                    {t('events.other.heldPick', { space: spaceNameOf(heldBy) })}
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        }),
+      )}
+      {rows.length === 0 && (
+        <p className="px-1 py-3 text-[12px] text-ink-4" data-testid="eventpick-empty">
+          {t(filtered ? 'tx.emptyFiltered' : 'events.pickEmpty')}
+        </p>
+      )}
+    </div>
+  );
+}
+
+interface PickerSpaces {
+  /** none, or the space looked from and the event's other spaces this person may write */
+  chips: EventSpaceName[];
+  /** the space whose payments are listed */
+  from: string;
+  choose: (spaceId: string) => void;
+  nameOf: (spaceId: string) => string;
+}
+
+function usePickerSpaces(eventId: string): PickerSpaces {
+  const { t } = useLang();
+  const { store, repo, spaceId } = useData();
+  const eventSpaces = useEventSpaces(eventId);
+  // the roles as the server last named them: a role named anew takes a chip away, or gives one, at once
+  const roles = useSpaceRoles();
+  const held = useQuery(store, async () => new Set((await store.allRows('space')).filter((row) => row.deleted === 0).map((row) => row.id)), []);
+  const [chosen, choose] = useState(spaceId);
+  const chips = pickerSpaces(eventSpaces ?? [], held ?? new Set(), (id) => roles[id] !== 'reader' && repo.canWrite(id), spaceId);
+  const nameOf = (id: string): string => eventSpaces?.find((one) => one.spaceId === id)?.name ?? t('events.share.anotherSpace');
+  return { chips, from: chips.some((chip) => chip.spaceId === chosen) ? chosen : spaceId, choose, nameOf };
+}
+
+interface PickState {
+  picked: Picks;
+  /** the picks of the space listed that may go in */
+  here: ReadonlySet<string>;
+  total: { n: number; cents: number };
+  setHere: (next: ReadonlyMap<string, PickFacts>) => void;
+  toggle: (tx: SpaceTx, key: string) => void;
+}
+
+/** the picks of every space, each space's seeded at render time the moment its suggestions exist so rows and checks land
+ *  in one commit and no tap slips in between; later emissions never re-seed (LoanMatchSheet lesson). The add list
+ *  starts empty */
+function usePicks(from: string, suggestions: readonly SpaceTx[] | undefined, held: ReadonlyMap<string, string>, mode: 'range' | 'all', currencies: { listed: string; here: string }): PickState {
+  const [picked, setPicked] = useState<Picks>(() => new Map());
+  if (suggestions && !picked.has(from)) {
+    const seed = mode === 'range' ? factsOfKeys(suggestions, new Set(suggestionKeysOf([...suggestions])), currencies.listed) : new Map<string, PickFacts>();
+    setPicked(new Map(picked).set(from, seed));
+  }
+  const ofFrom = picked.get(from) ?? new Map<string, PickFacts>();
+  const setHere = (next: ReadonlyMap<string, PickFacts>) => setPicked(new Map(picked).set(from, next));
+  return {
+    picked,
+    here: new Set([...ofFrom.keys()].filter((key) => !held.has(key))),
+    total: pickedSum(picked, from, held, currencies.here),
+    setHere,
+    toggle: (tx, key) => {
+      const next = new Map(ofFrom);
+      const facts = factsOf(tx, key, currencies.listed);
+      if (next.has(key)) next.delete(key);
+      else if (facts) next.set(key, facts);
+      setHere(next);
+    },
+  };
+}
+
+function PeekToggle({ picked, held, onToggle }: Readonly<{ picked: boolean; held: boolean; onToggle: () => void }>) {
+  const { t } = useLang();
+  return (
+    <Button className="w-full" variant={picked ? 'outline' : undefined} data-testid="eventpick-peek-toggle" disabled={held} onClick={onToggle}>
+      {t(picked ? 'events.peekDeselect' : 'events.peekSelect')}
+    </Button>
+  );
+}
+
 export function EventAddScreen() {
   return <EventAttachScreen mode="all" />;
 }
@@ -80,11 +356,10 @@ export function EventAttachScreen({ mode = 'range' }: Readonly<{ mode?: 'range' 
   const { store, repo, spaceId } = useData();
   const { eventId } = useParams({ strict: false }) as { eventId: string };
   const events = useEvents();
-  const txs = useSpaceTransactions();
   const sharedClaims = useSharedClaims();
-  const eventSpaces = useEventSpaces(eventId);
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
-  const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
+  const { chips, from, choose, nameOf } = usePickerSpaces(eventId);
+  const looked = useLookedSpace(from);
   const [attaching, setAttaching] = useState(false);
   const [query, setQuery] = useState('');
   const [shownRows, setShownRows] = useState(PAGE_ROWS);
@@ -98,73 +373,43 @@ export function EventAttachScreen({ mode = 'range' }: Readonly<{ mode?: 'range' 
     if (events && !event) void navigate({ to: '/events', replace: true });
   }, [events, event, navigate]);
   const currency = space?.currency ?? 'EUR';
+  const listedCurrency = looked?.currency ?? currency;
   const { fmt } = useDisplayMoney();
-  const money = (cents: number) => fmt(cents, currency);
 
   const suggestions = useMemo(() => {
-    if (!event || !txs) return undefined;
-    return mode === 'range' ? suggestableTxs(txs, event.id, event.from, event.to) : addableTxs(txs, event.id);
-  }, [event, txs, mode]);
-  // the search only narrows what is LISTED: picks a later search hides still attach
+    if (!event || !looked) return undefined;
+    return mode === 'range' ? suggestableTxs(looked.txs, event.id, event.from, event.to) : addableTxs(looked.txs, event.id);
+  }, [event, looked, mode]);
+  // the search only narrows what is LISTED: picks a later search or another space's chip hides still attach
   const listed = useMemo(
     () => (suggestions && mode === 'all' && query ? filterTxs(suggestions, { query }) : suggestions),
     [suggestions, mode, query],
   );
   // a part another space's different split leaves no room for is listed, says so, and is never picked
-  const held = useMemo(() => heldPicks(suggestions, sharedClaims?.get(eventId), spaceId), [suggestions, sharedClaims, eventId, spaceId]);
-  // seeded at render time the moment suggestions exist (null = not yet) so rows and checks land in one commit and no tap
-  // slips in between; later emissions never re-seed (LoanMatchSheet lesson). The add list starts empty.
-  if (picked === null && suggestions) setPicked(new Set(mode === 'range' ? suggestionKeysOf(suggestions) : []));
-  const pickedSet: ReadonlySet<string> = new Set([...(picked ?? [])].filter((key) => !held.has(key)));
+  const held = useMemo(() => heldPicks(suggestions, sharedClaims?.get(eventId), from), [suggestions, sharedClaims, eventId, from]);
+  const picks = usePicks(from, suggestions, held, mode, { listed: listedCurrency, here: currency });
 
   if (!event) return <div className="h-full" data-testid="screen-event-attach" />;
 
   const allKeys = suggestionKeysOf(suggestions).filter((key) => !held.has(key));
-  const spaceNameOf = (id: string): string => eventSpaces?.find((one) => one.spaceId === id)?.name ?? t('events.share.anotherSpace');
-  const shown = mode === 'all' ? (listed ?? []).slice(0, shownRows) : (listed ?? []);
-  const remaining = (listed ?? []).length - shown.length;
-  const togglePick = (id: string) => {
-    const next = new Set(pickedSet);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setPicked(next);
+  const all = listed ?? [];
+  const shown = mode === 'all' ? all.slice(0, shownRows) : all;
+  const pickSpace = (id: string) => {
+    choose(id);
+    setShownRows(PAGE_ROWS);
+    scrollRef.current?.scrollTo?.({ top: 0 });
   };
 
   const attachPicked = async () => {
     setAttaching(true);
     try {
-      const picks: UnitPick[] = [];
-      for (const tx of suggestions ?? []) {
-        // #143: multi-part rows attach part by part; the container stays bare
-        const entries = partEntries(tx);
-        const keys =
-          entries.length > 1
-            ? entries.filter((e) => pickedSet.has(partPickKey(tx.id, e.idx))).flatMap((e) => unitOfPart(tx, e.idx)?.key ?? [])
-            : [pickedSet.has(tx.id) ? wholeUnit(tx)?.key : undefined].filter((key): key is string => !!key);
-        if (keys.length > 0) picks.push({ tx, keys });
-      }
-      const n = await setUnitsEvent(repo, picks, event.id);
-      if (n > 0) void logActivity(store, repo, spaceId, 'txLink', `${event.name} +${n}`);
+      await attachPicks(store, repo, event, picks.picked, chips.length > 0 ? chips.map((chip) => chip.spaceId) : [spaceId]);
       // replace, not push: back from the detail then leaves the event instead of re-opening the picker
       void navigate({ to: '/events/$eventId', params: { eventId: event.id }, replace: true });
     } finally {
       setAttaching(false);
     }
   };
-
-  const pickedTotal = (suggestions ?? []).reduce((sum, tx) => {
-    const entries = partEntries(tx);
-    if (entries.length > 1) {
-      const sign = tx.amountCents < 0 ? -1 : 1;
-      return (
-        sum +
-        entries
-          .filter((e) => pickedSet.has(partPickKey(tx.id, e.idx)))
-          .reduce((inner, e) => inner + -(sign * partNetCents(e.part)), 0)
-      );
-    }
-    return sum + (pickedSet.has(tx.id) ? -tx.amountCents : 0);
-  }, 0);
 
   return (
     <div className="m-fade flex h-full flex-col" data-testid="screen-event-attach">
@@ -177,6 +422,12 @@ export function EventAttachScreen({ mode = 'range' }: Readonly<{ mode?: 'range' 
         }
       />
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-5 pb-6">
+        {chips.length > 1 && <SpaceChips spaces={chips} current={from} onPick={pickSpace} />}
+        {from !== spaceId && (
+          <p className="mb-2 px-1 text-[12px] leading-snug text-ink-3" data-testid="eventpick-from-line">
+            {t('events.pickFrom', { space: nameOf(from) })}
+          </p>
+        )}
         {mode === 'all' ? (
           <div className="mb-2">
             <SearchField
@@ -192,97 +443,55 @@ export function EventAttachScreen({ mode = 'range' }: Readonly<{ mode?: 'range' 
         ) : (
           <SelectAllRow
             total={allKeys.length}
-            selected={pickedSet.size}
-            onChange={(next) => setPicked(next ? new Set(allKeys) : new Set())}
+            selected={picks.here.size}
+            onChange={(next) => picks.setHere(next ? factsOfKeys(suggestions ?? [], new Set(allKeys), listedCurrency) : new Map())}
             testId="eventpick-all"
             className="mb-2"
           />
         )}
-        <div className="divide-y divide-line-2 rounded-card border border-line bg-surface px-3 py-1" data-testid="eventpick-list">
-          {shown.flatMap((tx) =>
-            // #143: a split offers its parts, never the container; #570: a tap on a row peeks at it, the box picks
-            offeredKeys(tx, event.id, mode).map(({ key, part, ordinal }) => {
-              const checked = pickedSet.has(key);
-              const sign = tx.amountCents < 0 ? -1 : 1;
-              const elsewhere = otherEventOf(tx, part, event.id, events ?? []);
-              const heldBy = held.get(key);
-              return (
-                <div key={key} className="flex items-center gap-2">
-                  <button
-                    data-testid={part ? `eventpick-${tx.id}-part-${key.slice(tx.id.length + 1)}` : `eventpick-${tx.id}`}
-                    aria-label={tx.merchant}
-                    aria-pressed={checked}
-                    disabled={!!heldBy}
-                    onClick={() => togglePick(key)}
-                    className={`m-tap ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
-                      checked ? 'border-accent bg-accent text-white' : 'border-line bg-surface'
-                    } ${heldBy ? 'opacity-40' : ''}`}
-                  >
-                    {checked && <Icon name="check" size={12} />}
-                  </button>
-                  <div className="min-w-0 flex-1">
-                    {part ? (
-                      <TxPartRow
-                        tx={tx}
-                        part={part}
-                        index={ordinal ?? 0}
-                        amountText={money(sign * partNetCents(part))}
-                        onClick={() => setPeek({ tx, key, part })}
-                        showDate
-                      />
-                    ) : (
-                      <TxRow tx={tx} showDate hideCategory={false} onClick={() => setPeek({ tx, key })} />
-                    )}
-                    {elsewhere && (
-                      <span className="-mt-1.5 block truncate pb-1.5 pl-[3.25rem] text-[11px] text-ink-4" data-testid={`eventpick-elsewhere-${key}`}>
-                        {t('events.inOther', { name: elsewhere.name })}
-                      </span>
-                    )}
-                    {heldBy && (
-                      <span className="-mt-1.5 block pb-1.5 pl-[3.25rem] text-[11px] leading-snug text-ink-3" data-testid={`eventpick-held-${key}`}>
-                        {t('events.other.heldPick', { space: spaceNameOf(heldBy) })}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              );
-            }),
-          )}
-          {shown.length === 0 && (
-            <p className="px-1 py-3 text-[12px] text-ink-4" data-testid="eventpick-empty">
-              {t(query ? 'tx.emptyFiltered' : 'events.pickEmpty')}
-            </p>
-          )}
-        </div>
-        {remaining > 0 && <MoreRows rootRef={scrollRef} remaining={remaining} onMore={showMore} testId="eventpick-more" />}
+        {/* the rows name their categories, events and accounts as the space they are listed from does */}
+        <SpaceLens spaceId={from}>
+          <PickList
+            rows={shown}
+            eventId={event.id}
+            mode={mode}
+            picked={picks.here}
+            held={held}
+            events={looked?.events ?? []}
+            money={(cents) => fmt(cents, listedCurrency)}
+            spaceNameOf={nameOf}
+            filtered={!!query}
+            onToggle={picks.toggle}
+            onPeek={setPeek}
+          />
+        </SpaceLens>
+        {all.length > shown.length && <MoreRows rootRef={scrollRef} remaining={all.length - shown.length} onMore={showMore} testId="eventpick-more" />}
       </div>
       <div className="shrink-0 border-t border-line-2 bg-bg px-5 pt-3 pb-[max(16px,env(safe-area-inset-bottom))]">
         <ReadOnlyNote className="mb-2" testId="eventpick-readonly-note" />
-        <Button className="w-full" data-testid="eventpick-attach" disabled={attaching || pickedSet.size === 0 || !canEdit} onClick={() => void attachPicked()}>
-          {t('events.attachPicked', { n: pickedSet.size, amount: eventNetText(pickedTotal, currency, fmt) })}
+        <Button className="w-full" data-testid="eventpick-attach" disabled={attaching || picks.total.n === 0 || !canEdit} onClick={() => void attachPicked()}>
+          {t('events.attachPicked', { n: picks.total.n, amount: eventNetText(picks.total.cents, currency, fmt) })}
         </Button>
       </div>
-      <TxPeekSheet
-        tx={peek?.tx ?? null}
-        part={peek?.part}
-        onClose={() => setPeek(null)}
-        action={
-          peek && (
-            <Button
-              className="w-full"
-              variant={pickedSet.has(peek.key) ? 'outline' : undefined}
-              data-testid="eventpick-peek-toggle"
-              disabled={held.has(peek.key)}
-              onClick={() => {
-                togglePick(peek.key);
-                setPeek(null);
-              }}
-            >
-              {t(pickedSet.has(peek.key) ? 'events.peekDeselect' : 'events.peekSelect')}
-            </Button>
-          )
-        }
-      />
+      <SpaceLens spaceId={from}>
+        <TxPeekSheet
+          tx={peek?.tx ?? null}
+          part={peek?.part}
+          onClose={() => setPeek(null)}
+          action={
+            peek && (
+              <PeekToggle
+                picked={picks.here.has(peek.key)}
+                held={held.has(peek.key)}
+                onToggle={() => {
+                  picks.toggle(peek.tx, peek.key);
+                  setPeek(null);
+                }}
+              />
+            )
+          }
+        />
+      </SpaceLens>
     </div>
   );
 }
