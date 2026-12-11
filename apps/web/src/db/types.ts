@@ -601,6 +601,30 @@ export interface ReceiptItem {
   /** #567: what came off this very line (negative), as the shop states it — `totalCents` is the line before it */
   discountCents?: number;
   discountLabel?: string;
+  /** what `qty` measures; absent = a count of pieces, so 0.75 of a weighed product never reads as 0.75 items */
+  unit?: 'kg' | 'g' | 'l' | 'ml';
+  /** the shop's own id for the product, the same in every order: a name alone is no identity across people */
+  productId?: string;
+}
+
+/** the reader's answer for one line of a receipt — one answer for every space that reads it */
+export interface LineCat {
+  /** `lineMark` of the line it was said for: a line the shop rewrote since must not keep another line's answer */
+  of: string;
+  /** cat: a predefined key; none: no predefined category fits; na: needs none of its own; failed: asked, no valid
+   *  answer — a missing answer is never taken for "none fits" */
+  s: 'cat' | 'none' | 'na' | 'failed';
+  /** a predefined key, never a space's own id: what it stands for in a space is munni's to resolve */
+  k?: string;
+  /** a discount's lines (places in `items`), or 'r' for the whole receipt; absent = nobody could tell */
+  off?: number[] | 'r';
+  /** the reader catalogue it was said against: "none fits" holds only for that one */
+  v: string;
+  /** failed: tries so far and the last one (ISO), so retries back off and stop */
+  n?: number;
+  at?: string;
+  /** 1 = the answer known for this product, not read from this receipt */
+  c?: 1;
 }
 
 /** #538: the split a payment was added to, by the name it had then */
@@ -684,6 +708,9 @@ export interface ReceiptRow extends SyncEnvelope {
   /** the category lists (by `readerListKey`, newest first) every '' in `itemCats` was said for: under another list
    *  those names are asked again. Absent = said before lists were told apart */
   itemCatsFor?: string[];
+  /** the reader's answer per line, by the line's place in `items`: apart from `items`, which the shop's next fetch
+   *  rewrites, and the same in every space, so no space asks again */
+  lineCats?: Record<string, LineCat>;
 }
 
 export type ConnectorSessionState =
@@ -820,7 +847,7 @@ export interface ReceiptLinkRow extends SyncEnvelope {
 /** a link read together with the receipt it names: what every screen draws */
 export interface LinkedReceipt
   extends ReceiptLinkRow,
-    Pick<ReceiptRow, 'source' | 'instanceId' | 'date' | 'totalCents' | 'merchant' | 'items' | 'reconciled' | 'currency' | 'imageId' | 'moreImageIds' | 'payment' | 'documents'> {
+    Pick<ReceiptRow, 'source' | 'instanceId' | 'date' | 'totalCents' | 'merchant' | 'items' | 'lineCats' | 'reconciled' | 'currency' | 'imageId' | 'moreImageIds' | 'payment' | 'documents'> {
   receipt: ReceiptRow;
 }
 

@@ -166,6 +166,7 @@ export const joinReceipt = (link: ReceiptLinkRow, stored: ReceiptRow, receipt = 
   totalCents: receipt.totalCents,
   merchant: receipt.merchant,
   items: receipt.items,
+  lineCats: receipt.lineCats,
   reconciled: receipt.reconciled,
   currency: receipt.currency,
   imageId: receipt.imageId,
