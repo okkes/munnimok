@@ -822,6 +822,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'merge.deleteOldBody': '{name} hesabının {n} gizli kopyası kalıcı olarak silinir. Bir alanın hâlâ üzerinde emeği olan kopya, o emek taşınana kadar kalır. Bu geri alınamaz.',
   'merge.deleteOldOnlyBringer': 'Eski verileri yalnızca {name} hesabını munni’ye getiren kişi silebilir.',
   'merge.deleteOldDone': '{n} eski kopya silindi; bir alanın üzerinde emeği olan {kept} kopya tutuldu.',
+  'merge.lowScore': 'İki hesabın da kapsadığı günlerdeki {n} ödemeden yalnızca {pairs} tanesi aynı ödeme. Bunlar pekâlâ iki ayrı hesap olabilir: birleştirmeden önce adlara ve numaralara bak.',
   'devices.title': 'Cihazlar',
   'devices.rowSub': 'Bu hesabın oturum açtığı yerler — istediğinizi ayırın',
   'security.title': 'İki adımlı doğrulama',

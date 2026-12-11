@@ -159,6 +159,37 @@ describe('Merge into…', () => {
     expect((await read((db) => db.accountLinks.get('link-1'), USER_TEST_DB))?.accountId).toBe('file-1');
   }, 40_000);
 
+  it('by hand, without an IBAN: the pick and the plan name each account by its number; a score near zero warns, Merge stays', async () => {
+    const first = renderApp('/accounts');
+    await screen.findByTestId('accounts-space-head-demo_space', {}, WAIT);
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('merge-low'), { trackOutbox: false });
+    const pot = { type: 'savings' as const, currency: 'EUR', balanceCents: 0, source: 'connector' as const, provider: 'stand-in-bank' };
+    await repo.upsert('account', 'feed-pot-a', 'pot-a', { ...pot, name: 'Pot one', maskedNumber: '**** 1111' });
+    await repo.upsert('account', 'feed-pot-b', 'pot-b', { ...pot, name: 'Pot two', maskedNumber: '**** 2222' });
+    for (const [i, day] of ['2026-05-04', '2026-05-11', '2026-05-18', '2026-05-25', '2026-06-01'].entries()) {
+      const raw = { date: day, merchant: 'SHOP', currency: 'EUR', needsReview: 1 as const };
+      await repo.upsert('transaction', 'feed-pot-a', `pa-${i}`, { ...raw, accountId: 'pot-a', amountCents: -100 - i });
+      await repo.upsert('transaction', 'feed-pot-b', `pb-${i}`, { ...raw, accountId: 'pot-b', amountCents: -900 - i });
+    }
+    db.close();
+    first.unmount();
+    renderApp('/accounts');
+
+    fireEvent.click(await screen.findByTestId('account-row-pot-b', {}, WAIT));
+    fireEvent.click(await screen.findByTestId('attach-merge', {}, WAIT));
+    const choice = await screen.findByTestId('merge-pick-pot-a', {}, WAIT);
+    expect(choice.textContent).toContain('**** 1111');
+    await waitFor(() => expect(screen.getByTestId('merge-pick-overlap-pot-a').textContent).toContain('0 in both · 3 only here · 3 only there'), WAIT);
+    fireEvent.click(choice);
+
+    await screen.findByTestId('merge-plan', {}, WAIT);
+    expect(screen.getByTestId('merge-stays').textContent).toContain('**** 1111');
+    expect(screen.getByTestId('merge-goes').textContent).toContain('**** 2222');
+    expect((await screen.findByTestId('merge-low-score', {}, WAIT)).textContent).toContain('Only 0 of the 3 payments');
+    expect((screen.getByTestId('merge-go') as HTMLButtonElement).disabled).toBe(false);
+  }, 40_000);
+
   it('q1 reads a source: a connection counts while one of this person’s connections fetched it lately', () => {
     const now = Date.parse('2026-06-20T12:00:00Z');
     const account = (over: Partial<AccountRow>) => ({ source: 'connector', provider: 'p', connectionId: 'c1', lastSyncedAt: '2026-06-20T00:00:00Z', ...over }) as AccountRow;

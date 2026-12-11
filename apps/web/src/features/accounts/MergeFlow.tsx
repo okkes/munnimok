@@ -9,6 +9,7 @@ import type { OldDataRemoved } from '@/application/rowReplace';
 import type { AccountRow, TransactionRow } from '@/db/types';
 import { useQuery } from '@/db/useQuery';
 import { UNCOVERED_AFTER_MS } from '@/domain/accountCoverage';
+import { verdictOf } from '@/domain/sameAccount';
 import { isOpenBanking } from '@/features/connectors/BankPickerSheet';
 import { useCatalogue } from '@/features/connectors/useCatalogue';
 import { useLang } from '@/i18n';
@@ -32,7 +33,7 @@ export interface MergeSearch {
   merged?: string;
 }
 
-const KIND_KEYS: Record<SourceKind, TranslationKey> = {
+export const KIND_KEYS: Record<SourceKind, TranslationKey> = {
   openBanking: 'merge.kind.openBanking',
   connector: 'merge.kind.connector',
   ended: 'merge.kind.ended',
@@ -77,6 +78,12 @@ function useMergeSteps() {
     leave: () => router.history.go(-Math.max(1, depth)),
   };
 }
+
+/** an account without an IBAN is told apart by the number it states: a masked card number, a file's own reference */
+const numberLine = (account: AccountRow): string => {
+  const number = account.iban ?? account.maskedNumber;
+  return number ? ` · ${number}` : '';
+};
 
 function TxLine({ tx }: Readonly<{ tx: TransactionRow }>) {
   const { lang } = useLang();
@@ -147,7 +154,7 @@ function PickSheet({ start, held, sideOf }: Readonly<{ start: GlobalAccount | un
                   <span className="block truncate text-[14px] text-ink">{side.account.name}</span>
                   <span className="block truncate text-[11px] text-ink-3">
                     {t(KIND_KEYS[side.kind])}
-                    {side.account.iban ? ` · ${side.account.iban}` : ''}
+                    {numberLine(side.account)}
                   </span>
                   <OverlapLine overlap={overlaps?.get(side.account.id)} testId={`merge-pick-overlap-${side.account.id}`} />
                 </span>
@@ -167,7 +174,10 @@ function SideCard({ side, label, testId }: Readonly<{ side: MergeSide; label: st
     <div className="min-w-0 flex-1 rounded-card border border-line bg-surface px-4 py-3" data-testid={testId}>
       <span className="m-cap block text-[10px] text-ink-4">{label}</span>
       <span className="block truncate text-[14px] font-semibold text-ink">{side.account.name}</span>
-      <span className="block truncate text-[11px] text-ink-3">{t(KIND_KEYS[side.kind])}</span>
+      <span className="block truncate text-[11px] text-ink-3">
+        {t(KIND_KEYS[side.kind])}
+        {numberLine(side.account)}
+      </span>
     </div>
   );
 }
@@ -305,6 +315,22 @@ function PlanDetails({ plan, staying, setFrom }: Readonly<{ plan: MergePlan; sta
   );
 }
 
+/** a score near zero says so before the merge: the two may well be different accounts (the merge stays possible) */
+function LowScore({ oldId, stayId }: Readonly<{ oldId: string; stayId: string }>) {
+  const { t } = useLang();
+  const { store } = useData();
+  const score = useQuery(store, async () => overlapOfAccounts(store, oldId, stayId), [oldId, stayId]);
+  if (!score?.overlap) return null;
+  const here = score.pairs + score.onlyHere;
+  const there = score.pairs + score.onlyThere;
+  if (verdictOf({ pairs: score.pairs, here, there }, 1) !== 'apart') return null;
+  return (
+    <p className="rounded-card bg-warning-soft px-3 py-2 text-[12px] text-ink" data-testid="merge-low-score">
+      {t('merge.lowScore', { pairs: score.pairs, n: Math.min(here, there) })}
+    </p>
+  );
+}
+
 /** step 2: which one stays, how they overlap, the cut-over day; merge, or walk the differences first */
 function PlanSheet({ choices }: Readonly<{ choices: Choices }>) {
   const { t } = useLang();
@@ -322,6 +348,7 @@ function PlanSheet({ choices }: Readonly<{ choices: Choices }>) {
           <RunNotes run={run} plan={plan} />
           {!run.outcome && (
             <>
+              <LowScore oldId={plan.old.id} stayId={plan.stay.id} />
               <Button data-testid="merge-go" disabled={run.busy} onClick={() => void start({ oldAccountId: plan.old.id, stayAccountId: plan.stay.id, from: plan.from })}>
                 {t('merge.go')}
               </Button>

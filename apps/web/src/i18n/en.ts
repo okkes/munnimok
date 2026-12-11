@@ -820,6 +820,7 @@ export const en = {
   'merge.deleteOldBody': 'The {n} hidden copies from {name} go for good. A copy a space still holds work on stays until that work has moved. This cannot be undone.',
   'merge.deleteOldOnlyBringer': 'Only the person who brought {name} to munni can delete its old data.',
   'merge.deleteOldDone': '{n} old copies deleted; {kept} kept while a space still holds work on them.',
+  'merge.lowScore': 'Only {pairs} of the {n} payments in the days both accounts cover are the same payment. These may well be two different accounts: check the names and numbers before you merge.',
   'devices.title': 'Devices',
   'devices.rowSub': 'Where this account is signed in — disconnect any of them',
   'security.title': 'Two-step verification',
