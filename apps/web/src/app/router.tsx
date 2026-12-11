@@ -55,6 +55,7 @@ const EventsScreen = lazyScreen(() => import('@/features/events/EventsScreen'), 
 const EventDetailScreen = lazyScreen(() => import('@/features/events/EventDetailScreen'), 'EventDetailScreen');
 const EventAttachScreen = lazyScreen(() => import('@/features/events/EventAttachScreen'), 'EventAttachScreen');
 const EventAddScreen = lazyScreen(() => import('@/features/events/EventAttachScreen'), 'EventAddScreen');
+const EventPaymentScreen = lazyScreen(() => import('@/features/events/EventPaymentScreen'), 'EventPaymentScreen');
 const GoalsScreen = lazyScreen(() => import('@/features/goals/GoalsScreen'), 'GoalsScreen');
 const GoalDetailScreen = lazyScreen(() => import('@/features/goals/GoalDetailScreen'), 'GoalDetailScreen');
 const GoalCashOutScreen = lazyScreen(() => import('@/features/goals/GoalCashOutScreen'), 'GoalCashOutScreen');
@@ -326,6 +327,16 @@ const eventDetailRoute = createRoute({
 // #144: attaching is a full screen, not a sheet
 const eventAttachRoute = createRoute({ getParentRoute: () => appRoute, path: '/events/$eventId/attach', component: EventAttachScreen });
 const eventAddRoute = createRoute({ getParentRoute: () => appRoute, path: '/events/$eventId/add', component: EventAddScreen });
+// another space's payment in a shared event, read-only; an enlarged receipt picture is a step of its own
+const eventPaymentRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/events/$eventId/payment/$claimId',
+  component: EventPaymentScreen,
+  validateSearch: (search: Record<string, unknown>): { picture?: string } => {
+    const picture = searchText(search.picture);
+    return picture ? { picture } : {};
+  },
+});
 const goalsRoute = createRoute({ getParentRoute: () => appRoute, path: '/goals', component: GoalsScreen });
 const goalDetailRoute = createRoute({ getParentRoute: () => appRoute, path: '/goals/$goalId', component: GoalDetailScreen });
 const goalCashOutRoute = createRoute({ getParentRoute: () => appRoute, path: '/goals/$goalId/cashout', component: GoalCashOutScreen });
@@ -473,6 +484,7 @@ export const routeTree = rootRoute.addChildren([
     eventDetailRoute,
     eventAttachRoute,
     eventAddRoute,
+    eventPaymentRoute,
     goalsRoute,
     goalDetailRoute,
     goalCashOutRoute,

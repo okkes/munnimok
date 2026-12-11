@@ -746,7 +746,8 @@ describe('Events (demo identity)', () => {
     expect(from.textContent).toContain('From Family');
     expect(from.textContent).toMatch(/€25[.,]00/);
     expect(screen.getByTestId('eventdetail-cat-transport').textContent).toMatch(/€40[.,]00/);
-    // the other spaces' rows are plain: nothing in them opens yet
+    // another space's row is one door, with nothing else to press inside it
+    expect(screen.getByTestId(`eventdetail-other-${fuel}`).tagName).toBe('BUTTON');
     expect(screen.getByTestId(`eventdetail-other-${fuel}`).querySelector('button, a')).toBeNull();
 
     fireEvent.click(from);
@@ -1071,4 +1072,109 @@ describe('Events (demo identity)', () => {
       { timeout: 5000 },
     );
   }, 15_000);
+});
+
+describe('another space’s payment in a shared event opens read-only (demo identity)', () => {
+  const E = 'ev-lake';
+  const SCOPE = eventScopeId(E);
+  const FUEL = eventTxId(E, 'tx-fuel', '2500#0', 'family');
+  const PICTURE = 'file-harbour-receipt';
+  const PHOTO = 'data:image/jpeg;base64,aGFyYm91cg==';
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+  });
+
+  /** the event shared between Demo and Family, Family's payment in it as Family's writers wrote it: this device holds
+   *  none of Family's own rows, only what the event holds */
+  async function seedFamilyClaim(write: (repo: Repo) => Promise<void> = async () => undefined) {
+    renderApp('/events');
+    await screen.findByTestId('screen-events');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('family-writer'), { trackOutbox: false });
+    await saveEvent(repo, DEMO_SPACE_ID, E, { name: 'Lake weekend' });
+    await repo.upsert('eventSpace', SCOPE, eventSpaceId(E, 'family'), { eventId: E, linkedSpaceId: 'family', spaceName: 'Family' });
+    await repo.upsert('eventTx', SCOPE, FUEL, {
+      eventId: E, txId: 'tx-fuel', key: '2500#0', claimSpaceId: 'family', home: 'family', txAbsCents: 2_500, absCents: 2_500, at: '2026-07-01T10:00:00.000Z',
+      title: 'Harbour lunch', date: isoDaysAgo(2), amountCents: -2_500, currency: 'EUR', txType: 'expense', spentCents: 2_500, receivedCents: 0,
+      card: {
+        account: 'Family wallet',
+        description: 'Card payment at the harbour',
+        category: { nameKey: 'cat.restaurants', icon: 'room-service-outline' },
+        notes: 'Split with the neighbours',
+        receipts: [{ merchant: 'Harbour cafe', date: isoDaysAgo(2), totalCents: 2_500, items: [{ name: 'Fish soup', qty: 2, cents: 1_800 }, { name: 'Lemonade', cents: 700 }], fileIds: [PICTURE] }],
+        reimbursements: [{ label: 'Neighbours pay back', cents: 1_000, date: isoDaysAgo(1) }],
+      },
+    });
+    await repo.upsert('eventFile', SCOPE, PICTURE, { eventId: E, claimId: FUEL, dataUrl: PHOTO });
+    await write(repo);
+    db.close();
+    cleanup();
+  }
+
+  it('tapped, the row opens the payment’s details; the picture is the only thing that answers a tap, and back closes each step', async () => {
+    await seedFamilyClaim();
+    const app = renderApp(`/events/${E}`);
+    fireEvent.click(await screen.findByTestId(`eventdetail-other-${FUEL}`, {}, { timeout: 8000 }));
+    const page = await screen.findByTestId('screen-event-payment');
+    await waitFor(() => expect(page.textContent).toContain('Harbour lunch'));
+    expect(screen.getByTestId('eventpay-belongs').textContent).toBe('This payment belongs to Family. It is shown here as it is there, and it cannot be changed here.');
+    expect(screen.queryByTestId('eventpay-switch')).toBeNull();
+    expect(screen.getByTestId('eventpay-amount').textContent).toMatch(/€25[.,]00/);
+    expect(screen.getByTestId('eventpay-account').textContent).toContain('Family wallet');
+    expect(screen.getByTestId('eventpay-category').textContent).toContain('Dining out');
+    expect(screen.getByTestId('eventpay-description').textContent).toContain('Card payment at the harbour');
+    expect(screen.getByTestId('eventpay-notes').textContent).toBe('Split with the neighbours');
+    expect(screen.getByTestId('eventpay-receipt-0').textContent).toContain('Harbour cafe');
+    expect(screen.getByTestId('eventpay-receipt-0-item-0').textContent).toMatch(/Fish soup×2€18[.,]00/);
+    expect(screen.getByTestId('eventpay-reimb-0').textContent).toMatch(/Neighbours pay back.*\+€10[.,]00/);
+    // nothing on it opens another payment, a receipt or an editor: only the way back and the picture
+    const pressable = [...page.querySelectorAll('button, a, input, textarea, select')].map((control) => control.getAttribute('data-testid'));
+    expect(pressable).toEqual(['eventpay-back', `eventpay-picture-${PICTURE}`]);
+
+    fireEvent.click(screen.getByTestId(`eventpay-picture-${PICTURE}`));
+    await screen.findByTestId('eventpay-picture-view');
+    expect(app.router.state.location.search).toMatchObject({ picture: PICTURE });
+    expect((screen.getByTestId('eventpay-picture-zoom-img') as HTMLImageElement).src).toBe(PHOTO);
+    app.router.history.back();
+    await waitFor(() => expect(app.router.state.location.search).not.toHaveProperty('picture'));
+    expect(screen.getByTestId('screen-event-payment')).toBeTruthy();
+    app.router.history.back();
+    await screen.findByTestId('screen-event-detail');
+  }, 30_000);
+
+  it('a member of the payment’s space switches there from the page and lands on the payment itself', async () => {
+    await seedFamilyClaim(async (repo) => {
+      await repo.upsert('space', 'family', 'family', { name: 'Family', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+      await repo.upsert('account', 'family', 'family-wallet', { name: 'Family wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0 });
+      await repo.upsert('transaction', 'family', 'tx-fuel', {
+        accountId: 'family-wallet', date: isoDaysAgo(2), amountCents: -2_500, currency: 'EUR', merchant: 'Harbour lunch', catId: 'restaurants', notes: 'Split with the neighbours', needsReview: 0, eventId: E,
+      });
+    });
+    renderApp(`/events/${E}/payment/${FUEL}`);
+    const belongs = await screen.findByTestId('eventpay-belongs', {}, { timeout: 8000 });
+    expect(belongs.textContent).toContain('To change it, switch to Family.');
+    fireEvent.click(screen.getByTestId('eventpay-switch'));
+    expect((await screen.findByTestId('tx-detail-title', {}, { timeout: 8000 })).textContent).toContain('Harbour lunch');
+    const check = new MunniDB('munni_demo');
+    expect((await check.meta.get('activeSpaceId'))?.value).toBe('family');
+    check.close();
+  }, 30_000);
+
+  it('a claim another space ended is emptied on the device, and its page is no longer there', async () => {
+    await seedFamilyClaim(async (repo) => {
+      await repo.remove('eventFile', SCOPE, PICTURE);
+      await repo.remove('eventTx', SCOPE, FUEL);
+    });
+    renderApp(`/events/${E}/payment/${FUEL}`);
+    await screen.findByTestId('screen-event-detail', {}, { timeout: 8000 });
+    expect(screen.queryByTestId(`eventdetail-other-${FUEL}`)).toBeNull();
+    const check = new MunniDB('munni_demo');
+    await waitFor(async () => expect(await check.eventTxs.get(FUEL)).not.toHaveProperty('card'), { timeout: 8000 });
+    expect(await check.eventTxs.get(FUEL)).not.toHaveProperty('title');
+    expect(await check.eventFiles.get(PICTURE)).not.toHaveProperty('dataUrl');
+    check.close();
+  }, 30_000);
 });
