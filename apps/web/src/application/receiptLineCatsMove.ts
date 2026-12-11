@@ -22,8 +22,22 @@ type Stamped = Parameters<Repo['upsertStamped']>[1][number];
 
 const behind = (stamp: string): string => `${stamp}~`;
 
-// locale-free on purpose: a Turkish device's own lowercase would part from every other device and from the server
-const nameKey = (name: string): string => name.toLowerCase().replace(/\s+/g, ' ').trim();
+// what JS calls white space, written out: the server's twin (ReceiptLineCatsFold) lists the very same, .NET's \s differs
+const SPACES = /[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+/g;
+
+/** a name's key as the server computes it too: İ and Σ go first, the two letters JS lowercases otherwise than .NET (a dot
+ *  kept, a final sigma) — a name an older build keyed with a final sigma finds nothing and is asked again */
+export const plainNameKey = (name: string): string =>
+  name.replaceAll('\u0130', 'i\u0307').replaceAll('\u03a3', '\u03c3').toLowerCase().replaceAll(SPACES, ' ').trim();
+
+/** the same name as a device set to Turkish keyed it: I is ı there, İ is i */
+export const turkishNameKey = (name: string): string => plainNameKey(name.replaceAll('I', '\u0131').replaceAll('\u0130', 'i'));
+
+/** the answer kept for a line's name: under the plain key, else under the Turkish one */
+function keptFor(byName: Readonly<Record<string, string>>, name: string): string | undefined {
+  for (const key of [plainNameKey(name), turkishNameKey(name)]) if (Object.hasOwn(byName, key)) return byName[key];
+  return undefined;
+}
 
 const answered = (item: Pick<ReceiptItem, 'name' | 'totalCents'>, said: Omit<LineCat, 'of' | 'v'>): LineCat => ({ of: lineMark(item), ...said, v: NO_CATALOG });
 
@@ -57,9 +71,9 @@ function namesOp(row: OldShape): Stamped | null {
   if (!stamp || !byName) return null;
   const lineCats: Record<string, LineCat> = {};
   (row.items ?? []).forEach((item, index) => {
-    const key = nameKey(item.name);
-    if (item.kind || item.totalCents <= 0 || !Object.hasOwn(byName, key)) return;
-    const said = byName[key];
+    if (item.kind || item.totalCents <= 0) return;
+    const said = keptFor(byName, item.name);
+    if (said === undefined) return;
     if (BUNDLED_READER_KEYS.has(said)) lineCats[String(index)] = answered(item, { s: 'cat', k: said });
     else if (said === '') lineCats[String(index)] = answered(item, { s: 'none' });
   });
