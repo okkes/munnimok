@@ -505,6 +505,28 @@ describe('#730 — a sync asks from the connection’s last fetch', () => {
     expect((await metaOf())?.fetchedOn).toBe('2099-01-01');
   });
 
+  it('a pass over older history resumed at the next sync is no regular pass: the sync goes on with one, and only that stamps the last fetch', async () => {
+    await repo.upsert('storeConn', 'feed', CONN, { fetchedOn: '2026-11-01' });
+    await backend.connectorConnPut({
+      ...(await backend.connectorConnGet(CONN))!,
+      lastSyncAt: '2026-11-01T10:00:00Z',
+      backfill: { until: '2026-03-10' },
+      pendingJob: { jobId: 'job_old', until: '2026-03-10', startedAt: '2026-11-01T10:05:00Z' },
+    });
+    vi.spyOn(connectorApi, 'job').mockResolvedValue(job({ jobId: 'job_old', state: 'succeeded', complete: true }));
+    vi.spyOn(connectorApi, 'collect').mockResolvedValue({ running: false, job: job({ jobId: 'job_old', state: 'succeeded', complete: true, ingested: { ...NO_INGEST, transactions: 31 } }) });
+    const sync = vi.spyOn(connectorApi, 'sync').mockRejectedValue(new ConnectorError(503, envelope('provider_unavailable', { retriable: true, userAction: 'retry' })));
+
+    await syncConnection(backend, repo, CONN);
+
+    expect(sync.mock.calls.map((c) => c[1])).toEqual([{ connectionId: CONN, bundle: 'sb_v1.old', since: '2026-10-31' }]);
+    const row = await backend.connectorConnGet(CONN);
+    // the older history it brought is done; the days since the last regular pass are still to fetch
+    expect(row?.backfill).toBeUndefined();
+    expect(row?.lastSyncAt).toBe('2026-11-01T10:00:00Z');
+    expect((await metaOf())?.fetchedOn).toBe('2026-11-01');
+  });
+
   it('a sync that landed nothing leaves the connection’s last fetch where it was', async () => {
     await repo.upsert('storeConn', 'feed', CONN, { fetchedOn: '2026-11-20' });
     vi.spyOn(connectorApi, 'sync').mockRejectedValue(new ConnectorError(502, envelope('provider_changed')));
