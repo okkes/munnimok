@@ -328,8 +328,9 @@ export interface ReplacedPair {
 /** the merge's pairs as they stand: each old row hidden behind the staying account's record of it */
 export async function replacedPairs(store: StorageBackend, oldAccount: Pick<AccountRow, 'id' | 'spaceId'>): Promise<ReplacedPair[]> {
   const rows = (await store.bySpace('transaction', oldAccount.spaceId)).filter((row) => row.deleted === 0 && row.accountId === oldAccount.id && !!row.replacedBy);
+  rows.sort(byDate);
   const out: ReplacedPair[] = [];
-  for (const old of rows.sort(byDate)) out.push({ old, stay: await store.get('transaction', old.replacedBy!) });
+  for (const old of rows) out.push({ old, stay: await store.get('transaction', old.replacedBy!) });
   return out;
 }
 

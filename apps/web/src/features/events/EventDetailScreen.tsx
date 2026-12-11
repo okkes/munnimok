@@ -199,7 +199,14 @@ export function EventDetailScreen() {
         }
         trailing={
           canEditEvent && (
-            <IconButton label={t('events.edit')} testId="eventdetail-edit" onClick={() => setEditOpening((openings.current += 1))}>
+            <IconButton
+              label={t('events.edit')}
+              testId="eventdetail-edit"
+              onClick={() => {
+                openings.current += 1;
+                setEditOpening(openings.current);
+              }}
+            >
               <Icon name="pencil-outline" size={20} />
             </IconButton>
           )

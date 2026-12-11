@@ -144,9 +144,9 @@ export function SplitEventsSection({ detail, onAddToSplit }: Readonly<{ detail: 
         <div className="flex flex-col gap-3 pt-1" data-testid="split-events-sheet">
           <p className="text-[12px] leading-snug text-ink-4">{t('splits.events.hint')}</p>
           {said && (
-            <p role="status" className={`text-[12px] leading-snug ${said.refused ? 'text-warning' : 'text-ink-3'}`} data-testid={said.refused ? 'split-events-refused' : 'split-events-moved'}>
+            <output className={`block text-[12px] leading-snug ${said.refused ? 'text-warning' : 'text-ink-3'}`} data-testid={said.refused ? 'split-events-refused' : 'split-events-moved'}>
               {said.text}
-            </p>
+            </output>
           )}
           {/* #537: the list every event picker shows; here the archived ones fold away behind one row, while the one-event
               pickers keep them in line with their label */}

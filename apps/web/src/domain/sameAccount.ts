@@ -163,7 +163,7 @@ function differentDigits(a: AccountRow, b: AccountRow): boolean {
 function sameParty(a: AccountSide, b: AccountSide, naming: PartyNaming): Party | null {
   const here = partyOf(a.account, naming, refPrefixOf(a.rows));
   const there = partyOf(b.account, naming, refPrefixOf(b.rows));
-  return here && there && here.word === there.word ? here : null;
+  return here && here.word === there?.word ? here : null;
 }
 
 function sameName(a: AccountRow, b: AccountRow): string | null {
@@ -203,7 +203,8 @@ export function toldApartNames(a: Named, b: Named): [string, string] {
   const whole = numberA.slice(-4) === numberB.slice(-4);
   const told = (name: string, number: string): string => {
     if (!number) return name;
-    return `${name} (${whole ? number : `…${number.slice(-4)}`})`;
+    const shown = whole ? number : `…${number.slice(-4)}`;
+    return `${name} (${shown})`;
   };
   return [told(a.name, numberA), told(b.name, numberB)];
 }
