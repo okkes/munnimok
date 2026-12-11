@@ -31,6 +31,8 @@ import { markDeviceDisconnected } from '@/features/auth/deviceDisconnected';
 import { identityKey, useSession } from './session';
 import type { Identity } from './session';
 import { useEvicted } from './evicted';
+import { followTrigger } from '@/application/followTrigger';
+import type { FollowTrigger } from '@/application/followTrigger';
 
 const ACTIVE_SPACE_KEY = 'activeSpaceId';
 
@@ -137,10 +139,19 @@ function copyConfirmedBy(engine: SyncEngine | null): { finished: Promise<boolean
   return engine ? firstRoundOf(engine) : { finished: Promise.resolve(true), release: () => undefined };
 }
 
-function healOnceKnown(copyConfirmed: Promise<boolean>, cancelled: () => boolean, store: StorageBackend, upkeep: Repo): Promise<unknown> {
+function healOnceKnown(copyConfirmed: Promise<boolean>, cancelled: () => boolean, store: StorageBackend, upkeep: Repo, onConfirmed: () => void): Promise<unknown> {
   return copyConfirmed
-    .then((confirmed) => (cancelled() ? undefined : measure('app.boot.heal', () => bootHeals(store, upkeep, confirmed), undefined, { parent: null })))
+    .then(async (confirmed) => {
+      if (cancelled()) return;
+      await measure('app.boot.heal', () => bootHeals(store, upkeep, confirmed), undefined, { parent: null });
+      if (confirmed) onConfirmed();
+    })
     .catch(() => undefined);
+}
+
+async function followNow(store: StorageBackend, upkeep: Repo): Promise<boolean> {
+  const { followEventsNow } = await import('@/application/eventFollow');
+  return followEventsNow(store, upkeep);
 }
 
 async function moveOldEvents(store: StorageBackend, repo: Repo): Promise<number> {
@@ -330,6 +341,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
     let engine: SyncEngine | null = null;
     let openedStore: StorageBackend | null = null;
     let releaseHeals: () => void = () => undefined;
+    // a write that changes what a shared event holds reaches its other spaces at once, not at the next start or round
+    let follow: FollowTrigger | null = null;
     // #363: the remount cache is per identity; a sign-in after a wipe must never seed a screen with the last user's rows
     clearQueryCache();
     useBootStep.getState().set({ step: 'opening' });
@@ -352,11 +365,16 @@ export function DataProvider({ children }: { children: ReactNode }) {
       await access.hydrate();
       const repo = new Repo(store, getClock(), {
         trackOutbox: syncing, // demo/offline never sync — no outbox
-        onWrite: () => engine?.nudge(),
+        onWrite: (entities) => {
+          engine?.nudge();
+          follow?.wrote(entities);
+        },
         readOnly: (spaceId) => access.isReadOnly(spaceId),
       });
       // the app's own upkeep leaves the spaces this identity only reads alone
       const upkeep = repo.upkeep();
+      // closed until the copy is confirmed, as the boot's own pass: a half-pulled copy would let go of what another space attached
+      follow = followTrigger(() => followNow(store, upkeep));
       // events live in scopes of their own: a store still in the old shape moves before the first screen, offline too
       await measure('app.boot.events', () => moveOldEvents(store, repo), undefined, { parent: boot }).catch((err: unknown) => reportError('eventMove', err));
       if (syncing) {
@@ -376,8 +394,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
           const { hydrateProfileMeta } = await import('@/application/profileHydrate');
           await hydrateProfileMeta(store);
         })().catch(() => undefined);
-        engine = buildSyncEngine(identity, store, repo, access);
-        engine.onStatus((status) => onEngineStatus(status, store, upkeep));
+        const syncEngine = buildSyncEngine(identity, store, repo, access);
+        engine = syncEngine;
+        syncEngine.onStatus((status) => {
+          if (status === 'idle' && syncEngine.lastRoundOk()) follow?.open();
+          onEngineStatus(status, store, upkeep);
+        });
         // remote wipe: an account deleted or taken offline on another device wipes this copy (the /me binding mismatch)
         void enforceAccountBinding(store, identity).catch(() => undefined);
         // remote disconnect = wipe: a 410 device-revoked at the api choke point erases this copy like the binding wipe
@@ -395,7 +417,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       // a non-syncing identity holds the only copy
       const firstRound = copyConfirmedBy(engine);
       releaseHeals = firstRound.release;
-      const bootChain = healOnceKnown(firstRound.finished, () => cancelled, store, upkeep);
+      const bootChain = healOnceKnown(firstRound.finished, () => cancelled, store, upkeep, () => follow?.open());
       // test seam: tests drain this before deleting the database, else a previous boot's chain
       // boots the next app on a dying handle
       if (import.meta.env.VITEST) (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain = bootChain;
@@ -425,6 +447,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     });
     return () => {
       cancelled = true;
+      follow?.close();
       releaseHeals();
       engine?.stop();
       openedStore?.close();

@@ -11,7 +11,9 @@ import { accountLinkId, txMetaId } from '@/domain/feedIds';
 import { cursorKey } from '@/sync/drain';
 import { HlcClock } from '@/sync/hlc';
 import { setUnitEvent, setUnitsEvent } from './eventAttach';
-import { followEvents, followEventsAfterSync } from './eventFollow';
+import { followEvents, followEventsAfterSync, followEventsNow } from './eventFollow';
+import { followTrigger } from './followTrigger';
+import type { FollowScheduler } from './followTrigger';
 import { saveEvent, shareEvent } from './eventStore';
 
 // two spaces show one bank account: Home (a person's own) and Family; the same payment is one transaction id in both
@@ -88,6 +90,29 @@ async function relay(from: Device, to: Device, spaces: readonly string[]) {
 }
 
 const queued = async (d: Device): Promise<OutboxRow[]> => d.store.outboxAll();
+
+/** a clock for the trigger that moves only when the test fires it */
+function manualTimers() {
+  const waiting = new Map<number, () => void>();
+  let next = 0;
+  const scheduler: FollowScheduler = {
+    set: (fire) => {
+      waiting.set(++next, fire);
+      return next;
+    },
+    clear: (handle) => waiting.delete(handle as number),
+  };
+  return {
+    scheduler,
+    waiting: () => waiting.size,
+    fire: () => {
+      const [entry] = waiting.entries();
+      if (!entry) throw new Error('no pass waits');
+      waiting.delete(entry[0]);
+      entry[1]();
+    },
+  };
+}
 
 describe('the spaces of a shared event follow each other', () => {
   it('attached in one space it is attached in the other; let go of there, it leaves the first too', async () => {
@@ -284,6 +309,99 @@ describe('the spaces of a shared event follow each other', () => {
     expect((await claimOf(d, HOME, '4000#0'))?.deleted).toBe(0);
     // Family shows the payment unsplit: held from Home in a different split, it is left as it is
     expect(await meta(d, FAMILY)).toBeUndefined();
+  });
+
+  it('a burst of writes runs one pass a moment later, and the pass’s own writes end in a pass that writes nothing', async () => {
+    const d = await device([HOME, FAMILY]);
+    const timers = manualTimers();
+    let passes = 0;
+    const trigger = followTrigger(
+      async () => {
+        passes += 1;
+        return followEventsNow(d.store, written.upkeep());
+      },
+      { scheduler: timers.scheduler },
+    );
+    const written = new Repo(d.store, new HlcClock('person', undefined, () => time.now), { trackOutbox: true, onWrite: (entities) => trigger.wrote(entities) });
+    trigger.open();
+
+    // what a form's confirm writes: the payment, then its note, then its title
+    tick();
+    await writeTxTransform(written, view(HOME), { eventId: E });
+    await writeTxTransform(written, view(HOME), { notes: 'Two hours on the lake' });
+    await writeTxTransform(written, view(HOME), { titleOverride: 'Rowing boat' });
+    expect(timers.waiting()).toBe(1);
+    expect(passes).toBe(0);
+
+    timers.fire();
+    await vi.waitFor(() => expect(passes === 1 && timers.waiting() === 1).toBe(true));
+    expect((await meta(d, FAMILY))?.eventId).toBe(E);
+    expect((await claimOf(d, HOME))?.title).toBe('Rowing boat');
+
+    timers.fire();
+    await vi.waitFor(() => expect(trigger.settled()).toBe(true));
+    expect(passes).toBe(2);
+    expect(timers.waiting()).toBe(0);
+  });
+
+  it('closed until the copy may run the pass: writes before that wait, and opening runs them once', async () => {
+    const d = await device([HOME, FAMILY]);
+    const timers = manualTimers();
+    let passes = 0;
+    const trigger = followTrigger(
+      async () => {
+        passes += 1;
+        return followEventsNow(d.store, d.repo.upkeep());
+      },
+      { scheduler: timers.scheduler },
+    );
+    const written = new Repo(d.store, new HlcClock('person', undefined, () => time.now), { trackOutbox: true, onWrite: (entities) => trigger.wrote(entities) });
+    tick();
+    await writeTxTransform(written, view(HOME), { eventId: E });
+    expect(timers.waiting()).toBe(0);
+    expect((await claimOf(d, HOME))).toBeUndefined();
+
+    trigger.open();
+    expect(timers.waiting()).toBe(1);
+    timers.fire();
+    await vi.waitFor(async () => expect((await claimOf(d, HOME))?.deleted).toBe(0));
+    expect(passes).toBe(1);
+  });
+
+  it('closed for good, a waiting pass never runs, and a write of something no claim is made of starts none', () => {
+    const timers = manualTimers();
+    let passes = 0;
+    const trigger = followTrigger(
+      async () => {
+        passes += 1;
+        return true;
+      },
+      { scheduler: timers.scheduler },
+    );
+    trigger.open();
+    trigger.wrote(['budget', 'goal']);
+    expect(timers.waiting()).toBe(0);
+    trigger.wrote(['txMeta']);
+    expect(timers.waiting()).toBe(1);
+    trigger.close();
+    expect(timers.waiting()).toBe(0);
+    trigger.wrote(['transaction']);
+    expect(timers.waiting()).toBe(0);
+    expect(passes).toBe(0);
+    expect(trigger.settled()).toBe(true);
+  });
+
+  it('a pass after a write that finds another pass running is tried again', async () => {
+    const timers = manualTimers();
+    const answers = [false, true];
+    const trigger = followTrigger(async () => answers.shift() ?? true, { scheduler: timers.scheduler });
+    trigger.open();
+    trigger.wrote(['transaction']);
+    timers.fire();
+    await vi.waitFor(() => expect(timers.waiting()).toBe(1));
+    timers.fire();
+    await vi.waitFor(() => expect(trigger.settled()).toBe(true));
+    expect(answers).toEqual([]);
   });
 
   it('after a sync round the pass runs only when something was pulled since its last run', async () => {

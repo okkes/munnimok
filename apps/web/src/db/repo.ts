@@ -15,7 +15,8 @@ const KNOWN_ENTITIES: ReadonlySet<string> = new Set(ENTITY_NAMES);
 export interface RepoOptions {
   /** demo and offline identities never sync: no outbox, it would grow with nowhere to drain */
   trackOutbox: boolean;
-  onWrite?: () => void;
+  /** after a write that changed rows, with the kinds of row it wrote */
+  onWrite?: (entities: readonly EntityName[]) => void;
   /** #505: the spaces this identity may only read — every write into one is refused */
   readOnly?: (spaceId: string) => boolean;
   /** #505: the upkeep view — a write into a read-only space is skipped instead of refused */
@@ -137,7 +138,7 @@ export class Repo {
     await this.store.transact([entity, 'outbox'], async () => {
       for (const op of ops) await this.mergeLocal(op, false);
     });
-    this.options.onWrite?.();
+    this.options.onWrite?.([entity]);
   }
 
   /** stamps the caller derives from the content, not the clock: every device writes the same op, and one that
@@ -154,7 +155,7 @@ export class Repo {
     await this.store.transact([...new Set(writes.map((w) => w.entity)), 'outbox'], async () => {
       for (const op of ops) if (await this.mergeLocal(op, op.deleted === true)) changed += 1;
     });
-    if (changed > 0) this.options.onWrite?.();
+    if (changed > 0) this.options.onWrite?.([...new Set(writes.map((w) => w.entity))]);
     return changed;
   }
 
@@ -183,7 +184,7 @@ export class Repo {
       const op = this.options.derive ? await this.derivedOp(entity, spaceId, entityId, fields, deleted) : this.opFor(entity, spaceId, entityId, fields, deleted);
       changed = await this.mergeLocal(op, deleted);
     });
-    if (changed) this.options.onWrite?.();
+    if (changed) this.options.onWrite?.([entity]);
   }
 
   private async derivedOp(entity: EntityName, spaceId: string, entityId: string, fields: Record<string, unknown>, deleted: boolean): Promise<OutboxRow> {
