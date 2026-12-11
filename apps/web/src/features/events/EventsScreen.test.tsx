@@ -582,6 +582,15 @@ describe('Events (demo identity)', () => {
     expect(screen.getByTestId('eventdetail-edit')).toBeTruthy();
   }, 30_000);
 
+  it('a person with one space sees no Spaces block on an event: there is no space to name and none to pick', async () => {
+    renderApp('/events');
+    await screen.findByTestId('screen-events');
+    fireEvent.click(await createEvent('Solo trip'));
+    await screen.findByTestId('eventdetail-add');
+    await expect(screen.findByTestId('eventdetail-spaces', {}, { timeout: 1500 })).rejects.toThrow();
+    expect(screen.queryByTestId('eventdetail-share')).toBeNull();
+  }, 20_000);
+
   it('removed from one of its spaces after a confirmation that says what happens, the event stays in the other and this space’s payment lets go of it', async () => {
     renderApp('/events');
     await screen.findByTestId('screen-events');

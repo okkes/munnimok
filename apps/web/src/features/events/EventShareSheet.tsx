@@ -25,10 +25,13 @@ export function useShareDoor(): { open: boolean; openShare: () => void } {
 /** the spaces an event is in, as pills, with the door to one more */
 export function EventSpacesBlock({ event, canEditEvent }: Readonly<{ event: EventRow; canEditEvent: boolean }>) {
   const { t } = useLang();
-  const { spaceId: here } = useData();
+  const { store, spaceId: here } = useData();
   const spaces = useEventSpaces(event.id);
+  const alone = useQuery(store, async () => (await store.allRows('space')).every((space) => space.deleted !== 0 || space.id === here), [here]);
   const { openShare } = useShareDoor();
-  if (!spaces) return null;
+  if (!spaces || alone === undefined) return null;
+  // a person's only space, the event's only space: no space to name and none to pick
+  if (alone && spaces.length < 2) return null;
   return (
     <>
       <div className="m-cap mt-5 mb-1 px-1">{t('events.share.spaces')}</div>
