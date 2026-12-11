@@ -181,7 +181,7 @@ export function ReceiptBody({
             {t('receipt.itemsTitle')} · {receipt.items.length}
           </div>
           <div className="rounded-card border border-line bg-surface px-4 py-1" data-testid={id('items')}>
-            <ReceiptItems items={receipt.items} currency={currency} chosen={chosen} testIdPrefix={testIdPrefix} />
+            <ReceiptItems items={receipt.items} currency={currency} lineCats={receipt.lineCats} chosen={chosen} testIdPrefix={testIdPrefix} />
           </div>
           {linesDisagree(receipt) && (
             <p className="mt-1 px-1 text-[11px] text-ink-4" data-testid={id('unreconciled')}>

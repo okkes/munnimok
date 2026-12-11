@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { LOCALES, useLang } from '@/i18n';
 import type { Lang } from '@/i18n';
 import { picksStand, txMoneyOf } from '@/domain/receiptCats';
-import { resolvedCat } from '@/domain/receiptLineCats';
+import { lineCatOf, resolvedCat } from '@/domain/receiptLineCats';
+import type { LineCatsOf } from '@/domain/receiptLineCats';
 import { catParts, useCategories } from '@/features/categories/useCategories';
 import { fmtCents } from '@/lib/money';
 import { Icon } from '@/ui/Icon';
@@ -64,20 +65,54 @@ export function filedLines(
   return new Map(picks.map((pick) => [pick.line, pick.catId]));
 }
 
+/** what stands under a line's name: its category, or for a discount what it comes off */
+type Under = { catId: string } | { lines: number } | 'receipt' | undefined;
+
+const isProduct = (item: ReceiptItem | undefined): boolean => !!item && !item.kind && item.totalCents > 0;
+
+// a deposit or fee handed back lowers what was paid, never one product; a discount nobody tied to lines is the receipt's
+function discountTargets(receipt: LineCatsOf & { items: readonly ReceiptItem[] }, index: number): number[] {
+  const { kind } = receipt.items[index];
+  const off = kind === 'deposit' || kind === 'fee' ? undefined : lineCatOf(receipt, index)?.off;
+  return Array.isArray(off) ? [...new Set(off)].filter((at) => isProduct(receipt.items[at])) : [];
+}
+
+function discountUnder(targets: readonly number[], catOf: (index: number) => string | undefined): Under {
+  if (targets.length === 0) return 'receipt';
+  const shared = new Set(targets.map(catOf));
+  const [only] = shared;
+  if (shared.size === 1 && only) return { catId: only };
+  // a single line without a category shows none, as that line itself does
+  return targets.length > 1 ? { lines: targets.length } : undefined;
+}
+
+function UnderName({ under, rowId }: Readonly<{ under: Under; rowId: (what: string) => string }>) {
+  const { t } = useLang();
+  if (under === undefined) return null;
+  if (under === 'receipt' || 'lines' in under) {
+    return (
+      <span className="block text-[11px] text-ink-4" data-testid={rowId('item-spread')}>
+        {under === 'receipt' ? t('receipt.spreadReceipt') : t('receipt.spreadLines', { n: under.lines })}
+      </span>
+    );
+  }
+  return <CatPath block catId={under.catId} testId={rowId('item-cat')} className="text-[11px] text-ink-4" />;
+}
+
 function ItemRow({
   name,
-  catId,
+  under,
   discount,
   qty,
   amount,
   rowId,
-}: Readonly<{ name: string; catId: string | undefined; discount: string; qty: string; amount: string; rowId: (what: string) => string }>) {
+}: Readonly<{ name: string; under: Under; discount: string; qty: string; amount: string; rowId: (what: string) => string }>) {
   return (
     // the amount column never wraps or gives way: a long name wraps in its own column instead
     <div className="flex items-baseline gap-2 border-b border-line-2 py-2.5 text-[13px] last:border-0" data-testid={rowId('item')}>
       <div className="min-w-0 flex-1">
         <span className="block break-words text-ink">{name}</span>
-        {catId && <CatPath block catId={catId} testId={rowId('item-cat')} className="text-[11px] text-ink-4" />}
+        <UnderName under={under} rowId={rowId} />
         {discount && (
           <span className="block text-[11px] text-ink-4" data-testid={rowId('item-discount')}>
             {discount}
@@ -98,12 +133,15 @@ function ItemRow({
 export function ReceiptItems({
   items,
   currency,
+  lineCats,
   chosen,
   testIdPrefix = 'receipt',
   limit,
 }: Readonly<{
   items: readonly ReceiptItem[];
   currency: string;
+  /** the reader's answers: which lines a discount comes off */
+  lineCats?: LineCatsOf['lineCats'];
   /** what the space filed each line under (by its place), where it is looked at from a space that did */
   chosen?: ReadonlyMap<number, string>;
   testIdPrefix?: string;
@@ -120,6 +158,11 @@ export function ReceiptItems({
   const shown = folded ? items.slice(0, limit) : items;
   // the space's own pick wins: the reader's answer is a suggestion, what was filed is the space's word
   const catOf = (index: number): string | undefined => resolvedCat(chosen?.get(index), cats) ?? resolvedCat(items[index]?.catId, cats);
+  const underOf = (item: ReceiptItem, index: number): Under => {
+    if (item.totalCents < 0) return discountUnder(discountTargets({ items, lineCats }, index), catOf);
+    const catId = catOf(index);
+    return catId ? { catId } : undefined;
+  };
   return (
     <>
       {shown.map((item, index) => (
@@ -127,7 +170,7 @@ export function ReceiptItems({
         <ItemRow
           key={`${index}-${item.name}-${item.totalCents}`}
           name={item.name}
-          catId={catOf(index)}
+          under={underOf(item, index)}
           discount={item.discountCents ? [money(item.discountCents), item.discountLabel].filter(Boolean).join(' · ') : ''}
           qty={formatQty(item, lang)}
           amount={money(item.totalCents)}

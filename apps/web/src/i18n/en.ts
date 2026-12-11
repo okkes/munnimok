@@ -3713,6 +3713,8 @@ export const en = {
   'receipt.failedN': 'The reader gave no answer for {n} lines. They can be asked again.',
   'receipt.stoppedOne': '1 line could not be categorised. Pick a category for it under Apply categories on the transaction.',
   'receipt.stoppedN': '{n} lines could not be categorised. Pick a category for them under Apply categories on the transaction.',
+  'receipt.spreadLines': 'Spread over {n} lines',
+  'receipt.spreadReceipt': 'Spread over the receipt',
   'receipt.attachedTo': 'Attached to {tx}',
   'receipt.attachedToN': 'Attached to {n} transactions',
   'receipt.linkedTitleN': 'Transactions',

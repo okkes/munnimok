@@ -1641,7 +1641,7 @@ describe('A receipt’s lines', () => {
       [0, 'sweets'],
       [1, 'c-gone'],
     ]);
-    renderWithData(<ReceiptItems items={shownReceipt(receipt).items ?? []} chosen={chosen} currency="EUR" />);
+    renderWithData(<ReceiptItems items={shownReceipt(receipt).items ?? []} lineCats={receipt.lineCats} chosen={chosen} currency="EUR" />);
     const path = await screen.findByTestId('receipt-item-cat-0');
     expect(path.textContent).toBe('Eating out › Treats');
     // under the name as a block of its own, never beside it however short both are
@@ -1654,6 +1654,48 @@ describe('A receipt’s lines', () => {
     expect(screen.queryByTestId('receipt-item-qty-0')).toBeNull();
     // no category: no empty second line
     expect(screen.getByTestId('receipt-item-2').querySelectorAll('[data-testid*="item-cat"], [data-testid*="item-spread"]')).toHaveLength(0);
+  });
+
+  it('a discount says what it comes off: its line’s category, its lines’ one category, “Spread over N lines”, or “Spread over the receipt”', async () => {
+    const items: ReceiptItem[] = [
+      { name: 'Crumb tart', totalCents: 1299 },
+      { name: 'Cookies', totalCents: 249 },
+      { name: 'Wafers', totalCents: 199 },
+      { name: 'Chickpeas', totalCents: 89 },
+      { name: 'Tea', totalCents: 199 },
+      { name: 'Tart bonus', totalCents: -100, kind: 'discount' },
+      { name: 'Biscuit deal', totalCents: -50, kind: 'discount' },
+      { name: 'Mix deal', totalCents: -40, kind: 'discount' },
+      { name: 'Member discount', totalCents: -30 },
+      { name: 'Coupon', totalCents: -20, kind: 'discount' },
+      { name: 'Bottles back', totalCents: -25, kind: 'deposit' },
+      { name: 'Tea deal', totalCents: -10, kind: 'discount' },
+    ];
+    const receipt = receiptOf(items, {
+      '0': said(items[0], { s: 'cat', k: 'grocerySnacks' }),
+      '1': said(items[1], { s: 'cat', k: 'grocerySnacks' }),
+      '2': said(items[2], { s: 'cat', k: 'grocerySnacks' }),
+      '3': said(items[3], { s: 'cat', k: 'groceryVegetables' }),
+      '5': said(items[5], { s: 'na', off: [0] }),
+      '6': said(items[6], { s: 'na', off: [1, 2] }),
+      '7': said(items[7], { s: 'na', off: [2, 3] }),
+      '8': said(items[8], { s: 'na', off: 'r' }),
+      '10': said(items[10], { s: 'na', off: [0] }),
+      '11': said(items[11], { s: 'na', off: [4] }),
+    });
+    renderWithData(<ReceiptItems items={shownReceipt(receipt).items ?? []} lineCats={receipt.lineCats} chosen={new Map([[0, 'sweets']])} currency="EUR" />);
+    // the line it comes off shows the space's pick, and so does the discount
+    expect((await screen.findByTestId('receipt-item-cat-5')).textContent).toBe('Eating out › Treats');
+    expect(screen.getByTestId('receipt-item-cat-6').textContent).toBe('Groceries › Snacks');
+    expect(screen.getByTestId('receipt-item-spread-7').textContent).toBe('Spread over 2 lines');
+    expect(screen.getByTestId('receipt-item-spread-8').textContent).toBe('Spread over the receipt');
+    // nobody told which lines: the whole receipt, as its money is spread
+    expect(screen.getByTestId('receipt-item-spread-9').textContent).toBe('Spread over the receipt');
+    // bottles handed back lower what was paid, never one product
+    expect(screen.getByTestId('receipt-item-spread-10').textContent).toBe('Spread over the receipt');
+    // its one line has no category: nothing to say, as on that line
+    expect(screen.queryByTestId('receipt-item-cat-11')).toBeNull();
+    expect(screen.queryByTestId('receipt-item-spread-11')).toBeNull();
   });
 
   it('what a space filed stands for its lines only while the payment still holds what the picks placed', () => {
@@ -1704,11 +1746,13 @@ describe('A receipt’s lines', () => {
     await screen.findByTestId('receipt-card-items', {}, { timeout: 5000 });
     await waitFor(() => expect(screen.getByTestId('receipt-card-item-cat-0').textContent).toBe('Eating out › Treats'));
     expect(screen.getByTestId('receipt-card-item-cat-1').textContent).toBe('Groceries › Vegetables');
+    expect(screen.getByTestId('receipt-card-item-cat-2').textContent).toBe('Eating out › Treats');
     expect(screen.getByTestId('receipt-card-item-qty-1').textContent).toBe('2×');
 
     fireEvent.click(screen.getByTestId('receipt-card'));
     await screen.findByTestId('screen-receipt');
     await waitFor(() => expect(screen.getByTestId('receipt-item-cat-0').textContent).toBe('Eating out › Treats'));
+    expect(screen.getByTestId('receipt-item-cat-2').textContent).toBe('Eating out › Treats');
 
     cleanup();
     renderApp('/transactions/pay-lines');
@@ -1721,6 +1765,7 @@ describe('A receipt’s lines', () => {
     cleanup();
     renderApp(`/connections/receipts/${RCP}`);
     expect((await screen.findByTestId('receipt-item-cat-0', {}, { timeout: 5000 })).textContent).toBe('Groceries › Snacks');
+    expect(screen.getByTestId('receipt-item-cat-2').textContent).toBe('Groceries › Snacks');
   }, 30_000);
 });
 
