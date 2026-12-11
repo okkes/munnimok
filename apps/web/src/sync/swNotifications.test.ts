@@ -76,6 +76,19 @@ describe('buildNotification', () => {
     expect(buildNotification({ type: 'member-role', spaceId: 'sp7', spaceName: 'Huis', role: 'reader' }, 'en')!.url).toBe('./#/spaces/sp7/members');
   });
 
+  it('tells a holder who connected their account with an own sign-in, or showed it in another space — in every language, the tap landing on All accounts (q8)', () => {
+    expect(buildNotification({ type: 'account-held', kind: 'joined', fromName: 'Bob', accountName: 'Joint' }, 'en')).toMatchObject({
+      title: 'munni',
+      body: 'Bob connected Joint with their own bank sign-in and holds it too now',
+      tag: 'account-held-joined',
+      url: './#/accounts',
+      pull: false,
+    });
+    expect(buildNotification({ type: 'account-held', kind: 'attached', fromName: 'Bob', accountName: 'Joint', spaceName: 'Huis' }, 'nl')!.body).toBe('Bob heeft Joint toegevoegd aan "Huis"');
+    expect(buildNotification({ type: 'account-held', kind: 'joined' }, 'tr')!.body).toContain('bir hesap');
+    expect(buildNotification({ type: 'account-held', kind: 'other' }, 'en')).toBeNull();
+  });
+
   it('unknown payloads and unknown languages degrade safely', () => {
     expect(buildNotification({ type: 'mystery' }, 'en')).toBeNull();
     expect(buildNotification({}, 'en')).toBeNull();

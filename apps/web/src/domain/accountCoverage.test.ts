@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { UNCOVERED_AFTER_MS, fetchingConnectionIds, ownsFeed, reconnectNeedOf, uncoveredSince } from './accountCoverage';
+import { UNCOVERED_AFTER_MS, fetchingConnectionIds, ownsFeed, reconnectNeedOf, serverWordOf, uncoveredSince } from './accountCoverage';
 
 const NOW = Date.parse('2026-10-04T20:00:00Z');
 const live = new Set(['conn-live']);
@@ -107,5 +107,32 @@ describe('when an account asks for a reconnect (#528)', () => {
     expect(reconnectNeedOf(account(), true, both, new Map([['acc-1', ['conn-eb', 'conn-ing']]]), NOW)).toBeNull();
     expect(reconnectNeedOf(account(), false, states({ unattended: true, ended: true }), undefined, NOW)).toBeNull();
     expect(reconnectNeedOf({ ...account(), source: 'manual' }, true, states({ unattended: true, ended: true }), undefined, NOW)).toBeNull();
+  });
+});
+
+describe('an account nobody fetches any more, told to everyone who sees it (q8)', () => {
+  const account = (extra: Record<string, unknown> = {}) => ({ id: 'acc-1', source: 'connector' as const, connectionId: 'conn-bob', lastSyncedAt: '2026-09-25T08:00:00Z', ...extra });
+  const none = new Map<string, { unattended: boolean; ended: boolean }>();
+  const word = { 'feed-1': { 'acc-1': '2026-11-01T08:00:00Z' }, 'feed-2': {} };
+
+  it('the server’s word is per feed: an account it lists is not fetched since then, one it leaves out is fetched, an unknown feed is unheard', () => {
+    expect(serverWordOf(word, 'feed-1', 'acc-1')).toEqual({ fetched: false, since: '2026-11-01T08:00:00Z' });
+    expect(serverWordOf(word, 'feed-1', 'acc-2')).toEqual({ fetched: true });
+    expect(serverWordOf(word, 'feed-2', 'acc-1')).toEqual({ fetched: true });
+    expect(serverWordOf(word, 'feed-3', 'acc-1')).toBeUndefined();
+    expect(serverWordOf(undefined, 'feed-1', 'acc-1')).toBeUndefined();
+  });
+
+  it('someone who holds none of it hears it from the server alone, since its last fetch or else the row’s', () => {
+    expect(reconnectNeedOf(account(), false, none, undefined, NOW, { fetched: false, since: '2026-11-01T08:00:00Z' })).toEqual({ kind: 'shared', since: '2026-11-01T08:00:00Z' });
+    expect(reconnectNeedOf(account(), undefined, none, undefined, NOW, { fetched: false, since: '' })).toEqual({ kind: 'shared', since: '2026-09-25T08:00:00Z' });
+    expect(reconnectNeedOf(account(), false, none, undefined, NOW)).toBeNull();
+    expect(reconnectNeedOf({ ...account(), source: 'camt053' }, false, none, undefined, NOW, { fetched: false, since: '' })).toBeNull();
+  });
+
+  it('a holder whose own connection no longer fetches it is asked nothing while another holder’s still does', () => {
+    expect(reconnectNeedOf(account(), true, none, undefined, NOW)).toEqual({ kind: 'gone', since: '2026-09-25T08:00:00Z' });
+    expect(reconnectNeedOf(account(), true, none, undefined, NOW, { fetched: true })).toBeNull();
+    expect(reconnectNeedOf(account(), true, none, undefined, NOW, { fetched: false, since: '2026-11-01T08:00:00Z' })).toEqual({ kind: 'gone', since: '2026-09-25T08:00:00Z' });
   });
 });

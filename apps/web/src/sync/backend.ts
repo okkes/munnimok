@@ -31,6 +31,8 @@ export interface SpaceHead {
   readableFrom?: string | null;
   /** rows before that date are still theirs another way (held before a cap, through a space they may write) */
   readsOlder?: boolean;
+  /** q8: a feed's accounts no connection fetches any more, with the last fetch; absent for a space that is no feed */
+  attention?: { accountId: string; since?: string | null }[] | null;
 }
 
 /** transport to the sync server; demo/offline identities never get an engine */

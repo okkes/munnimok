@@ -1808,3 +1808,56 @@ describe('The person’s own receipts (#648)', () => {
     }
   }, 20_000);
 });
+
+describe('All accounts — an account nobody fetches any more is anyone’s to reconnect (q8)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase(USER_TEST_DB);
+  });
+
+  it('someone who holds none of it finds it listed, and the way back asks first what holding it brings — back leaves that step', async () => {
+    const db = await userDb();
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('q8-hub'), { trackOutbox: false });
+    // a friend's account, read through a space it is in: the test user holds none of it
+    await repo.upsert('account', 'feed-bob', 'acc-bob', {
+      name: 'Joint ING',
+      type: 'checking',
+      source: 'connector',
+      provider: 'enablebanking',
+      connectionId: 'conn-bob',
+      lastSyncedAt: '2026-11-01T08:00:00Z',
+      currency: 'EUR',
+      balanceCents: 0,
+      iban: 'NL00TEST0123456789',
+    });
+    db.close();
+    const bank = manifestOf({ id: 'enablebanking', name: 'Enable Banking', kind: 'bank', secretCustody: 'server', auth: { ...manifestOf().auth, flow: 'oauth_redirect', steps: [] } });
+    renderAppAsUser('/accounts', {
+      api: {
+        'GET /connectors/providers': () => catalogueOf(bank),
+        'GET /me/spaces': () => ['s-user', 'feed-bob'],
+        'GET /me/feeds': () => [],
+        'GET /sync/heads': () => [
+          { spaceId: 's-user', latestSeq: Number.MAX_SAFE_INTEGER, role: 'owner' },
+          { spaceId: 'feed-bob', latestSeq: Number.MAX_SAFE_INTEGER, role: 'reader', attention: [{ accountId: 'acc-bob', since: '2026-11-01T08:00:00Z' }] },
+        ],
+      },
+    });
+
+    const row = await screen.findByTestId('conn-uncovered-acc-bob', {}, { timeout: 8000 });
+    expect(row.textContent).toContain('Anyone who can sign in at Enable Banking can reconnect it');
+    fireEvent.click(await screen.findByTestId('conn-uncovered-reconnect-acc-bob', {}, { timeout: 5000 }));
+    expect((await screen.findByTestId('join-account')).textContent).toContain('No connection fetches Joint ING any more');
+    expect(screen.getByText('Reconnect Joint ING?')).toBeTruthy();
+    expect(screen.getByTestId('join-account-go').textContent).toContain('Sign in at Enable Banking');
+
+    fireEvent.click(screen.getByTestId('join-account-cancel'));
+    await waitFor(() => expect(screen.queryByTestId('join-account')).toBeNull(), { timeout: 5000 });
+    expect(screen.getByTestId('screen-accounts')).toBeTruthy();
+    expect(screen.queryByTestId('connect-form')).toBeNull();
+  }, 25_000);
+});
