@@ -50,6 +50,9 @@ public static class AccountSourceBook
         public bool Knows(IEnumerable<AccountSource> sources) => sources.Any(s => KeyOfConnection(s) is { } key && Bound.Contains(key));
 
         public bool CanFetch(AccountSource source) => KeyOfConnection(source) is { } key && Able.Contains(key);
+
+        private static ConnectionKey? KeyOfConnection(AccountSource source) =>
+            source.ConnectionId is { } connection ? new ConnectionKey(source.UserId, source.Provider, connection) : null;
     }
 
     /// <summary>Session states after which a connection fetches nothing until its person signs in again.</summary>
@@ -162,10 +165,10 @@ public static class AccountSourceBook
     internal static Dictionary<string, DateOnly> NewestImportedDays(IEnumerable<SyncOpDto> ops)
     {
         var newest = new Dictionary<string, DateOnly>(StringComparer.Ordinal);
-        foreach (var op in ops.Where(o => o.Entity == TransactionEntity && o.Fields.ContainsKey("importBatchId")))
+        foreach (var fields in ops.Where(o => o.Entity == TransactionEntity && o.Fields.ContainsKey("importBatchId")).Select(o => o.Fields))
         {
-            if (Text(op.Fields, "accountId") is not { } account
-                || !DateOnly.TryParseExact(Text(op.Fields, "date"), DayFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
+            if (Text(fields, "accountId") is not { } account
+                || !DateOnly.TryParseExact(Text(fields, "date"), DayFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
             {
                 continue;
             }
@@ -258,7 +261,7 @@ public static class AccountSourceBook
         if (chosen is null || chosen.Role is not (SourceRoles.Primary or SourceRoles.Standby)) return (Choice.Unknown, sources);
         if (chosen.Role == SourceRoles.Primary) return (Choice.AlreadyPrimary, sources);
         var health = await HealthAsync(db, sources, ct);
-        var able = Able(Live(sources), health);
+        var able = AbleOf(Live(sources), health);
         if (!able.Contains(chosen)) return (Choice.NotLive, sources);
         if (chosen.Proof == SourceProofs.Asserted && able.Exists(s => s.Proof == SourceProofs.Verified)) return (Choice.Unverified, sources);
 
@@ -348,7 +351,7 @@ public static class AccountSourceBook
         if (live.Count == 0) return;
 
         var primary = live.Find(s => s.Role == SourceRoles.Primary);
-        var (next, reason) = NextPrimary(live, Able(live, settling.Health), primary, settling.Arriving);
+        var (next, reason) = NextPrimary(live, AbleOf(live, settling.Health), primary, settling.Arriving);
         var before = primary ?? settling.Leaving;
         if (!ReferenceEquals(next, primary) && before is not null && settling.Now is { } now) Switch(before, next, reason, now);
         foreach (var source in live) source.Role = ReferenceEquals(source, next) ? SourceRoles.Primary : SourceRoles.Standby;
@@ -375,7 +378,7 @@ public static class AccountSourceBook
     private static List<AccountSource> Live(IEnumerable<AccountSource> sources) =>
         [.. sources.Where(s => s.Role != SourceRoles.Retired && IsLive(s))];
 
-    private static List<AccountSource> Able(List<AccountSource> live, Health? health) =>
+    private static List<AccountSource> AbleOf(List<AccountSource> live, Health? health) =>
         health is null || !health.Knows(live) ? live : [.. live.Where(health.CanFetch)];
 
     // the new primary's rows count from a little before the old one's last fetch, so a payment booked late is not lost
@@ -475,9 +478,6 @@ public static class AccountSourceBook
         var able = sessions.Where(s => !EndedStates.Contains(s.State)).Select(s => new ConnectionKey(s.UserId, s.Provider, s.ConnectionId)).ToHashSet();
         return new Health(bound, able);
     }
-
-    private static ConnectionKey? KeyOfConnection(AccountSource source) =>
-        source.ConnectionId is { } connection ? new ConnectionKey(source.UserId, source.Provider, connection) : null;
 
     private static Key KeyOf(ConnectorAccountRef reference) =>
         new(reference.FeedSpaceId, reference.AccountEntityId, reference.UserId, reference.Provider, reference.ConnectionId);

@@ -303,7 +303,7 @@ public class EventClaimTests : IClassFixture<SyncApiFactory>
         await AssertShutOutAsync(w.Sam, w.Scope, cursor);
         // the ended claim still says whose unit of which payment it was: what the devices match it by
         var kept = EventScopes.Parse((await RowAsync(w.Scope, EventScopes.TxEntity, claim.EntityId))!.DataJson);
-        Assert.Equal(new[] { "at", "claimSpaceId", "eventId", "home", "key", "txId" }, kept.Keys.Order(StringComparer.Ordinal).ToArray());
+        Assert.Equal(EndedClaimFields, kept.Keys.Order(StringComparer.Ordinal).ToArray());
     }
 
     [Fact]
@@ -380,6 +380,7 @@ public class EventClaimTests : IClassFixture<SyncApiFactory>
 
     private sealed record Claims(SyncOpDto Home, SyncOpDto HomePart, SyncOpDto HomeFile, SyncOpDto Family, SyncOpDto FamilyFile);
 
+    private static readonly string[] EndedClaimFields = ["at", "claimSpaceId", "eventId", "home", "key", "txId"];
     private static readonly string[] HomeContent = ["Ledger alpha", "Ledger beta", PictureBytes];
     private static readonly string[] FamilyContent = ["Ledger gamma", OtherPictureBytes];
 

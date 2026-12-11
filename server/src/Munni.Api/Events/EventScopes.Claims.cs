@@ -83,7 +83,7 @@ public static partial class EventScopes
         private static bool Differs(string? named, string? kept) => named is not null && kept is not null && named != kept;
 
         // the amount a claim states is the amount its id was made of
-        private static bool SameCents(IReadOnlyDictionary<string, JsonElement> fields, string keyCents) =>
+        private static bool SameCents(Dictionary<string, JsonElement> fields, string keyCents) =>
             !fields.TryGetValue(AbsCentsField, out var cents)
             || (cents.ValueKind == JsonValueKind.Number && cents.TryGetInt64(out var value)
                 && long.TryParse(keyCents, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var keyed) && value == keyed);

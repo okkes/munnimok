@@ -34,6 +34,8 @@ public class EventScopeFoldTests : IClassFixture<FeedsApiFactory>
     private const string S6 = "0mj4k2a60-0003-devB";
     private const string Later = "0mj4k2b00-0000-devC";
     private const string Floor = "000000000-0000-server";
+    private static readonly string[] SkippedPayments = ["tx-0002"];
+    private static readonly string[] BondStamps = ["eventId", "splitId"];
 
     private static readonly string Scope = EventScopes.ScopeId(E);
 
@@ -89,7 +91,7 @@ public class EventScopeFoldTests : IClassFixture<FeedsApiFactory>
         await EventAsync(db, X, E, new { note = "Ferry and camping", budgetCents = 120000 }, S3);
         await EventAsync(db, X, E, new { archived = 0 }, S4);
         await EventAsync(db, X, E, new { splitId = Split }, S5);
-        await EventAsync(db, X, E, new { splitSkips = new[] { "tx-0002" } }, S6);
+        await EventAsync(db, X, E, new { splitSkips = SkippedPayments }, S6);
         db.Splits.Add(new Split { Id = Split, Name = "Beach week split", Currency = "EUR" });
         await db.SaveChangesAsync();
     }
@@ -245,7 +247,7 @@ public class EventScopeFoldTests : IClassFixture<FeedsApiFactory>
         var bond = Row(db, EventScopes.ScopeId("event-bound"), EventScopes.SplitEntity, EventScopes.EventSplitId("event-bound", "split-lake"))!;
         Assert.Equal("split-lake", Data(bond).GetProperty("splitId").GetString());
         // a split the server does not know gives no name, and no skips were ever set
-        Assert.Equal(new[] { "eventId", "splitId" }, Stamps(bond).Keys.Order());
+        Assert.Equal(BondStamps, Stamps(bond).Keys.Order());
     }
 
     [Fact]
@@ -385,9 +387,9 @@ public class EventScopeFoldTests : IClassFixture<FeedsApiFactory>
         // cleared since, only read by its member, a member who left, another split named since: each is a later word
         Assert.False(await db.EntityRows.AnyAsync(r => r.Entity == EventScopes.SplitEntity
             && (r.SpaceId == EventScopes.ScopeId("event-2") || r.SpaceId == EventScopes.ScopeId("event-3") || r.SpaceId == EventScopes.ScopeId("event-4"))));
-        Assert.Equal(new[] { "split-f" }, db.EntityRows.AsNoTracking()
+        Assert.Equal("split-f", Assert.Single(db.EntityRows.AsNoTracking()
             .Where(r => r.SpaceId == EventScopes.ScopeId("event-5") && r.Entity == EventScopes.SplitEntity)
-            .AsEnumerable().Select(r => Data(r).GetProperty("splitId").GetString()));
+            .AsEnumerable().Select(r => Data(r).GetProperty("splitId").GetString())));
 
         var before = Size(db);
         Assert.Equal(new EventScopeFoldCounts(0, 0, 0, 0), await EventScopeFold.FoldAsync(db, CancellationToken.None));
