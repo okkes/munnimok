@@ -179,6 +179,41 @@ public class FeedEndpointsTests : IClassFixture<FeedsApiFactory>
         Assert.Equal(aliceId, (await verify.ServiceProvider.GetRequiredService<AppDbContext>().FeedSpaces.SingleAsync(f => f.Id == feed)).OwnerUserId);
     }
 
+    // a merged account's old data goes only at the ask of whoever brought its source; the deletion is an ordinary tombstone
+    [Fact]
+    public async Task My_feeds_name_the_accounts_whose_source_the_caller_brought_and_the_holders_tombstone_of_a_replaced_row_is_taken()
+    {
+        var (iban, feed) = NewAccount();
+        var aliceSub = $"alice_{Guid.NewGuid():N}";
+        var bobSub = $"bob_{Guid.NewGuid():N}";
+        var alice = ClientFor(aliceSub);
+        var bob = ClientFor(bobSub);
+        await RegisterAsync(alice, iban);
+        await bob.GetAsync("/me/spaces");
+        var bobId = await UserIdAsync(bobSub);
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.FeedOwners.Add(new FeedOwner { FeedSpaceId = feed, UserId = bobId });
+            db.SpaceMembers.Add(new SpaceMember { SpaceId = feed, UserId = bobId, Role = SpaceRoles.Owner });
+            await db.SaveChangesAsync();
+        }
+
+        var alices = (await alice.GetFromJsonAsync<List<MyFeedDto>>("/me/feeds"))!.Single(f => f.FeedSpaceId == feed);
+        var bobs = (await bob.GetFromJsonAsync<List<MyFeedDto>>("/me/feeds"))!.Single(f => f.FeedSpaceId == feed);
+        Assert.Equal([ImportIds.AccountId(iban)], alices.Brought);
+        Assert.Empty(bobs.Brought!);
+
+        var replaced = new SyncOpDto(Guid.NewGuid().ToString(), feed, "transaction", "old-row",
+            new() { ["accountId"] = Json(ImportIds.AccountId(iban)), ["replacedBy"] = Json("bank-row") }, "000000100-0000-dev");
+        var gone = new SyncOpDto(Guid.NewGuid().ToString(), feed, "transaction", "old-row", [], "000000200-0000-dev", Deleted: true);
+        using var push = await alice.PostAsJsonAsync($"/sync/{feed}/push", new PushRequest("dev1", [replaced, gone]));
+        Assert.Equal(2, (await push.Content.ReadFromJsonAsync<PushResponse>())!.Accepted);
+        using var verify = _factory.Services.CreateScope();
+        var row = await verify.ServiceProvider.GetRequiredService<AppDbContext>().EntityRows.SingleAsync(r => r.SpaceId == feed && r.EntityId == "old-row");
+        Assert.True(row.Deleted);
+    }
+
     [Fact]
     public async Task Attachment_derives_member_read_access_and_discovery()
     {
