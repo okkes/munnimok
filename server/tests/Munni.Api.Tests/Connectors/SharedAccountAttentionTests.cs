@@ -46,22 +46,25 @@ public class SharedAccountAttentionTests(ConnectorApiFactory factory) : IClassFi
 
     private static string ConnectionOf(string sub) => $"conn-{sub}";
 
-    /// <summary>A sign-in on this environment's machines that lands the account and the payments named, its session live.</summary>
-    private async Task ConnectsAsync(Guid user, string sub, string iban, params string[] references)
+    /// <summary>A sign-in on this environment's machines that lands the account and a payment, its session live.</summary>
+    private async Task ConnectsAsync(Guid user, string sub, string iban, string reference, bool fresh = true)
     {
-        factory.Write(db => db.ConnectorSessions.Add(new ConnectorSession
+        if (fresh)
         {
-            Id = $"ses-{sub}",
-            UserId = user,
-            Provider = Party,
-            ConnectionId = ConnectionOf(sub),
-            State = "active",
-        }));
+            factory.Write(db => db.ConnectorSessions.Add(new ConnectorSession
+            {
+                Id = $"ses-{sub}",
+                UserId = user,
+                Provider = Party,
+                ConnectionId = ConnectionOf(sub),
+                State = "active",
+            }));
+        }
         using var scope = factory.Services.CreateScope();
         var ingest = ActivatorUtilities.CreateInstance<ConnectorIngest>(scope.ServiceProvider);
         var fetch = new ConnectorFetch(user, Party, "ING", ConnectionOf(sub), AccountSourceBook.RanOnEnvironment);
         await ingest.IngestAsync(fetch, "account", [Account($"acc_{sub}", iban)], CancellationToken.None);
-        await ingest.IngestAsync(fetch, "transaction", [.. references.Select(r => (JsonNode)Payment($"acc_{sub}", r))], CancellationToken.None);
+        await ingest.IngestAsync(fetch, "transaction", [Payment($"acc_{sub}", reference)], CancellationToken.None);
     }
 
     private void SessionEnds(string sub) =>
@@ -134,6 +137,76 @@ public class SharedAccountAttentionTests(ConnectorApiFactory factory) : IClassFi
         using var importer = factory.ClientFor(importerSub);
         var registered = await (await importer.PostAsJsonAsync("/feeds", new RegisterFeedRequest(null, fileIban))).Content.ReadFromJsonAsync<RegisterFeedResponse>();
         Assert.Empty((await FeedHeadAsync(importer, registered!.FeedSpaceId)).Attention!);
+    }
+
+    private async Task<string> PushEndpointAsync(HttpClient client, string tag)
+    {
+        var endpoint = $"https://fcm.googleapis.com/fcm/send/{tag}";
+        Assert.True((await client.PostAsJsonAsync("/me/push-subscriptions", new Munni.Api.Push.SubscribeRequest(endpoint, "p", "a"))).IsSuccessStatusCode);
+        return endpoint;
+    }
+
+    [Fact]
+    public async Task A_reader_who_reconnects_holds_the_same_account_stays_a_reader_of_the_space_and_the_holder_is_told()
+    {
+        const string iban = "NL00TEST0000001005";
+        var home = await HouseholdAsync("join", iban);
+        var told = await PushEndpointAsync(home.Holder, "attention-holder-join");
+        var self = await PushEndpointAsync(home.Reader, "attention-reader-join");
+        factory.Write(db => db.Users.Single(u => u.Id == home.ReaderId).DisplayName = "Made-up Reader");
+        SessionEnds("attention-holder-join");
+        Assert.Single((await FeedHeadAsync(home.Reader, home.FeedId)).Attention!);
+
+        await ConnectsAsync(home.ReaderId, "attention-reader-join", iban, "reader-row-join");
+
+        // one account, fetched again through the reader's own sign-in, the rows of both in it
+        Assert.Equal(1, factory.Read(db => db.EntityRows.Count(r => r.SpaceId == home.FeedId && r.Entity == "account")));
+        Assert.Equal(home.AccountId, factory.Read(db => db.ConnectorAccountRefs.Single(a => a.Id == "acc_attention-reader-join").AccountEntityId));
+        Assert.Empty((await FeedHeadAsync(home.Reader, home.FeedId)).Attention!);
+        var feed = await home.Reader.GetStringAsync($"/sync/{home.FeedId}/pull?since=0");
+        Assert.Contains("holder-row-join", feed);
+        Assert.Contains("reader-row-join", feed);
+        // a holder of the account now, still a reader of the space
+        Assert.Contains(await home.Reader.GetFromJsonAsync<List<MyFeedDto>>("/me/feeds") ?? [], f => f.FeedSpaceId == home.FeedId);
+        Assert.Equal(SpaceRoles.Reader, factory.Read(db => db.SpaceMembers.Single(m => m.SpaceId == home.SpaceId && m.UserId == home.ReaderId).Role));
+        Assert.Equal(SpaceRoles.Reader, (await FeedHeadAsync(home.Reader, home.SpaceId)).Role);
+
+        // the holder is told once; the space's history says who connected it
+        var notice = JsonNode.Parse(Assert.Single(factory.Pushes.SentTo(told)))!;
+        Assert.Equal(("account-held", "joined", "Made-up Reader", "Made-up joint account"),
+            (notice["type"]!.GetValue<string>(), notice["kind"]!.GetValue<string>(), notice["fromName"]!.GetValue<string>(), notice["accountName"]!.GetValue<string>()));
+        Assert.Empty(factory.Pushes.SentTo(self));
+        var line = Assert.Single((await home.Holder.GetFromJsonAsync<PullResponse>($"/sync/{home.SpaceId}/pull?since=0"))!.Ops, o => o.Entity == "activity");
+        Assert.Equal((HolderNotices.JoinActivity, "attention-reader-join", "Made-up Reader", "Made-up joint account"),
+            (line.Fields["kind"].GetString(), line.Fields["actorSub"].GetString(), line.Fields["actorName"].GetString(), line.Fields["detail"].GetString()));
+
+        // the next fetch of the same sign-in joins nobody anew
+        await ConnectsAsync(home.ReaderId, "attention-reader-join", iban, "reader-row-join-2", fresh: false);
+        Assert.Single(factory.Pushes.SentTo(told));
+    }
+
+    [Fact]
+    public async Task Showing_a_held_account_in_another_space_tells_its_other_holders_and_nobody_else()
+    {
+        const string iban = "NL00TEST0000001006";
+        var home = await HouseholdAsync("attach", iban);
+        await ConnectsAsync(home.ReaderId, "attention-reader-attach", iban, "reader-row-attach");
+        factory.Write(db => db.Users.Single(u => u.Id == home.ReaderId).DisplayName = "Made-up Reader");
+        var told = await PushEndpointAsync(home.Holder, "attention-holder-attach");
+        var self = await PushEndpointAsync(home.Reader, "attention-reader-attach");
+
+        var own = $"space_{Guid.NewGuid():N}";
+        await SpaceAsync(home.Reader, own);
+        Assert.True((await home.Reader.PostAsJsonAsync($"/spaces/{own}/accounts", new AttachAccountRequest(home.FeedId, home.AccountId, "2026-01-01"))).IsSuccessStatusCode);
+
+        var notice = JsonNode.Parse(Assert.Single(factory.Pushes.SentTo(told)))!;
+        Assert.Equal(("account-held", "attached", "Made-up Reader", "Made-up household"),
+            (notice["type"]!.GetValue<string>(), notice["kind"]!.GetValue<string>(), notice["fromName"]!.GetValue<string>(), notice["spaceName"]!.GetValue<string>()));
+        Assert.Empty(factory.Pushes.SentTo(self));
+
+        // stating the link again (its date, its type) is no news
+        Assert.True((await home.Reader.PostAsJsonAsync($"/spaces/{own}/accounts", new AttachAccountRequest(home.FeedId, home.AccountId, "2025-06-01"))).IsSuccessStatusCode);
+        Assert.Single(factory.Pushes.SentTo(told));
     }
 
     [Fact]

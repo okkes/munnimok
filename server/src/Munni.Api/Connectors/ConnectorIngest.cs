@@ -46,7 +46,8 @@ public sealed record ConnectorIngestResult(
 
 // the server acting as one more device; every op id is deterministic, so a re-fetch is a no-op
 // and a crash between fetch and ack costs nothing; ingest never writes a space link: attaching is the user's step
-public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ConnectorSupersession supersession, ILogger<ConnectorIngest> logger)
+public sealed class ConnectorIngest(
+    AppDbContext db, TimeProvider time, ConnectorSupersession supersession, ILogger<ConnectorIngest> logger, Push.PushNotifier? notifier = null)
 {
     public const string Source = "connector";
 
@@ -86,6 +87,9 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, Connecto
     private static readonly string[] Shapes = [AccountEntity, TransactionEntity, ReceiptEntity, "credit_registration", "student_debt"];
 
     private int _counter;
+
+    // a feed this pass joined someone to who did not hold it before, with who held it then: told once the account landed
+    private readonly Dictionary<string, List<Guid>> _joined = new(StringComparer.Ordinal);
 
     // a page is not one shape (a transactions pass carries its accounts): records are filed by their own id prefix,
     // the resource's declared shape only stands in for a record without one
@@ -336,6 +340,10 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, Connecto
         await AccountSourceBook.RecordFetchAsync(
             db, new AccountSourceBook.Fetch(feed.Id, accountEntityId, user.Id, provider, connectionId, ranOn), now, ct);
         await RememberAccountAsync(reference, ct);
+        if (_joined.Remove(feed.Id, out var holders))
+        {
+            touched.UnionWith(await HolderNotices.JoinedAsync(db, notifier, (feed.Id, accountEntityId), user, holders, ct));
+        }
         return new AccountLanding(accepted, accountRef, isIban || identity is not null);
     }
 
@@ -873,13 +881,22 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, Connecto
         }
         else if (verified)
         {
-            await FeedHolders.AdmitVerifiedAsync(db, feed, user.Id, ct);
+            await AdmitAsync(feed, user.Id, ct);
         }
         else if (await FeedHolders.HoldingOfAsync(db, feed, user.Id, ct) != FeedHolders.Holding.Uncapped)
         {
             return await EnsurePersonalFeedAsync(user, iban, ct);
         }
         return await EnsureSpaceAsync(feedId, user.Id, ct);
+    }
+
+    // someone who did not hold the account, or held it capped, now does in full: who held it before is told once it landed
+    private async Task AdmitAsync(FeedSpace feed, Guid userId, CancellationToken ct)
+    {
+        var newcomer = await FeedHolders.HoldingOfAsync(db, feed, userId, ct) != FeedHolders.Holding.Uncapped;
+        var holders = newcomer ? await HolderNotices.OtherHoldersAsync(db, feed, userId, ct) : [];
+        await FeedHolders.AdmitVerifiedAsync(db, feed, userId, ct);
+        if (holders.Count > 0) _joined[feed.Id] = holders;
     }
 
     private async Task<string> AccountEntityIdAsync(string feedId, string accountRef, bool isIban)

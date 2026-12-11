@@ -115,6 +115,9 @@ public class FcmPushSenderTests
     [InlineData("""{"type":"split","kind":"invited","splitId":"sp1"}""", "split-invited-sp1")]
     [InlineData("""{"type":"split","kind":"settled","splitId":"sp1","cents":-250}""", "split-settled-pay-sp1")]
     [InlineData("""{"type":"test"}""", "test")]
+    [InlineData("""{"type":"account-held","kind":"joined"}""", "account-held-joined")]
+    [InlineData("""{"type":"account-held","kind":"attached"}""", "account-held-attached")]
+    [InlineData("""{"type":"account-held","kind":"../x"}""", null)]
     [InlineData("""{"type":"mystery"}""", null)]
     public void A_payload_has_the_tag_the_web_worker_gives_it(string payload, string? tag) =>
         Assert.Equal(tag, FcmTexts.Tag(JsonDocument.Parse(payload).RootElement));
@@ -140,6 +143,16 @@ public class FcmPushSenderTests
         Assert.Contains("okuyucu", Text("""{"type":"member-role","spaceName":"Ev","role":"reader"}""", "tr").Body);
         // a role this build does not know passes through as it came
         Assert.Equal("Your role in \"Huis\" is now wizard", Text("""{"type":"member-role","spaceName":"Huis","role":"wizard"}""").Body);
+    }
+
+    [Fact]
+    public void A_holder_hears_on_the_phone_who_connected_or_showed_their_account_in_every_language()
+    {
+        Assert.Equal(("munni", "Bob connected Joint with their own bank sign-in and holds it too now"),
+            Text("""{"type":"account-held","kind":"joined","fromName":"Bob","accountName":"Joint"}"""));
+        Assert.Equal("Bob heeft Joint toegevoegd aan \"Huis\"", Text("""{"type":"account-held","kind":"attached","fromName":"Bob","accountName":"Joint","spaceName":"Huis"}""", "nl").Body);
+        Assert.Contains("bir hesap", Text("""{"type":"account-held","kind":"joined","fromName":"Bob"}""", "tr").Body);
+        Assert.Null(FcmTexts.Build(JsonDocument.Parse("""{"type":"account-held","kind":"account"}""").RootElement, "en"));
     }
 
     [Fact]

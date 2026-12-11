@@ -124,6 +124,15 @@ public sealed class PushNotifier(AppDbContext db, IPushSender sender, ILogger<Pu
             ? Task.CompletedTask
             : SendToUsersAsync(toUserIds, new { type = "split", kind, splitId = split.Id, splitName = split.Name, currency = split.Currency, fromName, cents }, ct);
 
+    /// <summary>q8: someone else connected an account the receivers hold with their own bank sign-in ("joined"), or showed
+    /// it in a space it was not in before ("attached", that space named); the receivers need not be members of it</summary>
+    public async Task NotifyAccountHeldAsync(IReadOnlyCollection<Guid> toUserIds, string kind, string? fromName, string? accountName, string? spaceId, CancellationToken ct)
+    {
+        if (toUserIds.Count == 0) return;
+        var spaceName = spaceId is null ? null : await SpaceNameAsync(spaceId, ct);
+        await SendToUsersAsync(toUserIds, new { type = FcmTexts.AccountHeld, kind, fromName, accountName, spaceName }, ct);
+    }
+
     // "Test notification" to every device of ONE user; sent from a space's settings it names that space (#551).
     // returns how many devices were tried
     public async Task<int> NotifyTestAsync(Guid userId, string? spaceId, CancellationToken ct)
