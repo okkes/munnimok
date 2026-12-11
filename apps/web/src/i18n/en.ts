@@ -3676,6 +3676,7 @@ export const en = {
   'conn.syncPartial': 'the party holds more than one fetch brings',
   'conn.syncOlder': 'Fetching older history… ({date} so far)',
   'conn.syncOlderLater': 'older history follows on the next sync',
+  'conn.syncOlderWaits': 'older history before {date} waits: the session ends after one fetch',
   'conn.range': 'Fetched {from} – {to} · {n}',
   'conn.rangeNone': 'Nothing fetched yet',
   'receipts.globalTitle': 'All your receipts',

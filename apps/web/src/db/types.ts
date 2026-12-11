@@ -727,6 +727,8 @@ export interface ConnectorPendingJob {
 export interface ConnectorBackfill {
   since?: string;
   until: string;
+  /** older passes in a row whose session the party ended right after the regular pass; at two the passes wait */
+  misses?: number;
 }
 
 // DEVICE-ONLY connection state (#367): never synced in plaintext, never exported, never on our server; the E2EE

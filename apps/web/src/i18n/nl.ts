@@ -3678,6 +3678,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'conn.syncPartial': 'de partij heeft meer dan één keer ophalen brengt',
   'conn.syncOlder': 'Oudere geschiedenis ophalen… (tot nu toe {date})',
   'conn.syncOlderLater': 'oudere geschiedenis volgt bij de volgende synchronisatie',
+  'conn.syncOlderWaits': 'oudere geschiedenis vóór {date} wacht: de sessie eindigt na één keer ophalen',
   'conn.range': 'Opgehaald {from} – {to} · {n}',
   'conn.rangeNone': 'Nog niets opgehaald',
   'receipts.globalTitle': 'Al je bonnetjes',

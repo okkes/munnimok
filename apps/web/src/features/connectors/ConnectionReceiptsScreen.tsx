@@ -31,6 +31,7 @@ import { Sheet } from '@/ui/Sheet';
 import { useFeedSharing } from './FeedSharing';
 import { resultStillFresh, useSyncActivity } from './syncActivity';
 import type { SyncActivity } from './syncActivity';
+import type { SyncReport } from './connectorSync';
 
 type Translate = ReturnType<typeof useLang>['t'];
 
@@ -44,6 +45,14 @@ export function rangeLine(range: FetchedRange | undefined, t: Translate, lang: L
 /** #460: a sync gone on to older history, with the oldest day it reached so far */
 export const olderLine = (reached: string, t: Translate, lang: Lang): string => t('conn.syncOlder', { date: fmtDay(reached, lang) });
 
+/** what a finished sync says of the older history: it follows by itself, or it waits below a day */
+export function olderAfter(report: SyncReport, t: Translate, lang: Lang): string {
+  let text = report.partial ? ` · ${t('conn.syncPartial')}` : '';
+  if (report.olderPending) text += ` · ${t('conn.syncOlderLater')}`;
+  if (report.olderWaits) text += ` · ${t('conn.syncOlderWaits', { date: fmtDay(report.olderWaits, lang) })}`;
+  return text;
+}
+
 export function activityLine(activity: SyncActivity | undefined, t: Translate, lang: Lang): { text: string; busy: boolean } | null {
   if (!activity) return null;
   if (activity.phase === 'fetching') {
@@ -53,10 +62,7 @@ export function activityLine(activity: SyncActivity | undefined, t: Translate, l
   if (!resultStillFresh(activity)) return null;
   const report = activity.report;
   if (report.status !== 'ok') return null;
-  let text = t('receipts.fetchedDone', { n: report.added });
-  if (report.partial) text += ` · ${t('conn.syncPartial')}`;
-  if (report.olderPending) text += ` · ${t('conn.syncOlderLater')}`;
-  return { text, busy: false };
+  return { text: t('receipts.fetchedDone', { n: report.added }) + olderAfter(report, t, lang), busy: false };
 }
 
 /** a standing order for the reader: switching it on is also the say-so the reader asks for once */
