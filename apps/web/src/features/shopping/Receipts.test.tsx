@@ -55,6 +55,7 @@ async function attachPhoto(): Promise<HTMLElement> {
   fireEvent.click(screen.getByTestId('receipt-empty'));
   const file = new File(['x'], 'bon.jpg', { type: 'image/jpeg' });
   fireEvent.change(await screen.findByTestId('receipt-file'), { target: { files: [file] } });
+  fireEvent.click(await screen.findByTestId('receipt-shots-done'));
   return screen.findByTestId('receipt-card', {}, { timeout: 5000 });
 }
 
@@ -198,6 +199,8 @@ describe('Receipts (demo identity)', () => {
   it('#648: a photo taken on a transaction is read where it was taken — by the card’s own door, or without one when the standing order is on', async () => {
     const api = await import('@/lib/api');
     const receiptAi = await import('./receiptAi');
+    const { downscaleImage } = await import('@/lib/image');
+    const stored = (name: string) => `data:image/jpeg;base64,${btoa(name)}`;
     const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue({ receiptAi: true });
     const read = vi.spyOn(receiptAi, 'readReceiptPhotos').mockResolvedValue({
       state: 'ok',
@@ -230,10 +233,18 @@ describe('Receipts (demo identity)', () => {
 
       receiptAi.setReceiptAutoRead(true);
       fireEvent.click(screen.getByTestId('receipt-change'));
+      // #722: a long receipt in two parts, read once with both — other pictures than the first (#726: the same is kept once)
+      vi.mocked(downscaleImage).mockImplementation(async (file) => stored((file as File).name));
       const file = new File(['y'], 'bon2.jpg', { type: 'image/jpeg' });
-      fireEvent.change(await screen.findByTestId('receipt-file'), { target: { files: [file] } });
+      fireEvent.change(await screen.findByTestId('receipt-upload-file'), { target: { files: [file, new File(['z'], 'bon3.jpg', { type: 'image/jpeg' })] } });
+      await screen.findByTestId('receipt-shot-1');
+      expect(screen.getByTestId('receipt-shots-done').textContent).toBe('Read receipt');
+      fireEvent.click(screen.getByTestId('receipt-shots-done'));
       await waitFor(() => expect(read).toHaveBeenCalledTimes(2), { timeout: 5000 });
+      expect(read.mock.calls[1][0]).toEqual([stored('bon2.jpg'), stored('bon3.jpg')]);
+      expect((await screen.findByTestId('receipt-card-pictures')).textContent).toBe('2');
     } finally {
+      vi.mocked(downscaleImage).mockImplementation(async () => FAKE_PHOTO);
       caps.mockRestore();
       read.mockRestore();
     }
@@ -358,6 +369,7 @@ describe('Receipts (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('home-quick-receipt'));
     await screen.findByTestId('receipt-quick-sheet');
     fireEvent.change(await screen.findByTestId('receipt-quick-file'), { target: { files: [new File(['x'], 'bon.jpg', { type: 'image/jpeg' })] } });
+    fireEvent.click(await screen.findByTestId('receipt-quick-shots-done'));
 
     // its screen opens at once: no amount yet, so nothing to recognise a payment by
     await screen.findByTestId('screen-receipt', {}, { timeout: 5000 });
@@ -566,6 +578,7 @@ describe('Receipts (demo identity)', () => {
     expect(screen.queryByTestId('receipt-take-photo')).toBeNull();
     const file = new File(['x'], 'bon.jpg', { type: 'image/jpeg' });
     fireEvent.change(screen.getByTestId('receipt-upload-file'), { target: { files: [file] } });
+    fireEvent.click(await screen.findByTestId('receipt-shots-done'));
     await screen.findByTestId('receipt-card', {}, { timeout: 5000 });
     expect((await screen.findByTestId('receipt-card-picture')).getAttribute('src')).toBe(FAKE_PHOTO);
   }, 20_000);
@@ -596,7 +609,7 @@ describe('Receipts (demo identity)', () => {
     }
   });
 
-  it('the review card takes a picture too (#542): its receipt row is always there, an upload attaches at once and the row names it, eye and all', async () => {
+  it('the review card takes pictures too (#542, #722): its receipt row is always there, the pictures kept attach at once and the row names it, eye and all', async () => {
     await openFirstTx();
     const { db, repo } = await demoRepo();
     await repo.upsert('transaction', 'demo_space', 'rv-photo', { accountId: 'demo_main', date: '2020-01-02', amountCents: -1234, currency: 'EUR', merchant: 'Corner Bakery', catId: 'groceries', needsReview: 1 });
@@ -605,16 +618,32 @@ describe('Receipts (demo identity)', () => {
     renderApp('/review');
     await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('Corner Bakery'), { timeout: 5000 });
     expect(screen.queryByTestId('review-receipt-look')).toBeNull();
+    const part = (name: string) => new File([name], `${name}.jpg`, { type: 'image/jpeg' });
+
+    // pictures not kept go with the sheet; the card stays as it was
     fireEvent.click(screen.getByTestId('review-receipt-row'));
     await screen.findByTestId('review-receipt-sheet');
-    const file = new File(['x'], 'bon.jpg', { type: 'image/jpeg' });
-    fireEvent.change(screen.getByTestId('review-receipt-upload-file'), { target: { files: [file] } });
+    fireEvent.change(screen.getByTestId('review-receipt-upload-file'), { target: { files: [part('stray')] } });
+    await screen.findByTestId('review-receipt-shot-0');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('review-receipt-shot-0')).toBeNull());
+    expect(screen.getByTestId('review-card').textContent).toContain('Corner Bakery');
+    expect(screen.queryByTestId('review-receipt-look')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('review-receipt-row'));
+    fireEvent.change(screen.getByTestId('review-receipt-upload-file'), { target: { files: [part('top'), part('bottom')] } });
+    await screen.findByTestId('review-receipt-shot-1');
+    const done = screen.getByTestId('review-receipt-shots-done');
+    expect(done.textContent).toBe('Keep receipt');
+    fireEvent.click(done);
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('Corner Bakery'), { timeout: 5000 });
     expect(screen.getByTestId('review-receipt-look')).toBeTruthy();
     const { db: check } = await demoRepo();
     await waitFor(async () => {
       const link = (await check.receiptLinks.toArray()).find((l) => l.txId === 'rv-photo');
-      expect(await check.receipts.get(link?.receiptId ?? '')).toMatchObject({ source: 'photo', spaceId: 'demo_space' });
+      const receipt = await check.receipts.get(link?.receiptId ?? '');
+      expect(receipt).toMatchObject({ source: 'photo', spaceId: 'demo_space' });
+      expect(receipt?.moreImageIds).toHaveLength(1);
     }, { timeout: 5000 });
     check.close();
   }, 25_000);
@@ -991,8 +1020,8 @@ describe('Receipts (demo identity)', () => {
   }, 25_000);
 
   /** a photo on dm101 whose lines are known; answers the receipt's id and its picture's */
-  async function readPhotoOnPayment(): Promise<{ receiptId: string; fileId: string }> {
-    renderApp('/transactions/dm101');
+  async function readPhotoOnPayment() {
+    const { router } = renderApp('/transactions/dm101');
     await screen.findByTestId('receipt-empty');
     await attachPhoto();
     const { db, repo } = await demoRepo();
@@ -1008,7 +1037,7 @@ describe('Receipts (demo identity)', () => {
       ],
     });
     db.close();
-    return { receiptId: link.receiptId, fileId };
+    return { receiptId: link.receiptId, fileId, router };
   }
 
   it('#648: once a photo is read, its owner can delete the photo with two taps — the receipt and its lines stay, the picture is gone everywhere', async () => {
@@ -1119,6 +1148,7 @@ describe('Receipts (demo identity)', () => {
     renderApp('/scan');
     await screen.findByTestId('screen-receipt-scan');
     fireEvent.change(screen.getByTestId('receipt-scan-upload-file'), { target: { files: [new File(['x'], 'bon.jpg', { type: 'image/jpeg' })] } });
+    fireEvent.click(await screen.findByTestId('receipt-scan-shots-done'));
     await screen.findByTestId('screen-receipt', {}, { timeout: 5000 });
     await screen.findByTestId('receipt-facts');
 
@@ -1127,8 +1157,46 @@ describe('Receipts (demo identity)', () => {
     const scans = (await repo.store.bySpace('receipt', DEMO_SCANS_FEED_ID)).filter((r) => r.deleted === 0);
     expect(scans).toHaveLength(1);
     expect(scans[0]).toMatchObject({ source: 'photo', totalCents: 0 });
+    // one picture is written as a receipt always was
+    expect(scans[0].moreImageIds).toBeUndefined();
     expect((await repo.store.get('receiptFile', scans[0].imageId ?? ''))?.dataUrl).toBe(FAKE_PHOTO);
     db.close();
+  }, 20_000);
+
+  it('#722: a long receipt is gathered in parts — six at most, any can go again — and kept as ONE receipt with its pictures in order', async () => {
+    const { downscaleImage } = await import('@/lib/image');
+    const part = (name: string) => new File([name], `${name}.jpg`, { type: 'image/jpeg' });
+    const stored = (name: string) => `data:image/jpeg;base64,${btoa(name)}`;
+    vi.mocked(downscaleImage).mockImplementation(async (file) => stored((file as File).name.replace('.jpg', '')));
+    try {
+      renderApp('/scan');
+      await screen.findByTestId('screen-receipt-scan');
+      fireEvent.change(screen.getByTestId('receipt-scan-upload-file'), { target: { files: ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'].map(part) } });
+      await screen.findByTestId('receipt-scan-shot-5');
+      expect(screen.queryByTestId('receipt-scan-shot-6')).toBeNull();
+      expect(screen.getByTestId('receipt-scan-shots-hint').textContent).toContain('6 pictures at most');
+      expect(screen.queryByTestId('receipt-scan-upload')).toBeNull();
+
+      fireEvent.click(screen.getByTestId('receipt-scan-shot-remove-1'));
+      await waitFor(() => expect(screen.queryByTestId('receipt-scan-shot-5')).toBeNull());
+      expect(screen.getByTestId('receipt-scan-upload').textContent).toBe('Add another picture');
+      // nothing is kept before the person says so
+      const { db, repo } = await demoRepo();
+      const { DEMO_SCANS_FEED_ID } = await import('@/application/storeFeed');
+      expect((await repo.store.bySpace('receipt', DEMO_SCANS_FEED_ID)).filter((r) => r.deleted === 0)).toHaveLength(0);
+
+      fireEvent.click(screen.getByTestId('receipt-scan-shots-done'));
+      await screen.findByTestId('screen-receipt', {}, { timeout: 5000 });
+      await screen.findByTestId('receipt-picture-4');
+      const scans = (await repo.store.bySpace('receipt', DEMO_SCANS_FEED_ID)).filter((r) => r.deleted === 0);
+      expect(scans).toHaveLength(1);
+      const ids = [scans[0].imageId ?? '', ...(scans[0].moreImageIds ?? [])];
+      const files = await Promise.all(ids.map((id) => repo.store.get('receiptFile', id)));
+      expect(files.map((file) => file?.dataUrl)).toEqual(['p1', 'p3', 'p4', 'p5', 'p6'].map(stored));
+      db.close();
+    } finally {
+      vi.mocked(downscaleImage).mockImplementation(async () => FAKE_PHOTO);
+    }
   }, 20_000);
 
   it('#648: in the native shell the scan screen opens the camera by itself, and the photo taken becomes a scan', async () => {
@@ -1137,6 +1205,8 @@ describe('Receipts (demo identity)', () => {
     shell.Capacitor = { isNativePlatform: () => true, Plugins: { Camera: { getPhoto } } };
     try {
       renderApp('/scan');
+      // #722: the picture waits for more parts, or for the one tap that keeps it
+      fireEvent.click(await screen.findByTestId('receipt-scan-shots-done', {}, { timeout: 8000 }));
       await screen.findByTestId('screen-receipt', {}, { timeout: 8000 });
       expect(getPhoto).toHaveBeenCalledTimes(1);
       expect(getPhoto).toHaveBeenCalledWith(expect.objectContaining({ source: 'CAMERA' }));
@@ -1144,6 +1214,369 @@ describe('Receipts (demo identity)', () => {
       delete shell.Capacitor;
     }
   }, 20_000);
+
+  it('#723: the shortcut used again while the scan screen is still open opens the camera again', async () => {
+    // the camera put away without a picture leaves the scan screen standing
+    const getPhoto = vi.fn().mockRejectedValueOnce(new Error('cancelled')).mockResolvedValue({ base64String: btoa('img'), format: 'jpeg' });
+    const shell = globalThis as { Capacitor?: unknown };
+    shell.Capacitor = { isNativePlatform: () => true, Plugins: { Camera: { getPhoto } } };
+    try {
+      const { router } = renderApp('/scan?at=1');
+      await screen.findByTestId('screen-receipt-scan');
+      await waitFor(() => expect(getPhoto).toHaveBeenCalledTimes(1));
+      void router.navigate({ to: '/scan', search: { at: '2' } });
+      await screen.findByTestId('receipt-scan-shot-0', {}, { timeout: 8000 });
+      expect(getPhoto).toHaveBeenCalledTimes(2);
+    } finally {
+      delete shell.Capacitor;
+    }
+  }, 20_000);
+
+  it('#721: a picture is retaken — Back closes the sheet; the new picture takes the old one’s place on the same receipt, its lines and its payment stay', async () => {
+    const { downscaleImage } = await import('@/lib/image');
+    const stored = (name: string) => `data:image/jpeg;base64,${btoa(name)}`;
+    vi.mocked(downscaleImage).mockImplementation(async (file) => stored((file as File).name.replace('.jpg', '')));
+    try {
+      const { router } = renderApp('/transactions/dm101');
+      fireEvent.click(await screen.findByTestId('receipt-empty'));
+      fireEvent.change(await screen.findByTestId('receipt-file'), { target: { files: [new File(['x'], 'old.jpg', { type: 'image/jpeg' })] } });
+      fireEvent.click(await screen.findByTestId('receipt-shots-done'));
+      fireEvent.click(await screen.findByTestId('receipt-card', {}, { timeout: 5000 }));
+      await screen.findByTestId('screen-receipt');
+      const { db, repo } = await demoRepo();
+      const link = (await repo.store.bySpace('receiptLink', 'demo_space')).find((l) => l.txId === 'dm101' && l.deleted === 0)!;
+      const oldFile = (await repo.store.get('receipt', link.receiptId))!.imageId!;
+      await repo.upsert('receipt', 'demo_space', link.receiptId, { items: [{ name: 'Chocolade', totalCents: 800 }] });
+      await screen.findByText('Chocolade');
+
+      fireEvent.click(await screen.findByTestId('receipt-retake'));
+      await screen.findByTestId('receipt-retake-sheet');
+      expect(router.state.location.search).toMatchObject({ retake: '1' });
+      router.history.back();
+      await waitFor(() => expect(router.state.location.search).not.toHaveProperty('retake'));
+
+      fireEvent.click(screen.getByTestId('receipt-retake'));
+      fireEvent.change(await screen.findByTestId('receipt-retake-file'), { target: { files: [new File(['x'], 'new.jpg', { type: 'image/jpeg' })] } });
+      const done = await screen.findByTestId('receipt-retake-shots-done');
+      // no reader here: nothing is read, so nothing that was read is replaced
+      expect(done.textContent).toBe('Replace the picture');
+      fireEvent.click(done);
+
+      await waitFor(() => expect(screen.getByTestId('receipt-picture').querySelector('img')?.getAttribute('src')).toBe(stored('new')), { timeout: 5000 });
+      // the sheet's step is left the way Back leaves it
+      await waitFor(() => expect(router.state.location.search).not.toHaveProperty('retake'));
+      expect(screen.getByText('Chocolade')).toBeTruthy();
+      const receipt = await repo.store.get('receipt', link.receiptId);
+      expect(receipt).toMatchObject({ deleted: 0, items: [{ name: 'Chocolade', totalCents: 800 }] });
+      expect(receipt?.imageId).not.toBe(oldFile);
+      // the old picture is emptied as well as removed: it leaves every device and the server's log
+      expect(await repo.store.get('receiptFile', oldFile)).toMatchObject({ deleted: 1, dataUrl: '' });
+      expect((await repo.store.get('receiptLink', link.id))?.deleted).toBe(0);
+      expect((await repo.store.bySpace('activity', 'demo_space')).some((row) => row.kind === 'receiptRetake')).toBe(true);
+      db.close();
+    } finally {
+      vi.mocked(downscaleImage).mockImplementation(async () => FAKE_PHOTO);
+    }
+  }, 20_000);
+
+  it('#721: with a reader, a retake on a read receipt asks first — Cancel keeps the old picture and its lines; Replace reads the new pictures, whose lines take the old ones’ place', async () => {
+    const api = await import('@/lib/api');
+    const receiptAi = await import('./receiptAi');
+    const { downscaleImage } = await import('@/lib/image');
+    const part = (name: string) => new File([name], `${name}.jpg`, { type: 'image/jpeg' });
+    const stored = (name: string) => `data:image/jpeg;base64,${btoa(name)}`;
+    vi.mocked(downscaleImage).mockImplementation(async (file) => stored((file as File).name.replace('.jpg', '')));
+    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue({ receiptAi: true });
+    const read = vi.spyOn(receiptAi, 'readReceiptPhotos').mockResolvedValue({
+      state: 'ok',
+      until: null,
+      receipt: {
+        merchant: null,
+        date: null,
+        currency: 'EUR',
+        totalCents: 450,
+        reconciled: true,
+        lines: [{ name: 'Bruine bonen', quantity: 1, unitCents: 450, totalCents: 450, kind: 'item', categoryId: null }],
+      },
+    });
+    receiptAi.setReceiptAiChoice('yes');
+    try {
+      const { receiptId, fileId, router } = await readPhotoOnPayment();
+      fireEvent.click(await screen.findByTestId('receipt-card'));
+      await screen.findByTestId('screen-receipt');
+      await screen.findByText('Chocolade');
+      const retake = async () => {
+        fireEvent.click(await screen.findByTestId('receipt-retake'));
+        fireEvent.change(await screen.findByTestId('receipt-retake-upload-file'), { target: { files: [part('top'), part('bottom')] } });
+        await screen.findByTestId('receipt-retake-shot-1');
+        const done = screen.getByTestId('receipt-retake-shots-done');
+        expect(done.textContent).toBe('Read receipt');
+        fireEvent.click(done);
+        return screen.findByTestId('receipt-retake-replace-ask');
+      };
+
+      expect((await retake()).textContent).toContain('corrections you made by hand go too');
+      fireEvent.click(screen.getByTestId('receipt-retake-replace-no'));
+      await waitFor(() => expect(router.state.location.search).not.toHaveProperty('retake'));
+      const { db, repo } = await demoRepo();
+      expect((await repo.store.get('receipt', receiptId))?.imageId).toBe(fileId);
+      expect(read).not.toHaveBeenCalled();
+      expect(screen.getByText('Chocolade')).toBeTruthy();
+
+      await retake();
+      fireEvent.click(screen.getByTestId('receipt-retake-replace-yes'));
+      await screen.findByText('Bruine bonen', {}, { timeout: 5000 });
+      expect(screen.queryByText('Chocolade')).toBeNull();
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(read.mock.calls[0][0]).toEqual([stored('top'), stored('bottom')]);
+      const receipt = await repo.store.get('receipt', receiptId);
+      expect(receipt).toMatchObject({ deleted: 0, totalCents: 450 });
+      expect(receipt?.moreImageIds).toHaveLength(1);
+      expect(await repo.store.get('receiptFile', fileId)).toMatchObject({ deleted: 1, dataUrl: '' });
+      db.close();
+    } finally {
+      vi.mocked(downscaleImage).mockImplementation(async () => FAKE_PHOTO);
+      caps.mockRestore();
+      read.mockRestore();
+    }
+  }, 25_000);
+
+  it('#725: the history names what a receipt went on — a scan is one line that names its shop once read; a photo on a payment and taking it off name the payment', async () => {
+    const api = await import('@/lib/api');
+    const receiptAi = await import('./receiptAi');
+    const { scanActivityId } = await import('@/application/receipts');
+    const { txTitle } = await import('@/lib/text');
+    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue({ receiptAi: true });
+    const read = vi.spyOn(receiptAi, 'readReceiptPhotos').mockResolvedValue({
+      state: 'ok',
+      until: null,
+      receipt: {
+        merchant: 'Corner Shop',
+        date: '2026-11-12',
+        currency: 'EUR',
+        totalCents: 450,
+        reconciled: true,
+        lines: [{ name: 'Bruine bonen', quantity: 1, unitCents: 450, totalCents: 450, kind: 'item', categoryId: null }],
+      },
+    });
+    receiptAi.setReceiptAiChoice('yes');
+    try {
+      // #726: two different pictures — the same one is kept once
+      const { downscaleImage } = await import('@/lib/image');
+      vi.mocked(downscaleImage).mockImplementation(async (file) => `data:image/jpeg;base64,${btoa((file as File).name)}`);
+      renderApp('/scan');
+      await screen.findByTestId('screen-receipt-scan');
+      fireEvent.change(screen.getByTestId('receipt-scan-upload-file'), { target: { files: [new File(['x'], 'scan.jpg', { type: 'image/jpeg' })] } });
+      fireEvent.click(await screen.findByTestId('receipt-scan-shots-done'));
+      await screen.findByTestId('screen-receipt', {}, { timeout: 5000 });
+      const { db, repo } = await demoRepo();
+      const { DEMO_SCANS_FEED_ID } = await import('@/application/storeFeed');
+      const [scan] = (await repo.store.bySpace('receipt', DEMO_SCANS_FEED_ID)).filter((r) => r.deleted === 0);
+      const lineId = scanActivityId(scan.id);
+      await waitFor(async () => expect(await repo.store.get('activity', lineId)).toMatchObject({ kind: 'receiptScan', deleted: 0 }));
+      expect((await repo.store.get('activity', lineId))?.detail).toBeUndefined();
+
+      fireEvent.click(await screen.findByTestId('receipt-ai-read'));
+      await screen.findByText('Bruine bonen', {}, { timeout: 5000 });
+      await waitFor(async () => expect((await repo.store.get('activity', lineId))?.detail).toBe('Corner Shop'));
+      const lines = (await repo.store.bySpace('activity', 'demo_space')).filter((r) => r.deleted === 0 && r.kind.startsWith('receipt'));
+      // one line per scan: the reading completes it, it adds none
+      expect(lines.map((r) => r.kind)).toEqual(['receiptScan']);
+      db.close();
+
+      cleanup();
+      renderApp('/transactions/dm101');
+      await screen.findByTestId('receipt-empty');
+      const card = await attachPhoto();
+      const check = await demoRepo();
+      const payment = (await check.repo.store.get('transaction', 'dm101'))!;
+      const named = async (kind: string) => (await check.repo.store.bySpace('activity', 'demo_space')).find((r) => r.deleted === 0 && r.kind === kind)?.detail;
+      await waitFor(async () => expect(await named('receiptAdd')).toBe(txTitle(payment)));
+
+      fireEvent.click(card);
+      fireEvent.click(await screen.findByTestId('receipt-delete'));
+      fireEvent.click(screen.getByTestId('receipt-delete'));
+      await screen.findByTestId('receipt-empty');
+      await waitFor(async () => expect(await named('receiptRemove')).toBe(txTitle(payment)));
+      check.db.close();
+    } finally {
+      const { downscaleImage } = await import('@/lib/image');
+      vi.mocked(downscaleImage).mockImplementation(async () => FAKE_PHOTO);
+      caps.mockRestore();
+      read.mockRestore();
+    }
+  }, 25_000);
+
+  /** #726: a reader that reads every picture as the same made-up receipt */
+  async function readAs(over: { time?: string | null; number?: string | null; lines?: number[] } = {}) {
+    const api = await import('@/lib/api');
+    const receiptAi = await import('./receiptAi');
+    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue({ receiptAi: true });
+    const amounts = over.lines ?? [450];
+    const read = vi.spyOn(receiptAi, 'readReceiptPhotos').mockResolvedValue({
+      state: 'ok',
+      until: null,
+      receipt: {
+        merchant: 'Corner Shop',
+        date: '2026-11-12',
+        time: over.time === undefined ? '14:32' : over.time,
+        number: over.number === undefined ? '1187' : over.number,
+        currency: 'EUR',
+        totalCents: amounts.reduce((sum, cents) => sum + cents, 0),
+        reconciled: true,
+        lines: amounts.map((cents, index) => ({ name: `Line ${index + 1}`, quantity: 1, unitCents: cents, totalCents: cents, kind: 'item' as const, categoryId: null })),
+      },
+    });
+    receiptAi.setReceiptAiChoice('yes');
+    return () => {
+      caps.mockRestore();
+      read.mockRestore();
+    };
+  }
+
+  /** a scan kept before: what an earlier reading made of it */
+  async function seedKeptScan(fields: Partial<ReceiptRow>) {
+    const { db, repo } = await demoRepo();
+    const { DEMO_SCANS_FEED_ID } = await import('@/application/storeFeed');
+    await repo.upsert('receipt', DEMO_SCANS_FEED_ID, 'scan-kept', { source: 'photo', date: '2026-11-12', merchant: 'Corner Shop', totalCents: 450, currency: 'EUR', ...fields });
+    db.close();
+  }
+
+  async function liveScans() {
+    const { db, repo } = await demoRepo();
+    const { DEMO_SCANS_FEED_ID } = await import('@/application/storeFeed');
+    const rows = (await repo.store.bySpace('receipt', DEMO_SCANS_FEED_ID)).filter((row) => row.deleted === 0);
+    return { db, repo, rows };
+  }
+
+  /** a scan of a picture with this name, read on its own screen; answers the new scan's id */
+  async function scanAndRead(name: string): Promise<string> {
+    fireEvent.change(await screen.findByTestId('receipt-scan-upload-file'), { target: { files: [new File([name], `${name}.jpg`, { type: 'image/jpeg' })] } });
+    fireEvent.click(await screen.findByTestId('receipt-scan-shots-done'));
+    await screen.findByTestId('screen-receipt', {}, { timeout: 5000 });
+    const { db, rows } = await liveScans();
+    db.close();
+    const fresh = rows.find((row) => row.id !== 'scan-kept' && !row.items?.length)!;
+    fireEvent.click(await screen.findByTestId('receipt-ai-read'));
+    return fresh.id;
+  }
+
+  it('#726: the same picture scanned twice is kept once — the second time says which receipt holds it and opens it', async () => {
+    const { router } = renderApp('/scan');
+    await screen.findByTestId('screen-receipt-scan');
+    const scan = async () => {
+      fireEvent.change(await screen.findByTestId('receipt-scan-upload-file'), { target: { files: [new File(['x'], 'bon.jpg', { type: 'image/jpeg' })] } });
+      fireEvent.click(await screen.findByTestId('receipt-scan-shots-done'));
+    };
+    await scan();
+    await screen.findByTestId('screen-receipt', {}, { timeout: 5000 });
+    void router.navigate({ to: '/scan' });
+    await screen.findByTestId('screen-receipt-scan');
+    await scan();
+
+    expect((await screen.findByTestId('receipt-scan-twin', {}, { timeout: 5000 })).textContent).toContain('Already scanned');
+    // the step is ready for the next receipt
+    expect(screen.queryByTestId('receipt-scan-shot-0')).toBeNull();
+    const { db, rows } = await liveScans();
+    expect(rows).toHaveLength(1);
+    db.close();
+    fireEvent.click(screen.getByTestId('receipt-scan-twin-open'));
+    await screen.findByTestId('screen-receipt');
+    expect(router.state.location.pathname).toBe(`/receipts/${rows[0].id}`);
+  }, 20_000);
+
+  it('#726: a picture already on one payment is not kept again for another — the sheet offers the receipt that holds it', async () => {
+    const { router } = renderApp('/transactions/dm101');
+    await screen.findByTestId('receipt-empty');
+    await attachPhoto();
+    const { db, repo } = await demoRepo();
+    const first = (await repo.store.bySpace('receiptLink', 'demo_space')).find((l) => l.txId === 'dm101' && l.deleted === 0)!;
+    const other = { id: 'dm6' };
+    void router.navigate({ to: '/transactions/$txId', params: { txId: other.id } });
+    fireEvent.click(await screen.findByTestId('receipt-empty'));
+    fireEvent.change(await screen.findByTestId('receipt-file'), { target: { files: [new File(['x'], 'bon.jpg', { type: 'image/jpeg' })] } });
+    fireEvent.click(await screen.findByTestId('receipt-shots-done'));
+
+    await screen.findByTestId('receipt-twin', {}, { timeout: 5000 });
+    expect((await repo.store.allRows('receipt')).filter((row) => row.deleted === 0 && row.source === 'photo')).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('receipt-twin-use'));
+    await screen.findByTestId('receipt-card', {}, { timeout: 5000 });
+    await waitFor(async () => {
+      const link = await repo.store.get('receiptLink', first.id);
+      expect([link?.txId, ...(link?.alsoTxIds ?? [])].sort()).toEqual(['dm101', other.id].sort());
+    });
+    db.close();
+  }, 25_000);
+
+  it('#726: a scan whose reading is a receipt already kept — its number says so — keeps nothing new and opens the one kept, which says so', async () => {
+    const restore = await readAs();
+    await seedKeptScan({ time: '14:32', number: '1187', reconciled: true, items: [{ name: 'Line 1', totalCents: 450 }] });
+    try {
+      renderApp('/scan');
+      const fresh = await scanAndRead('second');
+      expect((await screen.findByTestId('receipt-dup-note', {}, { timeout: 5000 })).getAttribute('data-state')).toBe('same');
+      const { db, repo, rows } = await liveScans();
+      expect(rows.map((row) => row.id)).toEqual(['scan-kept']);
+      // one line per scan: the second scan's says what became of it
+      expect(await repo.store.get('activity', `scan:${fresh}`)).toMatchObject({ kind: 'receiptRescan', detail: 'Corner Shop', deleted: 0 });
+      db.close();
+      fireEvent.click(screen.getByTestId('receipt-dup-note-close'));
+      await waitFor(() => expect(screen.queryByTestId('receipt-dup-note')).toBeNull());
+    } finally {
+      restore();
+    }
+  }, 25_000);
+
+  it('#726: a better second reading — lines where the kept one had none — becomes the kept receipt’s, picture and all', async () => {
+    const restore = await readAs({ lines: [129, 249, 72] });
+    await seedKeptScan({ time: '14:32', number: '1187' });
+    try {
+      renderApp('/scan');
+      await scanAndRead('better');
+      expect((await screen.findByTestId('receipt-dup-note', {}, { timeout: 5000 })).getAttribute('data-state')).toBe('updated');
+      await screen.findByText('Line 3');
+      const { db, repo, rows } = await liveScans();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ id: 'scan-kept', time: '14:32', number: '1187', reconciled: true });
+      expect(rows[0].items).toHaveLength(3);
+      expect(await repo.store.get('receiptFile', rows[0].imageId ?? '')).toMatchObject({ dataUrl: FAKE_PHOTO, deleted: 0 });
+      db.close();
+    } finally {
+      restore();
+    }
+  }, 25_000);
+
+  it('#726: one shop, one day, one amount and no time or number is only "probably": the person keeps both, or says it is the same', async () => {
+    const restore = await readAs({ time: null, number: null });
+    await seedKeptScan({ reconciled: true, items: [{ name: 'Line 1', totalCents: 450 }] });
+    const { downscaleImage } = await import('@/lib/image');
+    vi.mocked(downscaleImage).mockImplementation(async (file) => `data:image/jpeg;base64,${btoa((file as File).name)}`);
+    try {
+      const { router } = renderApp('/scan');
+      const both = await scanAndRead('first');
+      expect((await screen.findByTestId('receipt-dup-ask', {}, { timeout: 5000 })).getAttribute('data-state')).toBe('probably');
+      fireEvent.click(screen.getByTestId('receipt-dup-both'));
+      await waitFor(() => expect(screen.queryByTestId('receipt-dup-ask')).toBeNull());
+      let scans = await liveScans();
+      // kept both: the new one with its own reading
+      expect(scans.rows.find((row) => row.id === both)?.items).toHaveLength(1);
+      expect(scans.rows).toHaveLength(2);
+      scans.db.close();
+
+      void router.navigate({ to: '/scan' });
+      await screen.findByTestId('screen-receipt-scan');
+      const same = await scanAndRead('again');
+      fireEvent.click(await screen.findByTestId('receipt-dup-same', {}, { timeout: 5000 }));
+      expect((await screen.findByTestId('receipt-dup-note', {}, { timeout: 5000 })).getAttribute('data-state')).toBe('same');
+      scans = await liveScans();
+      expect(scans.rows.map((row) => row.id)).not.toContain(same);
+      expect(scans.rows).toHaveLength(2);
+      scans.db.close();
+    } finally {
+      vi.mocked(downscaleImage).mockImplementation(async () => FAKE_PHOTO);
+      restore();
+    }
+  }, 30_000);
 });
 
 describe('Receipts (signed-in user, #648)', () => {
@@ -1191,6 +1624,7 @@ describe('Receipts (signed-in user, #648)', () => {
     renderAppAsUser('/scan');
     await screen.findByTestId('screen-receipt-scan', {}, { timeout: 5000 });
     fireEvent.change(screen.getByTestId('receipt-scan-upload-file'), { target: { files: [new File(['x'], 'bon.jpg', { type: 'image/jpeg' })] } });
+    fireEvent.click(await screen.findByTestId('receipt-scan-shots-done'));
     await screen.findByTestId('receipt-scan-refused', {}, { timeout: 5000 });
     expect(screen.queryByTestId('screen-receipt')).toBeNull();
     const { MunniDB } = await import('@/db/schema');

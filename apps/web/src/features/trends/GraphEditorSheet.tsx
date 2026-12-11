@@ -140,6 +140,28 @@ function CategoryTree({ picked, onChange }: Readonly<{ picked: ReadonlySet<strin
   );
 }
 
+/** #531: the built-in card's categories, shown but never changed: it is "every expense" by definition */
+function LockedCategories() {
+  const { t } = useLang();
+  return (
+    <div
+      aria-disabled="true"
+      data-testid="trends-graph-cats-locked"
+      className="flex items-center gap-3 rounded-card border border-line bg-bg-2 px-3 py-2.5"
+    >
+      <span className="opacity-50">
+        <TickBox tick="checked" />
+      </span>
+      <Icon name="shape-outline" size={18} color="var(--m-ink-3)" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[14px] text-ink-2">{t('trends.recAllCats')}</span>
+        <span className="block truncate text-[11px] text-ink-4">{t('trends.recAllCatsSub')}</span>
+      </span>
+      <Icon name="lock-outline" size={16} color="var(--m-ink-4)" />
+    </div>
+  );
+}
+
 /** #531: a spending graph reads every account until ticked otherwise;
  *  a balance line (`kind` cashflow) starts with the money in hand ticked */
 export function GraphEditorSheet({
@@ -149,6 +171,7 @@ export function GraphEditorSheet({
   onSave,
   onDelete,
   kind = 'spending',
+  builtIn = false,
 }: Readonly<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -157,6 +180,8 @@ export function GraphEditorSheet({
   onSave: (draft: TrendGraphDraft) => void;
   onDelete: (id: string) => void;
   kind?: 'spending' | 'cashflow';
+  /** the built-in card: only its accounts change; no delete */
+  builtIn?: boolean;
 }>) {
   const { t } = useLang();
   const accounts = graphAccounts(useSpaceAccounts() ?? []);
@@ -166,6 +191,7 @@ export function GraphEditorSheet({
   const [skipGoals, setSkipGoals] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const spending = kind === 'spending';
+  const deletable = initial !== null && !builtIn;
 
   // every opening starts from the graph it edits (or blank); accounts are
   // read at the opening only — a later sync must not undo the ticks
@@ -187,7 +213,8 @@ export function GraphEditorSheet({
     initialCats.some((id) => !picked.has(id)) ||
     skipGoals !== (initial?.skipGoalSpending === true) ||
     !sameSet(accountPick, initial ? (initial.accountIds ?? null) : startAccounts());
-  const canSave = name.trim().length > 0 && (!spending || picked.size > 0) && (accountPick === null || accountPick.size > 0);
+  const scopeReady = builtIn || (name.trim().length > 0 && (!spending || picked.size > 0));
+  const canSave = scopeReady && (accountPick === null || accountPick.size > 0);
 
   return (
     <>
@@ -199,7 +226,7 @@ export function GraphEditorSheet({
         dirty={dirty}
         footer={
           <div className="flex gap-2">
-            {initial && (
+            {deletable && (
               <Button variant="danger" data-testid="trends-graph-delete" onClick={() => setConfirming(true)}>
                 {t('action.delete')}
               </Button>
@@ -226,19 +253,30 @@ export function GraphEditorSheet({
         <div className="flex flex-col gap-4 pt-1">
           <label className="flex flex-col gap-1.5">
             <span className="m-cap px-1">{t('trends.graphName')}</span>
-            <input
-              data-testid="trends-graph-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={t(spending ? 'trends.graphNamePlaceholder' : 'trends.flowNamePlaceholder')}
-              className="h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4"
-            />
+            <span className="relative block">
+              <input
+                data-testid="trends-graph-name"
+                value={name}
+                disabled={builtIn}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={t(spending ? 'trends.graphNamePlaceholder' : 'trends.flowNamePlaceholder')}
+                className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4 disabled:bg-bg-2 disabled:text-ink-2 ${builtIn ? 'pr-10' : ''}`}
+              />
+              {builtIn && (
+                <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center">
+                  <Icon name="lock-outline" size={16} color="var(--m-ink-4)" />
+                </span>
+              )}
+            </span>
           </label>
           {spending && (
             <div className="flex flex-col gap-1.5">
               <span className="m-cap px-1">{t('trends.graphCategories')}</span>
-              <p className="px-1 text-[11px] text-ink-4">{t('trends.graphCategoriesHint')}</p>
-              {open && <CategoryTree key={initial?.id ?? 'new'} picked={picked} onChange={setPicked} />}
+              <p className="px-1 text-[11px] text-ink-4" data-testid={builtIn ? 'trends-graph-locked-note' : undefined}>
+                {t(builtIn ? 'trends.allExpensesLocked' : 'trends.graphCategoriesHint')}
+              </p>
+              {builtIn && <LockedCategories />}
+              {!builtIn && open && <CategoryTree key={initial?.id ?? 'new'} picked={picked} onChange={setPicked} />}
             </div>
           )}
           <div className="flex flex-col gap-1.5">
@@ -246,26 +284,32 @@ export function GraphEditorSheet({
             <p className="px-1 text-[11px] text-ink-4">{t(spending ? 'trends.graphAccountsHint' : 'trends.flowAccountsHint')}</p>
             <AccountTicks accounts={accounts} picked={accountPick} onChange={setAccountPick} allowAll={spending} testId="trends-graph-accounts" />
           </div>
-          {/* #455: buying what a goal saved for is real spending, and a graph may still leave it out */}
+          {/* #455: buying what a goal saved for is real spending, and a graph may still leave it out — never the built-in card, whose promise is every expense */}
           {spending && (
-            <label className="m-tap flex w-full cursor-pointer items-start gap-3 rounded-card border border-line bg-surface px-3 py-2.5 text-left">
+            <label
+              className={`flex w-full items-start gap-3 rounded-card border border-line px-3 py-2.5 text-left ${
+                builtIn ? 'bg-bg-2' : 'm-tap cursor-pointer bg-surface'
+              }`}
+            >
               <input
                 type="checkbox"
                 data-testid="trends-graph-skip-goals"
                 checked={skipGoals}
+                disabled={builtIn}
                 onChange={(e) => setSkipGoals(e.target.checked)}
                 className="sr-only"
               />
               <TickBox tick={skipGoals ? 'checked' : 'off'} />
               <span className="min-w-0 flex-1">
-                <span className="block text-[14px] text-ink">{t('trends.graphSkipGoals')}</span>
+                <span className={`block text-[14px] ${builtIn ? 'text-ink-2' : 'text-ink'}`}>{t('trends.graphSkipGoals')}</span>
                 <span className="block text-[11px] leading-snug text-ink-4">{t('trends.graphSkipGoalsHint')}</span>
               </span>
+              {builtIn && <Icon name="lock-outline" size={16} color="var(--m-ink-4)" />}
             </label>
           )}
         </div>
       </Sheet>
-      {initial && (
+      {deletable && (
         <DangerConfirmSheet
           open={confirming}
           onOpenChange={setConfirming}

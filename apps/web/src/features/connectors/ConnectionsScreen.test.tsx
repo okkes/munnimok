@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, USER_TEST_SUB, renderAppAsUser } from '@/test/harness';
 import { NO_INGEST, catalogueOf, manifestOf } from '@/test/connectorFixtures';
 import { receiptFeedId, receiptLinkId, storeConnLinkId } from '@/domain/feedIds';
+import { publishConnectorFrame } from './events';
 import { usePendingLogins } from './pendingLogins';
 import { useSyncActivity } from './syncActivity';
 
@@ -600,6 +601,72 @@ describe('Connections hub (signed-in user)', () => {
     await waitFor(() => expect(Object.keys(sessionStorage).some((k) => sessionStorage.getItem(k) === 'sb_v1.two')).toBe(true));
   }, 20_000);
 
+  describe('an approval in the party’s own app (#720)', () => {
+    const approval = { id: 'ch_a', type: 'app_approval', answerKind: 'text', expiresAt: new Date(Date.now() + 300_000).toISOString() };
+    const waiting = { sessionId: 'ses_a', state: 'awaiting_input', challenge: approval, progress: { step: 'awaiting_human', stepsDone: [] }, notes: [] };
+    let current: unknown = waiting;
+    let cancelled = 0;
+    const moveOn = (view: unknown) => {
+      current = view;
+      publishConnectorFrame({ kind: 'connector', provider: PROVIDER, sessionId: 'ses_a', state: 'running' });
+    };
+
+    async function signIn() {
+      current = waiting;
+      cancelled = 0;
+      renderAppAsUser('/connections', {
+        api: {
+          ...catalogue,
+          ...feeds,
+          ...quietSync,
+          [`POST /connectors/${PROVIDER}/login`]: () => json(waiting, 202),
+          [`GET /connectors/${PROVIDER}/login/ses_a`]: () => current,
+          [`POST /connectors/${PROVIDER}/login/ses_a/cancel`]: () => {
+            cancelled += 1;
+            return { sessionId: 'ses_a', state: 'failed', notes: [] };
+          },
+        },
+      });
+      await screen.findByTestId('screen-connections');
+      fireEvent.click(await screen.findByTestId('conn-add-open'));
+      fireEvent.click(await screen.findByTestId(`conn-party-${PROVIDER}`, {}, { timeout: 5000 }));
+      fireEvent.change(await screen.findByTestId('connect-field-username'), { target: { value: 'a@b.nl' } });
+      fireEvent.change(screen.getByTestId('connect-field-password'), { target: { value: 'pw' } });
+      fireEvent.click(screen.getByTestId('connect-next'));
+      await screen.findByTestId('connect-challenge-app_approval', {}, { timeout: 5000 });
+    }
+
+    it('nothing to tap: the sheet names the party, waits, says when the run saw the approval, and lands', async () => {
+      await signIn();
+      expect(screen.getByTestId('connect-challenge-prompt').textContent).toBe('Approve the login in the Mock Store app');
+      expect(screen.getByTestId('connect-waiting').textContent).toContain('Waiting for your approval in the Mock Store app — munni notices it by itself.');
+      expect(screen.getByTestId('connect-approval-until').textContent).toMatch(/^munni waits until \d\d:\d\d at the latest\.$/);
+      expect(screen.queryByTestId('connect-answer-submit')).toBeNull();
+
+      moveOn({ ...waiting, progress: { step: 'finalizing', stepsDone: ['awaiting_human'] } });
+      expect((await screen.findByTestId('connect-approval-noticed', {}, { timeout: 5000 })).textContent).toBe('Approval received — finishing the sign-in at Mock Store…');
+
+      moveOn({ sessionId: 'ses_a', state: 'active', bundle: 'sb_v1.approved', notes: [] });
+      await screen.findByTestId('conn-name-input', {}, { timeout: 5000 });
+    }, 20_000);
+
+    it('an approval that never came ends plainly: how long munni waited, what may have happened, and a retry', async () => {
+      await signIn();
+      moveOn({ sessionId: 'ses_a', state: 'failed', error: { code: 'invalid_credentials', retriable: false, userAction: 'reauth', messageKey: 'connect.error.invalid_credentials' }, notes: [] });
+      expect((await screen.findByTestId('connect-error', {}, { timeout: 5000 })).textContent).toBe(
+        'No approval from the Mock Store app reached munni in 1 min, so this sign-in stopped. Refused it, or did it take too long? Try again. Did no request appear in the Mock Store app? Then check your login details.',
+      );
+      expect(screen.getByTestId('connect-retry')).toBeTruthy();
+    }, 20_000);
+
+    it('refused in the app: Stop and try again ends the sign-in at once and brings the form back', async () => {
+      await signIn();
+      fireEvent.click(screen.getByTestId('connect-approval-restart'));
+      await screen.findByTestId('connect-field-username', {}, { timeout: 5000 });
+      expect(cancelled).toBe(1);
+    }, 20_000);
+  });
+
   it('a refused login explains itself in munni words and always offers a retry — what was typed survives the retry, a close and a reopen (user 2026-10-07)', async () => {
     let attempts = 0;
     renderAppAsUser('/connections', {
@@ -839,13 +906,15 @@ describe('Connections hub (signed-in user)', () => {
       seed.close();
     }
     let loggedOut = false;
+    let named: unknown;
     const erased: string[] = [];
     renderAppAsUser('/connections', {
       api: {
         ...catalogue,
         ...granting(feed),
-        [`DELETE /connectors/${PROVIDER}/sessions/ses_1`]: () => {
+        [`DELETE /connectors/${PROVIDER}/sessions/ses_1`]: (body) => {
           loggedOut = true;
+          named = (body as { connectionId?: string }).connectionId;
           return { loggedOut: true };
         },
         [`DELETE /me/feeds/${feed}`]: () => {
@@ -864,6 +933,8 @@ describe('Connections hub (signed-in user)', () => {
     fireEvent.click(screen.getByTestId('conn-remove-confirm'));
     await waitFor(() => expect(screen.queryByTestId('conn-card-c-dead')).toBeNull());
     expect(loggedOut).toBe(true);
+    // #238: a sign-in that ended left no binding on the relay; the connection id is what finds its accounts there
+    expect(named).toBe('c-dead');
     const db = await userDb();
     await waitFor(async () => {
       expect(await db.connectorConns.toArray()).toHaveLength(0);
@@ -890,14 +961,16 @@ describe('Connections hub (signed-in user)', () => {
     seed.close();
 
     let ended = 0;
+    let sent: unknown;
     renderAppAsUser('/connections', {
       api: {
         ...catalogue,
         'GET /connectors/sessions': () => [
           { sessionId: 'ses_other', provider: PROVIDER, connectionId: 'c-elsewhere', state: 'active', createdAt: '2026-09-01T00:00:00Z', lastSeenAt: '2026-09-01T00:00:00Z', scheduled: false },
         ],
-        [`DELETE /connectors/${PROVIDER}/sessions/ses_other`]: () => {
+        [`DELETE /connectors/${PROVIDER}/sessions/ses_other`]: (body) => {
           ended += 1;
+          sent = body;
           return { loggedOut: false };
         },
       },
@@ -911,6 +984,8 @@ describe('Connections hub (signed-in user)', () => {
     fireEvent.click(screen.getByTestId('conn-remove-confirm'));
     await waitFor(() => expect(screen.queryByTestId('conn-card-c-elsewhere')).toBeNull());
     await waitFor(() => expect(ended).toBe(1));
+    // no bundle: that custody is not this device's to hand over
+    expect(sent).toEqual({ connectionId: 'c-elsewhere' });
     const db = await userDb();
     await waitFor(async () => {
       expect((await db.storeConns.toArray()).every((c) => c.deleted === 1)).toBe(true);
@@ -1032,6 +1107,51 @@ describe('Connections hub (signed-in user)', () => {
     expect(screen.queryByTestId('conn-name-input')).toBeNull();
   }, 20_000);
 
+  it('a bank its aggregator fetches has no Sync now: the card says when munni last fetched it and that it does so every night, on any device', async () => {
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const { storeFeedId } = await import('@/domain/feedIds');
+    const db = await userDb();
+    const backend = new DexieBackend(db);
+    const repo = new Repo(backend, new HlcClock('t'), { trackOutbox: false });
+    const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+    for (const id of ['c-here', 'c-there', 'c-new']) {
+      await repo.upsert('storeConn', storeFeedId(USER_TEST_SUB), id, { store: 'enablebanking', kind: 'bank', displayName: `Bank ${id}`, connectedAt: '2026-09-01', status: 'ok' });
+    }
+    // this device holds the first consent; the second was made on another device, so nothing here holds it
+    await backend.connectorConnPut({ id: 'c-here', provider: 'enablebanking', bundle: 'sb_v1.eb', sessionId: 'ses-here', state: 'active', refreshedAt: '2026-09-01T00:00:00Z', lastSyncAt: ago(5) });
+    await repo.upsert('account', 's-user', 'acc-there', { name: 'Betaalrekening', type: 'checking', source: 'connector', provider: 'enablebanking', connectionId: 'c-there', currency: 'EUR', balanceCents: 0, lastSyncedAt: ago(3) });
+    db.close();
+    const eb = manifestOf({ id: 'enablebanking', name: 'Enable Banking', kind: 'bank', secretCustody: 'server', unattendedFetch: true });
+    const binding = (connectionId: string, lastScheduledSyncAt: string | null) => ({
+      sessionId: `ses-${connectionId}`,
+      provider: 'enablebanking',
+      connectionId,
+      state: 'active',
+      createdAt: '2026-09-01T00:00:00Z',
+      lastSeenAt: '2026-09-01T00:00:00Z',
+      scheduled: true,
+      lastScheduledSyncAt,
+      lastScheduleError: null,
+    });
+    renderAppAsUser('/accounts', {
+      api: {
+        'GET /connectors/providers': () => catalogueOf(eb),
+        'GET /connectors/sessions': () => [binding('c-here', ago(2)), binding('c-there', null), binding('c-new', null)],
+        'POST /connectors/enablebanking/sync': () => envelope(409, 'fetched_by_server'),
+      },
+    });
+    const nightly = 'fetched automatically every night';
+    await waitFor(() => expect(screen.getByTestId('conn-state-c-here').textContent).toBe(`Last fetched 2 hours ago · ${nightly}`), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('conn-state-c-there').textContent).toBe(`Last fetched 3 hours ago · ${nightly}`));
+    expect(screen.getByTestId('conn-state-c-new').textContent).toBe(`Not fetched yet · ${nightly}`);
+    for (const id of ['c-here', 'c-there', 'c-new']) {
+      expect(screen.queryByTestId(`conn-sync-${id}`)).toBeNull();
+      expect(screen.queryByTestId(`conn-signin-${id}`)).toBeNull();
+    }
+  }, 15_000);
+
   it('#527: Connected services holds the shops and registries — a bank connection is managed on All accounts', async () => {
     const { Repo } = await import('@/db/repo');
     const { DexieBackend } = await import('@/db/backend');
@@ -1093,8 +1213,9 @@ describe('Connections hub (signed-in user)', () => {
       },
       { timeout: 5000 },
     );
+    // the range is read from the fetched rows, which can land after the accounts are listed
+    await waitFor(() => expect(screen.getByTestId('conn-range-c-ing').textContent).toContain('2024'));
     expect(screen.getByTestId('conn-range-c-paypal').textContent).not.toContain('2024');
-    expect(screen.getByTestId('conn-range-c-ing').textContent).toContain('2024');
     // the co-owned account another person's connection fetched last is still the viewer's own connection's: never "not fetched any more"
     expect(screen.queryByTestId('conn-uncovered-acc-asn')).toBeNull();
   }, 15_000);

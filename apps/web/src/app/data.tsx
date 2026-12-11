@@ -26,6 +26,7 @@ import { LOGTO_WIPE_KEY, clearStaleLogtoState } from '@/lib/authState';
 import { clearQueryCache } from '@/db/useQuery';
 import { forgetNavCache } from '@/features/navigation/navCache';
 import { adoptedStoreKeys } from '@/features/auth/offlineProfiles';
+import { markDeviceDisconnected } from '@/features/auth/deviceDisconnected';
 import { identityKey, useSession } from './session';
 import type { Identity } from './session';
 import { useEvicted } from './evicted';
@@ -149,6 +150,10 @@ async function bootHeals(store: StorageBackend, upkeep: Repo, confirmed: boolean
   // #546: the retired family defaults leave their spaces; a default pulled later retires on the next boot
   const { retireDefaultAccounts } = await import('@/application/defaultAccounts');
   if (confirmed) await retireDefaultAccounts(store, upkeep);
+  // #238: a link a merge left on the deleted import account goes back to the live account of the same IBAN — before #544
+  // judges which accounts a space lost
+  const { reattachMergedAccounts } = await import('@/application/accountAttach');
+  if (confirmed) await reattachMergedAccounts(store, upkeep);
   // #544: rows still naming an account their space lost let go of it
   const { repairDanglingCounterparties } = await import('@/application/accountRelease');
   if (confirmed) await repairDanglingCounterparties(store, upkeep);
@@ -177,6 +182,9 @@ async function bootHeals(store: StorageBackend, upkeep: Repo, confirmed: boolean
   // #533: a reserved charge the bank booked hands its story to the booked row
   const { carryReservedOpinions } = await import('@/application/reservedCarry');
   await carryReservedOpinions(store, upkeep);
+  // a row another source replaced hands each space's work to its successor; a pair taken apart takes it back
+  const { settleReplacedRows } = await import('@/application/rowReplace');
+  await settleReplacedRows(store, upkeep);
   // #578: the keys recurrings, loans and dismissals stored follow the merchant key's new spelling, once
   const { rekeyMerchantKeys } = await import('@/application/merchantKeyRekey');
   await rekeyMerchantKeys(store, upkeep);
@@ -247,6 +255,9 @@ function onEngineStatus(status: SyncStatus, store: StorageBackend, upkeep: Repo)
   if (status === 'idle') {
     void import('@/application/reservedCarry')
       .then(({ carryReservedOpinionsWhenDue }) => carryReservedOpinionsWhenDue(store, upkeep))
+      // a replacement or a pair taken apart on another device reaches this one's spaces
+      .then(() => import('@/application/rowReplace'))
+      .then(({ settleReplacedRowsAfterSync }) => settleReplacedRowsAfterSync(store, upkeep))
       // #547: then the bank's version of what was typed by hand — after the carry, which moves a link from a reserved row to its booking
       .then(() => import('@/application/entryLink'))
       .then(({ linkEntriesAfterSync }) => linkEntriesAfterSync(store, upkeep))
@@ -645,6 +656,8 @@ async function wipeRevokedDevice(identity: Identity): Promise<void> {
   await destroyIdentityData(identity);
   // the next sign-in here is a new device to the server: the old id stays refused
   forgetDeviceId();
+  // only once the erase held: the sign-in screen tells the person their data here is gone
+  markDeviceDisconnected();
   globalThis.location.assign('/#/login');
 }
 

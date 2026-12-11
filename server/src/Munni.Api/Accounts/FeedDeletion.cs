@@ -17,15 +17,17 @@ public static class FeedDeletion
     {
         var me = http.GetUserId();
         var feed = await db.FeedSpaces.FindAsync(feedSpaceId);
-        if (feed is null) return Results.NotFound();
+
+        // deleting is for accounts you brought in: your feed or your co-ownership (#240); anyone else's answers as one
+        // that does not exist, since a feed id derives from an IBAN and a 403 would confirm the IBAN is known
+        if (feed is null || (feed.OwnerUserId != me && !await db.FeedOwners.AnyAsync(o => o.FeedSpaceId == feedSpaceId && o.UserId == me)))
+        {
+            return Results.NotFound();
+        }
 
         // #240: attachments whose mirror the space tombstoned are dead: dropped BEFORE judging who else uses it,
         // or a mis-stamped AttachedBy keeps an orphan undeletable
         await FeedJanitor.RemoveDeadAttachmentsAsync(db, feedSpaceId);
-        var coOwner = await db.FeedOwners.AnyAsync(o => o.FeedSpaceId == feedSpaceId && o.UserId == me);
-
-        // deleting is for accounts you brought in: your feed or your co-ownership (#240)
-        if (feed.OwnerUserId != me && !coOwner) return Results.Forbid();
 
         // 1: my consent first, so fetches stop and nothing resurrects; the session ends at the party with its last account (§15)
         if (http.RequestServices.GetService<Connectors.ConnectorDisconnector>() is { } connectors)
@@ -57,12 +59,15 @@ public static class FeedDeletion
             .ToListAsync();
         db.SpaceAccountLinks.RemoveRange(myLinks);
         db.FeedOwners.RemoveRange(await db.FeedOwners.Where(o => o.FeedSpaceId == feed.Id && o.UserId == me).ToListAsync());
+        await AccountSourceBook.RetireHolderAsync(db, feed.Id, me, DateTimeOffset.UtcNow, CancellationToken.None);
         await WriteDeletionOpsAsync(db, myLinks.Select(l => l.SpaceId).Distinct().ToList(), feed.Id, txIds: null);
         if (feed.OwnerUserId == me)
         {
-            // a co-owner is the natural successor; attachers keep their old place in line
-            var successor = (await db.FeedOwners.FirstOrDefaultAsync(o => o.FeedSpaceId == feed.Id && o.UserId != me))?.UserId
-                ?? (await db.SpaceAccountLinks.FirstOrDefaultAsync(l => l.FeedSpaceId == feed.Id && l.AttachedBy != me))?.AttachedBy;
+            // a co-owner is the natural successor; attachers keep their old place in line. A capped holder is neither:
+            // owning the feed would lift the cap no verified source of theirs lifted
+            var capped = db.FeedOwners.Where(o => o.FeedSpaceId == feed.Id && o.ReadCapSeq != null).Select(o => o.UserId);
+            var successor = (await db.FeedOwners.FirstOrDefaultAsync(o => o.FeedSpaceId == feed.Id && o.UserId != me && o.ReadCapSeq == null))?.UserId
+                ?? (await db.SpaceAccountLinks.FirstOrDefaultAsync(l => l.FeedSpaceId == feed.Id && l.AttachedBy != me && !capped.Contains(l.AttachedBy)))?.AttachedBy;
             if (successor is Guid next)
             {
                 feed.OwnerUserId = next;
@@ -88,6 +93,7 @@ public static class FeedDeletion
         db.SpaceAccountLinks.RemoveRange(await db.SpaceAccountLinks.Where(l => l.FeedSpaceId == feedSpaceId).ToListAsync());
         await StoreLinkEndpoints.RemoveForFeedAsync(db, feedSpaceId);
         db.FeedOwners.RemoveRange(await db.FeedOwners.Where(o => o.FeedSpaceId == feedSpaceId).ToListAsync());
+        await AccountSourceBook.ForgetFeedAsync(db, feedSpaceId, CancellationToken.None);
 
         db.EntityRows.RemoveRange(await db.EntityRows.Where(r => r.SpaceId == feedSpaceId).ToListAsync());
         db.SyncOps.RemoveRange(await db.SyncOps.Where(o => o.SpaceId == feedSpaceId).ToListAsync());

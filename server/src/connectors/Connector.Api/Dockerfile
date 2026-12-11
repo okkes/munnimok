@@ -22,6 +22,8 @@ COPY src/connectors/Connector.Api/Connector.Api.csproj src/connectors/Connector.
 RUN dotnet restore src/connectors/Connector.Api/Connector.Api.csproj
 
 COPY src/connectors/ src/connectors/
+# a source file the munni API compiles too (whose forwarded address is believed)
+COPY src/Shared/ src/Shared/
 RUN dotnet publish src/connectors/Connector.Api/Connector.Api.csproj \
     -c Release -o /app --no-restore -p:ContinuousIntegrationBuild=true
 

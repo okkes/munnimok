@@ -3,14 +3,24 @@ import 'fake-indexeddb/auto';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pinMidMonth } from '@/test/pinDay';
-import { renderApp } from '@/test/harness';
+import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
-import { DEMO_SPACE_ID } from '@/db/seed';
+import { DEMO_SPACE_ID, isoDaysAgo } from '@/db/seed';
 import { cashWalletId } from '@/domain/defaultAccounts';
 import { MunniDB } from '@/db/schema';
 import { HlcClock } from '@/sync/hlc';
 import { compactMoney, recallGraphView, rememberGraphView, truncateLabel } from './format';
+
+// a slide stands still under test; the one test that follows where the views go turns the motion on
+const motion = vi.hoisted(() => ({ on: false }));
+vi.mock('@/ui/SlideSwitch', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/ui/SlideSwitch')>();
+  const { createElement } = await import('react');
+  return {
+    SlideSwitch: (props: Parameters<typeof actual.SlideSwitch>[0]) => createElement(actual.SlideSwitch, motion.on ? { ...props, still: false } : props),
+  };
+});
 
 async function readSpace() {
   const db = new MunniDB('munni_demo');
@@ -27,7 +37,40 @@ describe('TrendsScreen (demo identity)', () => {
     sessionStorage.clear();
     indexedDB.deleteDatabase('munni_demo');
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    motion.on = false;
+  });
+
+  it('the top tabs slide like a card’s views: a tab further right comes in from the right; the old view is gone once it has left, and a quick tap back never mounts a view twice (#540)', async () => {
+    renderApp('/trends');
+    await screen.findByTestId('trends-cat-chart');
+    const box = screen.getByTestId('trends-views');
+    const leaving = () => box.querySelector<HTMLElement>('.m-slide-out');
+    const arriving = () => box.querySelector<HTMLElement>('.m-slide-in');
+    motion.on = true;
+
+    fireEvent.click(screen.getByTestId('trends-view-networth'));
+    expect(leaving()?.contains(screen.getByTestId('trends-cat-chart'))).toBe(true);
+    expect(leaving()?.getAttribute('aria-hidden')).toBe('true');
+    expect(leaving()?.style.getPropertyValue('--m-slide-x')).toContain('-100%');
+    expect(arriving()?.contains(screen.getByTestId('trends-worth-chart'))).toBe(true);
+    expect(arriving()?.style.getPropertyValue('--m-slide-x')).toMatch(/^calc\(100%/);
+    // the page never scrolls sideways: the views are clipped at the screen's content edge while they move
+    expect(box.querySelector('[data-sliding="true"]')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByTestId('trends-cat-chart')).toBeNull());
+    expect(box.querySelector('[data-sliding]')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('trends-view-cashflow'));
+    expect(leaving()?.contains(screen.getByTestId('trends-worth-chart'))).toBe(true);
+    expect(leaving()?.style.getPropertyValue('--m-slide-x')).toMatch(/^calc\(100%/);
+    expect(arriving()?.style.getPropertyValue('--m-slide-x')).toContain('-100%');
+    fireEvent.click(screen.getByTestId('trends-view-networth'));
+    expect(screen.getAllByTestId('trends-worth-chart')).toHaveLength(1);
+    await waitFor(() => expect(box.querySelector('[data-sliding]')).toBeNull());
+    expect(screen.getAllByTestId('trends-worth-chart')).toHaveLength(1);
+    expect(screen.queryByTestId('trends-flow-card')).toBeNull();
+  }, 15_000);
 
   it('settings reaches trends; the built-in card charts the periods with numbers, the other tabs render', async () => {
     renderApp('/settings');
@@ -154,6 +197,115 @@ describe('TrendsScreen (demo identity)', () => {
     // the demo's groceries are paid from checking: nothing on savings
     await waitFor(() => expect(within(card).getByTestId(`trends-graph-txs-${id}`).textContent).toMatch(/Transactions · 0/));
     await waitFor(async () => expect((await readSpace())?.trendGraphs).toEqual([{ id, name: 'Savings spend', catIds: ['consumption'], accountIds: ['demo_save'] }]));
+  }, 20_000);
+
+  it('#531: the built-in card’s pencil picks the accounts it reads — name and categories locked; the card names them, every view and the door follow, and All accounts clears the choice', async () => {
+    // the demo is laid out from today: on the first days of a month this period has nothing to compare yet
+    pinMidMonth();
+    const wallet = cashWalletId(DEMO_SPACE_ID);
+    // one purchase paid from the cash wallet today — the demo pays everything else from checking
+    const first = renderApp('/trends');
+    await screen.findByTestId('trends-cat-chart');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    await new Repo(new DexieBackend(db), new HlcClock('seed-save'), { trackOutbox: false }).upsert('transaction', DEMO_SPACE_ID, 'tx_corner', {
+      accountId: wallet,
+      date: isoDaysAgo(0),
+      amountCents: -1234,
+      currency: 'EUR',
+      merchant: 'Corner shop',
+      catId: 'groceries',
+      needsReview: 0,
+    });
+    db.close();
+    first.unmount();
+
+    renderApp('/trends');
+    await screen.findByTestId('trends-cat-chart');
+    const doorText = () => screen.getByTestId('trends-graph-txs-all').querySelector('span')?.textContent ?? '';
+    await waitFor(() => expect(doorText()).toMatch(/Transactions · ([2-9]|\d{2,})$/));
+    expect(screen.queryByTestId('trends-cat-accounts')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('trends-graph-edit-all'));
+    const save = await screen.findByTestId('trends-graph-save');
+    const name = screen.getByTestId('trends-graph-name') as HTMLInputElement;
+    await waitFor(() => expect(name.value).toBe('All expenses'));
+    expect(name.disabled).toBe(true);
+    expect(screen.getByTestId('trends-graph-cats-locked').textContent).toContain('Every category');
+    expect(screen.queryByTestId('trends-graph-cats')).toBeNull();
+    expect(screen.getByTestId('trends-graph-locked-note').textContent).toContain('always charts every expense');
+    expect((screen.getByTestId('trends-graph-skip-goals') as HTMLInputElement).disabled).toBe(true);
+    expect(screen.queryByTestId('trends-graph-delete')).toBeNull();
+    expect(screen.getByTestId('trends-graph-accounts-all').getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByTestId('trends-graph-accounts-all'));
+    expect(save.hasAttribute('disabled')).toBe(true);
+    fireEvent.click(screen.getByTestId(`trends-graph-accounts-${wallet}`));
+    expect(save.hasAttribute('disabled')).toBe(false);
+    fireEvent.click(save);
+
+    await waitFor(() => expect(screen.getByTestId('trends-cat-accounts').textContent).toBe('Cash wallet'), { timeout: 5000 });
+    expect(screen.getByTestId('trends-cat-head').textContent).toContain('All expenses');
+    await waitFor(() => expect(doorText()).toBe('Transactions · 1'));
+    expect(screen.getByTestId('trends-cat-current').textContent).toContain('€12.34');
+    // no finished period paid anything from the wallet
+    expect(screen.getByText('Average €0.00')).toBeTruthy();
+    await waitFor(async () => expect((await readSpace())?.allExpensesAccountIds).toEqual([wallet]));
+    expect((await readSpace())?.trendGraphs ?? []).toEqual([]);
+
+    fireEvent.click(screen.getByTestId('trends-graph-view-compare-all'));
+    expect((await screen.findByTestId('trends-compare-callout-all')).textContent).toMatch(/^€12\.34 more than last period/);
+    fireEvent.click(screen.getByTestId('trends-graph-view-breakdown-all'));
+    const breakdown = await screen.findByTestId('trends-breakdown-all');
+    expect(within(breakdown).getAllByRole('button')).toHaveLength(1);
+    expect(within(breakdown).getByRole('button').textContent).toContain('€12.34');
+    fireEvent.click(screen.getByTestId('trends-graph-view-periods-all'));
+
+    fireEvent.click(screen.getByTestId('trends-graph-txs-all'));
+    const list = await screen.findByTestId('trends-graph-txlist-all');
+    await within(list).findByTestId('tx-row-tx_corner');
+    expect(within(list).getAllByTestId(/^tx-row-/)).toHaveLength(1);
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    // the editor reopens on the choice; All accounts again stores the absence of a list
+    fireEvent.click(screen.getByTestId('trends-graph-edit-all'));
+    await waitFor(() => expect(screen.getByTestId('trends-graph-accounts-all').getAttribute('aria-pressed')).toBe('false'));
+    expect(screen.getByTestId(`trends-graph-accounts-${wallet}`).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('trends-graph-accounts-demo_main').getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(screen.getByTestId('trends-graph-accounts-all'));
+    fireEvent.click(screen.getByTestId('trends-graph-save'));
+    await waitFor(() => expect(screen.queryByTestId('trends-cat-accounts')).toBeNull(), { timeout: 5000 });
+    await waitFor(() => expect(doorText()).toMatch(/Transactions · ([2-9]|\d{2,})$/));
+    await waitFor(async () => expect((await readSpace())?.allExpensesAccountIds).toBeNull());
+
+    // both edits sit in the space's history under the card's name
+    const history = new MunniDB('munni_demo');
+    try {
+      await waitFor(async () =>
+        expect((await history.activities.toArray()).filter((row) => row.kind === 'trendGraphEdit' && row.detail === 'All expenses')).toHaveLength(2),
+      );
+    } finally {
+      history.close();
+    }
+  }, 30_000);
+
+  it('#531: a chosen account that is gone counts as not chosen — with none left the built-in card reads every account again', async () => {
+    const first = renderApp('/trends');
+    await screen.findByTestId('trends-cat-chart');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    await new Repo(new DexieBackend(db), new HlcClock('seed-gone'), { trackOutbox: false }).upsert('space', DEMO_SPACE_ID, DEMO_SPACE_ID, {
+      allExpensesAccountIds: ['acc_closed'],
+    });
+    db.close();
+    first.unmount();
+
+    renderApp('/trends');
+    await screen.findByTestId('trends-cat-chart');
+    await waitFor(() => expect(screen.getByTestId('trends-graph-txs-all').textContent).toMatch(/Transactions · [1-9]/));
+    expect(screen.queryByTestId('trends-cat-accounts')).toBeNull();
+    fireEvent.click(screen.getByTestId('trends-graph-edit-all'));
+    await screen.findByTestId('trends-graph-save');
+    await waitFor(() => expect(screen.getByTestId('trends-graph-accounts-all').getAttribute('aria-pressed')).toBe('true'));
   }, 20_000);
 
   it('#455: a graph can leave out what cashed-out goals bought — the card says so and those rows stop counting', async () => {
@@ -466,4 +618,30 @@ describe('trends format helpers', () => {
     expect(recallGraphView('s', 'g')).toBe('periods');
     spy.mockRestore();
   });
+});
+
+describe('Trends in a space this member only reads (#505)', () => {
+  const SPACE = 's-shared';
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase(USER_TEST_DB);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('#531: the built-in card still names the accounts it reads, but offers no pencil', async () => {
+    const db = new MunniDB(USER_TEST_DB);
+    await db.meta.put({ key: 'activeSpaceId', value: SPACE });
+    await db.meta.put({ key: 'spaceRoles', value: { [SPACE]: 'reader' } });
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-reader'), { trackOutbox: false });
+    await repo.upsert('space', SPACE, SPACE, { name: 'Household', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1, allExpensesAccountIds: ['acc-joint'] });
+    await repo.upsert('account', SPACE, 'acc-joint', { name: 'Joint account', type: 'checking', source: 'manual', balanceCents: 0, currency: 'EUR' });
+    db.close();
+
+    renderAppAsUser('/trends', { spaces: [{ id: SPACE, name: 'Household', kind: 'shared', role: 'reader' }] });
+    await waitFor(() => expect(screen.getByTestId('trends-cat-accounts').textContent).toBe('Joint account'), { timeout: 8000 });
+    await waitFor(() => expect(screen.queryByTestId('trends-graph-new')).toBeNull());
+    expect(screen.queryByTestId('trends-graph-edit-all')).toBeNull();
+  }, 20_000);
 });

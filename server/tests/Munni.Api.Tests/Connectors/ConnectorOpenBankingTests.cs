@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
@@ -18,7 +17,6 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
 {
     private const string Consent = MockBankConsentAdapter.ProviderId;
     private const string Admin = "openid profile admin";
-    private const string ReturnUrl = "https://app.test/gc-callback";
 
     [Fact]
     public async Task A_consent_is_kept_by_the_relay_and_the_scheduler_fetches_it_without_a_device_in_the_banks_hour()
@@ -325,7 +323,7 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
         const string sub = "told-by-space";
         var (_, userId) = await ConnectAsync(sub, "conn-told");
         using var client = factory.ClientFor(sub);
-        var endpoint = $"https://push.test/{sub}";
+        var endpoint = $"https://fcm.googleapis.com/fcm/send/{sub}";
         Assert.True((await client.PostAsJsonAsync("/me/push-subscriptions", new Munni.Api.Push.SubscribeRequest(endpoint, "p", "a"))).IsSuccessStatusCode);
 
         using var scope = factory.Services.CreateScope();
@@ -372,10 +370,14 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
         using var logo = await client.GetAsync($"/connectors/{Consent}/options/institution/{Token(MockBankConsentAdapter.Institution)}/logo");
         Assert.Equal(HttpStatusCode.OK, logo.StatusCode);
         Assert.Equal("image/png", logo.Content.Headers.ContentType?.MediaType);
-        Assert.Contains("immutable", logo.Headers.CacheControl?.ToString());
+        Assert.Equal("public, max-age=2592000, immutable", logo.Headers.CacheControl?.ToString());
+        Assert.Equal("nosniff", Assert.Single(logo.Headers.GetValues("X-Content-Type-Options")));
         // #655: a plain image tag names no origin, and what the browser keeps of its answer serves the CORS read too
         Assert.Equal("*", Assert.Single(logo.Headers.GetValues("Access-Control-Allow-Origin")));
         Assert.False(logo.Headers.Contains("Vary"));
+        // an image tag sends no token: the logo stays open while everything else asks who is calling
+        using var tagFetch = await factory.CreateClient().GetAsync($"/connectors/{Consent}/options/institution/{Token(MockBankConsentAdapter.Institution)}/logo");
+        Assert.Equal(HttpStatusCode.OK, tagFetch.StatusCode);
         using var asked = new HttpRequestMessage(HttpMethod.Get, $"/connectors/{Consent}/options/institution/{Token(MockBankConsentAdapter.Institution)}/logo");
         asked.Headers.Add("Origin", "https://app.mock.invalid");
         using var crossOrigin = await client.SendAsync(asked);
@@ -449,9 +451,8 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
         var (second, _) = await ConnectAsync(sub, "conn-second");
         Assert.Equal(2, factory.Read(db => db.ConnectorSessions.Count(s => s.UserId == userId)));
         using var client = factory.ClientFor(sub);
-        var bundle = factory.Read(db => db.ConnectorSessions.Single(s => s.Id == second).KeptBundle);
-        Assert.NotNull(bundle);
-        await SyncToTheEndAsync(client, "conn-second", bundle);
+        Assert.NotNull(factory.Read(db => db.ConnectorSessions.Single(s => s.Id == second).KeptBundle));
+        Assert.Equal(1, await service.RunOnceAsync(CancellationToken.None));   // the new consent's first fetch, the scheduler's
 
         Assert.Equal([second], factory.Read(db => db.ConnectorSessions.Where(s => s.UserId == userId).Select(s => s.Id).ToList()));
         var refs = factory.Read(db => db.ConnectorAccountRefs.Where(a => a.UserId == userId).ToList());
@@ -463,31 +464,10 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
         Assert.Contains(refs, r => r.AccountRef.StartsWith("CONN:", StringComparison.Ordinal) && r.ConnectionId == "conn-first");
         var listed = await client.GetFromJsonAsync<JsonArray>("/connectors/sessions");
         Assert.Equal([second], listed!.OfType<JsonObject>().Select(s => s["sessionId"]!.GetValue<string>()));
-        Assert.Equal(1, await service.RunOnceAsync(CancellationToken.None));
+        Assert.Equal(0, await service.RunOnceAsync(CancellationToken.None));   // the superseded one is never fetched again
         Assert.Equal(Connector.Kit.Sessions.SessionState.Disabled, await factory.ControlPlane.SessionStateAsync(first));
         Assert.Equal(Connector.Kit.Sessions.SessionState.Active, await factory.ControlPlane.SessionStateAsync(second));
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/connectors/{Consent}/login/{first}")).StatusCode);
-    }
-
-    private static async Task SyncToTheEndAsync(HttpClient client, string connectionId, string bundle)
-    {
-        using var sync = await client.PostAsJsonAsync($"/connectors/{Consent}/sync", new { connectionId, bundle });
-        var status = sync.StatusCode;
-        var body = await sync.Content.ReadFromJsonAsync<JsonObject>();
-        while (status == HttpStatusCode.Accepted)
-        {
-            var jobId = body!["jobId"]!.GetValue<string>();
-            for (var i = 0; i < 300 && body["state"]?.GetValue<string>() != "succeeded"; i++)
-            {
-                await Task.Delay(100);
-                body = await client.GetFromJsonAsync<JsonObject>($"/connectors/{Consent}/jobs/{jobId}");
-                Assert.False(body!["state"]?.GetValue<string>() is "failed" or "expired", body.ToJsonString());
-            }
-            using var collect = await client.PostAsJsonAsync($"/connectors/{Consent}/jobs/{jobId}/collect", new { bundle });
-            status = collect.StatusCode;
-            body = await collect.Content.ReadFromJsonAsync<JsonObject>();
-        }
-        Assert.True(status == HttpStatusCode.OK, body!.ToJsonString());
     }
 
     [Fact]
@@ -574,43 +554,8 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
         Assert.Empty(TrackedBy(lastId));
     }
 
-    private async Task<(string SessionId, Guid UserId)> ConnectAsync(string sub, string connectionId)
-    {
-        using var client = factory.ClientFor(sub);
-        using var response = await client.PostAsJsonAsync($"/connectors/{Consent}/login", new
-        {
-            connectionId,
-            inputs = new Dictionary<string, string> { ["country"] = "NL", ["institution"] = MockBankConsentAdapter.Institution },
-            config = new Dictionary<string, string> { ["return_url"] = ReturnUrl },
-        });
-        var view = await response.Content.ReadFromJsonAsync<JsonObject>();
-        Assert.True(response.StatusCode is HttpStatusCode.OK or HttpStatusCode.Accepted, view!.ToJsonString());
-        var sessionId = view["sessionId"]!.GetValue<string>();
-
-        var awaiting = await AwaitStateAsync(client, sessionId, "awaiting_input");
-        var challenge = Assert.IsType<JsonObject>(awaiting["challenge"]);
-        Assert.Equal("redirect", challenge["type"]!.GetValue<string>());
-        Assert.Equal(ReturnUrl + "*", challenge["returnPattern"]!.GetValue<string>());
-        var code = challenge["code"]!.GetValue<string>();
-        using var answered = await client.PostAsJsonAsync($"/connectors/{Consent}/login/{sessionId}/answer",
-            new { challengeId = challenge["id"]!.GetValue<string>(), value = $"{ReturnUrl}?ref={code}" });
-        Assert.True(answered.IsSuccessStatusCode, await answered.Content.ReadAsStringAsync());
-        await AwaitStateAsync(client, sessionId, "active");
-        return (sessionId, factory.Read(db => db.Users.Single(u => u.Sub == sub).Id));
-    }
-
-    private static async Task<JsonObject> AwaitStateAsync(HttpClient client, string sessionId, string state)
-    {
-        JsonObject? last = null;
-        for (var i = 0; i < 150; i++)
-        {
-            last = await client.GetFromJsonAsync<JsonObject>($"/connectors/{Consent}/login/{sessionId}");
-            if (last!["state"]?.GetValue<string>() == state) return last;
-            await Task.Delay(100);
-        }
-        Assert.Fail($"session never reached '{state}': {last?.ToJsonString()}");
-        throw new UnreachableException();
-    }
+    private Task<(string SessionId, Guid UserId)> ConnectAsync(string sub, string connectionId) =>
+        ConsentConnect.ConnectAsync(factory, sub, connectionId);
 
     private async Task PatchAsync(string sessionId, Action<ConnectorSession> patch)
     {

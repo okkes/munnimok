@@ -4,7 +4,15 @@ import { HlcClock } from '@/sync/hlc';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
-import { accountLinkId, canonicalAccountId, feedSpaceId, importAccountId } from '@/domain/feedIds';
+import {
+  accountLinkId,
+  canonicalAccountId,
+  feedSpaceId,
+  forkAccountId,
+  forkTransactionId,
+  importAccountId,
+  personalFeedSpaceId,
+} from '@/domain/feedIds';
 import { visibleTransactions } from '@/db/joined';
 import type { CamtStatement } from '@/lib/camt053/parse';
 import { importCamtStatements, statementCoverageEnd } from './importCamt';
@@ -271,9 +279,9 @@ describe('importCamtStatements', () => {
     const registered: string[] = [];
     const attached: string[] = [];
     const gateway = {
-      register: async (id: string) => {
-        registered.push(id);
-        return id;
+      register: async (accountRef: string) => {
+        registered.push(feedSpaceId(accountRef));
+        return feedSpaceId(accountRef);
       },
       attach: async (spaceId: string, feedId: string, accountId: string) => {
         attached.push(`${spaceId}:${feedId}:${accountId}`);
@@ -314,7 +322,7 @@ describe('importCamtStatements', () => {
   it('an EXISTING attachment refreshes through re-imports with its own history gate (#204: only then)', async () => {
     const attachedFrom: (string | undefined)[] = [];
     const gateway = {
-      register: async (id: string) => id,
+      register: async (accountRef: string) => feedSpaceId(accountRef),
       attach: async (_s: string, _f: string, _a: string, historyFrom?: string) => {
         attachedFrom.push(historyFrom);
       },
@@ -359,7 +367,7 @@ describe('importCamtStatements', () => {
 
   // #311: the import and a bank link stay two separate accounts, the import is never consumed
   it('#311 r4: a bank-owned canonical account forks the import to its OWN row', async () => {
-    const gateway = { register: async (id: string) => id, attach: async () => undefined };
+    const gateway = { register: async (accountRef: string) => feedSpaceId(accountRef), attach: async () => undefined };
     const iban = 'NL69INGB0123456789';
     const feedId = feedSpaceId(iban);
     await repo.upsert('account', feedId, canonicalAccountId(iban), {
@@ -376,10 +384,79 @@ describe('importCamtStatements', () => {
     expect(rows.every((tx) => tx.accountId === importAccountId(iban))).toBe(true);
   });
 
+  it('#238: a file for a bank-connected account the space shows stays beside it — the space keeps the bank account', async () => {
+    const attached: string[] = [];
+    const gateway = {
+      register: async (accountRef: string) => feedSpaceId(accountRef),
+      attach: async (_s: string, _f: string, accountId: string) => {
+        attached.push(accountId);
+      },
+    };
+    const iban = 'NL69INGB0123456789';
+    const feedId = feedSpaceId(iban);
+    await repo.upsert('space', 's1', 's1', { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month' });
+    await repo.upsert('account', feedId, canonicalAccountId(iban), {
+      name: 'Mijn ING', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 500, iban,
+    });
+    await repo.upsert('accountLink', 's1', accountLinkId('s1', feedId), {
+      feedSpaceId: feedId, accountId: canonicalAccountId(iban), historyFrom: '2026-01-01',
+    });
+
+    const result = await importCamtStatements(repo, new DexieBackend(db), 's1', [statement()], gateway);
+    expect(result.accounts[0]).toMatchObject({ accountId: importAccountId(iban), attached: false, besideName: 'Mijn ING' });
+    expect((await db.accountLinks.get(accountLinkId('s1', feedId)))?.accountId).toBe(canonicalAccountId(iban));
+    expect(attached).toEqual([]);
+  });
+
   it('#311 r4: with no bank row the canonical id stays the import’s (nothing changes for pure imports)', async () => {
-    const gateway = { register: async (id: string) => id, attach: async () => undefined };
+    const gateway = { register: async (accountRef: string) => feedSpaceId(accountRef), attach: async () => undefined };
     await repo.upsert('space', 's1', 's1', { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month' });
     const result = await importCamtStatements(repo, new DexieBackend(db), 's1', [statement()], gateway);
     expect(result.accounts[0].accountId).toBe(canonicalAccountId('NL69INGB0123456789'));
+  });
+
+  // the server names the feed; where someone else holds the IBAN it is the importer's own copy, and every row in
+  // it carries the copy's id, so a device that also reads the shared feed (an attached household account) keeps both
+  it('imports into the feed the server names, and in the person’s own copy under ids that carry it', async () => {
+    const iban = 'NL69INGB0123456789';
+    const copy = personalFeedSpaceId(iban, 'sub-a');
+    const asked: string[] = [];
+    const gateway = {
+      register: async (accountRef: string) => {
+        asked.push(accountRef);
+        return copy;
+      },
+      attach: async () => undefined,
+    };
+    // the shared feed's own row, as an attachment brings it to this device
+    await repo.upsert('account', feedSpaceId(iban), canonicalAccountId(iban), {
+      name: 'Joint', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 500, iban,
+    });
+    await repo.upsert('space', 's1', 's1', { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month' });
+
+    const result = await importCamtStatements(repo, new DexieBackend(db), 's1', [statement()], gateway);
+
+    expect(asked).toEqual([iban]);
+    expect(result).toMatchObject({ imported: 3, accounts: [{ accountId: forkAccountId(iban, copy) }] });
+    expect(await db.accounts.get(forkAccountId(iban, copy))).toMatchObject({ spaceId: copy, source: 'camt053' });
+    expect((await db.accounts.get(canonicalAccountId(iban)))!).toMatchObject({ spaceId: feedSpaceId(iban), balanceCents: 500 });
+    const rows = await db.transactions.where('spaceId').equals(copy).toArray();
+    expect(rows.map((tx) => tx.id).sort()).toEqual(['REF-001', 'REF-002', 'REF-003'].map((ref) => forkTransactionId(iban, copy, ref)).sort());
+    expect(rows.every((tx) => tx.accountId === forkAccountId(iban, copy))).toBe(true);
+  });
+
+  it('a copy that already holds the canonical row keeps importing into it', async () => {
+    const iban = 'NL69INGB0123456789';
+    const copy = personalFeedSpaceId(iban, 'sub-a');
+    const gateway = { register: async () => copy, attach: async () => undefined };
+    await repo.upsert('account', copy, canonicalAccountId(iban), {
+      name: 'Mine', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 1, iban,
+    });
+    await repo.upsert('space', 's1', 's1', { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month' });
+
+    const result = await importCamtStatements(repo, new DexieBackend(db), 's1', [statement()], gateway);
+
+    expect(result.accounts[0].accountId).toBe(canonicalAccountId(iban));
+    expect((await db.transactions.where('spaceId').equals(copy).toArray()).every((tx) => tx.accountId === canonicalAccountId(iban))).toBe(true);
   });
 });

@@ -8,13 +8,23 @@ using Munni.Api.Data;
 namespace Munni.Api.Auth;
 
 // CI/e2e only (Auth:TestMode): X-User-Sub is the subject, X-User-Scope the `scope` claim ("admin" for operator routes),
-// X-User-Client the `client_id` claim (equal to the subject for a machine). never enabled in production
+// X-User-Client the `client_id` claim (equal to the subject for a machine), X-User-Grant / X-User-Session / X-User-Issued
+// the sign-in grant, its session and `iat`. never enabled in production
 public sealed class TestAuthHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options,
     ILoggerFactory logger,
     UrlEncoder encoder) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
     public const string SchemeName = "TestAuth";
+
+    private static readonly (string Header, string Claim)[] HeaderClaims =
+    [
+        ("X-User-Scope", "scope"),
+        ("X-User-Client", "client_id"),
+        ("X-User-Grant", DeviceGrants.GrantClaim),
+        ("X-User-Session", DeviceGrants.SessionClaim),
+        ("X-User-Issued", "iat"),
+    ];
 
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
@@ -23,10 +33,11 @@ public sealed class TestAuthHandler(
             return Task.FromResult(AuthenticateResult.Fail("missing X-User-Sub"));
 
         var claims = new List<Claim> { new("sub", sub) };
-        var scope = Request.Headers["X-User-Scope"].FirstOrDefault();
-        if (!string.IsNullOrWhiteSpace(scope)) claims.Add(new Claim("scope", scope));
-        var client = Request.Headers["X-User-Client"].FirstOrDefault();
-        if (!string.IsNullOrWhiteSpace(client)) claims.Add(new Claim("client_id", client));
+        foreach (var (header, claim) in HeaderClaims)
+        {
+            var value = Request.Headers[header].FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(value)) claims.Add(new Claim(claim, value));
+        }
 
         var identity = new ClaimsIdentity(claims, SchemeName);
         var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName);
@@ -75,14 +86,16 @@ public static class UserResolution
                 }
             }
             http.Items[ItemKey] = user.Id;
-            if (!await TouchDeviceAsync(http, db, user.Id)) return; // refused (401) or revoked (410) — the request ends here
+            var grant = DeviceGrants.Read(http.User);
+            // refused (401) or revoked (410) — the request ends here
+            if (!await DeviceGrants.AdmitAsync(http, db, grant) || !await TouchDeviceAsync(http, db, user.Id, grant)) return;
         }
         await next();
     }
 
     // every request must name its device (X-Munni-Device): an unnamed one could never be disconnected, so 401 device-required
     // a revoked device gets 410, not 403: the sync engine reads 403 as "membership lost" and would purge the space
-    private static async Task<bool> TouchDeviceAsync(HttpContext http, AppDbContext db, Guid userId)
+    private static async Task<bool> TouchDeviceAsync(HttpContext http, AppDbContext db, Guid userId, TokenGrant? grant)
     {
         var deviceId = http.Request.Headers["X-Munni-Device"].FirstOrDefault();
         if (string.IsNullOrWhiteSpace(deviceId) || deviceId.Length > 64)
@@ -110,16 +123,35 @@ public static class UserResolution
                 Platform = platform is "android" or "ios" or "web" ? platform : null,
                 CreatedAt = now,
                 LastSeenAt = now,
+                GrantId = grant?.GrantId,
+                SessionUid = grant?.SessionUid,
             });
             try { await db.SaveChangesAsync(); }
             catch (DbUpdateException) { db.ChangeTracker.Clear(); } // concurrent first requests — one wins
         }
-        else if (now - device.LastSeenAt > TimeSpan.FromMinutes(15))
+        else if (Stamp(device, grant, now))
         {
-            device.LastSeenAt = now; // throttled: one write per quarter hour
             await db.SaveChangesAsync();
         }
         return true;
+    }
+
+    // last-seen is throttled to one write per quarter hour; a new sign-in on the same device is written at once
+    private static bool Stamp(UserDevice device, TokenGrant? grant, DateTimeOffset now)
+    {
+        var changed = false;
+        if (grant is not null && (device.GrantId != grant.GrantId || device.SessionUid != grant.SessionUid))
+        {
+            device.GrantId = grant.GrantId;
+            device.SessionUid = grant.SessionUid;
+            changed = true;
+        }
+        if (now - device.LastSeenAt > TimeSpan.FromMinutes(15))
+        {
+            device.LastSeenAt = now;
+            changed = true;
+        }
+        return changed;
     }
 
     public static Guid GetUserId(this HttpContext http) =>

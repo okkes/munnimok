@@ -11,8 +11,7 @@ export const MANIFEST = JSON.parse(
 
 const b64url = (buf) => buf.toString('base64url');
 
-const ENROLLMENT_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const enrollmentChars = (n) => Array.from(randomBytes(n), (b) => ENROLLMENT_ALPHABET[b % ENROLLMENT_ALPHABET.length]).join('');
+export const STANDING_CODES = ['CONNECTOR_FLEET_CODE', 'CONNECTOR_PRIVATE_CODE'];
 
 /** RFC 8292 VAPID pair: raw P-256 public point (65B) + private scalar, base64url */
 export function vapidPair() {
@@ -35,9 +34,19 @@ export function generateValue(name) {
   if (name === 'GLITCHTIP_API_TOKEN') return randomBytes(20).toString('hex');
   // the connector's seal key and enrollment HMAC are read with Convert.FromBase64String: standard base64, 32 bytes
   if (name === 'CONNECTOR_SEAL_KEY_K1' || name === 'CONNECTOR_ENROLLMENT_HMAC') return randomBytes(32).toString('base64');
-  // an enrollment code in the control plane's own shape (AGNT-XXXX-XXXX, an alphabet without look-alikes)
-  if (name === 'CONNECTOR_FLEET_CODE' || name === 'CONNECTOR_PRIVATE_CODE') return `AGNT-${enrollmentChars(4)}-${enrollmentChars(4)}`;
+  // a standing code stays valid for years and nobody types it, so it gets 256 bits instead of the hand-typed one-time
+  // code's 40; the control plane takes any string, the prefix only tells a reader what it is
+  if (STANDING_CODES.includes(name)) return `AGNT-${randomBytes(32).toString('hex')}`;
   return b64url(randomBytes(32));
+}
+
+/** the standing codes as vault items: GitHub never hands a secret back, so the vault is where an operator reads one */
+export function standingCodeItems(values) {
+  return STANDING_CODES.filter((name) => values[name]).map((name) => ({
+    name,
+    password: values[name],
+    notes: MANIFEST.secrets.find((s) => s.name === name)?.rotation ?? '',
+  }));
 }
 
 export function featureOn(stack, feature) {

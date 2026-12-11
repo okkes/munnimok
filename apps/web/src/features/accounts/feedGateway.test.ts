@@ -10,38 +10,33 @@ const apiFetchMock = vi.mocked(apiFetch);
 const respond = (status: number, body: unknown = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
+const IBAN = 'NL00TEST0123456789';
+
 describe('apiFeedGateway.register', () => {
   beforeEach(() => apiFetchMock.mockReset());
 
-  it('keeps the deterministic feed id when the server accepts it', async () => {
-    apiFetchMock.mockResolvedValueOnce(respond(200));
-    const preferred = feedSpaceId('NL69INGB0123456789');
-    expect(await apiFeedGateway('sub-a').register(preferred, 'NL69INGB0123456789')).toBe(preferred);
+  it('sends only the account reference and follows the feed the server names', async () => {
+    const own = personalFeedSpaceId(IBAN, 'sub-a');
+    apiFetchMock.mockResolvedValueOnce(respond(200, { feedSpaceId: own, owned: true }));
+    expect(await apiFeedGateway().register(IBAN)).toBe(own);
     expect(apiFetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(apiFetchMock.mock.calls[0][1]!.body as string)).toEqual({ accountRef: IBAN });
+
+    apiFetchMock.mockResolvedValueOnce(respond(200, { feedSpaceId: feedSpaceId(IBAN), owned: true }));
+    expect(await apiFeedGateway().register(IBAN)).toBe(feedSpaceId(IBAN));
   });
 
-  it('409 (someone else owns the feed) falls back to the personal, sub-salted id', async () => {
-    apiFetchMock.mockResolvedValueOnce(respond(409)).mockResolvedValueOnce(respond(200));
-    const granted = await apiFeedGateway('sub-a').register(feedSpaceId('NL69INGB0123456789'), 'NL69INGB0123456789');
-    expect(granted).toBe(personalFeedSpaceId('NL69INGB0123456789', 'sub-a'));
-    const retryBody = JSON.parse(apiFetchMock.mock.calls[1][1]!.body as string);
-    expect(retryBody.feedSpaceId).toBe(granted);
-  });
-
-  it('other failures throw — the import must not proceed on a broken registration', async () => {
+  it('a failed registration throws — the import must not proceed on a broken registration', async () => {
     apiFetchMock.mockResolvedValueOnce(respond(500));
-    await expect(apiFeedGateway('s').register('feed-x', 'IBAN')).rejects.toThrow('500');
-    apiFetchMock.mockReset();
-    apiFetchMock.mockResolvedValueOnce(respond(409)).mockResolvedValueOnce(respond(400));
-    await expect(apiFeedGateway('s').register('feed-x', 'IBAN')).rejects.toThrow('409');
+    await expect(apiFeedGateway().register(IBAN)).rejects.toThrow('500');
   });
 
   it('attach posts the link and surfaces failure', async () => {
     apiFetchMock.mockResolvedValueOnce(respond(200));
-    await apiFeedGateway('s').attach('space1', 'feed1', 'acct1');
+    await apiFeedGateway().attach('space1', 'feed1', 'acct1');
     expect(apiFetchMock).toHaveBeenCalledWith('/spaces/space1/accounts', expect.objectContaining({ method: 'POST' }));
     apiFetchMock.mockResolvedValueOnce(respond(403));
-    await expect(apiFeedGateway('s').attach('space1', 'feed1', 'acct1')).rejects.toThrow('403');
+    await expect(apiFeedGateway().attach('space1', 'feed1', 'acct1')).rejects.toThrow('403');
   });
 });
 
@@ -62,13 +57,17 @@ describe('feed helpers', () => {
     await attachAccount('s1', 'f1', 'a1');
     expect(JSON.parse(apiFetchMock.mock.calls[1][1]!.body as string).historyFrom).toBeUndefined();
     apiFetchMock.mockResolvedValueOnce(respond(403));
-    await expect(attachAccount('s1', 'f1', 'a1')).rejects.toThrow('403');
+    // the status travels with the refusal: the attach sheet tells "not there yet" from every other failure by it
+    await expect(attachAccount('s1', 'f1', 'a1')).rejects.toMatchObject({ name: 'AttachRefused', status: 403 });
   });
 
   it('detachAccount deletes the server link; fetchSpaceLinks lists them (empty on error)', async () => {
     apiFetchMock.mockResolvedValueOnce(respond(200));
-    await detachAccount('s1', 'link9');
+    expect(await detachAccount('s1', 'link9')).toBe(true);
     expect(apiFetchMock).toHaveBeenCalledWith('/spaces/s1/accounts/link9', { method: 'DELETE' });
+    // someone else's account in a space I only contribute to stays
+    apiFetchMock.mockResolvedValueOnce(respond(403));
+    expect(await detachAccount('s1', 'link9')).toBe(false);
     apiFetchMock.mockResolvedValueOnce(respond(200, [{ id: 'l1', feedSpaceId: 'f1', accountId: 'a1' }]));
     expect(await fetchSpaceLinks('s1')).toHaveLength(1);
     apiFetchMock.mockResolvedValueOnce(respond(500));

@@ -61,6 +61,21 @@ public sealed class SyncIntervalTests(ShopApiFactory factory)
         Assert.True(scheduled.StatusCode is HttpStatusCode.OK or HttpStatusCode.Accepted, scheduled.StatusCode.ToString());
     }
 
+    // a person with two consents at one party: once only the schedule fetches them, a shared clock left one a night
+    [Fact]
+    public async Task A_second_connection_of_the_same_person_gets_its_own_scheduled_fetch()
+    {
+        using var http = factory.CreateAuthorizedClient();
+        var subject = Flows.NewSubject("two-connections");
+        var first = await Flows.ResumeAsync(http, Provider, await Flows.ConnectAsync(http, Provider, subject, Credentials));
+        var second = await Flows.ResumeAsync(http, Provider, await Flows.ConnectAsync(http, Provider, subject, Credentials));
+
+        await SettledAsync(http, first, "schedule");
+
+        using var scheduled = await FetchAsync(http, second, "schedule");
+        Assert.True(scheduled.StatusCode is HttpStatusCode.OK or HttpStatusCode.Accepted, scheduled.StatusCode.ToString());
+    }
+
     [Fact]
     public async Task The_first_schedule_ever_runs()
     {

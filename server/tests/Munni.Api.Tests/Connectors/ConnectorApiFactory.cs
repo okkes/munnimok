@@ -171,6 +171,9 @@ public class ConnectorApiFactory : WebApplicationFactory<Program>, IAsyncLifetim
     /// <summary>The mock banks' clock; a suite pins it where its expected rows hang on the day. Null is the system's.</summary>
     protected virtual TimeProvider? MockBankClock => null;
 
+    /// <summary>Runs a bank allows per account and day.</summary>
+    protected virtual int BankRunsPerDay => 1000;
+
     public async Task InitializeAsync() => ControlPlane = await ControlPlaneHost.StartAsync(FetchWaitSeconds, MockRecordCap, MockBankClock);
 
     async Task IAsyncLifetime.DisposeAsync()
@@ -189,6 +192,9 @@ public class ConnectorApiFactory : WebApplicationFactory<Program>, IAsyncLifetim
         builder.UseSetting("Connectors:AgentPublicUrl", AgentPublicUrl);
         builder.UseSetting("Connectors:LoginsPerHour", "1000");
         builder.UseSetting("Connectors:SyncsPerHour", "1000");
+        // the stand-in banks hand every test's person the same IBANs, which would share one bank's day;
+        // the budget's own tests set the bank's four
+        builder.UseSetting("Connectors:BankRunsPerDay", BankRunsPerDay.ToString(System.Globalization.CultureInfo.InvariantCulture));
         // the stand-in parties are how these tests drive the protocol end to end (#526 keeps them from people)
         builder.UseSetting("Connectors:OfferFixtures", "true");
         builder.ConfigureServices(services =>

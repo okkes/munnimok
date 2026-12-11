@@ -8,6 +8,7 @@ import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useLoanStatuses } from '@/application/debts';
 import type { LoanStatus } from '@/application/debts';
+import { loanOverpaidOf } from '@/application/loanBalance';
 import { useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransactions, useTxTransform } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import { localToday, useDismissedKeys, useRecurringOps, useRecurrings } from '@/application/recurring';
@@ -186,8 +187,14 @@ export function DebtsScreen() {
     return t('debtplan.previewFree', { date });
   }, [statuses, today, t, lang]);
 
+  const overpaidById = useMemo(
+    () => new Map((statuses ?? []).map((status) => [status.account.id, loanOverpaidOf(status.account, historyTxs ?? [])])),
+    [statuses, historyTxs],
+  );
+
   const renderCard = (status: LoanStatus) => {
-    const { account, remainingCents, progress, overpaidCents } = status;
+    const { account, remainingCents, progress } = status;
+    const overpaidCents = overpaidById.get(account.id) ?? 0;
     const projection = projectPayoff(
       remainingCents,
       account.paymentCents,

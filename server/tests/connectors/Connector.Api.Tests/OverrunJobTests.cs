@@ -51,7 +51,7 @@ public sealed class OverrunJobTests(ShopApiFactory factory)
         var job = await JobAsync(jobId);
 
         Assert.Equal(JobState.Running, job.State);
-        Assert.Contains(Password, job.InputsJson!, StringComparison.Ordinal);
+        Assert.Equal(Password, Db.InputsOf(factory, job)["password"]);
     }
 
     [Fact]

@@ -1,5 +1,7 @@
 import type { ReceiptItem, ReceiptPick, TxSplit, TxSplitCat, TxType } from '@/db/types';
-import { REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType } from './categories';
+import { isOtherSub } from './catalog';
+import type { Cat, Catalog } from './catalog';
+import { LOCKED_MAIN_IDS, REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType } from './categories';
 import { inOtherCurrency, receiptAsk, settles } from './storeReceipts';
 import type { ConvertOnDay } from './storeReceipts';
 import { largestRemainder } from './txSlices';
@@ -84,10 +86,86 @@ export function categorisedItems(receipt: { items?: ReceiptItem[]; itemCats?: Re
   });
 }
 
-/** the product lines of a receipt that nobody asked a category for yet */
-export function uncategorisedNames(receipt: { items?: ReceiptItem[]; itemCats?: Record<string, string> }): string[] {
-  const asked = receipt.itemCats ?? {};
-  return (receipt.items ?? []).filter((item) => !item.kind && !item.catId && item.totalCents > 0 && !(itemKey(item.name) in asked)).map((item) => item.name);
+/** a category the reader may answer with, and the categories its name is made of: the main, then the sub */
+export interface ReaderEntry {
+  id: string;
+  path: readonly Cat[];
+}
+
+// a main as a whole is its catch-all — what pickers file and rows show as the main itself — so the reader gets it
+// under the main's own name, never the main's id (no picker offers that one); a product is never munni's bookkeeping
+export function readerCategories(cats: Pick<Catalog, 'parents' | 'childrenOf'>): ReaderEntry[] {
+  const entries: ReaderEntry[] = [];
+  for (const main of cats.parents.filter((parent) => parent.txTypes.includes('expense') && !LOCKED_MAIN_IDS.has(parent.id))) {
+    const subs = cats.childrenOf(main.id);
+    if (subs.length === 0) entries.push({ id: main.id, path: [main] });
+    for (const whole of subs.filter(isOtherSub)) entries.push({ id: whole.id, path: [main] });
+    for (const sub of subs.filter((cat) => !isOtherSub(cat))) entries.push({ id: sub.id, path: [main, sub] });
+  }
+  return entries;
+}
+
+/** bumped when what the reader is told about its list changes: every "none fits" said before is then asked again */
+const READER_LIST_VERSION = 1;
+
+function hash32(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.codePointAt(i) ?? 0;
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+const saidOf = (cat: Cat): string => (cat.custom ? `${cat.id}:${cat.name ?? ''}` : cat.id);
+
+// built-in categories count by id alone, so devices in other languages agree on the key; the person's own by their
+// name too, since a renamed one reads as another category to the reader. A fixed order: a locale's would split devices
+export function readerListKey(entries: readonly ReaderEntry[]): string {
+  const said = entries.map((entry) => `${entry.id}=${entry.path.map(saidOf).join('/')}`);
+  said.sort((a, b) => (a < b ? -1 : Number(a > b)));
+  return hash32([READER_LIST_VERSION, ...said].join('\n'));
+}
+
+/** a receipt's answers per line name ('' = none fits) and the lists every '' was said for */
+interface KeptAnswers {
+  itemCats?: Readonly<Record<string, string>>;
+  itemCatsFor?: readonly string[];
+}
+
+const saidNone = (cats: Readonly<Record<string, string>>, key: string): boolean => Object.hasOwn(cats, key) && cats[key] === '';
+
+/** the answers that stand for this list: every category, and "none fits" only where it was said for it */
+export function answersFor(receipt: KeptAnswers, listKey: string): [string, string][] {
+  const holds = receipt.itemCatsFor?.includes(listKey) ?? false;
+  return Object.entries(receipt.itemCats ?? {}).filter(([, catId]) => catId !== '' || holds);
+}
+
+/** enough for the spaces a person moves between, each with lists of its own */
+const MAX_LISTS = 4;
+
+/** a receipt's answers with what was found for this list; a "none fits" of another list not said again goes, so it is asked again */
+export function answersWith(receipt: KeptAnswers, found: Readonly<Record<string, string>>, listKey: string): { itemCats: Record<string, string>; itemCatsFor: string[] } {
+  const before = receipt.itemCats ?? {};
+  // a "none fits" new to the receipt was said for this list alone
+  const fresh = Object.entries(found).some(([key, catId]) => catId === '' && !saidNone(before, key));
+  const lists = fresh ? [] : (receipt.itemCatsFor ?? []).filter((key) => key !== listKey);
+  return { itemCats: { ...Object.fromEntries(answersFor(receipt, listKey)), ...found }, itemCatsFor: [listKey, ...lists].slice(0, MAX_LISTS) };
+}
+
+/** a product line without a category of its own: a discount, a deposit or a fee is never one to categorise */
+const openProduct = (item: ReceiptItem): boolean => !item.kind && !item.catId && item.totalCents > 0;
+
+/** the product lines of a receipt to ask a category for: nobody asked yet, or "none fits" was said for another list */
+export function uncategorisedNames(receipt: KeptAnswers & { items?: readonly ReceiptItem[] }, listKey: string): string[] {
+  const standing = new Set(answersFor(receipt, listKey).map(([key]) => key));
+  return (receipt.items ?? []).filter((item) => openProduct(item) && !standing.has(itemKey(item.name))).map((item) => item.name);
+}
+
+/** the product lines the reader found no category for in this list — asking again would not change them */
+export function noneFitLines(receipt: KeptAnswers & { items?: readonly ReceiptItem[] }, listKey: string): number {
+  const none = new Set(answersFor(receipt, listKey).flatMap(([key, catId]) => (catId === '' ? [key] : [])));
+  return (receipt.items ?? []).filter((item) => openProduct(item) && none.has(itemKey(item.name))).length;
 }
 
 /** #567: what the person chose before outranks the reader's guess; a category that is gone suggests nothing */

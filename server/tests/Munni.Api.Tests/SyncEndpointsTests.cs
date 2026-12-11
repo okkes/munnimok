@@ -20,6 +20,7 @@ public sealed class MovesMegabytes
 [Collection(MovesMegabytes.Name)]
 public class SyncEndpointsTests : IClassFixture<SyncApiFactory>
 {
+    private static readonly string[] WroteCategory = ["catId"];
     private readonly SyncApiFactory _factory;
 
     public SyncEndpointsTests(SyncApiFactory factory) => _factory = factory;
@@ -96,6 +97,64 @@ public class SyncEndpointsTests : IClassFixture<SyncApiFactory>
         Assert.Equal("B", data["name"]);      // t=200 wins over stale t=150
         Assert.Equal("red", data["color"]);   // untouched field survives
         Assert.Equal(3, bootstrap.LatestSeq); // all ops recorded for pull replay
+    }
+
+    /// a row another source replaced, and the record a space keeps of the work it carried, are plain synced fields: the
+    /// server takes and relays them like any other, an op a second device derived the same is kept once, and a
+    /// stamp derived right behind another (old stamp + "~" + a fingerprint) outranks it but not a later edit
+    [Fact]
+    public async Task A_replacement_mark_and_a_carry_record_are_taken_relayed_and_merged()
+    {
+        var spaceId = $"space_{Guid.NewGuid():N}";
+        var alice = ClientFor("alice");
+        var raw = new SyncOpDto(Guid.NewGuid().ToString(), spaceId, "transaction", "t-file",
+            new()
+            {
+                ["accountId"] = JsonSerializer.SerializeToElement("acct-file"),
+                ["amountCents"] = JsonSerializer.SerializeToElement(-2500),
+                ["replacedBy"] = JsonSerializer.SerializeToElement("t-bank"),
+            },
+            "000000100-0000-devA");
+        var record = new SyncOpDto("op-derived-1", spaceId, "txMeta", "meta-t-bank",
+            new()
+            {
+                ["txId"] = JsonSerializer.SerializeToElement("t-bank"),
+                ["catId"] = JsonSerializer.SerializeToElement("groceries"),
+                ["carriedFrom"] = JsonSerializer.SerializeToElement("t-file"),
+                ["carryBefore"] = JsonSerializer.SerializeToElement(new
+                {
+                    before = new { notes = "bank note" },
+                    wrote = WroteCategory,
+                    moved = new { rows = Array.Empty<object>(), receiptLinks = new[] { new { id = "rcpt", first = true, also = false, asked = false } }, entries = Array.Empty<string>() },
+                }),
+            },
+            "000000000-0000-derived~0abc123");
+        var push = await alice.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("devA", [raw, record]));
+        Assert.True(push.IsSuccessStatusCode, await push.Content.ReadAsStringAsync());
+        Assert.Equal(2, (await push.Content.ReadFromJsonAsync<PushResponse>())!.Accepted);
+
+        // a second device that did the same carry sent the very same op: one of them is kept
+        var again = await alice.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("devB", [record]));
+        Assert.Equal(1, (await again.Content.ReadFromJsonAsync<PushResponse>())!.Duplicates);
+
+        // taken apart: the mark cleared right behind the stamp that set it; an older device's copy loses to it
+        var cleared = new SyncOpDto(Guid.NewGuid().ToString(), spaceId, "transaction", "t-file",
+            new() { ["replacedBy"] = JsonSerializer.SerializeToElement<string?>(null) }, "000000100-0000-devA~1f2e3d4");
+        var stale = new SyncOpDto(Guid.NewGuid().ToString(), spaceId, "transaction", "t-file",
+            new() { ["replacedBy"] = JsonSerializer.SerializeToElement("t-other") }, "000000099-0000-devC");
+        await alice.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("devA", [cleared, stale]));
+
+        var pull = await alice.GetFromJsonAsync<PullResponse>($"/sync/{spaceId}/pull?since=0");
+        var relayed = pull!.Ops.Single(o => o.EntityId == "meta-t-bank");
+        Assert.Equal("t-file", relayed.Fields["carriedFrom"].GetString());
+        Assert.Equal("bank note", relayed.Fields["carryBefore"].GetProperty("before").GetProperty("notes").GetString());
+        Assert.Equal("rcpt", relayed.Fields["carryBefore"].GetProperty("moved").GetProperty("receiptLinks")[0].GetProperty("id").GetString());
+
+        var bootstrap = await alice.GetFromJsonAsync<BootstrapResponse>($"/sync/{spaceId}/bootstrap");
+        var row = bootstrap!.Rows.Single(r => r.EntityId == "t-file");
+        Assert.Equal(JsonValueKind.Null, row.Data.GetProperty("replacedBy").ValueKind);
+        Assert.Equal("000000100-0000-devA~1f2e3d4", row.FieldVersions["replacedBy"]);
+        Assert.Equal("t-file", bootstrap.Rows.Single(r => r.EntityId == "meta-t-bank").Data.GetProperty("carriedFrom").GetString());
     }
 
     [Fact]
@@ -294,6 +353,59 @@ public class SyncEndpointsTests : IClassFixture<SyncApiFactory>
     [InlineData(new[] { 10, 10, 10 }, 3)]
     public void A_page_takes_what_fits_and_always_its_first(int[] sizes, int expected) =>
         Assert.Equal(expected, SyncEndpoints.Fitting(sizes, 100));
+
+    private static string StampAt(DateTimeOffset when, string device) =>
+        string.Concat(ServerHlc.Encode(when.ToUnixTimeMilliseconds(), 0).AsSpan(0, 14), "-", device);
+
+    /// <summary>#668: the newest stamp wins for good. A stamp the app cannot write ("~~~~"), or one from a far year,
+    /// used to outrank every change made after it, the owner's included.</summary>
+    [Theory]
+    [InlineData("~~~~~~~~~~~~~~~~")]
+    [InlineData("zzzzzzzzz-zzzz-devM")]
+    [InlineData("000001765190000123:0000:devM")]
+    public async Task A_made_up_stamp_does_not_outrank_what_is_written_after_it(string forged)
+    {
+        var spaceId = $"space_{Guid.NewGuid():N}";
+        var owner = ClientFor($"stamp-owner-{Guid.NewGuid():N}");
+        var written = StampAt(DateTimeOffset.UtcNow.AddMinutes(-5), "devA");
+        await owner.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("devA", [Op(spaceId, "c1", "name", "original", written)]));
+
+        var poisoned = await owner.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("devM", [Op(spaceId, "c1", "name", "forged", forged)]));
+        // taken, as a change made now: a refusal would block the device's whole outbox
+        Assert.Equal(HttpStatusCode.OK, poisoned.StatusCode);
+
+        var later = StampAt(DateTimeOffset.UtcNow.AddSeconds(5), "devA");
+        await owner.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("devA", [Op(spaceId, "c1", "name", "repaired", later)]));
+
+        var row = Assert.Single((await owner.GetFromJsonAsync<BootstrapResponse>($"/sync/{spaceId}/bootstrap"))!.Rows);
+        Assert.Equal("repaired", row.Data.Deserialize<Dictionary<string, string>>()!["name"]);
+        // what other devices are handed carries no stamp ahead of this clock's reach either
+        var pulled = await owner.GetFromJsonAsync<PullResponse>($"/sync/{spaceId}/pull?since=0");
+        var limit = StampAt(DateTimeOffset.UtcNow.Add(ClientHlc.Ahead), "~");
+        Assert.All(pulled!.Ops, op => Assert.True(string.CompareOrdinal(op.Hlc, limit) < 0, op.Hlc));
+    }
+
+    [Fact]
+    public void A_stamp_the_app_wrote_is_kept_as_it_is()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var own = StampAt(now, "a1b2c3d4e5f6");
+        Assert.Equal(own, ClientHlc.Admit(own, now));
+        // the app's "right behind that stamp", and a device whose clock runs a day ahead
+        Assert.Equal(own + "~", ClientHlc.Admit(own + "~", now));
+        // a write derived from the row it replaces, and one derived from that in turn
+        Assert.Equal(own + "~0k3f9zq", ClientHlc.Admit(own + "~0k3f9zq", now));
+        Assert.Equal(own + "~~1b7x2mc", ClientHlc.Admit(own + "~~1b7x2mc", now));
+        var ahead = StampAt(now.AddHours(24), "a1b2c3d4e5f6");
+        Assert.Equal(ahead, ClientHlc.Admit(ahead, now));
+        Assert.Equal(ServerHlc.Floor, ClientHlc.Admit(ServerHlc.Floor, now));
+
+        // past what a clock can be off by: this moment, with the device's own counter and name
+        var far = string.Concat(StampAt(now.AddDays(400), "x").AsSpan(0, 9), "-00a7-a1b2c3d4e5f6");
+        var kept = ClientHlc.Admit(far, now);
+        Assert.EndsWith("-00a7-a1b2c3d4e5f6", kept);
+        Assert.Equal(ServerHlc.Encode(now.ToUnixTimeMilliseconds(), 0)[..9], kept[..9]);
+    }
 }
 
 public class SyncApiFactory : WebApplicationFactory<Program>
@@ -303,8 +415,10 @@ public class SyncApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("Auth:TestMode", "true");
         builder.UseSetting("Db:AutoMigrate", "false");
         builder.UseSetting("environment", "Development");
+        builder.UseSetting("TrustedProxies:0", RateLimitedApiFactory.Proxy);
         builder.ConfigureServices(services =>
         {
+            services.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, PeerAddress>();
             // strip the Npgsql registration entirely (EF 10 also registers IDbContextOptionsConfiguration)
             foreach (var d in services
                          .Where(d =>
@@ -326,10 +440,12 @@ public class SyncApiFactory : WebApplicationFactory<Program>
 internal sealed class FakeGeoLookupHandler : HttpMessageHandler
 {
     public static int Calls;
+    public static readonly System.Collections.Concurrent.ConcurrentQueue<Uri> Asked = new();
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         Interlocked.Increment(ref Calls);
+        Asked.Enqueue(request.RequestUri!);
         return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
         {
             Content = new StringContent("""{"success":true,"country_code":"NL"}""", System.Text.Encoding.UTF8, "application/json"),

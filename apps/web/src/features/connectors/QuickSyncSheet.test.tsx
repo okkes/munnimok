@@ -19,10 +19,20 @@ const ING = manifestOf({
 });
 /** Albert Heijn: its refresh token syncs it by itself */
 const AH = manifestOf({ id: 'ah', name: 'Albert Heijn', kind: 'store', unattendedFetch: true });
+/** a shop whose kept sign-in lasts a month: a sign-in first, then it syncs by itself until the party ends it */
+const SHOP = manifestOf({
+  id: 'mock-shop-month',
+  name: 'Webshop',
+  unattendedFetch: false,
+  auth: { ...manifestOf().auth, session: { ttlSeconds: 2_592_000, refreshable: false, rotatesOnUse: true } },
+});
+/** an aggregator: the server alone fetches it */
+const EB = manifestOf({ id: 'enablebanking', name: 'Enable Banking', kind: 'bank', secretCustody: 'server', unattendedFetch: true });
 
 const catalogue = (...providers: ProviderManifest[]) => ({ 'GET /connectors/providers': () => catalogueOf(...providers) });
+const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 
-async function seed(rows: { id: string; manifest: ProviderManifest; device: Record<string, unknown> }[]) {
+async function seed(rows: { id: string; manifest: ProviderManifest; device: Record<string, unknown> | null }[]) {
   const { MunniDB } = await import('@/db/schema');
   const { Repo } = await import('@/db/repo');
   const { DexieBackend } = await import('@/db/backend');
@@ -36,7 +46,8 @@ async function seed(rows: { id: string; manifest: ProviderManifest; device: Reco
     await repo.upsert('storeConn', storeFeedId(USER_TEST_SUB), id, { store: manifest.id, kind: manifest.kind, displayName: `${manifest.name} thuis`, connectedAt: '2026-09-01', status: 'ok' });
     // synced minutes ago: neither the app-open keep-alive nor the after-sync pass touches it, so every sync below is the sheet's own
     const minutesAgo = new Date(Date.now() - 5 * 60_000).toISOString();
-    await backend.connectorConnPut({ id, provider: manifest.id, bundle: 'sb_v1.seeded', sessionId: `ses-${id}`, state: 'active', refreshedAt: new Date().toISOString(), lastSyncAt: minutesAgo, ...device });
+    // null: made on another device, so this one holds no row for it
+    if (device) await backend.connectorConnPut({ id, provider: manifest.id, bundle: 'sb_v1.seeded', sessionId: `ses-${id}`, state: 'active', refreshedAt: new Date().toISOString(), lastSyncAt: minutesAgo, ...device });
   }
   await backend.metaPut('connectorCatalogue', { etag: null, catalogue: catalogueOf(...rows.map((r) => r.manifest)), at: new Date().toISOString() });
   db.close();
@@ -51,18 +62,74 @@ describe('the quick sync on Home (#548)', () => {
     useSyncActivity.setState({ activity: {} });
   });
 
-  it('lists the connections synced by hand with their last sync — never the ones that sync by themselves', async () => {
+  it('lists only what needs the person, with what it needs — a kept sign-in that still works, a refresh token and an aggregator sync by themselves', async () => {
+    await seed([
+      { id: 'c-ing', manifest: ING, device: {} },
+      { id: 'c-ah', manifest: AH, device: {} },
+      { id: 'c-shop', manifest: SHOP, device: {} },
+      { id: 'c-shop-old', manifest: SHOP, device: { refreshedAt: daysAgo(40) } },
+      { id: 'c-eb', manifest: EB, device: null },
+    ]);
+    renderAppAsUser('/', { api: catalogue(ING, AH, SHOP, EB) });
+    fireEvent.click(await screen.findByTestId('home-quick-sync', {}, { timeout: 5000 }));
+    const row = await screen.findByTestId('quick-sync-c-ing', {}, { timeout: 5000 });
+    expect(row.textContent).toContain('ING thuis');
+    expect(screen.getByTestId('quick-sync-state-c-ing').textContent).toBe('ING asks for you at every sync');
+    expect(screen.getByTestId('quick-sync-last-c-ing').textContent).toBe('Synced 5 minutes ago');
+    expect(screen.getByTestId('quick-sync-state-c-shop-old').textContent).toBe('The sign-in at Webshop has ended — sign in again to sync');
+    expect(screen.getByTestId('quick-sync-go-c-shop-old').textContent).toBe('Sign in');
+    for (const id of ['c-ah', 'c-shop', 'c-eb']) expect(screen.queryByTestId(`quick-sync-${id}`)).toBeNull();
+    expect(screen.getByTestId('quick-sync-others').textContent).toContain('Your other connections sync by themselves');
+  }, 15_000);
+
+  it('the last sync is the newest the app knows — the server’s stamp on the accounts a connection made on another device fetched', async () => {
+    await seed([{ id: 'c-ing', manifest: ING, device: null }]);
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB(USER_TEST_DB);
+    await new Repo(new DexieBackend(db), new HlcClock('qs3'), { trackOutbox: false }).upsert('account', 's-user', 'acc-ing', {
+      name: 'Betaalrekening', type: 'checking', source: 'connector', provider: 'ing-nl', connectionId: 'c-ing', currency: 'EUR', balanceCents: 0, lastSyncedAt: daysAgo(3),
+    });
+    db.close();
+    renderAppAsUser('/', { api: catalogue(ING) });
+    fireEvent.click(await screen.findByTestId('home-quick-sync', {}, { timeout: 5000 }));
+    await waitFor(() => expect(screen.getByTestId('quick-sync-last-c-ing').textContent).toBe('Synced 3 days ago'), { timeout: 5000 });
+  }, 15_000);
+
+  it('a connection that runs by itself is listed while its party waits on a question, saying so', async () => {
     await seed([
       { id: 'c-ing', manifest: ING, device: {} },
       { id: 'c-ah', manifest: AH, device: {} },
     ]);
-    renderAppAsUser('/', { api: catalogue(ING, AH) });
+    const binding = { sessionId: 'ses-c-ah', provider: 'ah', connectionId: 'c-ah', state: 'awaiting_input', createdAt: '2026-09-01T00:00:00Z', lastSeenAt: '2026-09-01T00:00:00Z', scheduled: false };
+    renderAppAsUser('/', { api: { ...catalogue(ING, AH), 'GET /connectors/sessions': () => [binding] } });
     fireEvent.click(await screen.findByTestId('home-quick-sync', {}, { timeout: 5000 }));
-    const row = await screen.findByTestId('quick-sync-c-ing', {}, { timeout: 5000 });
-    expect(row.textContent).toContain('ING thuis');
-    expect(screen.getByTestId('quick-sync-state-c-ing').textContent).toContain('Synced');
-    expect(screen.queryByTestId('quick-sync-c-ah')).toBeNull();
+    expect((await screen.findByTestId('quick-sync-state-c-ah', {}, { timeout: 5000 })).textContent).toBe('Albert Heijn has a question — sync to answer it');
   }, 15_000);
+
+  it('once nothing needs the person the sheet says so, never an empty box', async () => {
+    await seed([{ id: 'c-shop', manifest: SHOP, device: { refreshedAt: daysAgo(40) } }]);
+    renderAppAsUser('/', { api: catalogue(SHOP) });
+    fireEvent.click(await screen.findByTestId('home-quick-sync', {}, { timeout: 5000 }));
+    await screen.findByTestId('quick-sync-c-shop', {}, { timeout: 5000 });
+    // signed in again elsewhere in the app: the kept sign-in works once more
+    const { MunniDB } = await import('@/db/schema');
+    const { DexieBackend } = await import('@/db/backend');
+    const db = new MunniDB(USER_TEST_DB);
+    const backend = new DexieBackend(db);
+    const row = await backend.connectorConnGet('c-shop');
+    await backend.connectorConnPut({ ...row!, refreshedAt: new Date().toISOString() });
+    db.close();
+    // Home's button and the sheet each read the change on their own: whichever answers first, the open sheet stays
+    expect((await screen.findByTestId('quick-sync-none', {}, { timeout: 12_000 })).textContent).toContain('Nothing needs you right now');
+    expect(screen.queryByTestId('quick-sync-c-shop')).toBeNull();
+    // closed, the sheet is gone and so is the button that nothing asks for any more
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('home-quick-sync')).toBeNull(), { timeout: 5000 });
+    expect(screen.queryByTestId('quick-sync-none')).toBeNull();
+  }, 25_000);
 
   it('Home offers no quick sync to someone whose connections all sync by themselves — the cache that knows every party answers without a call', async () => {
     await seed([

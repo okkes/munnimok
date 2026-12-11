@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from '@tanstack/react-router';
+import { useNavigate, useSearch } from '@tanstack/react-router';
 import { useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { useQuery } from '@/db/useQuery';
-import { useReceiptFile } from '@/application/receiptFiles';
+import { receiptImageIds, useReceiptFiles } from '@/application/receiptFiles';
 import { useReceiptOps } from '@/application/receipts';
 import { useReceiptConverter } from '@/application/receiptMatching';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
@@ -22,10 +22,12 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { TxRow } from '@/ui/TxRow';
 import { ReceiptAiRead } from './ReceiptAiRead';
+import { ReceiptRetake } from './ReceiptRetake';
 import { CategoriseDoor, PhotoCleanupDoor, ShareScansDoor } from './ReceiptDoors';
 import { uncategorisedNames } from '@/domain/receiptCats';
+import { useReadListKey } from './useCategoriser';
 import { ReceiptFacts } from './ReceiptFacts';
-import { keepRead } from './keepRead';
+import { DuplicateNote, useDuplicateKeeper } from './ReceiptDuplicate';
 import { useFileByReceipt } from './useFileByReceipt';
 import { ReceiptBody, receiptTitle } from './ReceiptBody';
 import type { StorageBackend } from '@/db/backend';
@@ -59,6 +61,15 @@ async function findEntry(store: StorageBackend, scope: ReceiptScope, spaceId: st
   return globalAsEntry(receipt);
 }
 
+const scanNotReadHere = (scope: ReceiptScope, receipt: { spaceId: string } | null, inSpace: boolean | undefined): boolean =>
+  scope === 'space' && inSpace === false && receipt?.spaceId === myScansFeedId();
+
+type ReaderReceipt = Parameters<typeof uncategorisedNames>[0] & { source: string };
+
+/** a fetched receipt of the person's own still has line names the reader was not asked about for this list */
+const readerOwes = (receipt: ReaderReceipt | null, may: { mine: boolean; aiReader: boolean }, listKey: string): boolean =>
+  !!receipt && receipt.source !== 'photo' && may.mine && may.aiReader && uncategorisedNames(receipt, listKey).length > 0;
+
 // from a space it carries the matching; from the connections hub it is the party's document as fetched,
 // with no linking (a space's business)
 export function ReceiptScreen({
@@ -90,9 +101,22 @@ export function ReceiptScreen({
   const [ocrState, setOcrState] = useState<'idle' | 'busy' | 'failed'>('idle');
   // #567: where the environment has a vision model read receipts, that takes the old text reading's place
   const aiReader = useQuery(store, async () => (await getApiCapabilities()).receiptAi === true, [spaceId]) === true;
+  const listKey = useReadListKey();
+
+  // #726: a second copy went into the receipt kept before; its screen says so
+  const { dup } = useSearch({ strict: false }) as { dup?: string };
+  const toKept = (kept: { id: string }, updated: boolean) => {
+    const note = updated ? 'updated' : 'same';
+    if (scope === 'global') void navigate({ to: '/connections/receipts/$receiptId', params: { receiptId: kept.id }, search: { dup: note }, replace: true });
+    else void navigate({ to: '/receipts/$receiptId', params: { receiptId: kept.id }, search: { from: contextTxId, dup: note }, replace: true });
+  };
+  const duplicates = useDuplicateKeeper(entry, toKept);
+  const dropNote = () => void navigate({ to: '.', search: ((prev: Record<string, unknown>) => ({ ...prev, dup: undefined })) as never, replace: true });
 
   const receipt = entry?.data ?? null;
-  const picture = useReceiptFile(receipt?.imageId);
+  const pictureIds = receiptImageIds(receipt);
+  const pictures = useReceiptFiles(pictureIds);
+  const picture = pictures?.[0];
   const convert = useReceiptConverter(rateDaysOf(receipt, space?.currency, scope === 'space'));
   const feedId = receipt?.spaceId;
   // #648: a receipt is put on a payment only in a space that holds it or reads the feed it lives in
@@ -133,10 +157,10 @@ export function ReceiptScreen({
   const readable = photo !== null && mine;
   const connection = receipt?.instanceId ? metas?.find((m) => m.id === receipt.instanceId) : undefined;
   // a scan of mine looked at from a space that does not read my scans: it is shared before it is used there
-  const unshared = scope === 'space' && inSpace === false && !!receipt && receipt.spaceId === myScansFeedId();
+  const unshared = scanNotReadHere(scope, receipt, inSpace);
   const deletes = mayRemove({ linked: entry?.kind === 'link', mine, spaceLocked, outside: scope === 'global' || spaceOwn || inSpace === false });
-  const photoRemovable = photo !== null && mine && !!receipt?.imageId && !!receipt.items?.length;
-  const toCategorise = !!receipt && receipt.source !== 'photo' && mine && aiReader && uncategorisedNames(receipt).length > 0;
+  const photoRemovable = photo !== null && mine && pictureIds.length > 0 && !!receipt?.items?.length;
+  const toCategorise = readerOwes(receipt, { mine, aiReader }, listKey);
 
   const readItems = async () => {
     if (!picture || !receipt) return;
@@ -205,8 +229,10 @@ export function ReceiptScreen({
         )}
         {entry && receipt && (
           <div className="flex flex-col gap-3 pt-1">
-            {/* shared with the picker's peek; keyed so another receipt starts with its invoice sheet closed */}
-            <ReceiptBody key={receipt.id} receipt={receipt} currency={currency} connectionName={connection?.displayName} />
+            {(dup === 'same' || dup === 'updated') && <DuplicateNote updated={dup === 'updated'} testId="receipt-dup-note" onClose={dropNote} />}
+            {/* shared with the picker's peek; keyed so another receipt starts with its invoice sheet closed — each sibling's
+                key names it too, as a key two siblings share makes React duplicate or drop one */}
+            <ReceiptBody key={`body:${receipt.id}`} receipt={receipt} currency={currency} connectionName={connection?.displayName} />
 
             {scope === 'space' && linkedTxs.length > 0 && (
               <div>
@@ -273,14 +299,16 @@ export function ReceiptScreen({
                 )}
               </>
             )}
-            {readable && aiReader && picture && (
+            {readable && aiReader && pictures && pictures.length > 0 && (
               <ReceiptAiRead
-                images={[picture]}
+                images={pictures}
                 hasItems={!!receipt.items?.length}
                 freshId={entry.linkId ?? receipt.id}
-                onRead={(outcome) => keepRead(receiptOps, fileByReceipt, entry, outcome)}
+                onRead={duplicates.keep}
               />
             )}
+            {duplicates.panel}
+            {readable && <ReceiptRetake key={`retake:${receipt.id}`} entry={entry} aiReader={aiReader} />}
             {scope === 'space' && photoBorn && !spaceLocked && !aiReader && !receipt.items?.length && connectorsAvailable() && (
               <>
                 <Button variant="outline" className="w-full" data-testid="receipt-read-items" disabled={ocrState === 'busy'} onClick={() => void readItems()}>
@@ -293,9 +321,9 @@ export function ReceiptScreen({
                 )}
               </>
             )}
-            {toCategorise && <CategoriseDoor key={receipt.id} receipt={receipt} />}
-            {photoRemovable && <PhotoCleanupDoor key={receipt.id} receipt={receipt} />}
-            {photo !== null && !receipt.imageId && (
+            {toCategorise && <CategoriseDoor key={`categorise:${receipt.id}`} receipt={receipt} />}
+            {photoRemovable && <PhotoCleanupDoor key={`cleanup:${receipt.id}`} receipt={receipt} />}
+            {photo !== null && pictureIds.length === 0 && (
               <p className="px-1 text-[11px] leading-snug text-ink-4" data-testid="receipt-photo-gone">
                 {t('receipt.photo.gone')}
               </p>

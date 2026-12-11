@@ -65,11 +65,12 @@ public class SpaceRolesTests : IClassFixture<SyncApiFactory>
         Assert.Equal(head, (await owner.GetFromJsonAsync<PullResponse>($"/sync/{spaceId}/pull?since=0"))!.LatestSeq);
     }
 
-    /// <summary>uuid with version nibble 5 — feed-shaped, unique per call</summary>
-    private static string FeedId()
+    /// <summary>A made-up IBAN per call, registered by the client: the feed the server names for it.</summary>
+    private static async Task<string> RegisterFeedAsync(HttpClient client)
     {
-        var g = Guid.NewGuid().ToString();
-        return g[..14] + '5' + g[15..];
+        var iban = $"NL00TEST{Random.Shared.NextInt64(10_000_000_000):D10}";
+        using var registered = await client.PostAsJsonAsync("/feeds", new RegisterFeedRequest(null, iban));
+        return (await registered.Content.ReadFromJsonAsync<RegisterFeedResponse>())!.FeedSpaceId;
     }
 
     private async Task<(HttpClient Owner, HttpClient Reader, string SpaceId)> SpaceWithReader(string tag)
@@ -127,8 +128,7 @@ public class SpaceRolesTests : IClassFixture<SyncApiFactory>
     public async Task A_feed_reached_only_through_an_attachment_reads_as_reader_in_heads()
     {
         var (owner, reader, spaceId) = await SpaceWithReader("hf");
-        var feed = FeedId();
-        await owner.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, "NL69INGB0123456789"));
+        var feed = await RegisterFeedAsync(owner);
         Assert.True((await owner.PostAsJsonAsync($"/spaces/{spaceId}/accounts", new AttachAccountRequest(feed, "acct1", "2026-01-01"))).IsSuccessStatusCode);
 
         var readers = (await reader.GetFromJsonAsync<List<SpaceHead>>("/sync/heads"))!.Single(h => h.SpaceId == feed);
@@ -142,12 +142,10 @@ public class SpaceRolesTests : IClassFixture<SyncApiFactory>
     public async Task Readers_can_neither_attach_nor_detach_accounts()
     {
         var (owner, reader, spaceId) = await SpaceWithReader("ad");
-        var ownersFeed = FeedId();
-        await owner.PostAsJsonAsync("/feeds", new RegisterFeedRequest(ownersFeed, "NL69INGB0123456789"));
+        var ownersFeed = await RegisterFeedAsync(owner);
         var link = await (await owner.PostAsJsonAsync($"/spaces/{spaceId}/accounts", new AttachAccountRequest(ownersFeed, "acct1", "2026-01-01")))
             .Content.ReadFromJsonAsync<AccountLinkDto>();
-        var readersFeed = FeedId();
-        await reader.PostAsJsonAsync("/feeds", new RegisterFeedRequest(readersFeed, "NL91ABNA0417164300"));
+        var readersFeed = await RegisterFeedAsync(reader);
 
         var detach = await reader.DeleteAsync($"/spaces/{spaceId}/accounts/{link!.Id}");
         var attach = await reader.PostAsJsonAsync($"/spaces/{spaceId}/accounts", new AttachAccountRequest(readersFeed, "acct2", "2026-01-01"));
@@ -156,6 +154,38 @@ public class SpaceRolesTests : IClassFixture<SyncApiFactory>
         Assert.Equal(SpaceRoles.ReadOnlyError, await ErrorOf(detach));
         Assert.Equal(HttpStatusCode.Forbidden, attach.StatusCode);
         Assert.Equal(SpaceRoles.ReadOnlyError, await ErrorOf(attach));
+        var links = await owner.GetFromJsonAsync<List<AccountLinkDto>>($"/spaces/{spaceId}/accounts");
+        Assert.Equal(ownersFeed, Assert.Single(links!).FeedSpaceId);
+    }
+
+    [Fact]
+    public async Task An_owner_detaches_any_account_and_a_contributor_only_one_they_hold()
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var owner = ClientFor($"dt-owner-{suffix}");
+        var contributor = ClientFor($"dt-contrib-{suffix}");
+        var contributorId = await UserIdOf(contributor);
+        var spaceId = $"space_dt_{suffix}";
+        await owner.PostAsJsonAsync($"/sync/{spaceId}/push", Push(spaceId, "devO"));
+        await Befriend(owner, contributor, contributorId);
+        await InviteAndAccept(owner, contributor, spaceId, contributorId, "contributor");
+
+        async Task<(string Feed, AccountLinkDto Link)> Attached(HttpClient holder, string iban)
+        {
+            using var registered = await holder.PostAsJsonAsync("/feeds", new RegisterFeedRequest(null, iban));
+            var feed = (await registered.Content.ReadFromJsonAsync<RegisterFeedResponse>())!.FeedSpaceId;
+            var link = await (await holder.PostAsJsonAsync($"/spaces/{spaceId}/accounts", new AttachAccountRequest(feed, $"acct-{feed[..8]}", "2026-01-01")))
+                .Content.ReadFromJsonAsync<AccountLinkDto>();
+            return (feed, link!);
+        }
+        var (ownersFeed, ownersLink) = await Attached(owner, "NL00TEST0123456781");
+        var (_, contributorsLink) = await Attached(contributor, "NL00TEST0123456782");
+        var (_, contributorsOther) = await Attached(contributor, "NL00TEST0123456783");
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await contributor.DeleteAsync($"/spaces/{spaceId}/accounts/{ownersLink.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await contributor.DeleteAsync($"/spaces/{spaceId}/accounts/{contributorsLink.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await owner.DeleteAsync($"/spaces/{spaceId}/accounts/{contributorsOther.Id}")).StatusCode);
+
         var links = await owner.GetFromJsonAsync<List<AccountLinkDto>>($"/spaces/{spaceId}/accounts");
         Assert.Equal(ownersFeed, Assert.Single(links!).FeedSpaceId);
     }

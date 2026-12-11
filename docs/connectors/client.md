@@ -46,6 +46,18 @@ used in, one primary action, and the manage door.
 | `awaiting_input` | the party has a question | Sync now (answers it) |
 | the last refusal was `rate_limited` | the party asked for a pause | Sync now |
 
+A bank behind an open-banking aggregator (`secretCustody: server`:
+Enable Banking, GoCardless — `fetchedByServer`) is fetched by the relay's
+scheduler alone (#238), so its card reads the same on every device and
+never offers *Sync now*. The line is *last fetched {when} · fetched
+automatically every night* — the latest of the binding's
+`lastScheduledSyncAt`, the fetched accounts' `lastSyncedAt` and this
+device's last sync — or *not fetched yet · …*, or the schedule's last
+error; a question, a block or a consent to renew from the relay's binding
+still wins. The only action is *Reconnect*, and only when the consent has
+really ended (the binding says so, the relay keeps none, or the
+connection is `expired`) — never because this device lacks the consent.
+
 The catalogue sheet lists what the relay serves (`GET /connectors/providers`,
 cached in the identity's meta store with its ETag): shops for now, by name,
 searchable; *needs your own computer* for `agent.class: byo`, *use the
@@ -86,8 +98,9 @@ Every question the party asks is rendered by its typed kind
 | --- | --- | --- |
 | `mfa_code` | a code field, the delivery (sms · authenticator · email · app), the countdown | the code |
 | `code_display` | the code to enter at the party | "I entered it" |
-| `qr_display` | the picture, fetched through the relay | "I approved it" |
-| `app_approval` | a waiting card | "I approved it" |
+| `qr_display` | the picture, fetched through the relay, and a waiting line | none — the run sees the scan land on the party's page (DUO) |
+| `app_approval` | a waiting card naming the party's app, until when munni waits (the challenge's expiry), and *Stop and try again*; once the run's step moves past `awaiting_human` under the raised card, *Approval received — finishing the sign-in at {party}…* | none — the run watches the party's own page and moves on by itself (ING: the overview's transactions call, up to four minutes); a refusal in the app is nothing it can see, so *Stop and try again* cancels the sign-in and brings the form back, and a sign-in that ends while it waited says how long munni waited and what may have happened (`approvalInApp`, #720) |
+| `app_approval`, prompt `connect.challenge.captcha_in_browser` | a check in a browser window | "I passed the check — continue": during a fetch the run cannot see the check pass (Amazon's `NoRedirect`), so the person's word carries it on |
 | `image`, text | the picture and a field | the text |
 | `image`, taps | the picture; every tap marks a point | `tap.v1:x,y;…;submit`, or `tap.v1:` for "none match" |
 | `select_option` | the options | the option's value |
@@ -142,7 +155,22 @@ Triggers: *Sync now*; app open (after adopting fresher bundles from the
 E2EE sync, connections not synced for twelve hours); every clean sync
 cycle of the engine (fresh bank transactions just landed — connections
 not synced for fifteen minutes). Only rows that are `active` with a
-bundle in custody are tried.
+bundle in custody are tried. These are munni's own connectors: they have
+no daily cap.
+
+**A bank behind an aggregator is never fetched from a device (#238).**
+Its banks allow as few as four fetches per account a day, which the
+relay's scheduler spends (relay.md, "Scheduled syncs"): `syncConnection`
+answers `server` without a call for a party whose cached manifest says
+`secretCustody: server`, whatever asked — Sync now, app open, the
+fifteen-minute cycle, the first sync after a sign-in, older history. A
+device that never read the catalogue asks anyway and the relay refuses it
+`fetched_by_server` (409), which is taken as that answer — no failure, no
+bell, the consent kept. At app open, before the due syncs,
+`handOverCustody` sends a consent only this device holds to
+`POST /connectors/{provider}/custody` once (the relay keeps none for that
+connection); nothing is fetched, and a device holding no such consent
+asks nothing.
 
 ## Matching (`application/receiptMatching.ts`)
 
@@ -197,7 +225,9 @@ machinery: `adopt` writes the synced connection row with `kind: 'bank'`
 and the device row, and no `storeConnLink` — a bank's accounts attach one
 by one, like every other feed account. The relay's ingest files the
 party's accounts into the IBAN's feed (`feed:{iban}`, co-owned when
-someone else connected it first) or a personal `CONN:{provider}:{id}`
+someone else connected it first and this connection is verified — an
+aggregator or munni's own machines; one run on the person's own computer
+lands in their own copy, relay.md "Who shares an IBAN's feed") or a personal `CONN:{provider}:{id}`
 feed for a card without an IBAN, with `source: 'connector'`, the party as
 `provider`, `lastSyncedAt`, the balance and its date, and the
 transactions behind them; the feed is listed by `/sync/heads` (with its
@@ -308,8 +338,10 @@ own row stays the truth for custody.
 ## Removing a connection
 
 The party is told first (`DELETE /connectors/{provider}/sessions/{id}`
-with the bundle when this device holds it; the relay drops its binding
-either way), then the connection's unattached receipts in the store
+with the bundle when this device holds it, and always the connection id,
+so the relay finds the connection's accounts even when an ended sign-in
+left it no binding; the relay drops its binding either way), then the
+connection's unattached receipts in the store
 feed, the `storeConn` row and every `storeConnLink` are tombstoned, the
 device row and custody are forgotten, and the E2EE ciphertext is
 removed. Attached receipts stay with their transactions (they are

@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Munni.Api.Accounts;
+using Munni.Api.Auth;
 using Munni.Api.Connectors;
 using Munni.Api.Push;
 using Munni.Api.Social;
@@ -19,11 +20,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<PushSubscriptionRow> PushSubscriptions => Set<PushSubscriptionRow>();
     public DbSet<FeedSpace> FeedSpaces => Set<FeedSpace>();
     public DbSet<FeedOwner> FeedOwners => Set<FeedOwner>();
+    public DbSet<AccountSource> AccountSources => Set<AccountSource>();
     public DbSet<SpaceAccountLink> SpaceAccountLinks => Set<SpaceAccountLink>();
     public DbSet<SpaceStoreLink> SpaceStoreLinks => Set<SpaceStoreLink>();
     public DbSet<AppSetting> AppSettings => Set<AppSetting>();
     public DbSet<ConnectionSyncDevice> ConnectionSyncDevices => Set<ConnectionSyncDevice>();
     public DbSet<UserDevice> UserDevices => Set<UserDevice>();
+    public DbSet<RevokedGrant> RevokedGrants => Set<RevokedGrant>();
     public DbSet<ConnectionCipher> ConnectionCiphers => Set<ConnectionCipher>();
     public DbSet<Split> Splits => Set<Split>();
     public DbSet<SplitMember> SplitMembers => Set<SplitMember>();
@@ -36,6 +39,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<ConnectorSession> ConnectorSessions => Set<ConnectorSession>();
     public DbSet<ConnectorAccountRef> ConnectorAccountRefs => Set<ConnectorAccountRef>();
     public DbSet<ConnectorPendingTx> ConnectorPendingTxs => Set<ConnectorPendingTx>();
+    public DbSet<BankFetchDay> BankFetchDays => Set<BankFetchDay>();
     public DbSet<Munni.Api.Lab.LabSession> LabSessions => Set<Munni.Api.Lab.LabSession>();
 
     public DbSet<Munni.Api.Lab.LabRetentionRun> LabRetentionRuns => Set<Munni.Api.Lab.LabRetentionRun>();
@@ -68,6 +72,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasIndex(x => x.AgentId);
         });
         modelBuilder.Entity<ConnectorPendingTx>(e => e.HasKey(x => new { x.AccountRefId, x.EntityId }));
+        modelBuilder.Entity<BankFetchDay>(e =>
+        {
+            e.HasKey(x => new { x.Provider, x.AccountRef, x.Day });
+            // the scheduler prunes past days
+            e.HasIndex(x => x.Day);
+        });
         modelBuilder.Entity<User>(e =>
         {
             e.HasKey(x => x.Id);
@@ -91,6 +101,15 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         {
             // the same physical device can serve several accounts
             e.HasKey(x => new { x.UserId, x.Id });
+            e.Property(x => x.GrantId).HasMaxLength(DeviceGrants.MaxIdLength);
+            e.Property(x => x.SessionUid).HasMaxLength(DeviceGrants.MaxIdLength);
+        });
+        modelBuilder.Entity<RevokedGrant>(e =>
+        {
+            e.HasKey(x => x.GrantId);
+            e.Property(x => x.GrantId).HasMaxLength(DeviceGrants.MaxIdLength);
+            e.Property(x => x.SessionUid).HasMaxLength(DeviceGrants.MaxIdLength);
+            e.HasIndex(x => x.EndedAt);
         });
         modelBuilder.Entity<Friendship>(e =>
         {
@@ -116,6 +135,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         modelBuilder.Entity<FeedOwner>(e =>
         {
             e.HasKey(x => new { x.FeedSpaceId, x.UserId });
+            e.HasIndex(x => x.UserId);
+        });
+        modelBuilder.Entity<AccountSource>(e =>
+        {
+            e.HasKey(x => x.Id);
+            // a file source has no connection: two of them for one holder and account are one source
+            e.HasIndex(x => new { x.FeedSpaceId, x.AccountEntityId, x.UserId, x.Provider, x.ConnectionId }).IsUnique().AreNullsDistinct(false);
             e.HasIndex(x => x.UserId);
         });
         modelBuilder.Entity<SpaceAccountLink>(e =>
@@ -210,7 +236,7 @@ public class SplitMember
     public required string SplitId { get; set; }
     public Guid UserId { get; set; }
     public required string Role { get; set; } // owner | contributor
-    // someone who went stays in the arithmetic of what they took part in and still reads the event
+    // someone who went stays in the arithmetic of what they took part in, and reads nothing of the event any more
     public string State { get; set; } = "active";
     public DateTimeOffset? LeftAt { get; set; }
     // the member's OWN space; personal, only ever shown to them
@@ -320,6 +346,23 @@ public class UserDevice
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset LastSeenAt { get; set; }
     public DateTimeOffset? RevokedAt { get; set; }
+    /// <summary>the sign-in service's grant the device last called with (the token's munni_grant claim)</summary>
+    public string? GrantId { get; set; }
+    /// <summary>the sign-in service's session that authorised that grant (the token's munni_session claim)</summary>
+    public string? SessionUid { get; set; }
+}
+
+// a disconnected device's grant: refused at the api at once, ended at the sign-in service when it answers
+public class RevokedGrant
+{
+    public required string GrantId { get; set; }
+    public Guid UserId { get; set; }
+    public string? SessionUid { get; set; }
+    public DateTimeOffset RevokedAt { get; set; }
+    /// <summary>when the sign-in service confirmed the grant and its session are gone; null = still to be retried</summary>
+    public DateTimeOffset? EndedAt { get; set; }
+    public int Attempts { get; set; }
+    public DateTimeOffset? RetryAt { get; set; }
 }
 
 // public key plus the Connection Sync Key wrapped to it (null until another device approves)

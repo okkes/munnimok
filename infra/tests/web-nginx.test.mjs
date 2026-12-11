@@ -19,3 +19,11 @@ test('web nginx: every location that sets a header includes the security headers
   assert.ok(setting.length >= 8, 'the locations were found');
   for (const l of setting) assert.match(l.body, /include \/etc\/nginx\/snippets\/security-headers\.conf;/, `location ${l.match}`);
 });
+
+test('static apps nginx: the shared security headers pin https for a year next to the content policy, on every answer', () => {
+  const snippet = readFileSync(new URL('../../deploy/nginx/security-headers.conf', import.meta.url), 'utf8');
+  const always = Object.fromEntries([...snippet.matchAll(/^add_header (\S+) "([^"]*)" always;$/gm)].map((m) => [m[1], m[2]]));
+  assert.equal(always['Strict-Transport-Security'], 'max-age=31536000; includeSubDomains');
+  assert.equal(always['X-Content-Type-Options'], 'nosniff');
+  assert.ok(always['Content-Security-Policy'], 'the content policy beside it');
+});

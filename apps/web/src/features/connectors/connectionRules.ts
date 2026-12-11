@@ -20,13 +20,12 @@ export function renewalOf(
   return { unattended, ended: (device ? ENDED.has(device.state) : false) || meta.status === 'expired' };
 }
 
+// the open-banking aggregators keep their consents on the server, and their banks allow a handful of fetches per account
+// a day: the relay's schedule alone fetches such a party, never a device (munni's own connectors sync by hand)
+export const fetchedByServer = (manifest: Pick<ProviderManifest, 'secretCustody'> | undefined): boolean => manifest?.secretCustody === 'server';
+
 /** the screen that manages a party's connections: banks live with the accounts (#527), shops and registries under Connected services */
 export const manageRouteFor = (kind: ProviderKind | undefined): '/accounts' | '/connections' => (kind === 'store' || kind === 'registry' ? '/connections' : '/accounts');
-
-// #548: connections synced by hand need the person at every sync (ING app approval, a shop's second step, a registry code)
-// the manifest's `unattended_fetch` says so; Albert Heijn's refresh token and open-banking consents sync alone
-export const syncsByHand = (meta: Pick<StoreConnRow, 'store'>, manifests: ReadonlyMap<string, Pick<ProviderManifest, 'unattendedFetch'>>): boolean =>
-  manifests.get(meta.store)?.unattendedFetch === false;
 
 export interface SyncableConnection {
   device?: Pick<ConnectorConnRow, 'state' | 'refreshedAt'>;
@@ -40,3 +39,35 @@ export const sessionOver = (view: SyncableConnection, manifest: Pick<ProviderMan
   if (!ttl || manifest.auth.session.refreshable || !view.device.refreshedAt) return false;
   return Date.parse(view.device.refreshedAt) + ttl * 1000 <= now;
 };
+
+// the app's own syncs come twelve hours apart at most (on open): a sign-in that lapses sooner never carries one by itself
+const OWN_SYNC_GAP_SECONDS = 12 * 60 * 60;
+
+type NeedManifest = Pick<ProviderManifest, 'unattendedFetch' | 'secretCustody' | 'auth'>;
+
+/** every sync needs the person: no refresh, and the party's sign-in lapses before the app's next sync (an app approval, a code) */
+export const asksEverySync = (manifest: NeedManifest): boolean =>
+  !manifest.unattendedFetch && !manifest.auth.session.refreshable && manifest.auth.session.ttlSeconds < OWN_SYNC_GAP_SECONDS;
+
+/** what a sync of a connection needs from the person: a question answered, a sign-in renewed, or them at every sync */
+export type PersonNeed = 'asking' | 'renew' | 'every';
+
+export interface NeedingConnection extends SyncableConnection {
+  meta: Pick<StoreConnRow, 'status'>;
+}
+
+// a connection whose kept sign-in still works syncs by itself, and one made on another device is synced there; the server
+// fetches an aggregator's banks; a block is nothing the person can lift
+export function personNeed(view: NeedingConnection, manifest: NeedManifest | undefined, binding?: Pick<BindingView, 'state'>): PersonNeed | null {
+  if (!manifest || fetchedByServer(manifest)) return null;
+  const states = new Set<string | undefined>([binding?.state, view.device?.state]);
+  if (states.has('blocked')) return null;
+  if (states.has('awaiting_input')) return 'asking';
+  if (asksEverySync(manifest)) return 'every';
+  const ended = (binding !== undefined && ENDED.has(binding.state)) || view.meta.status === 'expired' || (view.device !== undefined && sessionOver(view, manifest));
+  return ended ? 'renew' : null;
+}
+
+/** the newest of the moments known: this device's sync, the relay's own runs, the server's stamp on what it fetched */
+export const latestOf = (moments: readonly (string | null | undefined)[]): string | undefined =>
+  moments.filter((at): at is string => !!at).reduce<string | undefined>((best, at) => (!best || Date.parse(at) > Date.parse(best) ? at : best), undefined);

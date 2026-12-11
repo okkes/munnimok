@@ -24,8 +24,9 @@ public sealed class RegisterFeedRequestValidator : AbstractValidator<RegisterFee
 {
     public RegisterFeedRequestValidator()
     {
-        RuleFor(r => r.FeedSpaceId).NotEmpty().MaximumLength(64)
-            .Must(FeedAccess.IsFeedShaped).WithMessage("feed ids are deterministic uuidv5 values");
+        RuleFor(r => r.FeedSpaceId).MaximumLength(64)
+            .Must(id => FeedAccess.IsFeedShaped(id!)).WithMessage("feed ids are deterministic uuidv5 values")
+            .When(r => r.FeedSpaceId is not null);
         RuleFor(r => r.AccountRef).NotEmpty().MaximumLength(64);
     }
 }
@@ -53,17 +54,26 @@ public sealed class AttachAccountRequestValidator : AbstractValidator<AttachAcco
     }
 }
 
-public sealed class UpdateMeRequestValidator : AbstractValidator<UpdateMeRequest>
+public sealed partial class UpdateMeRequestValidator : AbstractValidator<UpdateMeRequest>
 {
+    private static readonly string[] AppImages = ["data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,"];
+
     public UpdateMeRequestValidator()
     {
         RuleFor(r => r.DisplayName).NotEmpty().MaximumLength(100);
         // the picture rides in every member list and friend row: the client fits its data URL under this cap
         RuleFor(r => r.Picture).MaximumLength(65_536);
+        // other people's apps draw it: only what the app makes (a photo it shrank, a preset), never an address they would fetch
+        RuleFor(r => r.Picture).Must(picture => picture is null || AppImages.Any(prefix => picture.StartsWith(prefix, StringComparison.Ordinal)) || Preset().IsMatch(picture))
+            .WithMessage("picture must be a photo the app made or a preset");
         RuleFor(r => r.Country).Matches("^[A-Za-z]{2}$").When(r => !string.IsNullOrEmpty(r.Country));
         // '' is the explicit "clear back to as-recorded" sentinel
         RuleFor(r => r.DisplayCurrency).Matches("^[A-Za-z]{3}$").When(r => !string.IsNullOrEmpty(r.DisplayCurrency));
     }
+
+    /// "icon|#rrggbb": the colour lands in a style, where anything looser could name an outside url
+    [GeneratedRegex(@"^[a-z0-9-]{1,64}\|#[0-9A-Fa-f]{6}$")]
+    private static partial Regex Preset();
 }
 
 public sealed class SendFriendRequestValidator : AbstractValidator<SendFriendRequest>
@@ -146,8 +156,8 @@ public sealed class SubscribeRequestValidator : AbstractValidator<Munni.Api.Push
         {
             RuleFor(r => r.Endpoint)
                 .MaximumLength(2048)
-                .Must(url => Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps)
-                .WithMessage("endpoint must be an absolute https URL");
+                .Must(Munni.Api.Push.WebPushServices.IsKnown)
+                .WithMessage("endpoint must be a browser push service's https URL");
             RuleFor(r => r.P256dh).NotEmpty().MaximumLength(256);
             RuleFor(r => r.Auth).NotEmpty().MaximumLength(128);
         });
@@ -203,11 +213,21 @@ public sealed class ConnectorCollectRequestValidator : AbstractValidator<Connect
     }
 }
 
+public sealed class ConnectorCustodyRequestValidator : AbstractValidator<Connectors.ConnectorCustodyRequest>
+{
+    public ConnectorCustodyRequestValidator()
+    {
+        RuleFor(r => r.ConnectionId).NotEmpty().MaximumLength(ConnectionIds.MaxLength).Matches(ConnectionIds.Pattern);
+        RuleFor(r => r.Bundle).NotEmpty().MaximumLength(Connectors.ConnectorLoginRequest.BundleMaximumLength);
+    }
+}
+
 public sealed class ConnectorDisconnectRequestValidator : AbstractValidator<Connectors.ConnectorDisconnectRequest>
 {
     public ConnectorDisconnectRequestValidator()
     {
         RuleFor(r => r.Bundle).MaximumLength(Connectors.ConnectorLoginRequest.BundleMaximumLength);
+        RuleFor(r => r.ConnectionId).MaximumLength(ConnectionIds.MaxLength).Matches(ConnectionIds.Pattern).When(r => r.ConnectionId is not null);
     }
 }
 

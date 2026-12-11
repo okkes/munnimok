@@ -64,7 +64,7 @@ export function renderApp(path: string, { signedIn = true, identity }: { signedI
   else if (signedIn) useSession.getState().login({ kind: 'demo' });
   else useSession.getState().logout();
   const router = createAppRouter(createMemoryHistory({ initialEntries: [path] }));
-  return render(
+  const rendered = render(
     <LogtoAppProvider>
       <ThemeProvider>
         <LangProvider>
@@ -73,6 +73,8 @@ export function renderApp(path: string, { signedIn = true, identity }: { signedI
       </ThemeProvider>
     </LogtoAppProvider>,
   );
+  // a spec that arrives on a screen again (a deep link landing where the app already is) navigates the app's own router
+  return Object.assign(rendered, { router });
 }
 
 export const OFFLINE_TEST_SPACE = 's-offline';
@@ -93,7 +95,7 @@ export const USER_TEST_DB = `munni_user_${USER_TEST_SUB}`;
 
 export interface UserAppOptions {
   /** spaces the fake server owns; their rows arrive via the bootstrap pull. #505: `role` = the test user's role, named by the heads */
-  spaces?: { id: string; name: string; kind?: 'personal' | 'shared'; inviteLock?: 0 | 1; role?: 'owner' | 'contributor' | 'reader' }[];
+  spaces?: { id: string; name: string; kind?: 'personal' | 'shared'; inviteLock?: 0 | 1; role?: 'owner' | 'contributor' | 'reader'; historyStartDate?: string }[];
   /** the heads' role for any listed id, feeds too — the real server names a feed reached only through an attachment "reader" */
   roles?: Record<string, 'owner' | 'contributor' | 'reader'>;
   /** REST handlers keyed `${METHOD} ${pathname}` — everything unhandled is 404 */
@@ -115,6 +117,7 @@ const bootstrapSpaceOp = (space: NonNullable<UserAppOptions['spaces']>[number]) 
     periodType: 'month',
     periodDay: 1,
     ...(space.inviteLock !== undefined ? { inviteLock: space.inviteLock } : {}),
+    ...(space.historyStartDate ? { historyStartDate: space.historyStartDate } : {}),
   },
   hlc: '000000100-0000-server',
 });

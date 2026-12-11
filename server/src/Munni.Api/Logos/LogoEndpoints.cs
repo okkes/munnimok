@@ -27,9 +27,10 @@ public static class LogoEndpoints
         var publicToken = config["Logos:PublicToken"];
         var secretKey = config["Logos:SecretKey"];
 
-        // mapped even when unconfigured, so the verdict is always reachable
+        // mapped even when unconfigured, so the verdict is always reachable; operators only, since it names the server's
+        // secrets and says which are unset
         app.MapGet("/logos/health", (IHttpClientFactory http, CancellationToken ct) =>
-            LogoHealthAsync(http, secretKey, publicToken, ct)).RequireAuthorization();
+            LogoHealthAsync(http, secretKey, publicToken, ct)).RequireAuthorization(Munni.Api.Auth.AdminScope.Policy);
 
         if (string.IsNullOrEmpty(secretKey) || string.IsNullOrEmpty(publicToken)) return;
 

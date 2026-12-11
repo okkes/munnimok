@@ -1652,6 +1652,9 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
     await waitFor(() => expect(screen.getByTestId('tx-part-reimbs').textContent).toContain('Sam pays back'), { timeout: 5000 });
     expect(screen.queryByTestId('tx-part-net')).toBeNull();
     expect(screen.getByTestId('tx-detail-facts')).toBeTruthy();
+    // the payment's one receipt is reachable from every part
+    await screen.findByTestId('receipt-empty');
+    expect(screen.getByTestId('tx-part-receipt-note').textContent).toContain('every part shows the same one');
 
     const notes = screen.getByTestId('tx-part-notes') as HTMLTextAreaElement;
     fireEvent.change(notes, { target: { value: 'Device 12 of 24' } });

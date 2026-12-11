@@ -45,7 +45,9 @@ export function Avatar({ picture, size = 40 }: { picture?: string | null; size?:
       />
     );
   }
-  const [icon, color] = (picture ?? AVATARS[0]).split('|');
+  const [icon, written] = (picture ?? AVATARS[0]).split('|');
+  // the colour lands in a style: anything but a plain hex colour could name an address the viewer's app would fetch
+  const color = /^#[0-9a-f]{6}$/i.test(written ?? '') ? written : AVATARS[0].split('|')[1];
   return (
     <span
       className="flex shrink-0 items-center justify-center rounded-full"

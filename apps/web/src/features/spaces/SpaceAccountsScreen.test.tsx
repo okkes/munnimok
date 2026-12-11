@@ -124,13 +124,50 @@ describe('SpaceAccountsScreen (#284 reader gating · #308/#310 attach flow)', ()
     expect(screen.queryByTestId('space-account-shared-link-1')).toBeNull();
   }, 15_000);
 
-  it('#310: an attach intent naming a candidate opens the FINAL step — pick list skipped; #308: the shared-space warning rides along', async () => {
+  it('a contributor takes out only an account they hold; an owner takes out any', async () => {
+    const seedRole = async (role: string) => {
+      const { MunniDB } = await import('@/db/schema');
+      const db = new MunniDB(USER_TEST_DB);
+      await db.meta.put({ key: 'spaceRoles', value: { 's-user': role } });
+      db.close();
+    };
+    const api = (role: string, feeds: string[]) => ({
+      'GET /health': () => ({ status: 'ok', capabilities: {}, protocol: CLIENT_PROTOCOL, minClientProtocol: 1 }),
+      'GET /me': () => ({ userId: ME, displayName: 'Me' }),
+      'GET /me/spaces': () => ['s-user', 'feed-1'],
+      'GET /me/feeds': () => feeds.map((feedSpaceId) => ({ feedSpaceId })),
+      'GET /spaces/s-user/members': () => [member(BOB, 'Bob', role === 'owner' ? 'contributor' : 'owner'), member(ME, 'Me', role)],
+      'GET /spaces/s-user/accounts': () => [{ id: 'srv-1', feedSpaceId: 'feed-1', accountId: 'feedacct-1' }],
+    });
+    const openInfo = async (role: string, feeds: string[]) => {
+      cleanup();
+      await seedRole(role);
+      renderAppAsUser('/spaces/s-user/accounts', { spaces: [{ id: 's-user', name: 'Home', kind: 'shared' }], api: api(role, feeds) });
+      fireEvent.click(await screen.findByTestId('space-account-link-1', {}, { timeout: 5000 }));
+      await screen.findByTestId('space-account-goto-global');
+    };
+    await seedRows();
+
+    // Bob's account: the feed set says it is not mine, and nothing offers to take it out
+    await openInfo('contributor', []);
+    await screen.findByTestId('space-account-shared-link-1', {}, { timeout: 5000 });
+    expect(screen.queryByTestId('space-account-sheet-detach')).toBeNull();
+
+    await openInfo('contributor', ['feed-1']);
+    expect(await screen.findByTestId('space-account-sheet-detach', {}, { timeout: 5000 })).toBeTruthy();
+
+    await openInfo('owner', []);
+    await screen.findByTestId('space-account-shared-link-1', {}, { timeout: 5000 });
+    expect(screen.getByTestId('space-account-sheet-detach')).toBeTruthy();
+  }, 25_000);
+
+  it('#310: an attach intent naming a candidate opens the FINAL step — pick list skipped; #308: the shared-space warning rides along and says readers get nothing older than the space’s start', async () => {
     await seedRows();
     await seedCandidate();
     const { setSpaceAttachIntent } = await import('@/features/accounts/openHandoff');
     setSpaceAttachIntent('feedacct-2');
     renderAppAsUser('/spaces/s-user/accounts', {
-      spaces: [{ id: 's-user', name: 'Familie', kind: 'shared' }],
+      spaces: [{ id: 's-user', name: 'Familie', kind: 'shared', historyStartDate: '2026-09-01' }],
       api: apiWithCandidate('shared'),
     });
 
@@ -142,6 +179,9 @@ describe('SpaceAccountsScreen (#284 reader gating · #308/#310 attach flow)', ()
 
     const warn = await screen.findByTestId('space-attach-share-warn', {}, { timeout: 10_000 });
     expect(warn.textContent).toContain('Familie');
+    expect(screen.getByTestId('space-attach-readers-from').textContent).toBe(
+      'Readers get its transactions from 2026-09-01 on and cannot see older ones; owners and contributors can.',
+    );
   }, 20_000);
 
   it('#310: an already-attached target falls back to the plain pick list — where a manual pick still warns (#308)', async () => {
@@ -459,6 +499,68 @@ describe('SpaceAccountsScreen (#284 reader gating · #308/#310 attach flow)', ()
     await waitFor(() => expect(attached).toHaveLength(1));
     expect(attached[0]).toMatchObject({ accountId: 'studydebt', type: 'loan' });
   }, 20_000);
+
+  it('a space the server has not heard of yet: the sheet says it waits, attaches once the space has arrived, and closes', async () => {
+    await seedRows();
+    await seedCandidate();
+    const { setSpaceAttachIntent } = await import('@/features/accounts/openHandoff');
+    setSpaceAttachIntent('feedacct-2');
+    let asked = 0;
+    let letThrough: (answer: unknown) => void = () => undefined;
+    renderAppAsUser('/spaces/s-user/accounts', {
+      spaces: [{ id: 's-user', name: 'Personal', kind: 'personal' }],
+      api: {
+        ...apiWithCandidate('personal'),
+        'POST /spaces/s-user/accounts': () => {
+          asked++;
+          if (asked === 1) return new Response('{}', { status: 403 });
+          return new Promise((resolve) => {
+            letThrough = resolve;
+          });
+        },
+      },
+    });
+
+    await screen.findByTestId('space-attach-types', {}, { timeout: 10_000 });
+    fireEvent.click(screen.getByTestId('space-attach-save'));
+    const waiting = await screen.findByTestId('space-attach-waiting', {}, { timeout: 10_000 });
+    expect(waiting.textContent).toBe('This space is still on its way to munni’s server. Attaching as soon as it has arrived…');
+    expect((screen.getByTestId('space-attach-save') as HTMLButtonElement).disabled).toBe(true);
+
+    await waitFor(() => expect(asked).toBe(2), { timeout: 10_000 });
+    letThrough({ id: 'srv-2', feedSpaceId: 'feed-2', accountId: 'feedacct-2' });
+    const { accountLinkId } = await import('@/domain/feedIds');
+    expect(await screen.findByTestId(`space-account-${accountLinkId('s-user', 'feed-2')}`, {}, { timeout: 10_000 })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByTestId('space-attach-waiting')).toBeNull());
+    expect(screen.queryByTestId('space-attach-focus')).toBeNull();
+    expect(screen.queryByTestId('space-attach-failed')).toBeNull();
+  }, 30_000);
+
+  it('an attach that fails says so in the sheet, which stays open for another try', async () => {
+    await seedRows();
+    await seedCandidate();
+    const { setSpaceAttachIntent } = await import('@/features/accounts/openHandoff');
+    setSpaceAttachIntent('feedacct-2');
+    let asked = 0;
+    renderAppAsUser('/spaces/s-user/accounts', {
+      spaces: [{ id: 's-user', name: 'Personal', kind: 'personal' }],
+      api: {
+        ...apiWithCandidate('personal'),
+        'POST /spaces/s-user/accounts': () => {
+          asked++;
+          return new Response('{}', { status: 500 });
+        },
+      },
+    });
+
+    await screen.findByTestId('space-attach-types', {}, { timeout: 10_000 });
+    fireEvent.click(screen.getByTestId('space-attach-save'));
+    const failed = await screen.findByTestId('space-attach-failed', {}, { timeout: 10_000 });
+    expect(failed.textContent).toBe('The account could not be attached. Check your connection and try again.');
+    expect(asked).toBe(1);
+    expect(screen.queryByTestId('space-attach-waiting')).toBeNull();
+    await waitFor(() => expect((screen.getByTestId('space-attach-save') as HTMLButtonElement).disabled).toBe(false));
+  }, 30_000);
 });
 
 /** an Enable Banking connection of mine and the account it fetched, attached to the space; its last sync nine days ago */

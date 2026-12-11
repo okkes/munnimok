@@ -169,6 +169,7 @@ export const joinReceipt = (link: ReceiptLinkRow, stored: ReceiptRow, receipt = 
   reconciled: receipt.reconciled,
   currency: receipt.currency,
   imageId: receipt.imageId,
+  moreImageIds: receipt.moreImageIds,
   payment: receipt.payment,
   documents: receipt.documents,
   receipt,

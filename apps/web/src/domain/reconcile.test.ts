@@ -27,7 +27,7 @@ describe('reconcilePlan (linked is the truth, in-between dates only)', () => {
     expect(isImportedRow(row({ importRef: undefined }))).toBe(false);
   });
 
-  it('matches same-day same-amount rows, judges only inside the coverage, keeps older history', () => {
+  it('matches same-amount rows, judges only inside the coverage, keeps older history', () => {
     const linked = [
       row({ importRef: 'REF-A', date: '2026-06-01', amountCents: -2500, merchant: 'ALBERT HEIJN' }),
       row({ importRef: 'REF-B', date: '2026-06-10', amountCents: -1200, merchant: 'SHELL' }),
@@ -62,6 +62,44 @@ describe('reconcilePlan (linked is the truth, in-between dates only)', () => {
     expect(plan.matches).toHaveLength(1);
     expect(plan.matches[0].imported.importRef).toBe('ing:a');
     expect(plan.mismatched.map((r) => r.importRef)).toEqual(['ing:b']);
+  });
+
+  it('the shared rule: a bank that dates a payment up to three days off still pairs it; a tie the names cannot break pairs nothing', () => {
+    const flank = [row({ importRef: 'REF-0', date: '2026-05-01', amountCents: -1 }), row({ importRef: 'REF-9', date: '2026-07-01', amountCents: -1 })];
+    const shifted = reconcilePlan([
+      ...flank,
+      row({ importRef: 'REF-S', date: '2026-06-08', amountCents: -1500, merchant: 'JUMBO' }),
+      row({ importRef: 'ing:s', date: '2026-06-05', amountCents: -1500, merchant: 'Jumbo' }),
+    ]);
+    expect(shifted.matches.map((m) => [m.imported.importRef, m.linked.importRef])).toEqual([['ing:s', 'REF-S']]);
+
+    const tied = reconcilePlan([
+      ...flank,
+      row({ importRef: 'REF-A', date: '2026-06-05', amountCents: -1500, merchant: 'SHOP NORTH' }),
+      row({ importRef: 'REF-B', date: '2026-06-05', amountCents: -1500, merchant: 'SHOP SOUTH' }),
+      row({ importRef: 'ing:t', date: '2026-06-05', amountCents: -1500, merchant: 'Shop' }),
+    ]);
+    expect(tied.matches).toEqual([]);
+    expect(tied.mismatched.map((r) => r.importRef)).toEqual(['ing:t']);
+  });
+
+  it('identical payments pair as many as the file holds: two file rows against three alike bank rows keep both stories', () => {
+    const flank = [row({ importRef: 'REF-0', date: '2026-05-01', amountCents: -1 }), row({ importRef: 'REF-9', date: '2026-07-01', amountCents: -1 })];
+    const alike = (id: string, importRef: string) => row({ id, importRef, date: '2026-06-05', amountCents: -350, merchant: 'PARKING' });
+    const plan = reconcilePlan([...flank, alike('b3', 'REF-P3'), alike('b1', 'REF-P1'), alike('b2', 'REF-P2'), alike('f2', 'ing:p2'), alike('f1', 'ing:p1')]);
+    expect(plan.matches.map((m) => [m.imported.id, m.linked.id])).toEqual([['f2', 'b2'], ['f1', 'b1']]);
+    expect(plan.mismatched).toEqual([]);
+  });
+
+  it('an ING card’s rows may lie two weeks apart', () => {
+    const rows = [
+      row({ importRef: 'REF-0', date: '2026-05-01', amountCents: -1 }),
+      row({ importRef: 'REF-9', date: '2026-07-01', amountCents: -1 }),
+      row({ importRef: 'REF-C', date: '2026-06-15', amountCents: -4999, merchant: 'WEBSHOP' }),
+      row({ importRef: 'ing:c', date: '2026-06-03', amountCents: -4999, merchant: 'Webshop' }),
+    ];
+    expect(reconcilePlan(rows).matches).toEqual([]);
+    expect(reconcilePlan(rows, { wide: () => true }).matches.map((m) => m.imported.importRef)).toEqual(['ing:c']);
   });
 
   it('no linked rows → nothing is judged, everything imported is kept', () => {

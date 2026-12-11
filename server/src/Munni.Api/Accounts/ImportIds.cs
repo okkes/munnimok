@@ -13,12 +13,22 @@ public static class ImportIds
     /// #311: the bank's OWN row when a statement import already owns the canonical id;
     /// separate accounts until the user merges them
     public static string BankAccountId(string iban) => V5($"acct:{Normalize(iban)}:bank").ToString();
+    /// #311: a statement import's own row when the bank's row already owns the canonical id (written by the app only)
+    public static string ImportAccountId(string iban) => V5($"acct:{Normalize(iban)}:import").ToString();
     public static string TransactionId(string iban, string reference) => V5($"tx:{Normalize(iban)}:{reference}").ToString();
     /// <summary>sync-space id of a bank account's feed (matches client feedIds.ts)</summary>
     public static string FeedSpaceId(string iban) => V5($"feed:{Normalize(iban)}").ToString();
     /// a PERSONAL feed: the owner's subject in the seed, so deterministic for their reconnects, unguessable for others;
     /// the store feed is STORES, the connector registry REG, an IBAN-less card or wallet its CONN: reference
     public static string PersonalFeedSpaceId(string accountRef, string sub) => V5($"feed:{Normalize(accountRef)}:{sub}").ToString();
+    /// a person's own copy of an IBAN's account beside the shared feed (an import or a run nobody vouches for): its rows
+    /// carry the copy's feed id, so a device that also reads the shared feed never takes one row for the other (feedIds.ts)
+    public static string ForkAccountId(string iban, string feedId) => V5($"acct:{Normalize(iban)}:{feedId}").ToString();
+    public static string ForkTransactionId(string iban, string feedId, string reference) =>
+        V5($"tx:{Normalize(iban)}:{feedId}:{reference}").ToString();
+    /// <summary>An IBAN's account held in a feed other than the IBAN's own.</summary>
+    public static bool IsFork(string accountRef, string feedId) =>
+        !accountRef.StartsWith("CONN:", StringComparison.Ordinal) && !string.Equals(feedId, FeedSpaceId(accountRef), StringComparison.Ordinal);
     /// <summary>per-space overlay row id for a raw transaction (matches client feedIds.ts)</summary>
     public static string TxMetaId(string spaceId, string txId) => V5($"meta:{spaceId}:{txId}").ToString();
     /// <summary>attachment mirror row id, one per account per space (matches client feedIds.ts)</summary>

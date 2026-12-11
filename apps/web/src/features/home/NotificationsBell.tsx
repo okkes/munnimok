@@ -46,7 +46,8 @@ interface PendingInvite {
 
 const short = (id: string) => `${id.slice(0, 8)}…`;
 
-const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string }> = {
+// `bare`: the sentence for a line stored without its detail, so it never ends on a dangling "to" (#725)
+const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string; bare?: TranslationKey }> = {
   review: { key: 'act.review', icon: 'check-decagram-outline' },
   note: { key: 'act.note', icon: 'note-edit-outline' },
   txAdd: { key: 'act.txAdd', icon: 'plus-circle-outline' },
@@ -115,8 +116,12 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string }> = {
   holdingAdd: { key: 'act.holdingAdd', icon: 'chart-line' },
   holdingEdit: { key: 'act.holdingEdit', icon: 'chart-line' },
   holdingRemove: { key: 'act.holdingRemove', icon: 'chart-line' },
-  receiptAdd: { key: 'act.receiptAdd', icon: 'receipt-text-outline' },
-  receiptRemove: { key: 'act.receiptRemove', icon: 'receipt-text-outline' },
+  receiptAdd: { key: 'act.receiptAdd', icon: 'receipt-text-outline', bare: 'act.receiptAddBare' },
+  receiptRemove: { key: 'act.receiptRemove', icon: 'receipt-text-outline', bare: 'act.receiptRemoveBare' },
+  receiptDelete: { key: 'act.receiptDelete', icon: 'receipt-text-remove-outline', bare: 'act.receiptDeleteBare' },
+  receiptRetake: { key: 'act.receiptRetake', icon: 'camera-retake-outline', bare: 'act.receiptRetakeBare' },
+  receiptScan: { key: 'act.receiptScan', icon: 'camera-outline', bare: 'act.receiptScanBare' },
+  receiptRescan: { key: 'act.receiptRescan', icon: 'content-duplicate', bare: 'act.receiptRescanBare' },
   spaceEdit: { key: 'act.spaceEdit', icon: 'cog-outline' },
   spaceShare: { key: 'act.spaceShare', icon: 'share-variant-outline' },
   memberInvite: { key: 'act.memberInvite', icon: 'account-plus-outline' },
@@ -129,6 +134,8 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string }> = {
   storeDetach: { key: 'act.storeDetach', icon: 'storefront-outline' },
   deviceRevoke: { key: 'act.deviceRevoke', icon: 'cellphone-remove' },
   reconcile: { key: 'act.reconcile', icon: 'bank-check' },
+  rowsReplaced: { key: 'act.rowsReplaced', icon: 'source-merge' },
+  rowsRestored: { key: 'act.rowsRestored', icon: 'call-split' },
   importRollback: { key: 'act.importRollback', icon: 'file-undo' },
   trendGraphAdd: { key: 'act.trendGraphAdd', icon: 'chart-bar' },
   trendGraphEdit: { key: 'act.trendGraphEdit', icon: 'chart-bar' },
@@ -144,6 +151,7 @@ const INBOX_VISUAL: Record<InboxKind, { icon: string; to?: '/recurring' | '/debt
   digest: { icon: 'lightbulb-on-outline', to: '/insights' },
   planOverspent: { icon: 'clipboard-alert-outline', to: '/planning' },
   syncFailed: { icon: 'sync-alert', to: '/connections' },
+  rowsReplaced: { icon: 'source-merge' },
 };
 
 /** #614: the name of a part of the list — "General", then the open space */
@@ -183,6 +191,7 @@ function inboxLine(t: TFunc, entry: InboxEntry): string {
   if (entry.kind === 'debtRate') return t('debts.rateReminderBody', { name: p.name ?? '' });
   if (entry.kind === 'planOverspent') return t('notif.planOverspentRow', { names: p.names ?? '' });
   if (entry.kind === 'syncFailed') return t('notif.syncFailedRow', { name: p.name ?? '', what: t(errorKey(p.code)) });
+  if (entry.kind === 'rowsReplaced') return t('notif.rowsReplacedRow', { from: p.from ?? '', to: p.to ?? '' });
   return t('ins.digestBody', { n: p.n ?? '' });
 }
 
@@ -218,7 +227,7 @@ function HistoryList({ onNavigate }: Readonly<{ onNavigate: (to: '/profile' | 'm
         const mine = row.actorSub ? row.actorSub === mySub : !mySub;
         const actor = mine ? t('act.you') : (row.actorName ?? t('act.someone'));
         // the actor sits mid-sentence in some languages (TR): split on a marker so the name lands where {actor} does
-        const [before, after] = t(visual.key, {
+        const [before, after] = t(row.detail ? visual.key : (visual.bare ?? visual.key), {
           actor: '\u0000',
           detail: row.detail ?? '',
           detail2: row.detail2 ?? '',

@@ -3283,12 +3283,11 @@ function renderSharedLinks() {
 
 /** lcl: the helper's probe; nas: the outside-in probe; null = never probed */
 function serviceUp(stack, key) {
-  const k = key === 'apiDocs' ? 'api' : key;
   if (isLcl()) {
-    const v = S.status?.stacks?.[stack]?.services?.[k];
+    const v = S.status?.stacks?.[stack]?.services?.[key];
     return v === undefined ? null : Boolean(v);
   }
-  const h = S.nasProbe?.stacks?.find((x) => x.stack === stack)?.hosts.find((x) => x.key === k);
+  const h = S.nasProbe?.stacks?.find((x) => x.stack === stack)?.hosts.find((x) => x.key === key);
   if (!h) return null;
   return (h.state === 'no-cert' && h.behind ? h.behind : h.state) === 'up';
 }

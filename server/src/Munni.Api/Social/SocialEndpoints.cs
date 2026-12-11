@@ -56,11 +56,21 @@ public static class SocialEndpoints
     /// IP to ISO country for the onboarding default: cached per IP, fails open to null (the client keeps its own default)
     private static readonly ConcurrentDictionary<string, string?> GeoCache = new();
 
+    // a local or private address names no country, and sent to the vendor it would describe this network instead
+    private static readonly System.Net.IPNetwork[] NotLookedUp =
+    [
+        System.Net.IPNetwork.Parse("127.0.0.0/8"), System.Net.IPNetwork.Parse("10.0.0.0/8"),
+        System.Net.IPNetwork.Parse("172.16.0.0/12"), System.Net.IPNetwork.Parse("192.168.0.0/16"),
+        System.Net.IPNetwork.Parse("169.254.0.0/16"), System.Net.IPNetwork.Parse("100.64.0.0/10"),
+        System.Net.IPNetwork.Parse("::1/128"), System.Net.IPNetwork.Parse("fc00::/7"), System.Net.IPNetwork.Parse("fe80::/10"),
+    ];
+
     private static async Task<IResult> GetGeoAsync(HttpContext ctx, IHttpClientFactory httpFactory)
     {
-        var ip = ctx.Request.Headers["X-Forwarded-For"].FirstOrDefault()?.Split(',')[0].Trim();
-        if (string.IsNullOrEmpty(ip)) ip = ctx.Connection.RemoteIpAddress?.ToString();
-        if (string.IsNullOrEmpty(ip) || ip == "127.0.0.1" || ip == "::1") return Results.Ok(new { country = (string?)null });
+        // the address the environment's own proxy saw (TrustedProxies), never one the caller wrote; it lands in the lookup's URL
+        var address = Munni.Network.TrustedProxies.CallerOf(ctx);
+        if (address is null || NotLookedUp.Any(network => network.Contains(address))) return Results.Ok(new { country = (string?)null });
+        var ip = address.ToString();
         if (GeoCache.TryGetValue(ip, out var cached)) return Results.Ok(new { country = cached });
         string? country = null;
         try
@@ -209,27 +219,55 @@ public static class SocialEndpoints
     private static async Task<IResult> AcceptFriendRequest(Guid id, AppDbContext db, PushNotifier push, HttpContext http, CancellationToken ct)
     {
         var me = http.GetUserId();
+        using var held = await KeyedLock.AcquireAsync($"friend-request:{id}", ct);
         var f = await db.Friendships.FindAsync([id], ct);
         if (f is null || (f.UserAId != me && f.UserBId != me) || f.RequestedBy == me) return Results.NotFound();
+        // a request is taken up once: a second yes, after being removed from the space it carried, opened that space again
+        if (f.Status != StatusPending) return Results.Ok();
         f.Status = StatusAccepted;
+        var space = f.SpaceId;
+        var spaceName = f.SpaceName;
         // #169: accepting a request that carries a space also creates the membership
-        var joinsSpace = f.SpaceId is not null
-            && !await db.SpaceMembers.AnyAsync(m => m.SpaceId == f.SpaceId && m.UserId == me, ct);
+        var joinsSpace = space is not null
+            && await MayStillInviteAsync(db, space, f.RequestedBy, ct)
+            && !await db.SpaceMembers.AnyAsync(m => m.SpaceId == space && m.UserId == me, ct);
         if (joinsSpace)
         {
             var role = SpaceRoles.Assignable.Contains(f.SpaceRole ?? "") ? f.SpaceRole! : SpaceRoles.Contributor;
-            db.SpaceMembers.Add(new SpaceMember { SpaceId = f.SpaceId!, UserId = me, Role = role });
+            db.SpaceMembers.Add(new SpaceMember { SpaceId = space!, UserId = me, Role = role });
             // rejoining member with a still-connected bank: their archived account attachments in this space reconnect
-            await Accounts.AccountEndpoints.ReviveLinksOnJoinAsync(db, f.SpaceId!, me);
+            await Accounts.AccountEndpoints.ReviveLinksOnJoinAsync(db, space!, me);
         }
+        // spent with the yes: the friendship that stays carries no way into a space
+        f.SpaceId = null;
+        f.SpaceRole = null;
+        f.SpaceName = null;
         await db.SaveChangesAsync(ct);
         var myName = await NameOf(db, me, ct);
         await push.NotifyFriendAcceptedAsync(f.RequestedBy, myName, ct);
         if (joinsSpace)
         {
-            await push.NotifySpaceJoinAsync(f.RequestedBy, myName, f.SpaceId!, f.SpaceName, ct);
+            await push.NotifySpaceJoinAsync(f.RequestedBy, myName, space!, spaceName, ct);
         }
         return Results.Ok();
+    }
+
+    /// an invitation is worth what its sender may do when it is taken up, not when it was written
+    private static Task<bool> MayStillInviteAsync(AppDbContext db, string spaceId, Guid senderId, CancellationToken ct) =>
+        db.SpaceMembers.AnyAsync(m => m.SpaceId == spaceId && m.UserId == senderId && m.Role == SpaceRoles.Owner, ct);
+
+    /// what a person sent as an owner of the space goes with that ownership
+    private static async Task WithdrawInvitationsAsync(AppDbContext db, string spaceId, Guid senderId, CancellationToken ct)
+    {
+        var invites = await db.SpaceInvites.Where(i => i.SpaceId == spaceId && i.FromUserId == senderId && i.Status == StatusPending).ToListAsync(ct);
+        db.SpaceInvites.RemoveRange(invites);
+        var requests = await db.Friendships.Where(f => f.SpaceId == spaceId && f.RequestedBy == senderId && f.Status == StatusPending).ToListAsync(ct);
+        foreach (var request in requests)
+        {
+            request.SpaceId = null;
+            request.SpaceRole = null;
+            request.SpaceName = null;
+        }
     }
 
     private static async Task<IResult> RemoveFriend(Guid userId, AppDbContext db, HttpContext http)
@@ -315,12 +353,21 @@ public static class SocialEndpoints
     private static async Task<IResult> RespondToInvite(Guid id, string action, AppDbContext db, PushNotifier push, HttpContext http, CancellationToken ct)
     {
         var me = http.GetUserId();
+        using var held = await KeyedLock.AcquireAsync($"space-invite:{id}", ct);
         var invite = await db.SpaceInvites.FindAsync([id], ct);
         if (invite is null || invite.ToUserId != me || invite.Status != StatusPending) return Results.NotFound();
+        if (action == "accept" && !await MayStillInviteAsync(db, invite.SpaceId, invite.FromUserId, ct))
+        {
+            // its sender owns the space no longer: gone, like one an owner took back
+            db.SpaceInvites.Remove(invite);
+            await db.SaveChangesAsync(ct);
+            return Results.NotFound();
+        }
         if (action == "accept")
         {
             invite.Status = StatusAccepted;
-            db.SpaceMembers.Add(new SpaceMember { SpaceId = invite.SpaceId, UserId = me, Role = invite.Role });
+            if (!await db.SpaceMembers.AnyAsync(m => m.SpaceId == invite.SpaceId && m.UserId == me, ct))
+                db.SpaceMembers.Add(new SpaceMember { SpaceId = invite.SpaceId, UserId = me, Role = invite.Role });
             // rejoining member with a still-connected bank: their archived account attachments in this space reconnect
             await Accounts.AccountEndpoints.ReviveLinksOnJoinAsync(db, invite.SpaceId, me);
         }
@@ -353,16 +400,20 @@ public static class SocialEndpoints
     private static async Task<IResult> ChangeMemberRole(string spaceId, Guid userId, ChangeRoleRequest request, AppDbContext db, PushNotifier push, HttpContext http, CancellationToken ct)
     {
         var me = http.GetUserId();
+        // two owners demoting each other at once each passed the check and left the space with no owner
+        using var held = await KeyedLock.AcquireAsync(MembersLock(spaceId), ct);
         var myRole = (await db.SpaceMembers.FirstOrDefaultAsync(m => m.SpaceId == spaceId && m.UserId == me, ct))?.Role;
         if (myRole is null || !SpaceRoles.IsOwner(myRole)) return Results.Forbid();
 
         var member = await db.SpaceMembers.FirstOrDefaultAsync(m => m.SpaceId == spaceId && m.UserId == userId, ct);
         if (member is null) return Results.NotFound();
 
-        if (userId == me && request.Role != SpaceRoles.Owner && !await HasAnotherOwner(db, spaceId, me))
+        var stepsDown = SpaceRoles.IsOwner(member.Role) && request.Role != SpaceRoles.Owner;
+        if (stepsDown && !await HasAnotherOwner(db, spaceId, userId))
             return Results.BadRequest(new { error = "last owner" });
 
         member.Role = request.Role;
+        if (stepsDown) await WithdrawInvitationsAsync(db, spaceId, userId, ct);
         await db.SaveChangesAsync(ct);
         if (userId != me)
         {
@@ -374,6 +425,7 @@ public static class SocialEndpoints
     private static async Task<IResult> RemoveMember(string spaceId, Guid userId, string? spaceName, AppDbContext db, PushNotifier push, HttpContext http, CancellationToken ct)
     {
         var me = http.GetUserId();
+        using var held = await KeyedLock.AcquireAsync(MembersLock(spaceId), ct);
         var myRole = (await db.SpaceMembers.FirstOrDefaultAsync(m => m.SpaceId == spaceId && m.UserId == me, ct))?.Role;
         var removingSelf = userId == me;
         if (myRole is null || (!removingSelf && !SpaceRoles.IsOwner(myRole))) return Results.Forbid();
@@ -388,6 +440,7 @@ public static class SocialEndpoints
     private static async Task RemoveMembershipAsync(AppDbContext db, string spaceId, Guid userId, SpaceMember member, CancellationToken ct)
     {
         db.SpaceMembers.Remove(member);
+        if (SpaceRoles.IsOwner(member.Role)) await WithdrawInvitationsAsync(db, spaceId, userId, ct);
         // the leaver's attached bank accounts freeze in this space: history stays readable, new data stops flowing
         await Accounts.AccountEndpoints.ArchiveLinksOnLeaveAsync(db, spaceId, userId);
         await Accounts.StoreLinkEndpoints.RemoveOnLeaveAsync(db, spaceId, userId);
@@ -409,6 +462,9 @@ public static class SocialEndpoints
         var cappedName = spaceName is { Length: > 200 } ? spaceName[..200] : spaceName;
         await push.NotifyMemberRemovedAsync(userId, cappedName, await NameOf(db, actorId, ct), ct);
     }
+
+    /// who is a member of a space, and as what, changes one request at a time
+    private static string MembersLock(string spaceId) => $"space-members:{spaceId}";
 
     private static async Task<bool> HasAnotherOwner(AppDbContext db, string spaceId, Guid excludingUserId) =>
         await db.SpaceMembers.AnyAsync(m => m.SpaceId == spaceId && m.UserId != excludingUserId && m.Role == SpaceRoles.Owner);

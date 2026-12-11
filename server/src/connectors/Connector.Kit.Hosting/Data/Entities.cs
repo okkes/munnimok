@@ -155,12 +155,11 @@ public sealed class JobRow
 
     public DateTimeOffset UpdatedAt { get; set; }
 
-    /// login inputs, plaintext by choice. Not cleared at lease time: a lost lease requeues once and the retry needs them
-    /// bounded by a terminal job, a burnt lease, a disconnect and ExpireAbandonedAsync (a login nobody took kept its password)
+    /// login inputs, sealed to this row (RowSecrets). Not cleared at lease time: a lost lease requeues once and the retry
+    /// needs them; bounded by a terminal job, a burnt lease, a disconnect and ExpireAbandonedAsync
     public string? InputsJson { get; set; }
 
-    /// the unsealed session material (a cookie-jar provider: the whole jar), under the same four rules as InputsJson
-    /// the only place the control plane holds credential material unsealed
+    /// the session material a run is handed (a cookie-jar provider: the whole jar), sealed and bounded like InputsJson
     public string? MaterialJson { get; set; }
 
     /// <summary>Non-secret provider settings, copied from the session at enqueue.</summary>
@@ -192,6 +191,7 @@ public sealed class ChallengeRow
 
     public DateTimeOffset? AnsweredAt { get; set; }
 
+    /// <summary>The person's answer, sealed to this row (RowSecrets); purged once the run ends.</summary>
     public string? AnswerValue { get; set; }
 
     public DateTimeOffset CreatedAt { get; set; }

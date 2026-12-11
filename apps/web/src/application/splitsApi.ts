@@ -14,7 +14,7 @@ export interface SplitSummary {
   currency: string;
   status: SplitStatus;
   role: SplitRole;
-  /** the caller's own standing: someone who left or was taken out still reads the event */
+  /** the caller's own standing: always active, since someone who left or was taken out is answered 404 */
   state: SplitMemberState;
   picture: string | null;
   startDate: string | null;

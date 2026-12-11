@@ -56,6 +56,9 @@ export interface SpaceRow extends SyncEnvelope {
   // custom trend graphs: a name + the (sub)categories charted (a main covers its subs); one LWW field on the space row;
   // #531: `accountIds` narrows a graph to those accounts, absent = every account (later ones too)
   trendGraphs?: { id: string; name: string; catIds: string[]; accountIds?: string[]; /** #455: what goals bought stays out */ skipGoalSpending?: boolean }[];
+  /** #531: the accounts the built-in "All expenses" card reads, beside the list (never a graph in it); absent or null =
+   *  every account (null, not undefined, clears it — JSON drops an undefined field on the way to the server) */
+  allExpensesAccountIds?: string[] | null;
   /** #531: the Cash flow tab's graphs: a balance line over the named accounts; an LWW list like trendGraphs */
   cashflowGraphs?: { id: string; name: string; accountIds: string[] }[];
   /** #690: the Recurring tab's graphs: the year chart over the recurring costs a graph leaves in — an absent `kinds` reads
@@ -257,6 +260,30 @@ export interface TransactionRow extends SyncEnvelope {
   bankBefore?: EntryBankBefore | null;
   /** #547: bank rows this entry was taken apart from: never linked to it again without asking */
   noBankTxIds?: string[];
+  /** the row that takes this one's place (another source's record of the same payment). Written once on the raw
+   *  row in its feed; every reader hides the row while it is set, and clearing it takes the pair apart */
+  replacedBy?: string | null;
+  /** the replaced row whose work this space's own row took over, with what it held before (see TxMetaRow) */
+  carriedFrom?: string | null;
+  carryBefore?: StoredCarry | null;
+}
+
+/** what a space's carry moved onto the row that replaced another, kept until the pair is taken apart */
+export interface StoredCarry {
+  /** what the space held on the replaced row */
+  story?: Record<string, unknown>;
+  /** what the replacing row held before, as far as the carry wrote over it */
+  before: Record<string, unknown>;
+  /** the fields the carry wrote: only these go back */
+  wrote: string[];
+  /** the written fields as the carry left them: while they still read so, the story goes back as it was */
+  after?: string;
+  /** what pointed at the replaced row and was pointed at the replacing one */
+  moved?: {
+    rows: { id: string; feedSpaceId?: string; peer: boolean; refunds: boolean }[];
+    receiptLinks: { id: string; first: boolean; also: boolean; asked: boolean }[];
+    entries: string[];
+  };
 }
 
 /** #547: a bank row's opinions as they were before an entry was linked to it */
@@ -293,6 +320,10 @@ export interface TxMetaRow extends SyncEnvelope {
   /** #565: munni filled parts of this opinion when the row landed — which parts, and a fingerprint of the opinion right
    *  after (domain/autoFill). It only means something while the fingerprint still fits */
   autoFill?: string;
+  /** on the replacing row, the replaced row whose work this space carried here — the mark that it is done */
+  carriedFrom?: string | null;
+  /** what that carry moved and what this row held before it, to put back when the pair is taken apart */
+  carryBefore?: StoredCarry | null;
 }
 
 export type RecurringKind = 'fixed' | 'subscription';
@@ -524,6 +555,8 @@ export interface ReceiptRow extends SyncEnvelope {
   items?: ReceiptItem[];
   /** the photo (photo path): a receiptFile holding the downscaled picture */
   imageId?: string;
+  /** #722: a long receipt photographed in parts — the pictures after `imageId`, in order (absent: one picture) */
+  moreImageIds?: string[];
   /** `{provider}:{externalId}` — cross-source dedupe key */
   storeRef?: string;
   /** the connection that pulled it — every connector receipt is keyed by it */
@@ -532,9 +565,18 @@ export interface ReceiptRow extends SyncEnvelope {
   documents?: ReceiptDocument[];
   /** false when the party says the line items do not add up to the total */
   reconciled?: boolean;
+  /** #726: the time of the purchase (hh:mm) and the receipt's own number, as a reading found them: what tells two equal
+   *  purchases apart */
+  time?: string;
+  number?: string;
+  /** #726: the first picture's fingerprint after the app's own downscale — the same picture is not kept twice */
+  pictureHash?: string;
   /** #648: the category a reader suggested per line NAME of a fetched receipt ('' = asked, none fits), kept apart
    *  from `items` because the shop's next fetch rewrites those; its owner's to write like the rest of the receipt */
   itemCats?: Record<string, string>;
+  /** the category lists (by `readerListKey`, newest first) every '' in `itemCats` was said for: under another list
+   *  those names are asked again. Absent = said before lists were told apart */
+  itemCatsFor?: string[];
 }
 
 export type ConnectorSessionState =
@@ -664,7 +706,7 @@ export interface ReceiptLinkRow extends SyncEnvelope {
 /** a link read together with the receipt it names: what every screen draws */
 export interface LinkedReceipt
   extends ReceiptLinkRow,
-    Pick<ReceiptRow, 'source' | 'instanceId' | 'date' | 'totalCents' | 'merchant' | 'items' | 'reconciled' | 'currency' | 'imageId' | 'payment' | 'documents'> {
+    Pick<ReceiptRow, 'source' | 'instanceId' | 'date' | 'totalCents' | 'merchant' | 'items' | 'reconciled' | 'currency' | 'imageId' | 'moreImageIds' | 'payment' | 'documents'> {
   receipt: ReceiptRow;
 }
 

@@ -27,6 +27,7 @@ public sealed class AccountDeletion(
         // 4 · bank feeds: one someone else still covers lives on — a co-owner's own
         //     consent, or a surviving shared space that reads it (decision ①); the rest go
         await LeaveFeedsAsync(db, user.Id, survivingSpaceIds);
+        await Accounts.AccountSourceBook.ForgetHolderAsync(db, user.Id, CancellationToken.None);
 
         db.Friendships.RemoveRange(await db.Friendships.Where(f => f.UserAId == user.Id || f.UserBId == user.Id).ToListAsync());
         db.SpaceInvites.RemoveRange(await db.SpaceInvites.Where(i => i.ToUserId == user.Id || i.FromUserId == user.Id).ToListAsync());
@@ -92,9 +93,11 @@ public sealed class AccountDeletion(
         var feeds = await db.FeedSpaces.Where(f => f.OwnerUserId == userId || coOwned.Contains(f.Id)).ToListAsync();
         foreach (var feed in feeds)
         {
-            var successor = (await db.FeedOwners.FirstOrDefaultAsync(o => o.FeedSpaceId == feed.Id && o.UserId != userId))?.UserId;
-            var stillRead = await db.SpaceAccountLinks
-                .AnyAsync(l => l.FeedSpaceId == feed.Id && survivingSpaceIds.Contains(l.SpaceId));
+            // a capped holder never succeeds (owning would lift a cap no verified source lifted), but keeps what was there,
+            // so the feed stays for them with no owner until a verified connection of the account takes it over
+            var successor = (await db.FeedOwners.FirstOrDefaultAsync(o => o.FeedSpaceId == feed.Id && o.UserId != userId && o.ReadCapSeq == null))?.UserId;
+            var stillRead = await db.SpaceAccountLinks.AnyAsync(l => l.FeedSpaceId == feed.Id && survivingSpaceIds.Contains(l.SpaceId))
+                            || await db.FeedOwners.AnyAsync(o => o.FeedSpaceId == feed.Id && o.UserId != userId);
             if (feed.OwnerUserId == userId && successor is null && !stillRead)
             {
                 await EraseFeedAsync(db, feed);
@@ -111,6 +114,7 @@ public sealed class AccountDeletion(
     {
         db.SpaceAccountLinks.RemoveRange(await db.SpaceAccountLinks.Where(l => l.FeedSpaceId == feed.Id).ToListAsync());
         await Accounts.StoreLinkEndpoints.RemoveForFeedAsync(db, feed.Id);
+        await Accounts.AccountSourceBook.ForgetFeedAsync(db, feed.Id, CancellationToken.None);
         await DeleteSpaceDataAsync(db, feed.Id);
         db.FeedSpaces.Remove(feed);
     }

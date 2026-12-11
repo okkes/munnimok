@@ -4,7 +4,7 @@ import { scratchPlatforms, fakeGh, DOMAIN } from './fixture.mjs';
 
 const fx = scratchPlatforms();
 const {
-  appDefinitions, applyApps, ensureAdminRole, listUsers, setAdmin, applySocialConnectors, applyBranding, applySignUpPolicy, ensureManagementAccess, claimConsole, logtoAnswers, removeApps, writeBack, writeBackConnector, MACHINE_SECRET_NAME,
+  appDefinitions, applyApps, ensureAdminRole, listUsers, setAdmin, applySocialConnectors, applyBranding, applySignUpPolicy, applyTokenClaims, applyTwoStep, applyLockout, ensureManagementAccess, claimConsole, logtoAnswers, removeApps, writeBack, writeBackConnector, MACHINE_SECRET_NAME, TOKEN_CLAIMS_SCRIPT, MFA_FACTORS, SENTINEL_POLICY,
   ADMIN_RESOURCE, ADMIN_SCOPE, ADMIN_ROLE, MANAGEMENT_ROLE,
 } = await import('../modules/logto.mjs');
 const { loadStack } = await import('../modules/stack.mjs');
@@ -15,7 +15,7 @@ const ok = (body = {}) => ({ ok: true, status: 200, json: async () => body, text
 const gone = () => ({ ok: true, status: 204, json: async () => null, text: async () => '' });
 
 function fakeLogto({ users = [], apps = [], roles = [], resources = [], signInExp = { signInMode: 'SignInAndRegister', signUp: { identifiers: ['username'], password: true, verify: false }, signIn: { methods: [{ identifier: 'username', password: true, verificationCode: false, isPasswordPrimary: true }] }, socialSignIn: {} } } = {}) {
-  const state = { apps, resources, scopes: {}, roles, roleScopes: {}, roleUsers: {}, roleApps: {}, users, tokens: [], secrets: {}, signInExp };
+  const state = { apps, resources, scopes: {}, roles, roleScopes: {}, roleUsers: {}, roleApps: {}, users, tokens: [], secrets: {}, signInExp, jwt: {}, accountCenter: { enabled: false, fields: {} } };
   let n = 0;
   const calls = [];
   const fetchImpl = async (url, init = {}) => {
@@ -64,7 +64,12 @@ function fakeLogto({ users = [], apps = [], roles = [], resources = [], signInEx
     }
     // the sign-in experience: one row, a PATCH replaces the keys it carries (as Logto does)
     if (pathname === '/api/sign-in-exp') { if (method === 'PATCH') state.signInExp = { ...state.signInExp, ...body }; return ok(state.signInExp); }
+    // the account page's settings: a PATCH replaces the keys it carries
+    if (pathname === '/api/account-center') { if (method === 'PATCH') state.accountCenter = { ...state.accountCenter, ...body }; return ok(state.accountCenter); }
     if (pathname === '/api/users') return ok(state.users);
+    // Logto keeps one customizer per token type under its config key; the list is the only read that never answers 404
+    if (pathname === '/api/configs/jwt-customizer') return ok(Object.entries(state.jwt).map(([key, value]) => ({ key, value })));
+    if (pathname === '/api/configs/jwt-customizer/access-token' && method === 'PUT') { state.jwt['jwt.accessToken'] = body; return { ...ok(body), status: 201 }; }
     return { ok: false, status: 404, json: async () => ({}), text: async () => `unhandled ${method} ${pathname}` };
   };
   return { state, calls, fetchImpl, writes: () => calls.filter((c) => c.method !== 'GET' && !c.url.endsWith('/oidc/token')).length };
@@ -297,6 +302,56 @@ test('applySignUpPolicy: with the flag off (the default) a sign-in-only tenant o
   const open = fakeLogto();
   assert.deepEqual(await applySignUpPolicy(prod, creds, { fetchImpl: open.fetchImpl }), { inviteOnly: false, changed: false });
   assert.deepEqual(open.calls.map((c) => c.method), ['POST', 'GET'], 'the token, one look — nothing written');
+});
+
+test('applyTokenClaims: every person\'s access token names its grant and session (the api ties a device to its sign-in by them); put in place once, a customizer someone changed is put back, the next run sends nothing', async () => {
+  const prod = loadStack('munni-nas-prod');
+  const logto = fakeLogto();
+  assert.deepEqual(await applyTokenClaims(prod, creds, { fetchImpl: logto.fetchImpl }), { changed: true, replaced: false });
+  assert.deepEqual(logto.state.jwt['jwt.accessToken'], { script: TOKEN_CLAIMS_SCRIPT, environmentVariables: {} });
+  assert.match(TOKEN_CLAIMS_SCRIPT, /munni_grant: token\.grantId/);
+  assert.match(TOKEN_CLAIMS_SCRIPT, /munni_session: token\.sessionUid/);
+  assert.equal(logto.state.jwt['jwt.clientCredentials'], undefined, 'machine tokens are left as they are');
+  const puts = () => logto.calls.filter((c) => c.method === 'PUT').length;
+  assert.deepEqual(await applyTokenClaims(prod, creds, { fetchImpl: logto.fetchImpl }), { changed: false, replaced: false });
+  assert.equal(puts(), 1, 'converged: nothing sent');
+  logto.state.jwt['jwt.accessToken'] = { script: 'const getCustomJwtClaims = async () => ({});' };
+  assert.deepEqual(await applyTokenClaims(prod, creds, { fetchImpl: logto.fetchImpl }), { changed: true, replaced: true });
+  assert.equal(logto.state.jwt['jwt.accessToken'].script, TOKEN_CLAIMS_SCRIPT);
+});
+
+test('applyTwoStep: an authenticator app, a passkey and backup codes are offered at sign-in and may be skipped (never mandatory); passkey sign-in is on; the account page shows the second steps only; what else the mfa setting holds stays; the next run sends nothing', async () => {
+  const prod = loadStack('munni-nas-prod');
+  const logto = fakeLogto();
+  logto.state.signInExp.mfa = { factors: [], policy: 'PromptAtSignInAndSignUp', skipAdditionalBindingSuggestion: true };
+  logto.state.accountCenter.fields = { name: 'ReadOnly' };
+  const result = await applyTwoStep(prod, creds, { fetchImpl: logto.fetchImpl });
+  assert.equal(result.changed, true);
+  assert.equal(result.accountPage, `${prod.urls.logto}/account/security`);
+  assert.deepEqual(MFA_FACTORS, ['Totp', 'WebAuthn', 'BackupCode']);
+  assert.deepEqual(logto.state.signInExp.mfa, { factors: MFA_FACTORS, policy: 'PromptOnlyAtSignIn', skipAdditionalBindingSuggestion: true }, 'Logto resets a left-out field: the whole object goes back');
+  assert.doesNotMatch(logto.state.signInExp.mfa.policy, /Mandatory/);
+  assert.deepEqual(logto.state.signInExp.passkeySignIn, { enabled: true, showPasskeyButton: true, allowAutofill: true });
+  assert.equal(logto.state.signInExp.signInMode, 'SignInAndRegister', 'sign-up is not this step\'s business');
+  assert.deepEqual(logto.state.accountCenter, { enabled: true, fields: { name: 'ReadOnly', mfa: 'Edit', passkey: 'Edit' } });
+  const writes = logto.writes();
+  assert.deepEqual(await applyTwoStep(prod, creds, { fetchImpl: logto.fetchImpl }), { changed: false, accountPage: result.accountPage });
+  assert.equal(logto.writes(), writes, 'converged: nothing sent');
+  logto.state.signInExp.mfa = { ...logto.state.signInExp.mfa, policy: 'NoPrompt' };
+  assert.equal((await applyTwoStep(prod, creds, { fetchImpl: logto.fetchImpl })).changed, true, 'a policy changed by hand is put back');
+  assert.equal(logto.state.signInExp.mfa.policy, 'PromptOnlyAtSignIn');
+});
+
+test('applyLockout: a person is locked only after 5 wrong answers to one check within the hour, for 15 minutes (Logto keeps wrong passwords and each second step in counts of their own under this one policy); the next run sends nothing', async () => {
+  const prod = loadStack('munni-nas-prod');
+  const logto = fakeLogto();
+  assert.deepEqual(await applyLockout(prod, creds, { fetchImpl: logto.fetchImpl }), { changed: true, maxAttempts: 5, lockoutDuration: 15 });
+  assert.deepEqual(logto.state.signInExp.sentinelPolicy, SENTINEL_POLICY);
+  const sent = logto.calls.find((c) => c.method === 'PATCH');
+  assert.deepEqual(Object.keys(sent.body), ['sentinelPolicy'], 'nothing else of the sign-in experience is sent');
+  const writes = logto.writes();
+  assert.equal((await applyLockout(prod, creds, { fetchImpl: logto.fetchImpl })).changed, false);
+  assert.equal(logto.writes(), writes, 'converged: nothing sent');
 });
 
 test('logtoAnswers: a token for the infra credential means the seed landed; a refusal or no answer means not yet', async () => {

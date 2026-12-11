@@ -1,19 +1,18 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import { spaceAccountLinks, visibleTransactions, writeTxTransform } from '@/db/joined';
-import type { TxTransformFields } from '@/db/joined';
-import type { AccountRow, EntryBankBefore, TransactionRow, TxMetaRow } from '@/db/types';
+import { isShownRow, spaceAccountLinks, visibleTransactions } from '@/db/joined';
+import type { AccountRow, EntryBankBefore, TransactionRow } from '@/db/types';
 import { autoLinks, countsInBalance, isEntry } from '@/domain/entryMatch';
-import { mirrorTxId, txMetaId } from '@/domain/feedIds';
-import { GIVE_UP_MS, carriedFields, repointReferences, tombstoneMs } from './reservedCarry';
+import { isIngCardRow } from '@/domain/rowMatch';
+import { GIVE_UP_MS, tombstoneMs } from './reservedCarry';
+import { carry, storyIn, uncarry } from './rowCarry';
+import type { StoryState } from './rowCarry';
 
 // #547: a hand-typed entry on a bank account and the bank's transaction read as one: linking moves the entry's story onto
 // the bank's row and hides the entry; unlinking hands it back. Entries live in their space, so all of this does too
 
-/** the opinions a space can hold on a row — what moves at a link and comes back at an unlink */
+/** what moves at a link and comes back at an unlink: the bank row's side is kept in `bankBefore`, which holds these only */
 const STORY_KEYS = ['catId', 'cats', 'splits', 'notes', 'titleOverride', 'eventId', 'recurringId', 'linkedAccountId', 'reimbursements', 'transferPeerId'] as const;
-type StoryKey = (typeof STORY_KEYS)[number];
-type Story = Partial<Pick<TransactionRow, StoryKey>> & { needsReview?: 0 | 1 };
 
 export interface BankRowRef {
   raw: TransactionRow;
@@ -21,71 +20,32 @@ export interface BankRowRef {
   feedSpaceId?: string;
 }
 
-const storyOf = (source: Story | undefined): Story => {
-  const out: Story = {};
+const storyOf = (source: StoryState | undefined): StoryState => {
+  const out: Record<string, unknown> = {};
   for (const key of STORY_KEYS) {
     const value = source?.[key];
-    if (value !== undefined && value !== null) (out as Record<string, unknown>)[key] = value;
+    if (value !== undefined && value !== null) out[key] = value;
   }
-  return out;
+  return out as StoryState;
 };
-
-/** where a bank row's opinions live in this space: its overlay for a feed row, the row itself for an imported one */
-async function bankStory(store: StorageBackend, spaceId: string, bank: BankRowRef): Promise<Story | undefined> {
-  if (!bank.feedSpaceId) return bank.raw;
-  const meta = await store.get('txMeta', txMetaId(spaceId, bank.raw.id));
-  return meta?.deleted === 0 ? meta : undefined;
-}
-
-const target = (spaceId: string, row: TransactionRow, feedSpaceId: string | undefined, needsReview: 0 | 1) => ({
-  id: row.id,
-  spaceId,
-  feedSpaceId,
-  needsReview,
-  amountCents: row.amountCents,
-  date: row.date,
-});
-
-/** a story as the fields of the row that takes it over, sized to that row's amount; its own minted counter leg never rides along */
-function handedOver(story: Story, from: TransactionRow, to: TransactionRow): TxTransformFields {
-  const fields = carriedFields(story as TxMetaRow, from, to);
-  if (story.transferPeerId && story.transferPeerId !== mirrorTxId(from.id)) fields.transferPeerId = story.transferPeerId;
-  return fields;
-}
-
-function restored(before: EntryBankBefore | null | undefined): TxTransformFields {
-  const fields: Record<string, unknown> = {};
-  for (const key of STORY_KEYS) fields[key] = before?.[key] ?? null;
-  return fields as TxTransformFields;
-}
 
 /** `auto` (made without asking) sends the row back through the review, where the person can unlink or pick another */
 export async function linkEntry(store: StorageBackend, repo: Repo, spaceId: string, entry: TransactionRow, bank: BankRowRef, auto: boolean): Promise<void> {
-  const before = await bankStory(store, spaceId, bank);
-  const needsReview = auto ? 1 : (before?.needsReview ?? 1);
-  const fields = handedOver(storyOf(entry), entry, bank.raw);
-  await writeTxTransform(repo, target(spaceId, bank.raw, bank.feedSpaceId, needsReview), { ...fields, needsReview });
-  // the entry's own counter leg goes: the bank's row minted its own above, and one payment moves the other account once
-  if (entry.linkedAccountId) await writeTxTransform(repo, target(spaceId, entry, undefined, entry.needsReview), { linkedAccountId: null as never });
-  await repointReferences(store, repo, spaceId, await visibleTransactions(store, spaceId), entry.id, bank.raw.id);
-  await repo.upsert('transaction', spaceId, entry.id, {
-    bankTxId: bank.raw.id,
-    bankBefore: { ...storyOf(before), needsReview: before?.needsReview ?? 1 },
-  });
+  const held = await storyIn(store, spaceId, bank.raw);
+  const needsReview = auto ? 1 : (held?.needsReview ?? 1);
+  const viewed = await visibleTransactions(store, spaceId);
+  const { before } = await carry(store, repo, spaceId, { from: entry, to: bank.raw }, viewed, { story: storyOf(entry), needsReview });
+  const bankBefore: EntryBankBefore = { ...storyOf(before), needsReview: before.needsReview ?? 1 };
+  await repo.upsert('transaction', spaceId, entry.id, { bankTxId: bank.raw.id, bankBefore });
 }
 
-// the story goes back to the entry, the bank's row to its pre-link state; the pair is never remade without asking
+// the story goes back to the entry as it stands, the bank's row to its pre-link state; the pair is never remade without asking
 export async function unlinkEntry(store: StorageBackend, repo: Repo, spaceId: string, entry: TransactionRow, bank: BankRowRef | undefined): Promise<void> {
   const bankId = entry.bankTxId;
   if (!bankId) return;
   if (bank) {
-    const now = await bankStory(store, spaceId, bank);
-    const back = handedOver(storyOf(now), bank.raw, entry);
-    if (Object.keys(back).length > 0) await writeTxTransform(repo, target(spaceId, entry, undefined, entry.needsReview), back);
-    await writeTxTransform(repo, target(spaceId, bank.raw, bank.feedSpaceId, entry.bankBefore?.needsReview ?? 1), {
-      ...restored(entry.bankBefore),
-      needsReview: entry.bankBefore?.needsReview ?? 1,
-    });
+    const before: StoryState = { ...entry.bankBefore, needsReview: entry.bankBefore?.needsReview ?? 1 };
+    await uncarry(store, repo, { spaceId, fromId: entry.id, toId: bank.raw.id, before, wrote: [...STORY_KEYS, 'needsReview'] });
   }
   await repo.upsert('transaction', spaceId, entry.id, {
     bankTxId: null,
@@ -98,15 +58,21 @@ export async function bankRowsOf(store: StorageBackend, spaceId: string, account
   const rows = new Map<string, BankRowRef>();
   for (const raw of await store.bySpace('transaction', spaceId)) {
     const account = accounts.get(raw.accountId);
-    if (raw.deleted === 0 && account && account.source !== 'manual' && !isEntry(raw, account)) rows.set(raw.id, { raw });
+    if (isShownRow(raw) && account && account.source !== 'manual' && !isEntry(raw, account)) rows.set(raw.id, { raw });
   }
   for (const link of await spaceAccountLinks(store, spaceId)) {
     for (const raw of await store.bySpace('transaction', link.feedSpaceId)) {
-      if (raw.deleted === 0 && raw.accountId === link.accountId) rows.set(raw.id, { raw, feedSpaceId: link.feedSpaceId });
+      if (isShownRow(raw) && raw.accountId === link.accountId) rows.set(raw.id, { raw, feedSpaceId: link.feedSpaceId });
     }
   }
   return rows;
 }
+
+/** a row of an ING card, told by its account or (an export's row) by itself */
+const cardRowsOf =
+  (accounts: ReadonlyMap<string, AccountRow>, bankRows: ReadonlyMap<string, BankRowRef>) =>
+  (row: Pick<TransactionRow, 'id' | 'accountId'>): boolean =>
+    isIngCardRow(bankRows.get(row.id)?.raw ?? {}, accounts.get(row.accountId));
 
 // asked before the entry is saved ("link them?"), never linked silently
 export async function bankFitFor(
@@ -114,9 +80,10 @@ export async function bankFitFor(
   spaceId: string,
   draft: Pick<TransactionRow, 'accountId' | 'date' | 'amountCents' | 'merchant'>,
 ): Promise<BankRowRef | null> {
-  const rows = await bankRowsOf(store, spaceId, await spaceAccounts(store, spaceId));
+  const accounts = await spaceAccounts(store, spaceId);
+  const rows = await bankRowsOf(store, spaceId, accounts);
   const taken = new Set((await store.bySpace('transaction', spaceId)).filter((row) => row.deleted === 0 && !!row.bankTxId).map((row) => row.bankTxId!));
-  const bankId = autoLinks([{ ...draft, id: 'draft', deleted: 0 }], [...rows.values()].map((row) => row.raw), taken).get('draft');
+  const bankId = autoLinks([{ ...draft, id: 'draft', deleted: 0 }], [...rows.values()].map((row) => row.raw), taken, cardRowsOf(accounts, rows)).get('draft');
   return bankId ? (rows.get(bankId) ?? null) : null;
 }
 
@@ -178,7 +145,7 @@ async function linkInSpace(store: StorageBackend, repo: Repo, spaceId: string, n
   const { free, taken } = await freeAndTaken({ store, repo, spaceId, now }, entries, bankRows);
 
   let linked = 0;
-  for (const [entryId, bankId] of autoLinks(free, [...bankRows.values()].map((row) => row.raw), taken)) {
+  for (const [entryId, bankId] of autoLinks(free, [...bankRows.values()].map((row) => row.raw), taken, cardRowsOf(accounts, bankRows))) {
     const entry = free.find((row) => row.id === entryId);
     const bank = bankRows.get(bankId);
     if (!entry || !bank) continue;

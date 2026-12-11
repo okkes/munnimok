@@ -105,6 +105,10 @@ public sealed record SessionResponse
     /// deletes <c>/jobs/{jobId}/artifacts</c>. Null when nothing waits.
     /// </summary>
     public string? ArtifactsJobId { get; init; }
+
+    /// Where the session's latest run ran: <c>environment</c> (the control plane, the operator's fleet, a hosted slot) or
+    /// <c>own_machine</c> (an agent the person enrolled); absent while it has reached no machine or the machine is untold.
+    public string? RanOn { get; init; }
 }
 
 public sealed record ChallengeView
@@ -247,6 +251,9 @@ public sealed record DataResponse
     public IReadOnlyList<string> Notes { get; init; } = [];
 
     public SessionBundle? Session { get; init; }
+
+    /// <summary>Where the fetch ran, as on <see cref="SessionResponse.RanOn"/>.</summary>
+    public string? RanOn { get; init; }
 }
 
 public sealed record SessionBundle
@@ -302,6 +309,31 @@ public sealed record JobResponse
 
     /// <summary>This job, when its last picture waits on the person's answer; see <see cref="SessionResponse.ArtifactsJobId"/>.</summary>
     public string? ArtifactsJobId { get; init; }
+
+    /// <summary>Where the job ran, as on <see cref="SessionResponse.RanOn"/>.</summary>
+    public string? RanOn { get; init; }
+}
+
+/// The sessions to place, at most <see cref="Max"/> per call.
+public sealed record RunPlaceRequest
+{
+    public const int Max = 500;
+
+    public IReadOnlyList<string> SessionIds { get; init; } = [];
+}
+
+/// Every asked session once, unknown ones included: <c>ran_on</c> is absent where no succeeded run tells.
+public sealed record RunPlaceResponse
+{
+    public required IReadOnlyList<SessionRunPlace> Sessions { get; init; }
+}
+
+public sealed record SessionRunPlace
+{
+    public required string SessionId { get; init; }
+
+    /// <summary><c>own_machine</c> when any succeeded run was on the person's own machine, <c>environment</c> when every one was the environment's.</summary>
+    public string? RanOn { get; init; }
 }
 
 public sealed record AckRequest

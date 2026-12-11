@@ -1,16 +1,14 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import { spaceAccountLinks, visibleTransactions, writeTxTransform } from '@/db/joined';
-import type { SpaceTx, TxTransformFields } from '@/db/joined';
-import type { TransactionRow, TxMetaRow, TxReimbursement, TxSplit } from '@/db/types';
+import { isShownRow, spaceAccountLinks, visibleTransactions } from '@/db/joined';
+import type { SpaceTx } from '@/db/joined';
+import type { TransactionRow, TxMetaRow } from '@/db/types';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
-import { mirrorTxId, partMirrorSourceId } from '@/domain/feedIds';
 import { TWIN_DAYS_AFTER, TWIN_DAYS_BEFORE, pairReservedWithBooked } from '@/domain/reservedTwin';
-import { scaleCatsTo } from '@/domain/txSlices';
 import { cursorKey } from '@/sync/drain';
 import { decodeHlc } from '@/sync/hlc';
 import { DELETED_FIELD } from '@/sync/merge';
-import { removeMirrorForDeletedSource } from './mirrorMint';
+import { carry, repointEntries, repointReceiptLinks, retireLegs } from './rowCarry';
 
 // #533: what a person set on a reserved charge follows to its booked twin (domain/reservedTwin pairs them)
 // the twin keeps waiting in the review (the booked amount may differ); rows that pointed at the hold point at the twin
@@ -40,129 +38,21 @@ export const tombstoneMs = (row: TransactionRow): number => {
   return stamp ? decodeHlc(stamp).wallMs : 0;
 };
 
-function rescaledParts(parts: readonly TxSplit[], targetAbs: number): TxSplit[] {
-  const sizes = scaleCatsTo(
-    parts.map((part) => ({ catId: part.catId, amountCents: Math.abs(part.amountCents) })),
-    targetAbs,
-  );
-  if (!sizes) return [...parts];
-  return parts.map((part, i) => ({
-    ...part,
-    amountCents: sizes[i].amountCents,
-    ...(part.cats?.length ? { cats: scaleCatsTo(part.cats, sizes[i].amountCents) } : {}),
-  }));
+interface GoneHold {
+  raw: TransactionRow;
 }
 
-function cappedLinks(links: readonly TxReimbursement[], targetAbs: number): TxReimbursement[] {
-  let left = targetAbs;
-  const out: TxReimbursement[] = [];
-  for (const link of links) {
-    const cents = Math.min(link.amountCents, left);
-    if (cents <= 0) break;
-    out.push({ ...link, amountCents: cents });
-    left -= cents;
+async function feedRows(store: StorageBackend, spaceId: string): Promise<{ gone: Map<string, GoneHold>; booked: Map<string, TransactionRow[]> }> {
+  const gone = new Map<string, GoneHold>();
+  const booked = new Map<string, TransactionRow[]>();
+  for (const link of await spaceAccountLinks(store, spaceId)) {
+    for (const row of await store.bySpace('transaction', link.feedSpaceId)) {
+      if (row.accountId !== link.accountId) continue;
+      if (row.pending === 1 && row.deleted === 1) gone.set(row.id, { raw: row });
+      else if (row.pending !== 1 && isShownRow(row)) booked.set(row.accountId, [...(booked.get(row.accountId) ?? []), row]);
+    }
   }
-  return out;
-}
-
-type AmountBoundFields = Pick<TxTransformFields, 'cats' | 'splits' | 'reimbursements'>;
-
-/** category split, parts and links are resized onto the booked amount when it differs from the hold (S3776) */
-function amountBoundFields(meta: TxMetaRow, same: boolean, targetAbs: number): AmountBoundFields {
-  const fields: AmountBoundFields = {};
-  if (meta.cats?.length) {
-    const cats = same ? meta.cats : scaleCatsTo(meta.cats, targetAbs);
-    if (cats?.length) fields.cats = cats;
-  }
-  if (meta.splits?.length) fields.splits = same ? meta.splits : rescaledParts(meta.splits, targetAbs);
-  if (meta.reimbursements?.length) fields.reimbursements = same ? meta.reimbursements : cappedLinks(meta.reimbursements, targetAbs);
-  return fields;
-}
-
-// a part still naming the hold's own minted leg would read as a picked row: the twin's leg would never be minted
-const withoutOwnLegs = (parts: readonly TxSplit[], holdId: string): TxSplit[] =>
-  parts.map((part) => (part.id && part.transferPeerId === mirrorTxId(partMirrorSourceId(holdId, part.id)) ? { ...part, transferPeerId: undefined } : part));
-
-/** the review flag stays the booked row's own */
-export function carriedFields(meta: TxMetaRow, reserved: TransactionRow, booked: TransactionRow): TxTransformFields {
-  const bound = amountBoundFields(meta, reserved.amountCents === booked.amountCents, Math.abs(booked.amountCents));
-  const { cats, reimbursements } = bound;
-  const splits = bound.splits && withoutOwnLegs(bound.splits, reserved.id);
-  const fields: TxTransformFields = {};
-  if (meta.catId && meta.catId !== UNCATEGORIZED_ID) fields.catId = meta.catId;
-  if (cats) fields.cats = cats;
-  if (splits) fields.splits = splits;
-  if (meta.notes) fields.notes = meta.notes;
-  if (meta.titleOverride) fields.titleOverride = meta.titleOverride;
-  if (meta.eventId) fields.eventId = meta.eventId;
-  if (meta.splitRef) fields.splitRef = meta.splitRef;
-  if (meta.recurringId) fields.recurringId = meta.recurringId;
-  if (meta.linkedAccountId) fields.linkedAccountId = meta.linkedAccountId;
-  if (reimbursements) fields.reimbursements = reimbursements;
-  // #565: what munni filled on the hold is still munni's on the booking — a better answer may replace it there too
-  if (meta.autoFill) fields.autoFill = meta.autoFill;
-  return fields;
-}
-
-const mirrorSourceOf = (row: TransactionRow) => ({
-  id: row.id,
-  accountId: row.accountId,
-  amountCents: row.amountCents,
-  date: row.date,
-  time: row.time,
-  currency: row.currency,
-  merchant: row.merchant,
-});
-
-async function retireHoldLegs(store: StorageBackend, repo: Repo, raw: TransactionRow, meta: TxMetaRow): Promise<void> {
-  if (meta.linkedAccountId) await removeMirrorForDeletedSource(store, repo, mirrorSourceOf(raw), meta.linkedAccountId).catch(() => undefined);
-  const sign = raw.amountCents < 0 ? -1 : 1;
-  for (const part of meta.splits ?? []) {
-    if (!part.id || !part.linkedAccountId) continue;
-    const source = { ...mirrorSourceOf(raw), id: partMirrorSourceId(raw.id, part.id), amountCents: sign * Math.abs(part.amountCents) };
-    await removeMirrorForDeletedSource(store, repo, source, part.linkedAccountId).catch(() => undefined);
-  }
-}
-
-async function repointEntries(store: StorageBackend, repo: Repo, spaceId: string, fromId: string, toId: string): Promise<void> {
-  for (const row of await store.bySpace('transaction', spaceId)) {
-    if (row.deleted === 0 && row.bankTxId === fromId) await repo.upsert('transaction', spaceId, row.id, { bankTxId: toId });
-  }
-}
-
-export async function repointReferences(store: StorageBackend, repo: Repo, spaceId: string, viewed: readonly SpaceTx[], fromId: string, toId: string) {
-  for (const row of viewed) {
-    // the hold's own minted leg is retired, never re-pointed
-    if (row.id === fromId || row.id === mirrorTxId(fromId) || row.deleted !== 0) continue;
-    const links = row.reimbursements ?? [];
-    const repointed = links.some((link) => link.txId === fromId);
-    const peered = row.transferPeerId === fromId;
-    if (!repointed && !peered) continue;
-    await writeTxTransform(repo, row, {
-      ...(repointed ? { reimbursements: links.map((link) => (link.txId === fromId ? { ...link, txId: toId } : link)) } : {}),
-      ...(peered ? { transferPeerId: toId } : {}),
-    });
-  }
-  await repointReceiptLinks(store, repo, spaceId, fromId, toId);
-  await repointEntries(store, repo, spaceId, fromId, toId);
-}
-
-async function repointReceiptLinks(store: StorageBackend, repo: Repo, spaceId: string, fromId: string, toId: string): Promise<number> {
-  let moved = 0;
-  for (const link of await store.bySpace('receiptLink', spaceId)) {
-    if (link.deleted !== 0) continue;
-    const first = link.txId === fromId;
-    const also = link.alsoTxIds?.includes(fromId);
-    const asked = link.proposedTxId === fromId;
-    if (!first && !also && !asked) continue;
-    await repo.upsert('receiptLink', spaceId, link.id, {
-      ...(first ? { txId: toId } : {}),
-      ...(also ? { alsoTxIds: link.alsoTxIds!.map((id) => (id === fromId ? toId : id)) } : {}),
-      ...(asked ? { proposedTxId: toId } : {}),
-    });
-    moved += 1;
-  }
-  return moved;
+  return { gone, booked };
 }
 
 async function freeProposals(store: StorageBackend, repo: Repo, spaceId: string, txId: string): Promise<void> {
@@ -172,56 +62,9 @@ async function freeProposals(store: StorageBackend, repo: Repo, spaceId: string,
   }
 }
 
-interface GoneHold {
-  raw: TransactionRow;
-  feedSpaceId: string;
-}
-
-async function feedRows(store: StorageBackend, spaceId: string): Promise<{ gone: Map<string, GoneHold>; booked: Map<string, TransactionRow[]> }> {
-  const gone = new Map<string, GoneHold>();
-  const booked = new Map<string, TransactionRow[]>();
-  for (const link of await spaceAccountLinks(store, spaceId)) {
-    for (const row of await store.bySpace('transaction', link.feedSpaceId)) {
-      if (row.accountId !== link.accountId) continue;
-      if (row.pending === 1 && row.deleted === 1) gone.set(row.id, { raw: row, feedSpaceId: link.feedSpaceId });
-      else if (row.pending !== 1 && row.deleted === 0) booked.set(row.accountId, [...(booked.get(row.accountId) ?? []), row]);
-    }
-  }
-  return { gone, booked };
-}
-
-interface Carry extends GoneHold {
-  /** absent when a receipt is all the hold carried */
-  meta: TxMetaRow | undefined;
-  twin: TransactionRow;
-  twinMeta: TxMetaRow | undefined;
-}
-
-async function carryOnto(store: StorageBackend, repo: Repo, spaceId: string, carry: Carry, viewed: readonly SpaceTx[]): Promise<void> {
-  const { raw, feedSpaceId, meta, twin, twinMeta } = carry;
-  if (meta) {
-    // a real other leg (never the hold's own minted one) pairs with the twin
-    const ownMirror = mirrorTxId(raw.id);
-    const peerId = [meta.transferPeerId, viewed.find((row) => row.transferPeerId === raw.id && row.deleted === 0)?.id].find(
-      (id) => !!id && id !== ownMirror,
-    );
-    const fields = { ...carriedFields(meta, raw, twin), ...(peerId ? { transferPeerId: peerId } : {}) };
-    if (Object.keys(fields).length > 0) {
-      await writeTxTransform(
-        repo,
-        { id: twin.id, spaceId, feedSpaceId, needsReview: twinMeta?.needsReview ?? 1, amountCents: twin.amountCents, date: twin.date },
-        fields,
-      );
-    }
-  }
-  await repointReferences(store, repo, spaceId, viewed, raw.id, twin.id);
-  // the hold's own counter legs go; the twin minted its own above
-  await retire(store, repo, spaceId, raw, meta);
-}
-
 async function retire(store: StorageBackend, repo: Repo, spaceId: string, raw: TransactionRow, meta: TxMetaRow | undefined): Promise<void> {
   if (!meta) return;
-  await retireHoldLegs(store, repo, raw, meta);
+  await retireLegs(store, repo, raw, meta);
   await repo.remove('txMeta', spaceId, meta.id);
 }
 
@@ -303,17 +146,16 @@ async function stillWaiting({ store, repo, spaceId, metas }: CarryAt, holds: rea
   return waiting;
 }
 
-async function carryHold({ store, repo, spaceId, metas }: CarryAt, { raw, feedSpaceId }: GoneHold, twin: TransactionRow, view: () => Promise<SpaceTx[]>): Promise<boolean> {
-  const meta = metas.get(raw.id);
-  const twinMeta = metas.get(twin.id);
+async function carryHold({ store, repo, spaceId, metas }: CarryAt, { raw }: GoneHold, twin: TransactionRow, view: () => Promise<SpaceTx[]>): Promise<boolean> {
   // a booking the review already filed is the person's own decision: only the receipt follows it there
-  if (twinMeta?.needsReview === 0) {
+  if (metas.get(twin.id)?.needsReview === 0) {
     const moved = await repointReceiptLinks(store, repo, spaceId, raw.id, twin.id);
     await repointEntries(store, repo, spaceId, raw.id, twin.id);
-    await retire(store, repo, spaceId, raw, meta);
-    return moved > 0;
+    await retire(store, repo, spaceId, raw, metas.get(raw.id));
+    return moved.length > 0;
   }
-  await carryOnto(store, repo, spaceId, { raw, feedSpaceId, meta, twin, twinMeta }, await view());
+  // the booked row keeps its own review flag: the booked amount may differ from the hold's
+  await carry(store, repo, spaceId, { from: raw, to: twin }, await view());
   return true;
 }
 

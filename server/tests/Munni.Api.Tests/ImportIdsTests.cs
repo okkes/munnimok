@@ -14,6 +14,8 @@ public class ImportIdsTests
         Assert.Equal("7a851e04-b799-58c9-8b49-27ca7c6936a7", ImportIds.FeedSpaceId("NL69INGB0123456789"));
         Assert.Equal("6c267a1d-3fe2-58d5-8241-84653d30da87", ImportIds.TxMetaId("space1", "tx1"));
         Assert.Equal("1f2e3617-f88d-5266-aee7-eebe344abdc2", ImportIds.AccountLinkId("space1", "feed1"));
+        Assert.Equal("c5e692be-6201-58ab-b63a-c0d23e166705", ImportIds.BankAccountId("NL69INGB0123456789"));
+        Assert.Equal("4faaf1af-78d9-564c-8668-75d1c3b7ff72", ImportIds.ImportAccountId("NL69INGB0123456789"));
     }
 
     [Fact]

@@ -10,7 +10,7 @@ import { logActivity } from './activity';
 import { storeConnLinkId } from '@/domain/feedIds';
 import { ConnectorError, connectorApi } from '@/features/connectors/api';
 import { forgetConnection, keepBundle, readBundle } from '@/features/connectors/bundles';
-import { settleQuestion, syncConnection } from '@/features/connectors/connectorSync';
+import { handOverCustody, settleQuestion, syncConnection } from '@/features/connectors/connectorSync';
 import type { SyncOptions, SyncReport } from '@/features/connectors/connectorSync';
 import type { BindingView, ProviderManifest, SessionView } from '@/features/connectors/types';
 import { fetchMyFeedIds } from '@/features/accounts/feedGateway';
@@ -455,14 +455,14 @@ export function useConnectionOps(): ConnectionOps {
       const device = await storage.connectorConnGet(connectionId);
       if (device?.sessionId) {
         const bundle = await readBundle(storage, connectionId);
-        await connectorApi.disconnect(device.provider, device.sessionId, bundle).catch((err: unknown) => {
+        await connectorApi.disconnect(device.provider, device.sessionId, bundle, connectionId).catch((err: unknown) => {
           if (!(err instanceof ConnectorError)) throw err;
         });
       } else if (connectorsAvailable()) {
         // made on another device: end the relay's binding by connection id without a bundle (that custody is not ours to hand over);
         // a relay that is away or knows nothing of it leaves the rows here to be removed anyway
         const binding = (await connectorApi.sessions().catch(() => [] as BindingView[])).find((row) => row.connectionId === connectionId);
-        if (binding) await connectorApi.disconnect(binding.provider, binding.sessionId).catch(() => undefined);
+        if (binding) await connectorApi.disconnect(binding.provider, binding.sessionId, undefined, connectionId).catch(() => undefined);
       }
       // #648: the receipts live in the connection's own feed and go with it — off every payment they were on, in
       // every space; the server erases the feed and tells the other members' devices
@@ -544,6 +544,7 @@ export function useConnectionKeepAlive(): void {
     void (async () => {
       // E2EE sync (opt-in): adopt fresher sibling bundles first, publish what this device rotated afterwards
       await pullConnections(storage).catch(() => undefined);
+      await handOverCustody(storage).catch(() => undefined);
       await syncDue(storage, repo, KEEP_ALIVE_MS, { engine });
       await pushAllConnections(storage).catch(() => undefined);
     })().catch(() => undefined); // best-effort: a closed db or offline hop must not throw

@@ -31,6 +31,12 @@ public sealed class ConnectorOptions
     /// per-stack key; a development default is minted in memory
     public string? EnrollmentHmacKey { get; set; }
 
+    /// wrong enrollment codes taken per window from one caller (by the address the environment's proxy saw)
+    public int EnrollmentFailuresPerWindow { get; set; } = 10;
+
+    /// and from every caller together: many addresses guessing at once still meet this ceiling
+    public int EnrollmentFailuresPerWindowEveryone { get; set; } = 60;
+
     /// subjects whose agents are the operator's fleet and serve every user; every other agent serves only who enrolled it
     /// operator config, not agent-declared: AgentClass is self-declared and rewritten each heartbeat
     /// empty = all owner-scoped: the failure is an unleased pooled job, not a credential on the wrong machine
@@ -189,6 +195,9 @@ public sealed class ConnectorTimeouts
     public int ArtifactRetentionDays { get; set; } = 30;
 
     public int EnrollmentCodeSeconds { get; set; } = 900;
+
+    /// the window those wrong codes are counted in, and so the longest a right code waits out somebody else's guessing
+    public int EnrollmentFailureWindowSeconds { get; set; } = 60;
 
     public int ExpirySweepSeconds { get; set; } = 15;
 
