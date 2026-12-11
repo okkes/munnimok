@@ -880,7 +880,8 @@ describe('Events (demo identity)', () => {
     const demoBoat = await screen.findByTestId('tx-row-tx-boat', {}, { timeout: 8000 });
     expect(demoBoat.textContent).toContain('Boat rental');
     expect(demoBoat.textContent).not.toContain('Sailing');
-    fireEvent.click(screen.getByTestId('eventpick-space-family'));
+    // the chips come a moment after the rows: the event's spaces are their own read
+    fireEvent.click(await screen.findByTestId('eventpick-space-family'));
     await waitFor(() => expect(screen.getByTestId('tx-row-tx-boat').textContent).toContain('Sailing lesson'));
     await waitFor(() => expect(screen.getByTestId('tx-row-tx-boat').textContent).toContain('Sailing lessons'));
     fireEvent.change(screen.getByTestId('eventpick-search'), { target: { value: 'harbour' } });
@@ -932,7 +933,7 @@ describe('Events (demo identity)', () => {
     fireEvent.change(await screen.findByTestId('eventpick-search'), { target: { value: 'boat' } });
     await screen.findByTestId('eventpick-tx-boat-part-1', {}, { timeout: 15_000 });
     expect(screen.queryByTestId('eventpick-held-tx-boat#1')).toBeNull();
-    fireEvent.click(screen.getByTestId('eventpick-space-family'));
+    fireEvent.click(await screen.findByTestId('eventpick-space-family'));
     expect((await screen.findByTestId('eventpick-held-tx-boat', {}, { timeout: 15_000 })).textContent).toBe(
       'Demo has this payment in this event, split differently. To add it here, split it so a part has the same amount as there.',
     );
