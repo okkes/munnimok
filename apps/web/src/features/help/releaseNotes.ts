@@ -60,6 +60,21 @@ export const WHATS_NEW: WhatsNewEntry[] = [
         nl: 'Een banksynchronisatie vraagt alleen wat nieuw is sinds de laatste keer ophalen, op elk apparaat. Oudere geschiedenis die een bank niet meegeeft wacht, en “Haal die op bij de volgende synchronisatie” vraagt er opnieuw om wanneer jij dat kiest.',
         tr: 'Banka eşitlemesi, her cihazda yalnızca son getirmeden bu yana yeni olanı ister. Bankanın vermediği eski geçmiş bekler; “Bir sonraki eşitlemede al” ise sen istediğinde onu yeniden ister.',
       },
+      {
+        en: 'Transaction Review no longer ticks similar payments for you: Confirm files only the card in front of you unless you tick others yourself. Every card also starts with its searches and filters cleared.',
+        nl: 'Transacties beoordelen vinkt vergelijkbare betalingen niet meer voor je aan: Bevestigen verwerkt alleen de kaart die voor je ligt, tenzij je zelf andere aanvinkt. Elke kaart begint ook met lege zoekvelden en filters.',
+        tr: 'İşlem inceleme artık benzer ödemeleri senin yerine işaretlemiyor: Onayla, başkalarını kendin işaretlemedikçe yalnızca önündeki kartı işler. Her kart ayrıca aramaları ve filtreleri temizlenmiş olarak başlar.',
+      },
+      {
+        en: 'A reimbursement picked on a review card shows its day, and the card’s amount shows at once what the link leaves: money that pays an expense back in full reads 0.00, with the original amount struck through under it.',
+        nl: 'Een terugbetaling die je op een beoordelingskaart kiest toont haar dag, en het bedrag van de kaart laat meteen zien wat de koppeling overlaat: geld dat een uitgave volledig terugbetaalt staat op 0,00, met het oorspronkelijke bedrag doorgestreept eronder.',
+        tr: 'İnceleme kartında seçilen bir geri ödeme gününü gösterir ve kartın tutarı, bağlantıdan geriye kalanı hemen gösterir: bir harcamayı tamamen geri ödeyen para 0,00 olarak görünür, asıl tutar altında üstü çizili durur.',
+      },
+      {
+        en: 'A shop connection that still works is synced without first asking you to sign in again; the sign-in only comes when the shop itself asks for it.',
+        nl: 'Een winkelkoppeling die nog werkt wordt gesynchroniseerd zonder je eerst opnieuw te laten inloggen; inloggen komt pas wanneer de winkel er zelf om vraagt.',
+        tr: 'Hâlâ çalışan bir mağaza bağlantısı, önce yeniden oturum açman istenmeden eşitlenir; oturum açma yalnızca mağazanın kendisi istediğinde gelir.',
+      },
     ],
   },
   {
