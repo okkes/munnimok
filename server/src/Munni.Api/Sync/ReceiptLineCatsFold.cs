@@ -127,7 +127,8 @@ public static class ReceiptLineCatsFold
     private static SyncOpDto? LinesOp(string spaceId, string receiptId, JsonObject data, IReadOnlyDictionary<string, string> stamps)
     {
         if (!stamps.TryGetValue(ItemsField, out var stamp) || stamp.Length == 0 || data[ItemsField] is not JsonArray items) return null;
-        var photo = Text(data["source"]) == ReceiptFeeds.ScanSource;
+        // a reading that keeps answers per line says its unit itself
+        var photo = Text(data["source"]) == ReceiptFeeds.ScanSource && !data.ContainsKey(LineCatsField);
         if (!items.Any(item => item is JsonObject line && (line.ContainsKey(CatIdField) || Weighed(photo, line)))) return null;
         var moved = new JsonArray();
         var lineCats = new JsonObject();
@@ -209,9 +210,9 @@ public static class ReceiptLineCatsFold
         _ => true,
     };
 
-    /// <summary>A photo's quantity that is no whole number, without a unit.</summary>
-    private static bool Weighed(bool photo, JsonObject line) =>
-        photo && line.TryGetPropertyValue(QuantityField, out var quantity) && !IsWhole(quantity) && !Truthy(line[UnitField]);
+    /// <summary>An old photo's quantity that is no whole number, without a unit.</summary>
+    private static bool Weighed(bool oldPhoto, JsonObject line) =>
+        oldPhoto && line.TryGetPropertyValue(QuantityField, out var quantity) && !IsWhole(quantity) && !Truthy(line[UnitField]);
 
     private static bool IsWhole(JsonNode? node) => Number(node) is { } count && count == decimal.Truncate(count);
 

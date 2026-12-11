@@ -10,10 +10,10 @@ import { NO_CATALOG, lineMark } from '@/domain/receiptLineCats';
 // same ops, with the same ids and stamps — right behind the value they replace — so whichever lands second changes
 // nothing, a later write wins over them, and a copy that never syncs moves its own rows the same way
 
-type OldItem = Omit<ReceiptItem, 'catId'> & { catId?: string | null };
+type OldItem = ReceiptItem & { catId?: string | null };
 
-/** a receipt row as those builds wrote it; read here alone, so the old fields can leave the row's type */
-interface OldShape extends Pick<ReceiptRow, 'id' | 'spaceId' | 'source' | 'deleted' | 'fieldVersions'> {
+/** a receipt row as those builds wrote it; read here alone, so the old fields stay out of the row's type */
+interface OldShape extends Pick<ReceiptRow, 'id' | 'spaceId' | 'source' | 'deleted' | 'fieldVersions' | 'lineCats'> {
   items?: OldItem[];
   itemCats?: Record<string, string> | null;
 }
@@ -41,8 +41,10 @@ function keptFor(byName: Readonly<Record<string, string>>, name: string): string
 
 const answered = (item: Pick<ReceiptItem, 'name' | 'totalCents'>, said: Omit<LineCat, 'of' | 'v'>): LineCat => ({ of: lineMark(item), ...said, v: NO_CATALOG });
 
-/** the old reader was told to give weights in kilograms: a photo's quantity that is no whole number was one */
-const weighedWithoutUnit = (row: OldShape, item: OldItem): boolean => row.source === 'photo' && item.qty !== undefined && !Number.isInteger(item.qty) && !item.unit;
+/** the old reader was told to give weights in kilograms: a photo's quantity that is no whole number was one. A reading
+ *  that keeps answers per line says its unit itself, so its rows are never taken for old ones on any later start */
+const weighedWithoutUnit = (row: OldShape, item: OldItem): boolean =>
+  row.source === 'photo' && row.lineCats === undefined && item.qty !== undefined && !Number.isInteger(item.qty) && !item.unit;
 
 function shaped(row: OldShape, item: OldItem): ReceiptItem {
   const line: OldItem = { ...item };
