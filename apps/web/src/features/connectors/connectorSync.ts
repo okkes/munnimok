@@ -1,6 +1,6 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import type { ConnectorBackfill, ConnectorConnRow, ConnectorLastError, ConnectorSessionState } from '@/db/types';
+import type { ConnectorBackfill, ConnectorConnRow, ConnectorLastError, ConnectorSessionState, StoreConnRow } from '@/db/types';
 import type { SyncEngine } from '@/sync/engine';
 import { appendNotification, syncFailedKey } from '@/application/notifications';
 import { includedSpaces, reevaluateSpace, rematchSpaces } from '@/application/receiptMatching';
@@ -52,11 +52,28 @@ const TERMINAL_JOB = new Set(['succeeded', 'failed', 'expired']);
 // (the rest follows on the next sync)
 export const MAX_OLDER_PASSES = 10;
 
+const DAY_MS = 86_400_000;
 const isoDate = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
-/** yesterday relative to the last sync — the relay widens by the party's settlement lag itself */
-const sinceFor = (row: ConnectorConnRow): string | undefined =>
-  row.lastSyncAt ? isoDate(Date.parse(row.lastSyncAt) - 86_400_000) : undefined;
+const metaOf = async (storage: StorageBackend, connectionId: string): Promise<StoreConnRow | undefined> =>
+  (await storage.allRows('storeConn')).find((c) => c.id === connectionId && c.deleted === 0);
+
+// the connection's last fetch is synced: a device's own memory is missing on a new phone, a fresh row or a sibling's
+// row, and without any the party's whole history is asked; the connector kit adds the settlement lag
+const sinceFor = (row: ConnectorConnRow, meta: StoreConnRow | undefined): string | undefined => {
+  const days = [row.lastSyncAt?.slice(0, 10), meta?.fetchedOn].filter((day): day is string => !!day);
+  if (days.length === 0) return undefined;
+  const latest = days.reduce((a, b) => (a > b ? a : b));
+  return isoDate(Date.parse(latest) - DAY_MS);
+};
+
+// one write a day at most, and never back: a device whose clock lags must not pull every other device's since down
+async function noteFetched(storage: StorageBackend, repo: Repo, connectionId: string, at: string): Promise<void> {
+  const meta = await metaOf(storage, connectionId);
+  const day = at.slice(0, 10);
+  if (!meta || (meta.fetchedOn && meta.fetchedOn >= day)) return;
+  await repo.upkeep().upsert('storeConn', meta.spaceId, connectionId, { fetchedOn: day });
+}
 
 async function patchRow(storage: StorageBackend, id: string, patch: Partial<ConnectorConnRow>): Promise<void> {
   const row = await storage.connectorConnGet(id);
@@ -107,7 +124,7 @@ async function landAndMatch(storage: StorageBackend, repo: Repo, engine: SyncEng
   await engine?.syncAll().catch(() => undefined);
   // a bank's or registry's rows reach a space through its accounts, so every space with a shop re-reads its
   // transactions against the shop's receipts: proposals stand before the review opens
-  const meta = (await storage.allRows('storeConn')).find((c) => c.id === connectionId && c.deleted === 0);
+  const meta = await metaOf(storage, connectionId);
   if (meta?.kind === 'bank' || meta?.kind === 'registry') return rematchSpaces(storage, repo);
   let linked = 0;
   let proposed = 0;
@@ -255,7 +272,7 @@ async function refused(storage: StorageBackend, connectionId: string, err: Conne
 // party that wants a sign-in for every sync that is how each sync ends, and the card asks for the sign-in
 async function tellFailed(storage: StorageBackend, connectionId: string, code: string): Promise<void> {
   if (code === 'rate_limited' || SIGN_IN_CODES.has(code)) return;
-  const meta = (await storage.allRows('storeConn')).find((c) => c.id === connectionId && c.deleted === 0);
+  const meta = await metaOf(storage, connectionId);
   if (!meta) return;
   const hub = meta.kind === 'bank' ? 'accounts' : 'connections';
   await appendNotification(storage, 'syncFailed', { name: meta.displayName, code, hub, connectionId }, syncFailedKey(connectionId, code, new Date().toISOString().slice(0, 10)));
@@ -290,7 +307,7 @@ async function passOnce(storage: StorageBackend, row: ConnectorConnRow, bundle: 
 async function land(storage: StorageBackend, row: ConnectorConnRow, bundle: string, options: SyncOptions): Promise<Landed> {
   const resumed = await resumePending(storage, row, bundle, options);
   if (resumed) return resumed;
-  return passOnce(storage, row, bundle, { since: sinceFor(row) }, options);
+  return passOnce(storage, row, bundle, { since: sinceFor(row, await metaOf(storage, row.id)) }, options);
 }
 
 const lowest = (a: string, b: string): string => (a < b ? a : b);
@@ -367,7 +384,9 @@ async function run(storage: StorageBackend, repo: Repo, row: ConnectorConnRow, b
       return { ...empty(), status: 'asking', jobId: landed.asked.jobId };
     }
     const backfill = nextBackfill(row.backfill, landed.window, landed);
-    await patchRow(storage, row.id, { state: 'active', lastSyncAt: new Date().toISOString(), lastError: undefined, backfill });
+    const at = new Date().toISOString();
+    await patchRow(storage, row.id, { state: 'active', lastSyncAt: at, lastError: undefined, backfill });
+    await noteFetched(storage, repo, row.id, at);
     const older = await fetchOlder(storage, row, backfill, options);
     if (older.asked) return { ...empty(), status: 'asking', jobId: older.asked.jobId };
     const counts = [...(landed.ingested ? [landed.ingested] : []), ...older.ingested];

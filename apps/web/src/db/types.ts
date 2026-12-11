@@ -768,6 +768,9 @@ export interface StoreConnRow extends SyncEnvelope {
   connectedAt: string;
   /** 'expired' = a sign-in is needed (mirrored from the device row) */
   status?: 'ok' | 'expired';
+  /** yyyy-mm-dd (UTC) a regular pass of this connection last landed, on any of the owner's devices: the next sync asks
+   *  from the day before it, so a device that never synced it does not ask the party's whole history */
+  fetchedOn?: string;
 }
 
 // per-space inclusion of a receipt feed (accountLink analogue): a connection's, or a person's own scans. The server
