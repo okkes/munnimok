@@ -14,16 +14,17 @@ public sealed record ReceiptPhoto(byte[] Bytes, string MediaType);
 public sealed record ReadRelation(string? Scope, IReadOnlyList<int>? Lines);
 
 /// <c>Kind</c> is item, discount, deposit or fee; <c>Result</c> is category, no_matching_category or not_applicable;
-/// <c>Unit</c> count, kg, g, l or ml; money is in cents
+/// <c>Unit</c> count, kg, g, l or ml; money is in cents; <c>Bag</c>: a bag to carry the purchase in
 public sealed record ReadLine(
     string? Name, decimal? Quantity, int? UnitCents, int? TotalCents, string? Kind,
-    string? Result = null, string? Category = null, ReadRelation? DiscountOf = null, string? Unit = null);
+    string? Result = null, string? Category = null, ReadRelation? DiscountOf = null, string? Unit = null, bool Bag = false);
 
 /// #726: <c>Time</c> and <c>Number</c> tell two purchases of the same amount at the same shop on the same day apart
 public sealed record ReadReceipt(string? Merchant, string? Date, string? Currency, int? TotalCents, IReadOnlyList<ReadLine>? Lines, string? Time = null, string? Number = null);
 
-/// <summary>The reader's word on one line of a stored receipt, by the line's place in the receipt's items.</summary>
-public sealed record LineAnswer(int? Line, string? Result, string? Category, ReadRelation? DiscountOf);
+/// <summary>The reader's word on one line of a stored receipt, by the line's place in the receipt's items.
+/// <c>Bag</c>: a bag to carry the purchase in.</summary>
+public sealed record LineAnswer(int? Line, string? Result, string? Category, ReadRelation? DiscountOf, bool Bag = false);
 
 /// <summary>A stored line as the reader is shown it. <c>Kind</c> is item, fee, deposit, discount, adjustment or
 /// unattributed — a shop's negative line without a kind reads as a discount. <c>ProductId</c> is the shop's id of the
@@ -84,7 +85,51 @@ public sealed record LineResult(int Line, string Result, string? Key, IReadOnlyL
 /// <summary>Counted, never logged with content: <c>Extra</c> answers named a line nobody asked about.</summary>
 public sealed record AnswerCounts(int Asked, int Answered, int Missing, int Duplicate, int Invalid, int Extra);
 
-public sealed record CheckedAnswers(IReadOnlyList<LineResult> Lines, AnswerCounts Counts);
+/// <summary><c>Bags</c>: the lines the reader said are bags to carry the purchase in — never told the app, never
+/// remembered for a product.</summary>
+public sealed record CheckedAnswers(IReadOnlyList<LineResult> Lines, AnswerCounts Counts, IReadOnlySet<int> Bags);
+
+/// <summary>A line as the carrier-bag rule sees it: <c>Product</c> a line that buys something (no kind, above zero),
+/// <c>UnitCents</c> only as printed, <c>Key</c> its category when it has one.</summary>
+public sealed record BagLine(int Line, bool Product, bool Bag, int TotalCents, decimal? Quantity, int? UnitCents, string? Key);
+
+/// the reader only says that a line is a bag to carry the purchase in; what follows is munni's own rule, the same for a
+/// photo and for a stored receipt: a cheap bag is part of what the purchase is mostly about, a dear one a product
+public static class CarrierBags
+{
+    /// <summary>Per bag, in minor units: the same number in every currency.</summary>
+    public const int ProductFrom = 200;
+
+    /// <summary>The Other key each bag below <see cref="ProductFrom"/> takes: that of the main most of the receipt's
+    /// money is in. Nothing when no other product has a category or that main has no Other: the reader's answer stays.</summary>
+    public static Dictionary<int, string> Moved(IReadOnlyList<BagLine> lines, ReaderCatalog catalog)
+    {
+        var cheap = lines.Where(l => l.Product && l.Bag && PerBag(l) < ProductFrom).Select(l => l.Line).ToList();
+        if (cheap.Count == 0 || MainOfMoney(lines, catalog) is not { } main || catalog.OtherOf(main) is not { } other) return [];
+        return cheap.ToDictionary(line => line, _ => other);
+    }
+
+    private static decimal PerBag(BagLine line)
+    {
+        if (line.UnitCents is { } unit and > 0) return unit;
+        if (line.Quantity is { } count and >= 1 && count == decimal.Truncate(count)) return line.TotalCents / count;
+        return line.TotalCents;
+    }
+
+    /// <summary>By the printed totals of the other products that have a category; a tie goes to the main whose first
+    /// such line is printed first.</summary>
+    private static string? MainOfMoney(IReadOnlyList<BagLine> lines, ReaderCatalog catalog)
+    {
+        var money = new Dictionary<string, (long Cents, int First)>(StringComparer.Ordinal);
+        foreach (var line in lines.Where(l => l.Product && !l.Bag && l.Key is not null).OrderBy(l => l.Line))
+        {
+            if (catalog.MainOf(line.Key!) is not { } main) continue;
+            var (cents, first) = money.GetValueOrDefault(main, (0L, line.Line));
+            money[main] = (cents + line.TotalCents, first);
+        }
+        return money.OrderByDescending(m => m.Value.Cents).ThenBy(m => m.Value.First).Select(m => m.Key).FirstOrDefault();
+    }
+}
 
 /// nothing a model wrote is trusted to add up, to name a real category, or to be a date
 public static class ReceiptReadCheck
@@ -128,24 +173,28 @@ public static class ReceiptReadCheck
         if (read?.Lines is null) return null;
         // the reply's own places: a line dropped here takes none, and a discount's relation to it goes with it
         var places = new Dictionary<int, int>();
-        var kept = new List<(ReceiptLine Line, ReadRelation? Said)>();
+        var kept = new List<(ReceiptLine Line, ReadLine Read)>();
         var taken = read.Lines.Take(MaxLines).ToList();
         for (var index = 0; index < taken.Count; index++)
         {
             if (Line(taken[index], catalog) is not { } line) continue;
             places[index] = kept.Count;
-            kept.Add((line, taken[index].DiscountOf));
+            kept.Add((line, taken[index]));
         }
         if (kept.Count == 0) return null;
 
-        var lines = kept.Select((entry, place) => entry.Line.Kind == Discount ? Related(entry.Line, place, entry.Said, places, kept) : entry.Line).ToList();
+        var lines = kept.Select((entry, place) => entry.Line.Kind == Discount ? Related(entry.Line, place, entry.Read.DiscountOf, places, kept) : entry.Line).ToList();
+        var bags = kept.Select((entry, place) => new BagLine(
+            place, entry.Line is { Kind: Item, TotalCents: > 0 }, entry.Read.Bag, entry.Line.TotalCents, entry.Line.Quantity,
+            entry.Read.UnitCents is > 0 ? entry.Read.UnitCents : null, entry.Line.Result == Cat ? entry.Line.Key : null)).ToList();
+        foreach (var (place, other) in CarrierBags.Moved(bags, catalog)) lines[place] = lines[place] with { Result = Cat, Key = other };
         var sum = lines.Sum(l => l.TotalCents);
         // a receipt without a printed total is worth what its lines are
         var total = read.TotalCents is { } printed and > 0 ? printed : sum;
         return new ReceiptReadResult(Text(read.Merchant, 80), Day(read.Date), Currency(read.Currency), total, lines, sum == total, Clock(read.Time), Number(read.Number), catalog.Version);
     }
 
-    private static ReceiptLine Related(ReceiptLine line, int place, ReadRelation? said, Dictionary<int, int> places, List<(ReceiptLine Line, ReadRelation? Said)> kept)
+    private static ReceiptLine Related(ReceiptLine line, int place, ReadRelation? said, IReadOnlyDictionary<int, int> places, IReadOnlyList<(ReceiptLine Line, ReadLine Read)> kept)
     {
         var mapped = said is null ? null : said with { Lines = (said.Lines ?? []).Where(places.ContainsKey).Select(index => places[index]).ToList() };
         var (offLines, offReceipt) = Relation(mapped, place, other => kept[other].Line is { Kind: Item, TotalCents: > 0 });
@@ -189,12 +238,13 @@ public static class ReceiptReadCheck
 
     /// <summary>Every asked line gets exactly one outcome: a line the reader left out, named twice or answered with
     /// something that is not on the list failed — asked again later, never taken as "no category fits".</summary>
-    public static CheckedAnswers Answers(IReadOnlyList<LineAnswer> answer, IReadOnlyList<int> asked, IReadOnlyList<ReceiptContextLine> lines, ReaderCatalog catalog)
+    public static CheckedAnswers Answers(IReadOnlyList<LineAnswer> answer, IReadOnlyList<int> asked, ReceiptContext receipt, ReaderCatalog catalog)
     {
         var wanted = asked.ToHashSet();
         var byLine = answer.Where(a => a.Line is { } line && wanted.Contains(line)).GroupBy(a => a.Line!.Value).ToDictionary(g => g.Key, g => g.ToList());
-        var byPlace = lines.ToDictionary(l => l.Line);
+        var byPlace = receipt.Lines.ToDictionary(l => l.Line);
         var results = new List<LineResult>();
+        var bags = new HashSet<int>();
         int missing = 0, duplicate = 0, invalid = 0;
         foreach (var line in asked)
         {
@@ -203,10 +253,23 @@ public static class ReceiptReadCheck
             else if (said.Count > 1) duplicate++;
             var result = said is [var only] ? Answered(only, byPlace[line], byPlace, catalog) : FailedLine(line);
             if (said is [_] && result.Result == Failed) invalid++;
+            if (said is [{ Bag: true }]) bags.Add(line);
             results.Add(result);
         }
         var extra = answer.Count(a => a.Line is not { } line || !wanted.Contains(line));
-        return new CheckedAnswers(results, new AnswerCounts(asked.Count, results.Count(r => r.Result != Failed), missing, duplicate, invalid, extra));
+        var counts = new AnswerCounts(asked.Count, results.Count(r => r.Result != Failed), missing, duplicate, invalid, extra);
+        var moved = CarrierBags.Moved(BagLines(receipt, results, bags, catalog), catalog);
+        return new CheckedAnswers(results.Select(r => moved.TryGetValue(r.Line, out var other) ? r with { Result = Cat, Key = other } : r).ToList(), counts, bags);
+    }
+
+    /// <summary>The receipt's money by category: what this answer says, and for the other lines what was said before.</summary>
+    private static List<BagLine> BagLines(ReceiptContext receipt, IReadOnlyList<LineResult> results, IReadOnlySet<int> bags, ReaderCatalog catalog)
+    {
+        var now = results.ToDictionary(r => r.Line, r => r.Result == Cat ? r.Key : null);
+        var before = receipt.Answered.Where(a => catalog.Has(a.Said)).ToDictionary(a => a.Line, a => (string?)a.Said);
+        return receipt.Lines.Select(line => new BagLine(
+            line.Line, IsProduct(line), bags.Contains(line.Line), line.TotalCents, line.Quantity, line.UnitCents,
+            now.TryGetValue(line.Line, out var key) ? key : before.GetValueOrDefault(line.Line))).ToList();
     }
 
     public static LineResult FailedLine(int line) => new(line, Failed, null, null, false, false);

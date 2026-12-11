@@ -455,6 +455,70 @@ public class ReceiptReadEndpointsTests
         Assert.All(read.Lines, line => Assert.Equal("cat", line.Result));
     }
 
+    private static ReceiptReadResult Read(params ReadLine[] lines) => Read(Catalog, lines);
+
+    private static ReceiptReadResult Read(ReaderCatalog catalog, params ReadLine[] lines) =>
+        ReceiptReadCheck.Normalize(new ReadReceipt("Shop", "2026-11-12", "EUR", null, lines), catalog)!;
+
+    private static ReadLine Product(string name, int cents, string key) => new(name, 1, cents, cents, "item", "category", key);
+
+    /// <summary>A bag the reader flagged, answered as the home goods it also is.</summary>
+    private static ReadLine Bag(int cents, decimal? quantity = null, int? unitCents = null, string kind = "item") =>
+        new("Draagtas", quantity, unitCents, cents, kind, "category", "homeGoods", Bag: true);
+
+    private static string?[] Keys(ReceiptReadResult read) => [.. read.Lines.Select(line => line.Key)];
+
+    /// <summary>A bag to carry the purchase home in, under 2.00 a bag, is part of what the purchase is mostly about:
+    /// the Other of the main most of the receipt's money is in.</summary>
+    [Fact]
+    public void A_cheap_carrier_bag_goes_with_the_main_most_of_the_money_is_in()
+    {
+        // a toy shop's bag
+        Assert.Equal(["hobby", "entertainmentOther"], Keys(Read(Product("Bouwset kasteel", 4999, "hobby"), Bag(25))));
+        // a supermarket's: the groceries outweigh the cable bought beside them
+        Assert.Equal(
+            ["groceryDairy", "groceryBread", "electronics", "groceries"],
+            Keys(Read(Product("Kaas jong", 549, "groceryDairy"), Product("Volkoren brood", 249, "groceryBread"), Product("Oplaadkabel", 399, "electronics"), Bag(15))));
+        // two bags on one line, 1.50 each
+        Assert.Equal("entertainmentOther", Read(Product("Bouwset kasteel", 4999, "hobby"), Bag(300, quantity: 2)).Lines[1].Key);
+        // a tie goes to the main whose first line is printed first
+        Assert.Equal("entertainmentOther", Read(Product("Puzzel", 1000, "hobby"), Product("Sokken", 1000, "clothing"), Bag(25)).Lines[2].Key);
+        Assert.Equal("shoppingOther", Read(Product("Sokken", 1000, "clothing"), Product("Puzzel", 1000, "hobby"), Bag(25)).Lines[2].Key);
+        // the same line without the reader's word is read as before
+        var plain = Read(Product("Bouwset kasteel", 4999, "hobby"), new ReadLine("Draagtas", 1, 25, 25, "item", "category", "homeGoods"));
+        Assert.Equal(new ReceiptLine("Draagtas", 1, null, 25, 25, "item", "cat", "homeGoods"), plain.Lines[1]);
+    }
+
+    /// <summary>From 2.00 a bag a bag is a product of its own; a bag with nothing categorised beside it, one whose main
+    /// has no Other, and a line that is no product keep what the reader said.</summary>
+    [Fact]
+    public void A_dear_or_lonely_carrier_bag_keeps_the_readers_answer()
+    {
+        var toy = Product("Bouwset kasteel", 4999, "hobby");
+        Assert.Equal(["hobby", "homeGoods", "homeGoods"], Keys(Read(toy, Bag(200), Bag(250))));
+        // the printed price of one bag decides, else the line by its whole count of bags
+        Assert.Equal("homeGoods", Read(toy, Bag(400, quantity: 2, unitCents: 200)).Lines[1].Key);
+        Assert.Equal("homeGoods", Read(toy, Bag(300, quantity: 1.5m)).Lines[1].Key);
+        Assert.Equal(["homeGoods"], Keys(Read(Bag(25))));
+        Assert.Equal("homeGoods", Read(new ReadLine("Postzegels", 1, 1100, 1100, "item", "no_matching_category", null), Bag(25)).Lines[1].Key);
+        var noOther = ReaderCatalog.Build("""{"categories":[{"id":"entertainmentOther","deleted":true}]}""");
+        Assert.Equal("homeGoods", Read(noOther, toy, Bag(25)).Lines[1].Key);
+        Assert.Equal("homeGoods", Read(toy, Bag(25, kind: "fee")).Lines[1].Key);
+    }
+
+    /// <summary>The app gets the bag's final category and nothing that says it was a bag.</summary>
+    [Fact]
+    public async Task A_read_carrier_bag_reaches_the_app_as_its_final_category_only()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        factory.Reader.Answer = () => new ReadReceipt("Speelgoedwinkel De Draaitol", "2026-11-12", "EUR", 5024, [Product("Bouwset kasteel", 4999, "hobby"), Bag(25)]);
+
+        var line = (await ReadAsync(ClientFor(factory, "shopper"), Jpeg)).GetProperty("receipt").GetProperty("lines")[1];
+
+        Assert.Equal(("cat", "entertainmentOther"), (line.GetProperty("result").GetString(), line.GetProperty("key").GetString()));
+        Assert.DoesNotContain(line.EnumerateObject(), property => property.Name.Contains("bag", StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>#648: a shop's own receipts carry no categories; their line names are categorised without any photo.</summary>
     [Fact]
     public async Task Line_names_are_categorised_in_the_order_asked_and_only_with_categories_the_app_knows()
@@ -690,7 +754,32 @@ public class ReceiptReadEndpointsTests
         Assert.DoesNotContain("Lindeboom", usage);
 
         var schema = body.GetProperty("output_config").GetProperty("format").GetProperty("schema");
-        Assert.Equal(["line", "result", "category", "discount_of"], schema.GetProperty("properties").GetProperty("lines").GetProperty("items").GetProperty("required").EnumerateArray().Select(name => name.GetString()));
+        Assert.Equal(["line", "result", "category", "discount_of", "carrier_bag"], schema.GetProperty("properties").GetProperty("lines").GetProperty("items").GetProperty("required").EnumerateArray().Select(name => name.GetString()));
+    }
+
+    /// <summary>Both answers say of every line whether it is a bag to carry the purchase in, as a boolean the schema
+    /// requires; what follows from it is munni's own rule, so the prompt asks for nothing more.</summary>
+    [Fact]
+    public async Task The_reader_says_of_every_line_whether_it_is_a_carrier_bag()
+    {
+        var (reader, provider, _) = Reader("""{"merchant":"Shop","date":null,"time":null,"receipt_number":null,"currency":null,"total_cents":25,"lines":[{"name":"Draagtas","quantity":1,"quantity_unit":"count","unit_cents":25,"total_cents":25,"kind":"item","result":"category","category":"homeGoods","discount_of":null,"carrier_bag":true}]}""");
+        var read = await reader.ReadAsync([new ReceiptPhoto([1], "image/jpeg")], Catalog, null, CancellationToken.None);
+        await reader.AnswerLinesAsync(Basket, AskedLines, Catalog, null, CancellationToken.None);
+
+        Assert.True(Assert.Single(read!.Lines!).Bag);
+        foreach (var body in provider.Bodies)
+        {
+            var line = body.GetProperty("output_config").GetProperty("format").GetProperty("schema").GetProperty("properties").GetProperty("lines").GetProperty("items");
+            Assert.Equal("boolean", line.GetProperty("properties").GetProperty("carrier_bag").GetProperty("type").GetString());
+            Assert.Contains("carrier_bag", line.GetProperty("required").EnumerateArray().Select(name => name.GetString()));
+            var rules = body.GetProperty("system")[0].GetProperty("text").GetString()!;
+            Assert.Contains("carrier_bag is true only for a bag sold to carry this purchase in", rules);
+            Assert.Contains("never a fee, a deposit or an adjustment", rules);
+        }
+        Assert.DoesNotContain("for a bag", provider.Bodies[0].GetProperty("system")[1].GetProperty("text").GetString());
+
+        Assert.True(Assert.Single(ClaudeReceiptReader.ParseLines("""{"lines":[{"line":2,"result":"category","category":"homeGoods","discount_of":null,"carrier_bag":true}]}""")!).Bag);
+        Assert.False(Assert.Single(ClaudeReceiptReader.ParseLines("""{"lines":[{"line":2,"result":"category","category":"homeGoods","discount_of":null}]}""")!).Bag);
     }
 
     [Fact]

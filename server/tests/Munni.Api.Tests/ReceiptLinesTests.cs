@@ -385,6 +385,87 @@ public class ReceiptLinesTests
         Assert.Equal("restaurants", Outcomes(restaurant)[0].Key);
     }
 
+    private static readonly object[] Groceries =
+    [
+        new { name = "KAAS JONG BELEGEN", qty = 1, unitCents = 549, totalCents = 549, productId = "mock-p-1003" },
+        new { name = "OPLAADKABEL", qty = 1, unitCents = 399, totalCents = 399, productId = "mock-p-1004" },
+        new { name = "VOLKOREN BROOD", qty = 1, unitCents = 249, totalCents = 249, productId = "mock-p-1005" },
+        new { name = "PLASTIC TAS", qty = 1, unitCents = 15, totalCents = 15, productId = "mock-p-1006" },
+        new { name = "BOODSCHAPPENTAS", qty = 1, unitCents = 250, totalCents = 250, productId = "mock-p-1007" },
+    ];
+
+    /// <summary>The reader names the products and says which lines are bags to carry the purchase in.</summary>
+    private static List<LineAnswer> Shopping(IReadOnlyList<int> asked) => asked.Select(line => line switch
+    {
+        0 => new LineAnswer(0, "category", "groceryDairy", null),
+        1 => new LineAnswer(1, "category", "electronics", null),
+        2 => new LineAnswer(2, "category", "groceryBread", null),
+        _ => new LineAnswer(line, "category", "homeGoods", null, Bag: true),
+    }).ToList();
+
+    /// <summary>A cheap bag takes the Other of the main most of the money is in — the cable is outweighed by the cheese
+    /// and the bread; a bag of 2.00 or more keeps the reader's answer; the app learns nothing about bags.</summary>
+    [Fact]
+    public async Task A_cheap_carrier_bag_on_a_stored_receipt_goes_with_the_basket()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        await SeedAsync(factory, Basket(items: Groceries));
+        factory.Reader.Lines = (_, asked) => Shopping(asked);
+
+        var reply = await AskAsync(ClientFor(factory, Owner));
+
+        Assert.Equal([(0, "cat", "groceryDairy"), (1, "cat", "electronics"), (2, "cat", "groceryBread"), (3, "cat", "groceries"), (4, "cat", "homeGoods")], Outcomes(reply));
+        Assert.All(reply.GetProperty("lines").EnumerateArray(), line => Assert.DoesNotContain(line.EnumerateObject(), p => p.Name.Contains("bag", StringComparison.OrdinalIgnoreCase)));
+    }
+
+    /// <summary>Asked again for the bag alone, the money is weighed with what was answered before.</summary>
+    [Fact]
+    public async Task A_retry_of_the_bag_alone_weighs_the_lines_answered_before()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        var version = ReaderCatalog.Bundled.Version;
+        string Mark(int line) => ReceiptLineCats.Mark(JsonSerializer.SerializeToElement(Groceries[line]).GetProperty("name").GetString()!, JsonSerializer.SerializeToElement(Groceries[line]).GetProperty("totalCents").GetInt32());
+        var lineCats = new Dictionary<string, object>
+        {
+            ["0"] = new { of = Mark(0), s = "cat", k = "groceryDairy", v = version },
+            ["1"] = new { of = Mark(1), s = "cat", k = "electronics", v = version },
+            ["2"] = new { of = Mark(2), s = "cat", k = "groceryBread", v = version },
+            ["4"] = new { of = Mark(4), s = "cat", k = "homeGoods", v = version },
+        };
+        await SeedAsync(factory, Basket(lineCats, items: Groceries));
+        factory.Reader.Lines = (_, asked) => Shopping(asked);
+
+        var reply = await AskAsync(ClientFor(factory, Owner), lines: [3]);
+
+        Assert.Equal([3], factory.Reader.LastAsked);
+        Assert.Equal([(3, "cat", "groceries")], Outcomes(reply));
+    }
+
+    /// <summary>A bag carries another basket next time: a line the reader called a bag never teaches the product memory,
+    /// whatever it cost, while the products beside it do.</summary>
+    [Fact]
+    public async Task A_carrier_bag_is_never_remembered_as_a_product()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        await SeedAsync(factory, Basket(items: Groceries));
+        using (var scope = factory.Services.CreateScope())
+        {
+            // fetched by this environment, its lines as the fetch wrote them
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var row = await db.EntityRows.SingleAsync(r => r.EntityId == ReceiptId);
+            row.FieldVersionsJson = """{"items":"000000100-0000-server"}""";
+            db.ReceiptProvenances.Add(new ReceiptProvenance { SpaceId = Home, ReceiptId = ReceiptId, ItemsStamp = "000000100-0000-server", RanOn = AccountSourceBook.RanOnEnvironment });
+            await db.SaveChangesAsync();
+        }
+        factory.Reader.Lines = (_, asked) => Shopping(asked);
+
+        await AskAsync(ClientFor(factory, Owner));
+
+        using var check = factory.Services.CreateScope();
+        var remembered = await check.ServiceProvider.GetRequiredService<AppDbContext>().ProductCategoryCache.Select(e => e.ProductKey).OrderBy(key => key).ToListAsync();
+        Assert.Equal(["id:mock-p-1003", "id:mock-p-1004", "id:mock-p-1005"], remembered);
+    }
+
     /// <summary>The line's mark is the device's own: the same name and amount give the same text on both sides.</summary>
     [Fact]
     public void A_line_mark_is_the_devices_own()
