@@ -343,6 +343,46 @@ describe('SpacesScreen (demo identity)', () => {
     // multi-step flow: the default 5s test budget trips under coverage load
   }, 15_000);
 
+  it('deleting a space says what becomes of its events, and lets go of them first: one in another space stays there', async () => {
+    renderApp('/spaces');
+    await screen.findByTestId('screen-spaces');
+    const [{ MunniDB }, { Repo }, { DexieBackend }, { HlcClock }, { saveEvent, shareEvent }, { eventScopeId, eventSpaceId }, { DEMO_SPACE_ID }] = await Promise.all([
+      import('@/db/schema'),
+      import('@/db/repo'),
+      import('@/db/backend'),
+      import('@/sync/hlc'),
+      import('@/application/eventStore'),
+      import('@/domain/eventIds'),
+      import('@/db/seed'),
+    ]);
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-fates'), { trackOutbox: false });
+    await repo.upsert('space', 'club', 'club', { name: 'Club', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await saveEvent(repo, 'club', 'ev-cup', { name: 'Cup final' });
+    await shareEvent(repo, 'ev-cup', DEMO_SPACE_ID);
+    await saveEvent(repo, 'club', 'ev-quiz', { name: 'Quiz night' });
+    await saveEvent(repo, 'club', 'ev-dinner', { name: 'Team dinner' });
+
+    fireEvent.click(await screen.findByTestId('space-edit-club'));
+    fireEvent.click(await screen.findByTestId('space-edit-delete'));
+    const body = await screen.findByTestId('space-delete-body');
+    expect(body.textContent).toContain('1 event stays in its other spaces, without this space’s payments.');
+    expect(body.textContent).toContain('2 events that are only in this space are deleted.');
+    fireEvent.click(screen.getByTestId('space-delete-confirm'));
+    await waitFor(() => expect(screen.queryByTestId('space-row-club')).toBeNull());
+
+    await waitFor(async () => {
+      expect((await db.eventSpaces.get(eventSpaceId('ev-cup', 'club')))?.deleted).toBe(1);
+      expect((await db.eventInfos.get('ev-cup'))?.deleted).toBe(0);
+      expect(await db.eventInfos.get('ev-quiz')).toBeUndefined();
+    });
+    expect((await db.eventSpaces.get(eventSpaceId('ev-cup', DEMO_SPACE_ID)))?.deleted).toBe(0);
+    // the space the event stays in reads in its history which space it left
+    const lines = await db.activities.where('spaceId').equals(eventScopeId('ev-cup')).toArray();
+    expect(lines.map((line) => [line.kind, line.detail, line.detail2])).toContainEqual(['eventUnshare', 'Cup final', 'Club']);
+    db.close();
+  }, 15_000);
+
   it('lists the accounts attached to the space behind its own door', async () => {
     renderApp('/settings');
     await screen.findByTestId('screen-settings');

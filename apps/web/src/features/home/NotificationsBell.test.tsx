@@ -351,4 +351,40 @@ describe('NotificationsBell (user identity)', () => {
     expect(sentence('j1')).toBe('Sam connected Joint ING with their own bank sign-in');
     expect(sentence('j2')).toBe('Sam removed their own connection to Joint ING; it stays for the others who hold it');
   }, 20_000);
+
+  it('the history says who shared an event with which space and who took it out of one — the event’s lines beside the space’s own', async () => {
+    const { Repo } = await import('@/db/repo');
+    const { HlcClock } = await import('@/sync/hlc');
+    const { saveEvent } = await import('@/application/eventStore');
+    const { eventScopeId } = await import('@/domain/eventIds');
+    const store = new DexieBackend(new MunniDB(USER_TEST_DB));
+    const repo = new Repo(store, new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('space', 's-user', 's-user', { name: 'Personal', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await saveEvent(repo, 's-user', 'ev-fair', { name: 'Village fair' });
+    const scope = eventScopeId('ev-fair');
+    await repo.upsert('activity', scope, 'e1', { kind: 'eventShare', actorName: 'Sam', detail: 'Village fair', detail2: 'Family', at: '2026-07-01T10:00:00Z' });
+    await repo.upsert('activity', 's-user', 'e2', { kind: 'eventUnshare', actorName: 'Sam', detail: 'Harbour trip', detail2: 'Personal', at: '2026-07-01T11:00:00Z' });
+    await store.metaPut('whatsNewSeenVersion', latestWhatsNewVersion());
+    await store.metaPut('activeSpaceId', 's-user');
+    store.close();
+    const sentence = (id: string) => screen.getByTestId(`history-row-${id}`).querySelector('span > span')?.textContent;
+    renderAppAsUser('/home', {
+      api: {
+        'GET /friends': () => ({ friends: [], sentPending: [], receivedPending: [] }),
+        'GET /me/invites': () => [],
+        'GET /me/spaces': () => ['s-user', scope],
+      },
+    });
+    await screen.findByTestId('screen-home');
+    fireEvent.click(screen.getByTestId('home-notifications'));
+    fireEvent.click(await screen.findByTestId('notif-tab-activity'));
+    await screen.findByTestId('history-row-e1', {}, { timeout: 5000 });
+    expect(sentence('e1')).toBe('Sam shared event Village fair with Family');
+    expect(sentence('e2')).toBe('Sam removed event Harbour trip from Personal');
+
+    localStorage.setItem('munni_lang', 'tr');
+    act(() => settingsArrived());
+    await waitFor(() => expect(sentence('e1')).toBe('Sam, Village fair etkinliğini Family alanıyla paylaştı'));
+    expect(screen.getByTestId('history-actor-e1').textContent).toBe('Sam');
+  }, 20_000);
 });

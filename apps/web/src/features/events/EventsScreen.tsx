@@ -4,9 +4,11 @@ import { attachScrollMemory } from '@/lib/scrollMemory';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@/db/useQuery';
 import { LOCALES, useLang } from '@/i18n';
+import type { Lang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
-import { useEventOps, useEvents } from '@/application/events';
+import { useEventOps, useEvents, useEventSpaces, useEventsElsewhere } from '@/application/events';
+import type { EventSpaceName } from '@/application/events';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useSpaceTransactions } from '@/application/transactions';
 import { eventNetText, eventTotals } from '@/domain/events';
@@ -47,6 +49,39 @@ export const eventPicture = (event: Pick<EventRow, 'picture'>): string => ownPic
 
 /** #446: the card, hero and Home tile each crop their own frame at the ONE stored focus */
 export const eventPictureStyle = (event: Pick<EventRow, 'pictureFocus'>): ReturnType<typeof focusStyle> => focusStyle(event.pictureFocus);
+
+const spaceList = (spaces: readonly EventSpaceName[], lang: Lang, fallback: string): string =>
+  new Intl.ListFormat(LOCALES[lang], { type: 'conjunction' }).format(spaces.map((space) => space.name ?? fallback));
+
+/** the red button: an event in other spaces too leaves only this one; out of its last space it is deleted */
+function EventRemoveControl({ event, confirming, onRemove }: Readonly<{ event: EventRow; confirming: boolean; onRemove: () => void }>) {
+  const { t, lang } = useLang();
+  const { spaceId } = useData();
+  // taking an event out of a space is that space's writers' call, whoever else may change the event
+  const canEditSpace = useCanEdit();
+  const spaces = useEventSpaces(event.id);
+  if (!spaces || !canEditSpace) return null;
+  const fallback = t('events.share.anotherSpace');
+  const here = spaces.find((space) => space.spaceId === spaceId)?.name ?? fallback;
+  const others = spaces.filter((space) => space.spaceId !== spaceId);
+  const shared = others.length > 0;
+  const idle = shared ? t('events.share.removeFrom', { space: here }) : t('action.delete');
+  const note = shared
+    ? t('events.share.removeConfirm', { event: event.name, space: here, others: spaceList(others, lang, fallback) })
+    : t('events.share.deleteConfirm');
+  return (
+    <>
+      {confirming && (
+        <p className="px-1 text-[13px] leading-snug text-ink-2" data-testid="eventform-remove-note">
+          {note}
+        </p>
+      )}
+      <Button variant="danger" data-testid="eventform-delete" onClick={onRemove}>
+        {confirming ? t('action.confirm') : idle}
+      </Button>
+    </>
+  );
+}
 
 export function EventFormSheet({
   initial,
@@ -131,13 +166,20 @@ export function EventFormSheet({
     await closeAfter(saving.then((savedId) => onSaved?.(savedId)));
   };
 
+  // a second tap on Confirm while the removal is written would log it twice
+  const removing = useRef(false);
   const removeEvent = async () => {
-    if (!editing) return;
+    if (!editing || removing.current) return;
     if (!confirmDelete) {
       setConfirmDelete(true);
       return;
     }
-    await closeAfter(ops.remove(editing.id));
+    removing.current = true;
+    try {
+      await closeAfter(ops.remove(editing.id));
+    } finally {
+      removing.current = false;
+    }
   };
 
   // the picture stays out of dirty: picking a bundled one is reversible and uploads are rare
@@ -268,11 +310,7 @@ export function EventFormSheet({
         >
           {editing ? t('action.save') : t('action.create')}
         </Button>
-        {editing && (
-          <Button variant="danger" data-testid="eventform-delete" onClick={() => void removeEvent()}>
-            {confirmDelete ? t('action.confirm') : t('action.delete')}
-          </Button>
-        )}
+        {editing && <EventRemoveControl event={editing} confirming={confirmDelete} onRemove={() => void removeEvent()} />}
       </div>
     </Sheet>
     <WebcamCaptureSheet open={webcamOpen} onOpenChange={setWebcamOpen} onCapture={(file) => void onUpload(file)} />
@@ -291,6 +329,8 @@ export function EventsScreen() {
   const { fmt } = useDisplayMoney();
   const [formInitial, setFormInitial] = useState<EventRow | 'new' | null>(null);
   const canEdit = useCanEdit(); // #505
+  const elsewhere = useEventsElsewhere();
+  const alsoIn = (spaces: readonly EventSpaceName[]) => spaceList(spaces, lang, t('events.share.anotherSpace'));
 
   const fmtRange = (event: EventRow) => {
     if (!event.from) return null;
@@ -329,6 +369,12 @@ export function EventsScreen() {
             ) : null}
           </span>
           <span className="block text-[11px] text-ink-4">{fmtRange(event) ?? t('events.undated')}</span>
+          {elsewhere?.has(event.id) && (
+            <span className="mt-0.5 flex items-center gap-1 text-[11px] text-ink-3" data-testid={`event-also-${event.id}`}>
+              <Icon name="share-variant-outline" size={12} color="var(--m-ink-4)" />
+              <span className="min-w-0 truncate">{t('events.share.alsoIn', { spaces: alsoIn(elsewhere.get(event.id) ?? []) })}</span>
+            </span>
+          )}
           {!!event.budgetCents && (
             <ProgressBar className="mt-2" value={cost / event.budgetCents} tone={overBudget ? 'negative' : 'accent'} />
           )}

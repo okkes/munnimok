@@ -316,7 +316,13 @@ const budgetNewRoute = createRoute({ getParentRoute: () => appRoute, path: '/bud
 const budgetDetailRoute = createRoute({ getParentRoute: () => budgetsRoute, path: '$budgetId', component: BudgetDetailScreen });
 const budgetEditRoute = createRoute({ getParentRoute: () => appRoute, path: '/budgets/$budgetId/edit', component: BudgetFormScreen });
 const eventsRoute = createRoute({ getParentRoute: () => appRoute, path: '/events', component: EventsScreen });
-const eventDetailRoute = createRoute({ getParentRoute: () => appRoute, path: '/events/$eventId', component: EventDetailScreen });
+const eventDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/events/$eventId',
+  component: EventDetailScreen,
+  // the share sheet is a step of its own, so Back closes it
+  validateSearch: (search: Record<string, unknown>): { share?: string } => (searchText(search.share) ? { share: '1' } : {}),
+});
 // #144: attaching is a full screen, not a sheet
 const eventAttachRoute = createRoute({ getParentRoute: () => appRoute, path: '/events/$eventId/attach', component: EventAttachScreen });
 const eventAddRoute = createRoute({ getParentRoute: () => appRoute, path: '/events/$eventId/add', component: EventAddScreen });
