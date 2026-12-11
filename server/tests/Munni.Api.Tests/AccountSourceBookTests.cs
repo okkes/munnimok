@@ -195,6 +195,37 @@ public class AccountSourceBookTests
     }
 
     [Fact]
+    public async Task A_files_older_history_beside_a_live_source_counts_until_its_newest_row_and_a_file_on_its_own_has_no_end()
+    {
+        using var db = Db();
+        var user = Guid.NewGuid();
+        db.FeedSpaces.Add(new FeedSpace { Id = Feed, OwnerUserId = user, AccountRef = Iban });
+        await AccountSourceBook.RecordFetchAsync(db, Fetch(user, "enablebanking", "conn-bank", null), Monday, default);
+        await db.SaveChangesAsync();
+        var apart = ImportIds.ImportAccountId(Iban);
+        Dictionary<string, JsonElement> Row(string account, string date) =>
+            new() { ["accountId"] = Json(account), ["date"] = Json(date), ["importBatchId"] = Json("batch-1") };
+
+        await AccountSourceBook.RecordImportsAsync(db, Feed, user,
+        [
+            new("op-1", Feed, "transaction", "tx-1", Row(Account, "2025-11-03"), ServerHlc.Now(0)),
+            new("op-2", Feed, "transaction", "tx-2", Row(Account, "2025-12-30"), ServerHlc.Now(1)),
+            new("op-3", Feed, "transaction", "tx-3", Row(apart, "2026-02-01"), ServerHlc.Now(2)),
+            new("op-4", Feed, "account", Account, new() { ["fileChoice"] = Json("older") }, ServerHlc.Now(3)),
+        ], Monday, default);
+        await db.SaveChangesAsync();
+        await AccountSourceBook.RecordImportsAsync(db, Feed, user, [new("op-5", Feed, "transaction", "tx-5", Row(Account, "2025-10-01"), ServerHlc.Now(4))], Monday, default);
+        await db.SaveChangesAsync();
+
+        var sources = await SourcesAsync(db);
+        var file = sources.Single(s => s.Kind == SourceKinds.File);
+        Assert.Equal((SourceRoles.History, (DateOnly?)null, new DateOnly(2025, 12, 30)), (file.Role, file.CountsFrom, file.CountsUntil));
+        var bank = sources.Single(s => s.Kind == SourceKinds.Aggregator);
+        Assert.Equal((SourceRoles.Primary, (DateOnly?)null, (DateOnly?)null), (bank.Role, bank.CountsFrom, bank.CountsUntil));
+        Assert.Null((await SourcesAsync(db, apart)).Single().CountsUntil);
+    }
+
+    [Fact]
     public async Task Leaving_a_feed_retires_the_holders_sources_erasing_it_forgets_them_and_a_deleted_person_takes_theirs_along()
     {
         using var db = Db();

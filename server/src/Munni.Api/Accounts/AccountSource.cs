@@ -29,7 +29,7 @@ public class AccountSource
     /// <summary>The first day its rows count for the account; null: from its first row.</summary>
     public DateOnly? CountsFrom { get; set; }
 
-    /// <summary>The last day its rows count; set when the source is retired.</summary>
+    /// <summary>The last day its rows count; set when the source is retired, and for a file beside a live source its newest row.</summary>
     public DateOnly? CountsUntil { get; set; }
 
     /// <summary>When a verified run first proved it; null for an asserted source.</summary>

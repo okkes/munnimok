@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Munni.Api.Connectors;
@@ -20,6 +21,7 @@ public static class AccountSourceBook
 
     private const string AccountEntity = "account";
     private const string TransactionEntity = "transaction";
+    private const string DayFormat = "yyyy-MM-dd";
 
     public sealed record Fetch(string FeedSpaceId, string AccountEntityId, Guid UserId, string Provider, string? ConnectionId, string? RanOn);
 
@@ -70,7 +72,13 @@ public static class AccountSourceBook
         Settle(sources);
     }
 
-    public static async Task RecordFileAsync(AppDbContext db, string feedSpaceId, string accountEntityId, Guid userId, DateTimeOffset now, CancellationToken ct)
+    public static Task RecordFileAsync(AppDbContext db, string feedSpaceId, string accountEntityId, Guid userId, DateTimeOffset now, CancellationToken ct) =>
+        RecordFileAsync(db, feedSpaceId, accountEntityId, userId, now, null, ct);
+
+    // a file beside a live source brought the account's older history: its rows count up to its newest one and the live
+    // source's from its own first, so the record never reads the two as telling the same days
+    private static async Task RecordFileAsync(
+        AppDbContext db, string feedSpaceId, string accountEntityId, Guid userId, DateTimeOffset now, DateOnly? newestRow, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(db);
         var sources = await AccountSourcesAsync(db, feedSpaceId, accountEntityId, ct);
@@ -84,6 +92,10 @@ public static class AccountSourceBook
         Revive(mine, SourceRoles.History);
         mine.LastFetchAt = now;
         Settle(sources);
+        if (newestRow is { } day && sources.Exists(s => s.Role is SourceRoles.Primary or SourceRoles.Standby))
+        {
+            mine.CountsUntil = mine.CountsUntil is { } known && known > day ? known : day;
+        }
     }
 
     // a device's push into a bank feed that carries a statement import's rows
@@ -97,13 +109,33 @@ public static class AccountSourceBook
         if (feed is null || !IsAccountFeed(feed.AccountRef)) return;
 
         var importAccountId = ImportIds.ImportAccountId(feed.AccountRef);
-        var accounts = ops
-            .Where(o => !o.Deleted)
+        var landed = ops.Where(o => !o.Deleted).ToList();
+        var accounts = landed
             .Select(o => o.Entity == AccountEntity && o.EntityId == importAccountId ? importAccountId : ImportedAccount(o.Entity, o.EntityId, o.Fields))
             .OfType<string>()
             .Distinct(StringComparer.Ordinal)
             .ToList();
-        foreach (var account in accounts) await RecordFileAsync(db, spaceId, account, userId, now, ct);
+        var newest = NewestImportedDays(landed);
+        foreach (var account in accounts)
+        {
+            await RecordFileAsync(db, spaceId, account, userId, now, newest.TryGetValue(account, out var day) ? day : null, ct);
+        }
+    }
+
+    /// <summary>The newest day an import's rows in the ops reach, per account they land in.</summary>
+    internal static Dictionary<string, DateOnly> NewestImportedDays(IEnumerable<SyncOpDto> ops)
+    {
+        var newest = new Dictionary<string, DateOnly>(StringComparer.Ordinal);
+        foreach (var op in ops.Where(o => o.Entity == TransactionEntity && o.Fields.ContainsKey("importBatchId")))
+        {
+            if (Text(op.Fields, "accountId") is not { } account
+                || !DateOnly.TryParseExact(Text(op.Fields, "date"), DayFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
+            {
+                continue;
+            }
+            if (!newest.TryGetValue(account, out var known) || day > known) newest[account] = day;
+        }
+        return newest;
     }
 
     /// <summary>The account an import's op writes to, or null for an op that is not an import's.</summary>
