@@ -24,7 +24,7 @@ import { ReceiptAiRead } from './ReceiptAiRead';
 import type { ReceiptReadOutcome } from './ReceiptAiRead';
 import { ReceiptCatsSheet } from './ReceiptCatsSheet';
 import { ReceiptShotsStep, useKeepLabel, useReceiptShots } from './ReceiptShots';
-import { ReceiptItems } from './ReceiptItems';
+import { ReceiptItems, filedLines } from './ReceiptItems';
 import { DuplicateNote, OfferedTwinNote, useDuplicateKeeper } from './ReceiptDuplicate';
 import { markFreshPhoto, receiptPhotoCleanup } from './receiptAi';
 import { ReceiptPickSheet, ReceiptProposalCard } from './ReceiptPickSheet';
@@ -41,6 +41,7 @@ const NO_PICTURES: string[] = [];
 function AttachedReceiptCard({
   receipt,
   currency,
+  chosen,
   onOpen,
   onChange,
   onCategorise,
@@ -49,6 +50,8 @@ function AttachedReceiptCard({
 }: Readonly<{
   receipt: ReceiptRow;
   currency: string;
+  /** what the space filed the lines under on this payment */
+  chosen?: ReadonlyMap<number, string>;
   onOpen: () => void;
   onChange: () => void;
   onCategorise?: () => void;
@@ -87,7 +90,7 @@ function AttachedReceiptCard({
       </button>
       {!!receipt.items?.length && (
         <div className="border-t border-line-2 px-4" data-testid="receipt-card-items">
-          <ReceiptItems items={receipt.items} currency={own} testIdPrefix="receipt-card" limit={CARD_LINES} />
+          <ReceiptItems items={receipt.items} currency={own} chosen={chosen} testIdPrefix="receipt-card" limit={CARD_LINES} />
         </div>
       )}
       {onCategorise && (
@@ -168,6 +171,7 @@ export function ReceiptSection({
   }, [receipt, cats]);
   const storedPicks = entry?.picks?.[tx.id];
   const standingPicks = picksStand(storedPicks, receipt?.items, money.held) ? (storedPicks ?? []) : [];
+  const chosen = useMemo(() => filedLines(storedPicks, receipt?.items, tx), [storedPicks, receipt?.items, tx]);
   const categorisable = filesByLines(!!onCategorise, entry?.linkId, receipt?.items, money.netCents);
 
   const applyPicks = (picks: ReceiptPick[]) => {
@@ -251,6 +255,7 @@ export function ReceiptSection({
         <AttachedReceiptCard
           receipt={receipt}
           currency={tx.currency}
+          chosen={chosen}
           onOpen={() => openReceipt(receipt.id)}
           onChange={() => setAttachOpen(true)}
           onCategorise={categorisable ? () => setCatsOpen(true) : undefined}

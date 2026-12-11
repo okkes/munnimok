@@ -99,11 +99,14 @@ export function ReceiptBody({
   receipt,
   currency,
   connectionName,
+  chosen,
   testIdPrefix = 'receipt',
 }: Readonly<{
   receipt: ReceiptRow;
   currency: string;
   connectionName?: string;
+  /** what the space it is looked at from filed each line under, where it did */
+  chosen?: ReadonlyMap<number, string>;
   /** the screen keeps `receipt-…`; the peek sheet wears its own prefix so both can stand at once */
   testIdPrefix?: string;
 }>) {
@@ -178,7 +181,7 @@ export function ReceiptBody({
             {t('receipt.itemsTitle')} · {receipt.items.length}
           </div>
           <div className="rounded-card border border-line bg-surface px-4 py-1" data-testid={id('items')}>
-            <ReceiptItems items={receipt.items} currency={currency} testIdPrefix={testIdPrefix} />
+            <ReceiptItems items={receipt.items} currency={currency} chosen={chosen} testIdPrefix={testIdPrefix} />
           </div>
           {linesDisagree(receipt) && (
             <p className="mt-1 px-1 text-[11px] text-ink-4" data-testid={id('unreconciled')}>

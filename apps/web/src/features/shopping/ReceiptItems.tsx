@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { LOCALES, useLang } from '@/i18n';
 import type { Lang } from '@/i18n';
+import { picksStand, txMoneyOf } from '@/domain/receiptCats';
 import { resolvedCat } from '@/domain/receiptLineCats';
 import { catParts, useCategories } from '@/features/categories/useCategories';
 import { fmtCents } from '@/lib/money';
 import { Icon } from '@/ui/Icon';
-import type { ReceiptItem } from '@/db/types';
+import type { ReceiptItem, ReceiptPick } from '@/db/types';
 
 /** #648: a sub's name alone reads as another main's often enough ("Other", "Drinks"): the main stands before it,
  *  with the sub's own icon; a main's Other is the main */
@@ -52,6 +53,17 @@ export function formatQty(item: Pick<ReceiptItem, 'qty' | 'unit'>, lang: Lang): 
   return qty === 1 ? '' : `${number}×`;
 }
 
+/** what a space filed each line under on one payment — only while the payment still holds what the picks placed there,
+ *  the rule Apply categories opens with, so the lines and the sheet never tell two stories */
+export function filedLines(
+  picks: readonly ReceiptPick[] | undefined,
+  items: readonly ReceiptItem[] | undefined,
+  payment: Parameters<typeof txMoneyOf>[0] | undefined,
+): ReadonlyMap<number, string> | undefined {
+  if (!picks?.length || !payment || !picksStand(picks, items, txMoneyOf(payment).held)) return undefined;
+  return new Map(picks.map((pick) => [pick.line, pick.catId]));
+}
+
 function ItemRow({
   name,
   catId,
@@ -86,11 +98,14 @@ function ItemRow({
 export function ReceiptItems({
   items,
   currency,
+  chosen,
   testIdPrefix = 'receipt',
   limit,
 }: Readonly<{
   items: readonly ReceiptItem[];
   currency: string;
+  /** what the space filed each line under (by its place), where it is looked at from a space that did */
+  chosen?: ReadonlyMap<number, string>;
   testIdPrefix?: string;
   /** more lines than this fold behind "Show all" — a long receipt must not bury the transaction under it */
   limit?: number;
@@ -103,6 +118,8 @@ export function ReceiptItems({
   const id = (suffix: string): string => `${testIdPrefix}-${suffix}`;
   const folded = !all && limit !== undefined && items.length > limit;
   const shown = folded ? items.slice(0, limit) : items;
+  // the space's own pick wins: the reader's answer is a suggestion, what was filed is the space's word
+  const catOf = (index: number): string | undefined => resolvedCat(chosen?.get(index), cats) ?? resolvedCat(items[index]?.catId, cats);
   return (
     <>
       {shown.map((item, index) => (
@@ -110,7 +127,7 @@ export function ReceiptItems({
         <ItemRow
           key={`${index}-${item.name}-${item.totalCents}`}
           name={item.name}
-          catId={resolvedCat(item.catId, cats)}
+          catId={catOf(index)}
           discount={item.discountCents ? [money(item.discountCents), item.discountLabel].filter(Boolean).join(' · ') : ''}
           qty={formatQty(item, lang)}
           amount={money(item.totalCents)}
