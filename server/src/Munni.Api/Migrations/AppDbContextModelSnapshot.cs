@@ -981,6 +981,51 @@ namespace Munni.Api.Migrations
                     b.ToTable("UserDevices");
                 });
 
+            modelBuilder.Entity("Munni.Api.Events.EventSpace", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("EventId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("EventSpaces");
+                });
+
+            modelBuilder.Entity("Munni.Api.Events.SpaceEventLink", b =>
+                {
+                    b.Property<string>("SpaceId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("EventSpaceId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid?>("AttachedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("SpaceId", "EventSpaceId");
+
+                    b.HasIndex("EventSpaceId");
+
+                    b.ToTable("SpaceEventLinks");
+                });
+
             modelBuilder.Entity("Munni.Api.Lab.LabRetentionRun", b =>
                 {
                     b.Property<string>("Id")

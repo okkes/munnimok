@@ -23,6 +23,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<AccountSource> AccountSources => Set<AccountSource>();
     public DbSet<SpaceAccountLink> SpaceAccountLinks => Set<SpaceAccountLink>();
     public DbSet<SpaceStoreLink> SpaceStoreLinks => Set<SpaceStoreLink>();
+    public DbSet<Events.EventSpace> EventSpaces => Set<Events.EventSpace>();
+    public DbSet<Events.SpaceEventLink> SpaceEventLinks => Set<Events.SpaceEventLink>();
     public DbSet<AppSetting> AppSettings => Set<AppSetting>();
     public DbSet<ConnectionSyncDevice> ConnectionSyncDevices => Set<ConnectionSyncDevice>();
     public DbSet<UserDevice> UserDevices => Set<UserDevice>();
@@ -155,6 +157,19 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.SpaceId, x.FeedSpaceId }).IsUnique();
             e.HasIndex(x => x.FeedSpaceId);
+        });
+        modelBuilder.Entity<Events.EventSpace>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasMaxLength(64);
+            e.Property(x => x.EventId).HasMaxLength(128);
+        });
+        modelBuilder.Entity<Events.SpaceEventLink>(e =>
+        {
+            e.HasKey(x => new { x.SpaceId, x.EventSpaceId });
+            e.Property(x => x.SpaceId).HasMaxLength(64);
+            e.Property(x => x.EventSpaceId).HasMaxLength(64);
+            e.HasIndex(x => x.EventSpaceId);
         });
         modelBuilder.Entity<AppSetting>(e => e.HasKey(x => x.Key));
         modelBuilder.Entity<ConnectionSyncDevice>(e =>
