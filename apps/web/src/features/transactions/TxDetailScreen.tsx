@@ -12,6 +12,8 @@ import { EventPickList } from '@/features/events/EventPickList';
 import { useRecurringOps, useRecurrings } from '@/application/recurring';
 import { canBeRecurringCost } from '@/domain/recurring';
 import { useEvents } from '@/application/events';
+import { setUnitEvent } from '@/application/eventAttach';
+import { wholeUnit } from '@/domain/eventClaims';
 import { RecurringVisual } from '@/features/recurring/RecurringVisual';
 import { LOCALES, useLang } from '@/i18n';
 import type { TFunc } from '@/i18n';
@@ -2032,6 +2034,12 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   const multiPart = parts.length > 1;
   // pickers list archived events too, labelled, after the active ones (#537)
   const activeEventsList = events ?? [];
+  // the event row is a whole payment's: into an event or out of it with its claims, so a shared event's spaces follow
+  const setTxEvent = (eventId: string | null) => {
+    const unit = wholeUnit(tx);
+    if (!unit) return;
+    void setUnitEvent(repo, tx, unit.key, eventId).then(() => logActivity(store, repo, spaceId, 'txLink', txTitle(tx)));
+  };
   const activeRecsList = (recurrings ?? []).filter((r) => r.active === 1);
   const stageComplete = stagedSplitComplete(splitStage);
   const unsplitFallbackCat = primaryCatId(parts) ?? tx.catId ?? UNCATEGORIZED_ID;
@@ -2651,7 +2659,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
           <button
             data-testid="tx-event-none"
             onClick={() => {
-              void transform(tx, { eventId: '' }, 'txLink');
+              setTxEvent(null);
               setEventOpen(false);
             }}
             className="m-tap flex w-full items-center gap-3 border-b border-line-2 px-1 py-3 text-left text-[14px] text-ink-2"
@@ -2665,7 +2673,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
             selectedId={tx.eventId}
             testIdPrefix="tx-event-"
             onPick={(id) => {
-              void transform(tx, { eventId: id }, 'txLink');
+              setTxEvent(id);
               setEventOpen(false);
             }}
           />
@@ -2686,7 +2694,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
       {eventCreating && (
         <EventFormSheet
           initial="new"
-          onSaved={(id) => void transform(tx, { eventId: id }, 'txLink')}
+          onSaved={(id) => setTxEvent(id)}
           onClose={() => setEventCreating(false)}
         />
       )}

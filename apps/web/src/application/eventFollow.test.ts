@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DexieBackend } from '@/db/backend';
-import { writeTxTransform } from '@/db/joined';
+import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import { Repo } from '@/db/repo';
 import { MunniDB } from '@/db/schema';
 import type { OutboxRow } from '@/db/types';
@@ -10,6 +10,7 @@ import { eventScopeId, eventSpaceId, eventTxId } from '@/domain/eventIds';
 import { accountLinkId, txMetaId } from '@/domain/feedIds';
 import { cursorKey } from '@/sync/drain';
 import { HlcClock } from '@/sync/hlc';
+import { setUnitEvent, setUnitsEvent } from './eventAttach';
 import { followEvents, followEventsAfterSync } from './eventFollow';
 import { saveEvent, shareEvent } from './eventStore';
 
@@ -236,6 +237,53 @@ describe('the spaces of a shared event follow each other', () => {
     await d.repo.upsert('space', FAMILY, FAMILY, { name: 'The Family' });
     await followEvents(d.store, d.repo.upkeep());
     expect((await d.store.get('eventSpace', eventSpaceId(E, FAMILY)))?.spaceName).toBe('The Family');
+  });
+
+  it('attached from a screen, the payment, its claim and the other space on the device move in one step', async () => {
+    const d = await device([HOME, FAMILY]);
+    const tx = (await visibleTransactions(d.store, HOME)).find((row) => row.id === BOAT)!;
+    tick();
+    expect(await setUnitEvent(d.repo, tx, WHOLE, E)).toBe(1);
+    expect((await meta(d, HOME))?.eventId).toBe(E);
+    expect((await claimOf(d, HOME))?.deleted).toBe(0);
+    expect((await meta(d, FAMILY))?.eventId).toBe(E);
+
+    // taken out of it in Family, it leaves Home as well
+    const theirs = (await visibleTransactions(d.store, FAMILY)).find((row) => row.id === BOAT)!;
+    tick();
+    await setUnitEvent(d.repo, theirs, WHOLE, null);
+    expect((await meta(d, FAMILY))?.eventId).toBe('');
+    expect((await meta(d, HOME))?.eventId).toBe('');
+    expect((await claimOf(d, HOME))?.deleted).toBe(1);
+    expect((await claimOf(d, FAMILY))?.deleted).toBe(1);
+  });
+
+  it('moved to another event in one space, the payment stays in the shared event of the other space', async () => {
+    const d = await device([HOME, FAMILY]);
+    await saveEvent(d.repo, HOME, 'ev-other', { name: 'Birthday' });
+    tick();
+    await setUnitEvent(d.repo, (await visibleTransactions(d.store, HOME)).find((row) => row.id === BOAT)!, WHOLE, E);
+    tick();
+    await setUnitEvent(d.repo, (await visibleTransactions(d.store, HOME)).find((row) => row.id === BOAT)!, WHOLE, 'ev-other');
+    expect((await meta(d, HOME))?.eventId).toBe('ev-other');
+    expect((await claimOf(d, HOME))?.deleted).toBe(1);
+    expect((await meta(d, FAMILY))?.eventId).toBe(E);
+    expect((await claimOf(d, FAMILY))?.deleted).toBe(0);
+  });
+
+  it('picked parts of a split payment go in one write, each with a claim of its own; the space’s stored parts are written, not the view’s', async () => {
+    const d = await device([HOME, FAMILY]);
+    await attach(d, HOME, null, [{ amount: 6_000, inEvent: false }, { amount: 4_000, inEvent: false }]);
+    const tx = (await visibleTransactions(d.store, HOME)).find((row) => row.id === BOAT)!;
+    expect(await setUnitsEvent(d.repo, [{ tx, keys: ['6000#0', '4000#0'] }], E)).toBe(2);
+    expect((await meta(d, HOME))?.splits).toEqual([
+      { id: 'p0', catId: 'restaurants', amountCents: 6_000, eventId: E },
+      { id: 'p1', catId: 'restaurants', amountCents: 4_000, eventId: E },
+    ]);
+    expect((await claimOf(d, HOME, '6000#0'))?.deleted).toBe(0);
+    expect((await claimOf(d, HOME, '4000#0'))?.deleted).toBe(0);
+    // Family shows the payment unsplit: held from Home in a different split, it is left as it is
+    expect(await meta(d, FAMILY)).toBeUndefined();
   });
 
   it('after a sync round the pass runs only when something was pulled since its last run', async () => {
