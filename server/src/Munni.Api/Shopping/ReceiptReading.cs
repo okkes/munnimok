@@ -5,8 +5,6 @@ using System.Text.Json.Serialization;
 
 namespace Munni.Api.Shopping;
 
-public sealed record ReadCategory(string Id, string Name);
-
 public sealed record ReceiptPhoto(byte[] Bytes, string MediaType);
 
 /// <summary>What a reader says a discount takes off: <c>Scope</c> lines (<c>Lines</c> are places in the same answer),
@@ -55,25 +53,13 @@ public interface IReceiptReader
     /// <summary>The reader's answers for the asked lines of a receipt it sees whole; null when it gave no usable answer
     /// (a refusal, an answer cut off or unreadable).</summary>
     Task<ReaderLines?> AnswerLinesAsync(ReceiptContext receipt, IReadOnlyList<int> asked, ReaderCatalog catalog, string? model, CancellationToken ct);
-
-    /// #648: the lines of receipts a shop handed over carry no category — a category id per name, in the order given
-    /// (null where none fits, an empty id where the provider said nothing); null when the provider gave no usable answer
-    Task<IReadOnlyList<string?>?> CategoriseAsync(string? merchant, IReadOnlyList<string> names, IReadOnlyList<ReadCategory> categories, string? model, CancellationToken ct);
 }
-
-/// <summary>A category per name asked about, or null; <c>Unanswered</c> holds the lines whose answer was no id the app
-/// offered — asked again later, where a null is the reader's "none fits".</summary>
-public sealed record CheckedCategories(IReadOnlyList<string?> Ids, IReadOnlyList<int> Unanswered);
 
 /// <summary>A read line as the app gets it. <c>Result</c> is cat, none, na or failed; <c>Key</c> the reader's key when
 /// cat; <c>OffLines</c> / <c>OffReceipt</c> what a discount takes off (neither: not known).</summary>
 public sealed record ReceiptLine(
     string Name, decimal Quantity, string? Unit, int UnitCents, int TotalCents, string Kind,
-    string Result, string? Key, IReadOnlyList<int>? OffLines = null, bool OffReceipt = false)
-{
-    /// <summary>An app that does not read <c>Key</c> yet finds the category where it always did.</summary>
-    public string? CategoryId => Key;
-}
+    string Result, string? Key, IReadOnlyList<int>? OffLines = null, bool OffReceipt = false);
 
 /// <summary>The receipt the app gets back. <c>Reconciled</c>: the lines add up to the total. <c>Catalog</c>: the
 /// version of the reader's list the lines were answered against.</summary>
@@ -156,17 +142,6 @@ public static class ReceiptReadCheck
     private const string Fee = "fee";
     private static readonly string[] Kinds = [Item, Discount, Deposit, Fee];
     private static readonly string[] Units = ["kg", "g", "l", "ml"];
-
-    /// <summary>A category per name the app asked about: an id the app does not know is no answer, and an answer of
-    /// another length counts for nothing.</summary>
-    public static CheckedCategories? Categories(IReadOnlyList<string?>? answer, int asked, IReadOnlyList<ReadCategory> categories)
-    {
-        if (answer is null || answer.Count != asked) return null;
-        var known = categories.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
-        var unanswered = Enumerable.Range(0, asked).Where(line => answer[line] is { } id && !known.Contains(id)).ToList();
-        // an older app reads only the ids: there an unanswered line is still a null, as it always was
-        return new CheckedCategories(answer.Select(id => id is not null && known.Contains(id) ? id : null).ToList(), unanswered);
-    }
 
     public static ReceiptReadResult? Normalize(ReadReceipt? read, ReaderCatalog catalog)
     {

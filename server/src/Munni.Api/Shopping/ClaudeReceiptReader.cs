@@ -96,47 +96,6 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
 
     private sealed record LinesAnswer([property: JsonPropertyName("lines")] List<LinesAnswerLine>? Lines);
 
-    private const string CategoriseInstructions =
-        """
-        You are given the names of the lines of shop receipts, numbered from 0, with the shop they come from, and a list of categories. For every line return the id of the category that fits it best.
-
-        - The category list is grouped by main category. An entry named "Main › Sub" is one of that main's subcategories; an entry named with a main's name alone stands for that main as a whole. Choose the most specific subcategory that fits; when the product belongs to a main but none of its subcategories fits, choose the main's own entry.
-        - null only for a line that is not a product (a discount, a deposit, a fee, a subtotal), or for a product that no main fits either. One exception: a tip, or the service charge of a café, a bar or a restaurant, is "tips" when the list has that id.
-        - Copy an id exactly as the list writes it: an id that is not in the list counts as no category.
-        - A line name is the shop's own print: often short, upper case or abbreviated, sometimes a brand alone. Categorise the product it stands for; a brand alone by what that brand mostly sells.
-        - Return exactly one entry per line, in the order given, with the line's number as index.
-        - The kind of shop decides between categories that fit the same product. What a supermarket, a market, a bakery, a butcher, a liquor shop or any other shop sells to take home belongs to the groceries main ("groceries" is that main as a whole; the ids of its subcategories mostly start with "grocery"). What a café, a bar, a restaurant, a canteen or a takeaway serves belongs to the eating-out main ("consumptionOther" is that main as a whole; its subcategories include "breakfast", "sweets", "restaurants", "takeout", "lunchWork", "coffee" and "alcohol").
-        """;
-
-    private static readonly Dictionary<string, JsonElement> CategoriseSchema = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
-        """
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["lines"],
-          "properties": {
-            "lines": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["index", "category_id"],
-                "properties": {
-                  "index": { "type": "integer" },
-                  "category_id": { "type": ["string", "null"] }
-                }
-              }
-            }
-          }
-        }
-        """)!;
-
-    private sealed record CategorisedLine(
-        [property: JsonPropertyName("index")] int? Index,
-        [property: JsonPropertyName("category_id")] string? CategoryId);
-
-    private sealed record Categorised([property: JsonPropertyName("lines")] List<CategorisedLine>? Lines);
-
     public string Provider => "anthropic";
 
     public string DefaultModel => Model;
@@ -224,42 +183,6 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
         return (json.ToString(), answeredBy);
     }
 
-    public async Task<IReadOnlyList<string?>?> CategoriseAsync(string? merchant, IReadOnlyList<string> names, IReadOnlyList<ReadCategory> categories, string? model, CancellationToken ct)
-    {
-        var chosen = string.IsNullOrWhiteSpace(model) ? Model : model;
-        var fallback = FallbackModels.Contains(chosen);
-        var response = await client.Beta.Messages.Create(
-            new MessageCreateParams
-            {
-                Model = chosen,
-                MaxTokens = 16000,
-                System = CategoriseInstructions,
-                Betas = fallback ? [FallbackBeta] : null,
-                Fallbacks = fallback ? (BetaFallbacksParam)new Default() : null,
-                OutputConfig = new BetaOutputConfig { Effort = Effort.Low, Format = new BetaJsonOutputFormat { Schema = CategoriseSchema } },
-                Messages =
-                [
-                    new BetaUserMessageParam
-                    {
-                        Content = new List<BetaContentBlockParam>
-                        {
-                            new BetaTextBlockParam { Text = LineList(merchant, names) },
-                            new BetaTextBlockParam { Text = CategoryList(categories) },
-                        },
-                    },
-                ],
-            },
-            cancellationToken: ct);
-
-        if (response.StopReason == "refusal" || response.StopReason == "max_tokens") return null;
-        var json = new StringBuilder();
-        foreach (var block in response.Content)
-        {
-            if (block.TryPickText(out var text)) json.Append(text.Text);
-        }
-        return ParseCategories(json.ToString(), names.Count);
-    }
-
     internal static string PartLabel(int index, int count) => $"Part {index + 1} of {count} of the receipt:";
 
     /// <summary>The receipt as the model reads it: every line, with the ones answered before as context and the ones
@@ -293,43 +216,6 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
     }
 
     private static string Amount(int? cents) => cents is { } value ? (value / 100m).ToString("0.00", CultureInfo.InvariantCulture) : string.Empty;
-
-    internal static string LineList(string? merchant, IReadOnlyList<string> names)
-    {
-        var list = new StringBuilder("Shop: ").Append(string.IsNullOrWhiteSpace(merchant) ? "unknown" : merchant).Append("\nLines (number — name):\n");
-        for (var index = 0; index < names.Count; index++) list.Append(index).Append(" — ").Append(names[index]).Append('\n');
-        return list.ToString();
-    }
-
-    /// <summary>The answer laid out by line number: a number it does not name gets an empty id, which is no answer
-    /// (null is its "none fits"); one out of range is ignored.</summary>
-    internal static IReadOnlyList<string?>? ParseCategories(string json, int asked)
-    {
-        try
-        {
-            var answer = JsonSerializer.Deserialize<Categorised>(json);
-            if (answer?.Lines is null) return null;
-            var byLine = new string?[asked];
-            Array.Fill(byLine, string.Empty);
-            foreach (var line in answer.Lines)
-            {
-                if (line.Index is { } index and >= 0 && index < asked) byLine[index] = line.CategoryId;
-            }
-            return byLine;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
-    internal static string CategoryList(IReadOnlyList<ReadCategory> categories)
-    {
-        if (categories.Count == 0) return "There is no category list: every category_id is null.";
-        var list = new StringBuilder("Categories (id — name):\n");
-        foreach (var category in categories) list.Append("- ").Append(category.Id).Append(" — ").Append(category.Name).Append('\n');
-        return list.ToString();
-    }
 
     /// <summary>What every answered line carries: the category an enum of the list's keys, so the model cannot name
     /// another; line numbers stay plain integers, as a schema of its own per receipt would be compiled anew each time.</summary>
