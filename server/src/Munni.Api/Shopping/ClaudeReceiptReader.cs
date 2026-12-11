@@ -8,7 +8,7 @@ using Anthropic.Models.Beta.Messages;
 namespace Munni.Api.Shopping;
 
 // nothing here decides about money: the API checks every figure afterwards (ReceiptReadCheck) (#567)
-public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeReceiptReader> log) : IReceiptReader
+public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeReceiptReader> log, ReaderUsage tally) : IReceiptReader
 {
     public const string Model = "claude-opus-5-5";
     private const string FallbackBeta = "server-side-fallback-2026-07-01";
@@ -209,6 +209,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
             "receipt reader {Route}: stop {Stop}, input {Input}, cache read {CacheRead}, cache write {CacheWrite}, output {Output}",
             route, response.StopReason?.Raw(), usage.InputTokens, usage.CacheReadInputTokens ?? 0, usage.CacheCreationInputTokens ?? 0, usage.OutputTokens);
         var answeredBy = response.Model.Raw();
+        tally.Add(route, answeredBy, usage.InputTokens, usage.CacheReadInputTokens ?? 0, usage.CacheCreationInputTokens ?? 0, usage.OutputTokens);
 
         // declined, or cut off before the JSON closed: no answer to give
         if (response.StopReason == "refusal" || response.StopReason == "max_tokens") return (null, answeredBy);

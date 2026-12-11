@@ -511,3 +511,30 @@ public sealed class ReceiptReadCounts(TimeProvider time)
         _today.AddOrUpdate(key, 0, (_, used) => Math.Max(0, used - 1));
     }
 }
+
+/// <summary>What one route asked of one model since the API started, in requests and tokens.</summary>
+public sealed record ReaderUse(string Route, string Model, long Requests, long InputTokens, long CacheReadTokens, long CacheWriteTokens, long OutputTokens);
+
+/// the operator's only way to see whether the cached part of the prompt is reused; kept in memory, so a restart starts
+/// it afresh, and holding counts only — never what a receipt says or who sent it
+public sealed class ReaderUsage
+{
+    private readonly ConcurrentDictionary<(string Route, string Model), ReaderUse> _used = new();
+
+    /// <summary>One answer the provider gave, by the model that gave it: a refusal or a cut-off answer was paid for too.</summary>
+    public void Add(string route, string model, long input, long cacheRead, long cacheWrite, long output) =>
+        _used.AddOrUpdate(
+            (route, model),
+            _ => new ReaderUse(route, model, 1, input, cacheRead, cacheWrite, output),
+            (_, so) => so with
+            {
+                Requests = so.Requests + 1,
+                InputTokens = so.InputTokens + input,
+                CacheReadTokens = so.CacheReadTokens + cacheRead,
+                CacheWriteTokens = so.CacheWriteTokens + cacheWrite,
+                OutputTokens = so.OutputTokens + output,
+            });
+
+    public IReadOnlyList<ReaderUse> Rows() =>
+        _used.Values.OrderBy(use => use.Route, StringComparer.Ordinal).ThenBy(use => use.Model, StringComparer.Ordinal).ToList();
+}

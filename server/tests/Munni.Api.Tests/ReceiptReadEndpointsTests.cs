@@ -641,8 +641,9 @@ public class ReceiptReadEndpointsTests
             Lines.Add(formatter(state, exception));
     }
 
-    /// <summary>Stands in for the provider: keeps every request as sent and answers with the given text.</summary>
-    private sealed class RecordingProvider(string answer, string stop = "end_turn") : HttpMessageHandler
+    /// <summary>Stands in for the provider: keeps every request as sent and answers with the given text, as the given
+    /// model; away, it answers nothing at all.</summary>
+    private sealed class RecordingProvider(string answer, string stop = "end_turn", string model = "claude-opus-5-5", bool away = false) : HttpMessageHandler
     {
         public List<JsonElement> Bodies { get; } = [];
 
@@ -650,6 +651,7 @@ public class ReceiptReadEndpointsTests
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            if (away) throw new HttpRequestException("the provider is away");
             Bodies.Add(JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken)).RootElement.Clone());
             if (request.Headers.TryGetValues("anthropic-beta", out var betas)) Betas.AddRange(betas);
             var reply = new
@@ -657,22 +659,67 @@ public class ReceiptReadEndpointsTests
                 id = "msg_test",
                 type = "message",
                 role = "assistant",
-                model = "claude-opus-5-5",
+                model,
                 content = new[] { new { type = "text", text = answer } },
                 stop_reason = stop,
                 stop_sequence = (string?)null,
-                usage = new { input_tokens = 812, output_tokens = 64, cache_read_input_tokens = 2048, cache_creation_input_tokens = 0 },
+                usage = new { input_tokens = 812, output_tokens = 64, cache_read_input_tokens = 2048, cache_creation_input_tokens = 256 },
             };
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(reply) };
         }
     }
 
-    private static (ClaudeReceiptReader Reader, RecordingProvider Provider, CapturingLogger Log) Reader(string answer, string stop = "end_turn")
+    private static (ClaudeReceiptReader Reader, RecordingProvider Provider, CapturingLogger Log) Reader(
+        string answer, string stop = "end_turn", ReaderUsage? usage = null, string model = "claude-opus-5-5", bool away = false)
     {
-        var provider = new RecordingProvider(answer, stop);
+        var provider = new RecordingProvider(answer, stop, model, away);
         var log = new CapturingLogger();
         var client = new Anthropic.AnthropicClient { ApiKey = "test-key", HttpClient = new HttpClient(provider), BaseUrl = "https://reader.test", MaxRetries = 0 };
-        return (new ClaudeReceiptReader(client, log), provider, log);
+        return (new ClaudeReceiptReader(client, log, usage ?? new ReaderUsage()), provider, log);
+    }
+
+    private const string EmptyRead = """{"merchant":"Shop","date":null,"time":null,"receipt_number":null,"currency":null,"total_cents":129,"lines":[]}""";
+
+    /// <summary>The operator's view of what the reader used since the API started, so the live check can see whether
+    /// the cached part of the prompt is read back: per route and per model that answered, a failed call adds nothing.</summary>
+    [Fact]
+    public async Task What_the_reader_used_adds_up_per_route_and_per_model_that_answered()
+    {
+        var usage = new ReaderUsage();
+        var (opus, _, _) = Reader(EmptyRead, usage: usage);
+        var (fallback, _, _) = Reader("""{"lines":[]}""", usage: usage, model: "claude-opus-4-8");
+        var (away, _, _) = Reader(EmptyRead, usage: usage, away: true);
+        ReceiptPhoto[] photo = [new([1], "image/jpeg")];
+
+        await opus.ReadAsync(photo, Catalog, null, CancellationToken.None);
+        await opus.ReadAsync(photo, Catalog, null, CancellationToken.None);
+        await opus.AnswerLinesAsync(Basket, AskedLines, Catalog, null, CancellationToken.None);
+        await fallback.AnswerLinesAsync(Basket, AskedLines, Catalog, null, CancellationToken.None);
+        await Assert.ThrowsAnyAsync<Exception>(() => away.ReadAsync(photo, Catalog, null, CancellationToken.None));
+
+        Assert.Equal(
+            [
+                new ReaderUse("lines", "claude-opus-4-8", 1, 812, 2048, 256, 64),
+                new ReaderUse("lines", "claude-opus-5-5", 1, 812, 2048, 256, 64),
+                new ReaderUse("read", "claude-opus-5-5", 2, 1624, 4096, 512, 128),
+            ],
+            usage.Rows());
+    }
+
+    [Fact]
+    public async Task The_reading_page_lists_what_the_reader_used()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        var admin = ClientFor(factory, "the-admin", "admin");
+        Assert.Equal(0, (await admin.GetFromJsonAsync<JsonElement>("/admin/receipt-reading")).GetProperty("usage").GetArrayLength());
+
+        factory.Services.GetRequiredService<ReaderUsage>().Add("lines", "claude-opus-5-5", 812, 2048, 256, 64);
+        var row = Assert.Single((await admin.GetFromJsonAsync<JsonElement>("/admin/receipt-reading")).GetProperty("usage").EnumerateArray());
+
+        Assert.Equal(
+            ("lines", "claude-opus-5-5", 1L, 812L, 2048L, 256L, 64L),
+            (row.GetProperty("route").GetString(), row.GetProperty("model").GetString(), row.GetProperty("requests").GetInt64(), row.GetProperty("inputTokens").GetInt64(),
+                row.GetProperty("cacheReadTokens").GetInt64(), row.GetProperty("cacheWriteTokens").GetInt64(), row.GetProperty("outputTokens").GetInt64()));
     }
 
     private static readonly ReceiptContext Basket = new(
