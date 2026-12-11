@@ -37,7 +37,10 @@ export async function includedFeeds(store: StorageBackend, spaceId: string): Pro
 
 /** a receipt as it is shown and filed by: each line carries the reader's key for it, the same in every space (what a
  *  space makes of the key is its own catalogue's business); in memory only, never written back */
-export const shownReceipt = (receipt: ReceiptRow): ReceiptRow => (receipt.items ? { ...receipt, items: answeredItems(receipt) } : receipt);
+export function shownReceipt(receipt: ReceiptRow): ReceiptRow {
+  const items = answeredItems(receipt);
+  return items === receipt.items ? receipt : { ...receipt, items: items && [...items] };
+}
 
 /** every receipt a space may put on a payment: its own and those of the feeds it reads; newest first */
 export async function receiptsInSpace(store: StorageBackend, spaceId: string): Promise<ReceiptRow[]> {

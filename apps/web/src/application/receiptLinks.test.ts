@@ -19,6 +19,7 @@ import {
   receiptsInSpace,
   rejectProposal,
   releaseLink,
+  shownReceipt,
   spaceReceipts,
   writeProposedLink,
   writeReceiptLink,
@@ -230,5 +231,12 @@ describe('one receipt seen from two spaces', () => {
     expect(here.picks).toEqual({ [`pay-${SPACE}`]: [{ line: 1, catId: 'c-own-bakery', amountCents: 1299 }] });
     expect(there.picks).toBeUndefined();
     expect((await backend.get('receipt', RECEIPT))?.items).toEqual(items);
+  });
+
+  it('a receipt whose lines show nothing new is handed on as it is stored', async () => {
+    const row = await seedReceipt();
+    expect(shownReceipt(row)).toBe(row);
+    const read = { ...row, items: [{ name: 'Melk', totalCents: 129 }], lineCats: { '0': { of: lineMark({ name: 'Melk', totalCents: 129 }), s: 'none' as const, v: 'c1' } } };
+    expect(shownReceipt(read)).toBe(read);
   });
 });
