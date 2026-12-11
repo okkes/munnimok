@@ -215,6 +215,70 @@ public sealed class JumboParsingTests
         Assert.Equal(8, detail.Items.Count(i => i.Discount is null));
     }
 
+    // lineId restarts at 1 in every order (milk is line 1 of both, two different milks), so it names a place, not a
+    // product; the sku is what the line's own product details repeat
+    [Fact]
+    public void An_order_line_names_its_product_by_sku_and_never_by_its_line_number()
+    {
+        using var first = Fixture.Doc("jumbo/order-detail.json");
+        using var second = Fixture.Doc("jumbo/order-detail-90118.json");
+
+        var july20 = JumboOrders.ParseDetail(first.RootElement, Options, "EUR", "90211").Items;
+        var july13 = JumboOrders.ParseDetail(second.RootElement, Options, "EUR", "90118").Items;
+
+        Assert.Equal("108234", july20[0].ProductId);
+        Assert.Equal("108231", july13[0].ProductId);
+        Assert.Equal(
+            ["108234", "112901", "130445", "140012", "150778", "160221", "170998"],
+            july20.Where(i => i.ProductId is not null).Select(i => i.ProductId));
+
+        // the deposit and the fee are no product of the order
+        Assert.Null(Assert.Single(july20, i => i.Name == "Statiegeld fles").ProductId);
+        Assert.Null(Assert.Single(july20, i => i.Name == "SMALL_ORDER_FEE").ProductId);
+    }
+
+    [Fact]
+    public void A_sku_outside_the_id_rule_leaves_the_line_without_a_product()
+    {
+        var root = Fixture.Object("jumbo/order-detail.json");
+        root["data"]!["order"]!["items"]![0]!["sku"] = "108 234";
+
+        using var document = Fixture.Reparse(root);
+        var milk = JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90211").Items[0];
+
+        Assert.Null(milk.ProductId);
+        Assert.Equal(258, milk.Total.Value);
+    }
+
+    [Fact]
+    public void A_line_sold_by_the_kilo_states_kg_with_the_weight_as_its_quantity()
+    {
+        using var document = Fixture.Doc("jumbo/order-detail-90118.json");
+        var items = JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90118").Items;
+
+        var apples = Assert.Single(items, i => i.Name == "Jumbo Elstar Appels 1kg");
+        Assert.Equal(QuantityUnits.Kilogram, apples.QuantityUnit);
+        Assert.Equal(1m, apples.Quantity);
+        Assert.Equal(950, apples.UnitPrice?.Value);
+
+        // PIECE is a count, which is no unit at all
+        Assert.Null(Assert.Single(items, i => i.Name == "Jumbo Volle Melk 1L").QuantityUnit);
+    }
+
+    // the weight must be the quantity itself: 1.25 kg at 9,50 is not the 9,50 charged, so the line says nothing
+    [Fact]
+    public void A_kilo_line_whose_quantity_does_not_give_its_total_states_no_unit()
+    {
+        var root = Fixture.Object("jumbo/order-detail-90118.json");
+        root["data"]!["order"]!["items"]![1]!["quantity"] = 1.25;
+
+        using var document = Fixture.Reparse(root);
+        var apples = JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90118").Items[1];
+
+        Assert.Equal(1.25m, apples.Quantity);
+        Assert.Null(apples.QuantityUnit);
+    }
+
     [Fact]
     public void The_order_lines_reconcile_against_the_list_s_stated_total()
     {
