@@ -139,6 +139,7 @@ public static class FeedDeletion
         await AccountSourceBook.ForgetFeedAsync(db, feedSpaceId, CancellationToken.None);
 
         db.EntityRows.RemoveRange(await db.EntityRows.Where(r => r.SpaceId == feedSpaceId).ToListAsync());
+        await Shopping.ReceiptProvenances.ForgetSpaceAsync(db, feedSpaceId);
         db.SyncOps.RemoveRange(await db.SyncOps.Where(o => o.SpaceId == feedSpaceId).ToListAsync());
         db.SpaceMembers.RemoveRange(await db.SpaceMembers.Where(m => m.SpaceId == feedSpaceId).ToListAsync());
         var space = await db.Spaces.FindAsync(feedSpaceId);

@@ -26,8 +26,9 @@ public sealed record ReadReceipt(string? Merchant, string? Date, string? Currenc
 public sealed record LineAnswer(int? Line, string? Result, string? Category, ReadRelation? DiscountOf);
 
 /// <summary>A stored line as the reader is shown it. <c>Kind</c> is item, fee, deposit, discount, adjustment or
-/// unattributed — a shop's negative line without a kind reads as a discount.</summary>
-public sealed record ReceiptContextLine(int Line, string Kind, string Name, decimal? Quantity, string? Unit, int? UnitCents, int TotalCents, int? DiscountCents);
+/// unattributed — a shop's negative line without a kind reads as a discount. <c>ProductId</c> is the shop's id of the
+/// product, kept from the reader.</summary>
+public sealed record ReceiptContextLine(int Line, string Kind, string Name, decimal? Quantity, string? Unit, int? UnitCents, int TotalCents, int? DiscountCents, string? ProductId = null);
 
 /// <summary>A line answered before, shown as context: a key, no_matching_category or not_applicable.</summary>
 public sealed record AnsweredLine(int Line, string Said);
@@ -36,6 +37,9 @@ public sealed record AnsweredLine(int Line, string Said);
 public sealed record ReceiptContext(
     string? Merchant, string? Date, string? Time, string? Currency, int TotalCents, bool LinesAddUp,
     IReadOnlyList<ReceiptContextLine> Lines, IReadOnlyList<AnsweredLine> Answered);
+
+/// <summary>The reader's answers for a receipt's lines, and the model that gave them (a fallback may have).</summary>
+public sealed record ReaderLines(IReadOnlyList<LineAnswer> Lines, string Model);
 
 /// null: the reader could not read the photos (a refusal, an answer that is no receipt, a provider that is away)
 public interface IReceiptReader
@@ -49,7 +53,7 @@ public interface IReceiptReader
 
     /// <summary>The reader's answers for the asked lines of a receipt it sees whole; null when it gave no usable answer
     /// (a refusal, an answer cut off or unreadable).</summary>
-    Task<IReadOnlyList<LineAnswer>?> AnswerLinesAsync(ReceiptContext receipt, IReadOnlyList<int> asked, ReaderCatalog catalog, string? model, CancellationToken ct);
+    Task<ReaderLines?> AnswerLinesAsync(ReceiptContext receipt, IReadOnlyList<int> asked, ReaderCatalog catalog, string? model, CancellationToken ct);
 
     /// #648: the lines of receipts a shop handed over carry no category — a category id per name, in the order given
     /// (null where none fits, an empty id where the provider said nothing); null when the provider gave no usable answer
@@ -225,9 +229,9 @@ public static class ReceiptReadCheck
     public static bool IsTakingOff(ReceiptContextLine line) =>
         line.Kind is Discount or "adjustment" || (line.Kind is "unattributed" && line.TotalCents < 0);
 
-    private static bool IsProduct(ReceiptContextLine line) => line.Kind == Item && line.TotalCents > 0;
+    public static bool IsProduct(ReceiptContextLine line) => line.Kind == Item && line.TotalCents > 0;
 
-    private static string? UnitOf(string? unit) => Units.Contains(unit) ? unit : null;
+    public static string? UnitOf(string? unit) => Units.Contains(unit) ? unit : null;
 
     internal static string? Text(string? value, int max)
     {
@@ -261,8 +265,8 @@ public static class ReceiptReadCheck
 }
 
 /// <summary>A stored receipt's lines and what the reader said of them before (<c>lineCats</c>, written by the device):
-/// which lines still want an answer under the current list.</summary>
-public sealed record StoredReceipt(ReceiptContext Context, IReadOnlyList<int> Open)
+/// which lines still want an answer under the current list. <c>Source</c>: the shop that handed it over, or photo.</summary>
+public sealed record StoredReceipt(ReceiptContext Context, IReadOnlyList<int> Open, string? Source = null)
 {
     /// <summary>The lines a call asks: the ones named that the receipt has, else every open one; at most
     /// <see cref="ReceiptLineCats.MostAskedPerCall"/>, <c>More</c> when some were left for a next call.</summary>
@@ -286,9 +290,10 @@ public static class ReceiptLineCats
 
     /// <summary>What a line's answer was said for: FNV-1a over the UTF-16 code units of name and amount, the device's
     /// own <c>lineMark</c> — a line the shop rewrote since reads as not asked.</summary>
-    public static string Mark(string name, int totalCents)
+    public static string Mark(string name, int totalCents) => Hash(name + "\u0001" + totalCents.ToString(CultureInfo.InvariantCulture));
+
+    public static string Hash(string text)
     {
-        var text = name + "\u0001" + totalCents.ToString(CultureInfo.InvariantCulture);
         var hash = 0x811c9dc5u;
         unchecked
         {
@@ -343,7 +348,7 @@ public static class ReceiptLineCats
         var context = new ReceiptContext(
             ReceiptReadCheck.Text(row?.Merchant, 80), row?.Date, row?.Time, row?.Currency, total,
             row?.Reconciled != false && Math.Abs(sum - total) <= 1, lines, answered);
-        return new StoredReceipt(context, open);
+        return new StoredReceipt(context, open, row?.Source);
     }
 
     /// <summary>A stored answer that no longer holds: its key left the list, its "none fits" or its failure was said
@@ -370,10 +375,11 @@ public static class ReceiptLineCats
         var total = item.TotalCents ?? 0;
         var kind = item.Kind ?? (total < 0 ? ReceiptReadCheck.Discount : ReceiptReadCheck.Item);
         return new ReceiptContextLine(place, kind, ReceiptReadCheck.Text(item.Name, ReceiptReadCheck.MaxNameLength) ?? string.Empty,
-            item.Qty, item.Unit, item.UnitCents, total, item.DiscountCents);
+            item.Qty, item.Unit, item.UnitCents, total, item.DiscountCents, item.ProductId);
     }
 
     private sealed record Row(
+        [property: JsonPropertyName("source")] string? Source,
         [property: JsonPropertyName("merchant")] string? Merchant,
         [property: JsonPropertyName("date")] string? Date,
         [property: JsonPropertyName("time")] string? Time,
@@ -390,7 +396,8 @@ public static class ReceiptLineCats
         [property: JsonPropertyName("unitCents")] int? UnitCents,
         [property: JsonPropertyName("totalCents")] int? TotalCents,
         [property: JsonPropertyName("discountCents")] int? DiscountCents,
-        [property: JsonPropertyName("kind")] string? Kind);
+        [property: JsonPropertyName("kind")] string? Kind,
+        [property: JsonPropertyName("productId")] string? ProductId);
 
     private sealed record RowLineCat(
         [property: JsonPropertyName("of")] string? Of,

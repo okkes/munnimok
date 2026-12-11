@@ -150,6 +150,7 @@ public sealed class AccountDeletion(
         // an event this space was the last space of goes along; the others lose the space's link by an op
         foreach (var scope in await Events.EventScopes.UnlinkSpaceAsync(db, spaceId)) await DeleteSpaceDataAsync(db, scope);
         db.EntityRows.RemoveRange(await db.EntityRows.Where(r => r.SpaceId == spaceId).ToListAsync());
+        await Shopping.ReceiptProvenances.ForgetSpaceAsync(db, spaceId);
         // an op written in this same deletion is not in the database yet
         await db.SyncOps.Where(o => o.SpaceId == spaceId).LoadAsync();
         db.SyncOps.RemoveRange(db.SyncOps.Local.Where(o => o.SpaceId == spaceId).ToList());

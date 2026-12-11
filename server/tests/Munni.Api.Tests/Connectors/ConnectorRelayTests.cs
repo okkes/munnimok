@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Munni.Api.Connectors;
 using Munni.Api.Data;
 using Munni.Api.Accounts;
+using Munni.Api.Shopping;
 
 namespace Munni.Api.Tests.Connectors;
 
@@ -181,6 +182,56 @@ public class ConnectorRelayTests(ConnectorApiFactory factory) : IClassFixture<Co
         var repeat = await SyncToTheEndAsync(client, MockStore, "conn-receipts", bundle, "2026-06-01");
         Assert.Equal(0, repeat["ingested"]!["receipts"]!.GetValue<int>());
         Assert.Equal(receipts.Count, factory.Read(db => db.EntityRows.Count(r => r.SpaceId == feedId && r.Entity == "receipt")));
+    }
+
+    /// <summary>A line keeps the shop's product id and what its quantity counts, each only as the kit's rule allows; a
+    /// line without them is written as it always was, and the fetch notes where it ran and what it wrote.</summary>
+    [Fact]
+    public async Task A_fetched_line_keeps_its_product_and_its_unit_and_the_fetch_is_noted()
+    {
+        const string sub = "receipt-ids";
+        const string connectionId = "conn-ids";
+        using var client = factory.ClientFor(sub);
+        Assert.True((await client.GetAsync("/connectors")).IsSuccessStatusCode);
+        var userId = factory.Read(db => db.Users.Single(u => u.Sub == sub).Id);
+        static JsonObject Receipt(long crumble) => JsonNode.Parse($$$"""
+            {"id":"rcp_ids","external_id":"R-IDS","purchased_at":"2026-11-03T10:15:00+01:00","total":{"value":{{{484 + crumble}}},"currency":"EUR"},
+             "items":[
+               {"name":"BANANEN","kind":"product","quantity":0.85,"total":{"value":169,"currency":"EUR"},"product_id":"  mock-p-1005 ","quantity_unit":"kg"},
+               {"name":"THEE","kind":"product","quantity":2,"total":{"value":300,"currency":"EUR"},"product_id":"tea bag 20","quantity_unit":"pieces"},
+               {"name":"KRUIMELVLAAI","kind":"product","quantity":1,"total":{"value":{{{crumble}}},"currency":"EUR"},"product_id":"{{{new string('7', 65)}}}"},
+               {"name":"STATIEGELD","kind":"deposit","total":{"value":15,"currency":"EUR"}}
+             ]}
+            """)!.AsObject();
+        async Task<ConnectorIngestCounts> FetchAsync(JsonObject receipt, string ranOn)
+        {
+            using var scope = factory.Services.CreateScope();
+            var ingest = scope.ServiceProvider.GetRequiredService<ConnectorIngest>();
+            return (await ingest.IngestAsync(new ConnectorFetch(userId, MockStore, "Mock", connectionId, ranOn), "receipt", [receipt], CancellationToken.None)).Counts;
+        }
+
+        Assert.Equal(1, (await FetchAsync(Receipt(1299), AccountSourceBook.RanOnEnvironment)).Receipts);
+
+        var feedId = ImportIds.PersonalFeedSpaceId(ImportIds.ReceiptFeedRef(connectionId), sub);
+        var receiptId = $"rcp2:{MockStore}:{connectionId}:R-IDS";
+        EntityRow Row() => factory.Read(db => db.EntityRows.Single(r => r.SpaceId == feedId && r.EntityId == receiptId));
+        var items = JsonDocument.Parse(Row().DataJson).RootElement.GetProperty("items").EnumerateArray().ToList();
+        Assert.Equal(("mock-p-1005", "kg"), (items[0].GetProperty("productId").GetString(), items[0].GetProperty("unit").GetString()));
+        // an id that is no id and a unit that is no weight or volume are left out, never repaired
+        Assert.All(items.Skip(1), line => Assert.False(line.TryGetProperty("productId", out _) || line.TryGetProperty("unit", out _)));
+        Assert.Equal(["name", "totalCents", "kind"], items[3].EnumerateObject().Select(p => p.Name));
+
+        var noted = factory.Read(db => db.ReceiptProvenances.Single(p => p.SpaceId == feedId && p.ReceiptId == receiptId));
+        Assert.Equal(AccountSourceBook.RanOnEnvironment, noted.RanOn);
+        Assert.Equal(ReceiptProvenances.ItemsStampOf(Row().FieldVersionsJson), noted.ItemsStamp);
+
+        // the same receipt again writes nothing; a changed one fetched elsewhere is noted as such
+        Assert.Equal(0, (await FetchAsync(Receipt(1299), AccountSourceBook.RanOnEnvironment)).Receipts);
+        Assert.Equal(noted.ItemsStamp, factory.Read(db => db.ReceiptProvenances.Single(p => p.ReceiptId == receiptId)).ItemsStamp);
+        Assert.Equal(1, (await FetchAsync(Receipt(1349), AccountSourceBook.RanOnOwnMachine)).Receipts);
+        var after = factory.Read(db => db.ReceiptProvenances.Single(p => p.ReceiptId == receiptId));
+        Assert.Equal((AccountSourceBook.RanOnOwnMachine, ReceiptProvenances.ItemsStampOf(Row().FieldVersionsJson)), (after.RanOn, after.ItemsStamp));
+        Assert.NotEqual(noted.ItemsStamp, after.ItemsStamp);
     }
 
     [Fact]

@@ -44,14 +44,17 @@ internal sealed class ScriptedReceiptReader : IReceiptReader
         return Task.FromResult(Answer());
     }
 
-    public Task<IReadOnlyList<LineAnswer>?> AnswerLinesAsync(ReceiptContext receipt, IReadOnlyList<int> asked, ReaderCatalog catalog, string? model, CancellationToken ct)
+    /// <summary>The model the answers name as theirs.</summary>
+    public string AnsweredBy = "scripted-model";
+
+    public Task<ReaderLines?> AnswerLinesAsync(ReceiptContext receipt, IReadOnlyList<int> asked, ReaderCatalog catalog, string? model, CancellationToken ct)
     {
         Reads++;
         LastModel = model;
         LastReceipt = receipt;
         LastAsked = asked;
         LastCatalog = catalog;
-        return Task.FromResult(Lines(receipt, asked));
+        return Task.FromResult(Lines(receipt, asked) is { } said ? new ReaderLines(said, AnsweredBy) : null);
     }
 
     public Task<IReadOnlyList<string?>?> CategoriseAsync(string? merchant, IReadOnlyList<string> names, IReadOnlyList<ReadCategory> categories, string? model, CancellationToken ct)
@@ -669,7 +672,9 @@ public class ReceiptReadEndpointsTests
 
         var answer = await reader.AnswerLinesAsync(Basket, AskedLines, Catalog, "claude-haiku-5-5", CancellationToken.None);
 
-        Assert.Equal(new LineAnswer(5, "category", "electronics", null), Assert.Single(answer!));
+        Assert.Equal(new LineAnswer(5, "category", "electronics", null), Assert.Single(answer!.Lines));
+        // the model that answered, as the provider names it, not the one asked for
+        Assert.Equal("claude-opus-5-5", answer.Model);
         var body = Assert.Single(provider.Bodies);
         Assert.Equal("claude-haiku-5-5", body.GetProperty("model").GetString());
         // a model without the provider's fallback is asked without it

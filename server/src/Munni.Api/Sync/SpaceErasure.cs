@@ -70,11 +70,13 @@ public static class SpaceErasure
         {
             // one statement per table: a space holds a hundred thousand ops, far too many to load and remove one by one
             await db.EntityRows.Where(r => r.SpaceId == spaceId).ExecuteDeleteAsync(ct);
+            await db.ReceiptProvenances.Where(p => p.SpaceId == spaceId).ExecuteDeleteAsync(ct);
             await db.SyncOps.Where(o => o.SpaceId == spaceId).ExecuteDeleteAsync(ct);
             await db.Spaces.Where(s => s.Id == spaceId).ExecuteDeleteAsync(ct);
             return;
         }
         db.EntityRows.RemoveRange(await db.EntityRows.Where(r => r.SpaceId == spaceId).ToListAsync(ct));
+        await Shopping.ReceiptProvenances.ForgetSpaceAsync(db, spaceId, ct);
         db.SyncOps.RemoveRange(await db.SyncOps.Where(o => o.SpaceId == spaceId).ToListAsync(ct));
         db.Spaces.RemoveRange(await db.Spaces.Where(s => s.Id == spaceId).ToListAsync(ct));
         await db.SaveChangesAsync(ct);

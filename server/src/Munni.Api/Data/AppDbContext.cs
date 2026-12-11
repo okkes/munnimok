@@ -45,6 +45,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<Munni.Api.Lab.LabSession> LabSessions => Set<Munni.Api.Lab.LabSession>();
 
     public DbSet<Munni.Api.Lab.LabRetentionRun> LabRetentionRuns => Set<Munni.Api.Lab.LabRetentionRun>();
+    public DbSet<Shopping.CachedProductCategory> ProductCategoryCache => Set<Shopping.CachedProductCategory>();
+    public DbSet<Shopping.ReceiptProvenance> ReceiptProvenances => Set<Shopping.ReceiptProvenance>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -218,6 +220,27 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         {
             e.HasKey(x => x.EntryId);
             e.HasIndex(x => x.SplitId);
+        });
+        modelBuilder.Entity<Shopping.CachedProductCategory>(e =>
+        {
+            e.ToTable("ProductCategoryCache");
+            e.HasKey(x => new { x.Provider, x.ProductKey, x.NameMark });
+            e.Property(x => x.Provider).HasMaxLength(Shopping.ProductCategoryCache.MaxProvider);
+            e.Property(x => x.ProductKey).HasMaxLength(Shopping.ProductCategoryCache.MaxProductKey);
+            e.Property(x => x.NameMark).HasMaxLength(Shopping.ProductCategoryCache.MaxNameMark);
+            e.Property(x => x.Outcome).HasMaxLength(Shopping.ProductCategoryCache.MaxOutcome);
+            e.Property(x => x.CategoryKey).HasMaxLength(Shopping.ProductCategoryCache.MaxCategoryKey);
+            e.Property(x => x.CatalogVersion).HasMaxLength(Shopping.ProductCategoryCache.MaxVersion);
+            e.Property(x => x.Model).HasMaxLength(Shopping.ProductCategoryCache.MaxModel);
+        });
+        modelBuilder.Entity<Shopping.ReceiptProvenance>(e =>
+        {
+            e.ToTable("ReceiptProvenance");
+            e.HasKey(x => new { x.SpaceId, x.ReceiptId });
+            e.Property(x => x.SpaceId).HasMaxLength(Shopping.ReceiptProvenances.MaxSpaceId);
+            e.Property(x => x.ReceiptId).HasMaxLength(Shopping.ReceiptProvenances.MaxReceiptId);
+            e.Property(x => x.ItemsStamp).HasMaxLength(Shopping.ReceiptProvenances.MaxStamp);
+            e.Property(x => x.RanOn).HasMaxLength(Shopping.ReceiptProvenances.MaxRanOn);
         });
     }
 }

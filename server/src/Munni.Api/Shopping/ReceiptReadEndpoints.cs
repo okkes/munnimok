@@ -20,8 +20,9 @@ public sealed record ReceiptReadReply(string State, ReceiptReadResult? Receipt, 
 public sealed record ReceiptLinesRequest(string? SpaceId, string? ReceiptId, IReadOnlyList<int>? Lines, bool Ai);
 
 /// ok: an outcome per line answered — once the reader was asked, one per asked line, failed where no valid answer came.
-/// limited / capped: nothing answered, reading is back at Until. unavailable: the reader gave no usable answer, every
-/// asked line failed. More: lines were left for a next call.
+/// limited / capped: nothing read, reading is back at Until. unavailable: the reader gave no usable answer, every line
+/// it was asked failed. Whatever the state, the lines the product memory knew come back answered (cached). More: lines
+/// were left for a next call.
 public sealed record ReceiptLinesReply(string State, string Catalog, IReadOnlyList<LineResult> Lines, bool More, DateTimeOffset? Until);
 
 /// what a call to the reader needs from the host
@@ -192,35 +193,65 @@ public static class ReceiptReadEndpoints
         var catalog = await services.Catalogs.CurrentAsync(db, ct);
         var stored = ReceiptLineCats.Load(row.DataJson, catalog);
         var (asked, more) = stored.Ask(request.Lines);
-        // the reader is asked only for what is left; nothing asked spends nothing
-        if (asked.Count == 0 || !request.Ai) return Results.Ok(new ReceiptLinesReply(Ok, catalog.Version, [], more, null));
+        var memory = new ProductCategoryCache(db, services.Logs.CreateLogger(LogCategory));
+        // a product munni already knows costs nobody a read and needs nobody's yes
+        var remembered = await memory.RecallAsync(stored.Source, asked.Select(line => stored.Context.Lines[line]), catalog, ct);
+        var open = asked.Except(remembered.Select(r => r.Line)).ToList();
+        var call = new LinesCall(row, stored, open, remembered, catalog, user);
+        var outcome = open.Count == 0 || !request.Ai ? new LinesOutcome(Ok, [], null) : await AskReaderAsync(call, memory, services, ct);
+        await memory.SaveAsync(DateOnly.FromDateTime(services.Counts.Now.UtcDateTime), ct);
+        var lines = remembered.Concat(outcome.Lines).OrderBy(line => line.Line).ToList();
+        return Results.Ok(new ReceiptLinesReply(outcome.State, catalog.Version, lines, more, outcome.Until));
+    }
 
+    /// <summary><c>Open</c>: the asked lines the memory did not know, the only ones the reader answers.</summary>
+    private sealed record LinesCall(EntityRow Row, StoredReceipt Stored, IReadOnlyList<int> Open, IReadOnlyList<LineResult> Remembered, ReaderCatalog Catalog, Guid User)
+    {
+        /// <summary>The receipt as the reader sees it: what was answered before and what the memory answered now are
+        /// context, the open lines are not.</summary>
+        public ReceiptContext Context()
+        {
+            var asked = Open.Concat(Remembered.Select(r => r.Line)).ToHashSet();
+            var remembered = Remembered.Select(r => new AnsweredLine(r.Line, r.Key ?? ReceiptReadCheck.SaidNone));
+            var answered = Stored.Context.Answered.Where(a => !asked.Contains(a.Line)).Concat(remembered);
+            return Stored.Context with { Answered = answered.OrderBy(a => a.Line).ToList() };
+        }
+    }
+
+    private sealed record LinesOutcome(string State, IReadOnlyList<LineResult> Lines, DateTimeOffset? Until);
+
+    private static async Task<LinesOutcome> AskReaderAsync(LinesCall call, ProductCategoryCache memory, ReaderServices services, CancellationToken ct)
+    {
+        var db = services.Db;
         var month = services.Counts.MonthKey;
-        var (refused, until) = await SpendAsync(db, services.Counts, month, user, ct);
-        if (refused is not null) return Results.Ok(new ReceiptLinesReply(refused, catalog.Version, [], more, until));
+        var (refused, until) = await SpendAsync(db, services.Counts, month, call.User, ct);
+        if (refused is not null) return new LinesOutcome(refused, [], until);
 
-        var askedSet = asked.ToHashSet();
-        var receipt = stored.Context with { Answered = stored.Context.Answered.Where(a => !askedSet.Contains(a.Line)).ToList() };
-        IReadOnlyList<LineAnswer>? answer;
+        var receipt = call.Context();
+        ReaderLines? answer;
         try
         {
-            answer = await services.Reader.AnswerLinesAsync(receipt, asked, catalog, await ModelAsync(db, ct), ct);
+            answer = await services.Reader.AnswerLinesAsync(receipt, call.Open, call.Catalog, await ModelAsync(db, ct), ct);
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
             LogFailure(services, "lines", e);
-            services.Counts.Refund(user);
-            return Results.Ok(new ReceiptLinesReply(Unavailable, catalog.Version, AllFailed(asked), more, null));
+            services.Counts.Refund(call.User);
+            return new LinesOutcome(Unavailable, AllFailed(call.Open), null);
         }
 
         await CountMonthAsync(db, month, ct);
-        if (answer is null) return Results.Ok(new ReceiptLinesReply(Unavailable, catalog.Version, AllFailed(asked), more, null));
-        var judged = ReceiptReadCheck.Answers(answer, asked, receipt.Lines, catalog);
+        if (answer is null) return new LinesOutcome(Unavailable, AllFailed(call.Open), null);
+        var judged = ReceiptReadCheck.Answers(answer.Lines, call.Open, receipt.Lines, call.Catalog);
+        if (await memory.MayLearnFromAsync(call.Row, ct))
+        {
+            foreach (var said in judged.Lines) memory.Learn(call.Stored.Source, receipt.Lines[said.Line], said, call.Catalog, answer.Model);
+        }
         var tally = judged.Counts;
         services.Logs.CreateLogger(LogCategory).LogInformation(
-            "receipt lines: asked {Asked}, answered {Answered}, missing {Missing}, duplicate {Duplicate}, invalid {Invalid}, not asked {Extra}",
-            tally.Asked, tally.Answered, tally.Missing, tally.Duplicate, tally.Invalid, tally.Extra);
-        return Results.Ok(new ReceiptLinesReply(Ok, catalog.Version, judged.Lines, more, null));
+            "receipt lines: asked {Asked}, answered {Answered}, missing {Missing}, duplicate {Duplicate}, invalid {Invalid}, not asked {Extra}, from memory {Remembered}",
+            tally.Asked, tally.Answered, tally.Missing, tally.Duplicate, tally.Invalid, tally.Extra, call.Remembered.Count);
+        return new LinesOutcome(Ok, judged.Lines, null);
     }
 
     private static List<LineResult> AllFailed(IReadOnlyList<int> asked) => asked.Select(ReceiptReadCheck.FailedLine).ToList();

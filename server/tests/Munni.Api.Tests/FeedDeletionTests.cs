@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Munni.Api.Accounts;
 using Munni.Api.Data;
+using Munni.Api.Shopping;
 using Munni.Api.Sync;
 using Xunit;
 
@@ -54,6 +55,12 @@ public class FeedDeletionTests : IClassFixture<FeedsApiFactory>
         await alice.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("dev1",
             [Op(spaceId, "space", spaceId), Op(spaceId, "txMeta", ImportIds.TxMetaId(spaceId, txId), "catId")]));
         await alice.PostAsJsonAsync($"/spaces/{spaceId}/accounts", new AttachAccountRequest(feed, accountId, "2026-01-01"));
+        using (var arrange = _factory.Services.CreateScope())
+        {
+            var db = arrange.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.ReceiptProvenances.Add(new ReceiptProvenance { SpaceId = feed, ReceiptId = "receipt-1", ItemsStamp = "000000100-0000-server", RanOn = "environment" });
+            await db.SaveChangesAsync();
+        }
 
         var response = await alice.DeleteAsync($"/me/feeds/{feed}");
         Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
@@ -71,6 +78,7 @@ public class FeedDeletionTests : IClassFixture<FeedsApiFactory>
         Assert.False(await verifyDb.EntityRows.AnyAsync(r => r.SpaceId == feed));
         Assert.False(await verifyDb.SyncOps.AnyAsync(o => o.SpaceId == feed));
         Assert.False(await verifyDb.SpaceAccountLinks.AnyAsync(l => l.FeedSpaceId == feed));
+        Assert.False(await verifyDb.ReceiptProvenances.AnyAsync(p => p.SpaceId == feed));
     }
 
     [Fact]

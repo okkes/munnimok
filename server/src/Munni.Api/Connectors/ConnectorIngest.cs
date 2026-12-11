@@ -99,7 +99,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
     public async Task<ConnectorIngestResult> IngestAsync(ConnectorFetch fetch, string shape, JsonArray records, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(fetch);
-        var (userId, provider, providerName, connectionId, _) = fetch;
+        var (userId, provider, providerName, _, _) = fetch;
         var user = await db.Users.FindAsync([userId], ct) ?? throw new InvalidOperationException($"user {userId} missing");
         var touched = new HashSet<string>(StringComparer.Ordinal);
         var pending = new List<ConnectorPendingTx>();
@@ -114,7 +114,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             {
                 AccountEntity => await AccountsAsync(user, fetch, items, touched, ct),
                 TransactionEntity => await TransactionsAsync(user, provider, items, touched, pending, fresh, ct),
-                ReceiptEntity => await ReceiptsAsync(user, provider, connectionId, items, touched, ct),
+                ReceiptEntity => await ReceiptsAsync(user, fetch, items, touched, ct),
                 "credit_registration" => await RegistrationsAsync(user, provider, items, touched, ct),
                 _ => await StudentDebtsAsync(user, provider, providerName, items, touched, ct),
             });
@@ -144,8 +144,9 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
     }
 
     private async Task<ConnectorIngestCounts> ReceiptsAsync(
-        User user, string provider, string connectionId, List<JsonObject> records, HashSet<string> touched, CancellationToken ct)
+        User user, ConnectorFetch fetch, List<JsonObject> records, HashSet<string> touched, CancellationToken ct)
     {
+        var (_, provider, _, connectionId, ranOn) = fetch;
         // #648: a connection's receipts are a feed of their own — a space is given this shop to read, not every shop
         var feed = await EnsurePersonalFeedAsync(user, ImportIds.ReceiptFeedRef(connectionId), ct);
         var ops = new List<SyncOpDto>();
@@ -163,6 +164,8 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         // points at nothing; counted by receipt: an invoice is part of the receipt it came with
         await ApplyAsync(feed, files, touched);
         var accepted = await ApplyAsync(feed, ops, touched);
+        // what the product memory may learn from: lines as this fetch wrote them, and where it ran
+        await Shopping.ReceiptProvenances.NoteAsync(db, feed.Id, ops, ranOn, ct);
         return new ConnectorIngestCounts(accepted, 0, 0, 0, dropped);
     }
 
@@ -249,6 +252,9 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             discountCents = Money(discount?["amount"])?.Value,
             discountLabel = discount?.Text("label"),
             kind = line.Text("kind") is { } kind && kind != "product" ? kind : null,
+            // a null is left out: a line that names neither is written, and hashed, exactly as before
+            productId = Shopping.ProductCategoryCache.ProductIdOf(line.Text("product_id")),
+            unit = Shopping.ReceiptReadCheck.UnitOf(line.Text("quantity_unit")),
         };
     }
 
