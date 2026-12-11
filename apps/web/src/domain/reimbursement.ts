@@ -74,6 +74,12 @@ export function netCreditCents(tx: Pick<TransactionRow, 'amountCents'>, given: n
   return Math.max(0, tx.amountCents - given);
 }
 
+/** what a row is worth once its reimbursements count, as every list and the payment's page show it: an expense less
+ *  what came back, a credit less what it paid back (`given`, derived from the expenses that name it) */
+export function rowNetCents(tx: Pick<TransactionRow, 'amountCents' | 'reimbursements'>, given: number): number {
+  return tx.amountCents > 0 ? netCreditCents(tx, given) : netAmountCents(tx);
+}
+
 /** consumed first by a settlement: the expected and received reimbursement subs */
 export const REIMB_CAT_IDS = [EXPECTED_REIMBURSE_ID, RECEIVED_REIMBURSE_ID];
 

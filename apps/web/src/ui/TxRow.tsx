@@ -1,7 +1,7 @@
 import { LOCALES, useLang } from '@/i18n';
 import { txTitle } from '@/lib/text';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
-import { REIMB_CAT_IDS, netAmountCents, netCreditCents } from '@/domain/reimbursement';
+import { REIMB_CAT_IDS, rowNetCents } from '@/domain/reimbursement';
 import type { TransactionRow } from '@/db/types';
 import { REIMBURSED_ID } from '@/domain/categories';
 import { catName, useCategories } from '@/features/categories/useCategories';
@@ -45,6 +45,15 @@ function txVisual(
   // #653: a row names no main, and "Other" alone names nothing — a main's catch-all reads as the main
   const named = parent && isOtherSub(cat) ? parent : cat;
   return { icon: cat.icon, color: cat.color ?? parent?.color ?? 'var(--m-ink-3)', label: catName(named, t) };
+}
+
+/** a reimbursed amount's gross, struck through under the net that is shown */
+export function StruckGross({ text, testId }: Readonly<{ text: string; testId?: string }>) {
+  return (
+    <span className="m-num block text-[11px] text-ink-4 line-through" data-testid={testId}>
+      {text}
+    </span>
+  );
 }
 
 export type TxRowEdge = 'first' | 'last' | 'both' | 'none';
@@ -112,7 +121,7 @@ export function TxRow({
 
   // reimbursements change what a transaction cost: lists show the net, the gross struck through;
   // credits net out what they refunded
-  const net = tx.amountCents > 0 ? netCreditCents(tx, givenCents) : netAmountCents(tx);
+  const net = rowNetCents(tx, givenCents);
   const display = amountOverrideCents ?? net;
   const positive = display > 0;
   const reimbursed = net !== tx.amountCents;
@@ -202,11 +211,7 @@ export function TxRow({
             return <Highlight text={amountText} query={amountQueryFor(amountText, highlight)} />;
           })()}
         </span>
-        {amountOverrideCents === undefined && reimbursed && (
-          <span className="m-num block text-[11px] text-ink-4 line-through">
-            {fmt(tx.amountCents, tx.currency, { sign: true, date: tx.date })}
-          </span>
-        )}
+        {amountOverrideCents === undefined && reimbursed && <StruckGross text={fmt(tx.amountCents, tx.currency, { sign: true, date: tx.date })} />}
         {amountOverrideCents !== undefined && amountOverrideCents !== net && (
           <span className="m-num block text-[11px] text-ink-4">{fmt(net, tx.currency, { sign: true, date: tx.date })}</span>
         )}

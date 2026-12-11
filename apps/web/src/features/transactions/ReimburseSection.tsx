@@ -10,7 +10,7 @@ import { useReimburseLinks } from './useReimburseLinks';
 import { Icon } from '@/ui/Icon';
 
 /** candidates come from what the SPACE sees: reimbursements pair only transactions of accounts in the same space */
-const fmtLinkDay = (iso: string, lang: keyof typeof LOCALES): string =>
+export const fmtLinkDay = (iso: string, lang: keyof typeof LOCALES): string =>
   new Date(iso).toLocaleDateString(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'short' });
 
 export function ReimburseSection({ tx }: { tx: SpaceTx }) {

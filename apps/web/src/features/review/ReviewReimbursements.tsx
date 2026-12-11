@@ -4,7 +4,9 @@ import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
 import type { SpaceTx } from '@/application/transactions';
 import { useData } from '@/app/data';
 import { visibleTransactions } from '@/db/joined';
-import { creditPartGivenCents, creditRemainingCents, givenCents, remainingCents } from '@/domain/reimbursement';
+import type { TxSplit } from '@/db/types';
+import { REIMBURSED_ID } from '@/domain/categories';
+import { creditPartGivenCents, creditRemainingCents, givenCents, partNetCents, remainingCents, rowNetCents } from '@/domain/reimbursement';
 import { partOpenCents } from '@/domain/reimburseMatch';
 import type { ReviewDraft } from '@/domain/reviewDraft';
 import { useLang } from '@/i18n';
@@ -18,6 +20,22 @@ import { useReimburseLinks } from '@/features/transactions/useReimburseLinks';
 const WHOLE = '';
 
 const centsOf = (links: readonly { amountCents: number }[]): number => links.reduce((sum, link) => sum + link.amountCents, 0);
+
+const pickedCents = (picks: readonly PickedLink[]): number => picks.reduce((sum, pick) => sum + pick.cents, 0);
+
+/** the card's amount as its Confirm leaves it: the net every list and the payment's page show, the picks counted in —
+ *  an expense holds its links, a credit is named by the expenses it pays back */
+function cardNetCents(card: SpaceTx, picks: readonly PickedLink[], allTxs: readonly SpaceTx[]): number {
+  if (card.amountCents < 0) {
+    const links = picks.map((pick) => ({ txId: pick.row.id, amountCents: pick.cents }));
+    return rowNetCents({ ...card, reimbursements: [...(card.reimbursements ?? []), ...links] }, 0);
+  }
+  return rowNetCents(card, givenCents(allTxs, card.id) + pickedCents(picks));
+}
+
+/** a part's links settle inside its own cats (#228): counted there, the part reads as the list will show it */
+const partNetWith = (part: TxSplit, picks: readonly PickedLink[]): number =>
+  partNetCents(picks.length ? { ...part, cats: [...(part.cats ?? []), { catId: REIMBURSED_ID, amountCents: pickedCents(picks) }] } : part);
 
 /** what is linked already: an expense holds its links, a credit is named by the expenses it pays back */
 function linkedSoFar(card: SpaceTx, partId: string | undefined, allTxs: readonly SpaceTx[]): { n: number; cents: number } {
@@ -106,6 +124,10 @@ export interface ReviewReimbursements {
   /** a split that resets the card's own decisions */
   dropWhole: () => void;
   wholeStaged: boolean;
+  /** the card's amount as its Confirm leaves it, signed as the row's: what the picks make of it before anything is written */
+  netCents: number;
+  /** a part's amount as the Confirm leaves it, a magnitude as the part's own */
+  partNetCents: (part: TxSplit) => number;
   /** the picker owns the screen: the review stays mounted beneath, its place kept */
   picking: boolean;
   picker: ReactNode;
@@ -144,6 +166,15 @@ export function useReviewReimbursements(args: {
 
   const open = (target?: string) =>
     void navigate({ to: '/review', search: { ...(search.space ? { space: search.space } : {}), reimb: '1', ...(target ? { part: target } : {}) } });
+
+  const partNet = (part: TxSplit): number => partNetWith(part, part.id ? stagedFor(part.id) : []);
+  const netOfCard = (): number => {
+    if (!card) return tx?.amountCents ?? 0;
+    if (!multiPart) return cardNetCents(card, stagedFor(), allTxs ?? []);
+    // a split reads as the list's group of parts does: the sum of its parts' nets
+    const sign = card.amountCents < 0 ? -1 : 1;
+    return sign * (card.splits ?? []).filter((part) => part.catId !== REIMBURSED_ID).reduce((sum, part) => sum + partNet(part), 0);
+  };
 
   const activeTargets = (): { partId?: string; picks: readonly PickedLink[] }[] => {
     if (!multiPart) return stagedFor().length ? [{ picks: stagedFor() }] : [];
@@ -187,6 +218,8 @@ export function useReviewReimbursements(args: {
     unstage: (target, key) => stage(target, stagedFor(target).filter((link) => link.key !== key)),
     dropWhole: () => setStaged((prev) => ({ ...prev, [WHOLE]: [] })),
     wholeStaged: stagedFor().length > 0,
+    netCents: netOfCard(),
+    partNetCents: partNet,
     picking,
     picker,
     writeStaged,
