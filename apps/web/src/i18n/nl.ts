@@ -822,6 +822,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'merge.deleteOldBody': 'De {n} verborgen kopieën van {name} verdwijnen voorgoed. Een kopie waar een ruimte nog werk op heeft, blijft tot dat werk verplaatst is. Dit kan niet ongedaan worden gemaakt.',
   'merge.deleteOldOnlyBringer': 'Alleen wie {name} in munni heeft gezet, kan de oude gegevens verwijderen.',
   'merge.deleteOldDone': '{n} oude kopieën verwijderd; {kept} bewaard zolang een ruimte er nog werk op heeft.',
+  'merge.lowScore': 'Slechts {pairs} van de {n} betalingen op de dagen die beide rekeningen beslaan zijn dezelfde betaling. Dit kunnen goed twee verschillende rekeningen zijn: kijk naar de namen en nummers voordat je samenvoegt.',
   'devices.title': 'Apparaten',
   'devices.rowSub': 'Waar dit account is ingelogd — ontkoppel welke je wilt',
   'security.title': 'Tweestapsverificatie',
