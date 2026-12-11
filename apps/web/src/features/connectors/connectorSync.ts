@@ -331,6 +331,12 @@ const lowest = (a: string, b: string): string => (a < b ? a : b);
 
 const withSince = (since: string | undefined, until: string): ConnectorBackfill => (since ? { since, until } : { until });
 
+/** what a regular pass leaves of the older history's state: the misses are the party's sessions', the choice the person's */
+const standing = (current: ConnectorBackfill | undefined): Pick<ConnectorBackfill, 'misses' | 'first'> => ({
+  ...(current?.misses ? { misses: current.misses } : {}),
+  ...(current?.first ? { first: true } : {}),
+});
+
 // #460: a partial regular pass leaves the days below its oldest day as backfill; a pass over older history moves
 // the frontier down or ends it; the frontier day is asked again (a cap can cut a day in half, the ingest absorbs the
 // overlap); ConnectorScheduleService keeps the same rule
@@ -345,9 +351,9 @@ export function nextBackfill(
   const since = window.since ? lowest(window.since, oldest) : undefined;
   if (window.until !== undefined) return oldest < window.until ? withSince(since, oldest) : undefined;
   if (!current) return withSince(since, oldest);
-  // either bound absent means the party's floor, the earliest of all; a regular pass says nothing of the older passes' misses
+  // either bound absent means the party's floor, the earliest of all
   const joined = withSince(since && current.since ? lowest(since, current.since) : undefined, current.until > oldest ? current.until : oldest);
-  return current.misses ? { ...joined, misses: current.misses } : joined;
+  return { ...joined, ...standing(current) };
 }
 
 // two in a row: once could be a session that timed out during a long regular pass, twice is how the party's sessions are
@@ -375,6 +381,7 @@ async function newAccountReached(before: Set<string> | null, connectionId: strin
 
 const downToFloor = (current: ConnectorBackfill | undefined, since: string): ConnectorBackfill => ({
   until: current && current.until > since ? current.until : since,
+  ...standing(current),
 });
 
 interface Older {
