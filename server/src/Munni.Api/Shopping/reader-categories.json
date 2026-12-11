@@ -1,0 +1,187 @@
+{
+  "rules": 1,
+  "mains": [
+    {
+      "key": "housing",
+      "name": "Housing",
+      "subs": [
+        { "key": "housingRent", "name": "Rent & Mortgage" },
+        { "key": "housingUtility", "name": "Utility" },
+        { "key": "housingMaintenance", "name": "Maintenance" },
+        { "key": "housingStorage", "name": "Storage Area" },
+        { "key": "telecom", "name": "Telecom & internet" },
+        { "key": "housingOther", "name": "Other", "other": true }
+      ]
+    },
+    {
+      "key": "transport",
+      "name": "Transportation",
+      "subs": [
+        { "key": "transportCar", "name": "Car Payment" },
+        { "key": "transportFuel", "name": "Gas & Fuel" },
+        { "key": "transportPublic", "name": "Public Transport" },
+        { "key": "parking", "name": "Parking & tolls" },
+        { "key": "bikes", "name": "Bike & maintenance" },
+        { "key": "transportOther", "name": "Other", "other": true }
+      ]
+    },
+    {
+      "key": "grocery",
+      "name": "Groceries",
+      "subs": [
+        { "key": "groceryAlcohol", "name": "Alcoholic Drinks", "about": "beer, wine, cider and spirits bought in a shop to take home" },
+        { "key": "groceryBread", "name": "Bread & Grains", "about": "bread, rolls, wraps, crackers, rice, pasta, noodles and other grains" },
+        { "key": "groceryBreakfast", "name": "Breakfast & Spreads", "about": "cereal, muesli, oats, jam, honey, peanut butter and other sweet or savoury spreads" },
+        { "key": "groceryCooking", "name": "Cooking Ingredients", "about": "oil, vinegar, dried spices, sauces, stock, flour, sugar and baking ingredients" },
+        { "key": "groceryCoffee", "name": "Coffee", "about": "coffee beans, ground or instant coffee, pods, capsules and tea to make at home" },
+        { "key": "groceryDairy", "name": "Dairy & Eggs" },
+        { "key": "groceryDrinks", "name": "Drinks", "about": "soft drinks, juice, water, lemonade and other drinks without alcohol bought to take home" },
+        { "key": "groceryFish", "name": "Fish & Seafood" },
+        { "key": "groceryFruit", "name": "Fruit" },
+        { "key": "groceryHousehold", "name": "Household & Cleaning", "about": "cleaning products, detergent, dishwasher tablets, bin bags, kitchen roll, toilet paper, foil and other household supplies" },
+        { "key": "groceryMealKits", "name": "Meal Kits" },
+        { "key": "groceryMeat", "name": "Meat" },
+        { "key": "groceryReadyMeals", "name": "Ready-to-Eat Meals", "about": "ready meals, frozen pizza, fresh salads, sandwiches and soups from a shop, to heat or eat at home" },
+        { "key": "grocerySnacks", "name": "Snacks", "about": "biscuits, cookies, cakes, tarts and pies, pastries, sweets, chocolate, crisps and nuts" },
+        { "key": "groceryToiletries", "name": "Toiletries", "about": "soap, shampoo, toothpaste, deodorant, razors and other toiletries bought with the groceries" },
+        { "key": "tobacco", "name": "Tobacco" },
+        { "key": "groceryVegetables", "name": "Vegetables", "about": "fresh, frozen or tinned vegetables, potatoes, fresh herbs, beans, chickpeas and lentils" },
+        { "key": "groceries", "name": "Other", "other": true }
+      ]
+    },
+    {
+      "key": "consumption",
+      "name": "Eating out",
+      "subs": [
+        { "key": "breakfast", "name": "Breakfast & Brunch", "about": "breakfast or brunch eaten at a café, hotel or restaurant" },
+        { "key": "sweets", "name": "Treats", "about": "ice cream, a pastry, waffles or sweets bought to eat straight away at a parlour, stand or café" },
+        { "key": "restaurants", "name": "Dining out", "about": "meals and drinks ordered and eaten at a restaurant or bistro" },
+        { "key": "takeout", "name": "Takeaway & Delivery", "about": "meals from a takeaway, a snack bar or a delivery service" },
+        { "key": "lunchWork", "name": "Work Dining" },
+        { "key": "coffee", "name": "Coffee & Cafés", "about": "coffee, tea and other drinks served at a café, coffee bar or kiosk" },
+        { "key": "alcohol", "name": "Bars & Nightlife", "about": "drinks served at a bar, pub, club or terrace, and club entry" },
+        { "key": "tips", "name": "Tips & Service Charge", "about": "a tip, or a service charge on the bill of a café, bar or restaurant" },
+        { "key": "consumptionOther", "name": "Other", "other": true }
+      ]
+    },
+    {
+      "key": "personalCare",
+      "name": "Personal Care",
+      "subs": [
+        { "key": "haircut", "name": "Haircut" },
+        { "key": "toiletry", "name": "Toiletry", "about": "soap, shampoo, toothpaste, deodorant, razors and other toiletries bought at a drugstore or chemist" },
+        { "key": "beautyProduct", "name": "Health & Beauty", "about": "make-up, skin and hair care, perfume, nail care, vitamins and supplements" },
+        { "key": "personalCareOther", "name": "Other", "other": true }
+      ]
+    },
+    {
+      "key": "entertainment",
+      "name": "Entertainment",
+      "subs": [
+        { "key": "movie", "name": "Movie" },
+        { "key": "concerts", "name": "Concerts & Shows" },
+        { "key": "sportingEvent", "name": "Sporting Event" },
+        { "key": "gambling", "name": "Gambling" },
+        { "key": "hobby", "name": "Hobby" },
+        { "key": "videoGame", "name": "Video Game" },
+        { "key": "dating", "name": "Dating" },
+        { "key": "subs", "name": "Streaming" },
+        { "key": "outdoor", "name": "Outdoor & nature" },
+        { "key": "activities", "name": "Activity" },
+        { "key": "entertainmentOther", "name": "Other", "other": true }
+      ]
+    },
+    {
+      "key": "sport",
+      "name": "Sport",
+      "subs": [
+        { "key": "gym", "name": "Gym Membership" },
+        { "key": "sportsEquipment", "name": "Sports Equipment" },
+        { "key": "sportOther", "name": "Other", "other": true }
+      ]
+    },
+    {
+      "key": "shopping",
+      "name": "Shopping",
+      "subs": [
+        { "key": "clothing", "name": "Clothing" },
+        { "key": "electronics", "name": "Electronic", "about": "cables, chargers, batteries, headphones, phones, computers and other electronic devices and accessories" },
+        { "key": "homeGoods", "name": "Home Goods", "about": "lasting things for the home: furniture, kitchenware, bedding, towels, lamps, decoration and small appliances" },
+        { "key": "gift", "name": "Gift" },
+        { "key": "intimateUtility", "name": "Adult & intimate" },
+        { "key": "festivity", "name": "Festivity" },
+        { "key": "houseGarden", "name": "House & Garden", "about": "plants, flowers, seeds, soil, garden tools, paint and DIY supplies for the house and garden" },
+        { "key": "homeAutomation", "name": "Home Automation" },
+        { "key": "shoppingOther", "name": "Other", "other": true }
+      ]
+    },
+    {
+      "key": "holiday",
+      "name": "Holiday",
+      "subs": [
+        { "key": "flight", "name": "Flight" },
+        { "key": "hotel", "name": "Hotel & Airbnb" },
+        { "key": "carRental", "name": "Car Rental" },
+        { "key": "activity", "name": "Activity" },
+        { "key": "holidayOther", "name": "Other", "other": true }
+      ]
+    },
+    {
+      "key": "education",
+      "name": "Education",
+      "subs": [
+        { "key": "tuition", "name": "Tuition" },
+        { "key": "course", "name": "Course" },
+        { "key": "book", "name": "Book" },
+        { "key": "schoolSupply", "name": "School Supply" },
+        { "key": "certificate", "name": "Certificate" },
+        { "key": "newspaper", "name": "News & magazines" },
+        { "key": "software", "name": "Apps & software" },
+        { "key": "educationOther", "name": "Other", "other": true }
+      ]
+    },
+    {
+      "key": "healthcare",
+      "name": "Healthcare",
+      "subs": [
+        { "key": "doctorVisit", "name": "Doctor Visit" },
+        { "key": "dental", "name": "Dental Work" },
+        { "key": "prescription", "name": "Prescription" },
+        { "key": "healthInsurance", "name": "Health Insurance" },
+        { "key": "healthUtility", "name": "Health Utility" },
+        { "key": "mentalCare", "name": "Mental Care" },
+        { "key": "healthcareOther", "name": "Other", "other": true }
+      ]
+    },
+    {
+      "key": "pet",
+      "name": "Pet",
+      "subs": [
+        { "key": "petFood", "name": "Pet Food" },
+        { "key": "petSupply", "name": "Pet Supply" },
+        { "key": "petInsurance", "name": "Pet Insurance" },
+        { "key": "petOther", "name": "Other", "other": true }
+      ]
+    },
+    {
+      "key": "extra",
+      "name": "Extra",
+      "subs": [
+        { "key": "birthday", "name": "Birthday" },
+        { "key": "funeralInsurance", "name": "Funeral Insurance" },
+        { "key": "charity", "name": "Charity" },
+        { "key": "taxes", "name": "Taxes" },
+        { "key": "fee", "name": "Fee" },
+        { "key": "interest", "name": "Interest" },
+        { "key": "workExpense", "name": "Work Expense" },
+        { "key": "familyCare", "name": "Family Care" },
+        { "key": "childCare", "name": "Child Care" },
+        { "key": "kidsActivities", "name": "Kids & clubs" },
+        { "key": "insurance", "name": "Liability & legal insurance" },
+        { "key": "fines", "name": "Fines" },
+        { "key": "secret", "name": "Secret" },
+        { "key": "extraOther", "name": "Other", "other": true }
+      ]
+    }
+  ]
+}
