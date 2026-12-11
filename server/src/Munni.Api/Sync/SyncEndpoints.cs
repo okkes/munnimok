@@ -155,6 +155,8 @@ public static class SyncEndpoints
         if (admission.Unborn) return EventScopes.Unborn();
         var (lastSeq, accepted) = await new SyncWriter(db).ApplyAsync(opened.Space, userId, admission.Admitted);
         var erased = await EventScopes.AfterApplyAsync(db, scopeId, userId, admission.Admitted);
+        // what a payment that left the event held goes in the same save as its leaving
+        if (!erased) await EventContentPurge.DropAsync(db, opened.Space, admission.Admitted);
         await db.SaveChangesAsync();
         if (erased) await SpaceErasure.EraseRowsAsync(db, scopeId);
         if (accepted > 0) events.Publish(scopeId);

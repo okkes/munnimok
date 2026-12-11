@@ -32,11 +32,16 @@ public static partial class EventScopes
         return erased;
     }
 
-    /// the event leaves one space; true when that was its last: the scope is sealed and its rows go after the caller's save
+    /// the event leaves one space and that space's payments leave the event with it; true when that was its last space:
+    /// the scope is sealed and its rows go after the caller's save
     public static async Task<bool> UnlinkAsync(AppDbContext db, SpaceEventLink link, CancellationToken ct = default)
     {
         db.SpaceEventLinks.Remove(link);
-        if (await HasLinkAsync(db, link.EventSpaceId, ct)) return false;
+        if (await HasLinkAsync(db, link.EventSpaceId, ct))
+        {
+            await EventContentPurge.LeaveAsync(db, link.EventSpaceId, link.SpaceId, ct);
+            return false;
+        }
         await SealAsync(db, link.EventSpaceId, ct);
         return true;
     }
