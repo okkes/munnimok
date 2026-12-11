@@ -440,7 +440,7 @@ async function rememberChoice(run: FeedRun, feedId: string, bankAccountId: strin
   }
 }
 
-/** today's import: the statement's own account in the feed the server named, kept apart on purpose when the person said so */
+/** the statement's own account in the feed the server named, kept apart on purpose when the person said so */
 async function importStatement(run: FeedRun, stmt: ParsedStatement, feedId: string, apart: ApartSteer | undefined): Promise<ImportPlanAccount> {
   const { repo, store, spaceId, feeds } = run;
   const iban = normalizeIban(stmt.iban);
