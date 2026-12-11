@@ -11,7 +11,7 @@ namespace Munni.Api.Admin;
 // clients fall back to the bundled copy until they have fetched one
 public static class CatalogEndpoints
 {
-    private const string SettingKey = "catalog";
+    public const string SettingKey = "catalog";
 
     public sealed record CatalogPublishDto(
         [property: JsonPropertyName("categories")] JsonElement Categories,
@@ -72,6 +72,7 @@ public static class CatalogEndpoints
         else setting.Value = next;
         await db.SaveChangesAsync();
         cache.Remove(ServedKey);
+        cache.Remove(Shopping.ReaderCatalogSource.CacheKey);
         return Results.Ok(new { version = version + 1 });
     }
 }

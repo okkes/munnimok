@@ -106,9 +106,11 @@ if (logosEnabled)
 var receiptAiKey = builder.Configuration["ReceiptAi:ApiKey"];
 var receiptAiEnabled = !string.IsNullOrEmpty(receiptAiKey);
 builder.Services.AddSingleton<ReceiptReadCounts>();
+builder.Services.AddSingleton<ReaderCatalogSource>();
 if (receiptAiEnabled)
 {
-    builder.Services.AddSingleton<IReceiptReader>(_ => new ClaudeReceiptReader(new Anthropic.AnthropicClient { ApiKey = receiptAiKey }));
+    builder.Services.AddSingleton<IReceiptReader>(services => new ClaudeReceiptReader(
+        new Anthropic.AnthropicClient { ApiKey = receiptAiKey }, services.GetRequiredService<ILogger<ClaudeReceiptReader>>()));
 }
 
 var imageSearchEnabled = !string.IsNullOrEmpty(builder.Configuration["ImageSearch:BraveKey"]);
@@ -252,7 +254,7 @@ if (app.Environment.IsDevelopment())
     app.MapScalarApiReference(options => options.WithTitle("munni API")).AllowAnonymous();
 }
 
-app.MapGet("/health", () => Results.Ok(new
+app.MapGet("/health", async (AppDbContext db, ReaderCatalogSource readerCatalogs, CancellationToken ct) => Results.Ok(new
 {
     status = "ok",
     build = Environment.GetEnvironmentVariable("BUILD_NUMBER") ?? "dev",
@@ -269,6 +271,8 @@ app.MapGet("/health", () => Results.Ok(new
         logos = logosEnabled,
         imageSearch = imageSearchEnabled,
         receiptAi = receiptAiEnabled,
+        // the reader's list the answers are given against: an answer said under another version may be asked again
+        receiptAiCatalog = receiptAiEnabled ? await readerCatalogs.VersionAsync(db, ct) : null,
         ocr = ocrEnabled,
         quotes = true,
         // the Connections hub's "connect a party" door (#367)
