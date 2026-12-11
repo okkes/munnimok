@@ -1,7 +1,7 @@
 import { v5 as uuidv5 } from 'uuid';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import { asSpaceAccount, historyTransactions, isShownRow, spaceAccountLinks } from '@/db/joined';
+import { accountFolds, asSpaceAccount, historyTransactions, isShownRow, readsThrough, spaceAccountLinks } from '@/db/joined';
 import type { SpaceTx } from '@/db/joined';
 import type { AccountRow, StoredCarry, TransactionRow } from '@/db/types';
 import { CARD_MATCH_DAYS, isIngCardRow, matchRows } from '@/domain/rowMatch';
@@ -19,9 +19,11 @@ const DAY_MS = 86_400_000;
 /** the rows a space reads, replaced ones included: its own, and those of the accounts it attaches */
 async function rowsOfSpace(store: StorageBackend, spaceId: string): Promise<TransactionRow[]> {
   const rows = (await store.bySpace('transaction', spaceId)).filter((row) => row.deleted === 0);
-  for (const link of await spaceAccountLinks(store, spaceId)) {
+  const links = await spaceAccountLinks(store, spaceId);
+  const folds = await accountFolds(store, links);
+  for (const link of links) {
     const feed = await store.bySpace('transaction', link.feedSpaceId);
-    rows.push(...feed.filter((row) => row.deleted === 0 && row.accountId === link.accountId));
+    rows.push(...feed.filter((row) => row.deleted === 0 && readsThrough(row, link, folds)));
   }
   return rows;
 }

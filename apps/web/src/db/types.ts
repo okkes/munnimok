@@ -130,6 +130,11 @@ export interface AccountRow extends SyncEnvelope {
   trackAsDebt?: 0 | 1;
   /** #413: how much this debt weighs on the person (1 light … 5 heavy) — the payoff planner's tsunami order pays the heaviest first */
   debtStress?: 1 | 2 | 3 | 4 | 5;
+  /** the account a merge folded this one into: wherever a space shows that account, this one's rows read as its own
+   *  and this one is listed nowhere; null once nothing is folded */
+  mergedInto?: string | null;
+  /** yyyy-mm-dd: the merge's cut-over day — this account's rows before it are the history, the other account counts from it */
+  mergedFrom?: string | null;
 }
 
 export type TxType = 'income' | 'expense' | 'saving' | 'transfer' | 'debtPayment' | 'investment' | 'funding' | 'adjustment';
@@ -267,6 +272,9 @@ export interface TransactionRow extends SyncEnvelope {
   /** the row that takes this one's place (another source's record of the same payment). Written once on the raw
    *  row in its feed; every reader hides the row while it is set, and clearing it takes the pair apart */
   replacedBy?: string | null;
+  /** a merge that replaced the overlapping history found no twin for this row at the source that stays: it is kept,
+   *  marked "not confirmed by the bank" */
+  unconfirmed?: 1 | null;
   /** the replaced row whose work this space's own row took over, with what it held before (see TxMetaRow) */
   carriedFrom?: string | null;
   carryBefore?: StoredCarry | null;
