@@ -12,20 +12,25 @@ public static class ReceiptFilePurge
 {
     private const string DataUrlField = "dataUrl";
 
-    /// after the push was merged, before it is saved
+    /// after the push was merged, before it is saved. The row's state after the merge decides, not the op: a change made
+    /// before the removal that arrives after it is emptied too
     public static async Task DropContentAsync(AppDbContext db, string spaceId, IReadOnlyList<SyncOpDto> ops)
     {
-        var removed = ops.Where(op => op.Deleted && op.Entity == ReceiptFileSplit.FileEntity).Select(op => op.EntityId).Distinct(StringComparer.Ordinal).ToList();
-        foreach (var fileId in removed)
+        var touched = ops.Where(op => op.Entity == ReceiptFileSplit.FileEntity).Select(op => op.EntityId).Distinct(StringComparer.Ordinal).ToList();
+        foreach (var fileId in touched)
         {
             var row = await db.EntityRows.FindAsync(spaceId, ReceiptFileSplit.FileEntity, fileId);
             // a write made after the removal keeps the file: what it holds is still somebody's
             if (row is null || !row.Deleted) continue;
             row.DataJson = Emptied(row.DataJson);
-            var earlier = await db.SyncOps
+            // a change of this same push is not in the database yet
+            await db.SyncOps
                 .Where(op => op.SpaceId == spaceId && op.Entity == ReceiptFileSplit.FileEntity && op.EntityId == fileId && !op.Deleted)
-                .ToListAsync();
-            foreach (var op in earlier) op.PayloadJson = Emptied(op.PayloadJson);
+                .LoadAsync();
+            var changes = db.SyncOps.Local
+                .Where(op => op.SpaceId == spaceId && op.Entity == ReceiptFileSplit.FileEntity && op.EntityId == fileId && !op.Deleted)
+                .ToList();
+            foreach (var op in changes) op.PayloadJson = Emptied(op.PayloadJson);
         }
     }
 

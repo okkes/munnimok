@@ -282,6 +282,39 @@ public class SyncEndpointsTests : IClassFixture<SyncApiFactory>
     }
 
     [Fact]
+    public async Task A_photo_added_and_removed_in_one_sync_or_changed_late_after_its_removal_leaves_no_picture_in_the_log()
+    {
+        var spaceId = $"space_{Guid.NewGuid():N}";
+        var alice = ClientFor("alice");
+        SyncOpDto File(string id, string? content, string hlc, bool removed = false) =>
+            new(Guid.NewGuid().ToString(), spaceId, ReceiptFileSplit.FileEntity, id,
+                content is null ? new() : new() { ["ownerId"] = JsonSerializer.SerializeToElement("receipt-1"), ["dataUrl"] = JsonSerializer.SerializeToElement(content) },
+                hlc, removed);
+        const string photo = "data:image/jpeg;base64,ZmFrZQ==";
+        async Task PushAsync(params SyncOpDto[] ops) =>
+            Assert.True((await alice.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("dev1", [.. ops]))).IsSuccessStatusCode);
+
+        await PushAsync(File("once", photo, "000000100-0000-devA"), File("once", null, "000000200-0000-devA", removed: true));
+        await PushAsync(File("late", photo, "000000100-0000-devA"));
+        await PushAsync(File("late", null, "000000300-0000-devA", removed: true));
+        // made on another device before the removal, synced after it: the removal still stands
+        await PushAsync(File("late", photo, "000000200-0000-devB"));
+
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.All(db.EntityRows.AsNoTracking().Where(r => r.SpaceId == spaceId).ToList(), row =>
+        {
+            Assert.True(row.Deleted);
+            Assert.DoesNotContain("base64", row.DataJson);
+        });
+        var log = db.SyncOps.AsNoTracking().Where(o => o.SpaceId == spaceId).ToList();
+        Assert.Equal(5, log.Count);
+        Assert.All(log, op => Assert.DoesNotContain("base64", op.PayloadJson));
+        var pull = await alice.GetFromJsonAsync<PullResponse>($"/sync/{spaceId}/pull?since=0");
+        Assert.All(pull!.Ops, op => Assert.DoesNotContain("base64", JsonSerializer.Serialize(op.Fields)));
+    }
+
+    [Fact]
     public async Task A_photo_written_again_after_its_removal_keeps_what_it_holds()
     {
         var spaceId = $"space_{Guid.NewGuid():N}";
