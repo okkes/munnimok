@@ -342,10 +342,10 @@ test('applyTwoStep: an authenticator app, a passkey and backup codes are offered
   assert.equal(logto.state.signInExp.mfa.policy, 'PromptOnlyAtSignIn');
 });
 
-test('applyLockout: a person is locked only after 5 wrong answers to one check within the hour, for 60 minutes (Logto keeps wrong passwords and each second step in counts of their own under this one policy); the next run sends nothing', async () => {
+test('applyLockout: a person is locked only after 5 wrong answers to one check within the hour, for 15 minutes (Logto keeps wrong passwords and each second step in counts of their own under this one policy); the next run sends nothing', async () => {
   const prod = loadStack('munni-nas-prod');
   const logto = fakeLogto();
-  assert.deepEqual(await applyLockout(prod, creds, { fetchImpl: logto.fetchImpl }), { changed: true, maxAttempts: 5, lockoutDuration: 60 });
+  assert.deepEqual(await applyLockout(prod, creds, { fetchImpl: logto.fetchImpl }), { changed: true, maxAttempts: 5, lockoutDuration: 15 });
   assert.deepEqual(logto.state.signInExp.sentinelPolicy, SENTINEL_POLICY);
   const sent = logto.calls.find((c) => c.method === 'PATCH');
   assert.deepEqual(Object.keys(sent.body), ['sentinelPolicy'], 'nothing else of the sign-in experience is sent');

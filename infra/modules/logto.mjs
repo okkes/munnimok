@@ -279,8 +279,9 @@ export async function applyTwoStep(stack, creds, { fetchImpl = localAwareFetch }
 
 // Logto locks a person per check: wrong passwords share one count, each second step keeps its own, all under this
 // one policy over a fixed hour. 5 is "a couple of tries" at a 6-digit code (3 of 1,000,000 accepted, at most 5 guesses
-// an hour); the same 5 wrong passwords within an hour lock that person's password sign-in for the hour too
-export const SENTINEL_POLICY = { maxAttempts: 5, lockoutDuration: 60 };
+// an hour); the same 5 wrong passwords lock that person's password sign-in too, which is why the closure is a quarter
+// of an hour: someone a guessing bot ran into waits no longer than that
+export const SENTINEL_POLICY = { maxAttempts: 5, lockoutDuration: 15 };
 
 export async function applyLockout(stack, creds, { fetchImpl = localAwareFetch } = {}) {
   const call = await client(stack, creds, fetchImpl);
