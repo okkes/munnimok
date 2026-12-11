@@ -53,10 +53,11 @@ export const sourceParamsFor = (account: Pick<AccountRow, 'source' | 'provider'>
 
 /** q8: the delete says which of the two happens — only this person's own part, or the account for everyone; unknown
  *  (offline, an older server) keeps the sentence that covers both */
-const deleteBodyKey = (othersHold: boolean | undefined): TranslationKey => {
-  if (othersHold === undefined) return 'acct.deleteConfirmBody';
-  return othersHold ? 'acct.deleteSharedBody' : 'acct.deleteLastBody';
-};
+function deleteWords(t: (key: TranslationKey) => string, othersHold: boolean | undefined): { title: string; body: string; confirm?: string } {
+  if (othersHold === undefined) return { title: t('acct.deleteConfirmTitle'), body: t('acct.deleteConfirmBody') };
+  if (othersHold) return { title: t('acct.deleteSharedTitle'), body: t('acct.deleteSharedBody'), confirm: t('acct.deleteSharedGo') };
+  return { title: t('acct.deleteConfirmTitle'), body: t('acct.deleteLastBody') };
+}
 
 /** rows a party keeps current by itself, as opposed to statements a human uploads */
 export const fetchesItself = (account: Pick<AccountRow, 'source'>): boolean => account.source === 'connector';
@@ -226,6 +227,7 @@ export function AttachSheet({
     .map((space) => ({ space, via: viaBySpace.get(space.id) }))
     .filter((row) => !!row.via);
   const activeSpace = (spaces ?? []).find((s) => s.id === spaceId);
+  const deleteSheet = deleteWords(t, othersHold);
 
   return (
     <>
@@ -429,9 +431,9 @@ export function AttachSheet({
     <DangerConfirmSheet
       open={deleteOpen}
       onOpenChange={setDeleteOpen}
-      title={t(othersHold ? 'acct.deleteSharedTitle' : 'acct.deleteConfirmTitle')}
-      body={t(deleteBodyKey(othersHold))}
-      confirmLabel={othersHold ? t('acct.deleteSharedGo') : undefined}
+      title={deleteSheet.title}
+      body={deleteSheet.body}
+      confirmLabel={deleteSheet.confirm}
       busy={deleteBusy}
       busyText={deleteStage === 'local' ? t('acct.deleteStageLocal') : t('acct.deleteStageServer')}
       error={deleteFailed ? t('acct.deleteFailed') : null}
