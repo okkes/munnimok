@@ -2,12 +2,15 @@
 import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { USER_TEST_DB, USER_TEST_SUB, renderApp, renderAppAsUser } from '@/test/harness';
+import { USER_TEST_DB, USER_TEST_SUB, renderApp, renderAppAsUser, renderWithData } from '@/test/harness';
 import type { SpaceTx } from '@/db/joined';
-import type { ReceiptLinkRow, ReceiptRow } from '@/db/types';
+import type { LineCat, ReceiptItem, ReceiptLinkRow, ReceiptRow } from '@/db/types';
 import type { ReceiptEntry } from '@/application/receiptLinks';
 import type { ReceiptOps } from '@/application/receipts';
+import { lineMark } from '@/domain/receiptLineCats';
+import type { Lang } from '@/i18n';
 import { dataUrlBytes } from './PdfView';
+import { ReceiptItems, formatQty } from './ReceiptItems';
 import { clampZoom } from './ZoomFrame';
 
 // pdf.js is mocked: happy-dom has no canvas, and the viewer's shape is what is under test
@@ -37,7 +40,7 @@ vi.mock('@/application/receiptLinks', async (importOriginal) => {
   const mod = await importOriginal<typeof import('@/application/receiptLinks')>();
   return { ...mod, acceptProposal: vi.fn(mod.acceptProposal) };
 });
-import { acceptProposal } from '@/application/receiptLinks';
+import { acceptProposal, shownReceipt } from '@/application/receiptLinks';
 
 async function openFirstTx(): Promise<string> {
   renderApp('/transactions');
@@ -1588,6 +1591,65 @@ describe('Receipts (demo identity)', () => {
       restore();
     }
   }, 30_000);
+});
+
+describe('A receipt’s lines', () => {
+  /** the reader's answer for a line, said of the line as it stands */
+  const said = (item: ReceiptItem, rest: Omit<LineCat, 'of' | 'v'>): LineCat => ({ of: lineMark(item), v: 'c1', ...rest });
+  const receiptOf = (items: ReceiptItem[], lineCats: Record<string, LineCat>): ReceiptRow =>
+    ({ id: 'r-lines', spaceId: 'demo_space', source: 'mock', date: '2026-07-03', totalCents: 0, items, lineCats, deleted: 0, hlc: '', fieldVersions: {} }) as unknown as ReceiptRow;
+
+  beforeEach(() => {
+    cleanup();
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+  });
+
+  it('a quantity says what it is, in the language’s numbers: a weight or a volume with its unit, a count as 2×, one piece as nothing, a fraction without a unit bare', () => {
+    const forms = (lang: Lang) =>
+      [
+        { qty: 0.75, unit: 'kg' as const },
+        { qty: 250, unit: 'g' as const },
+        { qty: 1.5, unit: 'l' as const },
+        { qty: 330, unit: 'ml' as const },
+        { qty: 1, unit: 'kg' as const },
+        { qty: 1.23456, unit: 'kg' as const },
+        { qty: 2 },
+        { qty: 1 },
+        { qty: 0.75 },
+        {},
+      ].map((item) => formatQty(item, lang));
+    expect(forms('en')).toEqual(['0.75 kg', '250 g', '1.5 l', '330 ml', '1 kg', '1.235 kg', '2×', '', '0.75', '']);
+    expect(forms('nl')).toEqual(['0,75 kg', '250 g', '1,5 l', '330 ml', '1 kg', '1,235 kg', '2×', '', '0,75', '']);
+    expect(forms('tr')).toEqual(['0,75 kg', '250 g', '1,5 l', '330 ml', '1 kg', '1,235 kg', '2×', '', '0,75', '']);
+  });
+
+  it('a line’s category stands on a line of its own under its name, and its quantity beside the amount', async () => {
+    const items: ReceiptItem[] = [
+      { name: 'Crumb tart', totalCents: 1299 },
+      { name: 'Chickpeas 400g', qty: 2, unitCents: 89, totalCents: 178 },
+      { name: 'Apples', qty: 0.75, unit: 'kg', unitCents: 300, totalCents: 225 },
+    ];
+    const receipt = receiptOf(items, {
+      '0': said(items[0], { s: 'cat', k: 'grocerySnacks' }),
+      '1': said(items[1], { s: 'cat', k: 'groceryVegetables' }),
+      '2': said(items[2], { s: 'none' }),
+    });
+    renderWithData(<ReceiptItems items={shownReceipt(receipt).items ?? []} currency="EUR" />);
+    const path = await screen.findByTestId('receipt-item-cat-0');
+    expect(path.textContent).toBe('Groceries › Snacks');
+    // under the name as a block of its own, never beside it however short both are
+    expect(path.previousElementSibling?.textContent).toBe('Crumb tart');
+    expect(path.className.split(' ')).toContain('flex');
+    expect(path.className.split(' ')).not.toContain('inline-flex');
+    expect(screen.getByTestId('receipt-item-cat-1').textContent).toBe('Groceries › Vegetables');
+    expect(screen.getByTestId('receipt-item-qty-1').textContent).toBe('2×');
+    expect(screen.getByTestId('receipt-item-qty-2').textContent).toBe('0.75 kg');
+    expect(screen.queryByTestId('receipt-item-qty-0')).toBeNull();
+    // no category: no empty second line
+    expect(screen.getByTestId('receipt-item-2').querySelectorAll('[data-testid*="item-cat"], [data-testid*="item-spread"]')).toHaveLength(0);
+  });
 });
 
 describe('Receipts (signed-in user, #648)', () => {

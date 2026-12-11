@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { useLang } from '@/i18n';
-import { hasCategory } from '@/domain/catalog';
+import { LOCALES, useLang } from '@/i18n';
+import type { Lang } from '@/i18n';
+import { resolvedCat } from '@/domain/receiptLineCats';
 import { catParts, useCategories } from '@/features/categories/useCategories';
 import { fmtCents } from '@/lib/money';
 import { Icon } from '@/ui/Icon';
@@ -19,13 +20,65 @@ export function useCatPath(): (catId: string) => { icon: string; color: string; 
   };
 }
 
-export function CatPath({ catId, testId, className = '' }: Readonly<{ catId: string; testId?: string; className?: string }>) {
+export function CatPath({
+  catId,
+  testId,
+  className = '',
+  block = false,
+}: Readonly<{
+  catId: string;
+  testId?: string;
+  className?: string;
+  /** a line of its own: a short path must not slip up beside the text before it */
+  block?: boolean;
+}>) {
   const path = useCatPath()(catId);
   return (
-    <span className={`inline-flex min-w-0 items-center gap-1 ${className}`} data-testid={testId}>
+    <span className={`${block ? 'flex' : 'inline-flex'} min-w-0 items-center gap-1 ${className}`} data-testid={testId}>
       <Icon name={path.icon} size={12} color={path.color} />
       <span className="truncate">{path.label}</span>
     </span>
+  );
+}
+
+/** a quantity as what it measures: a weight or a volume with its unit, a count as "2×", one piece as nothing. A
+ *  fraction nobody named a unit for stays a bare number: with "×" it would read as pieces */
+export function formatQty(item: Pick<ReceiptItem, 'qty' | 'unit'>, lang: Lang): string {
+  const { qty, unit } = item;
+  if (qty === undefined || !Number.isFinite(qty)) return '';
+  const number = new Intl.NumberFormat(LOCALES[lang], { maximumFractionDigits: 3 }).format(qty);
+  if (unit) return `${number} ${unit}`;
+  if (!Number.isInteger(qty)) return number;
+  return qty === 1 ? '' : `${number}×`;
+}
+
+function ItemRow({
+  name,
+  catId,
+  discount,
+  qty,
+  amount,
+  rowId,
+}: Readonly<{ name: string; catId: string | undefined; discount: string; qty: string; amount: string; rowId: (what: string) => string }>) {
+  return (
+    // the amount column never wraps or gives way: a long name wraps in its own column instead
+    <div className="flex items-baseline gap-2 border-b border-line-2 py-2.5 text-[13px] last:border-0" data-testid={rowId('item')}>
+      <div className="min-w-0 flex-1">
+        <span className="block break-words text-ink">{name}</span>
+        {catId && <CatPath block catId={catId} testId={rowId('item-cat')} className="text-[11px] text-ink-4" />}
+        {discount && (
+          <span className="block text-[11px] text-ink-4" data-testid={rowId('item-discount')}>
+            {discount}
+          </span>
+        )}
+      </div>
+      {qty && (
+        <span className="shrink-0 text-[11px] whitespace-nowrap text-ink-4" data-testid={rowId('item-qty')}>
+          {qty}
+        </span>
+      )}
+      <span className="m-num shrink-0 whitespace-nowrap text-ink">{amount}</span>
+    </div>
   );
 }
 
@@ -43,7 +96,7 @@ export function ReceiptItems({
   limit?: number;
 }>) {
   const { t, lang } = useLang();
-  // a receipt is seen from every space that reads its feed; a line's category may be another space's own
+  // a receipt is seen from every space that reads its feed: a line shows only a category this space has
   const cats = useCategories();
   const [all, setAll] = useState(false);
   const money = (cents: number) => fmtCents(cents, currency, lang);
@@ -54,20 +107,15 @@ export function ReceiptItems({
     <>
       {shown.map((item, index) => (
         // two identical lines on one receipt are two lines: the position keeps them apart
-        <div key={`${index}-${item.name}-${item.totalCents}`} className="flex items-baseline gap-2 border-b border-line-2 py-2.5 text-[13px] last:border-0">
-          <span className="min-w-0 flex-1 text-ink">
-            {item.name}
-            {/* #567: the reader's suggestion — the transaction's own split stays the truth */}
-            {item.catId && hasCategory(cats, item.catId) && <CatPath catId={item.catId} testId={id(`item-cat-${index}`)} className="flex text-[11px] text-ink-4" />}
-            {!!item.discountCents && (
-              <span className="block text-[11px] text-ink-4" data-testid={id(`item-discount-${index}`)}>
-                {[money(item.discountCents), item.discountLabel].filter(Boolean).join(' · ')}
-              </span>
-            )}
-          </span>
-          {item.qty !== undefined && <span className="text-[11px] text-ink-4">×{item.qty}</span>}
-          <span className="m-num text-ink">{money(item.totalCents)}</span>
-        </div>
+        <ItemRow
+          key={`${index}-${item.name}-${item.totalCents}`}
+          name={item.name}
+          catId={resolvedCat(item.catId, cats)}
+          discount={item.discountCents ? [money(item.discountCents), item.discountLabel].filter(Boolean).join(' · ') : ''}
+          qty={formatQty(item, lang)}
+          amount={money(item.totalCents)}
+          rowId={(what) => id(`${what}-${index}`)}
+        />
       ))}
       {folded && (
         <button
