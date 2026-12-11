@@ -2072,7 +2072,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
     'Alleen jij houdt deze rekening. Dit verbreekt de bankkoppeling en verwijdert de rekening, de transacties en alles wat daarop gebaseerd is uit alle ruimtes. Dit kan niet ongedaan worden gemaakt.',
   'acct.deleteSharedTitle': 'Jouw koppeling verwijderen?',
   'acct.deleteSharedBody':
-    'Iemand anders houdt deze rekening ook. Alleen jouw eigen koppeling en jouw deel gaan weg: de rekening, haar transacties en de andere koppelingen blijven, en elke ruimte waarin ze staat blijft haar tonen. Haal haar daar uit een ruimte van jou als je haar daar niet meer wilt.',
+    'Iemand anders houdt deze rekening ook. Alleen jouw eigen koppeling en jouw deel gaan weg: de rekening, haar transacties en de andere koppelingen blijven. Een ruimte blijft haar tonen zolang iemand die haar nog houdt daar lid is; je andere ruimtes tonen haar niet meer.',
   'acct.deleteSharedGo': 'Mijn koppeling verwijderen',
   'acct.source': 'Gegevensbron',
   'acct.typeRow': 'Rekeningtype',

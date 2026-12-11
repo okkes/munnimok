@@ -183,7 +183,7 @@ export function AttachSheet({
       // server first: consent revocation + cascade, or partial removal when someone else still covers the account
       const { erased } = await deleteFeedAccount(feedSpaceId);
       if (erased === false) {
-        // another holder keeps it: every space it is in keeps showing it, and the next round settles what this device reads
+        // another holder keeps it: the server says which spaces keep showing it, and the next round brings that here
         void logActivity(store, repo, spaceId, 'accountDisconnect', account.name);
         setDeleteOpen(false);
         onOpenChange(false);
