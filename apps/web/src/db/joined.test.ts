@@ -118,6 +118,22 @@ describe('feature B join layer', () => {
     expect(inB?.needsReview).toBe(1);
   });
 
+  it('an edit from a row read before the review keeps the review: only the first write brings the row’s flag along', async () => {
+    await seedFeed();
+    const [stale] = await visibleTransactions(new DexieBackend(db), SPACE);
+    expect(stale.needsReview).toBe(1);
+    await writeTxTransform(repo, stale, { catId: 'groceries', needsReview: 0 });
+    // the caller still holds the row as it read it, with the flag it had then
+    await writeTxTransform(repo, stale, { notes: 'weekly shop' });
+    const [now] = await visibleTransactions(new DexieBackend(db), SPACE);
+    expect(now).toMatchObject({ notes: 'weekly shop', catId: 'groceries', needsReview: 0 });
+
+    // a retired overlay is a first write again: the flag the caller names comes along
+    await repo.remove('txMeta', SPACE, txMetaId(SPACE, 'raw1'));
+    await writeTxTransform(repo, { ...stale, needsReview: 0 }, { notes: 'again' });
+    expect((await visibleTransactions(new DexieBackend(db), SPACE))[0]).toMatchObject({ notes: 'again', needsReview: 0 });
+  });
+
   it('overlay ids are deterministic — concurrent edits converge on one row', async () => {
     await seedFeed();
     const [tx] = await visibleTransactions(new DexieBackend(db), SPACE);
