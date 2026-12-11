@@ -171,7 +171,7 @@ public class AccountSourceBookTests
         [
             new("op-1", Feed, "account", Account, new() { ["source"] = Json(AccountSourceBook.FileProvider) }, ServerHlc.Now(0)),
             new("op-2", Feed, "transaction", "tx-1", new() { ["accountId"] = Json("batch-account"), ["importBatchId"] = Json("batch-1") }, ServerHlc.Now(1)),
-            new("op-3", Feed, "account", forked, new() { ["name"] = Json("Renamed") }, ServerHlc.Now(2)),
+            new("op-3", Feed, "account", forked, new() { ["lastSyncedAt"] = Json("2026-01-05T10:00:00Z") }, ServerHlc.Now(2)),
             new("op-4", Feed, "transaction", "tx-2", new() { ["accountId"] = Json("typed-by-hand") }, ServerHlc.Now(3)),
             new("op-5", Feed, "account", "gone", new() { ["source"] = Json(AccountSourceBook.FileProvider) }, ServerHlc.Now(4), Deleted: true),
         ];
@@ -192,6 +192,26 @@ public class AccountSourceBookTests
             Assert.Null(s.ConnectionId);
             Assert.Equal(Monday, s.LastFetchAt);
         });
+    }
+
+    [Fact]
+    public async Task A_rename_or_a_merge_of_a_files_account_brings_its_pusher_no_file_source()
+    {
+        using var db = Db();
+        var user = Guid.NewGuid();
+        db.FeedSpaces.Add(new FeedSpace { Id = Feed, OwnerUserId = user, AccountRef = Iban });
+        await db.SaveChangesAsync();
+        var forked = ImportIds.ImportAccountId(Iban);
+
+        await AccountSourceBook.RecordImportsAsync(db, Feed, user,
+        [
+            new("op-1", Feed, "account", forked, new() { ["name"] = Json("Renamed") }, ServerHlc.Now(0)),
+            new("op-2", Feed, "account", forked, new() { ["mergedInto"] = Json(Account) }, ServerHlc.Now(1)),
+            new("op-3", Feed, "transaction", "tx-1", new() { ["accountId"] = Json(Account), ["replacedBy"] = Json("tx-2") }, ServerHlc.Now(2)),
+        ], Monday, default);
+        await db.SaveChangesAsync();
+
+        Assert.Empty(await db.AccountSources.ToListAsync());
     }
 
     [Fact]
