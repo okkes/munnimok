@@ -294,10 +294,10 @@ function usePickerSpaces(eventId: string): PickerSpaces {
   // the roles as the server last named them: a role named anew takes a chip away, or gives one, at once
   const roles = useSpaceRoles();
   const held = useQuery(store, async () => new Set((await store.allRows('space')).filter((row) => row.deleted === 0).map((row) => row.id)), []);
-  const [chosen, choose] = useState(spaceId);
+  const [chosen, setChosen] = useState(spaceId);
   const chips = pickerSpaces(eventSpaces ?? [], held ?? new Set(), (id) => roles[id] !== 'reader' && repo.canWrite(id), spaceId);
   const nameOf = (id: string): string => eventSpaces?.find((one) => one.spaceId === id)?.name ?? t('events.share.anotherSpace');
-  return { chips, from: chips.some((chip) => chip.spaceId === chosen) ? chosen : spaceId, choose, nameOf };
+  return { chips, from: chips.some((chip) => chip.spaceId === chosen) ? chosen : spaceId, choose: setChosen, nameOf };
 }
 
 interface PickState {

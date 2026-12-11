@@ -197,11 +197,11 @@ describe('the spaces of a shared event follow each other', () => {
     expect(await followEvents(two.store, two.repo.upkeep())).toBeGreaterThan(0);
     const ops = async (d: Device) => (await queued(d)).map((op) => `${op.spaceId}|${op.entity}|${op.entityId}|${op.hlc}|${op.opId}`).sort((a, b) => a.localeCompare(b));
     expect(await ops(one)).toEqual(await ops(two));
-    expect((await ops(one)).length).toBe(3);
+    expect(await ops(one)).toHaveLength(3);
 
     const count = (await queued(one)).length;
     expect(await followEvents(one.store, one.repo.upkeep())).toBe(0);
-    expect((await queued(one)).length).toBe(count);
+    expect(await queued(one)).toHaveLength(count);
   });
 
   it('P6: a payment edited after it was attached rewrites its card once, and two devices of the space write the very same op', async () => {
@@ -213,7 +213,7 @@ describe('the spaces of a shared event follow each other', () => {
       await followEvents(d.store, d.repo.upkeep());
     }
     const before = (await queued(one)).length;
-    expect((await queued(two)).length).toBe(before);
+    expect(await queued(two)).toHaveLength(before);
     for (const d of [one, two]) {
       await writeTxTransform(person(d, 3), view(HOME), { notes: 'Two hours on the lake' });
       expect(await followEvents(d.store, d.repo.upkeep())).toBe(1);
@@ -234,7 +234,7 @@ describe('the spaces of a shared event follow each other', () => {
     expect(await followEvents(d.store, d.repo.upkeep())).toBe(0);
     expect(await followEventsAfterSync(d.store, d.repo.upkeep())).toBe(0);
     expect(reads.mock.calls.some(([entity]) => entity === 'eventTx' || entity === 'transaction' || entity === 'txMeta')).toBe(false);
-    expect((await queued(d)).length).toBe(before);
+    expect(await queued(d)).toHaveLength(before);
     expect(await d.store.bySpace('eventTx', SCOPE)).toEqual([]);
   });
 

@@ -141,7 +141,7 @@ export function ReceiptItems({
   items: readonly ShownItem[];
   currency: string;
   /** the reader's answers: which lines a discount comes off */
-  lineCats?: LineCatsOf['lineCats'];
+  lineCats?: NonNullable<LineCatsOf['lineCats']>;
   /** what the space filed each line under (by its place), where it is looked at from a space that did */
   chosen?: ReadonlyMap<number, string>;
   testIdPrefix?: string;

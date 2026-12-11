@@ -112,7 +112,10 @@ export async function pushAllConnections(store: StorageBackend): Promise<void> {
   }
 }
 
-const later = (a: string | undefined, b: string | undefined): string | undefined => (a && b ? (a > b ? a : b) : (a ?? b));
+const later = (a: string | undefined, b: string | undefined): string | undefined => {
+  if (!a || !b) return a ?? b;
+  return a > b ? a : b;
+};
 
 /** both devices' older history still to come: the lower bound absent is the party's floor, the earliest of all */
 function joinedBackfill(a: ConnectorBackfill | undefined, b: ConnectorBackfill | undefined): ConnectorBackfill | undefined {

@@ -11,7 +11,7 @@ export interface ReadLine extends LineSaid {
   name: string;
   quantity: number;
   /** what the quantity measures; null = a count of pieces */
-  unit?: ReceiptItem['unit'] | null;
+  unit?: NonNullable<ReceiptItem['unit']> | null;
   unitCents: number;
   totalCents: number;
   kind: 'item' | 'discount' | 'deposit' | 'fee';

@@ -134,7 +134,7 @@ describe('the card: what the other spaces of a shared event read of a payment', 
     const server = new Repo(d.store, new HlcClock('server', undefined, () => time.now + 3_600_000), { trackOutbox: false });
     await server.applyRemoteOps([{ opId: 'server-echo', spaceId: SCOPE, entity: 'eventTx', entityId: CLAIM, fields: { card: JSON.parse(JSON.stringify(stored?.card)) }, hlc: new HlcClock('server', undefined, () => time.now + 3_600_000).now() }]);
     expect(await followEvents(d.store, d.repo.upkeep())).toBe(0);
-    expect((await d.store.outboxAll()).length).toBe(queued);
+    expect(await d.store.outboxAll()).toHaveLength(queued);
     expect(sameCard(stored?.card, (await claim(d))?.card as never)).toBe(true);
   });
 
@@ -221,7 +221,7 @@ describe('the card: what the other spaces of a shared event read of a payment', 
     tick();
     await writeTxTransform(new Repo(d.store, new HlcClock('elsewhere', undefined, () => time.now), { trackOutbox: false }), view(HOME), { notes: 'Changed on another device' });
     expect(await followEvents(d.store, reader.upkeep())).toBe(0);
-    expect((await d.store.outboxAll()).length).toBe(before);
+    expect(await d.store.outboxAll()).toHaveLength(before);
   });
 });
 

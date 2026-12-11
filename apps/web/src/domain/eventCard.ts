@@ -167,7 +167,8 @@ function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
   if (isObject(value)) {
     const keys = Object.keys(value).filter((key) => value[key] !== undefined).sort((a, b) => a.localeCompare(b));
-    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;
+    const pairs = keys.map((key) => JSON.stringify(key) + ':' + canonical(value[key]));
+    return `{${pairs.join(',')}}`;
   }
   return JSON.stringify(value ?? null);
 }
