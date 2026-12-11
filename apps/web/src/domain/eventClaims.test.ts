@@ -220,6 +220,42 @@ describe('the follow plan of one space in one shared event', () => {
   });
 });
 
+describe('P6: the card and the pictures of a claim this space keeps', () => {
+  const card = { account: 'Joint', notes: 'Two hours', receipts: [{ merchant: 'Lake kiosk', fileIds: ['file-a'] }] };
+  const carded = (over: Partial<FollowUnit> = {}): FollowUnit => ({ ...unit('10000#0', E, 1), card, pictures: [{ fileId: 'file-a', sourceId: 'photo-a' }], cardStamp: at(9, 'note'), ...over });
+  const file = (id: string, deleted: 0 | 1 = 0) => ({ id, spaceId: SCOPE, eventId: E, claimId: eventTxId(E, 'tx-boat', '10000#0', 'home'), dataUrl: 'data:image/jpeg;base64,AA==', deleted, fieldVersions: { dataUrl: at(2, 'file') } });
+
+  it('a new claim carries its card, and its pictures follow it', () => {
+    const writes = planFollow(input({ units: [carded()] }));
+    expect(writes.map((write) => write.kind)).toEqual(['publish', 'file']);
+    expect(writes[0]).toMatchObject({ kind: 'publish', fields: { card } });
+    expect(writes[1]).toMatchObject({ kind: 'file', fileId: 'file-a', sourceId: 'photo-a' });
+  });
+
+  it('a card that holds the same, in any order of its fields, is not written; one that differs is, behind what it was made of', () => {
+    const mine = claim('home', 'tx-boat', '10000#0', 1, { card: { receipts: [{ fileIds: ['file-a'], merchant: 'Lake kiosk' }], notes: 'Two hours', account: 'Joint' } });
+    expect(planFollow(input({ units: [carded()], claims: [mine] }))).toEqual([]);
+    const writes = planFollow(input({ units: [carded({ card: { ...card, notes: 'Three hours' } })], claims: [mine] }));
+    expect(writes).toEqual([{ kind: 'card', claimId: mine.id, card: { ...card, notes: 'Three hours' }, after: [at(1, 'home'), at(1, 'home'), at(1, 'home'), at(9, 'note')] }]);
+  });
+
+  it('a picture the stored card names is taken to be there; checked, a missing one is copied and one no longer named ends', () => {
+    const mine = claim('home', 'tx-boat', '10000#0', 1, { card });
+    expect(planFollow(input({ units: [carded()], claims: [mine] }))).toEqual([]);
+    expect(planFollow(input({ units: [carded()], claims: [mine], checkFiles: true })).map((write) => write.kind)).toEqual(['file']);
+    expect(planFollow(input({ units: [carded()], claims: [mine], checkFiles: true, files: new Map([['file-a', file('file-a')]]) }))).toEqual([]);
+    const without = carded({ card: { ...card, receipts: [{ merchant: 'Lake kiosk' }] }, pictures: [] });
+    const writes = planFollow(input({ units: [without], claims: [mine], files: new Map([['file-a', file('file-a')]]) }));
+    expect(writes.map((write) => write.kind)).toEqual(['card', 'fileEnd']);
+  });
+
+  it('a claim that ends takes no card, and an unshared event plans none', () => {
+    const mine = claim('home', 'tx-boat', '10000#0', 1, { card });
+    expect(planFollow(input({ units: [carded({ eventId: undefined, card: { notes: 'new' } })], claims: [mine] })).map((write) => write.kind)).toEqual(['end']);
+    expect(planFollow(input({ units: [carded({ card: { notes: 'new' } })], claims: [mine], links: [link('home')] }))).toEqual([]);
+  });
+});
+
 describe('the event from one space', () => {
   const own = { spentCents: 2_500, receivedCents: 0, netCents: 2_500 };
 

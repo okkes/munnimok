@@ -1,9 +1,14 @@
-import type { EventSpaceRow, EventTxRow, TransactionRow, TxSplit } from '@/db/types';
+import type { EventFileRow, EventSpaceRow, EventTxRow, TransactionRow, TxSplit } from '@/db/types';
 import { decodeHlc } from '@/sync/hlc';
 import { DELETED_FIELD } from '@/sync/merge';
+import type { SyncEnvelope } from '@/sync/merge';
 import { REIMBURSED_ID } from './categories';
+import { cardFileIds, maskAccountNumbers, sameCard } from './eventCard';
+import type { EventTxCard } from './eventCard';
 import { eventTxId, unitKey } from './eventIds';
 import type { EventTotals } from './events';
+
+export { maskAccountNumbers } from './eventCard';
 
 // while an event is in two or more spaces, each space's claims say which of its payments it holds there; a payment both
 // spaces show is one transaction id, so its claims are counted once, and two different splits of it are settled by who
@@ -149,7 +154,7 @@ export interface ClaimFacts {
 }
 
 /** a whole claim: a re-attach writes every field again, since an ended claim keeps only its ids and attach time */
-export type ClaimFields = ClaimFacts & { eventId: string; key: string; claimSpaceId: string; at: string };
+export type ClaimFields = ClaimFacts & { eventId: string; key: string; claimSpaceId: string; at: string; card?: EventTxCard };
 
 export const claimFields = (eventId: string, spaceId: string, key: string, facts: ClaimFacts, at: string): ClaimFields => ({
   ...facts,
@@ -168,7 +173,7 @@ export function stampTime(stamp: string | undefined): string {
 
 type Stamps = readonly (string | undefined)[];
 
-const stampsOf = (row: EventTxRow): string[] => Object.values(row.fieldVersions ?? {});
+const stampsOf = (row: SyncEnvelope): string[] => Object.values(row.fieldVersions ?? {});
 const defined = (stamps: Stamps): string[] => stamps.filter((stamp): stamp is string => !!stamp);
 const newest = (stamps: Stamps): string | undefined => defined(stamps).reduce<string | undefined>((max, stamp) => (!max || stamp > max ? stamp : max), undefined);
 const later = (a: string | undefined, b: string | undefined): boolean => !!a && (!b || a > b);
@@ -179,6 +184,17 @@ export interface FollowUnit extends Unit {
   /** the stamp of the stored value that carries the unit's event: `eventId`, or `splits` for a part */
   stamp?: string;
   facts: ClaimFacts;
+  /** what the other spaces read of the payment, as it is now */
+  card?: EventTxCard;
+  /** the receipt pictures the card names: each one's row in the event, and the picture it is copied from */
+  pictures?: readonly CardPicture[];
+  /** the newest stamp of what the card was made of: a rewrite lands behind it */
+  cardStamp?: string;
+}
+
+export interface CardPicture {
+  fileId: string;
+  sourceId: string;
 }
 
 export interface FollowInput {
@@ -194,6 +210,10 @@ export interface FollowInput {
   links: readonly EventSpaceRow[];
   /** whether this space's writer may end a claim of another space (the server's rule, checked on the device) */
   mayEnd: (claim: EventTxRow) => boolean;
+  /** the picture rows of the event that were read: those a card may need and does not name yet, or no longer needs */
+  files?: ReadonlyMap<string, EventFileRow>;
+  /** a picture a stored card names is taken to be there; checking reads each of them */
+  checkFiles?: boolean;
 }
 
 /** a write of the pass; `after` = the stamps it must land behind */
@@ -202,7 +222,10 @@ export type FollowWrite =
   | { kind: 'end'; claimId: string; after: string[] }
   | { kind: 'unit'; txId: string; key: string; eventId: string | null; after: string[] }
   | { kind: 'lost'; txId: string; key: string; title: string }
-  | { kind: 'name'; linkId: string; name: string; after: string[] };
+  | { kind: 'name'; linkId: string; name: string; after: string[] }
+  | { kind: 'card'; claimId: string; card: EventTxCard; after: string[] }
+  | { kind: 'file'; fileId: string; claimId: string; sourceId: string; after: string[] }
+  | { kind: 'fileEnd'; fileId: string; after: string[] };
 
 /** a claim this space would publish: judged with every other claim of the payment before it is written */
 interface Candidate extends ClaimLike {
@@ -253,6 +276,7 @@ export function planFollow(input: FollowInput): FollowWrite[] {
   for (const claim of claims) {
     if (claim.claimSpaceId === spaceId && claim.deleted === 0 && !plan.held.has(claim.id)) endClaim(plan, claim, [stampOf.get(claim.id)]);
   }
+  followCards(plan);
   if (input.spaceName && own.spaceName !== input.spaceName) {
     plan.writes.push({ kind: 'name', linkId: own.id, name: input.spaceName, after: defined([own.fieldVersions?.spaceName]) });
   }
@@ -289,7 +313,42 @@ function publishClaim(plan: Plan, unit: FollowUnit, at: string, stamps: Stamps):
   const { eventId, spaceId } = plan.input;
   const claimId = plan.claimIdOf(unit);
   plan.held.add(claimId);
-  plan.writes.push({ kind: 'publish', claimId, fields: claimFields(eventId, spaceId, unit.key, unit.facts, at), after: defined(stamps) });
+  const fields = claimFields(eventId, spaceId, unit.key, unit.facts, at);
+  plan.writes.push({ kind: 'publish', claimId, fields: unit.card ? { ...fields, card: unit.card } : fields, after: defined(stamps) });
+}
+
+/** the pictures a stored card names: taken to be there, unless the pass checks each one */
+function namedFiles(plan: Plan, mine: EventTxRow | undefined): ReadonlySet<string> {
+  return new Set(mine?.deleted === 0 && !plan.input.checkFiles ? cardFileIds(mine.card) : []);
+}
+
+/** P6, the pictures: a missing one is copied, one the card no longer names ends; one that is there is never copied again */
+function followFiles(plan: Plan, unit: FollowUnit, claimId: string, named: ReadonlySet<string>): void {
+  const files = plan.input.files ?? new Map<string, EventFileRow>();
+  const wanted = new Set((unit.pictures ?? []).map((picture) => picture.fileId));
+  for (const picture of unit.pictures ?? []) {
+    const row = files.get(picture.fileId);
+    if (named.has(picture.fileId) || row?.deleted === 0) continue;
+    plan.writes.push({ kind: 'file', fileId: picture.fileId, claimId, sourceId: picture.sourceId, after: defined([...(row ? stampsOf(row) : []), unit.cardStamp]) });
+  }
+  for (const row of files.values()) {
+    if (row.claimId === claimId && row.deleted === 0 && !wanted.has(row.id)) plan.writes.push({ kind: 'fileEnd', fileId: row.id, after: defined([...stampsOf(row), unit.cardStamp]) });
+  }
+}
+
+/** P6: a claim this space keeps says what the payment's own page says now; a card that holds the same is not written */
+function followCards(plan: Plan): void {
+  const published = new Set(plan.writes.flatMap((write) => (write.kind === 'publish' ? [write.claimId] : [])));
+  for (const unit of plan.input.units) {
+    const claimId = plan.claimIdOf(unit);
+    if (!unit.card || !plan.held.has(claimId) || plan.ended.has(claimId)) continue;
+    const mine = plan.mine(unit);
+    // behind what the card was made of as well: a copy that saw a later edit writes the card that wins
+    if (mine && !published.has(claimId) && !sameCard(mine.card, unit.card)) {
+      plan.writes.push({ kind: 'card', claimId, card: unit.card, after: defined([...stampsOf(mine), unit.cardStamp]) });
+    }
+    followFiles(plan, unit, claimId, published.has(claimId) ? new Set() : namedFiles(plan, mine));
+  }
 }
 
 /** P1, P2, P5: the space has the unit in the event */
@@ -423,16 +482,4 @@ export function heldElsewhere(claims: readonly EventTxRow[], viewSpaceId: string
   const used = accepted.reduce((sum, group) => sum + group.absCents, 0);
   if (used + unit.absCents <= worth) return undefined;
   return accepted.flatMap((group) => group.claims).find((claim) => claim.claimSpaceId !== viewSpaceId);
-}
-
-// the server's EventClaimCard.Masked, line for line: a claim the device masks alike is the claim the server stores
-const MASK = '••••';
-const IBAN_DIGITS = 10;
-const IBAN_SHAPE = /(?<![A-Za-z0-9])[A-Za-z]{2}\d{2}(?: ?[A-Za-z0-9]{4}){2,7}(?: ?[A-Za-z0-9]{1,4})?(?!\d)/g;
-const DIGIT_RUN = /(?<!\d)\d(?:[ -]?\d){12,}(?!\d)/g;
-
-/** a text with every IBAN and every run of thirteen digits or more (a card number, a long account number) masked */
-export function maskAccountNumbers(text: string): string {
-  const withoutIbans = text.replace(IBAN_SHAPE, (match) => ((match.match(/\d/g)?.length ?? 0) >= IBAN_DIGITS ? MASK : match));
-  return withoutIbans.replace(DIGIT_RUN, MASK);
 }

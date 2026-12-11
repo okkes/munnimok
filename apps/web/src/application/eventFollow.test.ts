@@ -204,6 +204,26 @@ describe('the spaces of a shared event follow each other', () => {
     expect((await queued(one)).length).toBe(count);
   });
 
+  it('P6: a payment edited after it was attached rewrites its card once, and two devices of the space write the very same op', async () => {
+    const one = await device([HOME, FAMILY], { name: `event_follow_card_${++seq}`, deviceId: 'phone' });
+    const two = await device([HOME, FAMILY], { name: `event_follow_card_${++seq}`, deviceId: 'laptop' });
+    const person = (d: Device, day: number) => new Repo(d.store, new HlcClock('person', undefined, () => Date.UTC(2026, 6, day)), { trackOutbox: false });
+    for (const d of [one, two]) {
+      await writeTxTransform(person(d, 2), view(HOME), { eventId: E });
+      await followEvents(d.store, d.repo.upkeep());
+    }
+    const before = (await queued(one)).length;
+    expect((await queued(two)).length).toBe(before);
+    for (const d of [one, two]) {
+      await writeTxTransform(person(d, 3), view(HOME), { notes: 'Two hours on the lake' });
+      expect(await followEvents(d.store, d.repo.upkeep())).toBe(1);
+      expect((await claimOf(d, HOME))?.card).toMatchObject({ notes: 'Two hours on the lake' });
+    }
+    const latest = async (d: Device) => (await queued(d)).slice(before).map((op) => `${op.entity}|${op.entityId}|${op.hlc}|${op.opId}|${JSON.stringify(op.fields)}`);
+    expect(await latest(one)).toEqual(await latest(two));
+    expect(await followEvents(one.store, one.repo.upkeep())).toBe(0);
+  });
+
   it('an event in one space writes no claim and reads none, so the update starts no rush of writes', async () => {
     const d = await device([HOME, FAMILY]);
     await d.repo.remove('eventSpace', SCOPE, eventSpaceId(E, FAMILY));
