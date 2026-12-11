@@ -196,7 +196,7 @@ describe('a file for an account a bank connection already feeds (#238)', () => {
     const db = new MunniDB(USER_TEST_DB);
     await waitFor(async () => {
       expect(await db.accounts.get(importAccountId(IBAN))).toMatchObject({ source: 'camt053', keptApart: 1 });
-      expect((await db.transactions.where('accountId').equals(importAccountId(IBAN)).toArray()).length).toBe(3);
+      expect(await db.transactions.where('accountId').equals(importAccountId(IBAN)).toArray()).toHaveLength(3);
       expect((await db.accounts.get(BANK))?.fileChoice).toBe('apart');
       expect((await db.activities.where('spaceId').equals('s-user').toArray()).map((row) => row.kind)).toContain('importApart');
     });

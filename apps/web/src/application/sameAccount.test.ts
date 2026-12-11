@@ -54,7 +54,7 @@ describe('"Is this the same account as …?"', () => {
     await answerSameAccount(store, repo, 'a:b', 'later');
     const space = userStateSpaceId('person-1');
     expect(await db.insightDismissals.get(sameAccountAnswerId('a:b'))).toMatchObject({ spaceId: space, insightId: 'sameAccount:a:b', answer: 'later' });
-    expect((await store.outboxBySpace(space)).length).toBe(1);
+    expect(await store.outboxBySpace(space)).toHaveLength(1);
     await answerSameAccount(store, repo, 'a:b', 'no');
     expect(await readSameAccountAnswers(store)).toEqual(new Map([['a:b', 'no']]));
   });
