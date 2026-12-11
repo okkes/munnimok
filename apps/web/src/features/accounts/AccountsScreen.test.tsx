@@ -186,6 +186,8 @@ describe('AccountsScreen (demo identity)', () => {
     fireEvent.change(await screen.findByTestId('brandpicker-search'), { target: { value: 'netflix' } });
     fireEvent.click(await screen.findByTestId('brandpicker-netflix'));
     await waitFor(() => expect(screen.getByTestId('attach-change-icon').querySelector('img')).toBeTruthy());
+    // the list read the account anew: the open sheet still knows the person holds it
+    expect(screen.getByTestId('attach-merge')).toBeTruthy();
     fetchMock.mockRestore();
   }, 15_000);
 
