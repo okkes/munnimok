@@ -205,7 +205,7 @@ describe('one receipt seen from two spaces', () => {
   const OTHER = 's2';
   const items: ReceiptItem[] = [
     { name: 'USB-C KABEL 1M', totalCents: 999 },
-    { name: 'KRUIMELVLAAI', totalCents: 1299, catId: 'c-written-by-an-older-build' },
+    { name: 'KRUIMELVLAAI', totalCents: 1299 },
   ];
 
   it('both show the reader’s same answer for each line; what one space picked stays its own; nothing is written back', async () => {

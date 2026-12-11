@@ -164,11 +164,11 @@ describe('what the reader said, as the receipt keeps it', () => {
     expect(answeredLineCat(ITEMS[0], { result: 'cat', key: null }, undefined, 'c1', at)).toEqual(said(0, { s: 'failed', v: 'c1', n: 1, at }));
   });
 
-  it('the lines as a screen shows them: the reader’s key on a line it answered, nothing an older build kept on it, nothing written back', () => {
-    const items: ReceiptItem[] = [{ ...ITEMS[0], catId: 'c-old-custom' }, { ...ITEMS[1], catId: 'groceries' }, ITEMS[4]];
+  it('the lines as a screen shows them: the reader’s key on a line it answered, nothing written back', () => {
+    const items: ReceiptItem[] = [ITEMS[0], ITEMS[1], ITEMS[4]];
     const row = { items, lineCats: { '0': said(0, { s: 'cat', k: 'grocerySnacks', v: 'c1' }), '2': said(4, { s: 'none', v: 'c1' }) } };
     expect(answeredItems(row)?.map((item) => item.catId)).toEqual(['grocerySnacks', undefined, undefined]);
-    expect(items[0].catId).toBe('c-old-custom');
+    expect(items[0]).not.toHaveProperty('catId');
     // nothing to show differently: the very same lines, so a screen has nothing to redraw
     const plain = [ITEMS[0], ITEMS[4]];
     expect(answeredItems({ items: plain, lineCats: { '1': said(4, { s: 'none', v: 'c1' }) } })).toBe(plain);

@@ -596,8 +596,6 @@ export interface ReceiptItem {
   totalCents: number;
   /** a line that is not a product (the connector says which) — absent = product */
   kind?: 'fee' | 'deposit' | 'discount' | 'adjustment' | 'unattributed';
-  /** #567: the category the reader suggests for the line — a suggestion, the transaction's own split is the truth */
-  catId?: string;
   /** #567: what came off this very line (negative), as the shop states it — `totalCents` is the line before it */
   discountCents?: number;
   discountLabel?: string;
@@ -605,6 +603,12 @@ export interface ReceiptItem {
   unit?: 'kg' | 'g' | 'l' | 'ml';
   /** the shop's own id for the product, the same in every order: a name alone is no identity across people */
   productId?: string;
+}
+
+/** a line as a screen shows it and files by: the reader's key for it, put on in memory alone (`shownReceipt`) — a
+ *  stored line never carries one */
+export interface ShownItem extends ReceiptItem {
+  catId?: string;
 }
 
 /** the reader's answer for one line of a receipt — one answer for every space that reads it */
@@ -702,15 +706,14 @@ export interface ReceiptRow extends SyncEnvelope {
   number?: string;
   /** #726: the first picture's fingerprint after the app's own downscale — the same picture is not kept twice */
   pictureHash?: string;
-  /** #648: the category a reader suggested per line NAME of a fetched receipt ('' = asked, none fits), kept apart
-   *  from `items` because the shop's next fetch rewrites those; its owner's to write like the rest of the receipt */
-  itemCats?: Record<string, string>;
-  /** the category lists (by `readerListKey`, newest first) every '' in `itemCats` was said for: under another list
-   *  those names are asked again. Absent = said before lists were told apart */
-  itemCatsFor?: string[];
   /** the reader's answer per line, by the line's place in `items`: apart from `items`, which the shop's next fetch
    *  rewrites, and the same in every space, so no space asks again */
   lineCats?: Record<string, LineCat>;
+}
+
+/** a receipt as the screens draw it and file by, each line with the reader's key for it; never written back */
+export interface ShownReceipt extends Omit<ReceiptRow, 'items'> {
+  items?: ShownItem[];
 }
 
 export type ConnectorSessionState =
@@ -847,8 +850,8 @@ export interface ReceiptLinkRow extends SyncEnvelope {
 /** a link read together with the receipt it names: what every screen draws */
 export interface LinkedReceipt
   extends ReceiptLinkRow,
-    Pick<ReceiptRow, 'source' | 'instanceId' | 'date' | 'totalCents' | 'merchant' | 'items' | 'lineCats' | 'reconciled' | 'currency' | 'imageId' | 'moreImageIds' | 'payment' | 'documents'> {
-  receipt: ReceiptRow;
+    Pick<ShownReceipt, 'source' | 'instanceId' | 'date' | 'totalCents' | 'merchant' | 'items' | 'lineCats' | 'reconciled' | 'currency' | 'imageId' | 'moreImageIds' | 'payment' | 'documents'> {
+  receipt: ShownReceipt;
 }
 
 export type AssetClass = 'stock' | 'etf' | 'crypto' | 'cash' | 'other';
