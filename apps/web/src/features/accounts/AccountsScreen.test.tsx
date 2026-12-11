@@ -1522,6 +1522,46 @@ describe('reconcile suggestion (master plan: linked is the truth)', () => {
     expect((await check.accountLinks.get('link-1'))?.accountId).toBe('file-1');
     check.close();
   }, 20_000);
+
+  it('#238: an account kept apart on purpose is offered for no merge and says so; a bank’s older file history asks no reconcile', async () => {
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    const raw = { currency: 'EUR', needsReview: 1 as const, amountCents: -700, merchant: 'X' };
+    for (const [feed, n, iban] of [['feed-1', 1, 'NL00TEST0000000001'], ['feed-2', 2, 'NL00TEST0000000002']] as const) {
+      const account = { type: 'checking' as const, currency: 'EUR', balanceCents: 0, iban };
+      await repo.upsert('account', feed, `bank-${n}`, { ...account, name: `Bank ${n}`, source: 'connector' });
+      await repo.upsert('account', feed, `file-${n}`, { ...account, name: `Export ${n}`, source: 'camt053', ...(n === 1 ? { keptApart: 1 as const } : {}) });
+      await repo.upsert('transaction', feed, `B${n}`, { ...raw, accountId: `bank-${n}`, date: '2026-06-01', importRef: `REF-${n}` });
+      await repo.upsert('transaction', feed, `F${n}`, { ...raw, accountId: `file-${n}`, date: '2025-06-01', importRef: `ing:x:${n}` });
+    }
+    // the older history a file added to the bank's own account lies before its first row
+    await repo.upsert('account', 'feed-3', 'bank-3', { type: 'checking', currency: 'EUR', balanceCents: 0, iban: 'NL00TEST0000000003', name: 'Bank 3', source: 'connector' });
+    await repo.upsert('transaction', 'feed-3', 'B3', { ...raw, accountId: 'bank-3', date: '2026-06-01', importRef: 'REF-3' });
+    await repo.upsert('transaction', 'feed-3', 'O3', { ...raw, accountId: 'bank-3', date: '2026-05-01', importRef: 'ing:y:1', importBatchId: 'batch-3' });
+    db.close();
+
+    const feeds = ['feed-1', 'feed-2', 'feed-3'];
+    renderAppAsUser('/accounts', {
+      spaces: [{ id: 's-user', name: 'Personal' }],
+      api: {
+        'GET /health': () => ({ status: 'ok', capabilities: {}, protocol: CLIENT_PROTOCOL, minClientProtocol: 1 }),
+        'GET /me/spaces': () => ['s-user', ...feeds],
+        'GET /me/feeds': () => feeds.map((feedSpaceId) => ({ feedSpaceId })),
+      },
+    });
+    await screen.findByTestId('account-reconcile-file-2', {}, { timeout: 5000 });
+    expect(screen.queryByTestId('account-reconcile-file-1')).toBeNull();
+    expect(screen.queryByTestId('account-reconcile-bank-3')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('account-row-file-1'));
+    expect((await screen.findByTestId('attach-kept-apart')).textContent).toContain('Kept apart on purpose');
+    expect(screen.queryByTestId('attach-kept-apart-merge')).toBeNull();
+  }, 20_000);
 });
 
 describe('import batches (master plan IB)', () => {

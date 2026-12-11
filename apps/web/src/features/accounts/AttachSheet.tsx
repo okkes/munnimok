@@ -12,6 +12,7 @@ import { SharedSpaceBadge } from '@/features/spaces/SpaceSwitcher';
 import { useData } from '@/app/data';
 import { useReadOnlySpaceIds, useSpaceRoles } from '@/app/useCanEdit';
 import { mayDetach } from '@/sync/spaceAccess';
+import { isKeptApart } from '@/domain/importRoute';
 import { useLang } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import type { AccountRow, AccountSource } from '@/db/types';
@@ -68,12 +69,15 @@ export function AttachSheet({
   onOpenChange,
   entry,
   canEdit = true,
+  onMergeInto,
 }: Readonly<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
   entry: GlobalAccount | null;
   /** false for accounts shared WITH me — I don't own their feed */
   canEdit?: boolean;
+  /** an account kept apart on purpose can still be merged by hand: the button shows once a merge flow is given */
+  onMergeInto?: (account: AccountRow) => void;
 }>) {
   const { t } = useLang();
   const { store, repo, engine, spaceId } = useData();
@@ -264,6 +268,18 @@ export function AttachSheet({
         <span className="text-ink-4">{t('acct.source')}</span>
         <span className="text-ink-2">{t(sourceKeyFor(account), sourceParamsFor(account))}</span>
       </div>
+      {isKeptApart(account) && (
+        <div className="mb-3 rounded-card border border-line bg-bg-2 px-4 py-3" data-testid="attach-kept-apart">
+          <p className="text-[13px] font-medium text-ink">{t('acct.keptApartTitle')}</p>
+          <p className="mt-0.5 text-[12px] leading-relaxed text-ink-3">{t('acct.keptApartBody')}</p>
+          {canEdit && onMergeInto && (
+            <Button size="sm" variant="outline" className="mt-2" data-testid="attach-kept-apart-merge" onClick={() => onMergeInto(account)}>
+              <Icon name="source-merge" size={16} />
+              {t('acct.keptApartMerge')}
+            </Button>
+          )}
+        </div>
+      )}
       {account.dataThroughDate && (
         <div className="mb-3 flex items-center justify-between px-1 text-[12px]" data-testid="attach-datathrough">
           <span className="text-ink-4">{t('acct.dataThroughLabel')}</span>

@@ -12,6 +12,7 @@ import { EditAccountSheet } from './EditAccountSheet';
 import { ReconcileSheet } from './ReconcileSheet';
 import { StatementImportFlow } from './StatementImportFlow';
 import { normalizeIban } from '@/domain/feedIds';
+import { isKeptApart } from '@/domain/importRoute';
 import { takeAccountOpenHandoff } from './openHandoff';
 import { BANK_KINDS, ConnectionHub } from '@/features/connectors/ConnectionsScreen';
 import { takeCatalogueIntent } from '@/features/connectors/catalogueIntent';
@@ -497,6 +498,16 @@ interface ReconcileOffer {
 }
 type ReconcileOfferState = Pick<ReconcileOffer, 'accountIds' | 'merge'>;
 
+interface RowSources {
+  linked: boolean;
+  imported: number;
+  firstLinked?: string;
+  lastImported?: string;
+}
+
+/** a file's history from before the bank's first row is nothing a reconcile judges: it would offer an empty pass */
+const reconcilable = (own: RowSources): boolean => !!own.lastImported && !!own.firstLinked && own.lastImported > own.firstLinked;
+
 const sectionHasContent = (
   segment: { spaceId: string; accounts: { account: { archived?: unknown } }[] },
   echoPool: { sharedVia: { spaceId: string }[] }[],
@@ -581,12 +592,17 @@ export function AccountsScreen() {
   // offers reconcile (linked = truth)
   const sourcesByAccount = useQuery(store, async () => {
     const { isImportedRow, isLinkedRow } = await import('@/domain/reconcile');
-    const byAccount = new Map<string, { linked: boolean; imported: number }>();
+    const byAccount = new Map<string, RowSources>();
     for (const tx of await store.allRows('transaction')) {
       if (!isShownRow(tx) || !tx.importRef) continue;
       const entry = byAccount.get(tx.accountId) ?? { linked: false, imported: 0 };
-      if (isLinkedRow(tx)) entry.linked = true;
-      else if (isImportedRow(tx)) entry.imported++;
+      if (isLinkedRow(tx)) {
+        entry.linked = true;
+        if (!entry.firstLinked || tx.date < entry.firstLinked) entry.firstLinked = tx.date;
+      } else if (isImportedRow(tx)) {
+        entry.imported++;
+        if (!entry.lastImported || tx.date > entry.lastImported) entry.lastImported = tx.date;
+      }
       byAccount.set(tx.accountId, entry);
     }
     return byAccount;
@@ -598,19 +614,21 @@ export function AccountsScreen() {
     const claimed = new Set<string>();
     for (const entry of suggestionPool) {
       const own = sourcesByAccount.get(entry.account.id);
-      if (own?.linked && own.imported > 0) {
+      if (own?.linked && own.imported > 0 && reconcilable(own)) {
         out.push({ name: entry.account.name, imported: own.imported, accountIds: [entry.account.id] });
         claimed.add(entry.account.id);
         continue;
       }
-      // #311: a same-IBAN pair stays TWO accounts: the offer is an explicit merge, never a silent adoption
-      if (!own?.imported || !entry.account.iban || claimed.has(entry.account.id)) continue;
+      // #311: a same-IBAN pair stays TWO accounts: the offer is an explicit merge, never a silent adoption;
+      // an account kept apart on purpose is offered on neither side, and a bank's own account is never the one merged away
+      if (!own?.imported || own.linked || !entry.account.iban || claimed.has(entry.account.id) || isKeptApart(entry.account)) continue;
       const iban = normalizeIban(entry.account.iban);
       const twin = suggestionPool.find(
         (other) =>
           other.account.id !== entry.account.id &&
           !!other.account.iban &&
           normalizeIban(other.account.iban) === iban &&
+          !isKeptApart(other.account) &&
           sourcesByAccount.get(other.account.id)?.linked,
       );
       if (twin) {
