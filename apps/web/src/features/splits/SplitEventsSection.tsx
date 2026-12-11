@@ -4,7 +4,7 @@ import { useData } from '@/app/data';
 import type { SplitDetail } from '@/application/splitsApi';
 import { EventPickList } from '@/features/events/EventPickList';
 import { writeTxTransform } from '@/db/joined';
-import type { EventRow } from '@/db/types';
+import type { LegacyEventRow } from '@/db/types';
 import { useQuery } from '@/db/useQuery';
 import { fmtCents } from '@/lib/money';
 import { txTitle } from '@/lib/text';
@@ -60,7 +60,7 @@ export function SplitEventsSection({ detail, onAddToSplit }: Readonly<{ detail: 
   );
   const suggestions = useQuery(store, async () => eventSuggestions(store, splitId, await boundEvents(store, splitId), detail.entries), [splitId, detail.entries]);
 
-  const toggle = (event: EventRow) => void repo.upsert('event', event.spaceId, event.id, { splitId: event.splitId === splitId ? null : splitId });
+  const toggle = (event: LegacyEventRow) => void repo.upsert('event', event.spaceId, event.id, { splitId: event.splitId === splitId ? null : splitId });
   const toEvent = (suggestion: EventSuggestion) => writeTxTransform(repo, suggestion.tx, { eventId: suggestion.event.id });
   const ignore = (suggestion: EventSuggestion) => void skipSuggestion(repo, suggestion.event, suggestion.tx.id);
   const seedOf = ({ tx }: EventSuggestion): EntrySeed => ({ description: txTitle(tx), amountCents: Math.abs(tx.amountCents), date: tx.date, currency: tx.currency, sourceTxId: tx.id, sourceSpaceId: tx.spaceId });

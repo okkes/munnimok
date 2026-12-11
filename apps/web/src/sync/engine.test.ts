@@ -5,7 +5,7 @@ import { HlcClock } from './hlc';
 import { applyOp } from './merge';
 import type { Op, SyncEnvelope } from './merge';
 import type { PullResult, PushResult, SnapshotPage, SpaceHead, SyncBackend } from './backend';
-import { SPACE_DELETED, SyncHttpError } from './backend';
+import { SPACE_DELETED, SPACE_UNBORN, SyncHttpError } from './backend';
 import { reportError } from '@/lib/report';
 
 vi.mock('@/lib/report', () => ({ reportError: vi.fn(), reportWarning: vi.fn() }));
@@ -32,6 +32,9 @@ import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { useEvicted } from '@/app/evicted';
 import type { AccountRow } from '@/db/types';
+import { eventSpaceId } from '@/domain/eventIds';
+import { SPACE_SCOPED } from './purge';
+import { scopesLast } from './scopes';
 import { SpaceAccess, SpaceReadOnlyError, readUnsavedUndone } from './spaceAccess';
 
 class InMemoryServer implements SyncBackend {
@@ -69,6 +72,11 @@ class InMemoryServer implements SyncBackend {
     if (this.readerSpaces.has(spaceId)) throw new SyncHttpError(403);
     if (this.rejectedSpaces.has(spaceId)) throw new SyncHttpError(400);
     if (this.maxOpsPerPush !== null && ops.length > this.maxOpsPerPush) throw new SyncHttpError(413);
+    // an event's scope takes no link to a space this server has not seen: nothing of the push is kept
+    const known = new Set(this.ops.map((o) => o.spaceId));
+    if (spaceId.startsWith('ev-') && ops.some((op) => op.entity === 'eventSpace' && typeof op.fields.linkedSpaceId === 'string' && !known.has(op.fields.linkedSpaceId))) {
+      throw new SyncHttpError(409, undefined, SPACE_UNBORN);
+    }
     this.pushCalls.push(ops.length);
     for (const op of ops) {
       if (this.seenOpIds.has(op.opId)) continue;
@@ -1073,6 +1081,111 @@ describe('SyncEngine', () => {
     await a.engine.syncAll();
     expect(await a.db.outbox.count()).toBe(0);
     expect((await server.pull('feed-1', 0)).ops.some((op) => op.entity === 'transaction')).toBe(true);
+  });
+
+  describe('event scopes', () => {
+    const SCOPE = 'ev-trip';
+    const space = (repo: Repo, id: string) => repo.upsert('space', id, id, { name: 'Home', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    async function eventIn(repo: Repo, spaceId: string) {
+      await repo.upsert('eventSpace', SCOPE, eventSpaceId('trip', spaceId), { eventId: 'trip', linkedSpaceId: spaceId, spaceName: 'Home' });
+      await repo.upsert('eventInfo', SCOPE, 'trip', { name: 'Trip' });
+    }
+
+    it('a scope is sent after every space of the round: its link names a space the server must know first', async () => {
+      let w = 1_000_000;
+      const a = device('devScope', () => ++w, server);
+      dbs.push(a.db);
+      await eventIn(a.repo, 's1');
+      await space(a.repo, 's1');
+      await a.engine.syncAll();
+      expect(server.pushAttempts).toEqual(['s1', SCOPE]);
+      expect(a.engine.lastRoundOk()).toBe(true);
+      expect(await a.db.outbox.count()).toBe(0);
+      expect((await server.pull(SCOPE, 0)).ops.map((op) => op.entity).sort()).toEqual(['eventInfo', 'eventSpace']);
+      // whatever order the ids arrive in; an older space whose id carries the prefix has a row and stays a space
+      expect(scopesLast(['ev-a', 'feed-1', 'ev-old', 's1'], new Set(['s1', 'ev-old']))).toEqual(['feed-1', 'ev-old', 's1', 'ev-a']);
+    });
+
+    it('a scope whose link names a space the server has not seen keeps its queue, is not pulled and reports nothing; it lands once the space does', async () => {
+      let w = 1_000_000;
+      const a = device('devUnborn', () => ++w, server);
+      dbs.push(a.db);
+      await space(a.repo, 's1');
+      await eventIn(a.repo, 's1');
+      vi.mocked(reportError).mockClear();
+      await a.engine.syncSpace(SCOPE);
+      expect((await a.db.outbox.toArray()).filter((op) => op.spaceId === SCOPE)).toHaveLength(2);
+      expect(server.pulledSpaces).not.toContain(SCOPE);
+      expect(reportError).not.toHaveBeenCalled();
+      await a.engine.syncAll();
+      expect(await a.db.outbox.count()).toBe(0);
+      expect((await a.db.eventInfos.get('trip'))?.name).toBe('Trip');
+    });
+
+    it('a scope with queued changes outlives a round whose heads do not name it', async () => {
+      let w = 1_000_000;
+      const a = device('devQueued', () => ++w, server);
+      dbs.push(a.db);
+      await space(a.repo, 's1');
+      // a space this server never sees: the scope's push is refused round after round
+      await eventIn(a.repo, 's-elsewhere');
+      await a.engine.syncAll();
+      expect(a.engine.lastRoundOk()).toBe(true);
+      expect(await a.db.eventInfos.get('trip')).toBeTruthy();
+      expect((await a.db.outbox.toArray()).some((op) => op.spaceId === SCOPE)).toBe(true);
+    });
+
+    it('a scope born by this round’s own push is kept: absence is asked of the heads a second time', async () => {
+      let w = 1_000_000;
+      const a = device('devBorn', () => ++w, server);
+      dbs.push(a.db);
+      await space(a.repo, 's1');
+      await a.engine.syncAll();
+      await eventIn(a.repo, 's1');
+      const before = server.headsCalls;
+      await a.engine.syncAll();
+      expect(server.headsCalls - before).toBe(2);
+      expect((await a.db.eventInfos.get('trip'))?.name).toBe('Trip');
+      expect(await a.db.eventSpaces.get(eventSpaceId('trip', 's1'))).toBeTruthy();
+    });
+
+    it('a scope the heads stop naming leaves the device whole, with no notice: its event left every space this person reads', async () => {
+      let wa = 1_000_000;
+      const owner = device('scopeOwner', () => ++wa, server);
+      dbs.push(owner.db);
+      await space(owner.repo, 's1');
+      await eventIn(owner.repo, 's1');
+      await owner.engine.syncAll();
+      let wb = 2_000_000;
+      const b = device('scopeMember', () => ++wb, server);
+      dbs.push(b.db);
+      await b.engine.syncAll();
+      expect((await b.db.eventInfos.get('trip'))?.name).toBe('Trip');
+
+      server.forbiddenSpaces.add(SCOPE);
+      await b.engine.syncAll();
+      expect(await b.db.eventInfos.get('trip')).toBeUndefined();
+      expect(await b.db.eventSpaces.count()).toBe(0);
+      expect(useEvicted.getState().evicted).toBeNull();
+      expect((await b.db.spaces.get('s1'))?.name).toBe('Home');
+    });
+
+    it('purging a scope clears all five of its tables and its history', async () => {
+      let w = 1_000_000;
+      const a = device('devPurge', () => ++w, server);
+      dbs.push(a.db);
+      await eventIn(a.repo, 's1');
+      await a.repo.upsert('eventSplit', SCOPE, 'bond', { eventId: 'trip', splitId: 'split-1' });
+      await a.repo.upsert('eventTx', SCOPE, 'claim', { eventId: 'trip', txId: 't1', key: '100#0', claimSpaceId: 's1', home: 's1', txAbsCents: 100, absCents: 100, at: '2026-07-01T10:00:00Z', title: 'Taxi', date: '2026-07-01', amountCents: -100, currency: 'EUR', txType: 'expense', spentCents: 100, receivedCents: 0 });
+      await a.repo.upsert('eventFile', SCOPE, 'pic', { eventId: 'trip', claimId: 'claim', dataUrl: 'data:image/jpeg;base64,AAAA' });
+      await a.repo.upsert('activity', SCOPE, 'line', { kind: 'eventAdd', detail: 'Trip', at: '2026-07-01T10:00:00Z' });
+      await a.engine.purgeSpace(SCOPE);
+      for (const table of [a.db.eventInfos, a.db.eventSpaces, a.db.eventSplits, a.db.eventTxs, a.db.eventFiles, a.db.activities]) {
+        expect(await table.count()).toBe(0);
+      }
+      expect(await a.db.outbox.count()).toBe(0);
+      expect(SPACE_SCOPED).toEqual(expect.arrayContaining(['eventInfo', 'eventSpace', 'eventTx', 'eventFile', 'eventSplit', 'activity']));
+    });
   });
 
   it('big outboxes push in chunks; a poisoned space never starves the others', async () => {

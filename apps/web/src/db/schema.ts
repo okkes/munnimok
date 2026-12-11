@@ -6,8 +6,13 @@ import type {
   BudgetRow,
   CategoryRow,
   EntityName,
+  EventFileRow,
   EventRow,
+  EventSpaceRow,
+  EventSplitRow,
+  EventTxRow,
   HoldingRow,
+  LegacyEventRow,
   InsightDismissRow,
   ActivityRow,
   ConnectorConnRow,
@@ -45,7 +50,13 @@ export class MunniDB extends Dexie {
   recurringDismissals!: Table<RecurringDismissRow, string>;
   txSeen!: Table<TxSeenRow, string>;
   budgets!: Table<BudgetRow, string>;
-  events!: Table<EventRow, string>;
+  /** events as rows of one space: moved into scopes, kept for their tombstones */
+  events!: Table<LegacyEventRow, string>;
+  eventInfos!: Table<EventRow, string>;
+  eventSpaces!: Table<EventSpaceRow, string>;
+  eventTxs!: Table<EventTxRow, string>;
+  eventFiles!: Table<EventFileRow, string>;
+  eventSplits!: Table<EventSplitRow, string>;
   goals!: Table<GoalRow, string>;
   goalContributions!: Table<GoalContributionRow, string>;
   receipts!: Table<ReceiptRow, string>;
@@ -114,6 +125,14 @@ export class MunniDB extends Dexie {
     this.version(4).stores({
       receiptFiles: 'id, spaceId',
     });
+    // the rows move by ops (application/eventMove.ts), never by an upgrade: the server writes the same ones
+    this.version(5).stores({
+      eventInfos: 'id, spaceId',
+      eventSpaces: 'id, spaceId',
+      eventTxs: 'id, spaceId',
+      eventFiles: 'id, spaceId',
+      eventSplits: 'id, spaceId',
+    });
   }
 
   tableFor<E extends EntityName>(entity: E) {
@@ -166,6 +185,16 @@ export class MunniDB extends Dexie {
         return this.planSubjects;
       case 'activity':
         return this.activities;
+      case 'eventInfo':
+        return this.eventInfos;
+      case 'eventSpace':
+        return this.eventSpaces;
+      case 'eventTx':
+        return this.eventTxs;
+      case 'eventFile':
+        return this.eventFiles;
+      case 'eventSplit':
+        return this.eventSplits;
       default:
         throw new Error(`unknown entity: ${entity}`);
     }

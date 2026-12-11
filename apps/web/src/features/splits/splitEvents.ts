@@ -3,18 +3,18 @@ import type { StorageBackend } from '@/db/backend';
 import { visibleTransactions } from '@/db/joined';
 import type { SpaceTx } from '@/db/joined';
 import type { Repo } from '@/db/repo';
-import type { EventRow } from '@/db/types';
+import type { LegacyEventRow } from '@/db/types';
 
 // #538: a split binds to regular events through the event's own `splitId`, so the bond lives in the event's
 // space and several events in several spaces can name one split. Nothing moves by itself:
 // a suggestion is added on a tap or ignored for good
 
-export async function boundEvents(store: StorageBackend, splitId: string): Promise<EventRow[]> {
+export async function boundEvents(store: StorageBackend, splitId: string): Promise<LegacyEventRow[]> {
   return (await store.allRows('event')).filter((event) => event.deleted === 0 && event.splitId === splitId).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export interface EventSuggestion {
-  event: EventRow;
+  event: LegacyEventRow;
   tx: SpaceTx;
 }
 
@@ -23,7 +23,7 @@ export interface EventSuggestions {
   toSplit: EventSuggestion[];
 }
 
-export async function eventSuggestions(store: StorageBackend, splitId: string, events: readonly EventRow[], entries: readonly SplitEntry[]): Promise<EventSuggestions> {
+export async function eventSuggestions(store: StorageBackend, splitId: string, events: readonly LegacyEventRow[], entries: readonly SplitEntry[]): Promise<EventSuggestions> {
   const mine = new Set(entries.map((entry) => entry.sourceTxId).filter((id): id is string => !!id));
   const out: EventSuggestions = { toEvent: [], toSplit: [] };
   const spacesSeen = new Set<string>();
@@ -41,7 +41,7 @@ export async function eventSuggestions(store: StorageBackend, splitId: string, e
   return out;
 }
 
-export async function skipSuggestion(repo: Repo, event: EventRow, txId: string): Promise<void> {
+export async function skipSuggestion(repo: Repo, event: LegacyEventRow, txId: string): Promise<void> {
   await repo.upsert('event', event.spaceId, event.id, { splitSkips: [...new Set([...(event.splitSkips ?? []), txId])] });
 }
 
