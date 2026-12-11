@@ -339,7 +339,7 @@ const standing = (current: ConnectorBackfill | undefined): Pick<ConnectorBackfil
 
 // #460: a partial regular pass leaves the days below its oldest day as backfill; a pass over older history moves
 // the frontier down or ends it; the frontier day is asked again (a cap can cut a day in half, the ingest absorbs the
-// overlap); ConnectorScheduleService keeps the same rule
+// overlap); ConnectorScheduleService keeps the same frontier rule
 export function nextBackfill(
   current: ConnectorBackfill | undefined,
   window: PassWindow,
