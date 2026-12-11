@@ -194,7 +194,7 @@ public static class ReceiptReadCheck
         return new ReceiptReadResult(Text(read.Merchant, 80), Day(read.Date), Currency(read.Currency), total, lines, sum == total, Clock(read.Time), Number(read.Number), catalog.Version);
     }
 
-    private static ReceiptLine Related(ReceiptLine line, int place, ReadRelation? said, IReadOnlyDictionary<int, int> places, IReadOnlyList<(ReceiptLine Line, ReadLine Read)> kept)
+    private static ReceiptLine Related(ReceiptLine line, int place, ReadRelation? said, Dictionary<int, int> places, List<(ReceiptLine Line, ReadLine Read)> kept)
     {
         var mapped = said is null ? null : said with { Lines = (said.Lines ?? []).Where(places.ContainsKey).Select(index => places[index]).ToList() };
         var (offLines, offReceipt) = Relation(mapped, place, other => kept[other].Line is { Kind: Item, TotalCents: > 0 });
@@ -263,7 +263,7 @@ public static class ReceiptReadCheck
     }
 
     /// <summary>The receipt's money by category: what this answer says, and for the other lines what was said before.</summary>
-    private static List<BagLine> BagLines(ReceiptContext receipt, IReadOnlyList<LineResult> results, IReadOnlySet<int> bags, ReaderCatalog catalog)
+    private static List<BagLine> BagLines(ReceiptContext receipt, List<LineResult> results, HashSet<int> bags, ReaderCatalog catalog)
     {
         var now = results.ToDictionary(r => r.Line, r => r.Result == Cat ? r.Key : null);
         var before = receipt.Answered.Where(a => catalog.Has(a.Said)).ToDictionary(a => a.Line, a => (string?)a.Said);

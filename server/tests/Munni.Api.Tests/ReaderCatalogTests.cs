@@ -110,6 +110,8 @@ public class ReaderCatalogTests
 
     private static readonly string[] GroceryTail = ["groceryVegetables", "groceryBaby", "groceries", "groceryExtraOther"];
 
+    private static readonly string[] OnePhoto = ["data:image/jpeg;base64,/9j/4AAQ"];
+
     private static readonly string[] OffTheList = ["groceryGone", "groceryNameless", "groceryEarned", "fundingGift", "brandNewMain"];
 
     /// <summary>/health names the list the reader answers from; the operator's publish moves it at once, and the next
@@ -146,7 +148,7 @@ public class ReaderCatalogTests
         Assert.Equal(expected, await ListAsync());
 
         admin.DefaultRequestHeaders.Remove("X-User-Scope");
-        var read = await admin.PostAsJsonAsync("/receipts/read", new { images = new[] { "data:image/jpeg;base64,/9j/4AAQ" } });
+        var read = await admin.PostAsJsonAsync("/receipts/read", new { images = OnePhoto });
         var receipt = (await read.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("receipt");
         Assert.Equal(expected, receipt.GetProperty("catalog").GetString());
         Assert.True(factory.Reader.LastCatalog!.Has("groceryBaby"));
