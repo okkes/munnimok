@@ -13,9 +13,11 @@ public static class ApiProtocol
     // v6 (#630): a receipt's photo and invoices are receiptFile rows, the receipt names them
     // v7 (#648): a receipt lives in its connection's feed (or the scans feed) and a space's link only names it
     // v8: a bank behind an aggregator is fetched by the relay alone, within the bank's daily budget
-    public const int Version = 8;
-    /// <summary>oldest client protocol this server still speaks — v8: a v7
-    /// client fetches an aggregator's banks from the device, which the relay
-    /// now refuses, and offers a Sync now that does nothing</summary>
-    public const int MinClient = 8;
+    // v9 (#727): an event lives in a scope of its own that its spaces reach; (#238): a merged account reads as the
+    // one it went into, and an account takes its rows from one primary connection
+    public const int Version = 9;
+    /// <summary>oldest client protocol this server still speaks — v9: a v8
+    /// client writes an event into its space, where no app reads it any
+    /// more, and shows a merged account and its replaced rows a second time</summary>
+    public const int MinClient = 9;
 }
