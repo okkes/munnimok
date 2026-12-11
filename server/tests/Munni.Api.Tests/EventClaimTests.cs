@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Munni.Api.Accounts;
 using Munni.Api.Data;
 using Munni.Api.Events;
+using Munni.Api.Push;
 using Munni.Api.Social;
 using Munni.Api.Sync;
 
@@ -21,7 +22,7 @@ public class EventClaimTests : IClassFixture<SyncApiFactory>
     private const string OtherPicture = "data:image/webp;base64,T1RIRVJNQURFVVA=";
     private const string OtherPictureBytes = "T1RIRVJNQURFVVA";
 
-    private readonly WebApplicationFactory<Program> _host;
+    private WebApplicationFactory<Program> _host;
 
     public EventClaimTests(SyncApiFactory factory) => _host = factory;
 
@@ -600,4 +601,64 @@ public class EventClaimTests : IClassFixture<SyncApiFactory>
     [InlineData("Groceries", "Groceries")]
     public void An_account_number_inside_a_text_is_masked_and_nothing_else_is(string text, string shown) =>
         Assert.Equal(shown, EventClaimCard.Masked(text));
+
+    private sealed class RecordingSender : IPushSender
+    {
+        public List<(Guid UserId, string Payload)> Sent { get; } = [];
+
+        public Task<bool> SendAsync(PushSubscriptionRow subscription, string payload, CancellationToken ct)
+        {
+            Sent.Add((subscription.UserId, payload));
+            return Task.FromResult(true);
+        }
+    }
+
+    [Fact]
+    public async Task The_members_of_a_space_an_event_was_shared_with_are_told_but_not_whoever_shared_it_nor_for_its_first_space()
+    {
+        var tag = Tag();
+        var sender = new RecordingSender();
+        using var host = _host.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IPushSender>(sender)));
+        _host = host;
+        var alice = ClientFor($"alice-{tag}");
+        var xena = ClientFor($"xena-{tag}");
+        var yara = ClientFor($"yara-{tag}");
+        var yves = ClientFor($"yves-{tag}");
+        Assert.True((await alice.PutAsJsonAsync("/me", new UpdateMeRequest("Alice"))).IsSuccessStatusCode);
+        foreach (var (client, name) in new[] { (alice, "alice"), (xena, "xena"), (yara, "yara"), (yves, "yves") })
+            Assert.True((await client.PostAsJsonAsync("/me/push-subscriptions", new SubscribeRequest($"https://fcm.googleapis.com/fcm/send/{tag}/{name}", "p", "a"))).IsSuccessStatusCode);
+        var x = await SpaceOf(alice, "Home");
+        var y = await SpaceOf(alice, "Family");
+        await Join(x, xena, SpaceRoles.Contributor);
+        await Join(y, yara, SpaceRoles.Reader);
+        await Join(y, yves, SpaceRoles.Contributor, notify: false);
+        var eventId = Guid.NewGuid().ToString();
+        var scope = EventScopes.ScopeId(eventId);
+
+        await Pushed(alice, scope, Info(eventId, "000000100-0000-devA", "Holiday"), Link(eventId, x, "000000101-0000-devA"));
+        Assert.Empty(sender.Sent);
+
+        await Pushed(alice, scope, Link(eventId, y, "000000200-0000-devA"));
+
+        var sent = Assert.Single(sender.Sent);
+        Assert.Equal(await UserIdOf(yara), sent.UserId);
+        var payload = JsonDocument.Parse(sent.Payload).RootElement;
+        Assert.Equal(FcmTexts.EventShared, payload.GetProperty("type").GetString());
+        Assert.Equal(y, payload.GetProperty("spaceId").GetString());
+        Assert.Equal("Family", payload.GetProperty("spaceName").GetString());
+        Assert.Equal(eventId, payload.GetProperty("eventId").GetString());
+        Assert.Equal("Holiday", payload.GetProperty("eventName").GetString());
+        Assert.Equal("Alice", payload.GetProperty("fromName").GetString());
+
+        // the same link written again shares nothing new
+        await Pushed(alice, scope, Link(eventId, y, "000000300-0000-devA"));
+        Assert.Single(sender.Sent);
+
+        // an event made and shared in one go: only the space it was shared with hears of it
+        var weekend = Guid.NewGuid().ToString();
+        await Pushed(alice, EventScopes.ScopeId(weekend), Info(weekend, "000000400-0000-devA", "Weekend"), Link(weekend, x, "000000401-0000-devA"), Link(weekend, y, "000000402-0000-devA"));
+        Assert.Equal(2, sender.Sent.Count);
+        Assert.Equal(await UserIdOf(yara), sender.Sent[1].UserId);
+        Assert.Contains("Weekend", sender.Sent[1].Payload);
+    }
 }
