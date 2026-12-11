@@ -87,6 +87,15 @@ describe('your entry and the bank’s transaction', () => {
     const taken = row({ id: 'taken' });
     expect(linkCandidates(entry, [wide, exactLate, tooFar, taken, exactSame], new Set(['taken'])).map((b) => b.id)).toEqual(['exact-same', 'exact-late', 'wide']);
   });
+
+  it('on an ING card the rows offered by hand reach two weeks, the exact fits first', () => {
+    const settled = row({ id: 'settled', date: '2026-11-22' });
+    const near = row({ id: 'near', date: '2026-11-19', amountCents: -1260 });
+    const beyond = row({ id: 'beyond', date: '2026-11-26' });
+    expect(linkCandidates(entry, [near, settled, beyond], new Set()).map((b) => b.id)).toEqual([]);
+    const card = () => true;
+    expect(linkCandidates(entry, [near, settled, beyond], new Set(), card).map((b) => b.id)).toEqual(['settled', 'near']);
+  });
 });
 
 describe('an entry and the balance (#547)', () => {
