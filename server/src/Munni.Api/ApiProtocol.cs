@@ -15,9 +15,10 @@ public static class ApiProtocol
     // v8: a bank behind an aggregator is fetched by the relay alone, within the bank's daily budget
     // v9 (#727): an event lives in a scope of its own that its spaces reach; (#238): a merged account reads as the
     // one it went into, and an account takes its rows from one primary connection
-    public const int Version = 9;
-    /// <summary>oldest client protocol this server still speaks — v9: a v8
-    /// client writes an event into its space, where no app reads it any
-    /// more, and shows a merged account and its replaced rows a second time</summary>
-    public const int MinClient = 9;
+    // v10: a receipt keeps the reader's answer per line, one for every space, asked a receipt at a time
+    public const int Version = 10;
+    /// <summary>oldest client protocol this server still speaks — v10: a v9
+    /// client keeps a receipt's answers by line name, where no app reads
+    /// them any more, and asks for a route that is gone</summary>
+    public const int MinClient = 10;
 }

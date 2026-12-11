@@ -14,11 +14,13 @@
 // v8: a bank behind an aggregator is fetched by the relay alone — a v7 client spends the bank's daily budget itself
 // v9 (#727): an event lives in a scope of its own that its spaces reach; (#238): a merged account reads as the one
 // it went into and an account takes its rows from one primary connection — a v8 client shows both twice
-export const CLIENT_PROTOCOL = 9;
-/** oldest server protocol this client can safely talk to — v9 (#727): a v8
- *  server knows no event scope and refuses what this client moved into one,
- *  and a refused push holds back everything queued behind it */
-export const MIN_SERVER_PROTOCOL = 9;
+// v10: a receipt keeps the reader's answer per line, one for every space — a v9 client writes the answers by name
+// again, where no app reads them, and asks a route the server no longer has
+export const CLIENT_PROTOCOL = 10;
+/** oldest server protocol this client can safely talk to — v10: a v9 server
+ *  answers a receipt's lines by name and knows no answer per line, so this
+ *  client would ask it a route it does not have */
+export const MIN_SERVER_PROTOCOL = 10;
 
 export type ProtocolIssue = 'client-outdated' | 'server-outdated';
 
