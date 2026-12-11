@@ -257,11 +257,18 @@ const reviewRoute = createRoute({
     ...(typeof search.part === 'string' && search.part.length > 0 ? { part: search.part } : {}),
   }),
 });
-/** #527/#528: the hubs' deep links — a party to connect (as a connection to sign in again), a connection or a no-longer-fetched account to bring into view */
-const hubSearch = (search: Record<string, unknown>): { connect?: string; reconnect?: string; connection?: string; uncovered?: string } => {
+/** #527/#528: the hubs' deep links — a party to connect (as a connection to sign in again), a connection or a no-longer-fetched account to bring into view;
+ *  q8: an account someone holds none of, to reconnect with their own sign-in once they read what that brings (a step of its own: back leaves it) */
+const hubSearch = (search: Record<string, unknown>): { connect?: string; reconnect?: string; connection?: string; uncovered?: string; join?: string } => {
   const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
   const connect = text(search.connect);
-  const out = { connect, reconnect: connect ? text(search.reconnect) : undefined, connection: text(search.connection), uncovered: text(search.uncovered) };
+  const out = {
+    connect,
+    reconnect: connect ? text(search.reconnect) : undefined,
+    connection: text(search.connection),
+    uncovered: text(search.uncovered),
+    join: text(search.join),
+  };
   return Object.fromEntries(Object.entries(out).filter(([, value]) => value !== undefined));
 };
 const accountsRoute = createRoute({ getParentRoute: () => appRoute, path: '/accounts', component: AccountsScreen, validateSearch: hubSearch });

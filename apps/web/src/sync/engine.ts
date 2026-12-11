@@ -13,6 +13,7 @@ import { cursorKey, drainPull, snapshotKey } from './drain';
 import { dropUnstamped, unstampWrites } from './merge';
 import type { SyncEnvelope } from './merge';
 import { followReadableFrom } from './readableFrom';
+import { followFeedAttention } from './feedAttention';
 import { noteUnsavedUndone } from './spaceAccess';
 import type { SpaceAccess } from './spaceAccess';
 
@@ -306,6 +307,7 @@ export class SyncEngine {
       await this.access?.record(heads);
       // before the pulls: a feed whose date moved earlier is fetched again from its start in this very round
       await followReadableFrom(this.store, heads);
+      await followFeedAttention(this.store, heads);
       const serverSpaces = heads.map((h) => h.spaceId);
       const headOf = new Map(heads.map((h) => [h.spaceId, h.latestSeq]));
       const spaceIds = [...new Set([...spaces.map((s) => s.id), ...outboxSpaces, ...serverSpaces])];

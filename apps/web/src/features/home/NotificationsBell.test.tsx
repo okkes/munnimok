@@ -308,4 +308,24 @@ describe('NotificationsBell (user identity)', () => {
     expect(sentence('a3')).toBe('Sam bir fiş taradı');
     expect(screen.getByTestId('history-actor-a2').textContent).toBe('Sam');
   }, 20_000);
+
+  it('q8: the history says who connected one of the space’s accounts with their own sign-in, and who took only their own part of one away', async () => {
+    const { Repo } = await import('@/db/repo');
+    const { HlcClock } = await import('@/sync/hlc');
+    const store = new DexieBackend(new MunniDB(USER_TEST_DB));
+    const repo = new Repo(store, new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('activity', 's-user', 'j1', { kind: 'accountJoin', actorName: 'Sam', detail: 'Joint ING', at: new Date().toISOString() });
+    await repo.upsert('activity', 's-user', 'j2', { kind: 'accountDisconnect', actorName: 'Sam', detail: 'Joint ING', at: new Date().toISOString() });
+    await store.metaPut('whatsNewSeenVersion', latestWhatsNewVersion());
+    await store.metaPut('activeSpaceId', 's-user');
+    store.close();
+    const sentence = (id: string) => screen.getByTestId(`history-row-${id}`).querySelector('span > span')?.textContent;
+    renderAppAsUser('/home', { api: { 'GET /friends': () => ({ friends: [], sentPending: [], receivedPending: [] }), 'GET /me/invites': () => [] } });
+    await screen.findByTestId('screen-home');
+    fireEvent.click(screen.getByTestId('home-notifications'));
+    fireEvent.click(await screen.findByTestId('notif-tab-activity'));
+    await screen.findByTestId('history-row-j2', {}, { timeout: 5000 });
+    expect(sentence('j1')).toBe('Sam connected Joint ING with their own bank sign-in');
+    expect(sentence('j2')).toBe('Sam removed their own connection to Joint ING; it stays for the others who hold it');
+  }, 20_000);
 });

@@ -26,6 +26,7 @@ vi.mock('@/lib/perf', () => ({
 import { DEFAULT_PAUSE_MS, PUSH_CHARS, SyncEngine } from './engine';
 import { cursorKey, drainPull } from './drain';
 import { READABLE_FROM_KEY } from './readableFrom';
+import { FEED_ATTENTION_KEY } from './feedAttention';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
@@ -155,8 +156,12 @@ class InMemoryServer implements SyncBackend {
       role: this.readerSpaces.has(spaceId) ? 'reader' : 'owner',
       ...(this.readableFrom.has(spaceId) ? { readableFrom: this.readableFrom.get(spaceId) } : {}),
       ...(this.readsWholeUpTo.has(spaceId) ? { readsOlder: true } : {}),
+      ...(this.attention.has(spaceId) ? { attention: this.attention.get(spaceId) } : {}),
     }));
   }
+
+  /** q8: a feed's accounts no connection fetches any more, as the server words it on the feed's head */
+  attention = new Map<string, { accountId: string; since: string | null }[]>();
 }
 
 let dbCounter = 0;
@@ -951,6 +956,29 @@ describe('SyncEngine', () => {
     server.readableFrom.delete('feed-1');
     await b.engine.syncAll();
     expect(await b.db.transactions.get('tx-old')).toBeDefined();
+  });
+
+  it('a device keeps what the server last said of the accounts nobody fetches any more, and follows every change of it (q8)', async () => {
+    let wa = 1_000_000;
+    const a = device('devA', () => ++wa, server);
+    dbs.push(a.db);
+    await a.repo.upsert('account', 'feed-1', 'acc-1', { name: 'Shared ING' });
+    await a.repo.upsert('space', 's-1', 's-1', { name: 'Household' });
+    await a.engine.syncAll();
+    // an older server names no word: nothing is known of any feed
+    expect((await a.db.meta.get(FEED_ATTENTION_KEY))?.value).toEqual({});
+
+    server.attention.set('feed-1', [{ accountId: 'acc-1', since: '2026-11-01T08:00:00Z' }]);
+    await a.engine.syncAll();
+    expect((await a.db.meta.get(FEED_ATTENTION_KEY))?.value).toEqual({ 'feed-1': { 'acc-1': '2026-11-01T08:00:00Z' } });
+
+    server.attention.set('feed-1', []);
+    await a.engine.syncAll();
+    expect((await a.db.meta.get(FEED_ATTENTION_KEY))?.value).toEqual({ 'feed-1': {} });
+
+    server.attention.set('feed-1', [{ accountId: 'acc-1', since: null }]);
+    await a.engine.syncAll();
+    expect((await a.db.meta.get(FEED_ATTENTION_KEY))?.value).toEqual({ 'feed-1': { 'acc-1': '' } });
   });
 
   it('a device that reads a feed’s older rows another way keeps those when a date arrives, and gets nothing older past them', async () => {

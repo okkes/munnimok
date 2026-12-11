@@ -14,6 +14,8 @@ export interface PushPayload {
   splitName?: string;
   currency?: string;
   cents?: number;
+  /** q8: the account someone else connected with their own sign-in, or showed in another space */
+  accountName?: string;
 }
 
 interface PushTexts {
@@ -132,6 +134,39 @@ const SPLIT_TEXTS: Record<string, Record<string, string>> = {
   },
 };
 
+/** q8: someone else connected an account the receiver holds, or showed it in another space — the twin of FcmTexts */
+const ACCOUNT_HELD_TEXTS: Record<string, Record<string, string>> = {
+  en: {
+    joined: '{name} connected {account} with their own bank sign-in and holds it too now',
+    attached: '{name} added {account} to "{space}"',
+    account: 'an account',
+  },
+  nl: {
+    joined: '{name} heeft {account} met een eigen bankaanmelding verbonden en houdt de rekening nu ook',
+    attached: '{name} heeft {account} toegevoegd aan "{space}"',
+    account: 'een rekening',
+  },
+  tr: {
+    joined: '{name}, {account} hesabını kendi banka girişiyle bağladı ve artık hesabın sahiplerinden biri',
+    attached: '{name}, {account} hesabını "{space}" alanına ekledi',
+    account: 'bir hesap',
+  },
+};
+
+function accountHeldBody(payload: PushPayload, lang: string, texts: PushTexts): { body: string; url: string; tag: string } | null {
+  const kind = payload.kind === 'joined' || payload.kind === 'attached' ? payload.kind : null;
+  if (!kind) return null;
+  const words = ACCOUNT_HELD_TEXTS[lang] ?? ACCOUNT_HELD_TEXTS.en;
+  return {
+    body: words[kind]
+      .replace('{name}', payload.fromName || texts.someone)
+      .replace('{account}', payload.accountName || words.account)
+      .replace('{space}', payload.spaceName || texts.aSpace),
+    url: './#/accounts',
+    tag: `account-held-${kind}`,
+  };
+}
+
 /** the kinds after which the receiver is not (or not yet) in the split: the tap lands on the list */
 const SPLIT_OUTSIDE = new Set(['invited', 'refused', 'removed']);
 
@@ -218,6 +253,10 @@ export function buildNotification(payload: PushPayload, lang: string): WorkerNot
   }
   if (payload.type === 'test') {
     return { title: spaceTitle, body: texts.test, tag: 'test', url: spaceId ? `./#/settings?space=${spaceId}` : './#/settings', pull: false };
+  }
+  if (payload.type === 'account-held') {
+    const held = accountHeldBody(payload, lang, texts);
+    return held ? { title: texts.title, ...held, pull: false } : null;
   }
   const social = payload.type === 'split' ? splitBody(payload, lang, texts.someone) : socialBody(payload, texts);
   return social ? { title: texts.title, ...social, pull: false } : null;
