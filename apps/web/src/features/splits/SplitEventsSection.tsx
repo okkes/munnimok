@@ -2,9 +2,9 @@ import { useState } from 'react';
 import { useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import type { SplitDetail } from '@/application/splitsApi';
+import { allEvents } from '@/application/eventStore';
 import { EventPickList } from '@/features/events/EventPickList';
 import { writeTxTransform } from '@/db/joined';
-import type { LegacyEventRow } from '@/db/types';
 import { useQuery } from '@/db/useQuery';
 import { fmtCents } from '@/lib/money';
 import { txTitle } from '@/lib/text';
@@ -12,7 +12,7 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import type { EntrySeed } from './SplitEntrySheet';
-import { boundEvents, eventSuggestions, skipSuggestion } from './splitEvents';
+import { bindSplit, boundEventIds, boundEvents, eventSuggestions, skipSuggestion } from './splitEvents';
 import type { EventSuggestion } from './splitEvents';
 
 const CARD = 'overflow-hidden rounded-card border border-line bg-surface';
@@ -52,25 +52,22 @@ export function SplitEventsSection({ detail, onAddToSplit }: Readonly<{ detail: 
     store,
     async () => {
       const spaces = new Map((await store.allRows('space')).filter((space) => space.deleted === 0).map((space) => [space.id, space.name]));
-      const events = (await store.allRows('event')).filter((event) => event.deleted === 0 && spaces.has(event.spaceId));
-      events.sort((a, b) => a.name.localeCompare(b.name));
-      return { spaces, events };
+      const held = (await allEvents(store)).sort((a, b) => a.event.name.localeCompare(b.event.name));
+      // the spaces an event is in, where the list crosses spaces
+      const homes = new Map(held.map(({ event, spaceIds }) => [event.id, spaceIds.map((id) => spaces.get(id)).join(', ')]));
+      return { spaces, events: held.map(({ event }) => event), homes, chosen: await boundEventIds(store, splitId) };
     },
-    [],
+    [splitId],
   );
   const suggestions = useQuery(store, async () => eventSuggestions(store, splitId, await boundEvents(store, splitId), detail.entries), [splitId, detail.entries]);
 
-  const toggle = (event: LegacyEventRow) => void repo.upsert('event', event.spaceId, event.id, { splitId: event.splitId === splitId ? null : splitId });
   const toEvent = (suggestion: EventSuggestion) => writeTxTransform(repo, suggestion.tx, { eventId: suggestion.event.id });
-  const ignore = (suggestion: EventSuggestion) => void skipSuggestion(repo, suggestion.event, suggestion.tx.id);
+  const ignore = (suggestion: EventSuggestion) => void skipSuggestion(store, repo, suggestion.event.id, splitId, suggestion.tx.id);
   const seedOf = ({ tx }: EventSuggestion): EntrySeed => ({ description: txTitle(tx), amountCents: Math.abs(tx.amountCents), date: tx.date, currency: tx.currency, sourceTxId: tx.id, sourceSpaceId: tx.spaceId });
   const severalSpaces = (all?.spaces.size ?? 0) > 1;
   const names = (bound ?? []).map((event) => event.name).join(', ');
-  const chosen = new Set((all?.events ?? []).filter((event) => event.splitId === splitId).map((event) => event.id));
-  const pick = (eventId: string) => {
-    const event = all?.events.find((candidate) => candidate.id === eventId);
-    if (event) toggle(event);
-  };
+  const chosen = all?.chosen ?? new Set<string>();
+  const pick = (eventId: string) => void bindSplit(store, repo, eventId, chosen.has(eventId) ? null : splitId);
 
   return (
     <>
@@ -122,7 +119,7 @@ export function SplitEventsSection({ detail, onAddToSplit }: Readonly<{ detail: 
               onPick={pick}
               testIdPrefix="split-event-"
               variant="multi"
-              subOf={severalSpaces ? (event) => all?.spaces.get(event.spaceId) : undefined}
+              subOf={severalSpaces ? (event) => all?.homes.get(event.id) : undefined}
               foldArchived
             />
             {all?.events.length === 0 && <div className="py-6 text-center text-[13px] text-ink-4">{t('splits.events.empty')}</div>}

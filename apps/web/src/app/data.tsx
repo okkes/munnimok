@@ -18,6 +18,7 @@ import { config } from './config';
 import { requestOutboxSync } from './pwa';
 import { clearSwSession, jwtExpiryMs, mirrorSessionForSw } from '@/lib/swBridge';
 import { measure, tagSpacePeriod } from '@/lib/perf';
+import { reportError } from '@/lib/report';
 import { ensurePersistentStorage } from '@/lib/platform';
 import { disablePush } from '@/lib/push';
 import { authWaits, getAccessToken, oidcSignIn, waitForAuthReady } from './authToken';
@@ -142,6 +143,11 @@ function healOnceKnown(copyConfirmed: Promise<boolean>, cancelled: () => boolean
     .catch(() => undefined);
 }
 
+async function moveOldEvents(store: StorageBackend, repo: Repo): Promise<number> {
+  const { moveEventScopes } = await import('@/application/eventMove');
+  return moveEventScopes(store, repo);
+}
+
 /** the every-boot heals, in order; the one-way folds only on a copy the server confirmed in this boot */
 async function bootHeals(store: StorageBackend, upkeep: Repo, confirmed: boolean): Promise<void> {
   // #228: reimbursement on a split transaction stays on the split
@@ -202,6 +208,11 @@ async function bootHeals(store: StorageBackend, upkeep: Repo, confirmed: boolean
   await movePlanPaces(store, upkeep);
   // #692: this period's plan, if it was started over before the reset rule existed, begins with nothing too
   await markRestartedPlans(store, upkeep);
+  // an old event row a confirmed copy still holds moves as at boot; a half-pulled copy would move a row it holds in part
+  if (confirmed) await moveOldEvents(store, upkeep);
+  // a scope whose last held space is gone (left, deleted, dropped while going offline) leaves the device
+  const { dropUnlinkedScopes } = await import('@/application/eventStore');
+  if (confirmed) await dropUnlinkedScopes(store);
 }
 
 async function startFirstSync(
@@ -339,6 +350,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       });
       // the app's own upkeep leaves the spaces this identity only reads alone
       const upkeep = repo.upkeep();
+      // events live in scopes of their own: a store still in the old shape moves before the first screen, offline too
+      await measure('app.boot.events', () => moveOldEvents(store, repo), undefined, { parent: boot }).catch((err: unknown) => reportError('eventMove', err));
       if (syncing) {
         // operator catalog: ETag revalidation, tombstones applied once per version; fire-and-forget
         void (async () => {

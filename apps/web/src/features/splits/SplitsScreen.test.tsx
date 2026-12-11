@@ -8,7 +8,26 @@ import { Repo } from '@/db/repo';
 import { MunniDB } from '@/db/schema';
 import { HlcClock } from '@/sync/hlc';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
+import { saveEvent } from '@/application/eventStore';
+import type { EventFields } from '@/application/eventStore';
+import { eventSplitId } from '@/domain/eventIds';
 import { resetDemoSplits } from './demoSplits';
+import { bindSplit, skipSuggestion } from './splitEvents';
+
+/** the test user's events, written as their device writes them: each in its own scope, queued for the server */
+async function seedEvents(events: [string, EventFields, string?, string[]?][]): Promise<void> {
+  const db = new MunniDB(USER_TEST_DB);
+  const store = new DexieBackend(db);
+  const repo = new Repo(store, new HlcClock('seed-events'), { trackOutbox: true });
+  for (const [id, fields, splitId, skips] of events) {
+    await saveEvent(repo, 's-user', id, fields);
+    if (splitId) await bindSplit(store, repo, id, splitId);
+    for (const txId of skips ?? []) await skipSuggestion(store, repo, id, ID, txId);
+  }
+  db.close();
+}
+
+const bondOf = async (db: MunniDB, eventId: string) => db.eventSplits.get(eventSplitId(eventId, ID));
 
 // happy-dom has no canvas — the downscaler is covered by lib/image.test.ts
 vi.mock('@/lib/image', async (importOriginal) => ({
@@ -521,11 +540,10 @@ describe('Splits', () => {
   }, 15_000);
 
   it('an owner changes the split’s facts; its currency stands once something was entered; it is linked to several regular events', async () => {
-    const db = new MunniDB(USER_TEST_DB);
-    const repo = new Repo(new DexieBackend(db), new HlcClock('seed'), { trackOutbox: false });
-    await repo.upsert('event', 's-user', 'ev-rome', { name: 'Rome weekend' });
-    await repo.upsert('event', 's-user', 'ev-ski', { name: 'Ski week', archived: 1, note: 'Chalet with the cousins' });
-    db.close();
+    await seedEvents([
+      ['ev-rome', { name: 'Rome weekend' }],
+      ['ev-ski', { name: 'Ski week', archived: 1, note: 'Chalet with the cousins' }],
+    ]);
     const { api, sent } = server();
     renderAppAsUser(`/splits/${ID}`, { api });
     fireEvent.click(await screen.findByTestId('split-edit'));
@@ -561,14 +579,14 @@ describe('Splits', () => {
     await waitFor(() => expect(screen.getByTestId('split-event-ev-ski').getAttribute('aria-pressed')).toBe('true'));
     await waitFor(() => expect(text('split-event-row')).toBe('Rome weekend, Ski week'));
     const check = new MunniDB(USER_TEST_DB);
-    expect((await check.events.get('ev-ski'))?.splitId).toBe(ID);
+    expect(await bondOf(check, 'ev-ski')).toMatchObject({ eventId: 'ev-ski', splitId: ID, deleted: 0 });
     // folded again, the ticked archived event stays in view, and with nothing left behind it the row goes
     fireEvent.click(fold);
     expect(screen.getByTestId('split-event-ev-ski').getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByTestId('split-event-archived-toggle')).toBeNull();
     fireEvent.click(screen.getByTestId('split-event-ev-ski'));
     await waitFor(() => expect(text('split-event-row')).toBe('Rome weekend'));
-    expect((await check.events.get('ev-ski'))?.splitId ?? null).toBeNull();
+    expect((await bondOf(check, 'ev-ski'))?.deleted).toBe(1);
     // unticked, it keeps its place instead of vanishing under the finger
     await waitFor(() => expect(screen.getByTestId('split-event-ev-ski').getAttribute('aria-pressed')).toBe('false'));
     check.close();
@@ -578,12 +596,11 @@ describe('Splits', () => {
   }, 15_000);
 
   it('the events sheet opens with an archived event that is already linked in view, the other archived ones folded below it (#537)', async () => {
-    const db = new MunniDB(USER_TEST_DB);
-    const repo = new Repo(new DexieBackend(db), new HlcClock('seed'), { trackOutbox: false });
-    await repo.upsert('event', 's-user', 'ev-lake', { name: 'Lake cabin', archived: 1, splitId: ID });
-    await repo.upsert('event', 's-user', 'ev-fair', { name: 'Village fair', archived: 1 });
-    await repo.upsert('event', 's-user', 'ev-dunes', { name: 'Dune walk', archived: 1 });
-    db.close();
+    await seedEvents([
+      ['ev-lake', { name: 'Lake cabin', archived: 1 }, ID],
+      ['ev-fair', { name: 'Village fair', archived: 1 }],
+      ['ev-dunes', { name: 'Dune walk', archived: 1 }],
+    ]);
     const { api } = server();
     renderAppAsUser(`/splits/${ID}`, { api });
     await waitFor(() => expect(text('split-event-row')).toBe('Lake cabin'));
@@ -607,8 +624,8 @@ describe('Splits', () => {
     const repo = new Repo(new DexieBackend(db), new HlcClock('seed'), { trackOutbox: false });
     await repo.upsert('space', 's-user', 's-user', { name: 'Home', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
     await repo.upsert('account', 's-user', 'acc', { name: 'Card', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
-    await repo.upsert('event', 's-user', 'ev-rome', { name: 'Rome weekend', splitId: ID, splitSkips: ['tx-skipped'] });
-    const tx = (id: string, merchant: string, cents: number, more: Record<string, unknown> = {}) =>
+    await seedEvents([['ev-rome', { name: 'Rome weekend' }, ID, ['tx-skipped']]]);
+    const tx =(id: string, merchant: string, cents: number, more: Record<string, unknown> = {}) =>
       repo.upsert('transaction', 's-user', id, { accountId: 'acc', date: '2026-11-09', amountCents: cents, currency: 'EUR', merchant, needsReview: 0, txType: 'expense', ...more } as never);
     await tx('tx-hotel', 'Hotel Roma', -42_000);
     await tx('tx-taxi', 'Taxi Fiumicino', -5500);
@@ -631,7 +648,7 @@ describe('Splits', () => {
     const check = new MunniDB(USER_TEST_DB);
     expect((await check.transactions.get('tx-hotel'))?.eventId).toBe('ev-rome');
     expect((await check.transactions.get('tx-taxi'))?.eventId).toBeUndefined();
-    expect((await check.events.get('ev-rome'))?.splitSkips).toEqual(['tx-skipped', 'tx-taxi']);
+    expect((await bondOf(check, 'ev-rome'))?.skips).toEqual(['tx-skipped', 'tx-taxi']);
 
     // in the event, not in the split: money that came in and what was ignored before stay out
     const toSplit = screen.getByTestId('split-suggest-to-split');
@@ -733,11 +750,9 @@ describe('Splits', () => {
   });
 
   it('a regular event shows what its split cost in total, and where I stand; Home shows my running split', async () => {
-    const db = new MunniDB(USER_TEST_DB);
-    const repo = new Repo(new DexieBackend(db), new HlcClock('seed'), { trackOutbox: false });
-    await repo.upsert('event', 's-user', 'ev-rome', { name: 'Rome weekend' });
-    db.close();
-    const { api } = server({ split: { attachedEventId: 'ev-rome' } });
+    // the bond is a row of the event's scope: a link the server kept from before arrives as one (its fold wrote it)
+    await seedEvents([['ev-rome', { name: 'Rome weekend' }, ID]]);
+    const { api } = server();
     renderAppAsUser('/events/ev-rome', { api });
     const summary = await screen.findByTestId('event-split-summary');
     expect(summary.textContent).toContain('Barcelona');

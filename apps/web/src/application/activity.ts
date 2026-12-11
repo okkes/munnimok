@@ -1,8 +1,9 @@
 import type { Repo } from '@/db/repo';
 import type { StorageBackend } from '@/db/backend';
-import type { EntityName } from '@/db/types';
+import type { ActivityRow, EntityName } from '@/db/types';
 import { useSession } from '@/app/session';
 import { offlineProfileName } from '@/features/auth/offlineProfiles';
+import { eventsOfSpace } from './eventStore';
 
 // newest 200 rows or 90 days, whichever is smaller: the cap bounds sync payloads, the age bound keeps a dormant space
 // from replaying stale history
@@ -89,6 +90,16 @@ export async function logRowActivity(
   } catch {
     // history is a nicety — it must never break the action it records
   }
+}
+
+/** a space's history: its own lines and those of every event it is in, newest first */
+export async function spaceHistory(store: StorageBackend, spaceId: string): Promise<ActivityRow[]> {
+  const scopes = (await eventsOfSpace(store, spaceId)).map((event) => event.spaceId);
+  const lines = await Promise.all([spaceId, ...new Set(scopes)].map((id) => store.bySpace('activity', id)));
+  return lines
+    .flat()
+    .filter((row) => row.deleted === 0)
+    .sort((a, b) => b.at.localeCompare(a.at));
 }
 
 export async function pruneActivity(store: StorageBackend, repo: Repo, spaceId: string): Promise<void> {

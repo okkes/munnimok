@@ -2,13 +2,15 @@
 import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderApp } from '@/test/harness';
+import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
 import { DEMO_SPACE_ID, isoDaysAgo } from '@/db/seed';
 import { HlcClock } from '@/sync/hlc';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
+import { eventScopeId, eventSpaceId, eventSplitId } from '@/domain/eventIds';
 import { eventListUnits, unitsByDay } from './EventDetailScreen';
+import { saveEvent } from '@/application/eventStore';
 
 // happy-dom has no canvas: the downscaler is covered by lib/image.test.ts (#446)
 const FAKE_PHOTO = 'data:image/jpeg;base64,ZmFrZQ==';
@@ -115,7 +117,7 @@ describe('Events (demo identity)', () => {
     expect((hero.querySelector('img') as HTMLElement).style.objectPosition).toBe('100% 50%');
     const db = new MunniDB('munni_demo');
     await waitFor(async () => {
-      const rows = await db.events.toArray();
+      const rows = await db.eventInfos.toArray();
       expect(rows.find((r) => r.name === 'Framed')?.pictureFocus).toEqual({ x: 100, y: 50 });
     });
     db.close();
@@ -351,8 +353,8 @@ describe('Events (demo identity)', () => {
     await screen.findByTestId('screen-events');
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('seed-537'), { trackOutbox: false });
-    await repo.upsert('event', DEMO_SPACE_ID, 'ev-live', { name: 'Madeira', from: '2026-05-01', to: '2026-05-08' });
-    await repo.upsert('event', DEMO_SPACE_ID, 'ev-old', { name: 'Hotel Les Sorbiers', note: 'Mini honeymoon part 2', archived: 1 });
+    await saveEvent(repo, DEMO_SPACE_ID, 'ev-live', { name: 'Madeira', from: '2026-05-01', to: '2026-05-08' });
+    await saveEvent(repo, DEMO_SPACE_ID, 'ev-old', { name: 'Hotel Les Sorbiers', note: 'Mini honeymoon part 2', archived: 1 });
     db.close();
     cleanup();
     renderApp('/transactions/dm6');
@@ -374,7 +376,7 @@ describe('Events (demo identity)', () => {
     await screen.findByTestId('screen-events');
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('seed-493'), { trackOutbox: false });
-    await repo.upsert('event', DEMO_SPACE_ID, 'ev493', { name: 'Hôtel Les Sorbiers' });
+    await saveEvent(repo, DEMO_SPACE_ID, 'ev493', { name: 'Hôtel Les Sorbiers' });
     await repo.upsert('transaction', DEMO_SPACE_ID, 'hotel493', {
       accountId: 'demo_main', date: isoDaysAgo(20), amountCents: -10_100, currency: 'EUR', merchant: 'Les Sorbiers',
       catId: 'expenseReimburse', needsReview: 0, eventId: 'ev493', reimbursements: [{ txId: 'back493', amountCents: 10_100 }],
@@ -447,6 +449,92 @@ describe('Events (demo identity)', () => {
       ['2026-07-09', 1],
     ]);
   });
+
+  it('an event lives in a scope of its own that its space links: made, renamed, archived and deleted there, each step in the space’s history', async () => {
+    renderApp('/events');
+    await screen.findByTestId('screen-events');
+    const card = await createEvent('Lake weekend');
+    const id = card.getAttribute('data-testid')!.replace('event-card-', '');
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => {
+      expect(await db.eventInfos.get(id)).toMatchObject({ spaceId: eventScopeId(id), name: 'Lake weekend', deleted: 0 });
+      expect(await db.eventSpaces.get(eventSpaceId(id, DEMO_SPACE_ID))).toMatchObject({ eventId: id, linkedSpaceId: DEMO_SPACE_ID, deleted: 0 });
+    });
+    expect(await db.events.get(id)).toBeUndefined();
+
+    fireEvent.click(card);
+    fireEvent.click(await screen.findByTestId('eventdetail-edit'));
+    fireEvent.change(await screen.findByTestId('eventform-name'), { target: { value: 'Lake week' } });
+    fireEvent.click(screen.getByTestId('eventform-save'));
+    // the form lets go of the event once its write is through: the next one opens after that, or the close lands on it
+    await waitFor(() => expect(screen.queryByTestId('eventform-archive')).toBeNull());
+    await waitFor(() => expect(screen.getByTestId('screen-event-detail').textContent).toContain('Lake week'));
+    fireEvent.click(screen.getByTestId('eventdetail-edit'));
+    fireEvent.click(await screen.findByTestId('eventform-archive'));
+    await waitFor(() => expect(screen.queryByTestId('eventform-archive')).toBeNull());
+    await waitFor(async () => expect((await db.eventInfos.get(id))?.archived).toBe(1));
+    fireEvent.click(screen.getByTestId('eventdetail-edit'));
+    fireEvent.click(await screen.findByTestId('eventform-delete'));
+    fireEvent.click(screen.getByTestId('eventform-delete'));
+    await screen.findByTestId('screen-events');
+    await waitFor(async () => expect(await db.eventInfos.get(id)).toBeUndefined());
+    expect(await db.eventSpaces.count()).toBe(0);
+    // the event's own lines went with its scope; the space keeps the line that it was deleted
+    const kinds = (await db.activities.toArray()).filter((row) => row.deleted === 0).map((row) => `${row.spaceId}:${row.kind}:${row.detail ?? ''}`);
+    expect(kinds).toContain(`${DEMO_SPACE_ID}:eventRemove:Lake week`);
+    db.close();
+  }, 30_000);
+
+  it('a store still in the old shape shows the same events after a start without a network, their payments and their Splitser bond kept', async () => {
+    renderApp('/events');
+    await screen.findByTestId('screen-events');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-old'), { trackOutbox: false });
+    // rows as an app before the update wrote them: each event a row of the space
+    await repo.upsert('event', DEMO_SPACE_ID, 'ev-dunes', { name: 'Dune walk', from: isoDaysAgo(30), to: isoDaysAgo(28), budgetCents: 20_000, splitId: 'split-dunes', splitSkips: ['tx-skip'] });
+    await repo.upsert('event', DEMO_SPACE_ID, 'ev-fair', { name: 'Village fair', archived: 1 });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'tx-dunes', {
+      accountId: 'demo_main', date: isoDaysAgo(29), amountCents: -4_250, currency: 'EUR', merchant: 'Beach kiosk', catId: 'restaurants', needsReview: 0, eventId: 'ev-dunes',
+    });
+    db.close();
+    cleanup();
+    renderApp('/events');
+    const dunes = await screen.findByTestId('event-card-ev-dunes');
+    expect(dunes.textContent).toContain('Dune walk');
+    await waitFor(() => expect(screen.getByTestId('event-total-ev-dunes').textContent).toMatch(/42[.,]50/));
+    expect(screen.getByTestId('event-archived-ev-fair').textContent).toBe('Archived');
+
+    const check = new MunniDB('munni_demo');
+    expect((await check.events.get('ev-dunes'))?.deleted).toBe(1);
+    expect(await check.eventInfos.get('ev-dunes')).toMatchObject({ spaceId: eventScopeId('ev-dunes'), name: 'Dune walk', budgetCents: 20_000 });
+    expect(await check.eventSplits.get(eventSplitId('ev-dunes', 'split-dunes'))).toMatchObject({ eventId: 'ev-dunes', splitId: 'split-dunes', skips: ['tx-skip'], deleted: 0 });
+    check.close();
+  }, 20_000);
+
+  it('signed in, the first start after the update without a network shows the events as before; the move waits in the queue', async () => {
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-user'), { trackOutbox: false });
+    await repo.upsert('space', 's-user', 's-user', { name: 'Personal', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await repo.upsert('account', 's-user', 'acc', { name: 'Card', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('event', 's-user', 'ev-trip', { name: 'Harbour trip', from: isoDaysAgo(12), to: isoDaysAgo(10) });
+    await repo.upsert('transaction', 's-user', 'tx-ferry', {
+      accountId: 'acc', date: isoDaysAgo(11), amountCents: -3_600, currency: 'EUR', merchant: 'Ferry', catId: 'transport', needsReview: 0, eventId: 'ev-trip',
+    });
+    db.close();
+    const offline = () => {
+      throw new TypeError('Failed to fetch');
+    };
+    renderAppAsUser('/events', { api: { 'GET /health': offline, 'GET /sync/heads': offline, 'GET /me': offline, 'GET /me/spaces': offline } });
+    expect((await screen.findByTestId('event-card-ev-trip')).textContent).toContain('Harbour trip');
+    await waitFor(() => expect(screen.getByTestId('event-total-ev-trip').textContent).toMatch(/36[.,]00/));
+
+    const check = new MunniDB(USER_TEST_DB);
+    const queued = await check.outbox.toArray();
+    expect(new Set(queued.map((op) => op.spaceId))).toEqual(new Set([eventScopeId('ev-trip'), 's-user']));
+    expect(queued.find((op) => op.spaceId === 's-user')).toMatchObject({ entity: 'event', entityId: 'ev-trip', deleted: true });
+    check.close();
+  }, 20_000);
 
   it('settings row reaches events; archiving dims the card', async () => {
     renderApp('/settings');

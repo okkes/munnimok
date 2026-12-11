@@ -9,6 +9,7 @@ import { HlcClock } from '@/sync/hlc';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
+import { saveEvent } from '@/application/eventStore';
 
 describe('ReviewScreen (demo identity)', () => {
   beforeEach(() => {
@@ -701,7 +702,7 @@ describe('ReviewScreen (demo identity)', () => {
 
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('seed-event'), { trackOutbox: false });
-    await repo.upsert('event', DEMO_SPACE_ID, 'ev-trip', { name: 'Ski trip', icon: 'party-popper' });
+    await saveEvent(repo, DEMO_SPACE_ID, 'ev-trip', { name: 'Ski trip', icon: 'party-popper' });
     for (const [id, day] of [['evt-a', '01'], ['evt-b', '02']] as const) {
       await repo.upsert('transaction', DEMO_SPACE_ID, id, {
         accountId: 'demo_main', date: `2020-01-${day}`, amountCents: -2000, currency: 'EUR',

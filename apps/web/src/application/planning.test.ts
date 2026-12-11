@@ -8,6 +8,7 @@ import { HlcClock } from '@/sync/hlc';
 import { byBirth, mirroredSubjectId, planId } from '@/domain/planning';
 import { buildOps } from './planning';
 import { buildPlanning, loadPlanningData } from './planningModel';
+import { saveEvent } from '@/application/eventStore';
 
 const SPACE = 's1';
 const TODAY = '2026-03-15';
@@ -329,7 +330,7 @@ describe('planning ops (#128)', () => {
     await repo.upsert('plan', SPACE, feb, { kind: 'actual', periodStart: '2026-02-01', segments: [{ kind: 'goals' }] });
     await repo.upsert('planSubject', SPACE, 'gro', { planId: feb, segment: 'expenses', order: 0, name: 'Groceries', catIds: ['groceries'], targetCents: 15_000, fundedCents: 9_000 });
     await repo.upsert('planSubject', SPACE, mirroredSubjectId(feb, 'recurring', 'rent'), { planId: feb, segment: 'recurring', order: 0, name: 'Rent', sourceId: 'rent', fundedCents: 100_000 });
-    await repo.upsert('event', SPACE, 'party', { name: 'Party', from: '2026-02-10', to: '2026-02-11', budgetCents: 5_000 });
+    await saveEvent(repo, SPACE, 'party', { name: 'Party', from: '2026-02-10', to: '2026-02-11', budgetCents: 5_000 });
     await repo.upsert('planSubject', SPACE, mirroredSubjectId(feb, 'events', 'party'), { planId: feb, segment: 'events', order: 0, name: 'Party', sourceId: 'party', fundedCents: 5_000 });
 
     expect(await ops.continuePlan()).toBe(true);
@@ -451,7 +452,7 @@ describe('planning ops (#128)', () => {
   it('an event subject takes the person’s own total, and empty goes back to the estimate (#504)', async () => {
     const { store, repo, ops } = await fixture();
     stores.push(store);
-    await repo.upsert('event', SPACE, 'trip', { name: 'Trip', from: '2026-05-10', budgetCents: 60_000 });
+    await saveEvent(repo, SPACE, 'trip', { name: 'Trip', from: '2026-05-10', budgetCents: 60_000 });
     await ops.startPlan(MARCH, { kind: 'empty' });
     const id = await ops.addMirrored(march, 'events', { id: 'trip', name: 'Trip' });
     const target = async () => (await modelOf(store)).viewsOf((await modelOf(store)).plan!).find((v) => v.subject.id === id)?.targetCents;

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { LOCALES, useLang } from '@/i18n';
 import { useData } from '@/app/data';
+import { eventViewSpace } from '@/application/eventStore';
 import { useQuery } from '@/db/useQuery';
 import { visibleTransactions } from '@/db/joined';
 import type { EventRow } from '@/db/types';
@@ -151,21 +152,23 @@ function EventPickRow({
   );
 }
 
-/** the unfolded event; its transactions are read from the event's own space */
+/** the unfolded event; its transactions are read from the open space when the event is in it, else from its own */
 function EventPeek({ event, testId }: Readonly<{ event: EventRow; testId: string }>) {
   const { t } = useLang();
-  const { store } = useData();
+  const { store, spaceId: openSpace } = useData();
   const { fmt } = useDisplayMoney();
   const summary = useQuery(
     store,
     async () => {
-      const [txs, space] = await Promise.all([visibleTransactions(store, event.spaceId), store.get('space', event.spaceId)]);
+      const spaceId = await eventViewSpace(store, event.id, openSpace);
+      if (!spaceId) return undefined;
+      const [txs, space] = await Promise.all([visibleTransactions(store, spaceId), store.get('space', spaceId)]);
       const count = txs.filter(
         (tx) => tx.deleted === 0 && (tx.eventId === event.id || (tx.splits ?? []).some((s) => s.eventId === event.id)),
       ).length;
       return { totals: eventTotals(txs, event.id), count, currency: space?.currency ?? 'EUR' };
     },
-    [event.id, event.spaceId],
+    [event.id, openSpace],
   );
   return (
     <div className="mb-2.5 overflow-hidden rounded-card bg-bg" data-testid={testId}>

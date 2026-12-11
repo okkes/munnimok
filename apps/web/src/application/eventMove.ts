@@ -1,10 +1,11 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import type { LegacyEventRow } from '@/db/types';
+import type { LegacyEventRow, OutboxRow } from '@/db/types';
 import { eventScopeId, eventSpaceId, eventSplitId } from '@/domain/eventIds';
 import { importOpId } from '@/domain/feedIds';
 import { compareHlc } from '@/sync/hlc';
 import type { Op } from '@/sync/merge';
+import { parkedKey } from '@/sync/purge';
 import { goneWrite, moveWrites } from './receiptFeeds';
 
 // the server moves every old row it holds (EventScopeFold.cs) and a device what it still holds, with the same ids, each value
@@ -79,18 +80,32 @@ const asOp = (spaceId: string, write: Stamped): Op => ({
  *  gets the changes laid down here alone: the server's own move brings them, and a reader's push would be refused */
 export async function moveEventScopes(store: StorageBackend, repo: Repo): Promise<number> {
   let moved = 0;
+  const unsent = new Map<string, Set<string>>();
   for (const row of await store.allRows('event')) {
-    if (row.deleted !== 0) continue;
-    const name = (await store.get('space', row.spaceId))?.name;
-    const { scopeId, scopeWrites, gone } = eventMoveWrites(row, typeof name === 'string' ? name : undefined);
-    if (repo.canWrite(row.spaceId) && repo.canWrite(scopeId)) {
-      // the new rows before the old one goes: a move cut short leaves the event where it was
-      await repo.upsertStamped(scopeId, scopeWrites);
-      await repo.upsertStamped(row.spaceId, [gone]);
-    } else {
-      await repo.applyRemoteOps([...scopeWrites.map((write) => asOp(scopeId, write)), asOp(row.spaceId, gone)]);
-    }
-    moved += 1;
+    if (row.deleted === 0 && (await moveOne(store, repo, row, unsent))) moved += 1;
   }
   return moved;
+}
+
+async function moveOne(store: StorageBackend, repo: Repo, row: LegacyEventRow, unsent: Map<string, Set<string>>): Promise<boolean> {
+  const name = (await store.get('space', row.spaceId))?.name;
+  const { scopeId, scopeWrites, gone } = eventMoveWrites(row, typeof name === 'string' ? name : undefined);
+  if (repo.canWrite(row.spaceId) && repo.canWrite(scopeId)) {
+    // the new rows before the old one goes: a move cut short leaves the event where it was
+    await repo.upsertStamped(scopeId, scopeWrites);
+    await repo.upsertStamped(row.spaceId, [gone]);
+    return true;
+  }
+  // a reader's own change that never landed is undone by the next round; moved, it would outlive that undo
+  const own = unsent.get(row.spaceId) ?? (await unsentStamps(store, row.spaceId));
+  unsent.set(row.spaceId, own);
+  if (Object.values(row.fieldVersions ?? {}).some((stamp) => own.has(stamp))) return false;
+  await repo.applyRemoteOps([...scopeWrites.map((write) => asOp(scopeId, write)), asOp(row.spaceId, gone)]);
+  return true;
+}
+
+/** the stamps of this device's changes to a space the server has not taken: waiting, or refused and parked */
+async function unsentStamps(store: StorageBackend, spaceId: string): Promise<Set<string>> {
+  const parked = ((await store.metaGet(parkedKey(spaceId)))?.value as OutboxRow[] | undefined) ?? [];
+  return new Set([...(await store.outboxBySpace(spaceId)), ...parked].map((op) => op.hlc));
 }

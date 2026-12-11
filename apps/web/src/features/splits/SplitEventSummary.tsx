@@ -3,11 +3,10 @@ import { useNavigate } from '@tanstack/react-router';
 import { useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import type { SplitSummary } from '@/application/splitsApi';
-import type { LegacyEventRow } from '@/db/types';
 import { useQuery } from '@/db/useQuery';
 import { fmtCents } from '@/lib/money';
 import { Icon } from '@/ui/Icon';
-import { adoptEventLinks, eventSuggestions } from './splitEvents';
+import { eventSplits, eventSuggestions } from './splitEvents';
 import { useSplitsApi } from './splitsCore';
 
 // #538: shows the WHOLE split's cost (the event's own figure is only my part), my standing as the smaller line;
@@ -16,11 +15,16 @@ export function SplitEventSummary({ eventId }: Readonly<{ eventId: string }>) {
   const { t, lang } = useLang();
   const navigate = useNavigate();
   const api = useSplitsApi();
-  const { store, repo } = useData();
-  const event = useQuery(store, async () => store.get('event', eventId), [eventId]);
+  const { store } = useData();
+  const bond = useQuery(
+    store,
+    async () => ({ event: await store.get('eventInfo', eventId), splitId: (await eventSplits(store, eventId))[0]?.splitId ?? null }),
+    [eventId],
+  );
+  const event = bond?.event;
   const [split, setSplit] = useState<SplitSummary | null>(null);
   const [pending, setPending] = useState(0);
-  const boundTo = event?.splitId ?? null;
+  const boundTo = bond?.splitId ?? null;
 
   useEffect(() => {
     if (!api) return;
@@ -28,19 +32,17 @@ export function SplitEventSummary({ eventId }: Readonly<{ eventId: string }>) {
     void (async () => {
       const splits = await api.list();
       if (stale || !splits) return;
-      // a link the server still keeps from before lands on its event once
-      await adoptEventLinks(store, repo, splits);
       const mine = splits.find((candidate) => candidate.id === boundTo) ?? null;
       setSplit(mine);
       const detail = mine && event ? await api.get(mine.id) : null;
-      const open = detail && detail !== 'gone' ? (await eventSuggestions(store, mine?.id ?? '', [event as LegacyEventRow], detail.entries)).toSplit.length : 0;
+      const open = detail && detail !== 'gone' && event ? (await eventSuggestions(store, mine?.id ?? '', [event], detail.entries)).toSplit.length : 0;
       if (!stale) setPending(open);
     })();
     return () => {
       stale = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, eventId, boundTo, store, repo]);
+  }, [api, eventId, boundTo, store]);
 
   if (!split) return null;
   const standing = () => {
