@@ -457,10 +457,12 @@ export async function writeTxTransform(repo: Repo, tx: TransformTx, fields: TxTr
   if (!tx.feedSpaceId) {
     await repo.upsert('transaction', tx.spaceId, tx.id, write);
   } else {
-    await repo.upsert('txMeta', tx.spaceId, txMetaId(tx.spaceId, tx.id), {
+    const metaId = txMetaId(tx.spaceId, tx.id);
+    // only a first write brings the caller's review flag along: a row read before a review would put it back in review
+    const live = (await repo.store.get('txMeta', metaId))?.deleted === 0;
+    await repo.upsert('txMeta', tx.spaceId, metaId, {
       txId: tx.id,
-      // first write materializes the current review state alongside the edit
-      needsReview: tx.needsReview,
+      ...(live ? {} : { needsReview: tx.needsReview }),
       ...write,
     });
   }
