@@ -1,6 +1,7 @@
 import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { useSpaceAccount, useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransactions, useTxTransform } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import { useReviewedSettle } from './useReviewedSettle';
@@ -119,14 +120,6 @@ function buildCounterRowDoors(args: {
       }
     : undefined;
   return { onEdit, onDetach };
-}
-
-function useFreshCardReset(txId: string | undefined, reset: () => void) {
-  const lastTxId = useRef(txId);
-  if (txId !== lastTxId.current) {
-    lastTxId.current = txId;
-    reset();
-  }
 }
 
 // held while the card is up: a finishing pass must not reshuffle it; a row changed elsewhere no longer matches
@@ -1511,88 +1504,83 @@ const familyColor = (cats: Cats, cat: ReturnType<Cats['byId']>) => (cat.parentId
 /** a prediction's reason is said only while the card still shows, untouched, what was predicted */
 const standingSuggestion = <S extends { source?: unknown; predictedCatId?: string | null }>(
   suggestion: S | null | undefined,
-  card: { shown: boolean; staged: boolean; catId: string | null | undefined },
-): S | undefined => (card.shown && !card.staged && !!suggestion?.source && suggestion.predictedCatId === card.catId ? suggestion : undefined);
+  card: { staged: boolean; catId: string | null | undefined },
+): S | undefined => (!card.staged && !!suggestion?.source && suggestion.predictedCatId === card.catId ? suggestion : undefined);
+
+type CounterBulk = NonNullable<ReturnType<typeof queuedCounterBulk>>;
+
+/** SP5: the open split settlements owed to this person, asked once per visit */
+function useSettlementCandidates(): SettlementCandidate[] {
+  const identity = useSession((s) => s.identity);
+  const [settlements, setSettlements] = useState<SettlementCandidate[]>([]);
+  useEffect(() => {
+    if (identity?.kind !== 'user') return;
+    void fetchSettlementCandidates().then(setSettlements);
+  }, [identity]);
+  return settlements;
+}
+
+/** read for the whole walk: a card that asked them itself would ask again on every card, and its rows would pop in */
+function useDeckReads() {
+  return {
+    allTxs: useSpaceTransactions(),
+    // prepared when the row lands (application/reviewSuggestions); the deck waits for the map so nothing pops in later (#565)
+    suggestions: useReviewSuggestions(),
+    cats: useCategories(),
+    spaceAccounts: useSpaceAccounts(),
+    recurrings: useRecurrings(),
+    events: useEvents(),
+    attachableReceipts: useAttachableReceipts(),
+    receiptProposals: useProposedMatches(),
+    convertReceipt: useReceiptConverter(),
+    settlements: useSettlementCandidates(),
+  };
+}
+
+type DeckReads = ReturnType<typeof useDeckReads>;
+
+/** what the walk lends a card: its place in the deck and the doors out of it */
+interface CardWalk {
+  queue: readonly SpaceTx[] | undefined;
+  skipped: ReadonlySet<string>;
+  /** a queue after the confirm holds the deck on this card (#268) */
+  held: boolean;
+  /** a second tap while the confirm's writes run must not re-enter (it re-armed the ghost and wrote twice) */
+  confirming: RefObject<boolean>;
+  /** the room the exit flight copies */
+  cardRef: RefObject<HTMLDivElement | null>;
+  leavingHtml: string | null;
+  /** the reimbursement picker stands in for the whole screen, so it is drawn outside it */
+  pickerHost: HTMLElement | null;
+  onPicking: (picking: boolean) => void;
+  skip: (txId: string) => void;
+  /** arms the exit flight: it takes off when the next card is up */
+  leave: () => void;
+  hold: (tx: SpaceTx) => void;
+  startBulkWalks: (queued: CounterBulk | null, receiptWalk: SpaceTx[]) => void;
+  /** the create-category detour comes back to its card with the editor open (#275) */
+  takeReopenCats: (txId: string) => boolean;
+}
 
 export function ReviewScreen() {
-  const { t, lang } = useLang();
+  const { t } = useLang();
   const { store, repo, spaceId } = useData();
-  const cats = useCategories();
-  const allTxs = useSpaceTransactions();
   const transform = useTxTransform();
-  const recurrings = useRecurrings();
-  const recurringOps = useRecurringOps();
-  // #505 (user): a space this identity only reads shows its cards, never confirms them
-  const canEdit = useCanEdit();
-  const readOnlyRegion = canEdit ? undefined : true;
+  const deck = useDeckReads();
+  const { allTxs, suggestions } = deck;
+  const suggestionsReady = suggestions !== undefined;
 
-  const [splitOpen, setSplitOpen] = useState(false);
-  // the category chip opens the split-categories editor (the row's own spread); the split doors open the parts editor (#211)
-  const [catsOpen, setCatsOpen] = useState(false);
-  const [partsAttention, setPartsAttention] = useState(false);
-  const [counterRequired, setCounterRequired] = useState(false);
-  const [catRequired, setCatRequired] = useState(false);
-  // splitting resets the card's own decisions, so staged edits get a warning first; continue only ARMS the reset,
-  // the split editor's Done lands it and cancelling keeps everything (#330)
-  const [splitResetOpen, setSplitResetOpen] = useState(false);
-  const splitResetArmed = useRef(false);
-  const requestSplit = () => {
-    // warn on the FIRST press: the card's shown story (row/prediction fills included) is what the split resets (#330)
-    const wouldReset = splitWouldReset({
-      draft,
-      staged: stagedDraft,
-      recurringId: chosenRecurringId(recMatch, linkRecurring, manualRecId),
-      eventPick,
-      note: noteDraft ?? tx?.notes ?? '',
-      reimbStaged: reimbs.wholeStaged,
-    });
-    if (wouldReset) {
-      setSplitResetOpen(true);
-      return;
-    }
-    setSplitOpen(true);
-  };
-  const confirmSplitReset = () => {
-    splitResetArmed.current = true;
-    setSplitResetOpen(false);
-    setSplitOpen(true);
-  };
-  // a user-picked transfer requires a counterparty: dismissing the picker without a choice rolls the kind back
-  // the ask is keyed by the picked category: its default pin and account types derive from the bijection (#133, #221)
-  const [counterAskCat, setCounterAskCat] = useState<string | null>(null);
-  const [counterOpen, setCounterOpen] = useState(false);
-  const counterFallback = useRef<ReviewDraft | null>(null);
-  const counterChosen = useRef(false);
-  // a pick of an existing row is specific to this card: the bulk offer stands down, the warning asks first (#237)
-  const [pickedPeer, setPickedPeer] = useState<{ txId: string; linkedId: string } | null>(null);
-  // the create/wait door on a STORED pair means release it: the card shows the default again until confirm
-  const [releaseStored, setReleaseStored] = useState(false);
-  const [pickWarn, setPickWarn] = useState<{ n: number; stage: () => void } | null>(null);
-  const [counterBulk, setCounterBulk] = useState<{
-    items: SpaceTx[];
-    draft: ReviewDraft;
-    recurringId?: string;
-    eventId?: string;
-    note?: string;
-    target: { id: string; name: string };
-  } | null>(null);
+  const [counterBulk, setCounterBulk] = useState<CounterBulk | null>(null);
   // the bulk siblings' receipts walk after the counter queue (only the siblings it settled), else at once (#495)
   const [receiptBulk, setReceiptBulk] = useState<SpaceTx[] | null>(null);
   const pendingReceiptBulk = useRef<SpaceTx[] | null>(null);
   const counterSettled = useRef(new Set<string>());
   // the deck must not advance behind the counter queue: the just-confirmed card stays frozen until it is done (#268)
   const [heldTx, setHeldTx] = useState<SpaceTx | null>(null);
-  const [counterTxOpen, setCounterTxOpen] = useState(false);
   // per-visit only: leaving review and coming back starts the deck from the top; the exception is the
   // create-category detour, whose stash restores the skipped set (#275)
   const returnState = useRef(takeReviewReturn());
   const [skipped, setSkipped] = useState<ReadonlySet<string>>(() => new Set(returnState.current?.skippedIds ?? []));
-  // user edits live here, only Confirm writes; null = untouched, follow tx + prediction live
-  const [stagedDraft, setStagedDraft] = useState<ReviewDraft | null>(null);
-  const [descExpanded, setDescExpanded] = useState(false);
-  // null = untouched: the field shows the row's own note (#324)
-  const [noteDraft, setNoteDraft] = useState<string | null>(null);
-  const [bulkSelected, setBulkSelected] = useState<ReadonlySet<string>>(new Set());
   // only ARMED on Confirm; the flight starts with the swap, else the ghost and the card flew in two flights
   const cardRef = useRef<HTMLDivElement | null>(null);
   const [leavingHtml, setLeavingHtml] = useState<string | null>(null);
@@ -1604,22 +1592,10 @@ export function ReviewScreen() {
     // strip testids so the decorative ghost never doubles a live element
     armedLeaving.current = { html: cardRef.current.innerHTML.replaceAll(/data-testid="[^"]*"/g, ''), fromId };
   };
-  // a second tap while the confirm's writes run must not re-enter (it re-armed the ghost and wrote twice)
   const confirming = useRef(false);
-  const [linkRecurring, setLinkRecurring] = useState(true);
-  const [manualRecId, setManualRecId] = useState<string | null>(null);
-  const [recPickOpen, setRecPickOpen] = useState(false);
-  const [eventPick, setEventPick] = useState<string | null>(null);
-  const [eventPickOpen, setEventPickOpen] = useState(false);
-  // #161: the user's own event gesture outranks the memory's offer
-  const eventTouched = useRef(false);
-  const [recCreating, setRecCreating] = useState(false);
-  const [eventCreating, setEventCreating] = useState(false);
   const [initialCount, setInitialCount] = useState<number | null>(null);
-
-  // prepared when the row lands (application/reviewSuggestions); the deck waits for the map so nothing pops in later (#565)
-  const suggestions = useReviewSuggestions();
-  const suggestionsReady = suggestions !== undefined;
+  const [picking, setPicking] = useState(false);
+  const [pickerHost, setPickerHost] = useState<HTMLDivElement | null>(null);
 
   const queue = useMemo(
     () => (suggestionsReady ? allTxs?.filter((item) => item.needsReview === 1).sort((a, b) => a.date.localeCompare(b.date)) : undefined),
@@ -1637,7 +1613,6 @@ export function ReviewScreen() {
 
   const remaining = useMemo(() => queue?.filter((item) => !skipped.has(item.id)), [queue, skipped]);
   const tx = shownCard(heldTx, remaining);
-  const heldDeck = heldDeckProps(!!counterBulk || !!receiptBulk);
   // the armed ghost takes off only when another card is up
   const shownId = tx?.id;
   useEffect(() => {
@@ -1654,447 +1629,6 @@ export function ReviewScreen() {
     },
     [],
   );
-  useEffect(() => {
-    const back = returnState.current;
-    if (!back || tx?.id !== back.txId) return;
-    returnState.current = null;
-    if (back.reopenCats) setCatsOpen(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tx?.id]);
-
-  const suggestion = useCardSuggestion(tx, suggestions);
-
-  const cardAccount = useSpaceAccount(tx?.accountId);
-  // the row's account stamps its type: the kind row locks and a counterparty pick keeps the stamp (R1)
-  const ownStamp = accountStamp(cardAccount?.type);
-  const spaceAccounts = useSpaceAccounts();
-  // a row nobody prepared shows its own facts; a remembered counterparty still files the category its kind means
-  const spreadDraft = useMemo(
-    () => (tx ? (suggestion?.draft ?? fileRememberedCounter(initDraft(tx, undefined, cats), spaceAccounts, cats, tx.amountCents, ownStamp)) : null),
-    [tx, suggestion, cats, spaceAccounts, ownStamp],
-  );
-  const receiptEntry = useTxReceiptEntry(tx?.id);
-  const receiptProposals = useProposedMatches();
-  const attachableReceipts = useAttachableReceipts();
-  // one attached elsewhere says so under its row and stays pickable: several payments can share one receipt
-  const receiptElsewhere = useMemo(() => attachedElsewhere(attachableReceipts?.attachedTo, tx?.id ?? ''), [attachableReceipts, tx?.id]);
-  const describeReceiptTx = useMemo(() => describeTxFor(allTxs, lang, tx?.currency ?? 'EUR'), [allTxs, lang, tx?.currency]);
-  const receiptOps = useReceiptOps();
-  const [receiptPickOpen, setReceiptPickOpen] = useState(false);
-  // #722: the pictures of one receipt, taken before it is kept; not kept, they go with the sheet — the card stays as it was
-  const receiptShots = useReceiptShots();
-  const { clear: clearReceiptShots } = receiptShots;
-  // #726: the receipt that already holds a picture taken again
-  const [receiptTwin, setReceiptTwin] = useState<ReceiptRow | null>(null);
-  useEffect(() => {
-    if (receiptPickOpen) return;
-    clearReceiptShots();
-    setReceiptTwin(null);
-  }, [receiptPickOpen, clearReceiptShots]);
-  // the eye's receipt is kept apart from the open flag: it outlives the close (#496)
-  const [receiptLook, setReceiptLook] = useState<ReceiptRow | null>(null);
-  const [receiptLookOpen, setReceiptLookOpen] = useState(false);
-  const [receiptBusy, setReceiptBusy] = useState(false);
-  const [receiptStage, setReceiptStage] = useState<ReceiptStage>(AUTO_STAGE);
-  const attachedReceipt = receiptEntry?.data ?? null;
-  const receiptProposal = useMemo(
-    () => (attachedReceipt ? undefined : (receiptProposals ?? []).find((l) => l.proposedTxId === tx?.id)),
-    [attachedReceipt, receiptProposals, tx?.id],
-  );
-  // the suggestions come from the unmatched receipts, never one taken off this transaction (#496)
-  const convertReceipt = useReceiptConverter();
-  const receiptCandidates = useMemo(
-    () => (tx ? candidatesFor(tx, attachableReceipts, receiptProposal?.receiptId, convertReceipt) : []),
-    [tx, attachableReceipts, receiptProposal?.receiptId, convertReceipt],
-  );
-  // a receipt that lands while the card is up joins it: the card only checks the prepared best fit is still free (#565)
-  const preparedReceiptId = suggestionFor(suggestions, tx)?.receiptId ?? suggestion?.receiptId;
-  const autoReceipt = useMemo(
-    () =>
-      tx && !receiptProposal && !attachedReceipt && preparedReceiptId
-        ? (receiptCandidates.find((r) => r.id === preparedReceiptId) ?? null)
-        : null,
-    [tx, receiptProposal, attachedReceipt, receiptCandidates, preparedReceiptId],
-  );
-  const filingReceipt = useMemo(
-    () => cardReceipt(receiptStage, attachedReceipt, receiptProposal, autoReceipt),
-    [receiptStage, attachedReceipt, receiptProposal, autoReceipt],
-  );
-  const receiptFiled = useReceiptFiled(tx, spreadDraft, stagedDraft, filingReceipt, cats);
-  const linesBase = stagedDraft ?? spreadDraft;
-  const lines = useReviewReceiptLines({
-    tx,
-    base: linesBase,
-    staged: stagedDraft,
-    receipt: filingReceipt,
-    entry: receiptEntry,
-    autoFiled: receiptFiled,
-    settledEntry: linesBase?.cats?.find((e) => e.catId === REIMBURSED_ID),
-    mayFile: canEdit,
-    cats,
-    ops: receiptOps,
-    onFiled: () => setStagedDraft(null),
-  });
-  const { filed } = lines;
-  const draft = stagedDraft ?? filed?.draft ?? spreadDraft;
-  const receiptRow = tx ? receiptRowFor({ attached: attachedReceipt, proposal: receiptProposal, stage: receiptStage, auto: autoReceipt }, tx.currency, lang, t) : null;
-  const lookAtReceipt = (receipt: ReceiptRow) => {
-    setReceiptLook(receipt);
-    setReceiptLookOpen(true);
-  };
-  /** #542: pictures kept on the card attach at once (Skip must not throw them away), in the attached receipt's place */
-  const attachReceiptPhoto = async (files: File[]) => {
-    if (!tx) return;
-    setReceiptBusy(true);
-    try {
-      const kept = await receiptOps.attachPhoto(tx, files);
-      if (isTwin(kept)) {
-        clearReceiptShots();
-        setReceiptTwin(kept.twinOf);
-        return;
-      }
-      if (receiptEntry) await dropAttached(receiptOps, receiptEntry, tx.id);
-      setReceiptStage(AUTO_STAGE);
-      setReceiptPickOpen(false);
-    } finally {
-      setReceiptBusy(false);
-    }
-  };
-  const draftCounter = useSpaceAccount(draft?.linkedAccountId);
-  // a loan/mortgage counterparty makes it a DEBT payment: the account IS the loan, so the recurring row retires —
-  // a payoff transfer is not a recurring cost
-  const isLoanCounter = loanCounterOf(draftCounter) !== undefined;
-  // #693: every row of the loan, as its page reads them — one borrowed before the space's start is still owed
-  const loanRows = useSpaceHistoryTransactions(isLoanCounter);
-  const counterAcct = spaceAccounts?.find((a) => a.id === draft?.linkedAccountId);
-  const counterBankFed = (counterAcct?.source ?? 'manual') !== 'manual';
-  const peerFaceRow = useMemo(
-    () => {
-      const standingPeerId = pickedPeer?.txId ?? (releaseStored ? undefined : tx?.transferPeerId);
-      return standingPeerId ? allTxs?.find((r) => r.id === standingPeerId) : undefined;
-    },
-    [tx?.transferPeerId, pickedPeer, releaseStored, allTxs],
-  );
-  const counterTxRow = counterTxDescriptor(tx, counterAcct, peerFaceRow, counterBankFed, lang, t, () => setCounterTxOpen(true));
-  const events = useEvents();
-  const activeEvents = useMemo(() => (events ?? []).filter((e) => e.archived !== 1), [events]);
-  const pickedEvent = (events ?? []).find((e) => e.id === eventPick);
-  // the row's own event stands (archived or not); else the memory's offer, an ACTIVE event of this space only,
-  // until the user touches the event row (#161)
-  const predictedEventId = useMemo(() => {
-    if (tx?.eventId) return tx.eventId;
-    const offered = suggestion?.eventId;
-    return offered && activeEvents.some((e) => e.id === offered) ? offered : null;
-  }, [tx?.eventId, suggestion?.eventId, activeEvents]);
-  useEffect(() => {
-    if (!eventTouched.current) setEventPick(predictedEventId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [predictedEventId, tx?.id]);
-  const cat = cats.byId(draft?.catId);
-  const parentColor = familyColor(cats, cat);
-  const multiPart = (draft?.splits?.filter((s) => s.catId !== REIMBURSED_ID).length ?? 0) > 1;
-  const reimbs = useReviewReimbursements({
-    tx,
-    draft,
-    multiPart,
-    allTxs,
-    // the detail files a linked credit as reimbursed unless the person chose its category: here that choice is on the card
-    onCreditPicked: () => {
-      if (stagedDraft && catChosen) return;
-      stageSingleCategory(RECEIVED_REIMBURSE_ID);
-    },
-  });
-
-  // the recurring the row is linked to (the auto-linker's, kept while paused), else the one prepared for it (#565)
-  const recMatch = useMemo(() => {
-    const stored = tx?.recurringId || undefined;
-    const id = stored ?? suggestion?.recurringId;
-    return id ? recurrings?.find((r) => r.id === id && (r.id === stored || r.active === 1)) : undefined;
-  }, [tx?.recurringId, suggestion?.recurringId, recurrings]);
-  const activeRecs = useMemo(() => (recurrings ?? []).filter((r) => r.active === 1), [recurrings]);
-  const manualRec = activeRecs.find((r) => r.id === manualRecId);
-
-  // SP5: an incoming amount exactly matching an open split settlement to me is likely that person paying back
-  const identity = useSession((s) => s.identity);
-  const [settlements, setSettlements] = useState<SettlementCandidate[]>([]);
-  useEffect(() => {
-    if (identity?.kind !== 'user') return;
-    void fetchSettlementCandidates().then(setSettlements);
-  }, [identity]);
-  const settleMatch = useMemo(
-    () => (tx && tx.amountCents > 0 ? settlements.find((c) => c.cents === tx.amountCents) : undefined),
-    [tx, settlements],
-  );
-
-  // absolute partitions only fit exact twins (same amount); percentage ones scale to any amount (#211)
-  const draftSplits = draft?.splits;
-  const draftCats = draft?.cats;
-  const similar = useMemo(() => {
-    // a filing made from this card's receipt is this payment's alone: similar payments have receipts of their own
-    if (!tx || !queue || filed) return [] as SpaceTx[];
-    const key = merchantKey(tx.merchant);
-    const mustMatchAmount =
-      (!!draftSplits?.length && !splitsArePct(draftSplits)) ||
-      (!!draftCats?.length && !draftCats.every((e) => e.pct != null));
-    // skipped cards left the deck on purpose: bulk must not drag them back in
-    return queue.filter(
-      (item) =>
-        item.id !== tx.id &&
-        !skipped.has(item.id) &&
-        // forward only (#268): the deck walks oldest to newest, so an older row syncing in mid-card never joins a decision
-        item.date >= tx.date &&
-        // decisions are sign-bound: a -€1000 sibling must never inherit a "received reimbursement" decision made on +€1000
-        Math.sign(item.amountCents) === Math.sign(tx.amountCents) &&
-        merchantKey(item.merchant) === key &&
-        (!mustMatchAmount || item.amountCents === tx.amountCents),
-    );
-  }, [tx, queue, draftSplits, draftCats, skipped, filed]);
-
-  // runs during render (prev-id ref), not in an effect: a late flush could undo input that landed right after the card swap
-  useFreshCardReset(tx?.id, () => {
-    setStagedDraft(null);
-    setReceiptStage(AUTO_STAGE);
-    setReceiptPickOpen(false);
-    setReceiptLookOpen(false);
-    setLinkRecurring(true);
-    setManualRecId(null);
-    setEventPick(null);
-    setNoteDraft(null);
-    setDescExpanded(false);
-    setBulkSelected(new Set());
-    setPartsAttention(false);
-    setCounterRequired(false);
-    setCatRequired(false);
-    setSplitResetOpen(false);
-    splitResetArmed.current = false;
-    setPickedPeer(null);
-    setReleaseStored(false);
-    setPickWarn(null);
-    setCounterTxOpen(false);
-    reimbs.reset();
-    lines.reset();
-    eventTouched.current = false;
-  });
-  // the pick is bound to ITS counter account: re-picking or detaching the counterparty drops it
-  useEffect(() => {
-    if (pickedPeer && draft?.linkedAccountId !== pickedPeer.linkedId) setPickedPeer(null);
-  }, [draft?.linkedAccountId, pickedPeer]);
-  useEffect(() => {
-    if (draft?.linkedAccountId) setCounterRequired(false);
-  }, [draft?.linkedAccountId]);
-  // keyed on MEMBERSHIP, not array identity: the native SQL backend re-emits unchanged rows every sync cycle (#340);
-  // nothing is ticked until the person ticks it — a new card and a late arrival alike — and ticks hold only within
-  // the same card
-  const similarKey = useMemo(() => similar.map((s) => s.id).sort((a, b) => a.localeCompare(b)).join(','), [similar]);
-  const prevSimilar = useRef<string | null>(null);
-  useEffect(() => {
-    const ids = similarKey ? similarKey.split(',') : [];
-    const cardId = tx?.id ?? null;
-    const sameCard = prevSimilar.current === cardId;
-    prevSimilar.current = cardId;
-    setBulkSelected((sel) => new Set(ids.filter((id) => sameCard && sel.has(id))));
-  }, [similarKey, tx?.id]);
-
-  // quick-creating the counterparty mid-review: the card stages title, currency, payment, due day and a monthly plan (#326)
-  useEffect(() => {
-    if (!tx) return undefined;
-    setChooserLoanPrefill({
-      name: txTitle(tx),
-      currency: tx.currency,
-      paymentCents: Math.abs(tx.amountCents),
-      paymentDay: Math.min(28, Number(tx.date.slice(8, 10)) || 1),
-      paymentEvery: guessCadence([tx.date, ...similar.map((s) => s.date)]),
-    });
-    return () => setChooserLoanPrefill(null);
-    // similarKey stands in for the similar array's identity churn
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tx?.id, similarKey]);
-
-  // the recurring owns the category: linking one stages it, and the editor then only offers it or expected reimbursement
-  const debtFiled = isLoanCounter || specialCatType(draft?.catId) === 'debtPayment';
-  const moneyIn = !!tx && !canBeRecurringCost(tx.amountCents);
-  const chosenRec = useMemo(() => {
-    if (debtFiled || moneyIn) return undefined; // neither a debt payment nor money coming in carries a recurring link
-    const id = chosenRecurringId(recMatch, linkRecurring, manualRecId);
-    return id ? (recurrings ?? []).find((r) => r.id === id) : undefined;
-  }, [recMatch, linkRecurring, manualRecId, recurrings, debtFiled, moneyIn]);
-  useEffect(() => {
-    if (!chosenRec?.catId || !draft) return;
-    // a split container never takes the recurring's category: the parts own theirs
-    if (multiPartSplits(draft)) return;
-    if (draft.catId === chosenRec.catId || draft.catId === EXPECTED_REIMBURSE_ID) return;
-    // the recurring owns ONE category: a staged spread steps aside too
-    setStagedDraft(withCategory(withSplits({ ...draft, cats: undefined }, undefined), chosenRec.catId, cats));
-    // once per selection — the pick itself is the trigger, not the draft
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chosenRec?.id, chosenRec?.catId]);
-  const recurringAllowedCats = chosenRec?.catId ? [chosenRec.catId, EXPECTED_REIMBURSE_ID] : undefined;
-
-  const catChosen = !!draft?.catId && draft.catId !== UNCATEGORIZED_ID;
-  const gates = cardRowGates(draft, { recurringOwnsCategory: !!recurringAllowedCats, loanCounter: isLoanCounter, moneyIn });
-  const counterRowDoors = buildCounterRowDoors({
-    draft,
-    locked: !gates.counter,
-    amountCents: tx?.amountCents,
-    cats,
-    setCounterAskCat,
-    counterFallback,
-    setCounterOpen,
-    counterChosen,
-    setStagedDraft,
-  });
-
-  const reasonLine = cardReason(!!filed, standingSuggestion(suggestion, { shown: !!tx, staged: !!stagedDraft, catId: draft?.catId }), t);
-
-  // the cats editor spreads the NET money: a settled `reimbursed` entry is held aside, re-attached on stage (#211)
-  const spreadRowCount = draft?.cats?.filter((e) => e.catId !== REIMBURSED_ID).length ?? 0;
-  const settledCatEntry = draft?.cats?.find((e) => e.catId === REIMBURSED_ID);
-  const settledCatsCents = settledCatEntry?.amountCents ?? 0;
-
-  const settledCatsFor = (catId: string) =>
-    settledCatEntry
-      ? [
-          ...(Math.abs(tx?.amountCents ?? 0) - settledCatsCents > 0
-            ? [{ catId, amountCents: Math.abs(tx?.amountCents ?? 0) - settledCatsCents }]
-            : []),
-          settledCatEntry,
-        ]
-      : undefined;
-
-  /** the armed split reset lands at the editor's Done: drops staged event/recurring/note picks, returns the baseline (#330) */
-  const takeSplitResetBase = (): ReviewDraft | null => {
-    if (!splitResetArmed.current) return null;
-    splitResetArmed.current = false;
-    eventTouched.current = true; // a conscious reset — the offer stays down
-    setEventPick(null);
-    setManualRecId(null);
-    setNoteDraft(null);
-    reimbs.dropWhole();
-    return spreadDraft;
-  };
-
-  const stageSingleCategory = (catId: string, from?: ReviewDraft | null) => {
-    const src = from ?? draft;
-    if (!src) return;
-    const family = specialCatType(catId);
-    // a Transfer pick stages NOTHING yet: the mandatory counterparty answers it (dismiss = rollback); an unlinked transfer
-    // is unrepresentable (#133)
-    if (family === 'transfer' && !ownStamp) {
-      counterFallback.current = src;
-      setCounterAskCat(catId);
-      setCounterOpen(true);
-      return;
-    }
-    const next = { ...withCategory(withSplits(src, undefined), catId, cats), cats: settledCatsFor(catId) };
-    // a REGULAR pick ends any movement story: the counterparty clears with it (#228)
-    setStagedDraft(family || ownStamp ? next : { ...next, linkedAccountId: undefined });
-    // a family pick asks the counterparty right away (bare is legal; Confirm links the default, #221); Funding asks
-    // WHICH funding account, its shared pot pinned (#152)
-    if (family && family !== 'transfer' && !next.linkedAccountId && !ownStamp) {
-      setCounterAskCat(catId);
-      counterFallback.current = null;
-      setCounterOpen(true);
-    }
-  };
-
-  /** the editor answered its counterparty already; a BARE entry clears the row link too (#218, #228) */
-  const stageSingleEntry = (entry: CatsApplyEntry) => {
-    if (!draft) return;
-    const next = { ...withCategory(withSplits(draft, undefined), entry.catId, cats), cats: settledCatsFor(entry.catId) };
-    setStagedDraft({ ...next, linkedAccountId: entry.linkedAccountId });
-  };
-
-  const pointAtBlocker = (blocked: ReviewDraft) => {
-    if (multiPartSplits(blocked)) setPartsAttention(true);
-    else if (!catChosen) setCatRequired(true);
-    else setCounterRequired(true);
-  };
-
-  const settleReceipt = async () => {
-    if (!tx) return;
-    const plan = receiptSettlement(receiptStage, attachedReceipt, receiptProposal, autoReceipt);
-    if (plan.kind === 'accept') await receiptOps.acceptMatch(plan.proposal);
-    else if (plan.kind === 'reject') await receiptOps.rejectMatch(plan.proposal);
-    else if (plan.kind === 'pick') {
-      if (plan.reject) await receiptOps.rejectMatch(plan.reject);
-      await applyPick(receiptOps, tx.id, receiptEntry ?? null, plan.receipt);
-    }
-    await keepFiledPicks(receiptOps, spaceId, tx.id, filed, { receiptId: attachedReceipt?.id, linkId: receiptEntry?.linkId });
-    await lines.settlePhoto();
-  };
-
-  /** the counter queue first: the receipt walk then takes the siblings it settled (#268, #495) */
-  const startBulkWalks = (queued: ReturnType<typeof queuedCounterBulk>, receiptWalk: SpaceTx[]) => {
-    if (queued) {
-      counterSettled.current = new Set();
-      pendingReceiptBulk.current = receiptWalk.length > 0 ? receiptWalk : null;
-      setCounterBulk(queued);
-    } else if (receiptWalk.length > 0) setReceiptBulk(receiptWalk);
-  };
-
-  // one 'review.confirm' span carries every write, so a slow Confirm shows in GlitchTip's Performance view with its waterfall
-  const runConfirm = async () => {
-    // a held deck accepts no further confirms (#268), nor a space read-only to this identity (#505)
-    if (!tx || !draft || counterBulk || receiptBulk || confirming.current || !canEdit) return;
-    if (!draftReady(draft)) {
-      pointAtBlocker(draft);
-      return;
-    }
-    // a movement category REQUIRES its counterparty, a debt payment its loan: no silent default (#309, #555)
-    if (isMovementCat(draft.catId) && !draft.linkedAccountId && !draft.cats?.length && !draft.splits?.length) {
-      setCounterRequired(true);
-      return;
-    }
-    // a split container carries no recurring/event of its own: the parts do
-    const container = !multiPartSplits(draft);
-    // a pick on any PART is specific to this transaction: bulk stands down; a ROW-level pick keeps bulk (#237, #268)
-    const partPeers = (draft.splits ?? []).filter((s) => s.transferPeerId && s.catId !== REIMBURSED_ID);
-    const bulk = partPeers.length > 0 ? [] : similar.filter((s) => bulkSelected.has(s.id));
-    // a disabled row writes nothing (#565)
-    const recurringId = container && gates.recurring ? chosenRecurringId(recMatch, linkRecurring, manualRecId) : undefined;
-    const eventId = container && gates.event ? (eventPick ?? undefined) : undefined;
-    const note = stagedNoteFor(noteDraft, container, tx.notes);
-    const queued = queuedCounterBulk(pickedPeer, bulk, draft, spaceAccounts, recurringId, eventId, note);
-    // read now, while the siblings' review flag still stands (#495)
-    const receiptWalk = container ? receiptsToVerify(bulk, attachableReceipts, receiptProposals) : [];
-    // a coming queue freezes the deck on this card; the exit flight plays when it finishes (#268)
-    if (queued || receiptWalk.length > 0) setHeldTx(tx);
-    else captureLeaving();
-    confirming.current = true;
-    try {
-      // the gate above guarantees every movement confirm carries its picked link (#309); a stored pair re-pointed,
-      // released or orphaned lets its peer leg go first, else a stale peer keeps collapsing the pair in the list
-      const { releasePeer, pairNew } = pairReleasePlan(tx, draft, pickedPeer, releaseStored);
-      // the confirm's writes are one burst, so the screens refresh once when all has landed (Confirm took 3–4 s)
-      await repo.batch(async () => {
-        if (releasePeer) await releasePeerLeg(store, repo, spaceId, tx, allTxs);
-        await writeConfirmation({
-          tx,
-          draft,
-          recurringId,
-          eventId,
-          note,
-          bulk: pickedPeer ? [] : bulk,
-          transform,
-          pairPeerId: pickedPeer?.txId,
-          releasePeer: releasePeer && !pickedPeer,
-        });
-        await pairReviewPicks({ store, repo, spaceId }, tx, pairNew, partPeers);
-        await settleReceipt();
-        await reimbs.writeStaged();
-      });
-      startBulkWalks(queued, receiptWalk);
-      // other billing cycles of a linked recurring adopt the link in an idle moment, off the tap's path (#554)
-      if (recurringId || draft.splits?.some((s) => !!s.recurringId)) runWhenIdle(() => void recurringOps.reconcile().catch(() => undefined));
-      // what this card taught reaches the cards still waiting: no stored input shows that the memory moved
-      if ((queue?.length ?? 0) > 1) requestReviewSuggestions(spaceId);
-      logConfirmActivity({ store, repo, spaceId }, tx, !!pickedPeer, bulk.length);
-      hapticNotify('SUCCESS');
-    } finally {
-      confirming.current = false;
-    }
-  };
-  const confirm = () => measure('review.confirm', runConfirm);
 
   const resolveCounterBulk = async (item: SpaceTx, peerId: string | null) => {
     if (!counterBulk) return;
@@ -2110,35 +1644,45 @@ export function ReviewScreen() {
     counterSettled.current.add(item.id);
   };
 
+  const walk: CardWalk = {
+    queue,
+    skipped,
+    held: !!counterBulk || !!receiptBulk,
+    confirming,
+    cardRef,
+    leavingHtml,
+    pickerHost,
+    onPicking: setPicking,
+    skip: (txId) => {
+      captureLeaving();
+      setSkipped((prev) => new Set([...prev, txId]));
+    },
+    leave: captureLeaving,
+    hold: setHeldTx,
+    // the counter queue first: the receipt walk then takes the siblings it settled (#268, #495)
+    startBulkWalks: (queued, receiptWalk) => {
+      if (queued) {
+        counterSettled.current = new Set();
+        pendingReceiptBulk.current = receiptWalk.length > 0 ? receiptWalk : null;
+        setCounterBulk(queued);
+      } else if (receiptWalk.length > 0) setReceiptBulk(receiptWalk);
+    },
+    takeReopenCats: (txId) => {
+      const back = returnState.current;
+      if (back?.txId !== txId) return false;
+      returnState.current = null;
+      return !!back.reopenCats;
+    },
+  };
+
   const { progress, sub } = progressState(initialCount, queue?.length, skipped.size);
 
   const emptyBecauseSkipped = queue && queue.length > 0 && remaining?.length === 0;
 
-  // desktop: Enter confirms, ←/→ skips — never while a sheet is open or the focus sits in an input
-  useEffect(() => {
-    if (!tx) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (counterBulk || receiptBulk || reimbs.picking) return;
-      if (document.querySelector('dialog[open], [role="dialog"]')) return;
-      const el = e.target as HTMLElement | null;
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return;
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        void confirm();
-      } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-        e.preventDefault();
-        captureLeaving();
-        setSkipped((prev) => new Set([...prev, tx.id]));
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  });
-
   return (
     <>
-    {reimbs.picker}
-    <div className={reimbs.picking ? 'hidden' : 'm-fade flex h-full flex-col'} data-testid="screen-review">
+    <div ref={setPickerHost} className="contents" />
+    <div className={picking ? 'hidden' : 'm-fade flex h-full flex-col'} data-testid="screen-review">
       <AppBar
         title={t('review.title')}
         sub={sub}
@@ -2173,306 +1717,817 @@ export function ReviewScreen() {
             </Button>
           </div>
         )}
-        {tx && (
-          /* desktop starts where the SIDEBAR does (md), not lg: 900px kept the mobile bottom-pinned buttons;
-          TOP-anchored, since vertical centering floated the card mid-screen (#151) */
-          <div
-            /* a held deck is inert: the queue sheet owns the screen (#268) */
-            className={`relative flex min-h-0 flex-1 flex-col md:mx-auto md:w-[520px] md:flex-none md:pb-10${heldDeck.inertCls}`}
-          >
-            {leavingHtml && (
-              <div
-                aria-hidden
-                className="m-card-out pointer-events-none absolute inset-x-0 top-0 z-10"
-                // our own just-rendered markup, snapshotted for the exit flight
-                dangerouslySetInnerHTML={{ __html: leavingHtml }} // NOSONAR
-              />
-            )}
-            {/* #666: beside the sidebar the buttons hang under the card, so every card would move them: a description line
-                more, the bulk strip coming or going. The room of a full card is kept, and they stand still */}
-            <div key={`card-${tx.id}`} ref={cardRef} data-card-id={tx.id} data-testid="review-card-room" className={`m-card-in ${CARD_ROOM_MD}`}>
-            <div
-              className="mt-4 overflow-hidden rounded-card border border-line bg-surface"
-              data-testid="review-card"
-              data-held={heldDeck.marker}
-            >
-              <div className="px-4 pt-3 pb-2.5">
-                <div className="text-[11px] text-ink-4" data-testid="review-card-meta">
-                  {new Intl.DateTimeFormat(LOCALES[lang], { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(tx.date))}
-                  {cardAccount && <span> · {cardAccount.name}</span>}
-                </div>
-                {/* the title wraps instead of truncating; the amount stays aligned to the first line (#339) */}
-                <div className="mt-0.5 flex items-start justify-between gap-3">
-                  <span className="min-w-0 flex-1 text-[16px] leading-snug font-semibold break-words text-ink" data-testid="review-card-title">
-                    {txTitle(tx)}
-                    <TitleSearchButton query={txTitle(tx)} testId="review-search-web" />
-                  </span>
-                  <span className="m-num shrink-0 text-[18px] leading-snug text-ink">{fmtCents(tx.amountCents, tx.currency, lang, { sign: true })}</span>
-                </div>
-                {tx.description && (
-                  // tap to read everything — the clamp sits on an INNER
-                  // span (display on the button kills -webkit-box)
-                  <button
-                    data-testid="review-description"
-                    aria-expanded={descExpanded}
-                    onClick={() => setDescExpanded((v) => !v)}
-                    className="m-tap mt-1 block w-full border-none bg-transparent p-0 text-left font-mono text-[11px] text-ink-4"
-                  >
-                    <span data-testid="review-description-text" className={descExpanded ? '' : 'line-clamp-2'}>
-                      {cleanBankText(tx.description)}
-                    </span>
-                  </button>
-                )}
-              </div>
-              <div className="mx-4 h-px bg-line-2" />
-
-              {/* multi-part: these rows vanish, each part carries its own story (#126); inert where the space is read-only (#505) */}
-              <div data-testid="review-cats" inert={readOnlyRegion}>
-                {!multiPart && (
-                  <button
-                    data-testid="review-split-row"
-                    onClick={requestSplit}
-                    className="m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-4 py-2.5 text-left text-[14px] text-ink"
-                  >
-                    <Icon name="call-split" size={18} color="var(--m-ink-3)" />
-                    <span className="min-w-0 flex-1 truncate">{t('split.title')}</span>
-                    <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />
-                  </button>
-                )}
-
-                <CardCategoryRows
-                  draft={draft}
-                  fallbackCat={cat}
-                  fallbackColor={parentColor}
-                  currency={tx.currency}
-                  onOpenCategories={() => setCatsOpen(true)}
-                  onEditCounter={counterRowDoors.onEdit}
-                  counterRequired={counterRequired}
-                  counterNote={loanOverNote(t, lang, counterAcct, tx, draft, loanRows)}
-                  counterTx={counterTxRow}
-                />
-                <FormBlockerNote show={catRequired && !catChosen} text={t('review.catRequired')} testId="review-cat-required" className="px-4 pb-2" />
-
-                {/* rows stand on every card, disabled where the filing cannot use them (#565); recurring is open pre-category (#525) */}
-                {!multiPart && (
-                  <DebtOrRecurringRow
-                    enabled={gates.recurring}
-                    recMatch={recMatch}
-                    linkRecurring={linkRecurring}
-                    manualRec={manualRec}
-                    amountCents={tx.amountCents}
-                    currency={tx.currency}
-                    onEdit={() => setRecPickOpen(true)}
-                  />
-                )}
-
-                {!multiPart && (
-                  <button
-                    data-testid="review-event-row"
-                    onClick={() => setEventPickOpen(true)}
-                    disabled={!gates.event}
-                    aria-disabled={!gates.event}
-                    className={`m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-4 py-2.5 text-left text-[14px] text-ink${rowOff(gates.event)}`}
-                  >
-                    <Icon name="party-popper" size={18} color="var(--m-ink-3)" />
-                    <span className="min-w-0 flex-1 truncate">{(gates.event ? pickedEvent?.name : undefined) ?? t('events.linkNone')}</span>
-                    <span className="text-[11px] text-ink-4">{t('events.linkTitle')}</span>
-                    {gates.event && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
-                  </button>
-                )}
-
-                {!multiPart && reimbs.card && (
-                  <ReviewReimbRow
-                    card={reimbs.card}
-                    staged={reimbs.stagedFor()}
-                    allTxs={allTxs ?? []}
-                    onOpen={() => reimbs.open()}
-                    onUnstage={(key) => reimbs.unstage(undefined, key)}
-                    testIdPrefix="review-reimb"
-                  />
-                )}
-
-                {!multiPart && receiptRow && (
-                  <ReviewReceiptRow
-                    row={receiptRow}
-                    onLook={lookAtReceipt}
-                    onAsk={() => setReceiptPickOpen(true)}
-                  />
-                )}
-                {/* a recurring cost owns the card's one category: its lines cannot spread it */}
-                {!multiPart && !recurringAllowedCats && lines.door}
-                <EntryReviewRow tx={tx} />
-
-                {!multiPart && (
-                  <CardNotesRow testId="review-notes" className="px-4" value={noteDraft ?? tx.notes ?? ''} onChange={setNoteDraft} />
-                )}
-
-              </div>
-
-              {/* no "between your own accounts" chip: the category row names the link, detaching lives in the ask (#219, #218) */}
-              {settleMatch && draft && (
-                <div className="px-4 pb-3" inert={readOnlyRegion}>
-                  <Chip
-                    testId="review-settle-match"
-                    selected={draft.txType === 'transfer'}
-                    onClick={() => setStagedDraft(stageAsSettlement(draft, cats))}
-                  >
-                    <Icon name="handshake-outline" size={13} />
-                    {t('review.settleMatch', {
-                      name: settleMatch.fromName ?? t('review.settleSomeone'),
-                      split: settleMatch.splitName,
-                    })}
-                  </Chip>
-                </div>
-              )}
-            </div>
-
-            <div inert={readOnlyRegion}>
-            {draft && (
-              <ReviewPartDeck
-                key={tx.id}
-                splits={draft.splits}
-                rowType={draft.txType}
-                tx={tx}
-                activeEvents={events ?? []}
-                // parts pick freely: a split confirm never carries the recurring link (container-only) (#289)
-                allowedCatIds={undefined}
-                lockedKind={!!ownStamp}
-                recurrings={activeRecs}
-                attention={partsAttention}
-                onOpenValues={() => setSplitOpen(true)}
-                onSplits={(next) => setStagedDraft(withSplits(draft, next))}
-                onPickExisting={(stage) => stageWithBulkWarning(similar.length, stage, setPickWarn)}
-                renderPartRows={(part, index) => (
-                  <>
-                    {/* a part links its own reimbursements; a part stored without an id has nothing a link could name */}
-                    {part.id && reimbs.card && (
-                      <ReviewReimbRow
-                        card={reimbs.card}
-                        partId={part.id}
-                        staged={reimbs.stagedFor(part.id)}
-                        allTxs={allTxs ?? []}
-                        onOpen={() => reimbs.open(part.id)}
-                        onUnstage={(key) => reimbs.unstage(part.id, key)}
-                        testIdPrefix={`deck-reimb-${index}`}
-                        inDeck
-                      />
-                    )}
-                    {/* a receipt proves the whole payment: every part shows the one receipt, and a pick on any part is the payment's */}
-                    {receiptRow && (
-                      <ReviewReceiptRow
-                        row={receiptRow}
-                        onLook={lookAtReceipt}
-                        onAsk={() => setReceiptPickOpen(true)}
-                        testIdPrefix={`deck-receipt-${index}`}
-                        label={t('split.receiptAllParts')}
-                        inDeck
-                      />
-                    )}
-                  </>
-                )}
-              />
-            )}
-
-            {/* a PART-level pick silences the bulk offer; a row-level pick keeps it (#237, #268) */}
-            {!(draft?.splits ?? []).some((s) => s.transferPeerId) && (
-              <BulkConfirmSection similar={similar} selected={bulkSelected} onChange={setBulkSelected} />
-            )}
-            </div>
-            </div>
-
-            {/* mobile: pinned to the thumb at the bottom; md+: attached to the card */}
-            <div className="mt-auto flex gap-3 pt-4 md:mt-0">
-              <Button
-                variant="outline"
-                className="w-28"
-                data-testid="review-skip-btn"
-                onClick={() => {
-                  captureLeaving();
-                  setSkipped((prev) => new Set([...prev, tx.id]));
-                }}
-              >
-                {t('review.skip')}
-              </Button>
-              <Button
-                variant="primary"
-                className="min-w-0 flex-1"
-                data-testid="review-confirm-btn"
-                // stays TAPPABLE: the tap marks what blocks (#410); never where the space is read-only (#505)
-                disabled={!draft || !canEdit}
-                onClick={() => void confirm()}
-              >
-                <span className="truncate">
-                  {draft?.catId && !draft.splits?.length && spreadRowCount <= 1
-                    ? t('review.confirmAs', { name: catParts(cat, cats, t).name })
-                    : t('review.confirm')}
-                </span>
-              </Button>
-            </div>
-          </div>
-        )}
+        {/* one subtree per payment: whatever a card or a sheet it opens holds — a search, a chip, a switch — is gone
+            on the next card, Confirm and Skip alike, without anyone listing it (#733) */}
+        {tx && <ReviewCard key={tx.id} tx={tx} walk={walk} deck={deck} />}
       </div>
 
-      {tx && draft && (
-        <SplitEditorSheet
-          open={splitOpen}
-          // closing without Done stands the armed reset down (#330)
-          onOpenChange={(next) => {
-            setSplitOpen(next);
-            if (!next) splitResetArmed.current = false;
-          }}
-          tx={tx}
-          // empty value: the editor seeds the current category with the full amount plus one fresh row
-          value={draft.splits}
-          seedSingle
-          seedCatId={draft.catId}
-          onApply={(splits) => {
-            setStagedDraft(withSplits(takeSplitResetBase() ?? draft, splits ?? undefined));
-          }}
-          onApplySingle={(catId) => stageSingleCategory(catId, takeSplitResetBase())}
-        />
-      )}
-      {/* a spread drops the row-level link; a lone ◆ pick asks its counterparty inside the editor (#211, #228) */}
-      {tx && draft && (
-        <CatsSheet
-          open={catsOpen}
-          onOpenChange={setCatsOpen}
-          subject={{
-            id: tx.id,
-            label: txTitle(tx),
-            catId: draft.catId,
-            // the FULL partition rides in: the sheet pins settled bookkeeping read-only and nets the gross (#228)
-            cats: draft.cats?.length ? draft.cats : undefined,
-            amountCents: Math.abs(tx.amountCents),
-            linkedAccountId: draft.linkedAccountId,
-            transferPeerId: tx.transferPeerId,
-          }}
-          currency={tx.currency}
-          direction={tx.amountCents < 0 ? 'debit' : 'credit'}
-          txType={draft.txType}
-          allowedCatIds={recurringAllowedCats}
-          title={t('split.catsTitle')}
-          reason={reasonLine}
-          includePct
-          excludeAccountId={tx.accountId}
-          askDisabled={!!ownStamp}
-          // the create-category detour stashes the deck's place and returns to this card with the editor reopened (#275)
-          onCreateCustomNav={() => setReviewReturn({ skippedIds: [...skipped], txId: tx.id, reopenCats: true })}
-          // pick-by-counter: counter-able accounts as filter chips (#339)
-          counterPickAccounts={(spaceAccounts ?? [])
-            .filter((a) => a.id !== tx.accountId && !a.archived && COUNTERABLE_ACCOUNT_TYPES.has(a.type))
-            .map((a) => ({ id: a.id, name: a.name, type: a.type }))}
-          onApply={(entries) => {
-            if (entries.length === 1) {
-              stageSingleEntry(entries[0]);
+      {counterBulk && (
+        <BulkCounterQueue
+          queue={counterBulk.items}
+          target={counterBulk.target}
+          rows={allTxs ?? []}
+          onResolve={(item, peerId) => void resolveCounterBulk(item as SpaceTx, peerId)}
+          onDone={(resolved) => {
+            if (resolved > 0) void logActivity(store, repo, spaceId, 'review', `+${resolved}`);
+            setCounterBulk(null);
+            // the receipt walk follows over the siblings the queue settled; the hold stays (#495)
+            const walkOn = (pendingReceiptBulk.current ?? []).filter((item) => counterSettled.current.has(item.id));
+            pendingReceiptBulk.current = null;
+            if (walkOn.length > 0) {
+              setReceiptBulk(walkOn);
               return;
             }
-            const full = settledCatEntry ? [...entries, settledCatEntry] : entries;
-            const primary = entries.reduce((best, e) => (e.amountCents > best.amountCents ? e : best), entries[0]);
-            setStagedDraft({ ...withCats(draft, full), catId: primary.catId, linkedAccountId: undefined });
+            // release the hold: the deferred exit flight plays now and the deck advances (#268)
+            captureLeaving();
+            setHeldTx(null);
           }}
         />
       )}
+      {receiptBulk && (
+        <BulkReceiptQueue
+          queue={receiptBulk}
+          onDone={() => {
+            captureLeaving();
+            setReceiptBulk(null);
+            setHeldTx(null);
+          }}
+        />
+      )}
+    </div>
+    </>
+  );
+}
+
+function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; deck: DeckReads }>) {
+  const { t, lang } = useLang();
+  const { store, repo, spaceId } = useData();
+  const { allTxs, suggestions, cats, spaceAccounts, recurrings, events, attachableReceipts, receiptProposals, convertReceipt, settlements } = deck;
+  const { queue, skipped, onPicking } = walk;
+  const transform = useTxTransform();
+  const recurringOps = useRecurringOps();
+  // #505 (user): a space this identity only reads shows its cards, never confirms them
+  const canEdit = useCanEdit();
+  const readOnlyRegion = canEdit ? undefined : true;
+
+  const [splitOpen, setSplitOpen] = useState(false);
+  // the category chip opens the split-categories editor (the row's own spread); the split doors open the parts editor (#211)
+  const [catsOpen, setCatsOpen] = useState(false);
+  const [partsAttention, setPartsAttention] = useState(false);
+  const [counterRequired, setCounterRequired] = useState(false);
+  const [catRequired, setCatRequired] = useState(false);
+  // splitting resets the card's own decisions, so staged edits get a warning first; continue only ARMS the reset,
+  // the split editor's Done lands it and cancelling keeps everything (#330)
+  const [splitResetOpen, setSplitResetOpen] = useState(false);
+  const splitResetArmed = useRef(false);
+  const requestSplit = () => {
+    // warn on the FIRST press: the card's shown story (row/prediction fills included) is what the split resets (#330)
+    const wouldReset = splitWouldReset({
+      draft,
+      staged: stagedDraft,
+      recurringId: chosenRecurringId(recMatch, linkRecurring, manualRecId),
+      eventPick,
+      note: noteDraft ?? tx.notes ?? '',
+      reimbStaged: reimbs.wholeStaged,
+    });
+    if (wouldReset) {
+      setSplitResetOpen(true);
+      return;
+    }
+    setSplitOpen(true);
+  };
+  const confirmSplitReset = () => {
+    splitResetArmed.current = true;
+    setSplitResetOpen(false);
+    setSplitOpen(true);
+  };
+  // a user-picked transfer requires a counterparty: dismissing the picker without a choice rolls the kind back
+  // the ask is keyed by the picked category: its default pin and account types derive from the bijection (#133, #221)
+  const [counterAskCat, setCounterAskCat] = useState<string | null>(null);
+  const [counterOpen, setCounterOpen] = useState(false);
+  const counterFallback = useRef<ReviewDraft | null>(null);
+  const counterChosen = useRef(false);
+  // a pick of an existing row is specific to this card: the bulk offer stands down, the warning asks first (#237)
+  const [pickedPeer, setPickedPeer] = useState<{ txId: string; linkedId: string } | null>(null);
+  // the create/wait door on a STORED pair means release it: the card shows the default again until confirm
+  const [releaseStored, setReleaseStored] = useState(false);
+  const [pickWarn, setPickWarn] = useState<{ n: number; stage: () => void } | null>(null);
+  const [counterTxOpen, setCounterTxOpen] = useState(false);
+  // user edits live here, only Confirm writes; null = untouched, follow tx + prediction live
+  const [stagedDraft, setStagedDraft] = useState<ReviewDraft | null>(null);
+  const [descExpanded, setDescExpanded] = useState(false);
+  // null = untouched: the field shows the row's own note (#324)
+  const [noteDraft, setNoteDraft] = useState<string | null>(null);
+  const [bulkSelected, setBulkSelected] = useState<ReadonlySet<string>>(new Set());
+  const [linkRecurring, setLinkRecurring] = useState(true);
+  const [manualRecId, setManualRecId] = useState<string | null>(null);
+  const [recPickOpen, setRecPickOpen] = useState(false);
+  const [eventPick, setEventPick] = useState<string | null>(null);
+  const [eventPickOpen, setEventPickOpen] = useState(false);
+  // #161: the user's own event gesture outranks the memory's offer
+  const eventTouched = useRef(false);
+  const [recCreating, setRecCreating] = useState(false);
+  const [eventCreating, setEventCreating] = useState(false);
+
+  useEffect(() => {
+    if (walk.takeReopenCats(tx.id)) setCatsOpen(true);
+    // once, as the card comes up
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const suggestion = useCardSuggestion(tx, suggestions);
+
+  // the deck's accounts answer at once; the card's own read is the fallback for a row they do not list
+  const ownAccount = useSpaceAccount(tx.accountId);
+  const cardAccount = spaceAccounts?.find((a) => a.id === tx.accountId) ?? ownAccount;
+  // the row's account stamps its type: the kind row locks and a counterparty pick keeps the stamp (R1)
+  const ownStamp = accountStamp(cardAccount?.type);
+  // a row nobody prepared shows its own facts; a remembered counterparty still files the category its kind means
+  const spreadDraft = useMemo(() => {
+    const own = initDraft(tx, undefined, cats);
+    return suggestion?.draft ?? fileRememberedCounter(own, spaceAccounts, cats, tx.amountCents, ownStamp) ?? own;
+  }, [tx, suggestion, cats, spaceAccounts, ownStamp]);
+  const receiptEntry = useTxReceiptEntry(tx.id);
+  // one attached elsewhere says so under its row and stays pickable: several payments can share one receipt
+  const receiptElsewhere = useMemo(() => attachedElsewhere(attachableReceipts?.attachedTo, tx.id), [attachableReceipts, tx.id]);
+  const describeReceiptTx = useMemo(() => describeTxFor(allTxs, lang, tx.currency), [allTxs, lang, tx.currency]);
+  const receiptOps = useReceiptOps();
+  const [receiptPickOpen, setReceiptPickOpen] = useState(false);
+  // #722: the pictures of one receipt, taken before it is kept; not kept, they go with the sheet — the card stays as it was
+  const receiptShots = useReceiptShots();
+  const { clear: clearReceiptShots } = receiptShots;
+  // #726: the receipt that already holds a picture taken again
+  const [receiptTwin, setReceiptTwin] = useState<ReceiptRow | null>(null);
+  useEffect(() => {
+    if (receiptPickOpen) return;
+    clearReceiptShots();
+    setReceiptTwin(null);
+  }, [receiptPickOpen, clearReceiptShots]);
+  // the eye's receipt is kept apart from the open flag: it outlives the close (#496)
+  const [receiptLook, setReceiptLook] = useState<ReceiptRow | null>(null);
+  const [receiptLookOpen, setReceiptLookOpen] = useState(false);
+  const [receiptBusy, setReceiptBusy] = useState(false);
+  const [receiptStage, setReceiptStage] = useState<ReceiptStage>(AUTO_STAGE);
+  const attachedReceipt = receiptEntry?.data ?? null;
+  const receiptProposal = useMemo(
+    () => (attachedReceipt ? undefined : (receiptProposals ?? []).find((l) => l.proposedTxId === tx.id)),
+    [attachedReceipt, receiptProposals, tx.id],
+  );
+  // the suggestions come from the unmatched receipts, never one taken off this transaction (#496)
+  const receiptCandidates = useMemo(
+    () => candidatesFor(tx, attachableReceipts, receiptProposal?.receiptId, convertReceipt),
+    [tx, attachableReceipts, receiptProposal?.receiptId, convertReceipt],
+  );
+  // a receipt that lands while the card is up joins it: the card only checks the prepared best fit is still free (#565)
+  const preparedReceiptId = suggestionFor(suggestions, tx)?.receiptId ?? suggestion?.receiptId;
+  const autoReceipt = useMemo(
+    () =>
+      !receiptProposal && !attachedReceipt && preparedReceiptId
+        ? (receiptCandidates.find((r) => r.id === preparedReceiptId) ?? null)
+        : null,
+    [receiptProposal, attachedReceipt, receiptCandidates, preparedReceiptId],
+  );
+  const filingReceipt = useMemo(
+    () => cardReceipt(receiptStage, attachedReceipt, receiptProposal, autoReceipt),
+    [receiptStage, attachedReceipt, receiptProposal, autoReceipt],
+  );
+  const receiptFiled = useReceiptFiled(tx, spreadDraft, stagedDraft, filingReceipt, cats);
+  const linesBase = stagedDraft ?? spreadDraft;
+  const lines = useReviewReceiptLines({
+    tx,
+    base: linesBase,
+    staged: stagedDraft,
+    receipt: filingReceipt,
+    entry: receiptEntry,
+    autoFiled: receiptFiled,
+    settledEntry: linesBase.cats?.find((e) => e.catId === REIMBURSED_ID),
+    mayFile: canEdit,
+    cats,
+    ops: receiptOps,
+    onFiled: () => setStagedDraft(null),
+  });
+  const { filed } = lines;
+  const draft = stagedDraft ?? filed?.draft ?? spreadDraft;
+  const receiptRow = receiptRowFor({ attached: attachedReceipt, proposal: receiptProposal, stage: receiptStage, auto: autoReceipt }, tx.currency, lang, t);
+  const lookAtReceipt = (receipt: ReceiptRow) => {
+    setReceiptLook(receipt);
+    setReceiptLookOpen(true);
+  };
+  /** #542: pictures kept on the card attach at once (Skip must not throw them away), in the attached receipt's place */
+  const attachReceiptPhoto = async (files: File[]) => {
+    setReceiptBusy(true);
+    try {
+      const kept = await receiptOps.attachPhoto(tx, files);
+      if (isTwin(kept)) {
+        clearReceiptShots();
+        setReceiptTwin(kept.twinOf);
+        return;
+      }
+      if (receiptEntry) await dropAttached(receiptOps, receiptEntry, tx.id);
+      setReceiptStage(AUTO_STAGE);
+      setReceiptPickOpen(false);
+    } finally {
+      setReceiptBusy(false);
+    }
+  };
+  const counterAcct = spaceAccounts?.find((a) => a.id === draft.linkedAccountId);
+  const ownCounterAcct = useSpaceAccount(draft.linkedAccountId);
+  // a loan/mortgage counterparty makes it a DEBT payment: the account IS the loan, so the recurring row retires —
+  // a payoff transfer is not a recurring cost
+  const isLoanCounter = loanCounterOf(counterAcct ?? ownCounterAcct) !== undefined;
+  // #693: every row of the loan, as its page reads them — one borrowed before the space's start is still owed
+  const loanRows = useSpaceHistoryTransactions(isLoanCounter);
+  const counterBankFed = (counterAcct?.source ?? 'manual') !== 'manual';
+  const peerFaceRow = useMemo(
+    () => {
+      const standingPeerId = pickedPeer?.txId ?? (releaseStored ? undefined : tx.transferPeerId);
+      return standingPeerId ? allTxs?.find((r) => r.id === standingPeerId) : undefined;
+    },
+    [tx.transferPeerId, pickedPeer, releaseStored, allTxs],
+  );
+  const counterTxRow = counterTxDescriptor(tx, counterAcct, peerFaceRow, counterBankFed, lang, t, () => setCounterTxOpen(true));
+  const activeEvents = useMemo(() => (events ?? []).filter((e) => e.archived !== 1), [events]);
+  const pickedEvent = (events ?? []).find((e) => e.id === eventPick);
+  // the row's own event stands (archived or not); else the memory's offer, an ACTIVE event of this space only,
+  // until the user touches the event row (#161)
+  const predictedEventId = useMemo(() => {
+    if (tx.eventId) return tx.eventId;
+    const offered = suggestion?.eventId;
+    return offered && activeEvents.some((e) => e.id === offered) ? offered : null;
+  }, [tx.eventId, suggestion?.eventId, activeEvents]);
+  useEffect(() => {
+    if (!eventTouched.current) setEventPick(predictedEventId);
+  }, [predictedEventId]);
+  const cat = cats.byId(draft.catId);
+  const parentColor = familyColor(cats, cat);
+  const multiPart = (draft.splits?.filter((s) => s.catId !== REIMBURSED_ID).length ?? 0) > 1;
+  const reimbs = useReviewReimbursements({
+    tx,
+    draft,
+    multiPart,
+    allTxs,
+    // the detail files a linked credit as reimbursed unless the person chose its category: here that choice is on the card
+    onCreditPicked: () => {
+      if (stagedDraft && catChosen) return;
+      stageSingleCategory(RECEIVED_REIMBURSE_ID);
+    },
+  });
+  useLayoutEffect(() => {
+    onPicking(reimbs.picking);
+    return () => onPicking(false);
+  }, [onPicking, reimbs.picking]);
+
+  // the recurring the row is linked to (the auto-linker's, kept while paused), else the one prepared for it (#565)
+  const recMatch = useMemo(() => {
+    const stored = tx.recurringId || undefined;
+    const id = stored ?? suggestion?.recurringId;
+    return id ? recurrings?.find((r) => r.id === id && (r.id === stored || r.active === 1)) : undefined;
+  }, [tx.recurringId, suggestion?.recurringId, recurrings]);
+  const activeRecs = useMemo(() => (recurrings ?? []).filter((r) => r.active === 1), [recurrings]);
+  const manualRec = activeRecs.find((r) => r.id === manualRecId);
+
+  // SP5: an incoming amount exactly matching an open split settlement to me is likely that person paying back
+  const settleMatch = useMemo(
+    () => (tx.amountCents > 0 ? settlements.find((c) => c.cents === tx.amountCents) : undefined),
+    [tx, settlements],
+  );
+
+  // absolute partitions only fit exact twins (same amount); percentage ones scale to any amount (#211)
+  const draftSplits = draft.splits;
+  const draftCats = draft.cats;
+  const similar = useMemo(() => {
+    // a filing made from this card's receipt is this payment's alone: similar payments have receipts of their own
+    if (!queue || filed) return [] as SpaceTx[];
+    const key = merchantKey(tx.merchant);
+    const mustMatchAmount =
+      (!!draftSplits?.length && !splitsArePct(draftSplits)) ||
+      (!!draftCats?.length && !draftCats.every((e) => e.pct != null));
+    // skipped cards left the deck on purpose: bulk must not drag them back in
+    return queue.filter(
+      (item) =>
+        item.id !== tx.id &&
+        !skipped.has(item.id) &&
+        // forward only (#268): the deck walks oldest to newest, so an older row syncing in mid-card never joins a decision
+        item.date >= tx.date &&
+        // decisions are sign-bound: a -€1000 sibling must never inherit a "received reimbursement" decision made on +€1000
+        Math.sign(item.amountCents) === Math.sign(tx.amountCents) &&
+        merchantKey(item.merchant) === key &&
+        (!mustMatchAmount || item.amountCents === tx.amountCents),
+    );
+  }, [tx, queue, draftSplits, draftCats, skipped, filed]);
+
+  // the pick is bound to ITS counter account: re-picking or detaching the counterparty drops it
+  useEffect(() => {
+    if (pickedPeer && draft.linkedAccountId !== pickedPeer.linkedId) setPickedPeer(null);
+  }, [draft.linkedAccountId, pickedPeer]);
+  useEffect(() => {
+    if (draft.linkedAccountId) setCounterRequired(false);
+  }, [draft.linkedAccountId]);
+  // keyed on MEMBERSHIP, not array identity: the native SQL backend re-emits unchanged rows every sync cycle (#340);
+  // nothing is ticked until the person ticks it, and a tick goes with a payment that leaves the list
+  const similarKey = useMemo(() => similar.map((s) => s.id).sort((a, b) => a.localeCompare(b)).join(','), [similar]);
+  useEffect(() => {
+    const ids = new Set(similarKey ? similarKey.split(',') : []);
+    setBulkSelected((sel) => ([...sel].every((id) => ids.has(id)) ? sel : new Set([...sel].filter((id) => ids.has(id)))));
+  }, [similarKey]);
+
+  // quick-creating the counterparty mid-review: the card stages title, currency, payment, due day and a monthly plan (#326)
+  useEffect(() => {
+    setChooserLoanPrefill({
+      name: txTitle(tx),
+      currency: tx.currency,
+      paymentCents: Math.abs(tx.amountCents),
+      paymentDay: Math.min(28, Number(tx.date.slice(8, 10)) || 1),
+      paymentEvery: guessCadence([tx.date, ...similar.map((s) => s.date)]),
+    });
+    return () => setChooserLoanPrefill(null);
+    // similarKey stands in for the similar array's identity churn
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tx.id, similarKey]);
+
+  // the recurring owns the category: linking one stages it, and the editor then only offers it or expected reimbursement
+  const debtFiled = isLoanCounter || specialCatType(draft.catId) === 'debtPayment';
+  const moneyIn = !canBeRecurringCost(tx.amountCents);
+  const chosenRec = useMemo(() => {
+    if (debtFiled || moneyIn) return undefined; // neither a debt payment nor money coming in carries a recurring link
+    const id = chosenRecurringId(recMatch, linkRecurring, manualRecId);
+    return id ? (recurrings ?? []).find((r) => r.id === id) : undefined;
+  }, [recMatch, linkRecurring, manualRecId, recurrings, debtFiled, moneyIn]);
+  useEffect(() => {
+    if (!chosenRec?.catId) return;
+    // a split container never takes the recurring's category: the parts own theirs
+    if (multiPartSplits(draft)) return;
+    if (draft.catId === chosenRec.catId || draft.catId === EXPECTED_REIMBURSE_ID) return;
+    // the recurring owns ONE category: a staged spread steps aside too
+    setStagedDraft(withCategory(withSplits({ ...draft, cats: undefined }, undefined), chosenRec.catId, cats));
+    // once per selection — the pick itself is the trigger, not the draft
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chosenRec?.id, chosenRec?.catId]);
+  const recurringAllowedCats = chosenRec?.catId ? [chosenRec.catId, EXPECTED_REIMBURSE_ID] : undefined;
+
+  const catChosen = !!draft.catId && draft.catId !== UNCATEGORIZED_ID;
+  const gates = cardRowGates(draft, { recurringOwnsCategory: !!recurringAllowedCats, loanCounter: isLoanCounter, moneyIn });
+  const counterRowDoors = buildCounterRowDoors({
+    draft,
+    locked: !gates.counter,
+    amountCents: tx.amountCents,
+    cats,
+    setCounterAskCat,
+    counterFallback,
+    setCounterOpen,
+    counterChosen,
+    setStagedDraft,
+  });
+
+  const reasonLine = cardReason(!!filed, standingSuggestion(suggestion, { staged: !!stagedDraft, catId: draft.catId }), t);
+
+  // the cats editor spreads the NET money: a settled `reimbursed` entry is held aside, re-attached on stage (#211)
+  const spreadRowCount = draft.cats?.filter((e) => e.catId !== REIMBURSED_ID).length ?? 0;
+  const settledCatEntry = draft.cats?.find((e) => e.catId === REIMBURSED_ID);
+  const settledCatsCents = settledCatEntry?.amountCents ?? 0;
+
+  const settledCatsFor = (catId: string) =>
+    settledCatEntry
+      ? [
+          ...(Math.abs(tx.amountCents) - settledCatsCents > 0
+            ? [{ catId, amountCents: Math.abs(tx.amountCents) - settledCatsCents }]
+            : []),
+          settledCatEntry,
+        ]
+      : undefined;
+
+  /** the armed split reset lands at the editor's Done: drops staged event/recurring/note picks, returns the baseline (#330) */
+  const takeSplitResetBase = (): ReviewDraft | null => {
+    if (!splitResetArmed.current) return null;
+    splitResetArmed.current = false;
+    eventTouched.current = true; // a conscious reset — the offer stays down
+    setEventPick(null);
+    setManualRecId(null);
+    setNoteDraft(null);
+    reimbs.dropWhole();
+    return spreadDraft;
+  };
+
+  const stageSingleCategory = (catId: string, from?: ReviewDraft | null) => {
+    const src = from ?? draft;
+    const family = specialCatType(catId);
+    // a Transfer pick stages NOTHING yet: the mandatory counterparty answers it (dismiss = rollback); an unlinked transfer
+    // is unrepresentable (#133)
+    if (family === 'transfer' && !ownStamp) {
+      counterFallback.current = src;
+      setCounterAskCat(catId);
+      setCounterOpen(true);
+      return;
+    }
+    const next = { ...withCategory(withSplits(src, undefined), catId, cats), cats: settledCatsFor(catId) };
+    // a REGULAR pick ends any movement story: the counterparty clears with it (#228)
+    setStagedDraft(family || ownStamp ? next : { ...next, linkedAccountId: undefined });
+    // a family pick asks the counterparty right away (bare is legal; Confirm links the default, #221); Funding asks
+    // WHICH funding account, its shared pot pinned (#152)
+    if (family && family !== 'transfer' && !next.linkedAccountId && !ownStamp) {
+      setCounterAskCat(catId);
+      counterFallback.current = null;
+      setCounterOpen(true);
+    }
+  };
+
+  /** the editor answered its counterparty already; a BARE entry clears the row link too (#218, #228) */
+  const stageSingleEntry = (entry: CatsApplyEntry) => {
+    const next = { ...withCategory(withSplits(draft, undefined), entry.catId, cats), cats: settledCatsFor(entry.catId) };
+    setStagedDraft({ ...next, linkedAccountId: entry.linkedAccountId });
+  };
+
+  const pointAtBlocker = (blocked: ReviewDraft) => {
+    if (multiPartSplits(blocked)) setPartsAttention(true);
+    else if (!catChosen) setCatRequired(true);
+    else setCounterRequired(true);
+  };
+
+  const settleReceipt = async () => {
+    const plan = receiptSettlement(receiptStage, attachedReceipt, receiptProposal, autoReceipt);
+    if (plan.kind === 'accept') await receiptOps.acceptMatch(plan.proposal);
+    else if (plan.kind === 'reject') await receiptOps.rejectMatch(plan.proposal);
+    else if (plan.kind === 'pick') {
+      if (plan.reject) await receiptOps.rejectMatch(plan.reject);
+      await applyPick(receiptOps, tx.id, receiptEntry ?? null, plan.receipt);
+    }
+    await keepFiledPicks(receiptOps, spaceId, tx.id, filed, { receiptId: attachedReceipt?.id, linkId: receiptEntry?.linkId });
+    await lines.settlePhoto();
+  };
+
+  // one 'review.confirm' span carries every write, so a slow Confirm shows in GlitchTip's Performance view with its waterfall
+  const runConfirm = async () => {
+    // a held deck accepts no further confirms (#268), nor a space read-only to this identity (#505)
+    if (walk.held || walk.confirming.current || !canEdit) return;
+    if (!draftReady(draft)) {
+      pointAtBlocker(draft);
+      return;
+    }
+    // a movement category REQUIRES its counterparty, a debt payment its loan: no silent default (#309, #555)
+    if (isMovementCat(draft.catId) && !draft.linkedAccountId && !draft.cats?.length && !draft.splits?.length) {
+      setCounterRequired(true);
+      return;
+    }
+    // a split container carries no recurring/event of its own: the parts do
+    const container = !multiPartSplits(draft);
+    // a pick on any PART is specific to this transaction: bulk stands down; a ROW-level pick keeps bulk (#237, #268)
+    const partPeers = (draft.splits ?? []).filter((s) => s.transferPeerId && s.catId !== REIMBURSED_ID);
+    const bulk = partPeers.length > 0 ? [] : similar.filter((s) => bulkSelected.has(s.id));
+    // a disabled row writes nothing (#565)
+    const recurringId = container && gates.recurring ? chosenRecurringId(recMatch, linkRecurring, manualRecId) : undefined;
+    const eventId = container && gates.event ? (eventPick ?? undefined) : undefined;
+    const note = stagedNoteFor(noteDraft, container, tx.notes);
+    const queued = queuedCounterBulk(pickedPeer, bulk, draft, spaceAccounts, recurringId, eventId, note);
+    // read now, while the siblings' review flag still stands (#495)
+    const receiptWalk = container ? receiptsToVerify(bulk, attachableReceipts, receiptProposals) : [];
+    // a coming queue freezes the deck on this card; the exit flight plays when it finishes (#268)
+    if (queued || receiptWalk.length > 0) walk.hold(tx);
+    else walk.leave();
+    walk.confirming.current = true;
+    try {
+      // the gate above guarantees every movement confirm carries its picked link (#309); a stored pair re-pointed,
+      // released or orphaned lets its peer leg go first, else a stale peer keeps collapsing the pair in the list
+      const { releasePeer, pairNew } = pairReleasePlan(tx, draft, pickedPeer, releaseStored);
+      // the confirm's writes are one burst, so the screens refresh once when all has landed (Confirm took 3–4 s)
+      await repo.batch(async () => {
+        if (releasePeer) await releasePeerLeg(store, repo, spaceId, tx, allTxs);
+        await writeConfirmation({
+          tx,
+          draft,
+          recurringId,
+          eventId,
+          note,
+          bulk: pickedPeer ? [] : bulk,
+          transform,
+          pairPeerId: pickedPeer?.txId,
+          releasePeer: releasePeer && !pickedPeer,
+        });
+        await pairReviewPicks({ store, repo, spaceId }, tx, pairNew, partPeers);
+        await settleReceipt();
+        await reimbs.writeStaged();
+      });
+      walk.startBulkWalks(queued, receiptWalk);
+      // other billing cycles of a linked recurring adopt the link in an idle moment, off the tap's path (#554)
+      if (recurringId || draft.splits?.some((s) => !!s.recurringId)) runWhenIdle(() => void recurringOps.reconcile().catch(() => undefined));
+      // what this card taught reaches the cards still waiting: no stored input shows that the memory moved
+      if ((queue?.length ?? 0) > 1) requestReviewSuggestions(spaceId);
+      logConfirmActivity({ store, repo, spaceId }, tx, !!pickedPeer, bulk.length);
+      hapticNotify('SUCCESS');
+    } finally {
+      walk.confirming.current = false;
+    }
+  };
+  const confirm = () => measure('review.confirm', runConfirm);
+
+  // desktop: Enter confirms, ←/→ skips — never while a sheet is open or the focus sits in an input
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (walk.held || reimbs.picking) return;
+      if (document.querySelector('dialog[open], [role="dialog"]')) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return;
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        void confirm();
+      } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        walk.skip(tx.id);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  const heldDeck = heldDeckProps(walk.held);
+
+  return (
+    <>
+      {walk.pickerHost && reimbs.picker ? createPortal(reimbs.picker, walk.pickerHost) : null}
+      {/* desktop starts where the SIDEBAR does (md), not lg: 900px kept the mobile bottom-pinned buttons;
+          TOP-anchored, since vertical centering floated the card mid-screen (#151) */}
+      <div
+        /* a held deck is inert: the queue sheet owns the screen (#268) */
+        className={`relative flex min-h-0 flex-1 flex-col md:mx-auto md:w-[520px] md:flex-none md:pb-10${heldDeck.inertCls}`}
+      >
+        {walk.leavingHtml && (
+          <div
+            aria-hidden
+            className="m-card-out pointer-events-none absolute inset-x-0 top-0 z-10"
+            // our own just-rendered markup, snapshotted for the exit flight
+            dangerouslySetInnerHTML={{ __html: walk.leavingHtml }} // NOSONAR
+          />
+        )}
+        {/* #666: beside the sidebar the buttons hang under the card, so every card would move them: a description line
+            more, the bulk strip coming or going. The room of a full card is kept, and they stand still */}
+        <div ref={walk.cardRef} data-card-id={tx.id} data-testid="review-card-room" className={`m-card-in ${CARD_ROOM_MD}`}>
+        <div
+          className="mt-4 overflow-hidden rounded-card border border-line bg-surface"
+          data-testid="review-card"
+          data-held={heldDeck.marker}
+        >
+          <div className="px-4 pt-3 pb-2.5">
+            <div className="text-[11px] text-ink-4" data-testid="review-card-meta">
+              {new Intl.DateTimeFormat(LOCALES[lang], { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(tx.date))}
+              {cardAccount && <span> · {cardAccount.name}</span>}
+            </div>
+            {/* the title wraps instead of truncating; the amount stays aligned to the first line (#339) */}
+            <div className="mt-0.5 flex items-start justify-between gap-3">
+              <span className="min-w-0 flex-1 text-[16px] leading-snug font-semibold break-words text-ink" data-testid="review-card-title">
+                {txTitle(tx)}
+                <TitleSearchButton query={txTitle(tx)} testId="review-search-web" />
+              </span>
+              <span className="m-num shrink-0 text-[18px] leading-snug text-ink">{fmtCents(tx.amountCents, tx.currency, lang, { sign: true })}</span>
+            </div>
+            {tx.description && (
+              // tap to read everything — the clamp sits on an INNER
+              // span (display on the button kills -webkit-box)
+              <button
+                data-testid="review-description"
+                aria-expanded={descExpanded}
+                onClick={() => setDescExpanded((v) => !v)}
+                className="m-tap mt-1 block w-full border-none bg-transparent p-0 text-left font-mono text-[11px] text-ink-4"
+              >
+                <span data-testid="review-description-text" className={descExpanded ? '' : 'line-clamp-2'}>
+                  {cleanBankText(tx.description)}
+                </span>
+              </button>
+            )}
+          </div>
+          <div className="mx-4 h-px bg-line-2" />
+
+          {/* multi-part: these rows vanish, each part carries its own story (#126); inert where the space is read-only (#505) */}
+          <div data-testid="review-cats" inert={readOnlyRegion}>
+            {!multiPart && (
+              <button
+                data-testid="review-split-row"
+                onClick={requestSplit}
+                className="m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-4 py-2.5 text-left text-[14px] text-ink"
+              >
+                <Icon name="call-split" size={18} color="var(--m-ink-3)" />
+                <span className="min-w-0 flex-1 truncate">{t('split.title')}</span>
+                <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />
+              </button>
+            )}
+
+            <CardCategoryRows
+              draft={draft}
+              fallbackCat={cat}
+              fallbackColor={parentColor}
+              currency={tx.currency}
+              onOpenCategories={() => setCatsOpen(true)}
+              onEditCounter={counterRowDoors.onEdit}
+              counterRequired={counterRequired}
+              counterNote={loanOverNote(t, lang, counterAcct, tx, draft, loanRows)}
+              counterTx={counterTxRow}
+            />
+            <FormBlockerNote show={catRequired && !catChosen} text={t('review.catRequired')} testId="review-cat-required" className="px-4 pb-2" />
+
+            {/* rows stand on every card, disabled where the filing cannot use them (#565); recurring is open pre-category (#525) */}
+            {!multiPart && (
+              <DebtOrRecurringRow
+                enabled={gates.recurring}
+                recMatch={recMatch}
+                linkRecurring={linkRecurring}
+                manualRec={manualRec}
+                amountCents={tx.amountCents}
+                currency={tx.currency}
+                onEdit={() => setRecPickOpen(true)}
+              />
+            )}
+
+            {!multiPart && (
+              <button
+                data-testid="review-event-row"
+                onClick={() => setEventPickOpen(true)}
+                disabled={!gates.event}
+                aria-disabled={!gates.event}
+                className={`m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-4 py-2.5 text-left text-[14px] text-ink${rowOff(gates.event)}`}
+              >
+                <Icon name="party-popper" size={18} color="var(--m-ink-3)" />
+                <span className="min-w-0 flex-1 truncate">{(gates.event ? pickedEvent?.name : undefined) ?? t('events.linkNone')}</span>
+                <span className="text-[11px] text-ink-4">{t('events.linkTitle')}</span>
+                {gates.event && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
+              </button>
+            )}
+
+            {!multiPart && reimbs.card && (
+              <ReviewReimbRow
+                card={reimbs.card}
+                staged={reimbs.stagedFor()}
+                allTxs={allTxs ?? []}
+                onOpen={() => reimbs.open()}
+                onUnstage={(key) => reimbs.unstage(undefined, key)}
+                testIdPrefix="review-reimb"
+              />
+            )}
+
+            {!multiPart && (
+              <ReviewReceiptRow
+                row={receiptRow}
+                onLook={lookAtReceipt}
+                onAsk={() => setReceiptPickOpen(true)}
+              />
+            )}
+            {/* a recurring cost owns the card's one category: its lines cannot spread it */}
+            {!multiPart && !recurringAllowedCats && lines.door}
+            <EntryReviewRow tx={tx} />
+
+            {!multiPart && (
+              <CardNotesRow testId="review-notes" className="px-4" value={noteDraft ?? tx.notes ?? ''} onChange={setNoteDraft} />
+            )}
+
+          </div>
+
+          {/* no "between your own accounts" chip: the category row names the link, detaching lives in the ask (#219, #218) */}
+          {settleMatch && (
+            <div className="px-4 pb-3" inert={readOnlyRegion}>
+              <Chip
+                testId="review-settle-match"
+                selected={draft.txType === 'transfer'}
+                onClick={() => setStagedDraft(stageAsSettlement(draft, cats))}
+              >
+                <Icon name="handshake-outline" size={13} />
+                {t('review.settleMatch', {
+                  name: settleMatch.fromName ?? t('review.settleSomeone'),
+                  split: settleMatch.splitName,
+                })}
+              </Chip>
+            </div>
+          )}
+        </div>
+
+        <div inert={readOnlyRegion}>
+        <ReviewPartDeck
+          splits={draft.splits}
+          rowType={draft.txType}
+          tx={tx}
+          activeEvents={events ?? []}
+          // parts pick freely: a split confirm never carries the recurring link (container-only) (#289)
+          allowedCatIds={undefined}
+          lockedKind={!!ownStamp}
+          recurrings={activeRecs}
+          attention={partsAttention}
+          onOpenValues={() => setSplitOpen(true)}
+          onSplits={(next) => setStagedDraft(withSplits(draft, next))}
+          onPickExisting={(stage) => stageWithBulkWarning(similar.length, stage, setPickWarn)}
+          renderPartRows={(part, index) => (
+            <>
+              {/* a part links its own reimbursements; a part stored without an id has nothing a link could name */}
+              {part.id && reimbs.card && (
+                <ReviewReimbRow
+                  card={reimbs.card}
+                  partId={part.id}
+                  staged={reimbs.stagedFor(part.id)}
+                  allTxs={allTxs ?? []}
+                  onOpen={() => reimbs.open(part.id)}
+                  onUnstage={(key) => reimbs.unstage(part.id, key)}
+                  testIdPrefix={`deck-reimb-${index}`}
+                  inDeck
+                />
+              )}
+              {/* a receipt proves the whole payment: every part shows the one receipt, and a pick on any part is the payment's */}
+              <ReviewReceiptRow
+                row={receiptRow}
+                onLook={lookAtReceipt}
+                onAsk={() => setReceiptPickOpen(true)}
+                testIdPrefix={`deck-receipt-${index}`}
+                label={t('split.receiptAllParts')}
+                inDeck
+              />
+            </>
+          )}
+        />
+
+        {/* a PART-level pick silences the bulk offer; a row-level pick keeps it (#237, #268) */}
+        {!(draft.splits ?? []).some((s) => s.transferPeerId) && (
+          <BulkConfirmSection similar={similar} selected={bulkSelected} onChange={setBulkSelected} />
+        )}
+        </div>
+        </div>
+
+        {/* mobile: pinned to the thumb at the bottom; md+: attached to the card */}
+        <div className="mt-auto flex gap-3 pt-4 md:mt-0">
+          <Button
+            variant="outline"
+            className="w-28"
+            data-testid="review-skip-btn"
+            onClick={() => walk.skip(tx.id)}
+          >
+            {t('review.skip')}
+          </Button>
+          <Button
+            variant="primary"
+            className="min-w-0 flex-1"
+            data-testid="review-confirm-btn"
+            // stays TAPPABLE: the tap marks what blocks (#410); never where the space is read-only (#505)
+            disabled={!canEdit}
+            onClick={() => void confirm()}
+          >
+            <span className="truncate">
+              {draft.catId && !draft.splits?.length && spreadRowCount <= 1
+                ? t('review.confirmAs', { name: catParts(cat, cats, t).name })
+                : t('review.confirm')}
+            </span>
+          </Button>
+        </div>
+      </div>
+
+      <SplitEditorSheet
+        open={splitOpen}
+        // closing without Done stands the armed reset down (#330)
+        onOpenChange={(next) => {
+          setSplitOpen(next);
+          if (!next) splitResetArmed.current = false;
+        }}
+        tx={tx}
+        // empty value: the editor seeds the current category with the full amount plus one fresh row
+        value={draft.splits}
+        seedSingle
+        seedCatId={draft.catId}
+        onApply={(splits) => {
+          setStagedDraft(withSplits(takeSplitResetBase() ?? draft, splits ?? undefined));
+        }}
+        onApplySingle={(catId) => stageSingleCategory(catId, takeSplitResetBase())}
+      />
+      {/* a spread drops the row-level link; a lone ◆ pick asks its counterparty inside the editor (#211, #228) */}
+      <CatsSheet
+        open={catsOpen}
+        onOpenChange={setCatsOpen}
+        subject={{
+          id: tx.id,
+          label: txTitle(tx),
+          catId: draft.catId,
+          // the FULL partition rides in: the sheet pins settled bookkeeping read-only and nets the gross (#228)
+          cats: draft.cats?.length ? draft.cats : undefined,
+          amountCents: Math.abs(tx.amountCents),
+          linkedAccountId: draft.linkedAccountId,
+          transferPeerId: tx.transferPeerId,
+        }}
+        currency={tx.currency}
+        direction={tx.amountCents < 0 ? 'debit' : 'credit'}
+        txType={draft.txType}
+        allowedCatIds={recurringAllowedCats}
+        title={t('split.catsTitle')}
+        reason={reasonLine}
+        includePct
+        excludeAccountId={tx.accountId}
+        askDisabled={!!ownStamp}
+        // the create-category detour stashes the deck's place and returns to this card with the editor reopened (#275)
+        onCreateCustomNav={() => setReviewReturn({ skippedIds: [...skipped], txId: tx.id, reopenCats: true })}
+        // pick-by-counter: counter-able accounts as filter chips (#339)
+        counterPickAccounts={(spaceAccounts ?? [])
+          .filter((a) => a.id !== tx.accountId && !a.archived && COUNTERABLE_ACCOUNT_TYPES.has(a.type))
+          .map((a) => ({ id: a.id, name: a.name, type: a.type }))}
+        onApply={(entries) => {
+          if (entries.length === 1) {
+            stageSingleEntry(entries[0]);
+            return;
+          }
+          const full = settledCatEntry ? [...entries, settledCatEntry] : entries;
+          const primary = entries.reduce((best, e) => (e.amountCents > best.amountCents ? e : best), entries[0]);
+          setStagedDraft({ ...withCats(draft, full), catId: primary.catId, linkedAccountId: undefined });
+        }}
+      />
       {/* splitting resets the card's own decisions: a conscious continue, never a silent drop */}
       <Sheet open={splitResetOpen} onOpenChange={setSplitResetOpen} title={t('split.resetWarnTitle')} size="compact">
         <div className="flex flex-col gap-3 pt-1">
@@ -2512,85 +2567,84 @@ export function ReviewScreen() {
           </Button>
         </div>
       </Sheet>
-      {tx && draft && (
-        <CounterpartySheet
-          open={counterOpen}
-          onOpenChange={(open) => {
-            setCounterOpen(open);
-            if (!open) {
-              // dismissed without a pick: a user-chosen transfer rolls
-              // back — an unlinked transfer is unrepresentable
-              if (!counterChosen.current && counterFallback.current) setStagedDraft(counterFallback.current);
-              counterFallback.current = null;
-              counterChosen.current = false;
-              setCounterAskCat(null);
-            }
-          }}
-          excludeAccountId={tx.accountId}
-          currentLinkedId={draft.linkedAccountId}
-          amountCents={tx.amountCents}
-          defaultFamily={askDefaultFamily(counterAskCat)}
-          counterTypes={askCounterTypes(counterAskCat)}
-          // ONE tap, no fork sheet after the pick: the Counter-transaction row owns the leg question (#237)
-          onChoose={(account) => {
-            counterChosen.current = true;
-            setStagedDraft(withLinkedAccount(draft, account, cats, tx?.amountCents, ownStamp));
-          }}
-          // removal resets the pick: the counterparty and the category are one fact (#228)
-          onDetach={counterRowDoors.onDetach}
+      <CounterpartySheet
+        open={counterOpen}
+        onOpenChange={(open) => {
+          setCounterOpen(open);
+          if (!open) {
+            // dismissed without a pick: a user-chosen transfer rolls
+            // back — an unlinked transfer is unrepresentable
+            if (!counterChosen.current && counterFallback.current) setStagedDraft(counterFallback.current);
+            counterFallback.current = null;
+            counterChosen.current = false;
+            setCounterAskCat(null);
+          }
+        }}
+        excludeAccountId={tx.accountId}
+        currentLinkedId={draft.linkedAccountId}
+        amountCents={tx.amountCents}
+        defaultFamily={askDefaultFamily(counterAskCat)}
+        counterTypes={askCounterTypes(counterAskCat)}
+        // ONE tap, no fork sheet after the pick: the Counter-transaction row owns the leg question (#237)
+        onChoose={(account) => {
+          counterChosen.current = true;
+          setStagedDraft(withLinkedAccount(draft, account, cats, tx.amountCents, ownStamp));
+        }}
+        // removal resets the pick: the counterparty and the category are one fact (#228)
+        onDetach={counterRowDoors.onDetach}
+      />
+      {/* picker shared with the transaction detail; a pick stages it for the confirm; pictures attach once kept (#542) */}
+      <ReceiptPickSheet
+        open={receiptPickOpen}
+        onOpenChange={setReceiptPickOpen}
+        title={t('receipt.title')}
+        testIdPrefix="review-receipt"
+        proposal={receiptProposal}
+        candidates={suggestionsFor(attachedReceipt, receiptCandidates)}
+        all={attachableReceipts?.rows ?? []}
+        selectedId={markedReceiptId(receiptStage, attachedReceipt?.id, autoReceipt?.id)}
+        attachedId={attachedReceipt?.id ?? null}
+        noneSelected={receiptStage.kind === 'none'}
+        currency={tx.currency}
+        attachedTo={receiptElsewhere}
+        describeTx={describeReceiptTx}
+        onAccept={(link) => { void receiptOps.acceptMatch(link); setReceiptPickOpen(false); }}
+        onReject={(link) => { void receiptOps.rejectMatch(link); setReceiptPickOpen(false); }}
+        onPick={(row) => { setReceiptStage(row ? { kind: 'picked', receipt: row } : { kind: 'none' }); setReceiptPickOpen(false); }}
+      >
+        {receiptTwin && (
+          <OfferedTwinNote
+            twin={receiptTwin}
+            testIdPrefix="review-receipt"
+            attachedId={attachedReceipt?.id}
+            offered={attachableReceipts?.rows}
+            onUse={() => {
+              setReceiptStage({ kind: 'picked', receipt: receiptTwin });
+              setReceiptPickOpen(false);
+            }}
+          />
+        )}
+        <ReceiptShotsStep
+          testIdPrefix="review-receipt"
+          shots={receiptShots}
+          busy={receiptBusy}
+          doneLabel={t('receipt.shots.keep')}
+          onDone={(files) => void attachReceiptPhoto(files)}
+        />
+      </ReceiptPickSheet>
+      {lines.sheet}
+      {/* the card mounts with every payment: the look and its reads wait for the first look */}
+      {receiptLook && (
+        <ReceiptPeekSheet
+          open={receiptLookOpen}
+          onOpenChange={setReceiptLookOpen}
+          receipt={receiptLook}
+          currency={tx.currency}
+          testIdPrefix="review-receipt-look"
         />
       )}
-      {/* picker shared with the transaction detail; a pick stages it for the confirm; pictures attach once kept (#542) */}
-      {tx && (
-        <ReceiptPickSheet
-          open={receiptPickOpen}
-          onOpenChange={setReceiptPickOpen}
-          title={t('receipt.title')}
-          testIdPrefix="review-receipt"
-          proposal={receiptProposal}
-          candidates={suggestionsFor(attachedReceipt, receiptCandidates)}
-          all={attachableReceipts?.rows ?? []}
-          selectedId={markedReceiptId(receiptStage, attachedReceipt?.id, autoReceipt?.id)}
-          attachedId={attachedReceipt?.id ?? null}
-          noneSelected={receiptStage.kind === 'none'}
-          currency={tx.currency}
-          attachedTo={receiptElsewhere}
-          describeTx={describeReceiptTx}
-          onAccept={(link) => { void receiptOps.acceptMatch(link); setReceiptPickOpen(false); }}
-          onReject={(link) => { void receiptOps.rejectMatch(link); setReceiptPickOpen(false); }}
-          onPick={(row) => { setReceiptStage(row ? { kind: 'picked', receipt: row } : { kind: 'none' }); setReceiptPickOpen(false); }}
-        >
-          {receiptTwin && (
-            <OfferedTwinNote
-              twin={receiptTwin}
-              testIdPrefix="review-receipt"
-              attachedId={attachedReceipt?.id}
-              offered={attachableReceipts?.rows}
-              onUse={() => {
-                setReceiptStage({ kind: 'picked', receipt: receiptTwin });
-                setReceiptPickOpen(false);
-              }}
-            />
-          )}
-          <ReceiptShotsStep
-            testIdPrefix="review-receipt"
-            shots={receiptShots}
-            busy={receiptBusy}
-            doneLabel={t('receipt.shots.keep')}
-            onDone={(files) => void attachReceiptPhoto(files)}
-          />
-        </ReceiptPickSheet>
-      )}
-      {lines.sheet}
-      <ReceiptPeekSheet
-        open={receiptLookOpen}
-        onOpenChange={setReceiptLookOpen}
-        receipt={receiptLook}
-        currency={tx?.currency ?? 'EUR'}
-        testIdPrefix="review-receipt-look"
-      />
       {/* a held deck folds it away: the queue's own match sheet is the only one on screen (#268) */}
-      {tx && counterAcct && !counterBulk && (
+      {counterAcct && !walk.held && (
         <CounterMatchSheet
           open={counterTxOpen}
           onOpenChange={setCounterTxOpen}
@@ -2605,66 +2659,32 @@ export function ReviewScreen() {
           }}
         />
       )}
-      {counterBulk && (
-        <BulkCounterQueue
-          queue={counterBulk.items}
-          target={counterBulk.target}
-          rows={allTxs ?? []}
-          onResolve={(item, peerId) => void resolveCounterBulk(item as SpaceTx, peerId)}
-          onDone={(resolved) => {
-            if (resolved > 0) void logActivity(store, repo, spaceId, 'review', `+${resolved}`);
-            setCounterBulk(null);
-            // the receipt walk follows over the siblings the queue settled; the hold stays (#495)
-            const walk = (pendingReceiptBulk.current ?? []).filter((item) => counterSettled.current.has(item.id));
-            pendingReceiptBulk.current = null;
-            if (walk.length > 0) {
-              setReceiptBulk(walk);
-              return;
-            }
-            // release the hold: the deferred exit flight plays now and the deck advances (#268)
-            captureLeaving();
-            setHeldTx(null);
-          }}
-        />
-      )}
-      {receiptBulk && (
-        <BulkReceiptQueue
-          queue={receiptBulk}
-          onDone={() => {
-            captureLeaving();
-            setReceiptBulk(null);
-            setHeldTx(null);
-          }}
-        />
-      )}
-      {tx && (
-        <RecurringPickSheet
-          open={recPickOpen}
-          onOpenChange={setRecPickOpen}
-          recurrings={activeRecs}
-          selectedId={chosenRecurringId(recMatch, linkRecurring, manualRecId) ?? null}
-          currency={tx.currency}
-          onPick={(id) => {
-            // the auto-match keeps toggle semantics: picking it re-arms the link, "no link" disarms; anything else is a manual pick
-            if (id !== null && id === recMatch?.id) {
-              setLinkRecurring(true);
-              setManualRecId(null);
-            } else {
-              if (recMatch) setLinkRecurring(false);
-              setManualRecId(id);
-            }
-            setRecPickOpen(false);
-          }}
-          onCreate={() => {
-            setRecCreating(true);
-            setRecPickOpen(false);
-          }}
-        />
-      )}
+      <RecurringPickSheet
+        open={recPickOpen}
+        onOpenChange={setRecPickOpen}
+        recurrings={activeRecs}
+        selectedId={chosenRecurringId(recMatch, linkRecurring, manualRecId) ?? null}
+        currency={tx.currency}
+        onPick={(id) => {
+          // the auto-match keeps toggle semantics: picking it re-arms the link, "no link" disarms; anything else is a manual pick
+          if (id !== null && id === recMatch?.id) {
+            setLinkRecurring(true);
+            setManualRecId(null);
+          } else {
+            if (recMatch) setLinkRecurring(false);
+            setManualRecId(id);
+          }
+          setRecPickOpen(false);
+        }}
+        onCreate={() => {
+          setRecCreating(true);
+          setRecPickOpen(false);
+        }}
+      />
       {/* onSaved carries the new id: sniffing the live-query list after close was a lost race, so "create" never attached */}
-      {recCreating && tx && (
+      {recCreating && (
         <RecurringFormSheet
-          initial={{ ...formFromTx(tx), catId: stagedRealCatId(draft?.catId) }}
+          initial={{ ...formFromTx(tx), catId: stagedRealCatId(draft.catId) }}
           onSaved={(id) => {
             if (recMatch) setLinkRecurring(false);
             setManualRecId(id);
@@ -2672,46 +2692,44 @@ export function ReviewScreen() {
           onClose={() => setRecCreating(false)}
         />
       )}
-      {tx && (
-        <Sheet open={eventPickOpen} onOpenChange={setEventPickOpen} title={t('events.linkTitle')} size="form" dragHandle>
-          <div className="pt-1" data-testid="review-event-list">
-            <button
-              data-testid="review-event-none"
-              onClick={() => {
-                eventTouched.current = true;
-                setEventPick(null);
-                setEventPickOpen(false);
-              }}
-              className="m-tap flex w-full items-center gap-3 border-b border-line-2 px-1 py-3 text-left text-[14px] text-ink-2"
-            >
-              <Icon name="close-circle-outline" size={18} color="var(--m-ink-4)" />
-              <span className="min-w-0 flex-1 truncate">{t('events.linkNone')}</span>
-              {!eventPick && <Icon name="check" size={17} color="var(--m-accent-deep)" />}
-            </button>
-            <EventPickList
-              events={events ?? []}
-              selectedId={eventPick}
-              testIdPrefix="review-event-"
-              onPick={(id) => {
-                eventTouched.current = true;
-                setEventPick(id);
-                setEventPickOpen(false);
-              }}
-            />
-            <button
-              data-testid="review-event-create"
-              onClick={() => {
-                setEventCreating(true);
-                setEventPickOpen(false);
-              }}
-              className="m-tap flex w-full items-center gap-3 px-1 py-3 text-left text-[14px] font-medium text-accent-deep"
-            >
-              <Icon name="plus" size={18} />
-              {t('events.new')}
-            </button>
-          </div>
-        </Sheet>
-      )}
+      <Sheet open={eventPickOpen} onOpenChange={setEventPickOpen} title={t('events.linkTitle')} size="form" dragHandle>
+        <div className="pt-1" data-testid="review-event-list">
+          <button
+            data-testid="review-event-none"
+            onClick={() => {
+              eventTouched.current = true;
+              setEventPick(null);
+              setEventPickOpen(false);
+            }}
+            className="m-tap flex w-full items-center gap-3 border-b border-line-2 px-1 py-3 text-left text-[14px] text-ink-2"
+          >
+            <Icon name="close-circle-outline" size={18} color="var(--m-ink-4)" />
+            <span className="min-w-0 flex-1 truncate">{t('events.linkNone')}</span>
+            {!eventPick && <Icon name="check" size={17} color="var(--m-accent-deep)" />}
+          </button>
+          <EventPickList
+            events={events ?? []}
+            selectedId={eventPick}
+            testIdPrefix="review-event-"
+            onPick={(id) => {
+              eventTouched.current = true;
+              setEventPick(id);
+              setEventPickOpen(false);
+            }}
+          />
+          <button
+            data-testid="review-event-create"
+            onClick={() => {
+              setEventCreating(true);
+              setEventPickOpen(false);
+            }}
+            className="m-tap flex w-full items-center gap-3 px-1 py-3 text-left text-[14px] font-medium text-accent-deep"
+          >
+            <Icon name="plus" size={18} />
+            {t('events.new')}
+          </button>
+        </div>
+      </Sheet>
       {eventCreating && (
         <EventFormSheet
           initial="new"
@@ -2722,7 +2740,6 @@ export function ReviewScreen() {
           onClose={() => setEventCreating(false)}
         />
       )}
-    </div>
     </>
   );
 }

@@ -66,7 +66,6 @@ export interface ReviewReceiptLines {
   /** the door under the card's receipt row; nothing where the lines cannot file this card */
   door: ReactNode;
   sheet: ReactNode;
-  reset: () => void;
   /** after the confirm kept the picks: using a photo's lines says its reading is right */
   settlePhoto: () => Promise<void>;
 }
@@ -134,10 +133,6 @@ export function useReviewReceiptLines(args: {
     filed: handFiled ?? args.autoFiled,
     door,
     sheet,
-    reset: () => {
-      setOpen(false);
-      setFiledState(null);
-    },
     settlePhoto: async () => {
       if (handFiled && receipt && photoGoes(receipt, args.ops)) await args.ops.removePhoto(receipt);
     },

@@ -11,6 +11,7 @@ import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { lineMark } from '@/domain/receiptLineCats';
 import { saveEvent } from '@/application/eventStore';
+import { setReviewReturn } from './reviewReturn';
 
 describe('ReviewScreen (demo identity)', () => {
   beforeEach(() => {
@@ -1420,6 +1421,22 @@ describe('ReviewScreen (demo identity)', () => {
     expect((screen.getByTestId('review-confirm-btn') as HTMLButtonElement).disabled).toBe(false);
   }, 15_000);
 
+  it('#275: back from creating a category, the walk keeps its skipped card and reopens the editor on the card it left', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const deck = (await db.transactions.filter((row) => row.needsReview === 1 && row.spaceId === DEMO_SPACE_ID).toArray())
+      .sort((a, b) => a.date.localeCompare(b.date));
+    db.close();
+    expect(deck.length).toBeGreaterThan(1);
+    setReviewReturn({ skippedIds: [deck[0].id], txId: deck[1].id, reopenCats: true });
+    cleanup();
+    renderApp('/review');
+    await screen.findByTestId('part-cats-editor', {}, { timeout: 10_000 });
+    expect(screen.getByTestId('review-card-title').textContent).toContain(deck[1].merchant);
+  }, 15_000);
+
   it('skip moves on and the skipped pile can be revisited', async () => {
     renderApp('/review');
     await screen.findByTestId('review-card');
@@ -1649,6 +1666,42 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     }, { timeout: 8000 });
     db.close();
   }, 25_000);
+
+  it('#733: a search and a shop chip set in the receipt sheet are gone on the next card — after Skip and after Confirm', async () => {
+    await seedShopsAndCard();
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('Amazon.nl'), { timeout: 5000 });
+    const narrowAndClose = async () => {
+      fireEvent.click(screen.getByTestId('review-receipt-row'));
+      await screen.findByTestId('review-receipt-sheet');
+      fireEvent.click(screen.getByTestId('review-receipt-party-coolblue'));
+      fireEvent.change(screen.getByTestId('review-receipt-search'), { target: { value: 'cool' } });
+      expect(screen.getByTestId('review-receipt-party-coolblue').getAttribute('aria-pressed')).toBe('true');
+      fireEvent.keyDown(window, { key: 'Escape' });
+    };
+    const expectUnfiltered = async () => {
+      fireEvent.click(screen.getByTestId('review-receipt-row'));
+      await screen.findByTestId('review-receipt-sheet');
+      expect((screen.getByTestId('review-receipt-search') as HTMLInputElement).value).toBe('');
+      expect(screen.getByTestId('review-receipt-party-all').getAttribute('aria-pressed')).toBe('true');
+      expect(screen.getByTestId('review-receipt-party-coolblue').getAttribute('aria-pressed')).toBe('false');
+      fireEvent.keyDown(window, { key: 'Escape' });
+    };
+
+    await narrowAndClose();
+    const first = screen.getByTestId('review-card-meta').textContent;
+    fireEvent.click(screen.getByTestId('review-skip-btn'));
+    await waitFor(() => expect(screen.getByTestId('review-card-meta').textContent).not.toBe(first), { timeout: 10_000 });
+    await expectUnfiltered();
+
+    await narrowAndClose();
+    const second = screen.getByTestId('review-card-meta').textContent;
+    await waitFor(() => expect((screen.getByTestId('review-confirm-btn') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+    await waitFor(() => expect(screen.getByTestId('review-card-meta').textContent).not.toBe(second), { timeout: 10_000 });
+    await expectUnfiltered();
+  }, 30_000);
 
   it('left alone, the suggestion is attached by the confirm; "No receipt" leaves the card without one', async () => {
     await seedShopsAndCard();
