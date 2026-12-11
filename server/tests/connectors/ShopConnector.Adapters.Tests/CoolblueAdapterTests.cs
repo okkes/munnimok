@@ -817,11 +817,16 @@ public sealed class CoolblueAdapterTests
         // unit price stays null: dividing the total by the count would invent a figure, wrong once a line is discounted
         Assert.Null(product.UnitPrice);
 
+        // the product page's number; Coolblue sells pieces, so no unit
+        Assert.Equal("940557", product.ProductId);
+        Assert.Null(product.QuantityUnit);
+
         // the remainder is derived and named by a copy KEY: the connector may not invent prose in anybody's language
         var remainder = receipt.Items[1];
         Assert.Equal(ReceiptLineKind.Unattributed, remainder.Kind);
         Assert.Equal(6_400L, remainder.Total.Value);
         Assert.Equal("receipt.line.unattributed", remainder.Name);
+        Assert.Null(remainder.ProductId);
 
         Assert.True(receipt.Reconciled);
         Assert.Equal(46_300L, receipt.Total.Value);
