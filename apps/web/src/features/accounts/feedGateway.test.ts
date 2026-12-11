@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { feedSpaceId, personalFeedSpaceId } from '@/domain/feedIds';
 import { apiFetch } from '@/lib/api';
-import { apiFeedGateway, attachAccount, detachAccount, fetchMyFeedIds, fetchSpaceLinks } from './feedGateway';
+import { apiFeedGateway, attachAccount, detachAccount, fetchBroughtAccountIds, fetchMyFeedIds, fetchSpaceLinks } from './feedGateway';
 
 vi.mock('@/lib/api', () => ({ apiFetch: vi.fn() }));
 const apiFetchMock = vi.mocked(apiFetch);
@@ -48,6 +48,15 @@ describe('feed helpers', () => {
     expect([...(await fetchMyFeedIds())]).toEqual(['f1', 'f2']);
     apiFetchMock.mockResolvedValueOnce(respond(401));
     expect((await fetchMyFeedIds()).size).toBe(0);
+  });
+
+  it('the accounts whose source this person brought, across their feeds; a server that does not say answers null', async () => {
+    apiFetchMock.mockResolvedValueOnce(respond(200, [{ feedSpaceId: 'f1', brought: ['a1'] }, { feedSpaceId: 'f2', brought: [] }]));
+    expect([...(await fetchBroughtAccountIds())!]).toEqual(['a1']);
+    apiFetchMock.mockResolvedValueOnce(respond(200, [{ feedSpaceId: 'f1' }]));
+    expect(await fetchBroughtAccountIds()).toBeNull();
+    apiFetchMock.mockResolvedValueOnce(respond(401));
+    expect(await fetchBroughtAccountIds()).toBeNull();
   });
 
   it('attachAccount sends historyFrom only when set, and the space\'s type for the account', async () => {

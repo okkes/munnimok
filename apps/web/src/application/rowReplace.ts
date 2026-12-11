@@ -228,7 +228,17 @@ export async function replaceFrom(store: StorageBackend, repo: Repo, cut: CutOve
   const accounts = new Map<string, AccountRow | undefined>();
   for (const id of [cut.fromAccountId, cut.toAccountId]) accounts.set(id, await store.get('account', id));
   const { pairs, leftOnly } = matchRows(old, fresh, { wide: (row) => isIngCardRow(row, accounts.get(row.accountId)) });
-  const result: CutOverResult = { replaced: [], unmatched: leftOnly, refused: [] };
+  return replacePairs(store, repo, pairs, leftOnly);
+}
+
+/** each pair's first row is replaced by its second, and every space carries its work over */
+export async function replacePairs(
+  store: StorageBackend,
+  repo: Repo,
+  pairs: readonly { left: TransactionRow; right: TransactionRow }[],
+  unmatched: TransactionRow[] = [],
+): Promise<CutOverResult> {
+  const result: CutOverResult = { replaced: [], unmatched, refused: [] };
   for (const { left, right } of pairs) {
     if (!repo.canWrite(left.spaceId)) {
       result.refused.push(left);

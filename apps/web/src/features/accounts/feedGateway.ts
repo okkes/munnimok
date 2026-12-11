@@ -31,6 +31,16 @@ export async function fetchKnownFeedIds(): Promise<ReadonlySet<string> | undefin
   return new Set(feeds.map((f) => f.feedSpaceId));
 }
 
+/** the accounts whose source this person brought (a file they imported, a connection of theirs); null: a server that
+ *  does not say */
+export async function fetchBroughtAccountIds(): Promise<ReadonlySet<string> | null> {
+  const res = await apiFetch('/me/feeds');
+  if (!res.ok) return null;
+  const feeds = (await res.json()) as { brought?: string[] }[];
+  if (feeds.some((feed) => !Array.isArray(feed.brought))) return null;
+  return new Set(feeds.flatMap((feed) => feed.brought ?? []));
+}
+
 /** the server's answer to an attach it did not take */
 export class AttachRefused extends Error {
   constructor(readonly status: number) {
