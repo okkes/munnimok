@@ -84,8 +84,8 @@ internal static class OpenBankingManifests
         MinIntervalSeconds = 20 * 3_600,
         Concurrency = 2,
         MaxHistoryDays = maxHistoryDays,
-        // late bookings: every fetch re-reads the last three days
-        SettlementLagDays = 3,
+        // late bookings: every fetch re-reads the last six days
+        SettlementLagDays = 6,
         PreferredFetchHourLocal = PreferredFetchHourLocal,
     };
 }

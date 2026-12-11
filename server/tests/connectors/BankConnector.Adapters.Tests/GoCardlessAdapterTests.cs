@@ -110,7 +110,7 @@ public sealed class GoCardlessAdapterTests
         Assert.Contains("consent_expired", m.Auth.Reauth.TriggerCodes);
         Assert.Equal(3, m.Limits.PreferredFetchHourLocal);
         Assert.Equal(730, m.Limits.MaxHistoryDays);
-        Assert.Equal(3, m.Limits.SettlementLagDays);
+        Assert.Equal(6, m.Limits.SettlementLagDays);
         Assert.Equal(["accounts", "transactions"], m.Resources.Select(r => r.Id));
     }
 
@@ -241,7 +241,7 @@ public sealed class GoCardlessAdapterTests
         using var next = new FakeJobContext(wire) { Material = accounts.RefreshedMaterial };
         var since = new DateOnly(2026, 9, 1);
         var transactions = await adapter.FetchAsync(next, new ResourceRequest { ResourceId = "transactions", Since = since }, CancellationToken.None);
-        Assert.Contains("date_from=2026-08-29", wire.Requests.Single(r => r.Path.EndsWith("/accounts/acc1/transactions/", StringComparison.Ordinal)).Query);
+        Assert.Contains("date_from=2026-09-01", wire.Requests.Single(r => r.Path.EndsWith("/accounts/acc1/transactions/", StringComparison.Ordinal)).Query);
         Assert.Equal(["int2", "txid1", "pending:p1"], transactions.Transactions.Select(t => t.ExternalId));
         var outgoing = transactions.Transactions.Single(t => t.ExternalId == "txid1");
         Assert.Equal(-1500, outgoing.Amount.Value);
@@ -278,7 +278,7 @@ public sealed class GoCardlessAdapterTests
         var older = await Adapter().FetchAsync(ctx, request, CancellationToken.None);
 
         var query = wire.Requests.Single(r => r.Path.EndsWith("/accounts/acc1/transactions/", StringComparison.Ordinal)).Query;
-        Assert.Contains("date_from=2026-08-29", query);
+        Assert.Contains("date_from=2026-09-01", query);
         Assert.Contains("date_to=2026-09-29", query);
         Assert.DoesNotContain(older.Transactions, t => t.ExternalId.StartsWith("pending:", StringComparison.Ordinal));
         Assert.True(older.Complete);

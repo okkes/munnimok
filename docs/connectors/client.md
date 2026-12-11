@@ -117,8 +117,8 @@ before (the hash of `providerAccount.externalId`).
 ## Sync (`connectorSync.ts`)
 
 `POST /connectors/{provider}/sync { connectionId, bundle, since }` with
-`since` = the day before the last sync (the relay widens by the party's
-settlement lag). A 200 keeps the rotated bundle when there is one,
+`since` = the day before the last sync (the connector kit widens it once by
+the party's settlement lag, adapters.md). A 200 keeps the rotated bundle when there is one,
 marks the row `active` with `lastSyncAt`, pulls the feeds
 (`engine.syncAll()`) and matches receipts into every included space. A
 202 is a job: followed through frames and polls, a rotated bundle kept
