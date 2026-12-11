@@ -104,15 +104,17 @@ export function EventFormSheet({
   const save = async () => {
     if (!name.trim()) return;
     const budgetCents = parseCents(estimate);
+    // null, not undefined: JSON drops an undefined field, so a cleared value would come back from the person's other devices
+    const cleared = editing ? (null as never) : undefined;
     const savedId = await ops.save(editing?.id ?? null, {
       name: name.trim(),
       picture,
       // #446: a focus belongs to an uploaded picture only; null, not absent, so a cleared focus reaches other devices
       pictureFocus: picture.startsWith('data:') ? (focus ?? null) : null,
-      from: from || undefined,
-      to: to || undefined,
-      budgetCents: budgetCents && budgetCents > 0 ? budgetCents : undefined,
-      note: note.trim() || undefined,
+      from: from || cleared,
+      to: to || cleared,
+      budgetCents: budgetCents && budgetCents > 0 ? budgetCents : cleared,
+      note: note.trim() || cleared,
       archived: editing?.archived ?? 0,
     });
     onSaved?.(savedId);
