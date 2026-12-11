@@ -173,7 +173,7 @@ async function receiptsOf(store: StorageBackend, source: CardSource, tx: SpaceTx
   for (const receipt of rows) {
     stamps.add(receipt);
     const fileIds = await picturesOf(store, receipt, pictures, out);
-    const items = (receipt.items ?? []).map((item) => ({ name: item.name, ...(item.qty === undefined ? {} : { qty: item.qty }), cents: item.totalCents }));
+    const items = (receipt.items ?? []).map((item) => ({ name: item.name, ...(item.qty === undefined ? {} : { qty: item.qty }), ...(item.unit ? { unit: item.unit } : {}), cents: item.totalCents }));
     receipts.push({
       ...(receipt.source === 'photo' ? {} : { merchant: receipt.merchant ?? partyName(receipt.source) }),
       date: receipt.date,

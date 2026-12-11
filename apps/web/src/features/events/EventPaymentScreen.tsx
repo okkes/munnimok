@@ -15,6 +15,7 @@ import { catName, useCategories } from '@/features/categories/useCategories';
 import type { Catalog } from '@/features/categories/useCategories';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { ImageZoomView } from '@/features/shopping/ImageZoomView';
+import { formatQty } from '@/features/shopping/ReceiptItems';
 import { fmtCents } from '@/lib/money';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
@@ -228,7 +229,7 @@ function Receipt({ receipt, index, currency, pictures, onPicture }: Readonly<{ r
       {(receipt.items ?? []).map((item, at) => (
         <div key={`${at}-${item.name}`} className="flex items-baseline gap-2 border-t border-line-2 px-4 py-2 text-[13px]" data-testid={`eventpay-receipt-${index}-item-${at}`}>
           <span className="min-w-0 flex-1 text-ink">{item.name}</span>
-          {item.qty !== undefined && <span className="text-[11px] text-ink-4">×{item.qty}</span>}
+          {formatQty(item, lang) && <span className="text-[11px] text-ink-4">{formatQty(item, lang)}</span>}
           {item.cents !== undefined && <span className="m-num text-ink">{fmtCents(item.cents, currency, lang)}</span>}
         </div>
       ))}

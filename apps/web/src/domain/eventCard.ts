@@ -32,9 +32,13 @@ export interface CardPart {
   inEvent: boolean;
 }
 
+const UNITS = ['kg', 'g', 'l', 'ml'] as const;
+export type CardUnit = (typeof UNITS)[number];
+
 export interface CardReceiptItem {
   name: string;
   qty?: number;
+  unit?: CardUnit;
   cents?: number;
 }
 
@@ -102,7 +106,7 @@ function partOf(value: unknown): CardPart | undefined {
 function itemOf(value: unknown): CardReceiptItem | undefined {
   if (!isObject(value)) return undefined;
   const name = text(value.name);
-  return name === undefined ? undefined : present({ name, qty: num(value.qty), cents: num(value.cents) });
+  return name === undefined ? undefined : present({ name, qty: num(value.qty), unit: UNITS.find((unit) => unit === value.unit), cents: num(value.cents) });
 }
 
 function receiptOf(value: unknown): CardReceipt | undefined {
