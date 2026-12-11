@@ -2,9 +2,11 @@ import { useState } from 'react';
 import { LOCALES, useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { eventViewSpace } from '@/application/eventStore';
+import { sharedClaimsOf } from '@/application/events';
 import { useQuery } from '@/db/useQuery';
 import { visibleTransactions } from '@/db/joined';
 import type { EventRow } from '@/db/types';
+import { unitRefsIn, wholeEvent } from '@/domain/eventClaims';
 import { eventNetText, eventTotals } from '@/domain/events';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { Icon } from '@/ui/Icon';
@@ -162,11 +164,14 @@ function EventPeek({ event, testId }: Readonly<{ event: EventRow; testId: string
     async () => {
       const spaceId = await eventViewSpace(store, event.id, openSpace);
       if (!spaceId) return undefined;
-      const [txs, space] = await Promise.all([visibleTransactions(store, spaceId), store.get('space', spaceId)]);
+      const [txs, space, claims] = await Promise.all([visibleTransactions(store, spaceId), store.get('space', spaceId), sharedClaimsOf(store, event.id)]);
       const count = txs.filter(
         (tx) => tx.deleted === 0 && (tx.eventId === event.id || (tx.splits ?? []).some((s) => s.eventId === event.id)),
       ).length;
-      return { totals: eventTotals(txs, event.id), count, currency: space?.currency ?? 'EUR' };
+      const currency = space?.currency ?? 'EUR';
+      // a shared event counts every space's payments, a payment two spaces hold once
+      const whole = wholeEvent(eventTotals(txs, event.id), unitRefsIn(txs, event.id), claims, spaceId, currency);
+      return { totals: whole.totals, count: count + whole.others.length, currency };
     },
     [event.id, openSpace],
   );

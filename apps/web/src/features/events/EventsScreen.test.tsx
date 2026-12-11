@@ -8,7 +8,8 @@ import { HlcClock } from '@/sync/hlc';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB, identityDbName } from '@/db/schema';
-import { eventScopeId, eventSpaceId, eventSplitId } from '@/domain/eventIds';
+import { eventScopeId, eventSpaceId, eventSplitId, eventTxId } from '@/domain/eventIds';
+import { accountLinkId, txMetaId } from '@/domain/feedIds';
 import { eventListUnits, unitsByDay } from './EventDetailScreen';
 import { saveEvent, shareEvent } from '@/application/eventStore';
 
@@ -698,6 +699,82 @@ describe('Events (demo identity)', () => {
     await screen.findByTestId('eventform-archive');
     expect(screen.queryByTestId('eventform-delete')).toBeNull();
   }, 30_000);
+
+  it('a shared event lists this space’s payments, then the other spaces’ with their space; one total counts a payment both spaces hold once', async () => {
+    renderApp('/events');
+    await screen.findByTestId('screen-events');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-whole'), { trackOutbox: false });
+    await repo.upsert('space', 'family', 'family', { name: 'Family', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await repo.upsert('space', 'flat', 'flat', { name: 'London flat', kind: 'shared', currency: 'GBP', periodType: 'month', periodDay: 1 });
+    // one bank account both Demo and Family show: its payment is one transaction in both
+    await repo.upsert('account', 'feed-joint', 'acct-joint', { name: 'Joint', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+    for (const space of [DEMO_SPACE_ID, 'family']) {
+      await repo.upsert('accountLink', space, accountLinkId(space, 'feed-joint'), { feedSpaceId: 'feed-joint', accountId: 'acct-joint', historyFrom: isoDaysAgo(400) });
+    }
+    await repo.upsert('transaction', 'feed-joint', 'tx-boat', { accountId: 'acct-joint', date: isoDaysAgo(3), amountCents: -4_000, currency: 'EUR', merchant: 'Boat rental', needsReview: 0 });
+    await repo.upsert('txMeta', DEMO_SPACE_ID, txMetaId(DEMO_SPACE_ID, 'tx-boat'), { txId: 'tx-boat', needsReview: 0, catId: 'transport', eventId: 'ev-lake' });
+    await repo.upsert('transaction', 'family', 'tx-fuel', {
+      accountId: 'family-wallet', date: isoDaysAgo(2), amountCents: -2_500, currency: 'EUR', merchant: 'Harbour fuel', catId: 'transport', needsReview: 0, eventId: 'ev-lake',
+    });
+    await repo.upsert('transaction', 'flat', 'tx-pub', {
+      accountId: 'flat-wallet', date: isoDaysAgo(1), amountCents: -1_200, currency: 'GBP', merchant: 'Pub lunch', catId: 'restaurants', needsReview: 0, eventId: 'ev-lake',
+    });
+    await saveEvent(repo, DEMO_SPACE_ID, 'ev-lake', { name: 'Lake weekend' });
+    await shareEvent(repo, 'ev-lake', 'family');
+    await shareEvent(repo, 'ev-lake', 'flat');
+    db.close();
+    cleanup();
+
+    // the start's pass publishes each space's payments; Family takes the boat it shows too
+    renderApp('/events/ev-lake');
+    const fuel = eventTxId('ev-lake', 'tx-fuel', '2500#0', 'family');
+    const pub = eventTxId('ev-lake', 'tx-pub', '1200#0', 'flat');
+    await screen.findByTestId(`eventdetail-other-${fuel}`, {}, { timeout: 15_000 });
+    await screen.findByTestId(`eventdetail-other-${pub}`);
+    expect(screen.getByTestId('eventdetail-txs').querySelector('[data-testid="tx-row-tx-boat"]')).toBeTruthy();
+    expect(screen.queryByTestId(`eventdetail-other-${eventTxId('ev-lake', 'tx-boat', '4000#0', 'family')}`)).toBeNull();
+    expect(screen.getByTestId(`eventdetail-other-space-${fuel}`).textContent).toBe('Family');
+    expect(screen.getByTestId(`eventdetail-other-space-${pub}`).textContent).toBe('London flat');
+    expect(screen.getByTestId(`eventdetail-other-${fuel}`).textContent).toContain('Harbour fuel');
+    expect(screen.getByTestId(`eventdetail-other-${pub}`).textContent).toMatch(/£12[.,]00/);
+    // the boat once, the fuel beside it; the pounds are listed and left out, with a line that says so
+    await waitFor(() => expect(screen.getByTestId('eventdetail-total').textContent).toMatch(/€65[.,]00/));
+    expect(screen.getByTestId('eventdetail-other-currency').textContent).toBe('1 payment in another currency is listed but not in the total');
+    expect(screen.getByTestId('screen-event-detail').textContent).toContain('Payments · 3');
+    const from = screen.getByTestId('eventdetail-from-family');
+    expect(from.textContent).toContain('From Family');
+    expect(from.textContent).toMatch(/€25[.,]00/);
+    expect(screen.getByTestId('eventdetail-cat-transport').textContent).toMatch(/€40[.,]00/);
+    // the other spaces' rows are plain: nothing in them opens yet
+    expect(screen.getByTestId(`eventdetail-other-${fuel}`).querySelector('button, a')).toBeNull();
+
+    fireEvent.click(from);
+    await waitFor(() => expect(screen.queryByTestId('eventdetail-txs')).toBeNull());
+    expect(screen.queryByTestId(`eventdetail-other-${pub}`)).toBeNull();
+    expect(screen.getByTestId('eventdetail-filter-clear').textContent).toBe('From Family');
+    expect(screen.getByTestId('screen-event-detail').textContent).toContain('Payments · 1');
+    fireEvent.click(screen.getByTestId('eventdetail-filter-clear'));
+    await screen.findByTestId('eventdetail-txs');
+
+    cleanup();
+    renderApp('/events');
+    await waitFor(() => expect(screen.getByTestId('event-total-ev-lake').textContent).toMatch(/€65[.,]00/), { timeout: 8000 });
+
+    // from Family: the boat is its own row, with its own category; the Demo claim of it is not shown again
+    const check = new MunniDB('munni_demo');
+    expect((await check.txMeta.get(txMetaId('family', 'tx-boat')))?.eventId).toBe('ev-lake');
+    await check.meta.put({ key: 'activeSpaceId', value: 'family' });
+    check.close();
+    cleanup();
+    renderApp('/events/ev-lake');
+    const own = await screen.findByTestId('eventdetail-txs', {}, { timeout: 8000 });
+    await waitFor(() => expect(own.querySelector('[data-testid="tx-row-tx-boat"]')).toBeTruthy());
+    expect(own.querySelector('[data-testid="tx-row-tx-fuel"]')).toBeTruthy();
+    expect(screen.queryByTestId(`eventdetail-other-${eventTxId('ev-lake', 'tx-boat', '4000#0', DEMO_SPACE_ID)}`)).toBeNull();
+    await screen.findByTestId(`eventdetail-other-${pub}`);
+    await waitFor(() => expect(screen.getByTestId('eventdetail-total').textContent).toMatch(/€65[.,]00/));
+  }, 45_000);
 
   it('Edit tapped while a save is still being written opens the form, and the save’s close does not take it away', async () => {
     renderApp('/events');

@@ -4,9 +4,11 @@ import { useNavigate, useParams } from '@tanstack/react-router';
 import { LOCALES, useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useCanEdit, useCanEditEvent } from '@/app/useCanEdit';
-import { useEvents } from '@/application/events';
+import { useEventSpaces, useEvents, useSharedClaims } from '@/application/events';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useSpaceTransactions } from '@/application/transactions';
+import { unitRefsIn, wholeEvent } from '@/domain/eventClaims';
+import type { OtherPayment } from '@/domain/eventClaims';
 import { eventCategoryBreakdown, eventNetText, eventPerDayCents, eventSubcategoryBreakdown, eventTotals, suggestableTxs } from '@/domain/events';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
@@ -21,7 +23,85 @@ import { EventSpacesBlock } from './EventShareSheet';
 import { SplitEventSummary } from '@/features/splits/SplitEventSummary';
 import { REIMBURSED_ID } from '@/domain/categories';
 import { partNetCents } from '@/domain/reimbursement';
-import type { TransactionRow, TxSplit } from '@/db/types';
+import type { EventTxRow, TransactionRow, TxSplit } from '@/db/types';
+
+/** the breakdown's and the filter's key for another space's payments */
+const FROM = 'from:';
+
+/** another space's payment in this event: what it is, when, how much, and whose; its details are that space's */
+function OtherPaymentRow({ claim, spaceName }: Readonly<{ claim: EventTxRow; spaceName: string }>) {
+  const { lang } = useLang();
+  const { fmt } = useDisplayMoney();
+  const day = new Date(claim.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
+  return (
+    <div className="flex items-start gap-3 px-1 py-2.5 md:py-2" data-testid={`eventdetail-other-${claim.id}`}>
+      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-bg-2">
+        <Icon name="account-group-outline" size={19} color="var(--m-ink-3)" />
+      </span>
+      <span className="flex min-h-10 min-w-0 flex-1 flex-col justify-center">
+        <span className="block text-[14px] font-medium wrap-anywhere text-ink">{claim.title}</span>
+        <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-4">
+          <span className="shrink-0">{day}</span>
+          <span className="inline-block min-w-0 truncate rounded-full bg-bg-2 px-1.5 py-0.5 text-[10px] font-semibold text-ink-2" data-testid={`eventdetail-other-space-${claim.id}`}>
+            {spaceName}
+          </span>
+        </span>
+      </span>
+      <span className={`m-num shrink-0 text-[14px] leading-10 font-semibold ${claim.amountCents > 0 ? 'text-accent-deep' : 'text-ink'}`}>
+        {fmt(claim.amountCents, claim.currency, { sign: true, date: claim.date })}
+      </span>
+    </div>
+  );
+}
+
+/** the other spaces' payments, after this space's own */
+function OtherPayments({ others, nameOf }: Readonly<{ others: readonly OtherPayment[]; nameOf: (spaceId: string) => string }>) {
+  const { t } = useLang();
+  if (others.length === 0) return null;
+  return (
+    <div data-testid="eventdetail-others">
+      <div className="m-cap mt-4 mb-1 px-1">{t('events.other.title')}</div>
+      <div className="divide-y divide-line-2 rounded-card border border-line bg-surface px-3 py-1">
+        {others.map(({ claim }) => (
+          <OtherPaymentRow key={claim.id} claim={claim} spaceName={nameOf(claim.claimSpaceId)} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** one slice per other space in the breakdown: its payments are its own, so they stand apart from this space's categories */
+function FromSpaceSlices({
+  slices,
+  drillMain,
+  nameOf,
+  money,
+  onDrill,
+}: Readonly<{ slices: readonly { spaceId: string; spentCents: number }[]; drillMain: string | null; nameOf: (spaceId: string) => string; money: (cents: number) => string; onDrill: (key: string | null) => void }>) {
+  const { t } = useLang();
+  return (
+    <>
+      {slices.map(({ spaceId, spentCents }) => {
+        const key = `${FROM}${spaceId}`;
+        const active = drillMain === key;
+        return (
+          <div key={key} className="border-b border-line-2 last:border-0">
+            <button
+              data-testid={`eventdetail-from-${spaceId}`}
+              onClick={() => onDrill(active ? null : key)}
+              className={`m-tap flex w-full items-center gap-3 border-none bg-transparent py-2.5 text-left ${active ? 'text-accent-deep' : ''}`}
+            >
+              <Icon name="account-group-outline" size={17} color="var(--m-ink-3)" />
+              <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{t('events.other.from', { space: nameOf(spaceId) })}</span>
+              <span className="m-num text-[14px] font-semibold text-ink">{money(spentCents)}</span>
+              {active && <Icon name="check" size={15} color="var(--m-accent)" />}
+            </button>
+          </div>
+        );
+      })}
+    </>
+  );
+}
 
 /** a row's pickable parts keyed by their ORIGINAL splits index: legacy flat spreads may lack part ids */
 export function partEntries(tx: TransactionRow): { part: TxSplit; idx: number }[] {
@@ -81,6 +161,8 @@ export function EventDetailScreen() {
   const { eventId } = useParams({ strict: false }) as { eventId: string };
   const events = useEvents();
   const txs = useSpaceTransactions();
+  const sharedClaims = useSharedClaims();
+  const eventSpaces = useEventSpaces(eventId);
   const cats = useCategories();
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
   // every tap on Edit is an opening of its own; the form reads the live row, so what a save wrote is what it shows next
@@ -122,25 +204,33 @@ export function EventDetailScreen() {
           (tx.eventId === event.id || (tx.splits ?? []).some((s) => s.catId !== REIMBURSED_ID && s.eventId === event.id)),
       )
       .sort((a, b) => b.date.localeCompare(a.date));
-    // #448: what went out AND what came in - the headline is the net
-    const totals = eventTotals(txs, event.id);
+    // #448: what went out AND what came in - the headline is the net; a shared event counts every space's payments,
+    // a payment two spaces hold once, as this space's
+    const whole = wholeEvent(eventTotals(txs, event.id), unitRefsIn(txs, event.id), sharedClaims?.get(event.id), spaceId, currency);
     return {
       list,
-      totals,
-      perDay: eventPerDayCents(totals.spentCents, event.from, event.to),
+      whole,
+      totals: whole.totals,
+      perDay: eventPerDayCents(whole.totals.spentCents, event.from, event.to),
       breakdown: eventCategoryBreakdown(txs, event.id, cats),
       suggestions: suggestableTxs(txs, event.id, event.from, event.to),
     };
-  }, [event, txs, cats]);
+  }, [event, txs, cats, sharedClaims, spaceId, currency]);
 
   if (!event || !view) return <div className="h-full" data-testid="screen-event-detail" />;
 
+  const fromSpace = drillMain?.startsWith(FROM) ? drillMain.slice(FROM.length) : null;
   const filteredList = view.list.filter((tx) => {
     if (!drillMain) return true;
+    if (fromSpace) return false;
     const cat = cats.byId(tx.catId);
     if (drillSub) return cat.id === drillSub;
     return (cat.parentId ?? cat.id) === drillMain;
   });
+  // another space's payments carry no category of this space: a category filter leaves them out
+  const filteredOthers = view.whole.others.filter(({ claim }) => !drillMain || claim.claimSpaceId === fromSpace);
+  const spaceNameOf = (id: string): string => eventSpaces?.find((one) => one.spaceId === id)?.name ?? t('events.share.anotherSpace');
+  const drillLabel = fromSpace ? t('events.other.from', { space: spaceNameOf(fromSpace) }) : catName(cats.byId(drillSub ?? drillMain ?? undefined), t);
 
   const fmtDate = (iso: string) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
   const fmtDay = (iso: string) => new Intl.DateTimeFormat(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(iso));
@@ -234,6 +324,11 @@ export function EventDetailScreen() {
                 {t('events.spentReceived', { spent: money(view.totals.spentCents), received: money(view.totals.receivedCents) })}
               </span>
             )}
+            {view.whole.uncounted > 0 && (
+              <span className="mt-0.5 block text-[12px] text-ink-3" data-testid="eventdetail-other-currency">
+                {view.whole.uncounted === 1 ? t('events.other.currencyOne') : t('events.other.currencyMany', { n: view.whole.uncounted })}
+              </span>
+            )}
             {event.note && (
               <p className="mt-1 text-[13px] text-ink-2" data-testid="eventdetail-note">
                 {event.note}
@@ -273,7 +368,7 @@ export function EventDetailScreen() {
           </div>
         )}
 
-        {view.breakdown.length > 0 && (
+        {view.breakdown.length + view.whole.fromSpaces.length > 0 && (
           <>
             <div className="m-cap mt-5 mb-1 px-1">{t('screen.categories')}</div>
             <div className="rounded-card border border-line bg-surface px-4 py-1" data-testid="eventdetail-cats">
@@ -321,13 +416,23 @@ export function EventDetailScreen() {
                   </div>
                 );
               })}
+              <FromSpaceSlices
+                slices={view.whole.fromSpaces}
+                drillMain={drillMain}
+                nameOf={spaceNameOf}
+                money={money}
+                onDrill={(key) => {
+                  setDrillMain(key);
+                  setDrillSub(null);
+                }}
+              />
             </div>
           </>
         )}
 
         <div className="m-cap mt-5 mb-1 flex items-center gap-2 px-1">
           <span>
-            {t('overview.payments')} · {linkedApart ? filteredList.length : units.length}
+            {t('overview.payments')} · {(linkedApart ? filteredList.length : units.length) + filteredOthers.length}
           </span>
           {drillMain && (
             <button
@@ -338,7 +443,7 @@ export function EventDetailScreen() {
               }}
               className="m-tap flex items-center gap-1 rounded-full border border-line bg-surface px-2 py-0.5 text-[11px] normal-case"
             >
-              {catName(cats.byId(drillSub ?? drillMain), t)}
+              {drillLabel}
               <Icon name="close" size={11} />
             </button>
           )}
@@ -376,7 +481,7 @@ export function EventDetailScreen() {
             </Chip>
           </div>
         )}
-        {filteredList.length > 0 ? (
+        {filteredList.length > 0 && (
           <div data-testid="eventdetail-txs">
             {days.map(([date, units]) => (
               <div key={date} data-testid={`eventdetail-day-${date}`}>
@@ -399,7 +504,9 @@ export function EventDetailScreen() {
               </div>
             ))}
           </div>
-        ) : (
+        )}
+        <OtherPayments others={filteredOthers} nameOf={spaceNameOf} />
+        {filteredList.length + filteredOthers.length === 0 && (
           <p className="px-1 text-[12px] text-ink-4" data-testid="eventdetail-empty">
             {t('events.noTxs')}
           </p>

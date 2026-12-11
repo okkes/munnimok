@@ -8,7 +8,7 @@ import { logActivity, logRowActivity } from './activity';
 import { followEvents } from './eventFollow';
 import { dropUnlinkedScopes, eventLinks, eventsOfSpace, removeEventFromSpace, saveEvent, shareEvent, unlinkEventsOfSpace } from './eventStore';
 import type { EventFields } from './eventStore';
-import type { EventRow, EventSpaceRow } from '@/db/types';
+import type { EventRow, EventSpaceRow, EventTxRow } from '@/db/types';
 
 export function useEvents(): EventRow[] | undefined {
   const { store, spaceId } = useData();
@@ -65,6 +65,31 @@ export function useEventsElsewhere(): ReadonlyMap<string, EventSpaceName[]> | un
       for (const event of await eventsOfSpace(store, spaceId)) {
         const others = (await eventLinks(store, event.id)).filter((link) => link.linkedSpaceId !== spaceId);
         if (others.length > 0) out.set(event.id, (await spaceNamesOf(store, others)).sort(byName));
+      }
+      return out;
+    },
+    [spaceId],
+  );
+}
+
+/** an event's claims of its spaces as they stand: only while it is in two or more spaces, else none are read */
+export async function sharedClaimsOf(store: StorageBackend, eventId: string): Promise<EventTxRow[] | undefined> {
+  const links = await eventLinks(store, eventId);
+  if (links.length < 2) return undefined;
+  const linked = new Set(links.map((link) => link.linkedSpaceId));
+  return (await store.bySpace('eventTx', eventScopeId(eventId))).filter((claim) => claim.deleted === 0 && claim.eventId === eventId && linked.has(claim.claimSpaceId));
+}
+
+/** per event of this space that is in two or more spaces, the live claims of its spaces */
+export function useSharedClaims(): ReadonlyMap<string, EventTxRow[]> | undefined {
+  const { store, spaceId } = useData();
+  return useQuery(
+    store,
+    async () => {
+      const out = new Map<string, EventTxRow[]>();
+      for (const event of await eventsOfSpace(store, spaceId)) {
+        const claims = await sharedClaimsOf(store, event.id);
+        if (claims) out.set(event.id, claims);
       }
       return out;
     },
