@@ -29,6 +29,7 @@ import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
 import { Sheet } from '@/ui/Sheet';
 import { BankPickerSheet } from './BankPickerSheet';
+import { ConnectionRole } from './ConnectionRole';
 import { CatalogueSheet } from './CatalogueSheet';
 import { takeCatalogueIntent } from './catalogueIntent';
 import { ChallengeCard } from './ChallengeCard';
@@ -463,6 +464,7 @@ export function ConnectionHub({
     );
   };
 
+  const connectionNames = new Map((connections ?? []).map((view) => [view.meta.id, view.meta.displayName]));
   const accountsOf = (view: ConnectionView) => {
     const mine = fetchedBy(view);
     return (
@@ -480,6 +482,7 @@ export function ConnectionHub({
                   <span className="block truncate text-[12px] text-ink">
                     {account.name} <span className="text-ink-4">{accountTail(account)}</span>
                   </span>
+                  <ConnectionRole account={account} connectionId={view.meta.id} names={connectionNames} />
                   {attachedTo.length > 0 && (
                     <span className="flex flex-wrap gap-1" data-testid={`conn-account-usedin-${account.id}`}>
                       {attachedTo.map((s) => (

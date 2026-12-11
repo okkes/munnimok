@@ -177,6 +177,29 @@ describe('NotificationsBell (user identity)', () => {
     expect(row.textContent).toContain('Transactions of File · 0001 are now told by Bank · 0001');
   }, 15_000);
 
+  it('an account whose primary connection stopped says which one took over, and opens All accounts', async () => {
+    const store = new DexieBackend(new MunniDB(USER_TEST_DB));
+    await appendNotification(store, 'sourceSwitched', { spaceId: 's-user', account: 'Joint', from: 'My bank login', to: 'GoCardless', reason: 'ended' }, 's-user:acct@1');
+    await store.metaPut('whatsNewSeenVersion', latestWhatsNewVersion());
+    await store.metaPut('activeSpaceId', 's-user');
+    const [entry] = await readInbox(store);
+    store.close();
+
+    renderAppAsUser('/home', {
+      spaces: [{ id: 's-user', name: 'Personal' }],
+      api: {
+        'GET /friends': () => ({ friends: [], sentPending: [], receivedPending: [] }),
+        'GET /me/invites': () => [],
+      },
+    });
+    await screen.findByTestId('screen-home');
+    fireEvent.click(await screen.findByTestId('home-notifications'));
+    const row = await screen.findByTestId(`notif-inbox-${entry.id}`, {}, { timeout: 5000 });
+    expect(row.textContent).toContain('Joint: the primary connection My bank login stopped, so munni now fetches it through GoCardless.');
+    fireEvent.click(row);
+    await screen.findByTestId('screen-accounts', {}, { timeout: 5000 });
+  }, 15_000);
+
   it('#640: a failed sync is in the bell with the party and the reason, and opens the screen its connection is on', async () => {
     const store = new DexieBackend(new MunniDB(USER_TEST_DB));
     const failed = { code: 'provider_changed', messageKey: 'connect.error.provider_changed', userAction: 'none' };

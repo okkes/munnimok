@@ -1397,6 +1397,193 @@ describe('Connections hub (signed-in user)', () => {
   }, 20_000);
 });
 
+describe('Bank connections: several per account, one primary', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    usePendingLogins.setState({ logins: {} });
+    useSyncActivity.setState({ activity: {} });
+  });
+
+  const aggregator = manifestOf({
+    id: 'gocardless',
+    name: 'GoCardless',
+    kind: 'bank',
+    secretCustody: 'server',
+    auth: {
+      flow: 'oauth_redirect',
+      config: [{ key: 'return_url', type: 'text', secret: false, required: true, labelKey: 'connect.config.return_url' }],
+      steps: [
+        {
+          id: 'bank',
+          labelKey: 'connect.open_banking.step.bank',
+          fields: [
+            { key: 'country', type: 'select', secret: false, required: true, labelKey: 'connect.field.country', options: ['NL'] },
+            { key: 'institution', type: 'lookup', secret: false, required: true, labelKey: 'connect.field.institution' },
+          ],
+        },
+      ],
+      challenges: ['redirect'],
+      session: { ttlSeconds: 7_776_000, refreshable: true, rotatesOnUse: false },
+      reauth: { cheap: false, triggerCodes: ['consent_expired'] },
+    },
+  });
+
+  /** the person already reaches ING through one GoCardless connection */
+  async function seedIngConnection() {
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const { storeFeedId } = await import('@/domain/feedIds');
+    const db = await userDb();
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('storeConn', storeFeedId(USER_TEST_SUB), 'c-gc', { store: 'gocardless', kind: 'bank', displayName: 'ING household', connectedAt: '2026-09-01', status: 'ok' });
+    await repo.upsert('account', 's-user', 'acc-ing', {
+      name: 'Betaal',
+      type: 'checking',
+      source: 'connector',
+      provider: 'gocardless',
+      connectionId: 'c-gc',
+      bankId: 'ING_NL',
+      currency: 'EUR',
+      balanceCents: 0,
+      iban: 'NL00TEST0123456789',
+    });
+    db.close();
+  }
+
+  function consentApi(logins: { connectionId: string }[]) {
+    return {
+      'GET /connectors/providers': () => catalogueOf(aggregator),
+      'GET /me/feeds': () => [{ feedSpaceId: 's-user' }],
+      'GET /connectors/gocardless/options/institution': () => ({
+        options: [
+          { value: 'ING_NL', label: 'ING', hasLogo: false },
+          { value: 'ASN_NL', label: 'ASN Bank', hasLogo: false },
+        ],
+      }),
+      'POST /connectors/gocardless/login': (body: unknown) => {
+        logins.push(body as { connectionId: string });
+        return json({ sessionId: `ses_${logins.length}`, state: 'running', notes: [] }, 202);
+      },
+    };
+  }
+
+  async function pickBank(value: string) {
+    await screen.findByTestId('screen-accounts');
+    fireEvent.click(await screen.findByTestId('conn-add-open'));
+    fireEvent.click(await screen.findByTestId('conn-party-gocardless', {}, { timeout: 5000 }));
+    fireEvent.change(await screen.findByTestId('connect-field-country'), { target: { value: 'NL' } });
+    fireEvent.click(await screen.findByTestId(`connect-lookup-institution-${value}`, {}, { timeout: 5000 }));
+    await screen.findByTestId('connect-lookup-institution-picked');
+    fireEvent.click(screen.getByTestId('connect-next'));
+  }
+
+  it('a bank card says which accounts it fetches as primary and which it only stands by for', async () => {
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const { storeFeedId } = await import('@/domain/feedIds');
+    const db = await userDb();
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    for (const [id, store, name] of [['c-eb', 'enablebanking', 'ING via Enable Banking'], ['c-gc', 'gocardless', 'ING via GoCardless']]) {
+      await repo.upsert('storeConn', storeFeedId(USER_TEST_SUB), id, { store, kind: 'bank', displayName: name, connectedAt: '2026-09-01', status: 'ok' });
+    }
+    await repo.upsert('account', 's-user', 'acc-joint', {
+      name: 'Joint',
+      type: 'checking',
+      source: 'connector',
+      provider: 'enablebanking',
+      connectionId: 'c-eb',
+      currency: 'EUR',
+      balanceCents: 0,
+      lastSyncedAt: new Date().toISOString(),
+      sources: [
+        { id: 'src-eb', kind: 'aggregator', provider: 'enablebanking', connectionId: 'c-eb', role: 'primary' },
+        { id: 'src-gc', kind: 'aggregator', provider: 'gocardless', connectionId: 'c-gc', role: 'standby' },
+      ],
+    });
+    db.close();
+    renderAppAsUser('/accounts', {
+      api: {
+        'GET /connectors/providers': () =>
+          catalogueOf(manifestOf({ id: 'enablebanking', name: 'Enable Banking', kind: 'bank' }), manifestOf({ id: 'gocardless', name: 'GoCardless', kind: 'bank' })),
+        'GET /me/feeds': () => [{ feedSpaceId: 's-user' }],
+        'GET /connectors/accounts': () => [
+          { connectionId: 'c-eb', provider: 'enablebanking', feedSpaceId: 's-user', accountId: 'acc-joint' },
+          { connectionId: 'c-gc', provider: 'gocardless', feedSpaceId: 's-user', accountId: 'acc-joint' },
+        ],
+      },
+    });
+    expect((await screen.findByTestId('conn-role-c-eb-acc-joint', {}, { timeout: 5000 })).textContent).toBe('Primary');
+    expect((await screen.findByTestId('conn-role-c-gc-acc-joint')).textContent).toBe('Standby · ING via Enable Banking fetches it');
+  }, 15_000);
+
+  it('picking a bank a connection already reaches asks first, and renewing signs in again as that same connection', async () => {
+    await seedIngConnection();
+    const logins: { connectionId: string }[] = [];
+    renderAppAsUser('/accounts', { api: consentApi(logins) });
+    await pickBank('ING_NL');
+
+    const same = await screen.findByTestId('connect-same', {}, { timeout: 5000 });
+    expect(same.textContent).toContain('ING household');
+    expect(logins).toEqual([]);
+    fireEvent.click(screen.getByTestId('connect-same-renew-c-gc'));
+    await waitFor(() => expect(logins.map((login) => login.connectionId)).toEqual(['c-gc']));
+    // the sign-in runs as the connection it renews: it lands on that card, never as a new one to name
+    await waitFor(() => expect(usePendingLogins.getState().logins['c-gc']?.reconnect).toBe(true));
+  }, 20_000);
+
+  it('a connection that only stands by is not synced when the app opens; one that leads an account is', async () => {
+    const stale = { lastSyncAt: new Date(Date.now() - 13 * 60 * 60_000).toISOString() };
+    // the waiting one is looked at first: by the time the leading one syncs, its turn has passed
+    await seedConnection('c-a-wait', stale);
+    await seedConnection('c-b-lead', stale);
+    await seedRows(async (repo) => {
+      await repo.upsert('account', 's-user', 'acc-both', {
+        name: 'Joint',
+        type: 'checking',
+        source: 'connector',
+        currency: 'EUR',
+        balanceCents: 0,
+        sources: [
+          { id: 'src-lead', kind: 'munni_agent', provider: PROVIDER, connectionId: 'c-b-lead', role: 'primary' },
+          { id: 'src-wait', kind: 'munni_agent', provider: PROVIDER, connectionId: 'c-a-wait', role: 'standby' },
+        ],
+      });
+    });
+    const synced: string[] = [];
+    renderAppAsUser('/connections', {
+      api: {
+        ...catalogue,
+        [`POST /connectors/${PROVIDER}/sync`]: (body) => {
+          synced.push((body as { connectionId: string }).connectionId);
+          return { sessionId: 'ses_1', state: 'active', ingested: NO_INGEST };
+        },
+      },
+    });
+    await waitFor(() => expect(synced).toContain('c-b-lead'), { timeout: 5000 });
+    expect(synced).not.toContain('c-a-wait');
+  }, 20_000);
+
+  it('adding another login makes a new connection, and a bank no connection reaches is not asked about', async () => {
+    await seedIngConnection();
+    const logins: { connectionId: string }[] = [];
+    renderAppAsUser('/accounts', { api: consentApi(logins) });
+    await pickBank('ING_NL');
+    fireEvent.click(await screen.findByTestId('connect-same-add', {}, { timeout: 5000 }));
+    await waitFor(() => expect(logins).toHaveLength(1));
+    expect(logins[0].connectionId).not.toBe('c-gc');
+
+    cleanup();
+    renderAppAsUser('/accounts', { api: consentApi(logins) });
+    await pickBank('ASN_NL');
+    await waitFor(() => expect(logins).toHaveLength(2));
+    expect(screen.queryByTestId('connect-same')).toBeNull();
+  }, 20_000);
+});
+
 /** the rows a test writes as they would have arrived: the user's own database, no outbox */
 async function seedRows(write: (repo: import('@/db/repo').Repo, db: import('@/db/schema').MunniDB) => Promise<void>) {
   const { Repo } = await import('@/db/repo');

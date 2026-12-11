@@ -92,6 +92,11 @@ export interface AccountRow extends SyncEnvelope {
   // #445: the connection that fetched the row last (relay connection id / hub `storeConn` row id), stamped by ingest;
   // when it is gone nothing fetches the row any more and the app says so
   connectionId?: string;
+  /** the live connections that feed the account, one of them the primary, as the server keeps them (server-written);
+   *  absent where no connection feeds the account */
+  sources?: AccountSourceEntry[];
+  /** the last time the account's primary connection changed (server-written); null or absent when it never did */
+  sourceSwitch?: SourceSwitch | null;
   // #133/#221: the space's DEFAULT account for a counterparty family, minted at space creation (undeletable, system-managed)
   // so "Set aside" or an ATM withdrawal without naming an account lands somewhere valid
   defaultFor?: 'saving' | 'debtPayment' | 'investment' | 'transfer' | 'cash' | 'funding';
@@ -135,6 +140,31 @@ export interface AccountRow extends SyncEnvelope {
   mergedInto?: string | null;
   /** yyyy-mm-dd: the merge's cut-over day — this account's rows before it are the history, the other account counts from it */
   mergedFrom?: string | null;
+}
+
+/** one connection that feeds an account: the primary's rows are the account's, a standby waits to take over */
+export interface AccountSourceEntry {
+  id: string;
+  /** aggregator | munni_agent | own_agent | legacy: who vouches for it, strongest first */
+  kind: string;
+  provider: string;
+  connectionId: string;
+  role: 'primary' | 'standby';
+  /** when the primary took over (ISO); absent for the first primary and for a standby */
+  since?: string;
+}
+
+/** why an account's primary connection changed: by hand, its sign-in ended, it was removed, or a stronger one came */
+export type SwitchReason = 'chosen' | 'ended' | 'removed' | 'stronger';
+
+export interface SourceSwitch {
+  /** ISO moment of the change: one switch, one notice */
+  at: string;
+  reason: SwitchReason;
+  from?: { provider: string; connectionId?: string };
+  to: { provider: string; connectionId: string };
+  /** yyyy-mm-dd: the new primary's rows count from this day; the days up to the switch are paired by the one matcher */
+  countsFrom?: string;
 }
 
 export type TxType = 'income' | 'expense' | 'saving' | 'transfer' | 'debtPayment' | 'investment' | 'funding' | 'adjustment';
@@ -238,6 +268,8 @@ export interface TransactionRow extends SyncEnvelope {
   autoFill?: string;
   /** deterministic id source for imported rows (bank tx id / CAMT entry ref) */
   importRef?: string;
+  /** the connection whose fetch wrote the row (server-written): two sources' rows of the same days are told apart by it */
+  fetchedBy?: string;
   // which upload created this row: rollback removes a batch's rows and ONLY its rows (deduped rows keep their first batch)
   importBatchId?: string;
   /** uploader's display name, frozen at import */

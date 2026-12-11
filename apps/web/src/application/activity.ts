@@ -50,8 +50,16 @@ export async function logActivity(
 
 /** a line under an id its writers can derive: every device of the space writes the same event as one line, and a
  *  later step can complete it (a scan is named once it is read) */
-export async function logActivityAs(store: StorageBackend, repo: Repo, spaceId: string, id: string, kind: string, detail?: string): Promise<void> {
-  await record(store, repo, spaceId, id, { kind, detail });
+export async function logActivityAs(
+  store: StorageBackend,
+  repo: Repo,
+  spaceId: string,
+  id: string,
+  kind: string,
+  detail?: string,
+  figures?: ActivityFigures,
+): Promise<void> {
+  await record(store, repo, spaceId, id, { kind, detail, ...figures });
 }
 
 /** the line keeps its time and its actor; one already pruned stays gone, and one in a space this identity may not

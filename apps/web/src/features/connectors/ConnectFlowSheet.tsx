@@ -35,6 +35,7 @@ import {
 } from './manifestForm';
 import type { FieldProblem, FormField } from './manifestForm';
 import { pendingFromView, pendingStateOf, usePendingLogins } from './pendingLogins';
+import { sameBankConnections } from './sameBank';
 import type { AgentView, ErrorEnvelope, ProviderManifest, SessionView } from './types';
 
 // closing the sheet DETACHES: the session keeps running on the platform, the hub lists it as pending (`resume`)
@@ -45,6 +46,8 @@ type Phase =
   | { kind: 'challenge'; view: SessionView }
   // waitedMinutes: the sign-in ended while it waited on an approval in the party's app
   | { kind: 'failed'; error: ErrorEnvelope; artifactsJobId?: string; waitedMinutes?: number }
+  // the bank picked is one a connection already reaches: renew that one, or add another login
+  | { kind: 'same'; matches: { id: string; name: string }[] }
   | { kind: 'done' };
 
 // how a run that waited on an approval in the party's app ends when none came: it cannot tell a refusal or a login the
@@ -151,6 +154,8 @@ export function ConnectFlowSheet({
   const approvalSince = useRef<number | null>(null);
   // the resumed session is read once the handlers below exist (they close over this render)
   const pickUp = useRef<(sessionId: string) => void>(() => {});
+  // the connection a renewal signs in again as, picked on the question above; read when the sign-in lands
+  const renewing = useRef<string | null>(null);
   const draftKey = draftKeyOf(reconnectId, manifest?.id ?? '');
 
   useEffect(() => {
@@ -165,6 +170,7 @@ export function ConnectFlowSheet({
     setSavedLogin(false);
     attempt.current += 1;
     released.current = false;
+    renewing.current = null;
     if (resume) {
       connectionId.current = resume.connectionId;
       startedAt.current = usePendingLogins.getState().logins[resume.connectionId]?.startedAt ?? new Date().toISOString();
@@ -212,7 +218,7 @@ export function ConnectFlowSheet({
 
   if (!manifest) return null;
   const provider = manifest.id;
-  const reconnect = resume ? resume.reconnect : !!reconnectId;
+  const isReconnect = (): boolean => (resume ? resume.reconnect : !!reconnectId || renewing.current !== null);
   const step = steps[stepIndex];
   const problems: Record<string, FieldProblem> = step ? validateValues(step.fields, values) : {};
   const pending = usePendingLogins.getState();
@@ -252,7 +258,7 @@ export function ConnectFlowSheet({
 
   const notePending = (view: SessionView) => {
     // attached: this sheet follows the session; the hub's follower takes over only once the sheet lets go
-    pending.put({ ...pendingFromView({ connectionId: connectionId.current, provider, reconnect, startedAt: startedAt.current }, view), attached: true });
+    pending.put({ ...pendingFromView({ connectionId: connectionId.current, provider, reconnect: isReconnect(), startedAt: startedAt.current }, view), attached: true });
   };
 
   /** the sheet let go of the sign-in an answer belongs to — closed, or showing another one — while the answer was on its way */
@@ -262,6 +268,7 @@ export function ConnectFlowSheet({
     // the bundle is handed over exactly once: on the settling answer, or
     // on the first view read after it
     const full = view.bundle ? view : await connectorApi.login(provider, view.sessionId);
+    const reconnect = isReconnect();
     const result = await ops.adopt({ manifest, view: full, connectionId: id, reconnect });
     // two reads can cross as a sign-in lands, and the relay gives the bundle to one of them (#430):
     // both answers are adopted, the sheet finishes once
@@ -289,7 +296,7 @@ export function ConnectFlowSheet({
           challengeId: view.challenge.id,
           code: view.challenge.code,
           connectionId: connectionId.current,
-          reconnect,
+          reconnect: isReconnect(),
         });
       }
       notePending(view);
@@ -359,7 +366,8 @@ export function ConnectFlowSheet({
     guarded(async () => {
       const id = connectionId.current;
       const { inputs, config } = splitValues(manifest, values, provided);
-      const device = reconnectId ? await store.connectorConnGet(reconnectId) : undefined;
+      const reusing = reconnectId ?? renewing.current;
+      const device = reusing ? await store.connectorConnGet(reusing) : undefined;
       startedAt.current = new Date().toISOString();
       approvalSince.current = null;
       const { view } = await connectorApi.startLogin(provider, {
@@ -379,6 +387,22 @@ export function ConnectFlowSheet({
     void navigate({ to: '/connections/agents' });
   };
 
+  // a fresh sign-in at a bank the person already reaches asks first; a renewal or a picked-up one already chose
+  const askOrStart = async () => {
+    if (reconnectId || resume || renewing.current) return start();
+    const matches = await sameBankConnections(store, manifest, values).catch(() => []);
+    if (matches.length === 0) return start();
+    setPhase({ kind: 'same', matches: matches.map((meta) => ({ id: meta.id, name: meta.displayName })) });
+  };
+
+  // a renewal signs in again AS the connection: the same card, accounts and history, and the server ends the old
+  // consent once the renewed one has fetched
+  const renew = (id: string) => {
+    renewing.current = id;
+    connectionId.current = id;
+    void start();
+  };
+
   const next = () => {
     if (savedLogin) {
       void start();
@@ -393,7 +417,7 @@ export function ConnectFlowSheet({
       setAttempted(false);
       return;
     }
-    void start();
+    void askOrStart();
   };
 
   const answer = (view: SessionView) => (value: string) =>
@@ -494,7 +518,43 @@ export function ConnectFlowSheet({
     );
   };
 
-  const title = reconnect ? t('connect.reconnectTitle', { name: manifest.name }) : t('connect.title', { name: manifest.name });
+  const title = isReconnect() ? t('connect.reconnectTitle', { name: manifest.name }) : t('connect.title', { name: manifest.name });
+
+  const renderSame = (matches: { id: string; name: string }[]) => (
+    <div className="flex flex-col gap-2 pt-1" data-testid="connect-same">
+      <p className="pb-1 text-[13px] leading-relaxed text-ink-2">{t('connect.same.body', { name: matches.map((match) => match.name).join(', ') })}</p>
+      {matches.map((match) => (
+        <button
+          key={match.id}
+          data-testid={`connect-same-renew-${match.id}`}
+          disabled={busy}
+          onClick={() => renew(match.id)}
+          className="m-tap flex w-full items-start gap-3 rounded-card border border-line bg-surface px-4 py-3 text-left disabled:opacity-60"
+        >
+          <Icon name="refresh" size={20} color="var(--m-accent-deep)" />
+          <span className="min-w-0 flex-1">
+            <span className="block text-[14px] font-medium text-ink">{t('connect.same.renew', { name: match.name })}</span>
+            <span className="block text-[12px] leading-snug text-ink-3">{t('connect.same.renewSub')}</span>
+          </span>
+        </button>
+      ))}
+      <button
+        data-testid="connect-same-add"
+        disabled={busy}
+        onClick={() => void start()}
+        className="m-tap flex w-full items-start gap-3 rounded-card border border-line bg-surface px-4 py-3 text-left disabled:opacity-60"
+      >
+        <Icon name="plus-circle-outline" size={20} color="var(--m-ink-2)" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[14px] font-medium text-ink">{t('connect.same.add')}</span>
+          <span className="block text-[12px] leading-snug text-ink-3">{t('connect.same.addSub')}</span>
+        </span>
+      </button>
+      <Button variant="ghost" data-testid="connect-same-back" onClick={() => setPhase({ kind: 'form' })}>
+        {t('action.back')}
+      </Button>
+    </div>
+  );
 
   const renderForm = () => (
     <div className="flex flex-col gap-3 pt-1" data-testid="connect-form">
@@ -615,6 +675,8 @@ export function ConnectFlowSheet({
     switch (phase.kind) {
       case 'form':
         return renderForm();
+      case 'same':
+        return renderSame(phase.matches);
       case 'running':
         return renderRunning(phase.view);
       case 'challenge':

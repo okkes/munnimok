@@ -1633,3 +1633,67 @@ describe('AccountsScreen — the Connect door (#527)', () => {
     expect(await screen.findByTestId('connect-form', {}, { timeout: 5000 })).toBeTruthy();
   }, 20_000);
 });
+
+describe('an account two connections reach: one primary, one standby', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase(USER_TEST_DB);
+  });
+
+  it('the account’s sheet names the primary and the standby, and a standby is made primary after a confirmation', async () => {
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('account', 'feed-1', 'feedacct-1', {
+      name: 'Joint account',
+      type: 'checking',
+      source: 'connector',
+      provider: 'enablebanking',
+      connectionId: 'conn-eb',
+      currency: 'EUR',
+      balanceCents: 5000,
+      iban: 'NL00TEST0123456789',
+      sources: [
+        { id: 'src-eb', kind: 'aggregator', provider: 'enablebanking', connectionId: 'conn-eb', role: 'primary' },
+        { id: 'src-gc', kind: 'aggregator', provider: 'gocardless', connectionId: 'conn-gc', role: 'standby' },
+      ],
+    });
+    await repo.upsert('storeConn', 'feed-conns', 'conn-eb', { store: 'enablebanking', kind: 'bank', displayName: 'My bank login', connectedAt: '2026-01-01', status: 'ok' } as never);
+    db.close();
+
+    const asked: unknown[] = [];
+    renderAppAsUser('/accounts', {
+      spaces: [{ id: 's-user', name: 'Personal' }],
+      api: {
+        'GET /me/spaces': () => ['s-user', 'feed-1', 'feed-conns'],
+        'GET /me/feeds': () => [{ feedSpaceId: 'feed-1' }],
+        'POST /feeds/feed-1/accounts/feedacct-1/primary': (body) => {
+          asked.push(body);
+          return asked.length === 1
+            ? new Response(JSON.stringify({ error: 'source_not_live' }), { status: 409 })
+            : { since: '2026-03-02T03:00:00+00:00' };
+        },
+      },
+    });
+
+    fireEvent.click(await screen.findByTestId('account-row-feedacct-1'));
+    const sources = await screen.findByTestId('acct-sources');
+    await waitFor(() => expect(within(sources).getByTestId('acct-source-conn-eb').textContent).toContain('My bank login'));
+    expect(within(sources).getByTestId('acct-source-role-conn-eb').textContent).toBe('Primary');
+    expect(within(sources).getByTestId('acct-source-conn-gc').textContent).toContain('GoCardless · another holder');
+    expect(within(sources).getByTestId('acct-source-role-conn-gc').textContent).toBe('Standby');
+    expect(within(sources).queryByTestId('acct-source-make-conn-eb')).toBeNull();
+
+    fireEvent.click(within(sources).getByTestId('acct-source-make-conn-gc'));
+    expect((await screen.findByTestId('acct-source-confirm')).textContent).toContain('My bank login waits as standby');
+    fireEvent.click(screen.getByTestId('acct-source-confirm-go'));
+    expect((await screen.findByTestId('acct-source-problem')).textContent).toContain('reconnected');
+    fireEvent.click(screen.getByTestId('acct-source-confirm-go'));
+    await waitFor(() => expect(screen.queryByTestId('acct-source-confirm')).toBeNull(), { timeout: 5000 });
+    expect(asked).toEqual([{ sourceId: 'src-gc' }, { sourceId: 'src-gc' }]);
+  }, 20_000);
+});

@@ -9,6 +9,7 @@ import { applyTitleMemory } from '@/application/titleMemory';
 import { linkPaypalFunding } from '@/application/paypalLink';
 import { fetchMyFeedIds } from './feedGateway';
 import { AttachSheet, fetchesItself } from './AttachSheet';
+import { AccountConnections } from './AccountConnections';
 import { EditAccountSheet } from './EditAccountSheet';
 import { ReconcileSheet } from './ReconcileSheet';
 import { MergeFlow } from './MergeFlow';
@@ -323,6 +324,7 @@ function SharedAccountSheet({
           <p className="px-1 text-[13px] leading-snug text-ink-3" data-testid="shared-info-readonly">
             {t('acct.sharedReadOnly')}
           </p>
+          <AccountConnections account={account} canChoose={false} />
           <div className="overflow-hidden rounded-card border border-line bg-surface">
             {[
               account.iban ? ([t('accounts.ibanLabel'), account.iban] as const) : null,
