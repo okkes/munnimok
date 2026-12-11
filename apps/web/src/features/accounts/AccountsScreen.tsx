@@ -653,6 +653,8 @@ export function AccountsScreen() {
     () => (signedIn && !myFeedIds ? [] : mine.filter((entry) => !myFeedIds || myFeedIds.has(entry.feedSpaceId!))),
     [mine, myFeedIds, signedIn],
   );
+  // by id: the sheet's entry is the row as it was tapped, and the lists are read anew with every change
+  const isAttaching = (entry: GlobalAccount): boolean => entry.account.id === attaching?.account.id;
   const mergeOffers = useMemo(() => mergeOffersOf(held), [held]);
   const heldAccounts = useMemo(() => held.map((entry) => entry.account), [held]);
   const same = useSameAccountQuestions(heldAccounts);
@@ -802,8 +804,8 @@ export function AccountsScreen() {
         open={!!attaching}
         onOpenChange={(open) => !open && setAttaching(null)}
         entry={attaching}
-        canEdit={!!attaching && !global?.sharedWithMe.includes(attaching)}
-        holds={!!attaching && held.includes(attaching)}
+        canEdit={!!attaching && !global?.sharedWithMe.some(isAttaching)}
+        holds={held.some(isAttaching)}
         accounts={mine}
         sameQuestions={same.questions}
       />
