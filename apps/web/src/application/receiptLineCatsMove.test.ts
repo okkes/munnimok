@@ -146,11 +146,13 @@ describe('the reader’s answers kept before move to one answer per line', () =>
     expect((await stored(PHOTO)).deleted).toBe(1);
   });
 
-  it('a photo read by a build that already keeps answers per line has nothing to move; nor has a whole quantity', async () => {
+  it('a photo read by a build that already keeps answers per line has nothing to move, a fraction it read without a unit included; nor has a whole quantity', async () => {
     await arrive(SPACE, 'photo-new', { source: 'photo', date: '2026-11-03', totalCents: 258, items: [{ name: 'Melk', qty: 2, unitCents: 129, totalCents: 258 }], lineCats: {} });
+    await arrive(SPACE, 'photo-half', { source: 'photo', date: '2026-11-03', totalCents: 125, items: [{ name: 'Brood', qty: 0.5, unitCents: 250, totalCents: 125 }], lineCats: {} });
     await arrive(SPACE, 'photo-kg', { source: 'photo', date: '2026-11-03', totalCents: 90, items: [{ name: 'Peren', qty: 0.5, unit: 'kg', totalCents: 90 }] });
 
     expect(await foldLineCats(backend, repo)).toBe(0);
+    expect((await stored('photo-half')).items?.[0]).not.toHaveProperty('unit');
   });
 
   it('a name kept by a device set to Turkish finds its answer; one an older build kept with a final sigma finds none and is asked again', async () => {

@@ -227,16 +227,17 @@ public class ReceiptLineCatsFoldTests
     }
 
     [Fact]
-    public async Task Kilograms_go_only_to_a_photos_quantity_that_is_no_whole_number_and_names_no_unit()
+    public async Task Kilograms_go_only_to_an_old_photos_quantity_that_is_no_whole_number_and_names_no_unit()
     {
         using var db = Db();
-        // read by a build that keeps answers per line: a whole count, a weight that names its unit
+        // read by a build that keeps answers per line: a whole count, a weight that names its unit, a fraction it read without one
         await ArriveAsync(db, Space, "photo-new", """{ "source": "photo", "date": "2026-11-03", "totalCents": 348, "items": [{ "name": "Melk", "qty": 2, "totalCents": 258 }, { "name": "Peren", "qty": 0.5, "unit": "kg", "totalCents": 90 }], "lineCats": {} }""");
+        await ArriveAsync(db, Space, "photo-half", """{ "source": "photo", "date": "2026-11-03", "totalCents": 125, "items": [{ "name": "Brood", "qty": 0.5, "unitCents": 250, "totalCents": 125 }], "lineCats": {} }""");
         // a shop's own fraction stays as the shop wrote it
         await ArriveAsync(db, Feed, "rcp2:ah:conn-1:o-3", """{ "source": "ah", "date": "2026-11-03", "totalCents": 169, "items": [{ "name": "BANANEN", "qty": 0.85, "totalCents": 169 }], "itemCats": {} }""");
 
         Assert.Equal(new ReceiptLineCatsFoldCounts(0, 1, 0), await ReceiptLineCatsFold.FoldAsync(db, Ct));
-        Assert.Equal(1, await db.SyncOps.CountAsync(o => o.EntityId == "photo-new", Ct));
+        Assert.Equal(2, await db.SyncOps.CountAsync(o => o.EntityId == "photo-new" || o.EntityId == "photo-half", Ct));
         Assert.False(Data(db, "rcp2:ah:conn-1:o-3")["items"]![0]!.AsObject().ContainsKey("unit"));
     }
 
