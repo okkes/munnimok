@@ -24,8 +24,9 @@ public sealed record AccountLinkDto(
     string Type,
     bool Archived,
     string? AttachedByName = null);
-/// OthersHold: someone else still covers the account, so deleting it removes only the caller's own connection
-public sealed record MyFeedDto(string FeedSpaceId, string AccountRef, bool OthersHold = false);
+/// OthersHold: someone else still covers the account, so deleting it removes only the caller's own connection.
+/// Brought: the feed's accounts whose source the caller brought — only they may delete a merged account's old data
+public sealed record MyFeedDto(string FeedSpaceId, string AccountRef, bool OthersHold = false, IReadOnlyList<string>? Brought = null);
 
 /// the ONLY way a feed space is born (closes deterministic-id squatting, security S1);
 /// attachments derive members' read access
@@ -100,7 +101,22 @@ public static class AccountEndpoints
         var coOwnedIds = db.FeedOwners.Where(o => o.UserId == me && o.ReadCapSeq == null).Select(o => o.FeedSpaceId);
         var feeds = await db.FeedSpaces.Where(f => f.OwnerUserId == me || coOwnedIds.Contains(f.Id)).ToListAsync();
         var kept = await FeedDeletion.KeptByOthersAsync(db, feeds, me);
-        return Results.Ok(feeds.Select(f => new MyFeedDto(f.Id, f.AccountRef, kept.Contains(f.Id))).ToList());
+        var brought = await BroughtAsync(db, me);
+        return Results.Ok(feeds.Select(f => new MyFeedDto(f.Id, f.AccountRef, kept.Contains(f.Id), brought.GetValueOrDefault(f.Id) ?? [])).ToList());
+    }
+
+    /// a retired source was still brought by its holder
+    private static async Task<Dictionary<string, IReadOnlyList<string>>> BroughtAsync(AppDbContext db, Guid me)
+    {
+        var sources = await db.AccountSources.Where(s => s.UserId == me)
+            .Select(s => new { s.FeedSpaceId, s.AccountEntityId })
+            .ToListAsync();
+        return sources
+            .GroupBy(s => s.FeedSpaceId, StringComparer.Ordinal)
+            .ToDictionary(
+                g => g.Key,
+                g => (IReadOnlyList<string>)g.Select(s => s.AccountEntityId).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList(),
+                StringComparer.Ordinal);
     }
 
     private static async Task<IResult> ListLinks(string spaceId, AppDbContext db, HttpContext http)
