@@ -2070,7 +2070,7 @@ export const en = {
     'You are the only one who holds this account. This disconnects the bank and removes the account, its transactions and everything based on them from all spaces. This cannot be undone.',
   'acct.deleteSharedTitle': 'Remove your connection?',
   'acct.deleteSharedBody':
-    'Someone else also holds this account. Only your own connection and your part of it go: the account, its transactions and the other connections stay, and every space it is in keeps showing it. Take it out of a space of yours there if you no longer want it.',
+    'Someone else also holds this account. Only your own connection and your part of it go: the account, its transactions and the other connections stay. A space keeps showing it while someone who still holds it is a member there; your other spaces stop showing it.',
   'acct.deleteSharedGo': 'Remove my connection',
   'acct.source': 'Data source',
   'acct.typeRow': 'Account type',

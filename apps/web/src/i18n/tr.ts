@@ -2072,7 +2072,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
     'Bu hesabı yalnızca sen tutuyorsun. Bu, banka bağlantısını keser ve hesabı, işlemlerini ve bunlara dayalı her şeyi tüm alanlardan siler. Bu işlem geri alınamaz.',
   'acct.deleteSharedTitle': 'Bağlantın kaldırılsın mı?',
   'acct.deleteSharedBody':
-    'Bu hesabı başka biri de tutuyor. Yalnızca kendi bağlantın ve senin payın gider: hesap, işlemleri ve diğer bağlantılar kalır, bulunduğu her alan onu göstermeye devam eder. Artık istemiyorsan onu oradaki kendi alanından çıkar.',
+    'Bu hesabı başka biri de tutuyor. Yalnızca kendi bağlantın ve senin payın gider: hesap, işlemleri ve diğer bağlantılar kalır. Hesabı hâlâ tutan biri üyesi olduğu sürece bir alan onu göstermeye devam eder; diğer alanların artık göstermez.',
   'acct.deleteSharedGo': 'Bağlantımı kaldır',
   'acct.source': 'Veri kaynağı',
   'acct.typeRow': 'Hesap türü',
