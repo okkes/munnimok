@@ -125,6 +125,23 @@ public static class FcmTexts
         },
     };
 
+    public const string EventShared = "event-shared";
+
+    /// <summary>Someone put an event in a space the receiver is a member of; the event named, else "an event"</summary>
+    private static readonly Dictionary<string, (string Sentence, string AnEvent)> EventSharedTexts = new()
+    {
+        ["en"] = ("{name} shared \"{event}\" with \"{space}\"", "an event"),
+        ["nl"] = ("{name} heeft \"{event}\" gedeeld met \"{space}\"", "een evenement"),
+        ["tr"] = ("{name}, \"{event}\" etkinliğini \"{space}\" alanıyla paylaştı", "bir etkinlik"),
+    };
+
+    private static string EventSharedBody(JsonElement payload, string lang, string someone, string aSpace)
+    {
+        var (sentence, anEvent) = EventSharedTexts.GetValueOrDefault(lang, EventSharedTexts["en"]);
+        string Or(string name, string fallback) => Text(payload, name) is { Length: > 0 } value ? value : fallback;
+        return sentence.Replace("{name}", Or("fromName", someone)).Replace("{event}", Or("eventName", anEvent)).Replace("{space}", Or("spaceName", aSpace));
+    }
+
     private static string? AccountHeldBody(JsonElement payload, string lang, string someone, string aSpace)
     {
         var texts = AccountHeldTexts.GetValueOrDefault(lang) ?? AccountHeldTexts["en"];
@@ -166,6 +183,7 @@ public static class FcmTexts
             "split" => $"split-{SplitKind(payload)}-{Shaped(SplitIdShape, Text(payload, "splitId"), "")}",
             "friend-request" or "friend-accept" or "space-invite" or "space-join" or "member-removed" or "member-role" or "test" => type,
             AccountHeld => Text(payload, "kind") is "joined" or "attached" ? $"{AccountHeld}-{Text(payload, "kind")}" : null,
+            EventShared => SplitIdShape.IsMatch(Text(payload, "eventId")) ? $"{EventShared}-{Text(payload, "eventId")}" : EventShared,
             _ => null,
         };
     }
@@ -209,6 +227,7 @@ public static class FcmTexts
             "member-role" => Social(texts.MemberRole).Replace("{role}", Role()),
             "split" => SplitBody(payload, lang, texts.Someone),
             AccountHeld => AccountHeldBody(payload, lang, texts.Someone, texts.ASpace),
+            EventShared => EventSharedBody(payload, lang, texts.Someone, texts.ASpace),
             "test" => texts.Test,
             _ => null,
         };

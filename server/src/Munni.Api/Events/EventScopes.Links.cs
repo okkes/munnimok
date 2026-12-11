@@ -46,6 +46,21 @@ public static partial class EventScopes
         return true;
     }
 
+    /// the spaces a push put the event in that it was not in before, read before the registry follows the rows; the
+    /// event's very first space is where it was made, not a share
+    public static async Task<List<string>> SharedWithAsync(AppDbContext db, string scopeId, IReadOnlyList<SyncOpDto> applied)
+    {
+        var before = await db.SpaceEventLinks.Where(l => l.EventSpaceId == scopeId).Select(l => l.SpaceId).ToListAsync();
+        var added = new List<string>();
+        foreach (var rowId in applied.Where(op => op.Entity == LinkEntity).Select(op => op.EntityId).Distinct(StringComparer.Ordinal))
+        {
+            var row = await db.EntityRows.FindAsync([scopeId, LinkEntity, rowId]);
+            if (row is { Deleted: false } && Text(Parse(row.DataJson), LinkedSpaceField) is { } spaceId && !before.Contains(spaceId) && !added.Contains(spaceId))
+                added.Add(spaceId);
+        }
+        return before.Count == 0 ? [.. added.Skip(1)] : added;
+    }
+
     /// <summary>Counts what the caller's unit of work added or removed, saved or not.</summary>
     public static async Task<bool> HasLinkAsync(AppDbContext db, string scopeId, CancellationToken ct = default)
     {

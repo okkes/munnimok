@@ -86,6 +86,7 @@ public static class SyncEndpoints
     {
         var userId = http.GetUserId();
         var connectors = http.RequestServices.GetService<Connectors.ConnectorDisconnector>();
+        var notifier = http.RequestServices.GetService<Munni.Api.Push.PushNotifier>();
         // #281: concurrent pushes (or a push racing the bank ingest) miss the row read and collide on a PK at save; a retry
         // re-reads what the winner committed and the LWW merge converges; without it the client saw 500s and hit the rate limiter
         var attempt = 0;
@@ -94,7 +95,7 @@ public static class SyncEndpoints
             attempt++;
             try
             {
-                return await PushOnce(spaceId, request, db, events, userId, connectors);
+                return await PushOnce(spaceId, request, db, events, userId, connectors, notifier);
             }
             catch (DbUpdateException ex) when (attempt < 3 && SyncWriter.IsUniqueViolation(ex))
             {
@@ -104,10 +105,11 @@ public static class SyncEndpoints
     }
 
     private static async Task<IResult> PushOnce(
-        string spaceId, PushRequest request, AppDbContext db, SpaceEventBroadcaster events, Guid userId, Connectors.ConnectorDisconnector? connectors)
+        string spaceId, PushRequest request, AppDbContext db, SpaceEventBroadcaster events, Guid userId,
+        Connectors.ConnectorDisconnector? connectors, Munni.Api.Push.PushNotifier? notifier)
     {
         var space = await db.Spaces.FindAsync(spaceId);
-        if (await EventScopes.TakesPushAsync(db, spaceId, space)) return await PushScopeAsync(spaceId, request, db, events, userId, space);
+        if (await EventScopes.TakesPushAsync(db, spaceId, space)) return await PushScopeAsync(spaceId, request, db, events, userId, space, notifier);
         var owner = true;
         if (space is null)
         {
@@ -146,7 +148,7 @@ public static class SyncEndpoints
     /// an event's scope takes from a push what its rules admit; a link to a space the server has not seen yet holds the
     /// whole push back, and nothing of it is kept
     private static async Task<IResult> PushScopeAsync(
-        string scopeId, PushRequest request, AppDbContext db, SpaceEventBroadcaster events, Guid userId, Space? space)
+        string scopeId, PushRequest request, AppDbContext db, SpaceEventBroadcaster events, Guid userId, Space? space, Munni.Api.Push.PushNotifier? notifier)
     {
         var ops = ClientHlc.Admit(request.Ops, DateTimeOffset.UtcNow);
         var (opened, refused) = await EventScopes.OpenAsync(db, scopeId, userId, space, ops);
@@ -154,12 +156,17 @@ public static class SyncEndpoints
         var admission = await EventScopes.AdmitAsync(db, opened.Scope, userId, ops);
         if (admission.Unborn) return EventScopes.Unborn();
         var (lastSeq, accepted) = await new SyncWriter(db).ApplyAsync(opened.Space, userId, admission.Admitted);
+        var sharedWith = await EventScopes.SharedWithAsync(db, scopeId, admission.Admitted);
         var erased = await EventScopes.AfterApplyAsync(db, scopeId, userId, admission.Admitted);
         // what a payment that left the event held goes in the same save as its leaving
         if (!erased) await EventContentPurge.DropAsync(db, opened.Space, admission.Admitted);
         await db.SaveChangesAsync();
         if (erased) await SpaceErasure.EraseRowsAsync(db, scopeId);
         if (accepted > 0) events.Publish(scopeId);
+        if (!erased && notifier is not null)
+        {
+            foreach (var spaceId in sharedWith) await notifier.NotifyEventSharedAsync(scopeId, opened.Scope.EventId, spaceId, userId, CancellationToken.None);
+        }
         return Results.Ok(new PushResponse(lastSeq, accepted, request.Ops.Count - accepted));
     }
 

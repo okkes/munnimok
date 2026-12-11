@@ -133,6 +133,17 @@ public sealed class PushNotifier(AppDbContext db, IPushSender sender, ILogger<Pu
         await SendToUsersAsync(toUserIds, new { type = FcmTexts.AccountHeld, kind, fromName, accountName, spaceName }, ct);
     }
 
+    /// <summary>"{fromName} shared {eventName} with {spaceName}": to the members of the space the event now shows in who
+    /// keep that space's notifications on, never to whoever shared it</summary>
+    public async Task NotifyEventSharedAsync(string scopeId, string eventId, string spaceId, Guid actorId, CancellationToken ct)
+    {
+        var userIds = await db.SpaceMembers.Where(m => m.SpaceId == spaceId && m.Notify && m.UserId != actorId).Select(m => m.UserId).ToListAsync(ct);
+        if (userIds.Count == 0) return;
+        var fromName = await db.Users.Where(u => u.Id == actorId).Select(u => u.DisplayName).FirstOrDefaultAsync(ct);
+        var eventName = await NameAsync(scopeId, Events.EventScopes.InfoEntity, eventId, ct);
+        await SendToUsersAsync(userIds, new { type = FcmTexts.EventShared, spaceId, spaceName = await SpaceNameAsync(spaceId, ct), eventId, eventName, fromName }, ct);
+    }
+
     // "Test notification" to every device of ONE user; sent from a space's settings it names that space (#551).
     // returns how many devices were tried
     public async Task<int> NotifyTestAsync(Guid userId, string? spaceId, CancellationToken ct)
@@ -149,10 +160,12 @@ public sealed class PushNotifier(AppDbContext db, IPushSender sender, ILogger<Pu
 
     /// <summary>The name off the space's own materialized row (the server relays it, it never owns one); null when
     /// the row is missing or unreadable — the device then says "munni".</summary>
-    private async Task<string?> SpaceNameAsync(string spaceId, CancellationToken ct)
+    private Task<string?> SpaceNameAsync(string spaceId, CancellationToken ct) => NameAsync(spaceId, "space", spaceId, ct);
+
+    private async Task<string?> NameAsync(string spaceId, string entity, string entityId, CancellationToken ct)
     {
         var json = await db.EntityRows
-            .Where(r => r.SpaceId == spaceId && r.Entity == "space" && r.EntityId == spaceId && !r.Deleted)
+            .Where(r => r.SpaceId == spaceId && r.Entity == entity && r.EntityId == entityId && !r.Deleted)
             .Select(r => r.DataJson)
             .FirstOrDefaultAsync(ct);
         if (string.IsNullOrEmpty(json)) return null;
