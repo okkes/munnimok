@@ -730,6 +730,7 @@ export const en = {
   'act.reconcile': '{actor} reconciled imported data against the bank ({detail})',
   'act.rowsReplaced': '{actor} moved this space’s work onto {detail} transactions that replace older copies',
   'act.rowsRestored': '{actor} took {detail} replaced transactions apart again; their work went back to them',
+  'act.accountDisconnect': '{actor} removed their own connection to {detail}; it stays for the others who hold it',
   'act.importRollback': '{actor} rolled back an import ({detail} rows)',
   'imports.section': 'Statement uploads',
   'imports.batch': '{n} transactions · {from} – {to}',
@@ -2064,6 +2065,12 @@ export const en = {
     'This disconnects the bank and removes the account, its transactions and everything based on them from all spaces. If someone else also linked this account, only your connection is removed. This cannot be undone.',
   'acct.deleteManualBody': 'This removes the account from this space. Transactions already recorded stay.',
   'acct.deleteFailed': 'Could not delete — check your connection and try again.',
+  'acct.deleteLastBody':
+    'You are the only one who holds this account. This disconnects the bank and removes the account, its transactions and everything based on them from all spaces. This cannot be undone.',
+  'acct.deleteSharedTitle': 'Remove your connection?',
+  'acct.deleteSharedBody':
+    'Someone else also holds this account. Only your own connection and your part of it go: the account, its transactions and the other connections stay, and every space it is in keeps showing it. Take it out of a space of yours there if you no longer want it.',
+  'acct.deleteSharedGo': 'Remove my connection',
   'acct.source': 'Data source',
   'acct.typeRow': 'Account type',
   'acct.spaceName': 'Name in this space',

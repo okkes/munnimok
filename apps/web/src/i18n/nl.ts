@@ -732,6 +732,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'act.reconcile': '{actor} stemde geïmporteerde gegevens af met de bank ({detail})',
   'act.rowsReplaced': '{actor} zette het werk van deze ruimte over op {detail} transacties die oudere kopieën vervangen',
   'act.rowsRestored': '{actor} haalde {detail} vervangen transacties weer uit elkaar; hun werk ging met ze terug',
+  'act.accountDisconnect': '{actor} verwijderde de eigen koppeling met {detail}; de rekening blijft voor de anderen die haar houden',
   'act.importRollback': '{actor} draaide een import terug ({detail} regels)',
   'imports.section': 'Geüploade afschriften',
   'imports.batch': '{n} transacties · {from} – {to}',
@@ -2066,6 +2067,12 @@ export const nl: Partial<Record<TranslationKey, string>> = {
     'Dit verbreekt de bankkoppeling en verwijdert de rekening, de transacties en alles wat daarop gebaseerd is uit alle ruimtes. Als iemand anders deze rekening ook heeft gekoppeld, wordt alleen jouw koppeling verwijderd. Dit kan niet ongedaan worden gemaakt.',
   'acct.deleteManualBody': 'Dit verwijdert de rekening uit deze ruimte. Al vastgelegde transacties blijven staan.',
   'acct.deleteFailed': 'Verwijderen is niet gelukt — controleer je verbinding en probeer het opnieuw.',
+  'acct.deleteLastBody':
+    'Alleen jij houdt deze rekening. Dit verbreekt de bankkoppeling en verwijdert de rekening, de transacties en alles wat daarop gebaseerd is uit alle ruimtes. Dit kan niet ongedaan worden gemaakt.',
+  'acct.deleteSharedTitle': 'Jouw koppeling verwijderen?',
+  'acct.deleteSharedBody':
+    'Iemand anders houdt deze rekening ook. Alleen jouw eigen koppeling en jouw deel gaan weg: de rekening, haar transacties en de andere koppelingen blijven, en elke ruimte waarin ze staat blijft haar tonen. Haal haar daar uit een ruimte van jou als je haar daar niet meer wilt.',
+  'acct.deleteSharedGo': 'Mijn koppeling verwijderen',
   'acct.source': 'Gegevensbron',
   'acct.typeRow': 'Rekeningtype',
   'acct.spaceName': 'Naam in deze space',

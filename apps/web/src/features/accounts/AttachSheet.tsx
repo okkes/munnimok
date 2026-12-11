@@ -22,7 +22,7 @@ import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
 import { Sheet } from '@/ui/Sheet';
-import { deleteFeedAccount } from './feedGateway';
+import { deleteFeedAccount, othersHoldFeed } from './feedGateway';
 
 interface ImportBatchView {
   id: string;
@@ -49,6 +49,13 @@ export const sourceParamsFor = (account: Pick<AccountRow, 'source' | 'provider'>
   const listed = sourceKeyOf(account.source);
   if (listed && account.source !== 'connector') return {};
   return { party: partyName(account.provider ?? account.source) };
+};
+
+/** q8: the delete says which of the two happens — only this person's own part, or the account for everyone; unknown
+ *  (offline, an older server) keeps the sentence that covers both */
+const deleteBodyKey = (othersHold: boolean | undefined): TranslationKey => {
+  if (othersHold === undefined) return 'acct.deleteConfirmBody';
+  return othersHold ? 'acct.deleteSharedBody' : 'acct.deleteLastBody';
 };
 
 /** rows a party keeps current by itself, as opposed to statements a human uploads */
@@ -80,6 +87,8 @@ export function AttachSheet({
   const [deleteFailed, setDeleteFailed] = useState(false);
   // #185: a big account deletes in visible stages: server first, then the local purge
   const [deleteStage, setDeleteStage] = useState<'server' | 'local'>('server');
+  // q8: whether another holder keeps the account, so only this person's own connection goes; undefined: not known
+  const [othersHold, setOthersHold] = useState<boolean | undefined>(undefined);
 
   const spaces = useQuery(store, async () => (await store.allRows('space')).filter((s) => s.deleted === 0), []);
   const readOnlySpaces = useReadOnlySpaceIds(); // #505
@@ -171,7 +180,14 @@ export function AttachSheet({
     setDeleteStage('server');
     try {
       // server first: consent revocation + cascade, or partial removal when someone else still covers the account
-      await deleteFeedAccount(feedSpaceId);
+      const { erased } = await deleteFeedAccount(feedSpaceId);
+      if (erased === false) {
+        // another holder keeps it: every space it is in keeps showing it, and the next round settles what this device reads
+        void logActivity(store, repo, spaceId, 'accountDisconnect', account.name);
+        setDeleteOpen(false);
+        onOpenChange(false);
+        return;
+      }
       // my synced mirrors tombstone via the outbox; the feed's local rows are purged directly (no longer ours)
       // #505: a space this identity only reads gets the server's own tombstones: skipped here, never a halt
       setDeleteStage('local');
@@ -349,7 +365,9 @@ export function AttachSheet({
           data-testid="attach-delete"
           onClick={() => {
             setDeleteFailed(false);
+            setOthersHold(undefined);
             setDeleteOpen(true);
+            void othersHoldFeed(feedSpaceId).then(setOthersHold);
           }}
         >
           {t('acct.deleteAccount')}
@@ -411,8 +429,9 @@ export function AttachSheet({
     <DangerConfirmSheet
       open={deleteOpen}
       onOpenChange={setDeleteOpen}
-      title={t('acct.deleteConfirmTitle')}
-      body={t('acct.deleteConfirmBody')}
+      title={t(othersHold ? 'acct.deleteSharedTitle' : 'acct.deleteConfirmTitle')}
+      body={t(deleteBodyKey(othersHold))}
+      confirmLabel={othersHold ? t('acct.deleteSharedGo') : undefined}
       busy={deleteBusy}
       busyText={deleteStage === 'local' ? t('acct.deleteStageLocal') : t('acct.deleteStageServer')}
       error={deleteFailed ? t('acct.deleteFailed') : null}

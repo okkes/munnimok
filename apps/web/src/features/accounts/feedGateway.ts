@@ -55,6 +55,14 @@ export async function detachAccount(spaceId: string, serverLinkId: string): Prom
   return res.status !== 403;
 }
 
+/** q8: whether someone else still covers my account, so deleting it removes only my own connection; undefined: not known */
+export async function othersHoldFeed(feedSpaceId: string): Promise<boolean | undefined> {
+  const res = await apiFetch('/me/feeds').catch(() => null);
+  if (!res?.ok) return undefined;
+  const feeds = (await res.json()) as { feedSpaceId: string; othersHold?: boolean }[];
+  return feeds.find((f) => f.feedSpaceId === feedSpaceId)?.othersHold;
+}
+
 /** my bank consent always goes; the feed itself is erased only when nobody else still covers it */
 export async function deleteFeedAccount(feedSpaceId: string): Promise<{ erased: boolean }> {
   const res = await apiFetch(`/me/feeds/${feedSpaceId}`, { method: 'DELETE' });
