@@ -1,35 +1,93 @@
-import type { ReceiptItem, ReceiptPick, TxSplit, TxSplitCat, TxType } from '@/db/types';
+import type { LineCat, ReceiptItem, ReceiptPick, TxSplit, TxSplitCat, TxType } from '@/db/types';
 import { isOtherSub } from './catalog';
 import type { Cat, Catalog } from './catalog';
 import { LOCKED_MAIN_IDS, REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType } from './categories';
+import { lineCatOf } from './receiptLineCats';
 import { inOtherCurrency, receiptAsk, settles } from './storeReceipts';
 import type { ConvertOnDay } from './storeReceipts';
 import { largestRemainder } from './txSlices';
+
+type LineCats = Readonly<Record<string, LineCat>>;
 
 export interface ReceiptLine {
   /** the line's place among the receipt's items: two identical lines are two lines */
   index: number;
   name: string;
   printedCents: number;
-  /** what was paid for it: the receipt's discounts taken off in proportion */
+  /** what was paid for it: its own discount and its share of the receipt's discount lines taken off */
   paidCents: number;
 }
 
-// #567: a discount is no line, it comes off the others by size so the paid values add up to what the receipt charged
-export function receiptLines(items: readonly ReceiptItem[] | undefined): ReceiptLine[] {
+/** a discount the shop states on a line is that line's alone */
+const ownCents = (item: ReceiptItem): number => Math.max(0, item.totalCents + Math.min(0, item.discountCents ?? 0));
+
+// floor, then a cent each to the largest remainders, ties to the earlier line. Whole numbers throughout: a float's
+// remainder can rank an exact tie against the earlier line
+function shareOut(weights: readonly number[], target: number): number[] {
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  const shares = weights.map((weight) => Math.floor((weight * target) / total));
+  const rests = weights.map((weight, at) => weight * target - shares[at] * total);
+  let left = target - shares.reduce((sum, share) => sum + share, 0);
+  for (const at of [...weights.keys()].sort((a, b) => rests[b] - rests[a] || a - b)) {
+    if (left <= 0) break;
+    shares[at] += 1;
+    left -= 1;
+  }
+  return shares;
+}
+
+/** takes up to `cents` off the lines at `at`, by what is left of each; answers what it took */
+function takeOff(left: number[], at: readonly number[], cents: number): number {
+  const take = Math.min(cents, at.reduce((sum, line) => sum + left[line], 0));
+  if (take <= 0) return 0;
+  const shares = shareOut(at.map((line) => left[line]), take);
+  at.forEach((line, n) => {
+    left[line] -= shares[n];
+  });
+  return take;
+}
+
+interface Cost {
+  item: ReceiptItem;
+  index: number;
+}
+
+// deposits come back and fees are no goods, so a discount lowers the products; only a receipt without any product
+// left spreads it over what remains
+function takersOf(costs: readonly Cost[], left: readonly number[]): number[] {
+  const products = costs.flatMap(({ item }, at) => (!item.kind && left[at] > 0 ? [at] : []));
+  return products.length > 0 ? products : costs.flatMap((_, at) => (left[at] > 0 ? [at] : []));
+}
+
+/** the product lines a discount line names, when the reader could tell and the line is still the one it was told about */
+function namedTargets(receipt: { items: readonly ReceiptItem[]; lineCats?: LineCats }, index: number, costs: readonly Cost[], takers: readonly number[]): number[] {
+  const { kind } = receipt.items[index];
+  // a deposit or fee handed back (returned bottles) lowers what was paid, not what any one product cost
+  if (kind === 'deposit' || kind === 'fee') return [];
+  const off = lineCatOf(receipt, index)?.off;
+  if (!Array.isArray(off)) return [];
+  const named = new Set(off);
+  return takers.filter((at) => named.has(costs[at].index));
+}
+
+// a discount is no line: it comes off the others so the paid values add up to what the receipt charged. What a
+// discount cannot take from the products it names it takes from the whole receipt, and no line goes below nothing
+export function receiptLines(items: readonly ReceiptItem[] | undefined, lineCats?: LineCats): ReceiptLine[] {
   const all = items ?? [];
-  // a discount the shop states on a line is that line's alone; the receipt's own discount lines are everyone's
-  const costs = all
-    .map((item, index) => ({ item, index, own: Math.max(0, item.totalCents + Math.min(0, item.discountCents ?? 0)) }))
-    .filter(({ item }) => item.totalCents > 0);
+  const costs = all.flatMap((item, index) => (item.totalCents > 0 ? [{ item, index }] : []));
   if (costs.length === 0) return [];
-  const owed = costs.reduce((sum, { own }) => sum + own, 0);
-  const off = Math.min(
-    owed,
-    all.reduce((sum, item) => sum - Math.min(0, item.totalCents), 0),
-  );
-  const paid = owed > 0 ? largestRemainder(costs.map(({ own }) => own), owed, owed - off) : costs.map(() => 0);
-  return costs.map(({ item, index }, at) => ({ index, name: item.name, printedCents: item.totalCents, paidCents: paid[at] }));
+  const left = costs.map(({ item }) => ownCents(item));
+  const takers = takersOf(costs, left);
+  let wide = 0;
+  all.forEach((item, index) => {
+    if (item.totalCents >= 0) return;
+    const targets = namedTargets({ items: all, lineCats }, index, costs, takers);
+    wide += -item.totalCents - takeOff(left, targets, -item.totalCents);
+  });
+  const rest = wide - takeOff(left, takers, wide);
+  const others = costs.flatMap((_, at) => (takers.includes(at) ? [] : [at]));
+  takeOff(left, others, rest);
+  return costs.map(({ item, index }, at) => ({ index, name: item.name, printedCents: item.totalCents, paidCents: left[at] }));
 }
 
 // #712: a receipt in another currency than its payment is carried over in proportion — what its lines leave of the
@@ -49,12 +107,46 @@ export function linesInPayment(lines: readonly ReceiptLine[], receiptCents: numb
 /** a cent, for a shop's own rounding */
 const ADD_UP_TOLERANCE_CENTS = 1;
 
+export interface ReceiptBalance {
+  /** paid on the lines filed under a category */
+  categorised: number;
+  /** paid on the lines under none: what stays with the payment's own category */
+  uncategorised: number;
+  /** of the two, what deposits and fees hold */
+  deposits: number;
+  fees: number;
+  /** what came off the printed prices: discounts stated on a line and the receipt's own discount lines */
+  discounts: number;
+  /** what the lines add up to as printed, each with its own discount */
+  sum: number;
+  /** what was paid on the lines is that sum, nothing lost or made up, and the sum is the receipt's total */
+  ok: boolean;
+}
+
+/** `chosen`: the category each line is filed under in a space (absent = the reader's answers as they stand) */
+export function receiptBalance(
+  receipt: { totalCents: number; items?: readonly ReceiptItem[]; lineCats?: LineCats },
+  chosen?: ReadonlyMap<number, string>,
+): ReceiptBalance {
+  const balance = { categorised: 0, uncategorised: 0, deposits: 0, fees: 0, discounts: 0 };
+  for (const line of receiptLines(receipt.items, receipt.lineCats)) {
+    const { kind } = (receipt.items ?? [])[line.index];
+    const catId = chosen ? chosen.get(line.index) : lineCatOf(receipt, line.index)?.k;
+    balance[catId ? 'categorised' : 'uncategorised'] += line.paidCents;
+    if (kind === 'deposit') balance.deposits += line.paidCents;
+    if (kind === 'fee') balance.fees += line.paidCents;
+    balance.discounts += line.printedCents - line.paidCents;
+  }
+  const sum = (receipt.items ?? []).reduce((total, item) => total + item.totalCents + (item.discountCents ?? 0), 0);
+  const ok = balance.categorised + balance.uncategorised === sum && Math.abs(sum - receipt.totalCents) <= ADD_UP_TOLERANCE_CENTS;
+  return { ...balance, sum, ok };
+}
+
 // #642: "not checked" reaches the app as reconciled false in two cases — the party's lines miss its stated total, or it
 // stated no total and the sum of the lines stands in for it. Only the first is something to tell: the lines themselves say which
-export function linesDisagree(receipt: { reconciled?: boolean; totalCents: number; items?: readonly ReceiptItem[] }): boolean {
+export function linesDisagree(receipt: { reconciled?: boolean; totalCents: number; items?: readonly ReceiptItem[]; lineCats?: LineCats }): boolean {
   if (receipt.reconciled !== false || !receipt.items?.length) return false;
-  const sum = receipt.items.reduce((total, item) => total + item.totalCents + (item.discountCents ?? 0), 0);
-  return Math.abs(sum - receipt.totalCents) > ADD_UP_TOLERANCE_CENTS;
+  return Math.abs(receiptBalance(receipt).sum - receipt.totalCents) > ADD_UP_TOLERANCE_CENTS;
 }
 
 /** the same product under one key, however the shop spaces or capitalises its name */
@@ -235,6 +327,8 @@ export interface FilingPayment {
 export interface FilingReceipt {
   totalCents: number;
   items?: readonly ReceiptItem[];
+  /** which lines each discount belongs to, as the reader said */
+  lineCats?: LineCats;
   /** absent = the payment's own */
   currency?: string;
   /** the day whose rate a receipt in another currency is compared by */
@@ -244,9 +338,9 @@ export interface FilingReceipt {
 /** the receipt's lines in the payment's money, when the receipt says the payment's amount — to the cent, or through
  *  its day's rate inside the band the matcher allows */
 function linesForPayment(receipt: FilingReceipt, currency: string | undefined, netCents: number, convert?: ConvertOnDay): ReceiptLine[] | null {
-  if (!inOtherCurrency(receipt, currency)) return receipt.totalCents === netCents ? receiptLines(receipt.items) : null;
+  if (!inOtherCurrency(receipt, currency)) return receipt.totalCents === netCents ? receiptLines(receipt.items, receipt.lineCats) : null;
   const ask = receipt.date ? receiptAsk({ ...receipt, date: receipt.date }, currency, convert) : null;
-  return settles(ask, netCents) ? linesInPayment(receiptLines(receipt.items), receipt.totalCents, netCents) : null;
+  return settles(ask, netCents) ? linesInPayment(receiptLines(receipt.items, receipt.lineCats), receipt.totalCents, netCents) : null;
 }
 
 // #567: a receipt stating the payment's own amount files it by its lines; a payment with a story of its own
