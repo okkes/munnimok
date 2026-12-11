@@ -63,7 +63,12 @@ const unit = (key: string, eventId: string | undefined, minute: number | undefin
 });
 
 const input = (over: Partial<FollowInput>): FollowInput => ({ spaceId: 'home', spaceName: 'home', eventId: E, units: [], claims: [], links: [link('home'), link('family')], mayEnd: () => true, ...over });
-const kinds = (writes: ReturnType<typeof planFollow>) => writes.map((write) => (write.kind === 'publish' || write.kind === 'end' ? `${write.kind}:${write.claimId}` : write.kind === 'unit' ? `unit:${write.txId}:${write.key}:${write.eventId}` : write.kind));
+function kindOf(write: ReturnType<typeof planFollow>[number]): string {
+  if (write.kind === 'publish' || write.kind === 'end') return `${write.kind}:${write.claimId}`;
+  if (write.kind === 'unit') return `unit:${write.txId}:${write.key}:${write.eventId}`;
+  return write.kind;
+}
+const kinds = (writes: ReturnType<typeof planFollow>) => writes.map(kindOf);
 
 describe('units: what can be attached', () => {
   it('an unsplit payment is one unit of its whole amount; a split payment is its parts, numbered among the parts of the same amount', () => {

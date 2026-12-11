@@ -51,7 +51,8 @@ function unitStamp(stored: TxMetaRow | TransactionRow | undefined, unit: Unit): 
   const stamps = stored?.fieldVersions ?? {};
   if (stored?.deleted !== 0) return stamps[DELETED_FIELD];
   if (unit.partIndex !== undefined) return stamps.splits;
-  const both = [stamps.eventId, stamps.splits].filter((stamp): stamp is string => !!stamp);
+  // an unsplit payment's event can sit on its lone part: then the parts' stamp counts too
+  const both = [stamps.eventId, stored.splits?.length ? stamps.splits : undefined].filter((stamp): stamp is string => !!stamp);
   return both.reduce<string | undefined>((max, stamp) => (!max || stamp > max ? stamp : max), undefined);
 }
 
@@ -200,7 +201,7 @@ async function followOnce(store: StorageBackend, repo: Repo, only: ReadonlySet<s
     if (!repo.canWrite(space.id)) continue;
     const events = [...shared].filter(([, links]) => links.some((link) => link.linkedSpaceId === space.id));
     if (events.length === 0) continue;
-    const side = await sideOf(store, space);
+    let side = await sideOf(store, space);
     for (const [eventId, links] of events) {
       const claims = (await store.bySpace('eventTx', eventScopeId(eventId))).filter((claim) => claim.eventId === eventId);
       const endable = await enders(claims, space.id, claimEnder(store, repo, held, links));
@@ -213,7 +214,10 @@ async function followOnce(store: StorageBackend, repo: Repo, only: ReadonlySet<s
         links,
         mayEnd: (claim) => endable.has(claim.id),
       });
-      if (writes.length > 0) changed += await applyWrites(store, repo, side, eventId, writes);
+      if (writes.length === 0) continue;
+      changed += await applyWrites(store, repo, side, eventId, writes);
+      // the next event of the space reads its payments as this one left them
+      side = await sideOf(store, space);
     }
   }
   return changed;

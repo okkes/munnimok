@@ -101,7 +101,7 @@ export function useSharedClaims(): ReadonlyMap<string, EventTxRow[]> | undefined
 
 /** per shared event of this space that another space holds the payment in, split differently so that no unit of it
  *  fits here: that space's name (undefined when it has none to show) */
-export function useEventsHolding(tx: (TransactionRow & { deleted: 0 | 1 }) | undefined): ReadonlyMap<string, string | undefined> {
+export function useEventsHolding(tx: TransactionRow | undefined): ReadonlyMap<string, string | undefined> {
   const { spaceId } = useData();
   const shared = useSharedClaims();
   const elsewhere = useEventsElsewhere();
