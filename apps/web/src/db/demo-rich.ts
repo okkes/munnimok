@@ -167,6 +167,11 @@ async function seedHistory(repo: Repo): Promise<void> {
   await spend('demo_rev_ah_3', daysAgo(6), 4420, 'Albert Heijn', 'groceries', 1);
   await spend('demo_rev_x_0', daysAgo(2), 1799, 'Praxis', 'uncategorized', 1);
   await spend('demo_rev_x_1', daysAgo(4), 899, 'Etos', 'uncategorized', 1);
+  // the one review card with money coming in: what a friend pays back can be linked to its expense from the card
+  await repo.upsert('transaction', DEMO_SPACE_ID, 'demo_rev_in_0', {
+    accountId: 'demo_main', date: daysAgo(2), amountCents: 2000, currency: 'EUR', merchant: 'Sam de Vries',
+    catId: 'uncategorized', needsReview: 1, description: 'TERUGBETALING ETENTJE',
+  } as never);
 }
 
 // #352: the wallet pattern: PayPal pays a shop while the bank debits PayPal the same day (two outgoing legs)
