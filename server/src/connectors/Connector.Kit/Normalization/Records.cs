@@ -227,6 +227,16 @@ public sealed record ReceiptItem
 
     // negative; without discount lines the items do not sum to the total
     public ReceiptDiscount? Discount { get; init; }
+
+    // the shop's id for the PRODUCT, the same on every order holding it (ProductIds.Shape); never an order-line id:
+    // answers keyed on it are shared between every shopper of the shop
+    [JsonPropertyName("product_id")]
+    public string? ProductId { get; init; }
+
+    // what Quantity counts, from QuantityUnits; absent means pieces. Stated only where the shop says it, with Quantity
+    // the weight or volume itself
+    [JsonPropertyName("quantity_unit")]
+    public string? QuantityUnit { get; init; }
 }
 
 public sealed record ReceiptDiscount
