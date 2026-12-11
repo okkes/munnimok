@@ -28,13 +28,18 @@ import type { EventTxRow, TransactionRow, TxSplit } from '@/db/types';
 /** the breakdown's and the filter's key for another space's payments */
 const FROM = 'from:';
 
-/** another space's payment in this event: what it is, when, how much, and whose; its details are that space's */
-function OtherPaymentRow({ claim, spaceName }: Readonly<{ claim: EventTxRow; spaceName: string }>) {
+/** another space's payment in this event: what it is, when, how much, and whose; it opens that space's details read-only */
+function OtherPaymentRow({ claim, spaceName, onOpen }: Readonly<{ claim: EventTxRow; spaceName: string; onOpen: () => void }>) {
   const { lang } = useLang();
   const { fmt } = useDisplayMoney();
   const day = new Date(claim.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
   return (
-    <div className="flex items-start gap-3 px-1 py-2.5 md:py-2" data-testid={`eventdetail-other-${claim.id}`}>
+    <button
+      type="button"
+      onClick={onOpen}
+      className="m-tap flex w-full items-start gap-3 border-none bg-transparent px-1 py-2.5 text-left md:py-2"
+      data-testid={`eventdetail-other-${claim.id}`}
+    >
       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-bg-2">
         <Icon name="account-group-outline" size={19} color="var(--m-ink-3)" />
       </span>
@@ -50,12 +55,15 @@ function OtherPaymentRow({ claim, spaceName }: Readonly<{ claim: EventTxRow; spa
       <span className={`m-num shrink-0 text-[14px] leading-10 font-semibold ${claim.amountCents > 0 ? 'text-accent-deep' : 'text-ink'}`}>
         {fmt(claim.amountCents, claim.currency, { sign: true, date: claim.date })}
       </span>
-    </div>
+      <span className="flex h-10 shrink-0 items-center">
+        <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
+      </span>
+    </button>
   );
 }
 
 /** the other spaces' payments, after this space's own */
-function OtherPayments({ others, nameOf }: Readonly<{ others: readonly OtherPayment[]; nameOf: (spaceId: string) => string }>) {
+function OtherPayments({ others, nameOf, onOpen }: Readonly<{ others: readonly OtherPayment[]; nameOf: (spaceId: string) => string; onOpen: (claimId: string) => void }>) {
   const { t } = useLang();
   if (others.length === 0) return null;
   return (
@@ -63,7 +71,7 @@ function OtherPayments({ others, nameOf }: Readonly<{ others: readonly OtherPaym
       <div className="m-cap mt-4 mb-1 px-1">{t('events.other.title')}</div>
       <div className="divide-y divide-line-2 rounded-card border border-line bg-surface px-3 py-1">
         {others.map(({ claim }) => (
-          <OtherPaymentRow key={claim.id} claim={claim} spaceName={nameOf(claim.claimSpaceId)} />
+          <OtherPaymentRow key={claim.id} claim={claim} spaceName={nameOf(claim.claimSpaceId)} onOpen={() => onOpen(claim.id)} />
         ))}
       </div>
     </div>
@@ -505,7 +513,11 @@ export function EventDetailScreen() {
             ))}
           </div>
         )}
-        <OtherPayments others={filteredOthers} nameOf={spaceNameOf} />
+        <OtherPayments
+          others={filteredOthers}
+          nameOf={spaceNameOf}
+          onOpen={(claimId) => void navigate({ to: '/events/$eventId/payment/$claimId', params: { eventId: event.id, claimId } })}
+        />
         {filteredList.length + filteredOthers.length === 0 && (
           <p className="px-1 text-[12px] text-ink-4" data-testid="eventdetail-empty">
             {t('events.noTxs')}
