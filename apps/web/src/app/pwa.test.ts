@@ -56,6 +56,7 @@ describe('handleWorkerMessage (notification deep-link)', () => {
     await opens('./#/settings?space=sp5', '/settings', 'sp5');
     await opens('./#/budgets/b42?space=sp6', '/budgets/b42', 'sp6');
     await opens('./#/spaces/sp7/members', '/spaces/sp7/members');
+    await opens('./#/events?space=sp8', '/events', 'sp8');
   });
 
   it('notificationHref keeps to the whitelist and to id-shaped spaces', () => {

@@ -33,7 +33,7 @@ export function initPwa(): void {
 
 // whitelist: a worker message or push payload must not steer the router anywhere else
 const NOTIFICATION_TARGETS =
-  /^\/(?:review|transactions|friends|spaces|planning|recurring|debts|insights|settings|budgets\/(?!new$)[A-Za-z0-9_-]+|spaces\/[A-Za-z0-9_-]+\/members)$/;
+  /^\/(?:review|transactions|friends|spaces|planning|recurring|debts|insights|settings|events|budgets\/(?!new$)[A-Za-z0-9_-]+|spaces\/[A-Za-z0-9_-]+\/members)$/;
 const ID_SHAPE = /^[A-Za-z0-9_-]+$/;
 
 // notification url → in-app href, null off the whitelist; #551: `?space=` comes from the message (warm) or the url (cold)

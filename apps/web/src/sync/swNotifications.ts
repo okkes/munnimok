@@ -16,6 +16,9 @@ export interface PushPayload {
   cents?: number;
   /** q8: the account someone else connected with their own sign-in, or showed in another space */
   accountName?: string;
+  /** an event someone put in a space the receiver is in */
+  eventId?: string;
+  eventName?: string;
 }
 
 interface PushTexts {
@@ -211,6 +214,28 @@ const membersUrl = (payload: PushPayload): string => {
   return spaceId ? `./#/spaces/${spaceId}/members` : './#/spaces';
 };
 
+/** someone put an event in a space the receiver is in — the twin of FcmTexts' event-shared */
+const EVENT_SHARED_TEXTS: Record<string, { sentence: string; anEvent: string }> = {
+  en: { sentence: '{name} shared "{event}" with "{space}"', anEvent: 'an event' },
+  nl: { sentence: '{name} heeft "{event}" gedeeld met "{space}"', anEvent: 'een evenement' },
+  tr: { sentence: '{name}, "{event}" etkinliğini "{space}" alanıyla paylaştı', anEvent: 'bir etkinlik' },
+};
+
+/** the tap lands on the events of the space the event came into: the event itself may not have arrived on the device yet */
+function eventSharedBody(payload: PushPayload, lang: string, texts: PushTexts): { body: string; url: string; tag: string } {
+  const words = EVENT_SHARED_TEXTS[lang] ?? EVENT_SHARED_TEXTS.en;
+  const spaceId = spaceIdOf(payload);
+  const eventId = payload.eventId && /^[A-Za-z0-9._:-]+$/.test(payload.eventId) ? payload.eventId : undefined;
+  return {
+    body: words.sentence
+      .replace('{name}', payload.fromName || texts.someone)
+      .replace('{event}', payload.eventName || words.anEvent)
+      .replace('{space}', payload.spaceName || texts.aSpace),
+    url: spaceId ? `./#/events?space=${spaceId}` : './#/events',
+    tag: eventId ? `event-shared-${eventId}` : 'event-shared',
+  };
+}
+
 function socialBody(payload: PushPayload, texts: PushTexts): { body: string; url: string; tag: string } | null {
   const name = payload.fromName ?? texts.someone;
   const space = payload.spaceName ?? texts.aSpace;
@@ -258,6 +283,7 @@ export function buildNotification(payload: PushPayload, lang: string): WorkerNot
     const held = accountHeldBody(payload, lang, texts);
     return held ? { title: texts.title, ...held, pull: false } : null;
   }
+  if (payload.type === 'event-shared') return { title: texts.title, ...eventSharedBody(payload, lang, texts), pull: false };
   const social = payload.type === 'split' ? splitBody(payload, lang, texts.someone) : socialBody(payload, texts);
   return social ? { title: texts.title, ...social, pull: false } : null;
 }

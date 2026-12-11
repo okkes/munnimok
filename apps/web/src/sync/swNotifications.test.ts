@@ -89,6 +89,26 @@ describe('buildNotification', () => {
     expect(buildNotification({ type: 'account-held', kind: 'other' }, 'en')).toBeNull();
   });
 
+  it('tells the members of a space that an event was shared with it — in every language, as the phone apps word it, the tap landing on that space’s events', () => {
+    const payload = { type: 'event-shared', spaceId: 'sp-family', spaceName: 'Family', eventId: 'ev-0001', eventName: 'Lake weekend', fromName: 'Robin' };
+    expect(buildNotification(payload, 'en')).toMatchObject({
+      title: 'munni',
+      body: 'Robin shared "Lake weekend" with "Family"',
+      tag: 'event-shared-ev-0001',
+      url: './#/events?space=sp-family',
+      pull: false,
+    });
+    expect(buildNotification(payload, 'nl')!.body).toBe('Robin heeft "Lake weekend" gedeeld met "Family"');
+    expect(buildNotification(payload, 'tr')!.body).toBe('Robin, "Lake weekend" etkinliğini "Family" alanıyla paylaştı');
+    // names missing, ids that are no ids: the sentence still reads and nothing odd rides into a route or a tag
+    expect(buildNotification({ type: 'event-shared', spaceId: '../x', eventId: 'a b' }, 'en')).toMatchObject({
+      body: 'Someone shared "an event" with "a space"',
+      tag: 'event-shared',
+      url: './#/events',
+    });
+    expect(buildNotification({ type: 'event-shared' }, 'nl')!.body).toBe('Iemand heeft "een evenement" gedeeld met "een ruimte"');
+  });
+
   it('unknown payloads and unknown languages degrade safely', () => {
     expect(buildNotification({ type: 'mystery' }, 'en')).toBeNull();
     expect(buildNotification({}, 'en')).toBeNull();
