@@ -1,5 +1,5 @@
 import type { AccountRow, TransactionRow } from '@/db/types';
-import { daysApart, fitsMatch, matchRows, titleLikeness } from './rowMatch';
+import { CARD_MATCH_DAYS, daysApart, fitsMatch, matchRows, titleLikeness } from './rowMatch';
 
 export { titleLikeness } from './rowMatch';
 
@@ -27,11 +27,11 @@ const refused = (entry: Entry, bank: BankTx): boolean => entry.noBankTxIds?.incl
 /** what the shared matcher would take for one payment: linked without asking when nothing else fits as well */
 export const fitsExactly = (entry: Entry, bank: BankTx, wide = false): boolean => entry.accountId === bank.accountId && fitsMatch(entry, bank, wide);
 
-/** a wider fit, only ever offered: within a week and within 2 % of the amount */
-export const fitsLoosely = (entry: Entry, bank: BankTx): boolean =>
+/** a wider fit, only ever offered: within a week (two on an ING card) and within 2 % of the amount */
+export const fitsLoosely = (entry: Entry, bank: BankTx, wide = false): boolean =>
   entry.accountId === bank.accountId &&
   sameWay(entry.amountCents, bank.amountCents) &&
-  daysApart(entry.date, bank.date) <= SUGGEST_DAYS &&
+  daysApart(entry.date, bank.date) <= (wide ? CARD_MATCH_DAYS : SUGGEST_DAYS) &&
   Math.abs(entry.amountCents - bank.amountCents) <= Math.abs(entry.amountCents) * SUGGEST_AMOUNT_SHARE;
 
 /** lower is closer: the days apart first, the title only to decide between rows as near */
@@ -51,10 +51,11 @@ export function autoLinks(
   return new Map(pairs.map((pair) => [pair.left.id, pair.right.id]));
 }
 
-export function linkCandidates<B extends BankTx>(entry: Entry, bankRows: readonly B[], taken: ReadonlySet<string>): B[] {
+export function linkCandidates<B extends BankTx>(entry: Entry, bankRows: readonly B[], taken: ReadonlySet<string>, wide?: (row: B) => boolean): B[] {
+  const exact = (bank: B) => fitsExactly(entry, bank, wide?.(bank));
   return bankRows
-    .filter((bank) => bank.deleted === 0 && !taken.has(bank.id) && (fitsExactly(entry, bank) || fitsLoosely(entry, bank)))
-    .sort((a, b) => Number(fitsExactly(entry, b)) - Number(fitsExactly(entry, a)) || distance(entry, a) - distance(entry, b));
+    .filter((bank) => bank.deleted === 0 && !taken.has(bank.id) && (exact(bank) || fitsLoosely(entry, bank, wide?.(bank))))
+    .sort((a, b) => Number(exact(b)) - Number(exact(a)) || distance(entry, a) - distance(entry, b));
 }
 
 // the "count it in the balance" tick starts on for an entry dated on/after the bank's balance;
