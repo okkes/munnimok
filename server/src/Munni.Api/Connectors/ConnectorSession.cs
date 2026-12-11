@@ -1,6 +1,7 @@
 namespace Munni.Api.Connectors;
 
-// ids and state, never a bundle, inputs or data; one row per connection: a re-login replaces the row
+// ids and state, never a bundle, inputs or data; one row per connection: a re-login replaces the row, except that a
+// renewal of a working consent leaves the old row fetching until the new one has fetched (ReplacesSessionId)
 public class ConnectorSession
 {
     public required string Id { get; set; }
@@ -40,4 +41,8 @@ public class ConnectorSession
 
     // #441 L1: the failed job whose picture waits on the person's answer; null when nothing waits
     public string? PendingArtifactsJobId { get; set; }
+
+    // the working session of the same connection this sign-in renews: ended at the party, its consent with it, only
+    // once this one has fetched, so an abandoned renewal leaves the connection as it was
+    public string? ReplacesSessionId { get; set; }
 }

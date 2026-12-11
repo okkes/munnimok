@@ -273,13 +273,39 @@ verified; any other party is told by the page's or job's `ran_on` —
 `environment` is `munni_agent` and verified, `own_machine` is `own_agent` and
 asserted, absent is `legacy`. The first verified fetch proves it (`ProvenAt`),
 every fetch dates it (`LastFetchAt`); a stronger kind is never downgraded by a
-later run elsewhere. A forgotten, superseded or swept connection retires its
+later run elsewhere. A forgotten or swept connection retires its
 source (`CountsUntil`) and keeps the row. A statement import — `POST /feeds`
 creating a bank account's feed, a push carrying `source: camt053` or
 `importBatchId` rows or writing the `:import` account, the watch folder — is
-the importer's `file` source. Roles are handed out once: the first verified
-source is `primary`, a later one `standby`, a file or a source with no
-connection `history`. A start-up fold
+the importer's `file` source. A file or a source with no connection is
+`history`.
+
+One account, one primary (#238 stage 8): the first live source is `primary`; a
+later one waits as `standby` — a second connection of the same bank, another
+party, a co-owner's own — unless it is a stronger kind (aggregator > munni's
+machines > the person's own machine > untold) and nobody chose the lead by hand,
+or the lead is asserted and it is verified. Only the primary's fetch writes the
+account row (balance, stamps) and its transactions; a standby's are left out,
+the scheduler never runs a session that only stands by, and a walk skips the
+transactions resource for one (its connect-day pass reads the accounts only).
+Each switch dates itself: the new primary's rows count from fourteen days
+before the old one's last fetch (`CountsFrom`), the old one's to the day of the
+switch (`CountsUntil`), and the old one's reserved rows go to the account's
+other references. The lead moves when a holder picks a standby
+(`POST /feeds/{feed}/accounts/{account}/primary`, an uncapped holder only, a
+standby whose session can fetch, never an asserted one beside a verified one
+that can), when the primary is removed, and — at the start of every scheduler
+cycle — when the primary's session ended (`needs_reauth`, `blocked`, gone) and a
+standby's can still fetch. The account row carries what the app shows:
+`sources` (the live ones, primary first: id, kind, provider, connection,
+role) and `sourceSwitch` (when, why, from, to, `countsFrom`); every fetched
+transaction says which connection wrote it (`fetchedBy`), so the app pairs the
+two sources' rows of the overlap with the one matcher. A second connection of
+the same party no longer ends the first: a renewal signs in on the SAME
+connection, and a working consent it renews stays and fetches until the
+renewal's first fetch has finished — then it is ended at the party, the
+consent with it (`ReplacesSessionId`); an abandoned renewal leaves it as it
+was. A start-up fold
 (`fold:account-sources:2026-12-10`) records the holders the feeds already had,
 asking `POST /v1/admin/sessions/ran-on` where their sessions ran, and logs a
 census of counts only.

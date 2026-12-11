@@ -52,6 +52,12 @@ namespace Munni.Api.Migrations
                     b.Property<DateTimeOffset?>("LastFetchAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("PrimaryBecause")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("PrimarySince")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Proof")
                         .IsRequired()
                         .HasColumnType("text");
@@ -66,6 +72,9 @@ namespace Munni.Api.Migrations
                     b.Property<string>("Role")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<Guid?>("TookOverFrom")
+                        .HasColumnType("uuid");
 
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
@@ -326,6 +335,9 @@ namespace Munni.Api.Migrations
 
                     b.Property<string>("Provider")
                         .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ReplacesSessionId")
                         .HasColumnType("text");
 
                     b.Property<DateTimeOffset?>("ScheduleNotBefore")

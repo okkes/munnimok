@@ -288,6 +288,7 @@ if (ocrEnabled) app.MapOcr();
 app.MapQuotes();
 app.MapRates();
 app.MapAccounts();
+app.MapPrimaryConnections();
 app.MapStoreLinks();
 app.MapAdmin();
 app.MapControl();
