@@ -1,6 +1,7 @@
 import type { StorageBackend } from '@/db/backend';
 import { visibleAccounts, visibleTransactions } from '@/db/joined';
 import type { SpaceAccount, SpaceTx } from '@/db/joined';
+import { eventsOfSpace } from './eventStore';
 import type {
   BudgetRow,
   EventRow,
@@ -100,7 +101,7 @@ export async function loadPlanningRows(store: StorageBackend, spaceId: string): 
     visibleAccounts(store, spaceId),
     store.bySpace('budget', spaceId),
     store.bySpace('recurring', spaceId),
-    store.bySpace('event', spaceId),
+    eventsOfSpace(store, spaceId),
     store.bySpace('goal', spaceId),
     store.bySpace('goalContribution', spaceId),
     store.allRows('space'),

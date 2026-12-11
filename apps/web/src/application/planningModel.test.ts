@@ -10,6 +10,7 @@ import { mirroredSubjectId, planId, unplannedKey } from '@/domain/planning';
 import type { SubjectView } from '@/domain/planning';
 import { reimbSettleFields } from '@/domain/reimbursement';
 import { availabilityByCat, buildPlanning, loadPlanningData, segmentsOf, sortSubjects } from './planningModel';
+import { saveEvent } from '@/application/eventStore';
 
 const SPACE = 's1';
 const TODAY = '2026-03-15';
@@ -226,7 +227,7 @@ describe('planning model (#128)', () => {
   it('an event’s money leaves the expense subjects: under Unplanned until planned, then its subject counts it and spreads the estimate (#504)', async () => {
     const { store, repo } = await fixture();
     stores.push(store);
-    await repo.upsert('event', SPACE, 'trip', { name: 'Trip', from: '2026-05-10', to: '2026-05-14', budgetCents: 60_000 });
+    await saveEvent(repo, SPACE, 'trip', { name: 'Trip', from: '2026-05-10', to: '2026-05-14', budgetCents: 60_000 });
     await repo.upsert('transaction', SPACE, 'deposit', { accountId: 'main', date: '2026-03-12', amountCents: -9_000, currency: 'EUR', merchant: 'Hotel', catId: 'groceries', eventId: 'trip', needsReview: 0 });
     await repo.upsert('plan', SPACE, march, { kind: 'actual', periodStart: '2026-03-01' });
     await repo.upsert('planSubject', SPACE, 'gro', { planId: march, segment: 'expenses', order: 0, name: 'Groceries', catIds: ['groceries'], targetCents: 15_000, fundedCents: 0 });
@@ -263,7 +264,7 @@ describe('planning model (#128)', () => {
   it('linking a paid-back expense to an event does not change “already spent”: the settled part is nobody’s spending (#493)', async () => {
     const { store, repo } = await bareFixture();
     stores.push(store);
-    await repo.upsert('event', SPACE, 'trip', { name: 'Trip', from: '2026-03-10', to: '2026-03-12', budgetCents: 30_000 });
+    await saveEvent(repo, SPACE, 'trip', { name: 'Trip', from: '2026-03-10', to: '2026-03-12', budgetCents: 30_000 });
     // a €100 dinner of which a friend paid €60 back — the settle rewrite on both rows, as the app writes it
     const nameOf = (id: string) => id;
     const dinner = reimbSettleFields({ amountCents: -10_000, catId: 'groceries' }, 6_000, new Map(), nameOf);
@@ -387,7 +388,7 @@ describe('planning model (#128)', () => {
     await repo.upsert('account', SPACE, 'loan', { name: 'Loan', type: 'loan', currency: 'EUR', balanceCents: -15_000, source: 'manual', paymentCents: 10_000, paymentEvery: 'month', paymentDay: 20 });
     await repo.upsert('goal', SPACE, 'bike', { name: 'Bike', targetCents: 50_000, allocatedCents: 0, targetDate: '2026-06-30' });
     await repo.upsert('goalContribution', SPACE, 'gc', { goalId: 'bike', amountCents: 30_000, date: '2026-02-10' });
-    await repo.upsert('event', SPACE, 'trip', { name: 'Trip', from: '2026-05-10', to: '2026-05-14', budgetCents: 30_000 });
+    await saveEvent(repo, SPACE, 'trip', { name: 'Trip', from: '2026-05-10', to: '2026-05-14', budgetCents: 30_000 });
     const subjectIn = (plan: string, segment: 'debts' | 'goals' | 'events', sourceId: string, fundedCents: number) =>
       repo.upsert('planSubject', SPACE, mirroredSubjectId(plan, segment, sourceId), { planId: plan, segment, order: 0, name: sourceId, sourceId, fundedCents });
     await repo.upsert('plan', SPACE, march, { kind: 'actual', periodStart: '2026-03-01' });

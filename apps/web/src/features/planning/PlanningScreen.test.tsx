@@ -9,6 +9,7 @@ import { DEMO_SPACE_ID } from '@/db/seed';
 import { planId } from '@/domain/planning';
 import { HlcClock } from '@/sync/hlc';
 import { renderApp } from '@/test/harness';
+import { saveEvent } from '@/application/eventStore';
 
 /** a day of the current month, clamped so it exists in every month — inside the demo space's monthly period */
 const thisMonth = (day: number): string => {
@@ -576,8 +577,8 @@ describe('Planning (demo identity)', () => {
 
   it('an event joins the plan from its own segment; its target spreads the estimate — or the person’s own total — over the periods until it starts (#504)', async () => {
     await seedDemo(async (repo) => {
-      await repo.upsert('event', DEMO_SPACE_ID, 'evt_plan', { name: 'Ski trip', from: `${monthStart(2).slice(0, 8)}10`, budgetCents: 90_000 });
-      await repo.upsert('event', DEMO_SPACE_ID, 'evt_old', { name: 'Old party', from: '2020-01-01', to: '2020-01-02', budgetCents: 1_000 });
+      await saveEvent(repo, DEMO_SPACE_ID, 'evt_plan', { name: 'Ski trip', from: `${monthStart(2).slice(0, 8)}10`, budgetCents: 90_000 });
+      await saveEvent(repo, DEMO_SPACE_ID, 'evt_old', { name: 'Old party', from: '2020-01-01', to: '2020-01-02', budgetCents: 1_000 });
     });
     await startEmptyPlan();
     fireEvent.click(screen.getByTestId('plan-segment-add-events'));

@@ -262,7 +262,8 @@ async function seedDebts(repo: Repo): Promise<void> {
 }
 
 async function seedEvents(repo: Repo): Promise<void> {
-  const event = (id: string, fields: Record<string, unknown>) => repo.upsert('event', DEMO_SPACE_ID, id, fields as never);
+  const { saveEvent } = await import('@/application/eventStore');
+  const event = (id: string, fields: Record<string, unknown>) => saveEvent(repo, DEMO_SPACE_ID, id, fields as never);
   await event('demo_evt_bcn', { name: 'Barcelona weekend', icon: 'airplane', color: '#E67E22', from: daysAgo(2), to: daysAhead(2), budgetCents: 60_000 });
   const spend = (id: string, cat: string, cents: number, merchant: string, date: string) =>
     repo.upsert('transaction', DEMO_SPACE_ID, id, {

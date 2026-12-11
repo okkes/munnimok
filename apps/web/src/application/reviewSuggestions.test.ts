@@ -8,6 +8,7 @@ import { Repo } from '@/db/repo';
 import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import { createSuggestPasses, prepareReviewSuggestions, prepareSpaceSuggestions, suggestionFor, suggestionInputFingerprint } from './reviewSuggestions';
 import type { ReviewSuggestions } from './reviewSuggestions';
+import { saveEvent } from '@/application/eventStore';
 
 const SPACE = 'sp';
 const AH = 'Albert Heijn 1842 >S-GRAVENH30.10.2026 1';
@@ -28,7 +29,7 @@ describe('#565 the review suggestions are prepared when rows land', () => {
     await repo.upsert('account', SPACE, 'sav', { ...acct, name: 'Oranje', type: 'savings', iban: 'NL11INGB0001234567' });
     await repo.upsert('account', SPACE, 'l1', { ...acct, name: 'ING Loan 1', type: 'loan', paymentCents: 5520, paymentEvery: 'month', merchantKey: 'ing bank' });
     await repo.upsert('account', SPACE, 'l2', { ...acct, name: 'ING Loan 2', type: 'loan', paymentCents: 6324, paymentEvery: 'month', merchantKey: 'ing bank' });
-    await repo.upsert('event', SPACE, 'ev1', { name: 'Holiday', from: '2026-10-01' });
+    await saveEvent(repo, SPACE, 'ev1', { name: 'Holiday', from: '2026-10-01' });
     await repo.upsert('recurring', SPACE, 'rec1', { name: 'Netflix', amountCents: 1599, every: 'month', dueDay: 1, active: 1, merchantKey: 'netflix', kind: 'subscription', catId: 'subs' });
     const row = { accountId: 'chk', currency: 'EUR' };
     await repo.upsert('transaction', SPACE, 'h1', { ...row, date: '2026-10-20', amountCents: -1200, merchant: 'Albert Heijn 1842 >S-GRAVENH20.10.2026 9', catId: 'groceries', needsReview: 0, eventId: 'ev1' });

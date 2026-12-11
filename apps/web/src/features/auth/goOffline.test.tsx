@@ -84,8 +84,11 @@ describe('Go offline (user identity, scripted server)', () => {
   });
 
   it('converts: rebinds the store, flips bank accounts to manual, purges dropped spaces, deletes server data', async () => {
-    await seedStore(async (_repo, db) => {
+    await seedStore(async (repo, db) => {
       await db.meta.put({ key: 'notifyOffSpaces', value: ['s-user'] });
+      // events as an app before the update held them; they move into their own scopes at the start
+      await repo.upsert('event', 'sh-1', 'ev-family', { name: 'Family trip' });
+      await repo.upsert('event', 's-user', 'ev-mine', { name: 'Own trip' });
     });
     const calls: string[] = [];
     renderAppAsUser('/settings/go-offline', { spaces: [{ id: 's-user', name: 'Personal' }], api: api(calls) });
@@ -119,6 +122,9 @@ describe('Go offline (user identity, scripted server)', () => {
         expect(await db.transactions.get('tx-sh')).toBeUndefined();
         // the account's muted spaces are not the profile's: no switch reaches them offline
         expect(await db.meta.get('notifyOffSpaces')).toBeUndefined();
+        // an event goes with the space it was in; the kept space keeps its own
+        expect(await db.eventInfos.get('ev-family')).toBeUndefined();
+        expect((await db.eventInfos.get('ev-mine'))?.name).toBe('Own trip');
       },
       { timeout: 5000 },
     );

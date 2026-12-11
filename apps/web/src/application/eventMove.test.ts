@@ -150,6 +150,16 @@ describe('the move of an event into its own scope', () => {
     expect((await db.eventSpaces.get(LINK))?.fieldVersions.linkedSpaceId).toBe(`${S1}~`);
   });
 
+  it('a reader’s own change that the server never took is not moved: the next round undoes it first', async () => {
+    const { db, store, repo } = device({ readOnly: [X] });
+    const mine = { ...sample(), name: 'Beach fortnight', fieldVersions: { ...sample().fieldVersions, name: '0mj4k2b00-0000-devC' } };
+    await holdOldShape(db, mine);
+    await db.meta.put({ key: `parkedOps_${X}`, value: [{ opId: 'refused', spaceId: X, entity: 'event', entityId: E, fields: { name: 'Beach fortnight' }, hlc: '0mj4k2b00-0000-devC' }] });
+    expect(await moveEventScopes(store, repo)).toBe(0);
+    expect(await db.eventInfos.count()).toBe(0);
+    expect((await db.events.get(E))?.deleted).toBe(0);
+  });
+
   it('an identity that never syncs moves the same rows and keeps no queue', async () => {
     const { db, store, repo } = device({ trackOutbox: false });
     await holdOldShape(db);

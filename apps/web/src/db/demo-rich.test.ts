@@ -5,8 +5,9 @@ import { MunniDB } from './schema';
 import { Repo } from './repo';
 import { DexieBackend } from './backend';
 import { HlcClock } from '@/sync/hlc';
-import { seedDemoIfNeeded } from './seed';
+import { DEMO_SPACE_ID, seedDemoIfNeeded } from './seed';
 import { seedRichDemo } from './demo-rich';
+import { eventsOfSpace } from '@/application/eventStore';
 
 /** seedRichDemo is gated off in the unit-test runner, so this suite drives it explicitly */
 async function freshDemo(): Promise<MunniDB> {
@@ -37,7 +38,10 @@ describe('rich demo seed', () => {
     expect(live(await db.goals.toArray()).length).toBeGreaterThanOrEqual(3);
     const loans = live(await db.accounts.toArray()).filter((a) => ['loan', 'mortgage', 'credit'].includes(a.type));
     expect(loans.length).toBeGreaterThanOrEqual(3);
-    expect(live(await db.events.toArray()).length).toBeGreaterThanOrEqual(2);
+    expect(live(await db.eventInfos.toArray()).length).toBeGreaterThanOrEqual(2);
+    // the demo's events are the demo space's, as anyone's are: through a link in each event's own scope
+    expect((await eventsOfSpace(new DexieBackend(db), DEMO_SPACE_ID)).map((event) => event.id).sort()).toEqual(['demo_evt_bcn', 'demo_evt_wed']);
+    expect(await db.events.count()).toBe(0);
     expect(live(await db.recurrings.toArray()).length).toBeGreaterThanOrEqual(5);
     expect(live(await db.plans.toArray())).toHaveLength(1);
     expect(live(await db.planSubjects.toArray()).length).toBeGreaterThanOrEqual(6);
@@ -56,7 +60,7 @@ describe('rich demo seed', () => {
     const txs = live(await db.transactions.toArray());
     const dates = txs.map((t) => t.date).sort();
     expect(dates.at(-1)! <= `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`).toBe(true);
-    const bcn = (await db.events.get('demo_evt_bcn'))!;
+    const bcn = (await db.eventInfos.get('demo_evt_bcn'))!;
     expect(bcn.from! <= dates.at(-1)!).toBe(true);
     for (const budget of live(await db.budgets.toArray())) {
       expect(new Date(budget.anchor) >= yearAgo).toBe(true);

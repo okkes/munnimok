@@ -15,6 +15,7 @@ import {
   type InboxEntry,
   type InboxKind,
 } from '@/application/notifications';
+import { spaceHistory } from '@/application/activity';
 import { clearNotifications, syncNotificationsCleared } from '@/application/inboxClear';
 import { settleAnswered, settleReviewed } from '@/application/deliveredResolve';
 import { settleInbox } from '@/application/inboxResolve';
@@ -220,14 +221,7 @@ function HistoryList({ onNavigate }: Readonly<{ onNavigate: (to: '/profile' | 'm
   const { fmt } = useDisplayMoney();
   const currency = useQuery(store, async () => (await store.get('space', spaceId))?.currency, [spaceId]) ?? 'EUR';
   const money = (cents: number | undefined) => (cents === undefined ? '' : fmt(cents, currency));
-  const rows = useQuery(
-    store,
-    async () =>
-      (await store.bySpace('activity', spaceId))
-        .filter((r) => r.deleted === 0)
-        .sort((a, b) => b.at.localeCompare(a.at)),
-    [spaceId],
-  );
+  const rows = useQuery(store, async () => spaceHistory(store, spaceId), [spaceId]);
   if (!rows?.length) {
     return (
       <div className="flex flex-col items-center gap-2 pt-10 text-center" data-testid="history-empty">

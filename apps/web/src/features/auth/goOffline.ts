@@ -1,4 +1,5 @@
 import { entriesOnTopOf } from '@/application/entryLink';
+import { dropUnlinkedScopes } from '@/application/eventStore';
 import { forgetSpacesNotifyOff } from '@/application/spaceNotifications';
 import { apiFetch } from '@/lib/api';
 import { reportError } from '@/lib/report';
@@ -55,6 +56,8 @@ export async function convertToOffline(ctx: GoOfflineContext, opts: GoOfflineOpt
     for (const spaceId of opts.dropSpaceIds) {
       await ctx.engine?.purgeSpace(spaceId);
     }
+    // an event goes with the spaces it was in; one a kept space holds stays whole. Nothing is sent from here on
+    await dropUnlinkedScopes(ctx.store, { keepQueued: false });
     bankFed = (await ctx.store.allRows('account')).filter((a) => a.deleted === 0 && a.source === 'connector');
     // last of the steps that can fail, so a profile is never left half-made
     profileId = adoptOfflineProfile(opts.profileName, opts.profilePicture, identityKey(ctx.identity)).id;
