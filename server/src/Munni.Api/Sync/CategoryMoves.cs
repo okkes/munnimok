@@ -25,6 +25,9 @@ public static class CategoryMoves
     private const string Budget = "budget";
     private const string PlanSubject = "planSubject";
     private const string SpaceEntity = "space";
+    private const string LineCats = "lineCats";
+    /// a line's answer names its predefined key as "k"
+    private const string AnswerKey = "k";
 
     private static readonly Dictionary<string, string> Merged = new(StringComparer.Ordinal) { ["softDrinks"] = "coffee" };
     /// the subs that were under the old main and are under the new one
@@ -32,7 +35,7 @@ public static class CategoryMoves
     private static readonly string[] Entities = ["transaction", "txMeta", "recurring", Budget, PlanSubject, SpaceEntity, "receipt", "receiptLink"];
     private static readonly string[] Listing = [Budget, PlanSubject, SpaceEntity];
     /// the fields that name categories: nothing else of a row is read or rewritten
-    private static readonly string[] Fields = ["catId", "cats", "splits", CatIds, ExcludeCatIds, TrendGraphs, HiddenMains, "items", "picks"];
+    private static readonly string[] Fields = ["catId", "cats", "splits", CatIds, ExcludeCatIds, TrendGraphs, HiddenMains, "items", "picks", LineCats];
     private static readonly string[] IdLists = [CatIds, ExcludeCatIds, HiddenMains];
     private static readonly string MergedMark = "\"softDrinks\"";
     private static readonly string OldMainMark = $"\"{OldMain}\"";
@@ -144,7 +147,20 @@ public static class CategoryMoves
     {
         if (IdLists.Contains(field)) node = MovedList(node);
         else if (field == "catId") node = Moved(node);
+        else if (field == LineCats) MoveAnswers(node);
         else Walk(node);
+    }
+
+    /// the reader's answer per line: the app moves the very same keys (apps/web/src/application/categoryMoves.ts) with
+    /// the op written here, so whichever comes second changes nothing
+    private static void MoveAnswers(JsonNode node)
+    {
+        foreach (var said in (node as JsonObject ?? new JsonObject()).Select(pair => pair.Value).OfType<JsonObject>())
+        {
+            if (said[AnswerKey] is not { } key) continue;
+            var moved = Moved(key);
+            if (!ReferenceEquals(moved, key)) said[AnswerKey] = moved;
+        }
     }
 
     private static JsonNode Moved(JsonNode node) =>
