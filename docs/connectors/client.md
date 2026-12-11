@@ -175,7 +175,15 @@ moves the frontier clears the count; a regular pass leaves it as it is. At
 two misses in a row the older history waits: no sync spends a run on it,
 the days stay on the row, and the result line says *older history before
 {date} waits: the session ends after one fetch* instead of *follows on the
-next sync*.
+next sync*. The card says it too, under the accounts, with *Fetch it at the
+next sync* (`setOlderFirst` → `backfill.first`, this device's row): the next
+sync — the one after the sign-in it needs — makes older passes only, from
+where they left off, and no regular pass: the last fetch stays, the waiting
+count stays, and the party ending the session after the first older pass is
+no failure (a sign-in refused at that first pass is, and the choice stays
+for the next sync). *Keep the next sync for new transactions* takes the
+choice back. Each such sync brings one capped chunk; the card keeps saying
+what still waits.
 
 A refusal is spoken in the connector's envelope: `session_expired`,
 `invalid_credentials`, `mfa_failed`, `consent_expired` and

@@ -40,10 +40,11 @@ import { usePendingLogins } from './pendingLogins';
 import type { PendingLogin } from './pendingLogins';
 import { ConnectionSheet } from './ConnectionSheet';
 import { JoinAccountSheet } from './JoinAccountSheet';
-import { olderAfter, olderLine, rangeLine } from './ConnectionReceiptsScreen';
+import { fmtDay, olderAfter, olderLine, rangeLine } from './ConnectionReceiptsScreen';
 import { RESULT_TTL_MS, resultStillFresh, useSyncActivity } from './syncActivity';
 import { ReportAsk } from './ReportAsk';
 import { ConnectionSyncCard } from './ConnectionSyncCard';
+import { olderHistoryWaits } from './connectorSync';
 import type { SyncReport } from './connectorSync';
 import { kindIcon, partyLogo, partyName } from './logos';
 import { errorKey } from './manifestForm';
@@ -555,6 +556,25 @@ export function ConnectionHub({
     );
   };
 
+  // the days stay on this device's row, said here rather than kept quiet: the person may spend a sync on them
+  const olderWaiting = (view: ConnectionView) => {
+    const backfill = view.device?.backfill;
+    if (!signedIn || !backfill || !olderHistoryWaits(backfill)) return null;
+    const date = fmtDay(backfill.until, lang);
+    return (
+      <div className="mt-2 pl-9" data-testid={`conn-older-${view.meta.id}`}>
+        <span className="block text-[11px] text-ink-4">{backfill.first ? t('conn.olderNextChosen', { date }) : t('conn.olderWaits', { date })}</span>
+        <button
+          data-testid={`conn-older-next-${view.meta.id}`}
+          onClick={() => void ops.setOlderFirst(view.meta.id, !backfill.first)}
+          className="m-tap mt-1 border-none bg-transparent p-0 text-left text-[12px] font-medium text-accent-deep"
+        >
+          {backfill.first ? t('conn.olderNextUndo') : t('conn.olderNext')}
+        </button>
+      </div>
+    );
+  };
+
   const renderCard = (view: ConnectionView) => {
     const manifest = catalogue.byId.get(view.meta.store);
     const kind = kindOf(view);
@@ -597,6 +617,7 @@ export function ConnectionHub({
           </button>
         </div>
         {kind === 'store' ? usedIn(view) : accountsOf(view)}
+        {olderWaiting(view)}
         {reportAsk(view)}
       </div>
     );

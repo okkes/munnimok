@@ -421,6 +421,36 @@ describe('#460 — older history after a partial pass', () => {
       expect((await backend.connectorConnGet(CONN))?.state).toBe('active');
     });
 
+    it('a sync the person spends on older history that waits asks older passes only, from where it left off: the last fetch and the waiting stay', async () => {
+      await repo.upsert('storeConn', 'feed', CONN, { fetchedOn: '2026-11-20' });
+      await signInAgain({ until: '2026-03-10', misses: 2, first: true });
+      const lastSyncAt = (await backend.connectorConnGet(CONN))?.lastSyncAt;
+      const sync = vi.spyOn(connectorApi, 'sync')
+        .mockResolvedValueOnce(outcome({ transactions: 200, complete: false, oldest: '2025-11-02' }))
+        .mockRejectedValueOnce(ended());
+
+      const report = await syncConnection(backend, repo, CONN);
+
+      expect(sync.mock.calls.map((c) => c[1])).toEqual([
+        { connectionId: CONN, bundle: 'sb_v1.again', until: '2026-03-10' },
+        { connectionId: CONN, bundle: 'sb_v1.again', until: '2025-11-02' },
+      ]);
+      expect(report).toMatchObject({ status: 'ok', transactions: 200, olderPending: false, olderWaits: '2025-11-02' });
+      const row = await backend.connectorConnGet(CONN);
+      expect(row?.backfill).toEqual({ until: '2025-11-02', misses: 2 });
+      expect(row?.state).toBe('needs_reauth');
+      expect(row?.lastSyncAt).toBe(lastSyncAt);
+      expect((await backend.allRows('storeConn')).find((c) => c.id === CONN)?.fetchedOn).toBe('2026-11-20');
+    });
+
+    it('a sign-in refused at that first older pass is the sync’s to speak, and the person’s choice stays for the next one', async () => {
+      await signInAgain({ until: '2026-03-10', misses: 2, first: true });
+      vi.spyOn(connectorApi, 'sync').mockRejectedValueOnce(ended());
+
+      expect((await syncConnection(backend, repo, CONN)).status).toBe('signin');
+      expect((await backend.connectorConnGet(CONN))?.backfill).toEqual({ until: '2026-03-10', misses: 2, first: true });
+    });
+
     it('an older pass that moves the frontier clears the misses', async () => {
       await signInAgain({ until: '2026-03-10', misses: 1 });
       vi.spyOn(connectorApi, 'sync')
