@@ -2,12 +2,12 @@
 import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
+import { OFFLINE_TEST_SPACE, USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
 import { DEMO_SPACE_ID, isoDaysAgo } from '@/db/seed';
 import { HlcClock } from '@/sync/hlc';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
-import { MunniDB } from '@/db/schema';
+import { MunniDB, identityDbName } from '@/db/schema';
 import { eventScopeId, eventSpaceId, eventSplitId } from '@/domain/eventIds';
 import { eventListUnits, unitsByDay } from './EventDetailScreen';
 import { saveEvent, shareEvent } from '@/application/eventStore';
@@ -621,6 +621,32 @@ describe('Events (demo identity)', () => {
     expect(lines).toContain(`${DEMO_SPACE_ID}:eventUnshare:Lake weekend:Demo`);
     expect(lines).toContain(`${eventScopeId('ev-lake')}:eventUnshare:Lake weekend:Demo`);
     check.close();
+  }, 30_000);
+
+  it('in an offline profile an event is shared and taken out again, nothing waiting for a network', async () => {
+    const identity = await seedOfflineProfile(async (repo) => {
+      await repo.upsert('space', 's-family', 's-family', { name: 'Family', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+      await saveEvent(repo, OFFLINE_TEST_SPACE, 'ev-dunes', { name: 'Dune walk' });
+      await repo.store.metaPut('activeSpaceId', OFFLINE_TEST_SPACE);
+    });
+    renderApp('/events/ev-dunes', { identity });
+    fireEvent.click(await screen.findByTestId('eventdetail-share'));
+    fireEvent.click(await screen.findByTestId('eventshare-space-s-family'));
+    fireEvent.click(screen.getByTestId('eventshare-confirm'));
+    await waitFor(() => expect(screen.getByTestId('eventdetail-space-s-family').textContent).toBe('Family'));
+
+    fireEvent.click(screen.getByTestId('eventdetail-edit'));
+    const red = await screen.findByTestId('eventform-delete');
+    await waitFor(() => expect(red.textContent).toBe('Remove from Personal'));
+    fireEvent.click(red);
+    fireEvent.click(red);
+    await screen.findByTestId('screen-events');
+    await waitFor(() => expect(screen.queryByTestId('event-card-ev-dunes')).toBeNull());
+    const db = new MunniDB(identityDbName(`offline_${identity.kind === 'offline' ? identity.profileId : ''}`));
+    await waitFor(async () => expect((await db.eventSpaces.get(eventSpaceId('ev-dunes', OFFLINE_TEST_SPACE)))?.deleted).toBe(1));
+    expect((await db.eventSpaces.get(eventSpaceId('ev-dunes', 's-family')))?.deleted).toBe(0);
+    expect((await db.eventInfos.get('ev-dunes'))?.deleted).toBe(0);
+    db.close();
   }, 30_000);
 
   it('signed in, the event’s controls follow the role in its spaces: a reader sees none, a writer of another of its spaces may change it but adds no payment here and takes it out of no space they only read', async () => {
