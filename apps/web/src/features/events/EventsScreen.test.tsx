@@ -1104,7 +1104,7 @@ describe('another space’s payment in a shared event opens read-only (demo iden
         description: 'Card payment at the harbour',
         category: { nameKey: 'cat.restaurants', icon: 'room-service-outline' },
         notes: 'Split with the neighbours',
-        receipts: [{ merchant: 'Harbour cafe', date: isoDaysAgo(2), totalCents: 2_500, items: [{ name: 'Fish soup', qty: 2, cents: 1_800 }, { name: 'Lemonade', cents: 700 }], fileIds: [PICTURE] }],
+        receipts: [{ merchant: 'Harbour cafe', date: isoDaysAgo(2), totalCents: 2_500, items: [{ name: 'Fish soup', qty: 2, cents: 1_800 }, { name: 'Lemonade', cents: 700 }, { name: 'Mussels', qty: 0.5, unit: 'kg', cents: 0 }], fileIds: [PICTURE] }],
         reimbursements: [{ label: 'Neighbours pay back', cents: 1_000, date: isoDaysAgo(1) }],
       },
     });
@@ -1128,7 +1128,8 @@ describe('another space’s payment in a shared event opens read-only (demo iden
     expect(screen.getByTestId('eventpay-description').textContent).toContain('Card payment at the harbour');
     expect(screen.getByTestId('eventpay-notes').textContent).toBe('Split with the neighbours');
     expect(screen.getByTestId('eventpay-receipt-0').textContent).toContain('Harbour cafe');
-    expect(screen.getByTestId('eventpay-receipt-0-item-0').textContent).toMatch(/Fish soup×2€18[.,]00/);
+    expect(screen.getByTestId('eventpay-receipt-0-item-0').textContent).toMatch(/Fish soup2×€18[.,]00/);
+    expect(screen.getByTestId('eventpay-receipt-0-item-2').textContent).toMatch(/Mussels0[.,]5 kg/);
     expect(screen.getByTestId('eventpay-reimb-0').textContent).toMatch(/Neighbours pay back.*\+€10[.,]00/);
     // nothing on it opens another payment, a receipt or an editor: only the way back and the picture
     const pressable = [...page.querySelectorAll('button, a, input, textarea, select')].map((control) => control.getAttribute('data-testid'));

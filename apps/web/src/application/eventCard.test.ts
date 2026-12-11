@@ -60,7 +60,7 @@ async function device(options: { readOnly?: readonly string[] } = {}) {
   await seed.upsert('transaction', FEED, 'tx-refund', { accountId: 'acct-joint', date: '2026-07-03', amountCents: 1_000, currency: 'EUR', merchant: 'Refund from Sam', needsReview: 0 });
   await seed.upsert('receipt', HOME, 'rc-boat', {
     source: 'mock-store-simple', merchant: 'Lake kiosk', date: '2026-07-01', totalCents: 4_200, imageId: 'rf-photo',
-    items: [{ name: 'Boat hour', qty: 2, totalCents: 4_000 }, { name: 'Life vest', totalCents: 200 }],
+    items: [{ name: 'Boat hour', qty: 2, totalCents: 4_000 }, { name: 'Life vest', totalCents: 200 }, { name: 'Cherries', qty: 0.4, unit: 'kg', totalCents: 0 }],
     documents: [{ kind: 'invoice', mime: 'application/pdf', fileId: 'rf-invoice' }],
   });
   await seed.upsert('receiptFile', HOME, 'rf-photo', { ownerId: 'rc-boat', dataUrl: PHOTO });
@@ -103,7 +103,7 @@ describe('the card: what the other spaces of a shared event read of a payment', 
           merchant: 'Lake kiosk',
           date: '2026-07-01',
           totalCents: 4_200,
-          items: [{ name: 'Boat hour', qty: 2, cents: 4_000 }, { name: 'Life vest', cents: 200 }],
+          items: [{ name: 'Boat hour', qty: 2, cents: 4_000 }, { name: 'Life vest', cents: 200 }, { name: 'Cherries', qty: 0.4, unit: 'kg', cents: 0 }],
           fileIds: [PICTURE],
         },
       ],
