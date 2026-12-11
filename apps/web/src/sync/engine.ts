@@ -8,7 +8,7 @@ import { ENTITY_NAMES } from '@/db/types';
 import type { EntityName, OutboxRow } from '@/db/types';
 import type { Repo } from '@/db/repo';
 import type { SyncBackend } from './backend';
-import { SPACE_DELETED, SyncHttpError, isLostConnection } from './backend';
+import { SPACE_DELETED, SPACE_UNBORN, SyncHttpError, isLostConnection } from './backend';
 import { cursorKey, drainPull, snapshotKey } from './drain';
 import { dropUnstamped, unstampWrites } from './merge';
 import type { SyncEnvelope } from './merge';
@@ -16,16 +16,15 @@ import { followReadableFrom } from './readableFrom';
 import { followFeedAttention } from './feedAttention';
 import { noteUnsavedUndone } from './spaceAccess';
 import type { SpaceAccess } from './spaceAccess';
+import { parkedKey, purgeSpaceData, undoKey } from './purge';
+import { heldScopeIds, scopesLast } from './scopes';
 
 /** answers that mean "not now", never "broken": the server's pause and the gateway's own errors */
 export const TRANSIENT_STATUSES: ReadonlySet<number> = new Set([429, 502, 503, 504]);
 import { publishConnectorFrame } from '@/features/connectors/events';
 
-const parkedKey = (spaceId: string) => `parkedOps_${spaceId}`;
 /** #306: durable per-identity eviction tombstone — mirrored in swSync.ts */
 const evictedKey = (spaceId: string) => `evictedSpace_${spaceId}`;
-/** #505: rows whose own writes were undone, waiting for the pull that lays the server's values back */
-const undoKey = (spaceId: string) => `undoPending_${spaceId}`;
 const KNOWN_ENTITIES: ReadonlySet<string> = new Set(ENTITY_NAMES);
 /** "entity:id" — entity names carry no colon, ids may */
 const splitRowKey = (key: string): [EntityName, string] => {
@@ -310,12 +309,14 @@ export class SyncEngine {
       await followFeedAttention(this.store, heads);
       const serverSpaces = heads.map((h) => h.spaceId);
       const headOf = new Map(heads.map((h) => [h.spaceId, h.latestSeq]));
-      const spaceIds = [...new Set([...spaces.map((s) => s.id), ...outboxSpaces, ...serverSpaces])];
+      const spaceRows = new Set((await this.store.allRows('space')).map((s) => s.id));
+      const spaceIds = scopesLast([...new Set([...spaces.map((s) => s.id), ...outboxSpaces, ...serverSpaces])], spaceRows);
       round.setAttribute('sync.spaces', spaceIds.length);
       const firstError = await this.syncEach(spaceIds, new Set(serverSpaces), headOf, round);
       if (this.stopped) return;
       await this.purgeDeletedSpaces(new Set(serverSpaces));
       await this.purgeOrphanFeeds(serverSpaces);
+      await this.purgeOrphanScopes(serverSpaces);
       if (firstError) throw firstError;
       await this.store.metaPut(LAST_SYNC_KEY, Date.now());
       this.roundOk = true;
@@ -412,7 +413,7 @@ export class SyncEngine {
   }
 
   /** what leaves for a space before its pull; a 403 on the push means write access is gone */
-  private async pushPhase(spaceId: string, round?: Span): Promise<{ queued: number; writeDenied: boolean }> {
+  private async pushPhase(spaceId: string, round?: Span): Promise<{ queued: number; writeDenied: boolean; unborn?: boolean }> {
     if (this.access?.isReadOnly(spaceId)) {
       // #505: no push leaves for a space this identity only reads; what is still queued can never land: undone here, said once
       await this.undoUnsaved(spaceId);
@@ -422,6 +423,8 @@ export class SyncEngine {
     try {
       return { queued: await this.pushOutbox(spaceId, round), writeDenied: false };
     } catch (err) {
+      // a scope's link names a space the server has not seen yet: the queue waits for the round that brings it
+      if (err instanceof SyncHttpError && err.status === 409 && err.reason === SPACE_UNBORN) return { queued: 0, writeDenied: false, unborn: true };
       if (!(err instanceof SyncHttpError) || err.status !== 403) throw err;
       return { queued: 0, writeDenied: true };
     }
@@ -433,7 +436,9 @@ export class SyncEngine {
     try {
       // #306: a push-403 alone is AMBIGUOUS (a reader may pull but never push): the pull judges, success = read-only member,
       // a denied pull = true eviction; treating every push-403 as one looped: purge, then the pull resurrected the space
-      const { queued, writeDenied } = await this.pushPhase(spaceId, round);
+      const { queued, writeDenied, unborn } = await this.pushPhase(spaceId, round);
+      // a scope the server may not hold yet refuses its pull, and a refused pull would purge the queue that births it
+      if (unborn) return;
 
       // an undo waits for the server's values from the START, never the cursor: another tab or the worker may stamp it past them
       const undoing = !!(await this.store.metaGet(undoKey(spaceId)));
@@ -596,26 +601,25 @@ export class SyncEngine {
     for (const id of orphans) await this.purgeSpace(id);
   }
 
+  // an event's scope is read while a space that links it is this identity's: once the heads stop naming it, its rows go.
+  // A scope this round's own push gave birth to is not in the heads read at its start, so absence is asked twice
+  private async purgeOrphanScopes(serverSpaces: readonly string[]): Promise<void> {
+    const named = new Set(serverSpaces);
+    const queued = new Set(await this.store.outboxSpaceIds());
+    const candidates = (await heldScopeIds(this.store)).filter((id) => !named.has(id) && !queued.has(id));
+    if (candidates.length === 0) return;
+    let again: Set<string>;
+    try {
+      again = new Set((await this.backend.heads()).map((h) => h.spaceId));
+    } catch {
+      return; // the next round asks again
+    }
+    const stillQueued = new Set(await this.store.outboxSpaceIds());
+    for (const id of candidates) if (!again.has(id) && !stillQueued.has(id)) await this.purgeSpace(id);
+  }
+
   /** membership revoked (403) or explicitly left: remove all local data of the space */
   async purgeSpace(spaceId: string): Promise<void> {
-    // must list EVERY space-scoped entity: a shorter list left receipts, budgets, goals & co. behind as ghosts
-    const scoped = [
-      'account', 'category', 'transaction', 'txMeta', 'accountLink',
-      'recurring', 'recurringDismiss', 'budget', 'event', 'goal', 'goalContribution',
-      'receipt', 'receiptLink', 'receiptFile', 'storeConn', 'storeConnLink',
-      'holding', 'lot', 'insightDismiss', 'plan', 'planSubject', 'activity',
-    ] as const;
-    await this.store.transact(['space', ...scoped, 'outbox', 'meta'], async () => {
-      await this.store.deleteRow('space', spaceId);
-      for (const entity of scoped) {
-        await this.store.deleteBySpace(entity, spaceId);
-      }
-      await this.store.outboxDeleteBySpace(spaceId);
-      await this.store.metaDelete(cursorKey(spaceId));
-      await this.store.metaDelete(snapshotKey(spaceId));
-      // #306: parked ops die with the space (re-offered, they cost a 403 POST per boot); the eviction tombstone survives the purge
-      await this.store.metaDelete(parkedKey(spaceId));
-      await this.store.metaDelete(undoKey(spaceId));
-    });
+    await purgeSpaceData(this.store, spaceId);
   }
 }

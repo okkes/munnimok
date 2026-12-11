@@ -3,7 +3,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import type { SplitSummary } from '@/application/splitsApi';
-import type { EventRow } from '@/db/types';
+import type { LegacyEventRow } from '@/db/types';
 import { useQuery } from '@/db/useQuery';
 import { fmtCents } from '@/lib/money';
 import { Icon } from '@/ui/Icon';
@@ -33,7 +33,7 @@ export function SplitEventSummary({ eventId }: Readonly<{ eventId: string }>) {
       const mine = splits.find((candidate) => candidate.id === boundTo) ?? null;
       setSplit(mine);
       const detail = mine && event ? await api.get(mine.id) : null;
-      const open = detail && detail !== 'gone' ? (await eventSuggestions(store, mine?.id ?? '', [event as EventRow], detail.entries)).toSplit.length : 0;
+      const open = detail && detail !== 'gone' ? (await eventSuggestions(store, mine?.id ?? '', [event as LegacyEventRow], detail.entries)).toSplit.length : 0;
       if (!stale) setPending(open);
     })();
     return () => {

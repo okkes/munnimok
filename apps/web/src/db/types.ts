@@ -459,7 +459,9 @@ export interface BudgetRow extends SyncEnvelope {
   active: 0 | 1;
 }
 
-/** groups transactions around a real-world happening to answer what it truly cost; archiving is manual */
+/** groups transactions around a real-world happening to answer what it truly cost; archiving is manual.
+ *  The `eventInfo` row: it lives in the event's own scope (`spaceId` = `eventScopeId(id)`), which spaces reach
+ *  through `eventSpace` rows */
 export interface EventRow extends SyncEnvelope {
   id: string;
   spaceId: string;
@@ -476,11 +478,72 @@ export interface EventRow extends SyncEnvelope {
   to?: string;
   budgetCents?: number;
   archived?: 0 | 1;
-  /** #538: the split this event belongs to — the event's own fact, so whoever shares the space shares the bond;
-   *  several events may name one split */
+}
+
+/** an event as a row of one space (the `event` entity): moved into scopes once, kept for its tombstones and old ops */
+export interface LegacyEventRow extends EventRow {
+  /** the split this event belonged to */
   splitId?: string | null;
-  /** #538: payments the person said to ignore when munni compares the event with its split */
+  /** payments the person said to ignore when munni compares the event with its split */
   splitSkips?: string[];
+}
+
+/** "the event is in this space": one row per (event, space), in the event's scope */
+export interface EventSpaceRow extends SyncEnvelope {
+  id: string;
+  spaceId: string;
+  eventId: string;
+  linkedSpaceId: string;
+  /** the space's name as the link was written, for members of the other spaces */
+  spaceName?: string;
+  by?: string;
+}
+
+/** a space's claim of one unit of a payment in a shared event; `card` is what the other spaces' members see */
+export interface EventTxRow extends SyncEnvelope {
+  id: string;
+  spaceId: string;
+  eventId: string;
+  txId: string;
+  /** absolute cents "#" index among the payment's units of that amount */
+  key: string;
+  claimSpaceId: string;
+  /** the feed of a bank payment, else the space of the row */
+  home: string;
+  txAbsCents: number;
+  absCents: number;
+  /** when the unit was attached, written once */
+  at: string;
+  title: string;
+  date: string;
+  amountCents: number;
+  currency: string;
+  txType: string;
+  spentCents: number;
+  receivedCents: number;
+  card?: Record<string, unknown> | null;
+}
+
+/** a receipt picture of a claimed payment, copied into the scope */
+export interface EventFileRow extends SyncEnvelope {
+  id: string;
+  spaceId: string;
+  eventId: string;
+  claimId: string;
+  dataUrl: string;
+}
+
+/** an event's Splitser event, in the event's scope so every space of the event shares it */
+export interface EventSplitRow extends SyncEnvelope {
+  id: string;
+  spaceId: string;
+  eventId: string;
+  splitId: string;
+  /** the Splitser event's name, for a member who is not in it */
+  name?: string;
+  by?: string;
+  /** payments the person said to ignore when munni compares the event with this split */
+  skips?: string[];
 }
 
 // a goal partitions the space's savings balance into named envelopes: no money moves, no transactions link;
@@ -951,7 +1014,12 @@ export type EntityName =
   | 'insightDismiss'
   | 'plan'
   | 'planSubject'
-  | 'activity';
+  | 'activity'
+  | 'eventInfo'
+  | 'eventSpace'
+  | 'eventTx'
+  | 'eventFile'
+  | 'eventSplit';
 
 // every entity this build knows: the sync engine skips ops of any other
 // (an older device may push retired ones, a server log replays them)
@@ -980,6 +1048,11 @@ export const ENTITY_NAMES: readonly EntityName[] = [
   'plan',
   'planSubject',
   'activity',
+  'eventInfo',
+  'eventSpace',
+  'eventTx',
+  'eventFile',
+  'eventSplit',
 ];
 
 export interface EntityRowMap {
@@ -993,7 +1066,7 @@ export interface EntityRowMap {
   recurringDismiss: RecurringDismissRow;
   txSeen: TxSeenRow;
   budget: BudgetRow;
-  event: EventRow;
+  event: LegacyEventRow;
   goal: GoalRow;
   goalContribution: GoalContributionRow;
   receipt: ReceiptRow;
@@ -1007,4 +1080,9 @@ export interface EntityRowMap {
   plan: PlanRow;
   planSubject: PlanSubjectRow;
   activity: ActivityRow;
+  eventInfo: EventRow;
+  eventSpace: EventSpaceRow;
+  eventTx: EventTxRow;
+  eventFile: EventFileRow;
+  eventSplit: EventSplitRow;
 }
