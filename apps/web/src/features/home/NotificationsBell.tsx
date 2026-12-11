@@ -139,6 +139,8 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string; bare?: Tra
   accountJoin: { key: 'act.accountJoin', icon: 'bank-plus' },
   accountDisconnect: { key: 'act.accountDisconnect', icon: 'bank-minus' },
   importRollback: { key: 'act.importRollback', icon: 'file-undo' },
+  importOlder: { key: 'act.importOlder', icon: 'history', bare: 'act.importOlderBare' },
+  importApart: { key: 'act.importApart', icon: 'call-split', bare: 'act.importApartBare' },
   trendGraphAdd: { key: 'act.trendGraphAdd', icon: 'chart-bar' },
   trendGraphEdit: { key: 'act.trendGraphEdit', icon: 'chart-bar' },
   trendGraphRemove: { key: 'act.trendGraphRemove', icon: 'chart-bar' },

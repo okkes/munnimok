@@ -97,6 +97,10 @@ export interface AccountRow extends SyncEnvelope {
   defaultFor?: 'saving' | 'debtPayment' | 'investment' | 'transfer' | 'cash' | 'funding';
   /** newest transaction date an imported statement covered (yyyy-mm-dd): not the same as when it was imported */
   dataThroughDate?: string;
+  /** a statement account the person keeps apart from the bank-fed account of the same IBAN: never offered for a merge */
+  keptApart?: 0 | 1;
+  /** on a bank-fed account: what the last statement file for it did, asked again with this one preselected */
+  fileChoice?: 'older' | 'apart';
   // #240 r3: raw rows the last bank fetch returned / could not store (no reference/date);
   // 0 received = the bank returned nothing
   lastFetchReceived?: number;

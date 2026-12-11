@@ -20,8 +20,13 @@ export function apiFeedGateway(): FeedGateway {
 
 /** ownership source of truth */
 export async function fetchMyFeedIds(): Promise<ReadonlySet<string>> {
+  return (await fetchKnownFeedIds()) ?? new Set();
+}
+
+/** the same list, or undefined when the server gave none: a question that hangs on it must not read "holds nothing" */
+export async function fetchKnownFeedIds(): Promise<ReadonlySet<string> | undefined> {
   const res = await apiFetch('/me/feeds');
-  if (!res.ok) return new Set();
+  if (!res.ok) return undefined;
   const feeds = (await res.json()) as { feedSpaceId: string }[];
   return new Set(feeds.map((f) => f.feedSpaceId));
 }
