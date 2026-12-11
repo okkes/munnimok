@@ -304,10 +304,25 @@ async function passOnce(storage: StorageBackend, row: ConnectorConnRow, bundle: 
   return { ingested: answer.outcome.ingested, partial: answer.outcome.complete === false, oldest: answer.outcome.oldest, window };
 }
 
-async function land(storage: StorageBackend, row: ConnectorConnRow, bundle: string, options: SyncOptions): Promise<Landed> {
+interface Arrived {
+  landed: Landed;
+  /** what a resumed pass over older history brought before the regular pass */
+  carried: IngestedCounts[];
+  backfill: ConnectorBackfill | undefined;
+}
+
+// a resumed job over older history is no regular pass: stamped as one, it moved the last fetch past days never asked for
+async function land(storage: StorageBackend, row: ConnectorConnRow, bundle: string, options: SyncOptions): Promise<Arrived> {
   const resumed = await resumePending(storage, row, bundle, options);
-  if (resumed) return resumed;
-  return passOnce(storage, row, bundle, { since: sinceFor(row, await metaOf(storage, row.id)) }, options);
+  if (resumed && ('asked' in resumed || resumed.window.until === undefined)) return { landed: resumed, carried: [], backfill: row.backfill };
+  let backfill = row.backfill;
+  if (resumed) {
+    backfill = nextBackfill(backfill, resumed.window, resumed);
+    await patchRow(storage, row.id, { backfill });
+  }
+  const current = (await readBundle(storage, row.id)) ?? bundle;
+  const landed = await passOnce(storage, row, current, { since: sinceFor(row, await metaOf(storage, row.id)) }, options);
+  return { landed, carried: resumed?.ingested ? [resumed.ingested] : [], backfill };
 }
 
 const lowest = (a: string, b: string): string => (a < b ? a : b);
@@ -378,18 +393,18 @@ const sum = (counts: IngestedCounts[], key: 'receipts' | 'accounts' | 'transacti
 
 async function run(storage: StorageBackend, repo: Repo, row: ConnectorConnRow, bundle: string, options: SyncOptions): Promise<SyncReport> {
   try {
-    const landed = await land(storage, row, bundle, options);
+    const { landed, carried, backfill: before } = await land(storage, row, bundle, options);
     if ('asked' in landed) {
       await patchRow(storage, row.id, { lastError: undefined });
       return { ...empty(), status: 'asking', jobId: landed.asked.jobId };
     }
-    const backfill = nextBackfill(row.backfill, landed.window, landed);
+    const backfill = nextBackfill(before, landed.window, landed);
     const at = new Date().toISOString();
     await patchRow(storage, row.id, { state: 'active', lastSyncAt: at, lastError: undefined, backfill });
     await noteFetched(storage, repo, row.id, at);
     const older = await fetchOlder(storage, row, backfill, options);
     if (older.asked) return { ...empty(), status: 'asking', jobId: older.asked.jobId };
-    const counts = [...(landed.ingested ? [landed.ingested] : []), ...older.ingested];
+    const counts = [...carried, ...(landed.ingested ? [landed.ingested] : []), ...older.ingested];
     const matched = await landAndMatch(storage, repo, options.engine, row.id);
     return {
       ...empty(),

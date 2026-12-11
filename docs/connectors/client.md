@@ -142,7 +142,9 @@ them at once: pass after pass with `until = oldest` (the frontier day is
 asked again; a cap can cut a day in half), each one relay sync and,
 when it outruns its window, a job collected with that same window
 (`pendingJob.until`), until a pass comes back whole or reaches no
-further. The hub's line reads *Fetching older history… (date so far)*
+further. Such a job a device left uncollected is resumed at the next sync
+and moves the backfill like any older pass; that sync still makes its
+regular pass, and only the regular pass moves the last fetch. The hub's line reads *Fetching older history… (date so far)*
 meanwhile. These passes run while the person is there — attended, so the
 party's unattended budget never sees them — and at most ten a sync (the
 relay's per-person budget is sixty an hour); a cap, the party's pause or
