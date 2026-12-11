@@ -222,6 +222,8 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     await Munni.Api.Accounts.FeedReadCapFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // every event leaves the space it was a row of for a scope of its own that the space links, once per database
     await Munni.Api.Events.EventScopeFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
+    // the reader's answers leave a receipt's lines and its line names for one answer per line, once per database
+    await ReceiptLineCatsFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
 }
 
 // the caller's address, from the environment's own proxy only (TrustedProxies), before anything reads it
