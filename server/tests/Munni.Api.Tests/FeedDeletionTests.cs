@@ -115,6 +115,55 @@ public class FeedDeletionTests : IClassFixture<FeedsApiFactory>
         Assert.False(await verifyDb.SpaceAccountLinks.AnyAsync(l => l.FeedSpaceId == feed && l.AttachedBy == aliceId));
     }
 
+    // q8: one of two holders disconnects for themselves only; the sheet asked /me/feeds which of the two would happen
+    [Fact]
+    public async Task A_co_owner_who_deletes_the_joint_account_removes_only_their_own_part_and_the_space_keeps_showing_it()
+    {
+        var iban = $"NL{Random.Shared.Next(10, 99)}JNT{Random.Shared.Next(1000000, 9999999)}00";
+        var feed = ImportIds.FeedSpaceId(iban);
+        var accountId = ImportIds.AccountId(iban);
+        var spaceId = $"space_{Guid.NewGuid():N}";
+        var aliceSub = $"alice_{Guid.NewGuid():N}";
+        var bobSub = $"bob_{Guid.NewGuid():N}";
+        var alice = ClientFor(aliceSub);
+        var bob = ClientFor(bobSub);
+        await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, iban));
+        await alice.PostAsJsonAsync($"/sync/{feed}/push", new PushRequest("dev1", [Op(feed, "account", accountId), Op(feed, "transaction", ImportIds.TransactionId(iban, "REF-J"))]));
+        await alice.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("dev1", [Op(spaceId, "space", spaceId)]));
+        await alice.PostAsJsonAsync($"/spaces/{spaceId}/accounts", new AttachAccountRequest(feed, accountId, "2026-01-01"));
+        Assert.False(Assert.Single((await alice.GetFromJsonAsync<List<MyFeedDto>>("/me/feeds"))!, f => f.FeedSpaceId == feed).OthersHold);
+
+        await bob.GetAsync("/me/spaces");
+        var aliceId = await UserIdAsync(aliceSub);
+        var bobId = await UserIdAsync(bobSub);
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.FeedOwners.Add(new FeedOwner { FeedSpaceId = feed, UserId = bobId });
+            db.AccountSources.Add(AccountSourceBook.New(feed, accountId, aliceId, "ing-nl", "conn-alice", (SourceKinds.MunniAgent, SourceProofs.Verified)));
+            db.AccountSources.Add(AccountSourceBook.New(feed, accountId, bobId, "ing-nl", "conn-bob", (SourceKinds.MunniAgent, SourceProofs.Verified)));
+            await db.SaveChangesAsync();
+        }
+        Assert.True(Assert.Single((await alice.GetFromJsonAsync<List<MyFeedDto>>("/me/feeds"))!, f => f.FeedSpaceId == feed).OthersHold);
+        Assert.True(Assert.Single((await bob.GetFromJsonAsync<List<MyFeedDto>>("/me/feeds"))!, f => f.FeedSpaceId == feed).OthersHold);
+
+        var result = await (await alice.DeleteAsync($"/me/feeds/{feed}")).Content.ReadFromJsonAsync<FeedDeletionResult>();
+        Assert.False(result!.Erased);
+
+        using var verify = _factory.Services.CreateScope();
+        var verifyDb = verify.ServiceProvider.GetRequiredService<AppDbContext>();
+        // the space keeps the account, now under the holder who stays; its mirror is not taken out of the space
+        Assert.Equal(bobId, (await verifyDb.SpaceAccountLinks.SingleAsync(l => l.FeedSpaceId == feed && l.SpaceId == spaceId)).AttachedBy);
+        Assert.False(await verifyDb.SyncOps.AnyAsync(o => o.SpaceId == spaceId && o.Entity == "accountLink" && o.Deleted));
+        Assert.True(await verifyDb.EntityRows.AnyAsync(r => r.SpaceId == feed && r.Entity == "transaction"));
+        var sources = await verifyDb.AccountSources.Where(s => s.FeedSpaceId == feed && s.Provider == "ing-nl").ToListAsync();
+        Assert.Equal(SourceRoles.Retired, sources.Single(s => s.UserId == aliceId).Role);
+        Assert.NotEqual(SourceRoles.Retired, sources.Single(s => s.UserId == bobId).Role);
+        // the one left holds it alone: deleting it now would erase it
+        Assert.False(Assert.Single((await bob.GetFromJsonAsync<List<MyFeedDto>>("/me/feeds"))!, f => f.FeedSpaceId == feed).OthersHold);
+        Assert.DoesNotContain((await alice.GetFromJsonAsync<List<MyFeedDto>>("/me/feeds"))!, f => f.FeedSpaceId == feed);
+    }
+
     [Fact]
     public async Task A_stranger_cannot_delete_someone_elses_account()
     {

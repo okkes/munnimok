@@ -24,7 +24,8 @@ public sealed record AccountLinkDto(
     string Type,
     bool Archived,
     string? AttachedByName = null);
-public sealed record MyFeedDto(string FeedSpaceId, string AccountRef);
+/// OthersHold: someone else still covers the account, so deleting it removes only the caller's own connection
+public sealed record MyFeedDto(string FeedSpaceId, string AccountRef, bool OthersHold = false);
 
 /// the ONLY way a feed space is born (closes deterministic-id squatting, security S1);
 /// attachments derive members' read access
@@ -94,18 +95,12 @@ public static class AccountEndpoints
     private static async Task<IResult> MyFeeds(AppDbContext db, HttpContext http)
     {
         var me = http.GetUserId();
-        var feeds = await db.FeedSpaces.Where(f => f.OwnerUserId == me)
-            .Select(f => new MyFeedDto(f.Id, f.AccountRef))
-            .ToListAsync();
         // #240: co-owned feeds are MINE too — the client sorts everything
         // in this list under "assets", never "shared with me"; a capped holding is read-only, so it is not one of them
         var coOwnedIds = db.FeedOwners.Where(o => o.UserId == me && o.ReadCapSeq == null).Select(o => o.FeedSpaceId);
-        var known = feeds.Select(f => f.FeedSpaceId).ToHashSet();
-        var coOwned = await db.FeedSpaces.Where(f => coOwnedIds.Contains(f.Id))
-            .Select(f => new MyFeedDto(f.Id, f.AccountRef))
-            .ToListAsync();
-        feeds.AddRange(coOwned.Where(f => !known.Contains(f.FeedSpaceId)));
-        return Results.Ok(feeds);
+        var feeds = await db.FeedSpaces.Where(f => f.OwnerUserId == me || coOwnedIds.Contains(f.Id)).ToListAsync();
+        var kept = await FeedDeletion.KeptByOthersAsync(db, feeds, me);
+        return Results.Ok(feeds.Select(f => new MyFeedDto(f.Id, f.AccountRef, kept.Contains(f.Id))).ToList());
     }
 
     private static async Task<IResult> ListLinks(string spaceId, AppDbContext db, HttpContext http)
