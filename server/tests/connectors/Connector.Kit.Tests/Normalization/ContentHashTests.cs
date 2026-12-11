@@ -138,6 +138,49 @@ public sealed class ContentHashTests
             ContentHash.Of(Make.Rcp(1_000, Make.Item("Kaas", 1_000) with { Quantity = 2m })));
     }
 
+    // pinned from before lines could name a product: the api derives its op id from the hash, so an older agent's
+    // receipt that hashed differently would be written again for every person
+    [Fact]
+    public void A_receipt_whose_lines_name_no_product_and_no_unit_hashes_as_it_always_did()
+    {
+        var receipt = Make.Rcp(1_000, Make.Item("Kaas", 600), Make.Item("Melk", 400) with { Quantity = 2m });
+
+        Assert.Equal(
+            "sha256:305bba739afaad144cbd884b4c06d1a5ed2882fffc6b87ff9a9d5d075a7d26a0", ContentHash.Of(receipt));
+    }
+
+    // the api writes a re-fetched receipt again only under a new hash: a line that learned its product must move it
+    [Theory]
+    [InlineData("product")]
+    [InlineData("other-product")]
+    [InlineData("unit")]
+    [InlineData("both")]
+    public void A_receipt_hash_moves_when_a_line_names_its_product_or_its_unit(string change)
+    {
+        var plain = Make.Item("Bananen", 239);
+        var named = plain with { ProductId = "p-1001" };
+        var receipt = Make.Rcp(239, named);
+
+        var changed = change switch
+        {
+            "product" => Make.Rcp(239, plain),
+            "other-product" => Make.Rcp(239, plain with { ProductId = "p-1002" }),
+            "unit" => Make.Rcp(239, named with { QuantityUnit = QuantityUnits.Kilogram }),
+            _ => Make.Rcp(239, plain with { QuantityUnit = QuantityUnits.Kilogram }),
+        };
+
+        Assert.NotEqual(ContentHash.Of(receipt), ContentHash.Of(changed));
+    }
+
+    [Fact]
+    public void A_product_id_cannot_pass_for_the_next_line_s_name()
+    {
+        var named = Make.Rcp(1_000, Make.Item("Kaas", 600) with { ProductId = "Melk" }, Make.Item("Brood", 400));
+        var renamed = Make.Rcp(1_000, Make.Item("Kaas", 600), Make.Item("Brood", 400) with { ProductId = "Melk" });
+
+        Assert.NotEqual(ContentHash.Of(named), ContentHash.Of(renamed));
+    }
+
     [Fact]
     public void A_receipt_hash_moves_when_items_are_reordered()
     {

@@ -46,6 +46,17 @@ public static class ContentHash
             parts.Add((item.Quantity ?? 0m).ToString(CultureInfo.InvariantCulture));
         }
 
+        // a tail only when a line names a product or a unit: a receipt from an agent that states neither keeps its old hash,
+        // and the item count above fixes the tail's length, so no shape can pass for another
+        if (receipt.Items.Any(item => item.ProductId is not null || item.QuantityUnit is not null))
+        {
+            foreach (var item in receipt.Items)
+            {
+                parts.Add(item.ProductId ?? string.Empty);
+                parts.Add(item.QuantityUnit ?? string.Empty);
+            }
+        }
+
         return Compute([.. parts]);
     }
 
