@@ -1293,6 +1293,7 @@ function BulkConfirmSection({
         <button
           data-testid="review-bulk-toggle"
           aria-label={t('review.alsoApply', { n: similar.length })}
+          aria-pressed={all}
           onClick={() => onChange(all ? new Set() : new Set(similar.map((s) => s.id)))}
           className={`m-tap flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
             all ? 'border-accent bg-accent text-white' : 'border-line bg-surface'
@@ -1330,6 +1331,7 @@ function BulkConfirmSection({
                 <button
                   data-testid={`review-bulk-${item.id}`}
                   aria-label={cleanBankText(item.merchant)}
+                  aria-pressed={checked}
                   onClick={() => toggleOne(item.id)}
                   className={`m-tap flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
                     checked ? 'border-accent bg-accent text-white' : 'border-line bg-surface'
@@ -1859,6 +1861,7 @@ export function ReviewScreen() {
     setEventPick(null);
     setNoteDraft(null);
     setDescExpanded(false);
+    setBulkSelected(new Set());
     setPartsAttention(false);
     setCounterRequired(false);
     setCatRequired(false);
@@ -1879,18 +1882,17 @@ export function ReviewScreen() {
   useEffect(() => {
     if (draft?.linkedAccountId) setCounterRequired(false);
   }, [draft?.linkedAccountId]);
-  // keyed on MEMBERSHIP, not array identity: the native SQL backend re-emits unchanged rows every sync cycle and
-  // an identity reset re-armed boxes the user had cleared; new arrivals join checked, unchecks survive only within
-  // the same card: a NEW card starts at select-all (#340)
+  // keyed on MEMBERSHIP, not array identity: the native SQL backend re-emits unchanged rows every sync cycle (#340);
+  // nothing is ticked until the person ticks it — a new card and a late arrival alike — and ticks hold only within
+  // the same card
   const similarKey = useMemo(() => similar.map((s) => s.id).sort((a, b) => a.localeCompare(b)).join(','), [similar]);
-  const prevSimilar = useRef<{ cardId: string | null; ids: ReadonlySet<string> }>({ cardId: null, ids: new Set() });
+  const prevSimilar = useRef<string | null>(null);
   useEffect(() => {
     const ids = similarKey ? similarKey.split(',') : [];
-    const prev = prevSimilar.current;
     const cardId = tx?.id ?? null;
-    prevSimilar.current = { cardId, ids: new Set(ids) };
-    const sameCard = prev.cardId === cardId;
-    setBulkSelected((sel) => new Set(ids.filter((id) => (sameCard && prev.ids.has(id) ? sel.has(id) : true))));
+    const sameCard = prevSimilar.current === cardId;
+    prevSimilar.current = cardId;
+    setBulkSelected((sel) => new Set(ids.filter((id) => sameCard && sel.has(id))));
   }, [similarKey, tx?.id]);
 
   // quick-creating the counterparty mid-review: the card stages title, currency, payment, due day and a monthly plan (#326)

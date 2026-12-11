@@ -164,6 +164,8 @@ describe('ReviewScreen confirm on a large feed (2026-10-09)', () => {
     const before = probe.snapshot();
     probe.marks.writes = 0;
 
+    // the siblings come unticked (#732): the bulk case ticks them all
+    if (bulk) fireEvent.click(await screen.findByTestId('review-bulk-toggle'));
     const t0 = performance.now();
     fireEvent.click(screen.getByTestId('review-confirm-btn'));
     // a bulk over every feed review row lands as ONE update (burst coalesced); the deck moves on to the demo seed's cards
