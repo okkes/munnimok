@@ -33,6 +33,7 @@ import { ReceiptFacts } from './ReceiptFacts';
 import { DuplicateNote, useDuplicateKeeper } from './ReceiptDuplicate';
 import { useFileByReceipt } from './useFileByReceipt';
 import { ReceiptBody, receiptTitle } from './ReceiptBody';
+import { filedLines } from './ReceiptItems';
 import type { StorageBackend } from '@/db/backend';
 
 // born: the space's own (a photo taken on a transaction); own: a scan seen without a link here;
@@ -70,6 +71,13 @@ const scanNotReadHere = (scope: ReceiptScope, receipt: { spaceId: string } | nul
 /** a receipt of the person's own has lines the reader may be asked about now; opening it asks nothing */
 const readerOwes = (receipt: (LineCatsOf & { source: string }) | null, mine: boolean, version: string | undefined, cats: Catalog): boolean =>
   !!receipt && mine && !!version && dueLines(receipt, { version, now: Date.now(), auto: false, offered: readerOffers(cats) }).length > 0;
+
+/** what the space filed the lines under: on the payment the screen was opened from, else the first one it is on */
+function filedHere(entry: ReceiptEntry | null | undefined, txs: readonly SpaceTx[] | undefined, contextTxId?: string): ReadonlyMap<number, string> | undefined {
+  const on = entry?.txIds ?? [];
+  const txId = contextTxId && on.includes(contextTxId) ? contextTxId : on[0];
+  return txId ? filedLines(entry?.picks?.[txId], entry?.data.items, txs?.find((tx) => tx.id === txId)) : undefined;
+}
 
 // from a space it carries the matching; from the connections hub it is the party's document as fetched,
 // with no linking (a space's business)
@@ -234,7 +242,13 @@ export function ReceiptScreen({
             {(dup === 'same' || dup === 'updated') && <DuplicateNote updated={dup === 'updated'} testId="receipt-dup-note" onClose={dropNote} />}
             {/* shared with the picker's peek; keyed so another receipt starts with its invoice sheet closed — each sibling's
                 key names it too, as a key two siblings share makes React duplicate or drop one */}
-            <ReceiptBody key={`body:${receipt.id}`} receipt={receipt} currency={currency} connectionName={connection?.displayName} />
+            <ReceiptBody
+              key={`body:${receipt.id}`}
+              receipt={receipt}
+              currency={currency}
+              connectionName={connection?.displayName}
+              chosen={filedHere(entry, txs, contextTxId)}
+            />
 
             {scope === 'space' && linkedTxs.length > 0 && (
               <div>

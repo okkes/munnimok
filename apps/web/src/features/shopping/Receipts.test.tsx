@@ -10,7 +10,7 @@ import type { ReceiptOps } from '@/application/receipts';
 import { lineMark } from '@/domain/receiptLineCats';
 import type { Lang } from '@/i18n';
 import { dataUrlBytes } from './PdfView';
-import { ReceiptItems, formatQty } from './ReceiptItems';
+import { ReceiptItems, filedLines, formatQty } from './ReceiptItems';
 import { clampZoom } from './ZoomFrame';
 
 // pdf.js is mocked: happy-dom has no canvas, and the viewer's shape is what is under test
@@ -1625,7 +1625,7 @@ describe('A receipt’s lines', () => {
     expect(forms('tr')).toEqual(['0,75 kg', '250 g', '1,5 l', '330 ml', '1 kg', '1,235 kg', '2×', '', '0,75', '']);
   });
 
-  it('a line’s category stands on a line of its own under its name, and its quantity beside the amount', async () => {
+  it('a line’s category stands on a line of its own under its name — the space’s pick over the reader’s answer — and its quantity beside the amount', async () => {
     const items: ReceiptItem[] = [
       { name: 'Crumb tart', totalCents: 1299 },
       { name: 'Chickpeas 400g', qty: 2, unitCents: 89, totalCents: 178 },
@@ -1636,9 +1636,14 @@ describe('A receipt’s lines', () => {
       '1': said(items[1], { s: 'cat', k: 'groceryVegetables' }),
       '2': said(items[2], { s: 'none' }),
     });
-    renderWithData(<ReceiptItems items={shownReceipt(receipt).items ?? []} currency="EUR" />);
+    // a pick naming a category this space does not have leaves the reader's answer standing
+    const chosen = new Map([
+      [0, 'sweets'],
+      [1, 'c-gone'],
+    ]);
+    renderWithData(<ReceiptItems items={shownReceipt(receipt).items ?? []} chosen={chosen} currency="EUR" />);
     const path = await screen.findByTestId('receipt-item-cat-0');
-    expect(path.textContent).toBe('Groceries › Snacks');
+    expect(path.textContent).toBe('Eating out › Treats');
     // under the name as a block of its own, never beside it however short both are
     expect(path.previousElementSibling?.textContent).toBe('Crumb tart');
     expect(path.className.split(' ')).toContain('flex');
@@ -1650,6 +1655,73 @@ describe('A receipt’s lines', () => {
     // no category: no empty second line
     expect(screen.getByTestId('receipt-item-2').querySelectorAll('[data-testid*="item-cat"], [data-testid*="item-spread"]')).toHaveLength(0);
   });
+
+  it('what a space filed stands for its lines only while the payment still holds what the picks placed', () => {
+    const items: ReceiptItem[] = [
+      { name: 'Crumb tart', totalCents: 1299 },
+      { name: 'Tea', totalCents: 199 },
+    ];
+    const picks = [{ line: 0, catId: 'sweets', amountCents: 1299 }];
+    const filed = { amountCents: -1498, catId: 'groceries', cats: [{ catId: 'sweets', amountCents: 1299 }, { catId: 'groceries', amountCents: 199 }] };
+    expect(filedLines(picks, items, filed)).toEqual(new Map([[0, 'sweets']]));
+    // moved to one category by hand: the lines read the reader's answers again, as Apply categories opens with them
+    expect(filedLines(picks, items, { amountCents: -1498, catId: 'groceries' })).toBeUndefined();
+    expect(filedLines(picks, items, undefined)).toBeUndefined();
+    expect(filedLines(undefined, items, filed)).toBeUndefined();
+  });
+
+  it('the space’s pick shows on the transaction’s card, on the receipt’s screen and in its look from the picker; outside the space the reader’s answer', async () => {
+    const RCP = 'rcp2:ah:demo_conn_ah:lines';
+    const items: ReceiptItem[] = [
+      { name: 'Crumb tart', totalCents: 1299 },
+      { name: 'Chickpeas 400g', qty: 2, unitCents: 89, totalCents: 178 },
+      { name: 'Tart bonus', totalCents: -100, kind: 'discount' },
+    ];
+    const lineCats = {
+      '0': said(items[0], { s: 'cat', k: 'grocerySnacks' }),
+      '1': said(items[1], { s: 'cat', k: 'groceryVegetables' }),
+      '2': said(items[2], { s: 'na', off: [0] }),
+    };
+    const { db, repo } = await demoRepo();
+    const feed = await seedShopReceipt(repo, 'demo_conn_ah', 'ah', RCP, { totalCents: 1377, merchant: 'Corner Shop', items, lineCats });
+    await repo.upsert('transaction', 'demo_space', 'pay-lines', {
+      accountId: 'demo_main',
+      date: '2026-07-03',
+      amountCents: -1377,
+      currency: 'EUR',
+      merchant: 'Corner Shop',
+      catId: 'groceries',
+      needsReview: 0,
+      cats: [
+        { catId: 'sweets', amountCents: 1199 },
+        { catId: 'groceries', amountCents: 178 },
+      ],
+    });
+    await seedLink(repo, RCP, feed, { txId: 'pay-lines', picks: { 'pay-lines': [{ line: 0, catId: 'sweets', amountCents: 1199 }] } });
+    db.close();
+
+    renderApp('/transactions/pay-lines');
+    await screen.findByTestId('receipt-card-items', {}, { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('receipt-card-item-cat-0').textContent).toBe('Eating out › Treats'));
+    expect(screen.getByTestId('receipt-card-item-cat-1').textContent).toBe('Groceries › Vegetables');
+    expect(screen.getByTestId('receipt-card-item-qty-1').textContent).toBe('2×');
+
+    fireEvent.click(screen.getByTestId('receipt-card'));
+    await screen.findByTestId('screen-receipt');
+    await waitFor(() => expect(screen.getByTestId('receipt-item-cat-0').textContent).toBe('Eating out › Treats'));
+
+    cleanup();
+    renderApp('/transactions/pay-lines');
+    fireEvent.click(await screen.findByTestId('receipt-change', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId(`receipt-pick-${RCP}`));
+    await waitFor(() => expect(screen.getByTestId('receipt-pick-peek-item-cat-0').textContent).toBe('Eating out › Treats'));
+    expect(screen.getByTestId('receipt-pick-peek-item-cat-1').textContent).toBe('Groceries › Vegetables');
+
+    // the shop's own list knows no space: the reader's answers
+    cleanup();
+    renderApp(`/connections/receipts/${RCP}`);
+    expect((await screen.findByTestId('receipt-item-cat-0', {}, { timeout: 5000 })).textContent).toBe('Groceries › Snacks');
+  }, 30_000);
 });
 
 describe('Receipts (signed-in user, #648)', () => {

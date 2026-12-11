@@ -1,9 +1,25 @@
 import { useLang } from '@/i18n';
+import { useData } from '@/app/data';
+import { useQuery } from '@/db/useQuery';
 import { useStoreConnMetas } from '@/application/connections';
+import { useSpaceTransactions } from '@/application/transactions';
+import { receiptLinkId } from '@/domain/feedIds';
 import type { ReceiptRow } from '@/db/types';
 import { Button } from '@/ui/Button';
 import { Sheet } from '@/ui/Sheet';
 import { ReceiptBody, receiptTitle } from './ReceiptBody';
+import { filedLines } from './ReceiptItems';
+
+/** what the space filed the receipt's lines under, on the first payment it put the receipt on; read only while the look
+ *  is open, as the picker holds the sheet the whole time */
+function useFiledHere(receipt: ReceiptRow | null, open: boolean): ReadonlyMap<number, string> | undefined {
+  const { store, spaceId } = useData();
+  const receiptId = open ? receipt?.id : undefined;
+  const link = useQuery(store, async () => (receiptId ? store.get('receiptLink', receiptLinkId(spaceId, receiptId)) : undefined), [spaceId, receiptId]);
+  const txId = link?.deleted === 0 ? link.txId : undefined;
+  const txs = useSpaceTransactions(!!txId);
+  return txId ? filedLines(link?.picks?.[txId], receipt?.items, txs?.find((tx) => tx.id === txId)) : undefined;
+}
 
 // a look at a receipt without leaving the flow: the picker keeps its search, party chip and scroll
 // full height: the PDF wants every pixel
@@ -27,6 +43,7 @@ export function ReceiptPeekSheet({
   const { t } = useLang();
   const metas = useStoreConnMetas();
   const connection = receipt?.instanceId ? metas?.find((m) => m.id === receipt.instanceId) : undefined;
+  const chosen = useFiledHere(receipt, open);
   return (
     <Sheet
       open={open}
@@ -45,7 +62,14 @@ export function ReceiptPeekSheet({
       {/* the body owns the pull: a finger on the picture or the items scrolls, the title bar still dismisses */}
       <div className="flex flex-col gap-3 pt-1" data-sheet-no-drag data-testid={testIdPrefix}>
         {receipt && (
-          <ReceiptBody key={receipt.id} receipt={receipt} currency={receipt.currency ?? currency} connectionName={connection?.displayName} testIdPrefix={testIdPrefix} />
+          <ReceiptBody
+            key={receipt.id}
+            receipt={receipt}
+            currency={receipt.currency ?? currency}
+            connectionName={connection?.displayName}
+            chosen={chosen}
+            testIdPrefix={testIdPrefix}
+          />
         )}
       </div>
     </Sheet>
