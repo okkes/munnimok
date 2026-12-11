@@ -466,7 +466,7 @@ public class ReceiptReadEndpointsTests
     private static ReadLine Bag(int cents, decimal? quantity = null, int? unitCents = null, string kind = "item") =>
         new("Draagtas", quantity, unitCents, cents, kind, "category", "homeGoods", Bag: true);
 
-    private static string?[] Keys(ReceiptReadResult read) => [.. read.Lines.Select(line => line.Key)];
+    private static string[] Keys(ReceiptReadResult read) => [.. read.Lines.Select(line => line.Key ?? "-")];
 
     /// <summary>A bag to carry the purchase home in, under 2.00 a bag, is part of what the purchase is mostly about:
     /// the Other of the main most of the receipt's money is in.</summary>

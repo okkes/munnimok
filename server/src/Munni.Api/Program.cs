@@ -273,7 +273,7 @@ app.MapGet("/health", async (AppDbContext db, ReaderCatalogSource readerCatalogs
         imageSearch = imageSearchEnabled,
         receiptAi = receiptAiEnabled,
         // the reader's list the answers are given against: an answer said under another version may be asked again
-        receiptAiCatalog = receiptAiEnabled ? await readerCatalogs.VersionAsync(db, ct) : null,
+        receiptAiCatalog = await readerCatalogs.VersionAsync(receiptAiEnabled, db, ct),
         ocr = ocrEnabled,
         quotes = true,
         // the Connections hub's "connect a party" door (#367)

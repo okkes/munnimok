@@ -192,10 +192,11 @@ public sealed class ReaderCatalogSource(IMemoryCache cache)
             return ReaderCatalog.Build(json);
         }))!;
 
-    /// <summary>The version /health names: a database that does not answer leaves it unsaid rather than failing the
-    /// health check, which works without one.</summary>
-    public async Task<string?> VersionAsync(AppDbContext db, CancellationToken ct)
+    /// <summary>The version /health names, none where the reader is off: a database that does not answer leaves it
+    /// unsaid rather than failing the health check, which works without one.</summary>
+    public async Task<string?> VersionAsync(bool reading, AppDbContext db, CancellationToken ct)
     {
+        if (!reading) return null;
         try
         {
             return (await CurrentAsync(db, ct)).Version;

@@ -14,7 +14,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
     private const string FallbackBeta = "server-side-fallback-2026-07-01";
     private const int MaxTokens = 16000;
     private const string NotShown = "unknown";
-    private const string CarrierBag = "carrier_bag";
+    private const string BagFlag = "carrier_bag";
 
     /// <summary>The models whose declined requests the API can hand to another model inside the same call.</summary>
     private static readonly string[] FallbackModels = ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"];
@@ -205,9 +205,12 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
         var response = await client.Beta.Messages.Create(request, cancellationToken: ct);
         var usage = response.Usage;
         // token counts only: what a receipt holds never reaches the log
-        log.LogInformation(
-            "receipt reader {Route}: stop {Stop}, input {Input}, cache read {CacheRead}, cache write {CacheWrite}, output {Output}",
-            route, response.StopReason?.Raw(), usage.InputTokens, usage.CacheReadInputTokens ?? 0, usage.CacheCreationInputTokens ?? 0, usage.OutputTokens);
+        if (log.IsEnabled(LogLevel.Information))
+        {
+            log.LogInformation(
+                "receipt reader {Route}: stop {Stop}, input {Input}, cache read {CacheRead}, cache write {CacheWrite}, output {Output}",
+                route, response.StopReason?.Raw(), usage.InputTokens, usage.CacheReadInputTokens ?? 0, usage.CacheCreationInputTokens ?? 0, usage.OutputTokens);
+        }
         var answeredBy = response.Model.Raw();
         tally.Add(route, answeredBy, usage.InputTokens, usage.CacheReadInputTokens ?? 0, usage.CacheCreationInputTokens ?? 0, usage.OutputTokens);
 
@@ -348,7 +351,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
             { "type": "null" }
           ]
         },
-        "{{CarrierBag}}": { "type": "boolean" }
+        "{{BagFlag}}": { "type": "boolean" }
         """;
 
     internal static Dictionary<string, JsonElement> ReadSchema(ReaderCatalog catalog) => JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
@@ -369,7 +372,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["name", "quantity", "quantity_unit", "unit_cents", "total_cents", "kind", "result", "category", "discount_of", "{{CarrierBag}}"],
+                "required": ["name", "quantity", "quantity_unit", "unit_cents", "total_cents", "kind", "result", "category", "discount_of", "{{BagFlag}}"],
                 "properties": {
                   "name": { "type": "string" },
                   "quantity": { "type": ["number", "null"] },
@@ -397,7 +400,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["line", "result", "category", "discount_of", "{{CarrierBag}}"],
+                "required": ["line", "result", "category", "discount_of", "{{BagFlag}}"],
                 "properties": {
                   "line": { "type": "integer" },
                   {{AnswerFields(catalog)}}

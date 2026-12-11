@@ -253,9 +253,13 @@ public static class ReceiptReadEndpoints
             }
         }
         var tally = judged.Counts;
-        services.Logs.CreateLogger(LogCategory).LogInformation(
-            "receipt lines: asked {Asked}, answered {Answered}, missing {Missing}, duplicate {Duplicate}, invalid {Invalid}, not asked {Extra}, from memory {Remembered}",
-            tally.Asked, tally.Answered, tally.Missing, tally.Duplicate, tally.Invalid, tally.Extra, call.Remembered.Count);
+        var log = services.Logs.CreateLogger(LogCategory);
+        if (log.IsEnabled(LogLevel.Information))
+        {
+            log.LogInformation(
+                "receipt lines: asked {Asked}, answered {Answered}, missing {Missing}, duplicate {Duplicate}, invalid {Invalid}, not asked {Extra}, from memory {Remembered}",
+                tally.Asked, tally.Answered, tally.Missing, tally.Duplicate, tally.Invalid, tally.Extra, call.Remembered.Count);
+        }
         return new LinesOutcome(Ok, judged.Lines, null);
     }
 
