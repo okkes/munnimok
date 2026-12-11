@@ -1970,6 +1970,8 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'events.other.from': 'Uit {space}',
   'events.other.currencyOne': '1 betaling in een andere valuta staat in de lijst maar telt niet mee in het totaal',
   'events.other.currencyMany': '{n} betalingen in een andere valuta staan in de lijst maar tellen niet mee in het totaal',
+  'events.other.heldPick': '{space} heeft deze betaling in dit evenement, anders gesplitst. Splits hem zo dat een deel hetzelfde bedrag heeft als daar om hem hier toe te voegen.',
+  'events.other.held': '{space} heeft deze betaling in “{event}”, anders gesplitst. Splits hem zo dat een deel hetzelfde bedrag heeft als daar om hem hier aan dat evenement toe te voegen.',
   'goals.new': 'Nieuw doel',
   'goals.noPicture': 'Geen afbeelding',
   'goals.edit': 'Doel bewerken',

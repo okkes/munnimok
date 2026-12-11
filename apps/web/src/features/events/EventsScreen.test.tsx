@@ -776,6 +776,60 @@ describe('Events (demo identity)', () => {
     await waitFor(() => expect(screen.getByTestId('eventdetail-total').textContent).toMatch(/€65[.,]00/));
   }, 45_000);
 
+  it('a payment another space holds in the event split differently says so, cannot be picked for it, and is left as it is until it is split alike', async () => {
+    renderApp('/events');
+    await screen.findByTestId('screen-events');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-held'), { trackOutbox: false });
+    await repo.upsert('space', 'family', 'family', { name: 'Family', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await repo.upsert('account', 'feed-joint', 'acct-joint', { name: 'Joint', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+    for (const space of [DEMO_SPACE_ID, 'family']) {
+      await repo.upsert('accountLink', space, accountLinkId(space, 'feed-joint'), { feedSpaceId: 'feed-joint', accountId: 'acct-joint', historyFrom: isoDaysAgo(400) });
+    }
+    await repo.upsert('transaction', 'feed-joint', 'tx-boat', { accountId: 'acct-joint', date: isoDaysAgo(3), amountCents: -10_000, currency: 'EUR', merchant: 'Boat rental', needsReview: 0 });
+    // Demo split the boat 60/40 and put the 60 in the event
+    await repo.upsert('txMeta', DEMO_SPACE_ID, txMetaId(DEMO_SPACE_ID, 'tx-boat'), {
+      txId: 'tx-boat', needsReview: 0, catId: 'transport', cats: null as never,
+      splits: [{ id: 'a', catId: 'transport', amountCents: 6_000, eventId: 'ev-lake' }, { id: 'b', catId: 'restaurants', amountCents: 4_000 }],
+    });
+    await saveEvent(repo, DEMO_SPACE_ID, 'ev-lake', { name: 'Lake weekend' });
+    await shareEvent(repo, 'ev-lake', 'family');
+    await db.meta.put({ key: 'activeSpaceId', value: 'family' });
+    db.close();
+    cleanup();
+
+    const line = 'Demo has this payment in this event, split differently. To add it here, split it so a part has the same amount as there.';
+    renderApp('/events/ev-lake/add');
+    expect((await screen.findByTestId('eventpick-held-tx-boat', {}, { timeout: 15_000 })).textContent).toBe(line);
+    expect((screen.getByTestId('eventpick-tx-boat') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId('tx-row-tx-boat'));
+    expect((await screen.findByTestId('eventpick-peek-toggle') as HTMLButtonElement).disabled).toBe(true);
+    cleanup();
+
+    renderApp('/transactions/tx-boat');
+    expect((await screen.findByTestId('tx-detail-event-held-ev-lake', {}, { timeout: 8000 })).textContent).toBe(
+      'Demo has this payment in “Lake weekend”, split differently. To add it to that event here, split it so a part has the same amount as there.',
+    );
+    fireEvent.click(screen.getByTestId('tx-detail-event-row'));
+    expect((await screen.findByTestId('tx-event-ev-lake-held')).textContent).toBe(line);
+    expect((screen.getByTestId('tx-event-ev-lake') as HTMLButtonElement).disabled).toBe(true);
+    const check = new MunniDB('munni_demo');
+    expect(await check.txMeta.get(txMetaId('family', 'tx-boat'))).toBeUndefined();
+    // split the same way here, the 60 joins the event and the line goes
+    await new Repo(new DexieBackend(check), new HlcClock('family-person'), { trackOutbox: false }).upsert('txMeta', 'family', txMetaId('family', 'tx-boat'), {
+      txId: 'tx-boat', needsReview: 0, cats: null as never,
+      splits: [{ id: 'x', catId: 'transport', amountCents: 6_000 }, { id: 'y', catId: 'groceries', amountCents: 4_000 }],
+    });
+    check.close();
+    cleanup();
+    renderApp('/transactions/tx-boat');
+    await screen.findByTestId('screen-tx-detail');
+    const after = new MunniDB('munni_demo');
+    await waitFor(async () => expect((await after.txMeta.get(txMetaId('family', 'tx-boat')))?.splits?.map((part) => part.eventId)).toEqual(['ev-lake', undefined]), { timeout: 15_000 });
+    after.close();
+    await waitFor(() => expect(screen.queryByTestId('tx-detail-event-held-ev-lake')).toBeNull());
+  }, 45_000);
+
   it('Edit tapped while a save is still being written opens the form, and the save’s close does not take it away', async () => {
     renderApp('/events');
     await screen.findByTestId('screen-events');

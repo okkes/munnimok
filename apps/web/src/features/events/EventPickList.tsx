@@ -24,6 +24,7 @@ export function EventPickList({
   variant = 'check',
   subOf,
   foldArchived = false,
+  heldNote,
 }: Readonly<{
   events: readonly EventRow[];
   selectedId?: string | null;
@@ -38,6 +39,8 @@ export function EventPickList({
   subOf?: (event: EventRow) => string | undefined;
   /** the archived events wait behind one "Show archived" row; a ticked one stays in view, or a linked event would hide */
   foldArchived?: boolean;
+  /** why an event cannot be picked here: the row says so and does not pick */
+  heldNote?: (event: EventRow) => string | undefined;
 }>) {
   const { t } = useLang();
   const [peekId, setPeekId] = useState<string | null>(null);
@@ -64,6 +67,7 @@ export function EventPickList({
       testId={`${testIdPrefix}${event.id}`}
       variant={variant}
       sub={subOf?.(event)}
+      held={heldNote?.(event)}
     />
   );
   return (
@@ -96,6 +100,7 @@ function EventPickRow({
   testId,
   variant,
   sub,
+  held,
 }: Readonly<{
   event: EventRow;
   selected: boolean;
@@ -105,6 +110,7 @@ function EventPickRow({
   testId: string;
   variant: 'check' | 'multi';
   sub?: string;
+  held?: string;
 }>) {
   const { t, lang } = useLang();
   const day = (iso: string) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
@@ -117,7 +123,8 @@ function EventPickRow({
           data-testid={testId}
           onClick={onPick}
           aria-pressed={selected}
-          className="m-tap flex min-w-0 flex-1 items-center gap-3 border-none bg-transparent px-1 py-2.5 text-left"
+          disabled={!!held}
+          className={`m-tap flex min-w-0 flex-1 items-center gap-3 border-none bg-transparent px-1 py-2.5 text-left ${held ? 'opacity-60' : ''}`}
         >
           {variant === 'multi' && (
             <Icon
@@ -149,6 +156,11 @@ function EventPickRow({
           <Icon name={peeking ? 'eye-off-outline' : 'eye-outline'} size={18} />
         </button>
       </div>
+      {held && (
+        <p className="-mt-1 px-1 pb-2.5 text-[11px] leading-snug text-ink-3" data-testid={`${testId}-held`}>
+          {held}
+        </p>
+      )}
       {peeking && <EventPeek event={event} testId={`${testId}-preview`} />}
     </div>
   );
