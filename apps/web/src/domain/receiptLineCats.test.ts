@@ -125,10 +125,10 @@ describe('which lines are due to be asked', () => {
     expect(dueFirst(failed(AUTO_TRIES, 1000 * HOUR), auto)).toBe(false);
   });
 
-  it('by hand a failed line is asked on, three days apart, up to the hard stop — which nothing but a new catalogue lifts', () => {
-    expect(dueFirst(failed(3, 71 * HOUR), hand)).toBe(false);
-    expect(dueFirst(failed(3, 72 * HOUR), hand)).toBe(true);
-    expect(dueFirst(failed(5, 72 * HOUR), hand)).toBe(true);
+  it('by hand a failed line is asked again at once, without the waits, up to the hard stop — which nothing but a new catalogue lifts', () => {
+    expect(dueFirst(failed(1, 0), hand)).toBe(true);
+    expect(dueFirst(failed(3, 71 * HOUR), hand)).toBe(true);
+    expect(dueFirst(failed(5, 0), hand)).toBe(true);
     expect(dueFirst(failed(HAND_TRIES, 1000 * HOUR), hand)).toBe(false);
     expect(dueFirst(failed(HAND_TRIES, 0, 'c0'), hand)).toBe(true);
     expect(dueFirst(failed(HAND_TRIES, 0, 'c0'), auto)).toBe(true);

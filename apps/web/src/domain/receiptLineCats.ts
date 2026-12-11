@@ -58,6 +58,8 @@ function failedDue(said: LineCat, { version, now, auto }: DueOptions): boolean {
   if (said.v !== version) return true;
   const tries = Math.max(1, said.n ?? 1);
   if (tries >= (auto ? AUTO_TRIES : HAND_TRIES)) return false;
+  // a person who asks is not made to wait: the hard stop alone bounds what asking by hand can cost
+  if (!auto) return true;
   const last = said.at ? Date.parse(said.at) : Number.NaN;
   return Number.isNaN(last) || now >= last + RETRY_WAITS[Math.min(tries, RETRY_WAITS.length) - 1];
 }
