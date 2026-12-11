@@ -1410,6 +1410,8 @@ describe('Connections hub (signed-in user)', () => {
       const pending = JSON.parse(localStorage.getItem('munni_connector_return') ?? '{}') as Record<string, unknown>;
       expect(pending).toMatchObject({ provider: 'gocardless', sessionId: 'ses_gc', challengeId: 'ch_gc', code: 'REF-1', reconnect: false });
       expect(typeof pending.connectionId).toBe('string');
+      // the question shows a moment before the sheet stops being busy: a tap before that reaches a disabled button
+      await waitFor(() => expect((screen.getByTestId('connect-redirect-open') as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(screen.getByTestId('connect-redirect-open'));
       await waitFor(() => expect(opened).toEqual(['https://bank.example/consent/1']));
     } finally {
