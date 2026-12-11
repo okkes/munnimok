@@ -103,6 +103,9 @@ public class AccountDeletionTests : IClassFixture<AdminApiFactory>
         db.SpaceAccountLinks.AddRange(
             new SpaceAccountLink { Id = Guid.NewGuid(), SpaceId = $"{prefix}-shared", FeedSpaceId = $"{prefix}-feed-shared", AccountId = "a1", AttachedBy = leaver.Id, HistoryFrom = "2026-01-01", Type = "checking" },
             new SpaceAccountLink { Id = Guid.NewGuid(), SpaceId = $"{prefix}-solo", FeedSpaceId = $"{prefix}-feed-solo", AccountId = "a2", AttachedBy = leaver.Id, HistoryFrom = "2026-01-01", Type = "checking" });
+        db.ReceiptProvenances.AddRange(
+            new Shopping.ReceiptProvenance { SpaceId = $"{prefix}-feed-solo", ReceiptId = "r1", ItemsStamp = "1", RanOn = "environment" },
+            new Shopping.ReceiptProvenance { SpaceId = $"{prefix}-feed-shared", ReceiptId = "r2", ItemsStamp = "1", RanOn = "environment" });
 
         db.PushSubscriptions.Add(new PushSubscriptionRow
         {
@@ -131,6 +134,7 @@ public class AccountDeletionTests : IClassFixture<AdminApiFactory>
         Assert.False(await db.EntityRows.AnyAsync(r => r.SpaceId == "d1-solo"));
         Assert.False(await db.SyncOps.AnyAsync(o => o.SpaceId == "d1-solo"));
         Assert.False(await db.FeedSpaces.AnyAsync(f => f.Id == "d1-feed-solo"));
+        Assert.Equal(["d1-feed-shared"], await db.ReceiptProvenances.Where(p => p.SpaceId.StartsWith("d1-")).Select(p => p.SpaceId).ToListAsync());
 
         var friendMembership = await db.SpaceMembers.SingleAsync(m => m.SpaceId == "d1-shared");
         Assert.Equal(friendId, friendMembership.UserId);
