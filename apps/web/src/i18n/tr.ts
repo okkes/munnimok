@@ -1965,6 +1965,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'events.share.actUnshare': '{actor}, {detail} etkinliğini {detail2} alanından kaldırdı',
   'events.share.tourT': 'Tek etkinlik, birden fazla alan',
   'events.share.tourB': 'Bir etkinlik birden fazla alanda olabilir — örneğin aile alanında ve kendi alanında. Etkinliği aç ve Başka bir alanla paylaş’a dokun; alanlarından birini değiştirebilen herkes etkinliği değiştirebilir. Bir alandan çıkarmak için düzenleme formunu kullan.',
+  'events.other.actLost': '{detail}, {detail2} etkinliğinden çıkarıldı: başka bir alan bu ödemeyi daha önce, farklı bölünmüş olarak eklemişti ({actor} kaydetti)',
   'goals.new': 'Yeni hedef',
   'goals.noPicture': 'Resim yok',
   'goals.edit': 'Hedefi düzenle',

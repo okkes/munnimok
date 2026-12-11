@@ -1963,6 +1963,7 @@ export const en = {
   'events.share.actUnshare': '{actor} removed event {detail} from {detail2}',
   'events.share.tourT': 'One event, several spaces',
   'events.share.tourB': 'An event can be in more than one space — the family space and your own, say. Open it and tap Share with another space; whoever can change one of its spaces can change the event. Remove it from a space in its edit form.',
+  'events.other.actLost': '{detail} left event {detail2}: another space had attached it first, split differently (noted by {actor})',
   'goals.new': 'New goal',
   'goals.noPicture': 'No picture',
   'goals.edit': 'Edit goal',

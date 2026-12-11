@@ -1,6 +1,7 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import type { EventRow, EventSpaceRow, SpaceRow, TransactionRow } from '@/db/types';
+import type { EventFileRow, EventRow, EventSpaceRow, SpaceRow } from '@/db/types';
+import { withoutEvent } from '@/domain/eventClaims';
 import { eventScopeId, eventSpaceId } from '@/domain/eventIds';
 import { purgeSpaceData } from '@/sync/purge';
 import { heldScopeIds } from '@/sync/scopes';
@@ -86,29 +87,24 @@ export async function shareEvent(repo: Repo, eventId: string, spaceId: string): 
   await linkEvent(repo, eventId, spaceId);
 }
 
-/** a field the event's id sits in, cleared: '' on the row (as the payment's own event picker clears it), a part loses its own */
-function detachedFields(row: Pick<TransactionRow, 'eventId' | 'splits'>, eventId: string): Pick<TransactionRow, 'eventId' | 'splits'> | null {
-  const partsIn = (row.splits ?? []).some((part) => part.eventId === eventId);
-  if (row.eventId !== eventId && !partsIn) return null;
-  const splits = row.splits?.map((part) => {
-    if (part.eventId !== eventId) return part;
-    const { eventId: _gone, ...rest } = part;
-    return rest;
-  });
-  return { ...(row.eventId === eventId ? { eventId: '' } : {}), ...(partsIn ? { splits } : {}) };
-}
-
-/** what this space attached to the event lets go of it; the payments stay as they are otherwise */
+/** what this space attached to the event lets go of it (the same fields a detach of one payment writes); the payments
+ *  stay as they are otherwise */
 async function detachSpacePayments(repo: Repo, eventId: string, spaceId: string): Promise<void> {
   for (const row of await repo.store.bySpace('transaction', spaceId)) {
-    const fields = row.deleted === 0 ? detachedFields(row, eventId) : null;
+    const fields = row.deleted === 0 ? withoutEvent(row, eventId) : null;
     if (fields) await repo.upsert('transaction', spaceId, row.id, fields);
   }
   // a bank payment's event is the space's own overlay of it; another space's overlay of the same payment is not touched
   for (const meta of await repo.store.bySpace('txMeta', spaceId)) {
-    const fields = meta.deleted === 0 ? detachedFields(meta, eventId) : null;
+    const fields = meta.deleted === 0 ? withoutEvent(meta, eventId) : null;
     if (fields) await repo.upsert('txMeta', spaceId, meta.id, fields);
   }
+}
+
+/** the live pictures of claims: a claim that ends takes them with it */
+export async function claimFiles(store: StorageBackend, scope: string, claimIds: readonly string[]): Promise<EventFileRow[]> {
+  const ids = new Set(claimIds);
+  return (await store.bySpace('eventFile', scope)).filter((file) => file.deleted === 0 && ids.has(file.claimId));
 }
 
 /** the space's claims in the event end, their pictures with them */
@@ -116,10 +112,7 @@ async function endClaims(repo: Repo, eventId: string, spaceId: string): Promise<
   const scope = eventScopeId(eventId);
   const claims = (await repo.store.bySpace('eventTx', scope)).filter((claim) => claim.deleted === 0 && claim.eventId === eventId && claim.claimSpaceId === spaceId);
   if (claims.length === 0) return;
-  const ids = new Set(claims.map((claim) => claim.id));
-  for (const file of await repo.store.bySpace('eventFile', scope)) {
-    if (file.deleted === 0 && ids.has(file.claimId)) await repo.remove('eventFile', scope, file.id);
-  }
+  for (const file of await claimFiles(repo.store, scope, claims.map((claim) => claim.id))) await repo.remove('eventFile', scope, file.id);
   for (const claim of claims) await repo.remove('eventTx', scope, claim.id);
 }
 
