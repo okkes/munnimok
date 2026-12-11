@@ -1968,6 +1968,8 @@ export const en = {
   'events.other.from': 'From {space}',
   'events.other.currencyOne': '1 payment in another currency is listed but not in the total',
   'events.other.currencyMany': '{n} payments in another currency are listed but not in the total',
+  'events.other.heldPick': '{space} has this payment in this event, split differently. To add it here, split it so a part has the same amount as there.',
+  'events.other.held': '{space} has this payment in “{event}”, split differently. To add it to that event here, split it so a part has the same amount as there.',
   'goals.new': 'New goal',
   'goals.noPicture': 'No picture',
   'goals.edit': 'Edit goal',

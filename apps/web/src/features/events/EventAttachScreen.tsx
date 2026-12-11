@@ -4,15 +4,15 @@ import { useNavigate, useParams } from '@tanstack/react-router';
 import { useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
-import { useEvents } from '@/application/events';
+import { useEventSpaces, useEvents, useSharedClaims } from '@/application/events';
 import { logActivity } from '@/application/activity';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import { setUnitsEvent } from '@/application/eventAttach';
 import type { UnitPick } from '@/application/eventAttach';
-import type { EventRow, TxSplit } from '@/db/types';
-import { unitOfPart, wholeUnit } from '@/domain/eventClaims';
+import type { EventRow, EventTxRow, TxSplit } from '@/db/types';
+import { heldElsewhere, unitOfPart, wholeUnit } from '@/domain/eventClaims';
 import { eventNetText, isEventMoney, suggestableTxs } from '@/domain/events';
 import { filterTxs } from '@/domain/txFilter';
 import { partNetCents } from '@/domain/reimbursement';
@@ -53,6 +53,21 @@ function offeredKeys(tx: SpaceTx, eventId: string, mode: 'range' | 'all'): { key
     .map((e) => ({ key: partPickKey(tx.id, e.idx), part: e.part, ordinal: e.ordinal }));
 }
 
+/** the picks another space's different split of the same payment leaves no room for in the event, with that space */
+function heldPicks(txs: readonly SpaceTx[] | undefined, claims: readonly EventTxRow[] | undefined, spaceId: string): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!txs || !claims?.length) return out;
+  for (const tx of txs) {
+    const entries = partEntries(tx);
+    const units = entries.length > 1 ? entries.map((e) => ({ key: partPickKey(tx.id, e.idx), unit: unitOfPart(tx, e.idx) })) : [{ key: tx.id, unit: wholeUnit(tx) }];
+    for (const { key, unit } of units) {
+      const holder = unit && heldElsewhere(claims, spaceId, tx.id, unit, Math.abs(tx.amountCents));
+      if (holder) out.set(key, holder.claimSpaceId);
+    }
+  }
+  return out;
+}
+
 export function EventAddScreen() {
   return <EventAttachScreen mode="all" />;
 }
@@ -66,6 +81,8 @@ export function EventAttachScreen({ mode = 'range' }: Readonly<{ mode?: 'range' 
   const { eventId } = useParams({ strict: false }) as { eventId: string };
   const events = useEvents();
   const txs = useSpaceTransactions();
+  const sharedClaims = useSharedClaims();
+  const eventSpaces = useEventSpaces(eventId);
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
   const [attaching, setAttaching] = useState(false);
@@ -93,14 +110,17 @@ export function EventAttachScreen({ mode = 'range' }: Readonly<{ mode?: 'range' 
     () => (suggestions && mode === 'all' && query ? filterTxs(suggestions, { query }) : suggestions),
     [suggestions, mode, query],
   );
+  // a part another space's different split leaves no room for is listed, says so, and is never picked
+  const held = useMemo(() => heldPicks(suggestions, sharedClaims?.get(eventId), spaceId), [suggestions, sharedClaims, eventId, spaceId]);
   // seeded at render time the moment suggestions exist (null = not yet) so rows and checks land in one commit and no tap
   // slips in between; later emissions never re-seed (LoanMatchSheet lesson). The add list starts empty.
   if (picked === null && suggestions) setPicked(new Set(mode === 'range' ? suggestionKeysOf(suggestions) : []));
-  const pickedSet: ReadonlySet<string> = picked ?? new Set<string>();
+  const pickedSet: ReadonlySet<string> = new Set([...(picked ?? [])].filter((key) => !held.has(key)));
 
   if (!event) return <div className="h-full" data-testid="screen-event-attach" />;
 
-  const allKeys = suggestionKeysOf(suggestions);
+  const allKeys = suggestionKeysOf(suggestions).filter((key) => !held.has(key));
+  const spaceNameOf = (id: string): string => eventSpaces?.find((one) => one.spaceId === id)?.name ?? t('events.share.anotherSpace');
   const shown = mode === 'all' ? (listed ?? []).slice(0, shownRows) : (listed ?? []);
   const remaining = (listed ?? []).length - shown.length;
   const togglePick = (id: string) => {
@@ -172,7 +192,7 @@ export function EventAttachScreen({ mode = 'range' }: Readonly<{ mode?: 'range' 
         ) : (
           <SelectAllRow
             total={allKeys.length}
-            selected={picked?.size ?? 0}
+            selected={pickedSet.size}
             onChange={(next) => setPicked(next ? new Set(allKeys) : new Set())}
             testId="eventpick-all"
             className="mb-2"
@@ -185,16 +205,18 @@ export function EventAttachScreen({ mode = 'range' }: Readonly<{ mode?: 'range' 
               const checked = pickedSet.has(key);
               const sign = tx.amountCents < 0 ? -1 : 1;
               const elsewhere = otherEventOf(tx, part, event.id, events ?? []);
+              const heldBy = held.get(key);
               return (
                 <div key={key} className="flex items-center gap-2">
                   <button
                     data-testid={part ? `eventpick-${tx.id}-part-${key.slice(tx.id.length + 1)}` : `eventpick-${tx.id}`}
                     aria-label={tx.merchant}
                     aria-pressed={checked}
+                    disabled={!!heldBy}
                     onClick={() => togglePick(key)}
                     className={`m-tap ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
                       checked ? 'border-accent bg-accent text-white' : 'border-line bg-surface'
-                    }`}
+                    } ${heldBy ? 'opacity-40' : ''}`}
                   >
                     {checked && <Icon name="check" size={12} />}
                   </button>
@@ -214,6 +236,11 @@ export function EventAttachScreen({ mode = 'range' }: Readonly<{ mode?: 'range' 
                     {elsewhere && (
                       <span className="-mt-1.5 block truncate pb-1.5 pl-[3.25rem] text-[11px] text-ink-4" data-testid={`eventpick-elsewhere-${key}`}>
                         {t('events.inOther', { name: elsewhere.name })}
+                      </span>
+                    )}
+                    {heldBy && (
+                      <span className="-mt-1.5 block pb-1.5 pl-[3.25rem] text-[11px] leading-snug text-ink-3" data-testid={`eventpick-held-${key}`}>
+                        {t('events.other.heldPick', { space: spaceNameOf(heldBy) })}
                       </span>
                     )}
                   </div>
@@ -245,6 +272,7 @@ export function EventAttachScreen({ mode = 'range' }: Readonly<{ mode?: 'range' 
               className="w-full"
               variant={pickedSet.has(peek.key) ? 'outline' : undefined}
               data-testid="eventpick-peek-toggle"
+              disabled={held.has(peek.key)}
               onClick={() => {
                 togglePick(peek.key);
                 setPeek(null);

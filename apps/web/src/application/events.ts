@@ -1,14 +1,16 @@
+import { useMemo } from 'react';
 import { useData } from '@/app/data';
 import type { Repo } from '@/db/repo';
 import type { StorageBackend } from '@/db/backend';
 import { useQuery } from '@/db/useQuery';
+import { heldElsewhere, unitsOf } from '@/domain/eventClaims';
 import { eventScopeId } from '@/domain/eventIds';
 import { reportError } from '@/lib/report';
 import { logActivity, logRowActivity } from './activity';
 import { followEvents } from './eventFollow';
 import { dropUnlinkedScopes, eventLinks, eventsOfSpace, removeEventFromSpace, saveEvent, shareEvent, unlinkEventsOfSpace } from './eventStore';
 import type { EventFields } from './eventStore';
-import type { EventRow, EventSpaceRow, EventTxRow } from '@/db/types';
+import type { EventRow, EventSpaceRow, EventTxRow, TransactionRow } from '@/db/types';
 
 export function useEvents(): EventRow[] | undefined {
   const { store, spaceId } = useData();
@@ -95,6 +97,24 @@ export function useSharedClaims(): ReadonlyMap<string, EventTxRow[]> | undefined
     },
     [spaceId],
   );
+}
+
+/** per shared event of this space that another space holds the payment in, split differently so that no unit of it
+ *  fits here: that space's name (undefined when it has none to show) */
+export function useEventsHolding(tx: (TransactionRow & { deleted: 0 | 1 }) | undefined): ReadonlyMap<string, string | undefined> {
+  const { spaceId } = useData();
+  const shared = useSharedClaims();
+  const elsewhere = useEventsElsewhere();
+  return useMemo(() => {
+    const out = new Map<string, string | undefined>();
+    if (!tx || tx.deleted !== 0 || !shared) return out;
+    for (const [eventId, claims] of shared) {
+      const units = unitsOf(tx).filter((unit) => unit.eventId !== eventId);
+      const holder = units.map((unit) => heldElsewhere(claims, spaceId, tx.id, unit, Math.abs(tx.amountCents))).find((claim) => !!claim);
+      if (holder) out.set(eventId, elsewhere?.get(eventId)?.find((space) => space.spaceId === holder.claimSpaceId)?.name);
+    }
+    return out;
+  }, [tx, shared, elsewhere, spaceId]);
 }
 
 export interface EventOps {

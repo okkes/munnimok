@@ -11,7 +11,7 @@ import { EventFormSheet } from '@/features/events/EventsScreen';
 import { EventPickList } from '@/features/events/EventPickList';
 import { useRecurringOps, useRecurrings } from '@/application/recurring';
 import { canBeRecurringCost } from '@/domain/recurring';
-import { useEvents } from '@/application/events';
+import { useEvents, useEventsHolding } from '@/application/events';
 import { setUnitEvent } from '@/application/eventAttach';
 import { wholeUnit } from '@/domain/eventClaims';
 import { RecurringVisual } from '@/features/recurring/RecurringVisual';
@@ -646,6 +646,25 @@ function DetailActionsCard({
           </>
         )}
       </div>
+    </>
+  );
+}
+
+/** a shared event another space holds this payment in, split differently: it stays as it is here until a part has the
+ *  same amount */
+function EventHeldNotes({ heldIn, events }: Readonly<{ heldIn: ReadonlyMap<string, string | undefined>; events: readonly EventRow[] | undefined }>) {
+  const { t } = useLang();
+  if (heldIn.size === 0) return null;
+  return (
+    <>
+      {[...heldIn].map(([eventId, space]) => (
+        <p key={eventId} className="mt-2 flex items-start gap-2 rounded-card bg-bg-2 px-3 py-2.5 text-[12px] leading-snug text-ink-2" data-testid={`tx-detail-event-held-${eventId}`}>
+          <Icon name="call-split" size={15} color="var(--m-ink-3)" />
+          <span className="min-w-0">
+            {t('events.other.held', { space: space ?? t('events.share.anotherSpace'), event: events?.find((event) => event.id === eventId)?.name ?? '' })}
+          </span>
+        </p>
+      ))}
     </>
   );
 }
@@ -1908,6 +1927,8 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   const recurrings = useRecurrings();
   const recurringOps = useRecurringOps();
   const events = useEvents();
+  // a shared event another space holds this payment in, split differently: said here, and not offered to pick
+  const heldIn = useEventsHolding(tx);
   // the expenses own the reimbursement links, so a credit's net worth is derived
   const allTxs = useSpaceTransactions();
   const givenOut = givenOutFor(tx, allTxs);
@@ -2406,16 +2427,19 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
             const section: Record<TxDetailBlockId, ReactNode> = {
               // the split door leads the actions; recurring + event links follow, non-container rows only: parts own their links (#213)
               actions: (
-                <DetailActionsCard
-                  tx={tx}
-                  multiPart={multiPart}
-                  splitDoorMode={splitDoorMode}
-                  recurrings={recurrings}
-                  events={events}
-                  onSplitDoor={splitDoorMode === 'row' ? requestSplit : openValuesEditor}
-                  onOpenRecurring={() => setRecurringOpen(true)}
-                  onOpenEvent={() => setEventOpen(true)}
-                />
+                <>
+                  <DetailActionsCard
+                    tx={tx}
+                    multiPart={multiPart}
+                    splitDoorMode={splitDoorMode}
+                    recurrings={recurrings}
+                    events={events}
+                    onSplitDoor={splitDoorMode === 'row' ? requestSplit : openValuesEditor}
+                    onOpenRecurring={() => setRecurringOpen(true)}
+                    onOpenEvent={() => setEventOpen(true)}
+                  />
+                  <EventHeldNotes heldIn={heldIn} events={events} />
+                </>
               ),
               facts: (
                 <DetailFacts
@@ -2672,6 +2696,9 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
             events={events ?? []}
             selectedId={tx.eventId}
             testIdPrefix="tx-event-"
+            heldNote={(event) =>
+              heldIn.has(event.id) ? t('events.other.heldPick', { space: heldIn.get(event.id) ?? t('events.share.anotherSpace') }) : undefined
+            }
             onPick={(id) => {
               setTxEvent(id);
               setEventOpen(false);

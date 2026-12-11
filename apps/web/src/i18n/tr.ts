@@ -1970,6 +1970,8 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'events.other.from': '{space} alanından',
   'events.other.currencyOne': 'Başka para birimindeki 1 ödeme listede ama toplama dahil değil',
   'events.other.currencyMany': 'Başka para birimindeki {n} ödeme listede ama toplama dahil değil',
+  'events.other.heldPick': '{space} bu ödemeyi bu etkinlikte farklı bölünmüş olarak tutuyor. Buraya eklemek için ödemeyi bir parçası oradakiyle aynı tutarda olacak şekilde böl.',
+  'events.other.held': '{space} bu ödemeyi “{event}” etkinliğinde farklı bölünmüş olarak tutuyor. Buradan o etkinliğe eklemek için ödemeyi bir parçası oradakiyle aynı tutarda olacak şekilde böl.',
   'goals.new': 'Yeni hedef',
   'goals.noPicture': 'Resim yok',
   'goals.edit': 'Hedefi düzenle',
