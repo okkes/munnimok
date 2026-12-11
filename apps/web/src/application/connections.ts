@@ -8,6 +8,7 @@ import { reevaluateSpace, useReceiptMatchTriggers } from './receiptMatching';
 import { linkedTxIds, paymentsHolding, receiptsInSpace, removeLinksTo } from './receiptLinks';
 import { logActivity } from './activity';
 import { storeConnLinkId } from '@/domain/feedIds';
+import { standsByOnly } from '@/domain/accountSources';
 import { ConnectorError, connectorApi } from '@/features/connectors/api';
 import { forgetConnection, keepBundle, readBundle } from '@/features/connectors/bundles';
 import { handOverCustody, settleQuestion, syncConnection } from '@/features/connectors/connectorSync';
@@ -306,6 +307,8 @@ export interface ConnectionOps {
   /** #441 L1: yes keeps the failure picture for the people who run munni, no deletes it */
   answerReport: (connectionId: string, jobId: string, share: boolean) => Promise<void>;
   setReportFailures: (connectionId: string, always: boolean) => Promise<void>;
+  /** older history that waits: the next sync fetches it instead of new transactions (on), or stays a regular one (off) */
+  setOlderFirst: (connectionId: string, on: boolean) => Promise<void>;
 }
 
 const hashIdentity = async (provider: string, identity: string): Promise<string> => {
@@ -497,6 +500,12 @@ export function useConnectionOps(): ConnectionOps {
       const row = await storage.connectorConnGet(connectionId);
       if (row) await storage.connectorConnPut({ ...row, reportFailures: always || undefined });
     },
+    setOlderFirst: async (connectionId, on) => {
+      const row = await storage.connectorConnGet(connectionId);
+      if (!row?.backfill) return;
+      const { first: _was, ...rest } = row.backfill;
+      await storage.connectorConnPut({ ...row, backfill: on ? { ...rest, first: true } : rest });
+    },
     setIncludedSpaces: async (connectionId, spaceIds) => {
       const meta = await metaOf(storage, connectionId);
       const feedId = meta ? await ensureReceiptFeed(storage, connectionId) : null;
@@ -520,10 +529,13 @@ const KEEP_ALIVE_MS = 12 * 60 * 60 * 1000;
 const AUTO_SYNC_MS = 15 * 60 * 1000;
 
 async function syncDue(storage: StorageBackend, repo: Repo, dueMs: number, options: SyncOptions): Promise<void> {
+  const accounts = await storage.allRows('account');
   for (const row of await storage.connectorConnAll()) {
     if (row.state !== 'active') continue;
     // a job accepted earlier and never collected is due now, whatever the clock says
     if (row.lastSyncAt && !row.pendingJob && Date.now() - Date.parse(row.lastSyncAt) < dueMs) continue;
+    // a connection that only stands by keeps none of its rows: a sync would cost the bank a fetch for nothing
+    if (standsByOnly(row.id, accounts)) continue;
     if (!(await readBundle(storage, row.id))) continue;
     await syncConnection(storage, repo, row.id, options).catch(() => undefined);
   }

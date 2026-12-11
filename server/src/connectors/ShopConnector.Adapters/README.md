@@ -311,9 +311,13 @@ breaks the offline suite, which is the point.
     "total_minor": 1085,                            // minor units, named so
     "payment": { "method": "card", "card_last4": "1234", "iban_tail": null },
     "items": [{
-      "name": "Melk halfvol 1L", "quantity": 2,
+      "name": "Melk halfvol 1L", "product_id": "mock-p-1001", "quantity": 2,
       "unit_price_minor": 119, "total_minor": 238,
       "discount": { "amount_minor": -30, "label": "2e halve prijs" }
+    }, {
+      "name": "Bananen los", "product_id": "mock-p-1003",
+      "quantity": 1.2, "quantity_unit": "kg",        // the weight itself
+      "unit_price_minor": 199, "total_minor": 239
     }]
   }]
 }

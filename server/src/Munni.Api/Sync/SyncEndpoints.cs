@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Munni.Api.Auth;
 using Munni.Api.Data;
+using Munni.Api.Events;
 using Munni.Api.Validation;
 
 namespace Munni.Api.Sync;
@@ -19,8 +20,11 @@ public sealed record BootstrapRow(string Entity, string EntityId, bool Deleted, 
 public sealed record BootstrapResponse(List<BootstrapRow> Rows, long LatestSeq, string? Next = null, string? ReadableFrom = null);
 /// where one space stands: its head as the caller may pull it (capped for an archived feed) and the caller's role
 /// (#505: a device refuses its own writes where it may only read); a feed reached only through an attachment reads "reader".
-/// ReadableFrom: a date moves in another space than the feed, so the feed's head never tells a device it moved
-public sealed record SpaceHead(string SpaceId, long LatestSeq, string Role, string? ReadableFrom = null, bool ReadsOlder = false);
+/// ReadableFrom: a date moves in another space than the feed, so the feed's head never tells a device it moved.
+/// Attention: a feed's accounts no connection fetches any more (empty: all fetched); null for a space that is no feed
+public sealed record SpaceHead(
+    string SpaceId, long LatestSeq, string Role, string? ReadableFrom = null, bool ReadsOlder = false,
+    IReadOnlyList<Accounts.AccountAttention>? Attention = null);
 
 public static class SyncEndpoints
 {
@@ -33,7 +37,8 @@ public static class SyncEndpoints
             var userId = http.GetUserId();
             var spaceIds = await db.SpaceMembers.Where(m => m.UserId == userId).Select(m => m.SpaceId).ToListAsync();
             var feeds = await Accounts.FeedAccess.ReachableFeedsAsync(db, userId);
-            return Results.Ok(spaceIds.Union(feeds).ToList());
+            var scopes = await EventScopes.RolesAsync(db, userId);
+            return Results.Ok(spaceIds.Union(feeds).Union(scopes.Keys).ToList());
         }).RequireAuthorization();
 
         // #569: every reached space with its head in one call: a round over ~25 spaces was ~25 requests,
@@ -57,18 +62,22 @@ public static class SyncEndpoints
         var reaches = await Accounts.ReadableFrom.AllAsync(db, userId);
         var memberIds = roles.Keys.ToList();
         var feeds = (await db.FeedSpaces.Where(f => memberIds.Contains(f.Id)).Select(f => f.Id).ToListAsync()).ToHashSet(StringComparer.Ordinal);
+        var scopes = await EventScopes.RolesAsync(db, userId);
         // a feed's membership grants nothing by itself: what its holders and attachments read is what it shows
-        var ids = roles.Keys.Where(id => !feeds.Contains(id)).Union(feedCaps.Keys).ToList();
+        var ids = roles.Keys.Where(id => !feeds.Contains(id)).Union(feedCaps.Keys).Union(scopes.Keys).ToList();
         var lastSeqs = await db.Spaces.Where(s => ids.Contains(s.Id)).Select(s => new { s.Id, s.LastSeq }).ToDictionaryAsync(s => s.Id, s => s.LastSeq);
+        var attention = await Accounts.FeedAttention.OfAsync(db, feedCaps.Keys, http.RequestAborted);
         var heads = ids.Select(id =>
         {
+            // an event's scope is read whole by everyone it reaches
+            if (scopes.TryGetValue(id, out var scopeRole)) return new SpaceHead(id, lastSeqs.GetValueOrDefault(id), scopeRole);
             var reach = feedCaps.TryGetValue(id, out var feedCap) ? feedCap : long.MaxValue;
             var member = roles.TryGetValue(id, out var role) && reach == long.MaxValue;
             // a feed read whole carries no date, so the date only ever reaches someone who reads through a space
             var dated = reaches.GetValueOrDefault(id);
             return new SpaceHead(
                 id, Math.Min(lastSeqs.GetValueOrDefault(id), reach), member ? role! : Social.SpaceRoles.Reader,
-                dated?.From, dated?.ReadsOlder ?? false);
+                dated?.From, dated?.ReadsOlder ?? false, attention.GetValueOrDefault(id));
         }).ToList();
         return Results.Ok(heads);
     }
@@ -77,6 +86,7 @@ public static class SyncEndpoints
     {
         var userId = http.GetUserId();
         var connectors = http.RequestServices.GetService<Connectors.ConnectorDisconnector>();
+        var notifier = http.RequestServices.GetService<Munni.Api.Push.PushNotifier>();
         // #281: concurrent pushes (or a push racing the bank ingest) miss the row read and collide on a PK at save; a retry
         // re-reads what the winner committed and the LWW merge converges; without it the client saw 500s and hit the rate limiter
         var attempt = 0;
@@ -85,7 +95,7 @@ public static class SyncEndpoints
             attempt++;
             try
             {
-                return await PushOnce(spaceId, request, db, events, userId, connectors);
+                return await PushOnce(spaceId, request, db, events, userId, connectors, notifier);
             }
             catch (DbUpdateException ex) when (attempt < 3 && SyncWriter.IsUniqueViolation(ex))
             {
@@ -95,9 +105,11 @@ public static class SyncEndpoints
     }
 
     private static async Task<IResult> PushOnce(
-        string spaceId, PushRequest request, AppDbContext db, SpaceEventBroadcaster events, Guid userId, Connectors.ConnectorDisconnector? connectors)
+        string spaceId, PushRequest request, AppDbContext db, SpaceEventBroadcaster events, Guid userId,
+        Connectors.ConnectorDisconnector? connectors, Munni.Api.Push.PushNotifier? notifier)
     {
         var space = await db.Spaces.FindAsync(spaceId);
+        if (await EventScopes.TakesPushAsync(db, spaceId, space)) return await PushScopeAsync(spaceId, request, db, events, userId, space, notifier);
         var owner = true;
         if (space is null)
         {
@@ -118,19 +130,43 @@ public static class SyncEndpoints
             owner = isOwner;
         }
 
-        var ops = ClientHlc.Admit(SpaceErasure.Admitted(request.Ops, spaceId, owner), DateTimeOffset.UtcNow);
+        var ops = ClientHlc.Admit(SpaceErasure.Admitted(EventScopes.OutsideScopes(request.Ops), spaceId, owner), DateTimeOffset.UtcNow);
         var writer = new SyncWriter(db);
         var (lastSeq, accepted) = await writer.ApplyAsync(space, userId, ops);
         await Accounts.AccountSourceBook.RecordImportsAsync(db, spaceId, userId, ops, DateTimeOffset.UtcNow, CancellationToken.None);
         // #648: a removed photo takes what it held out of the log too
         await ReceiptFilePurge.DropContentAsync(db, spaceId, ops);
         // #615: out of reach in the same save as the delete itself; the rows go right after it
-        var erase = await SpaceErasure.DeletedByAsync(db, spaceId, ops);
-        if (erase) await SpaceErasure.SealAsync(db, spaceId);
+        List<string> erased = await SpaceErasure.DeletedByAsync(db, spaceId, ops) ? [spaceId, .. await SpaceErasure.SealAsync(db, spaceId)] : [];
         await db.SaveChangesAsync();
-        if (erase) await SpaceErasure.EraseRowsAsync(db, spaceId);
+        foreach (var gone in erased) await SpaceErasure.EraseRowsAsync(db, gone);
         await EndRemovedConnectionsAsync(db, connectors, ops);
         if (accepted > 0) events.Publish(spaceId);
+        return Results.Ok(new PushResponse(lastSeq, accepted, request.Ops.Count - accepted));
+    }
+
+    /// an event's scope takes from a push what its rules admit; a link to a space the server has not seen yet holds the
+    /// whole push back, and nothing of it is kept
+    private static async Task<IResult> PushScopeAsync(
+        string scopeId, PushRequest request, AppDbContext db, SpaceEventBroadcaster events, Guid userId, Space? space, Munni.Api.Push.PushNotifier? notifier)
+    {
+        var ops = ClientHlc.Admit(request.Ops, DateTimeOffset.UtcNow);
+        var (opened, refused) = await EventScopes.OpenAsync(db, scopeId, userId, space, ops);
+        if (opened is null) return refused!;
+        var admission = await EventScopes.AdmitAsync(db, opened.Scope, userId, ops);
+        if (admission.SpaceUnborn) return EventScopes.Unborn();
+        var (lastSeq, accepted) = await new SyncWriter(db).ApplyAsync(opened.Space, userId, admission.Admitted);
+        var sharedWith = await EventScopes.SharedWithAsync(db, scopeId, admission.Admitted);
+        var erased = await EventScopes.AfterApplyAsync(db, scopeId, userId, admission.Admitted);
+        // what a payment that left the event held goes in the same save as its leaving
+        if (!erased) await EventContentPurge.DropAsync(db, opened.Space, admission.Admitted);
+        await db.SaveChangesAsync();
+        if (erased) await SpaceErasure.EraseRowsAsync(db, scopeId);
+        if (accepted > 0) events.Publish(scopeId);
+        if (!erased && notifier is not null)
+        {
+            foreach (var spaceId in sharedWith) await notifier.NotifyEventSharedAsync(scopeId, opened.Scope.EventId, spaceId, userId, CancellationToken.None);
+        }
         return Results.Ok(new PushResponse(lastSeq, accepted, request.Ops.Count - accepted));
     }
 
@@ -285,6 +321,8 @@ public static class SyncEndpoints
     /// feed's membership grants nothing by itself, its holders and attachments read what FeedAccess says. null: nothing
     private static async Task<long?> ReadCapAsync(string spaceId, AppDbContext db, Guid userId)
     {
+        // nothing of a scope is read through a membership of it: its links decide, and a scope has no members
+        if (await EventScopes.IsScopeAsync(db, spaceId)) return await EventScopes.RoleAsync(db, userId, spaceId) is null ? null : long.MaxValue;
         var member = await db.SpaceMembers.AnyAsync(m => m.SpaceId == spaceId && m.UserId == userId);
         if (member && !await Accounts.FeedAccess.IsFeedAsync(db, spaceId)) return long.MaxValue;
         return await Accounts.FeedAccess.ReadCapAsync(db, userId, spaceId);
@@ -300,6 +338,7 @@ public static class SyncEndpoints
         // membership snapshot at connect; new invites are picked up on reconnect (the 10s poll covers the gap)
         var mySpaces = (await db.SpaceMembers.Where(m => m.UserId == userId).Select(m => m.SpaceId).ToListAsync())
             .Union(await Accounts.FeedAccess.ReachableFeedsAsync(db, userId))
+            .Union((await EventScopes.RolesAsync(db, userId)).Keys)
             .ToHashSet();
 
         http.Response.Headers.ContentType = "text/event-stream";

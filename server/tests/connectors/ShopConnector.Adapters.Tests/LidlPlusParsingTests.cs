@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 using Connector.Kit.Errors;
+using Connector.Kit.Normalization;
 using ShopConnector.Adapters.LidlPlus;
 using ShopConnector.Adapters.Support;
 using ShopConnector.Adapters.Tests.Support;
@@ -101,6 +103,47 @@ public sealed class LidlPlusParsingTests
         Assert.Equal(300, item.UnitPrice?.Value);
 
         Assert.NotEqual(150, item.Total.Value);
+    }
+
+    // the weighed article's two printed rows are two line ids (purchase_list_line_5 and _6) sharing one article id:
+    // the article id names the product, never the row
+    [Fact]
+    public void Each_article_names_its_product_by_its_article_id()
+    {
+        Assert.Equal(["0001111", "0002222", "0003333"], Items().Select(i => i.ProductId));
+    }
+
+    [Fact]
+    public void A_weighed_article_states_kg_from_the_weight_its_continuation_line_prints()
+    {
+        var items = Items();
+
+        var bananas = Assert.Single(items, i => i.Name == "Bananen");
+        Assert.Equal(QuantityUnits.Kilogram, bananas.QuantityUnit);
+        Assert.Equal(0.850m, bananas.Quantity);
+
+        Assert.All(items.Where(i => i.Name != "Bananen"), i => Assert.Null(i.QuantityUnit));
+    }
+
+    // 0,500 kg at 3,00 is 1,50, not the 1,40 printed: the quantity is not provably the weight, so no unit is stated
+    [Fact]
+    public void A_weighed_article_whose_weight_does_not_give_its_total_states_no_unit()
+    {
+        const string attributes =
+            """id="purchase_list_line_{0}" class="article" data-art-id="0009999" data-art-description="Druiven" data-art-quantity="0,500" data-unit-price="3,00" data-tax-type="B" """;
+
+        var article = string.Format(CultureInfo.InvariantCulture, attributes, 2);
+        var continuation = string.Format(CultureInfo.InvariantCulture, attributes, 3);
+        var printed =
+            $"<span {article}>Druiven</span><span {article}>   </span><span {article}>1,40</span>\r\n" +
+            $"<span {continuation}>  </span><span {continuation}>0,500</span><span {continuation}> kg x </span>" +
+            $"<span {continuation}>3,00</span>";
+
+        var item = Assert.Single(LidlPrintedReceipt.Items(printed, Options, "EUR"));
+
+        Assert.Equal(140, item.Total.Value);
+        Assert.Equal("0009999", item.ProductId);
+        Assert.Null(item.QuantityUnit);
     }
 
     // a markdown is printed on its own line without attributes: attach it to the article above or the items stop summing

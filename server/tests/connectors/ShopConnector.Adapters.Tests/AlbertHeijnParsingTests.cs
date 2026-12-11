@@ -138,6 +138,23 @@ public sealed class AlbertHeijnParsingTests
         Assert.Null(bonus.Discount);
     }
 
+    // AH selects products { id }, but one recorded receipt with no product on a second one cannot tell a product's id from a
+    // line's, and AH states no unit even for the loose bananas: a wrong id would be shared between every shopper
+    [Fact]
+    public void A_line_names_no_product_and_no_unit_while_no_recording_proves_what_the_id_is()
+    {
+        using var document = Fixture.Doc(DetailFixture);
+        var bananas = document.RootElement.GetProperty("data").GetProperty("posReceiptDetails").GetProperty("products")[2];
+        Assert.Equal("wi330099", bananas.GetProperty("id").GetString());
+        Assert.False(bananas.TryGetProperty("unit", out _));
+
+        Assert.All(AlbertHeijnReceiptParser.ParseItems(document.RootElement, Options), item =>
+        {
+            Assert.Null(item.ProductId);
+            Assert.Null(item.QuantityUnit);
+        });
+    }
+
     [Fact]
     public void A_discount_stated_positive_is_still_folded_in_negative()
     {

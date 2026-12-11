@@ -92,11 +92,20 @@ export interface AccountRow extends SyncEnvelope {
   // #445: the connection that fetched the row last (relay connection id / hub `storeConn` row id), stamped by ingest;
   // when it is gone nothing fetches the row any more and the app says so
   connectionId?: string;
+  /** the live connections that feed the account, one of them the primary, as the server keeps them (server-written);
+   *  absent where no connection feeds the account */
+  sources?: AccountSourceEntry[];
+  /** the last time the account's primary connection changed (server-written); null or absent when it never did */
+  sourceSwitch?: SourceSwitch | null;
   // #133/#221: the space's DEFAULT account for a counterparty family, minted at space creation (undeletable, system-managed)
   // so "Set aside" or an ATM withdrawal without naming an account lands somewhere valid
   defaultFor?: 'saving' | 'debtPayment' | 'investment' | 'transfer' | 'cash' | 'funding';
   /** newest transaction date an imported statement covered (yyyy-mm-dd): not the same as when it was imported */
   dataThroughDate?: string;
+  /** a statement account the person keeps apart from the bank-fed account of the same IBAN: never offered for a merge */
+  keptApart?: 0 | 1;
+  /** on a bank-fed account: what the last statement file for it did, asked again with this one preselected */
+  fileChoice?: 'older' | 'apart';
   // #240 r3: raw rows the last bank fetch returned / could not store (no reference/date);
   // 0 received = the bank returned nothing
   lastFetchReceived?: number;
@@ -126,6 +135,36 @@ export interface AccountRow extends SyncEnvelope {
   trackAsDebt?: 0 | 1;
   /** #413: how much this debt weighs on the person (1 light … 5 heavy) — the payoff planner's tsunami order pays the heaviest first */
   debtStress?: 1 | 2 | 3 | 4 | 5;
+  /** the account a merge folded this one into: wherever a space shows that account, this one's rows read as its own
+   *  and this one is listed nowhere; null once nothing is folded */
+  mergedInto?: string | null;
+  /** yyyy-mm-dd: the merge's cut-over day — this account's rows before it are the history, the other account counts from it */
+  mergedFrom?: string | null;
+}
+
+/** one connection that feeds an account: the primary's rows are the account's, a standby waits to take over */
+export interface AccountSourceEntry {
+  id: string;
+  /** aggregator | munni_agent | own_agent | legacy: who vouches for it, strongest first */
+  kind: string;
+  provider: string;
+  connectionId: string;
+  role: 'primary' | 'standby';
+  /** when the primary took over (ISO); absent for the first primary and for a standby */
+  since?: string;
+}
+
+/** why an account's primary connection changed: by hand, its sign-in ended, it was removed, or a stronger one came */
+export type SwitchReason = 'chosen' | 'ended' | 'removed' | 'stronger';
+
+export interface SourceSwitch {
+  /** ISO moment of the change: one switch, one notice */
+  at: string;
+  reason: SwitchReason;
+  from?: { provider: string; connectionId?: string };
+  to: { provider: string; connectionId: string };
+  /** yyyy-mm-dd: the new primary's rows count from this day; the days up to the switch are paired by the one matcher */
+  countsFrom?: string;
 }
 
 export type TxType = 'income' | 'expense' | 'saving' | 'transfer' | 'debtPayment' | 'investment' | 'funding' | 'adjustment';
@@ -229,6 +268,8 @@ export interface TransactionRow extends SyncEnvelope {
   autoFill?: string;
   /** deterministic id source for imported rows (bank tx id / CAMT entry ref) */
   importRef?: string;
+  /** the connection whose fetch wrote the row (server-written): two sources' rows of the same days are told apart by it */
+  fetchedBy?: string;
   // which upload created this row: rollback removes a batch's rows and ONLY its rows (deduped rows keep their first batch)
   importBatchId?: string;
   /** uploader's display name, frozen at import */
@@ -263,6 +304,9 @@ export interface TransactionRow extends SyncEnvelope {
   /** the row that takes this one's place (another source's record of the same payment). Written once on the raw
    *  row in its feed; every reader hides the row while it is set, and clearing it takes the pair apart */
   replacedBy?: string | null;
+  /** a merge that replaced the overlapping history found no twin for this row at the source that stays: it is kept,
+   *  marked "not confirmed by the bank" */
+  unconfirmed?: 1 | null;
   /** the replaced row whose work this space's own row took over, with what it held before (see TxMetaRow) */
   carriedFrom?: string | null;
   carryBefore?: StoredCarry | null;
@@ -415,7 +459,9 @@ export interface BudgetRow extends SyncEnvelope {
   active: 0 | 1;
 }
 
-/** groups transactions around a real-world happening to answer what it truly cost; archiving is manual */
+/** groups transactions around a real-world happening to answer what it truly cost; archiving is manual.
+ *  The `eventInfo` row: it lives in the event's own scope (`spaceId` = `eventScopeId(id)`), which spaces reach
+ *  through `eventSpace` rows */
 export interface EventRow extends SyncEnvelope {
   id: string;
   spaceId: string;
@@ -432,11 +478,72 @@ export interface EventRow extends SyncEnvelope {
   to?: string;
   budgetCents?: number;
   archived?: 0 | 1;
-  /** #538: the split this event belongs to — the event's own fact, so whoever shares the space shares the bond;
-   *  several events may name one split */
+}
+
+/** an event as a row of one space (the `event` entity): moved into scopes once, kept for its tombstones and old ops */
+export interface LegacyEventRow extends EventRow {
+  /** the split this event belonged to */
   splitId?: string | null;
-  /** #538: payments the person said to ignore when munni compares the event with its split */
+  /** payments the person said to ignore when munni compares the event with its split */
   splitSkips?: string[];
+}
+
+/** "the event is in this space": one row per (event, space), in the event's scope */
+export interface EventSpaceRow extends SyncEnvelope {
+  id: string;
+  spaceId: string;
+  eventId: string;
+  linkedSpaceId: string;
+  /** the space's name as the link was written, for members of the other spaces */
+  spaceName?: string;
+  by?: string;
+}
+
+/** a space's claim of one unit of a payment in a shared event; `card` is what the other spaces' members see */
+export interface EventTxRow extends SyncEnvelope {
+  id: string;
+  spaceId: string;
+  eventId: string;
+  txId: string;
+  /** absolute cents "#" index among the payment's units of that amount */
+  key: string;
+  claimSpaceId: string;
+  /** the feed of a bank payment, else the space of the row */
+  home: string;
+  txAbsCents: number;
+  absCents: number;
+  /** when the unit was attached, written once */
+  at: string;
+  title: string;
+  date: string;
+  amountCents: number;
+  currency: string;
+  txType: string;
+  spentCents: number;
+  receivedCents: number;
+  card?: Record<string, unknown> | null;
+}
+
+/** a receipt picture of a claimed payment, copied into the scope */
+export interface EventFileRow extends SyncEnvelope {
+  id: string;
+  spaceId: string;
+  eventId: string;
+  claimId: string;
+  dataUrl: string;
+}
+
+/** an event's Splitser event, in the event's scope so every space of the event shares it */
+export interface EventSplitRow extends SyncEnvelope {
+  id: string;
+  spaceId: string;
+  eventId: string;
+  splitId: string;
+  /** the Splitser event's name, for a member who is not in it */
+  name?: string;
+  by?: string;
+  /** payments the person said to ignore when munni compares the event with this split */
+  skips?: string[];
 }
 
 // a goal partitions the space's savings balance into named envelopes: no money moves, no transactions link;
@@ -489,11 +596,39 @@ export interface ReceiptItem {
   totalCents: number;
   /** a line that is not a product (the connector says which) — absent = product */
   kind?: 'fee' | 'deposit' | 'discount' | 'adjustment' | 'unattributed';
-  /** #567: the category the reader suggests for the line — a suggestion, the transaction's own split is the truth */
-  catId?: string;
   /** #567: what came off this very line (negative), as the shop states it — `totalCents` is the line before it */
   discountCents?: number;
   discountLabel?: string;
+  /** what `qty` measures; absent = a count of pieces, so 0.75 of a weighed product never reads as 0.75 items */
+  unit?: 'kg' | 'g' | 'l' | 'ml';
+  /** the shop's own id for the product, the same in every order: a name alone is no identity across people */
+  productId?: string;
+}
+
+/** a line as a screen shows it and files by: the reader's key for it, put on in memory alone (`shownReceipt`) — a
+ *  stored line never carries one */
+export interface ShownItem extends ReceiptItem {
+  catId?: string;
+}
+
+/** the reader's answer for one line of a receipt — one answer for every space that reads it */
+export interface LineCat {
+  /** `lineMark` of the line it was said for: a line the shop rewrote since must not keep another line's answer */
+  of: string;
+  /** cat: a predefined key; none: no predefined category fits; na: needs none of its own; failed: asked, no valid
+   *  answer — a missing answer is never taken for "none fits" */
+  s: 'cat' | 'none' | 'na' | 'failed';
+  /** a predefined key, never a space's own id: what it stands for in a space is munni's to resolve */
+  k?: string;
+  /** a discount's lines (places in `items`), or 'r' for the whole receipt; absent = nobody could tell */
+  off?: number[] | 'r';
+  /** the reader catalogue it was said against: "none fits" holds only for that one */
+  v: string;
+  /** failed: tries so far and the last one (ISO), so retries back off and stop */
+  n?: number;
+  at?: string;
+  /** 1 = the answer known for this product, not read from this receipt */
+  c?: 1;
 }
 
 /** #538: the split a payment was added to, by the name it had then */
@@ -571,12 +706,14 @@ export interface ReceiptRow extends SyncEnvelope {
   number?: string;
   /** #726: the first picture's fingerprint after the app's own downscale — the same picture is not kept twice */
   pictureHash?: string;
-  /** #648: the category a reader suggested per line NAME of a fetched receipt ('' = asked, none fits), kept apart
-   *  from `items` because the shop's next fetch rewrites those; its owner's to write like the rest of the receipt */
-  itemCats?: Record<string, string>;
-  /** the category lists (by `readerListKey`, newest first) every '' in `itemCats` was said for: under another list
-   *  those names are asked again. Absent = said before lists were told apart */
-  itemCatsFor?: string[];
+  /** the reader's answer per line, by the line's place in `items`: apart from `items`, which the shop's next fetch
+   *  rewrites, and the same in every space, so no space asks again */
+  lineCats?: Record<string, LineCat>;
+}
+
+/** a receipt as the screens draw it and file by, each line with the reader's key for it; never written back */
+export interface ShownReceipt extends Omit<ReceiptRow, 'items'> {
+  items?: ShownItem[];
 }
 
 export type ConnectorSessionState =
@@ -620,6 +757,10 @@ export interface ConnectorPendingJob {
 export interface ConnectorBackfill {
   since?: string;
   until: string;
+  /** older passes in a row whose session the party ended right after the regular pass; at two the passes wait */
+  misses?: number;
+  /** the person spends the next sync on this older history instead of new transactions */
+  first?: boolean;
 }
 
 // DEVICE-ONLY connection state (#367): never synced in plaintext, never exported, never on our server; the E2EE
@@ -661,6 +802,9 @@ export interface StoreConnRow extends SyncEnvelope {
   connectedAt: string;
   /** 'expired' = a sign-in is needed (mirrored from the device row) */
   status?: 'ok' | 'expired';
+  /** yyyy-mm-dd (UTC) a regular pass of this connection last landed, on any of the owner's devices: the next sync asks
+   *  from the day before it, so a device that never synced it does not ask the party's whole history */
+  fetchedOn?: string;
 }
 
 // per-space inclusion of a receipt feed (accountLink analogue): a connection's, or a person's own scans. The server
@@ -706,8 +850,8 @@ export interface ReceiptLinkRow extends SyncEnvelope {
 /** a link read together with the receipt it names: what every screen draws */
 export interface LinkedReceipt
   extends ReceiptLinkRow,
-    Pick<ReceiptRow, 'source' | 'instanceId' | 'date' | 'totalCents' | 'merchant' | 'items' | 'reconciled' | 'currency' | 'imageId' | 'moreImageIds' | 'payment' | 'documents'> {
-  receipt: ReceiptRow;
+    Pick<ShownReceipt, 'source' | 'instanceId' | 'date' | 'totalCents' | 'merchant' | 'items' | 'lineCats' | 'reconciled' | 'currency' | 'imageId' | 'moreImageIds' | 'payment' | 'documents'> {
+  receipt: ShownReceipt;
 }
 
 export type AssetClass = 'stock' | 'etf' | 'crypto' | 'cash' | 'other';
@@ -747,6 +891,9 @@ export interface InsightDismissRow extends SyncEnvelope {
   id: string;
   spaceId: string;
   insightId: string;
+  /** in a person's private state space, their answer to "is this the same account as …?": never ask again, or ask
+   *  once more from the account's sheet */
+  answer?: 'no' | 'later';
 }
 
 export type PlanSegmentKind = 'recurring' | 'debts' | 'expenses' | 'budgets' | 'events' | 'goals';
@@ -904,7 +1051,12 @@ export type EntityName =
   | 'insightDismiss'
   | 'plan'
   | 'planSubject'
-  | 'activity';
+  | 'activity'
+  | 'eventInfo'
+  | 'eventSpace'
+  | 'eventTx'
+  | 'eventFile'
+  | 'eventSplit';
 
 // every entity this build knows: the sync engine skips ops of any other
 // (an older device may push retired ones, a server log replays them)
@@ -933,6 +1085,11 @@ export const ENTITY_NAMES: readonly EntityName[] = [
   'plan',
   'planSubject',
   'activity',
+  'eventInfo',
+  'eventSpace',
+  'eventTx',
+  'eventFile',
+  'eventSplit',
 ];
 
 export interface EntityRowMap {
@@ -946,7 +1103,7 @@ export interface EntityRowMap {
   recurringDismiss: RecurringDismissRow;
   txSeen: TxSeenRow;
   budget: BudgetRow;
-  event: EventRow;
+  event: LegacyEventRow;
   goal: GoalRow;
   goalContribution: GoalContributionRow;
   receipt: ReceiptRow;
@@ -960,4 +1117,9 @@ export interface EntityRowMap {
   plan: PlanRow;
   planSubject: PlanSubjectRow;
   activity: ActivityRow;
+  eventInfo: EventRow;
+  eventSpace: EventSpaceRow;
+  eventTx: EventTxRow;
+  eventFile: EventFileRow;
+  eventSplit: EventSplitRow;
 }

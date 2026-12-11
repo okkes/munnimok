@@ -18,6 +18,7 @@ import { config } from './config';
 import { requestOutboxSync } from './pwa';
 import { clearSwSession, jwtExpiryMs, mirrorSessionForSw } from '@/lib/swBridge';
 import { measure, tagSpacePeriod } from '@/lib/perf';
+import { reportError } from '@/lib/report';
 import { ensurePersistentStorage } from '@/lib/platform';
 import { disablePush } from '@/lib/push';
 import { authWaits, getAccessToken, oidcSignIn, waitForAuthReady } from './authToken';
@@ -30,6 +31,8 @@ import { markDeviceDisconnected } from '@/features/auth/deviceDisconnected';
 import { identityKey, useSession } from './session';
 import type { Identity } from './session';
 import { useEvicted } from './evicted';
+import { followTrigger } from '@/application/followTrigger';
+import type { FollowTrigger } from '@/application/followTrigger';
 
 const ACTIVE_SPACE_KEY = 'activeSpaceId';
 
@@ -136,10 +139,28 @@ function copyConfirmedBy(engine: SyncEngine | null): { finished: Promise<boolean
   return engine ? firstRoundOf(engine) : { finished: Promise.resolve(true), release: () => undefined };
 }
 
-function healOnceKnown(copyConfirmed: Promise<boolean>, cancelled: () => boolean, store: StorageBackend, upkeep: Repo): Promise<unknown> {
+function healOnceKnown(copyConfirmed: Promise<boolean>, cancelled: () => boolean, store: StorageBackend, upkeep: Repo, onConfirmed: () => void): Promise<unknown> {
   return copyConfirmed
-    .then((confirmed) => (cancelled() ? undefined : measure('app.boot.heal', () => bootHeals(store, upkeep, confirmed), undefined, { parent: null })))
+    .then(async (confirmed) => {
+      if (cancelled()) return;
+      try {
+        await measure('app.boot.heal', () => bootHeals(store, upkeep, confirmed), undefined, { parent: null });
+      } finally {
+        // a heal that failed leaves the copy as confirmed as it was
+        if (confirmed) onConfirmed();
+      }
+    })
     .catch(() => undefined);
+}
+
+async function followNow(store: StorageBackend, upkeep: Repo): Promise<boolean> {
+  const { followEventsNow } = await import('@/application/eventFollow');
+  return followEventsNow(store, upkeep);
+}
+
+async function moveOldEvents(store: StorageBackend, repo: Repo): Promise<number> {
+  const { moveEventScopes } = await import('@/application/eventMove');
+  return moveEventScopes(store, repo);
 }
 
 /** the every-boot heals, in order; the one-way folds only on a copy the server confirmed in this boot */
@@ -196,12 +217,29 @@ async function bootHeals(store: StorageBackend, upkeep: Repo, confirmed: boolean
   // receipt moves with files of its own). What depends on where a receipt went waits for a confirmed copy
   const { moveReceiptFeeds } = await import('@/application/receiptFeeds');
   await moveReceiptFeeds(store, upkeep, confirmed);
+  // the reader's answers move off the lines and the line names, one answer per line; the server's fold writes the
+  // same ops, so only a copy the server confirmed moves them (an identity that never syncs is confirmed at once)
+  const { foldLineCats } = await import('@/application/receiptLineCatsMove');
+  if (confirmed) await foldLineCats(store, upkeep);
   // #692: "catch up" kept on a recurring cost moves to the plan subjects of that cost — stamped behind the value it
   // replaces, so any copy may do it
   const { markRestartedPlans, movePlanPaces } = await import('@/application/planPaceMove');
   await movePlanPaces(store, upkeep);
   // #692: this period's plan, if it was started over before the reset rule existed, begins with nothing too
   await markRestartedPlans(store, upkeep);
+  // an old event row a confirmed copy still holds moves as at boot; a half-pulled copy would move a row it holds in part
+  if (confirmed) await moveOldEvents(store, upkeep);
+  // a scope whose last held space is gone (left, deleted, dropped while going offline) leaves the device
+  const { dropUnlinkedScopes } = await import('@/application/eventStore');
+  if (confirmed) await dropUnlinkedScopes(store);
+  // the spaces of a shared event take each other's attaches and detaches; only on a confirmed copy, where a stale one
+  // would let go of what another space attached since
+  // once a start it reads every picture a card names, so one a pass cut short never copied is copied after all
+  const { followEvents } = await import('@/application/eventFollow');
+  if (confirmed) await followEvents(store, upkeep, undefined, { checkFiles: true }).catch((err: unknown) => reportError('eventFollow', err));
+  // what an ended claim or picture held leaves the device, on any copy: nothing is written, only emptied here
+  const { stripGone } = await import('@/application/eventCard');
+  await stripGone(store).catch((err: unknown) => reportError('eventStrip', err));
 }
 
 async function startFirstSync(
@@ -255,12 +293,21 @@ function onEngineStatus(status: SyncStatus, store: StorageBackend, upkeep: Repo)
   if (status === 'idle') {
     void import('@/application/reservedCarry')
       .then(({ carryReservedOpinionsWhenDue }) => carryReservedOpinionsWhenDue(store, upkeep))
+      // a new primary connection's rows of the overlap pair with the old one's, and the switch is told once
+      .then(() => import('@/application/sourceSwitch'))
+      .then(({ settleSourceSwitches }) => settleSourceSwitches(store, upkeep))
       // a replacement or a pair taken apart on another device reaches this one's spaces
       .then(() => import('@/application/rowReplace'))
       .then(({ settleReplacedRowsAfterSync }) => settleReplacedRowsAfterSync(store, upkeep))
       // #547: then the bank's version of what was typed by hand — after the carry, which moves a link from a reserved row to its booking
       .then(() => import('@/application/entryLink'))
       .then(({ linkEntriesAfterSync }) => linkEntriesAfterSync(store, upkeep))
+      // then the spaces of a shared event take what another space attached or let go of
+      .then(() => import('@/application/eventFollow'))
+      .then(({ followEventsAfterSync }) => followEventsAfterSync(store, upkeep))
+      // and a claim another space ended takes what it showed off this device
+      .then(() => import('@/application/eventCard'))
+      .then(({ stripGone }) => stripGone(store))
       .catch(() => undefined);
   }
 }
@@ -309,6 +356,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
     let engine: SyncEngine | null = null;
     let openedStore: StorageBackend | null = null;
     let releaseHeals: () => void = () => undefined;
+    // a write that changes what a shared event holds reaches its other spaces at once, not at the next start or round
+    let follow: FollowTrigger | null = null;
     // #363: the remount cache is per identity; a sign-in after a wipe must never seed a screen with the last user's rows
     clearQueryCache();
     useBootStep.getState().set({ step: 'opening' });
@@ -331,11 +380,18 @@ export function DataProvider({ children }: { children: ReactNode }) {
       await access.hydrate();
       const repo = new Repo(store, getClock(), {
         trackOutbox: syncing, // demo/offline never sync — no outbox
-        onWrite: () => engine?.nudge(),
+        onWrite: (entities) => {
+          engine?.nudge();
+          follow?.wrote(entities);
+        },
         readOnly: (spaceId) => access.isReadOnly(spaceId),
       });
       // the app's own upkeep leaves the spaces this identity only reads alone
       const upkeep = repo.upkeep();
+      // closed until the copy is confirmed, as the boot's own pass: a half-pulled copy would let go of what another space attached
+      follow = followTrigger(() => followNow(store, upkeep));
+      // events live in scopes of their own: a store still in the old shape moves before the first screen, offline too
+      await measure('app.boot.events', () => moveOldEvents(store, repo), undefined, { parent: boot }).catch((err: unknown) => reportError('eventMove', err));
       if (syncing) {
         // operator catalog: ETag revalidation, tombstones applied once per version; fire-and-forget
         void (async () => {
@@ -353,8 +409,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
           const { hydrateProfileMeta } = await import('@/application/profileHydrate');
           await hydrateProfileMeta(store);
         })().catch(() => undefined);
-        engine = buildSyncEngine(identity, store, repo, access);
-        engine.onStatus((status) => onEngineStatus(status, store, upkeep));
+        const syncEngine = buildSyncEngine(identity, store, repo, access);
+        engine = syncEngine;
+        syncEngine.onStatus((status) => {
+          if (status === 'idle' && syncEngine.lastRoundOk()) follow?.open();
+          onEngineStatus(status, store, upkeep);
+        });
         // remote wipe: an account deleted or taken offline on another device wipes this copy (the /me binding mismatch)
         void enforceAccountBinding(store, identity).catch(() => undefined);
         // remote disconnect = wipe: a 410 device-revoked at the api choke point erases this copy like the binding wipe
@@ -372,7 +432,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       // a non-syncing identity holds the only copy
       const firstRound = copyConfirmedBy(engine);
       releaseHeals = firstRound.release;
-      const bootChain = healOnceKnown(firstRound.finished, () => cancelled, store, upkeep);
+      const bootChain = healOnceKnown(firstRound.finished, () => cancelled, store, upkeep, () => follow?.open());
       // test seam: tests drain this before deleting the database, else a previous boot's chain
       // boots the next app on a dying handle
       if (import.meta.env.VITEST) (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain = bootChain;
@@ -402,6 +462,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     });
     return () => {
       cancelled = true;
+      follow?.close();
       releaseHeals();
       engine?.stop();
       openedStore?.close();
@@ -643,6 +704,14 @@ export function useData(): DataContextValue {
   const ctx = useContext(DataContext);
   if (!ctx) throw new Error('useData must be used within DataProvider');
   return ctx;
+}
+
+/** a part of a screen that lists another of the person's spaces reads it as that space does: its categories, events and
+ *  account names; the active space itself does not change */
+export function SpaceLens({ spaceId, children }: Readonly<{ spaceId: string; children: ReactNode }>) {
+  const ctx = useData();
+  const value = useMemo(() => ({ ...ctx, spaceId }), [ctx, spaceId]);
+  return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }
 
 // one module-level listener; the identity it wipes follows the active DataProvider

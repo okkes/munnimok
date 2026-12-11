@@ -48,6 +48,15 @@ describe('TxRow', () => {
     expect(row.textContent).toContain('Unreviewed');
   });
 
+  it('a row a merge kept without the bank’s twin says it is not confirmed by the bank', async () => {
+    renderWithData(<TxRow tx={tx({ unconfirmed: 1 })} />);
+    expect((await screen.findByTestId('tx-row-unconfirmed-t1')).textContent).toBe('Not confirmed by the bank');
+    cleanup();
+    renderWithData(<TxRow tx={tx({})} />);
+    await screen.findByTestId('tx-row-t1');
+    expect(screen.queryByTestId('tx-row-unconfirmed-t1')).toBeNull();
+  });
+
   it('positive amounts render with an explicit plus', async () => {
     renderWithData(<TxRow tx={tx({ amountCents: 2000, catId: 'salary'})} />);
     expect((await screen.findByTestId('tx-row-t1')).textContent).toContain('+€20.00');

@@ -58,6 +58,7 @@ internal static partial class LidlPrintedReceipt
         if (lines.Count == 0) return [];
 
         var items = new List<ReceiptItem>();
+        string? article = null;
 
         foreach (var line in lines)
         {
@@ -70,21 +71,46 @@ internal static partial class LidlPrintedReceipt
             }
 
             // a weighed article's continuation line ("0,084 kg x 5,99") repeats the attributes and has no total,
-            // told by its text not starting with the description
-            if (!StartsWithDescription(line)) continue;
+            // told by its text not starting with the description; it is the only place the till prints the unit
+            if (!StartsWithDescription(line))
+            {
+                Weigh(items, line, article);
+                continue;
+            }
 
             if (Total(line.Text) is not { } total) continue;
 
+            article = line.ArticleId;
             items.Add(new ReceiptItem
             {
                 Name = line.Description ?? "?",
                 Quantity = Decimal(line.Quantity) ?? 1m,
                 UnitPrice = Money(line.UnitPrice, options, currency),
                 Total = new Money(Minor(total, options), currency),
+                // the article's id, which its continuation line repeats under a line id of its own
+                ProductId = ProductIds.Shape(line.ArticleId),
             });
         }
 
         return items;
+    }
+
+    /// <summary>"0,850 kg x 1,79": the till's own word that the quantity is a weight, and in kilos.</summary>
+    [GeneratedRegex(@"(?<weight>\d+(?:,\d+)?)\s*kg\s*x", RegexOptions.IgnoreCase)]
+    private static partial Regex PrintedWeight { get; }
+
+    /// kg only when the printed weight is the article's own quantity and that quantity times its unit price is the
+    /// printed total: a continuation line that belongs elsewhere, or a quantity that is not the weight, says nothing
+    private static void Weigh(List<ReceiptItem> items, Line line, string? article)
+    {
+        if (items.Count == 0 || !string.Equals(line.ArticleId, article, StringComparison.Ordinal)) return;
+        if (PrintedWeight.Match(line.Text) is not { Success: true } printed) return;
+
+        var last = items[^1];
+        if (Decimal(printed.Groups["weight"].Value) != last.Quantity) return;
+        if (!WeighedLine.QuantityIsTheMeasure(last.Quantity, last.UnitPrice, last.Total)) return;
+
+        items[^1] = last with { QuantityUnit = QuantityUnits.Kilogram };
     }
 
     public static ReceiptPayment Payment(string? printed, LidlPlusOptions options)

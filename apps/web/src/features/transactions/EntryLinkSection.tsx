@@ -10,6 +10,7 @@ import type { SpaceAccount, SpaceTx } from '@/application/transactions';
 import type { TransactionRow } from '@/db/types';
 import { useQuery } from '@/db/useQuery';
 import { canCountInBalance, isEntry, linkCandidates } from '@/domain/entryMatch';
+import { isIngCardRow } from '@/domain/rowMatch';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
@@ -29,7 +30,7 @@ function useBankRows(entryId: string | undefined, active: boolean) {
       if (own?.deleted === 0) accounts.set(own.id, own);
       const rows = await bankRowsOf(store, spaceId, accounts);
       const taken = new Set((await store.bySpace('transaction', spaceId)).filter((row) => row.deleted === 0 && !!row.bankTxId && row.id !== entry.id).map((row) => row.bankTxId!));
-      const candidates = linkCandidates(entry, [...rows.values()].map((row) => row.raw), taken);
+      const candidates = linkCandidates(entry, [...rows.values()].map((row) => row.raw), taken, (row) => isIngCardRow(row, accounts.get(row.accountId)));
       return { rows, candidates };
     },
     [spaceId, entryId, active],

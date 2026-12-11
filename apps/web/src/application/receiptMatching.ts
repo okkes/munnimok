@@ -63,8 +63,10 @@ export async function receiptConverter(store: StorageBackend, days: readonly str
 export function useReceiptConverter(days: readonly string[] = []): ConvertOnDay {
   const { store } = useData();
   const online = useSession((s) => s.identity?.kind === 'user');
-  const cache = useQuery(store, async () => readRatesCache(store), []);
-  const manual = useQuery(store, async () => readManualRates(store), []);
+  // shared and kept over a remount (the rates are the device's, not a space's): a review card mounts once per payment,
+  // and its filing by a foreign receipt's lines must not wait a read
+  const cache = useQuery(store, async () => readRatesCache(store), [], undefined, 'rates:cache');
+  const manual = useQuery(store, async () => readManualRates(store), [], undefined, 'rates:manual');
   const wanted = [...new Set(days)].sort((a, b) => a.localeCompare(b)).join(',');
   useEffect(() => {
     if (online && wanted) void ensureRates(store, wanted.split(',')).catch(() => undefined);

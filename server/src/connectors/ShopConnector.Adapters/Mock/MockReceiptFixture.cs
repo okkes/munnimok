@@ -118,9 +118,20 @@ internal static class MockReceiptFixture
                         Label = JsonAccess.StrOf(discount, "label"),
                     }
                     : null,
+                ProductId = ProductIds.Shape(JsonAccess.StrOf(line, "product_id")),
+                QuantityUnit = Unit(line, name),
             });
         }
 
         return items;
+    }
+
+    // a unit outside the vocabulary is a broken fixture, as a nameless line is
+    private static string? Unit(JsonElement line, string name)
+    {
+        var unit = JsonAccess.StrOf(line, "quantity_unit");
+        return unit is null || QuantityUnits.All.Contains(unit, StringComparer.Ordinal)
+            ? unit
+            : throw ConnectorException.ProviderChanged($"mock: fixture item '{name}' counts in an unknown unit");
     }
 }

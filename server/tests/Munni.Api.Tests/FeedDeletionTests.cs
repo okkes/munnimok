@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Munni.Api.Accounts;
 using Munni.Api.Data;
+using Munni.Api.Shopping;
 using Munni.Api.Sync;
 using Xunit;
 
@@ -54,6 +55,12 @@ public class FeedDeletionTests : IClassFixture<FeedsApiFactory>
         await alice.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("dev1",
             [Op(spaceId, "space", spaceId), Op(spaceId, "txMeta", ImportIds.TxMetaId(spaceId, txId), "catId")]));
         await alice.PostAsJsonAsync($"/spaces/{spaceId}/accounts", new AttachAccountRequest(feed, accountId, "2026-01-01"));
+        using (var arrange = _factory.Services.CreateScope())
+        {
+            var db = arrange.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.ReceiptProvenances.Add(new ReceiptProvenance { SpaceId = feed, ReceiptId = "receipt-1", ItemsStamp = "000000100-0000-server", RanOn = "environment" });
+            await db.SaveChangesAsync();
+        }
 
         var response = await alice.DeleteAsync($"/me/feeds/{feed}");
         Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
@@ -71,6 +78,7 @@ public class FeedDeletionTests : IClassFixture<FeedsApiFactory>
         Assert.False(await verifyDb.EntityRows.AnyAsync(r => r.SpaceId == feed));
         Assert.False(await verifyDb.SyncOps.AnyAsync(o => o.SpaceId == feed));
         Assert.False(await verifyDb.SpaceAccountLinks.AnyAsync(l => l.FeedSpaceId == feed));
+        Assert.False(await verifyDb.ReceiptProvenances.AnyAsync(p => p.SpaceId == feed));
     }
 
     [Fact]
@@ -113,6 +121,63 @@ public class FeedDeletionTests : IClassFixture<FeedsApiFactory>
         Assert.False(await verifyDb.FeedOwners.AnyAsync(o => o.FeedSpaceId == feed));
         Assert.True(await verifyDb.EntityRows.AnyAsync(r => r.SpaceId == feed));
         Assert.False(await verifyDb.SpaceAccountLinks.AnyAsync(l => l.FeedSpaceId == feed && l.AttachedBy == aliceId));
+    }
+
+    // q8: one of two holders disconnects for themselves only; the sheet asked /me/feeds which of the two would happen
+    [Fact]
+    public async Task A_co_owner_who_deletes_the_joint_account_removes_only_their_own_part_and_a_space_the_other_holder_is_in_keeps_showing_it()
+    {
+        var iban = $"NL{Random.Shared.Next(10, 99)}JNT{Random.Shared.Next(1000000, 9999999)}00";
+        var feed = ImportIds.FeedSpaceId(iban);
+        var accountId = ImportIds.AccountId(iban);
+        var spaceId = $"space_{Guid.NewGuid():N}";
+        var ownSpaceId = $"space_{Guid.NewGuid():N}";
+        var aliceSub = $"alice_{Guid.NewGuid():N}";
+        var bobSub = $"bob_{Guid.NewGuid():N}";
+        var alice = ClientFor(aliceSub);
+        var bob = ClientFor(bobSub);
+        await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, iban));
+        await alice.PostAsJsonAsync($"/sync/{feed}/push", new PushRequest("dev1", [Op(feed, "account", accountId), Op(feed, "transaction", ImportIds.TransactionId(iban, "REF-J"))]));
+        foreach (var each in new[] { spaceId, ownSpaceId })
+        {
+            await alice.PostAsJsonAsync($"/sync/{each}/push", new PushRequest("dev1", [Op(each, "space", each)]));
+            await alice.PostAsJsonAsync($"/spaces/{each}/accounts", new AttachAccountRequest(feed, accountId, "2026-01-01"));
+        }
+        Assert.False(Assert.Single((await alice.GetFromJsonAsync<List<MyFeedDto>>("/me/feeds"))!, f => f.FeedSpaceId == feed).OthersHold);
+
+        await bob.GetAsync("/me/spaces");
+        var aliceId = await UserIdAsync(aliceSub);
+        var bobId = await UserIdAsync(bobSub);
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.FeedOwners.Add(new FeedOwner { FeedSpaceId = feed, UserId = bobId });
+            db.SpaceMembers.Add(new SpaceMember { SpaceId = spaceId, UserId = bobId, Role = Munni.Api.Social.SpaceRoles.Contributor });
+            db.AccountSources.Add(AccountSourceBook.New(feed, accountId, aliceId, "ing-nl", "conn-alice", (SourceKinds.MunniAgent, SourceProofs.Verified)));
+            db.AccountSources.Add(AccountSourceBook.New(feed, accountId, bobId, "ing-nl", "conn-bob", (SourceKinds.MunniAgent, SourceProofs.Verified)));
+            await db.SaveChangesAsync();
+        }
+        Assert.True(Assert.Single((await alice.GetFromJsonAsync<List<MyFeedDto>>("/me/feeds"))!, f => f.FeedSpaceId == feed).OthersHold);
+        Assert.True(Assert.Single((await bob.GetFromJsonAsync<List<MyFeedDto>>("/me/feeds"))!, f => f.FeedSpaceId == feed).OthersHold);
+
+        var result = await (await alice.DeleteAsync($"/me/feeds/{feed}")).Content.ReadFromJsonAsync<FeedDeletionResult>();
+        Assert.False(result!.Erased);
+
+        using var verify = _factory.Services.CreateScope();
+        var verifyDb = verify.ServiceProvider.GetRequiredService<AppDbContext>();
+        // the space the other holder is in keeps the account, now under that holder; its mirror is not taken out
+        Assert.Equal(bobId, (await verifyDb.SpaceAccountLinks.SingleAsync(l => l.FeedSpaceId == feed && l.SpaceId == spaceId)).AttachedBy);
+        Assert.False(await verifyDb.SyncOps.AnyAsync(o => o.SpaceId == spaceId && o.Entity == "accountLink" && o.Deleted));
+        // a space no remaining holder is in stops showing it, and its devices are told
+        Assert.False(await verifyDb.SpaceAccountLinks.AnyAsync(l => l.FeedSpaceId == feed && l.SpaceId == ownSpaceId));
+        Assert.True(await verifyDb.SyncOps.AnyAsync(o => o.SpaceId == ownSpaceId && o.Entity == "accountLink" && o.Deleted));
+        Assert.True(await verifyDb.EntityRows.AnyAsync(r => r.SpaceId == feed && r.Entity == "transaction"));
+        var sources = await verifyDb.AccountSources.Where(s => s.FeedSpaceId == feed && s.Provider == "ing-nl").ToListAsync();
+        Assert.Equal(SourceRoles.Retired, sources.Single(s => s.UserId == aliceId).Role);
+        Assert.NotEqual(SourceRoles.Retired, sources.Single(s => s.UserId == bobId).Role);
+        // the one left holds it alone: deleting it now would erase it
+        Assert.False(Assert.Single((await bob.GetFromJsonAsync<List<MyFeedDto>>("/me/feeds"))!, f => f.FeedSpaceId == feed).OthersHold);
+        Assert.DoesNotContain((await alice.GetFromJsonAsync<List<MyFeedDto>>("/me/feeds"))!, f => f.FeedSpaceId == feed);
     }
 
     [Fact]

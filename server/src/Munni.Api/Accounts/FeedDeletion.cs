@@ -35,10 +35,7 @@ public static class FeedDeletion
             await connectors.DisconnectFeedAsync(me, feedSpaceId, http.RequestAborted);
         }
 
-        var otherCoOwner = await db.FeedOwners.AnyAsync(o => o.FeedSpaceId == feedSpaceId && o.UserId != me);
-        var otherAttachment = await db.SpaceAccountLinks.AnyAsync(l => l.FeedSpaceId == feedSpaceId && l.AttachedBy != me);
-        var otherOwner = feed.OwnerUserId != me && await db.SpaceMembers.AnyAsync(m => m.UserId == feed.OwnerUserId);
-        if (otherCoOwner || otherAttachment || otherOwner)
+        if ((await KeptByOthersAsync(db, [feed], me)).Contains(feedSpaceId))
         {
             await RemoveMyViewAsync(db, feed, me);
             await db.SaveChangesAsync();
@@ -51,29 +48,75 @@ public static class FeedDeletion
         return Results.Ok(new FeedDeletionResult(true));
     }
 
-    /// ownership follows a remaining coverer so they can attach
+    /// <summary>
+    /// The feeds of these whose account someone besides <paramref name="me"/> still covers — another holder, someone
+    /// else's attachment, an owner still with us: deleting such an account removes only the caller's own connection.
+    /// </summary>
+    public static async Task<HashSet<string>> KeptByOthersAsync(AppDbContext db, IReadOnlyCollection<FeedSpace> feeds, Guid me)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        ArgumentNullException.ThrowIfNull(feeds);
+        var ids = feeds.Select(f => f.Id).ToList();
+        var kept = (await db.FeedOwners.Where(o => ids.Contains(o.FeedSpaceId) && o.UserId != me).Select(o => o.FeedSpaceId).ToListAsync())
+            .Concat(await db.SpaceAccountLinks.Where(l => ids.Contains(l.FeedSpaceId) && l.AttachedBy != me).Select(l => l.FeedSpaceId).ToListAsync())
+            .ToHashSet(StringComparer.Ordinal);
+        var owners = feeds.Where(f => f.OwnerUserId != me).Select(f => f.OwnerUserId).Distinct().ToList();
+        var present = (await db.SpaceMembers.Where(m => owners.Contains(m.UserId)).Select(m => m.UserId).Distinct().ToListAsync()).ToHashSet();
+        kept.UnionWith(feeds.Where(f => present.Contains(f.OwnerUserId)).Select(f => f.Id));
+        return kept;
+    }
+
+    /// ownership follows a remaining coverer so they can attach. What the leaving holder attached passes to a holder
+    /// who stays and is a member of that space; a space none of them is in stops showing the account: nobody who still
+    /// holds it could see it there or take it out
     private static async Task RemoveMyViewAsync(AppDbContext db, FeedSpace feed, Guid me)
     {
-        var myLinks = await db.SpaceAccountLinks
-            .Where(l => l.FeedSpaceId == feed.Id && l.AttachedBy == me)
-            .ToListAsync();
-        db.SpaceAccountLinks.RemoveRange(myLinks);
         db.FeedOwners.RemoveRange(await db.FeedOwners.Where(o => o.FeedSpaceId == feed.Id && o.UserId == me).ToListAsync());
         await AccountSourceBook.RetireHolderAsync(db, feed.Id, me, DateTimeOffset.UtcNow, CancellationToken.None);
-        await WriteDeletionOpsAsync(db, myLinks.Select(l => l.SpaceId).Distinct().ToList(), feed.Id, txIds: null);
-        if (feed.OwnerUserId == me)
+        await HandOverOwnershipAsync(db, feed, me);
+
+        var mine = await db.SpaceAccountLinks.Where(l => l.FeedSpaceId == feed.Id && l.AttachedBy == me).ToListAsync();
+        if (mine.Count == 0) return;
+        var staying = await StayingHoldersAsync(db, feed, me);
+        var spaceIds = mine.Select(l => l.SpaceId).Distinct().ToList();
+        var present = await db.SpaceMembers
+            .Where(m => spaceIds.Contains(m.SpaceId) && staying.Contains(m.UserId))
+            .Select(m => new { m.SpaceId, m.UserId })
+            .ToListAsync();
+        var dropped = new List<SpaceAccountLink>();
+        foreach (var link in mine)
         {
-            // a co-owner is the natural successor; attachers keep their old place in line. A capped holder is neither:
-            // owning the feed would lift the cap no verified source of theirs lifted
-            var capped = db.FeedOwners.Where(o => o.FeedSpaceId == feed.Id && o.ReadCapSeq != null).Select(o => o.UserId);
-            var successor = (await db.FeedOwners.FirstOrDefaultAsync(o => o.FeedSpaceId == feed.Id && o.UserId != me && o.ReadCapSeq == null))?.UserId
-                ?? (await db.SpaceAccountLinks.FirstOrDefaultAsync(l => l.FeedSpaceId == feed.Id && l.AttachedBy != me && !capped.Contains(l.AttachedBy)))?.AttachedBy;
-            if (successor is Guid next)
-            {
-                feed.OwnerUserId = next;
-                db.FeedOwners.RemoveRange(await db.FeedOwners.Where(o => o.FeedSpaceId == feed.Id && o.UserId == next).ToListAsync());
-            }
+            var heirs = staying.Where(holder => present.Any(m => m.SpaceId == link.SpaceId && m.UserId == holder)).ToList();
+            if (heirs.Count == 0) dropped.Add(link);
+            else link.AttachedBy = heirs[0];
         }
+        db.SpaceAccountLinks.RemoveRange(dropped);
+        await WriteDeletionOpsAsync(db, dropped.Select(l => l.SpaceId).Distinct().ToList(), feed.Id, txIds: null);
+    }
+
+    // the owner first, then the co-owners in a fixed order. A capped holder takes nothing over: a link of theirs
+    // would show a space what no verified source of theirs lets them read
+    private static async Task<List<Guid>> StayingHoldersAsync(AppDbContext db, FeedSpace feed, Guid me)
+    {
+        var coOwners = await db.FeedOwners
+            .Where(o => o.FeedSpaceId == feed.Id && o.UserId != me && o.ReadCapSeq == null)
+            .OrderBy(o => o.UserId)
+            .Select(o => o.UserId)
+            .ToListAsync();
+        return feed.OwnerUserId == me ? coOwners : [feed.OwnerUserId, .. coOwners.Where(id => id != feed.OwnerUserId)];
+    }
+
+    // a co-owner is the natural successor; attachers keep their old place in line. A capped holder is neither:
+    // owning the feed would lift the cap no verified source of theirs lifted
+    private static async Task HandOverOwnershipAsync(AppDbContext db, FeedSpace feed, Guid me)
+    {
+        if (feed.OwnerUserId != me) return;
+        var capped = db.FeedOwners.Where(o => o.FeedSpaceId == feed.Id && o.ReadCapSeq != null).Select(o => o.UserId);
+        var successor = (await db.FeedOwners.FirstOrDefaultAsync(o => o.FeedSpaceId == feed.Id && o.UserId != me && o.ReadCapSeq == null))?.UserId
+            ?? (await db.SpaceAccountLinks.FirstOrDefaultAsync(l => l.FeedSpaceId == feed.Id && l.AttachedBy != me && !capped.Contains(l.AttachedBy)))?.AttachedBy;
+        if (successor is not Guid next) return;
+        feed.OwnerUserId = next;
+        db.FeedOwners.RemoveRange(await db.FeedOwners.Where(o => o.FeedSpaceId == feed.Id && o.UserId == next).ToListAsync());
     }
 
     /// the per-space overlays are NOT in the feed space and no other path cleans them: erased first
@@ -96,6 +139,7 @@ public static class FeedDeletion
         await AccountSourceBook.ForgetFeedAsync(db, feedSpaceId, CancellationToken.None);
 
         db.EntityRows.RemoveRange(await db.EntityRows.Where(r => r.SpaceId == feedSpaceId).ToListAsync());
+        await Shopping.ReceiptProvenances.ForgetSpaceAsync(db, feedSpaceId);
         db.SyncOps.RemoveRange(await db.SyncOps.Where(o => o.SpaceId == feedSpaceId).ToListAsync());
         db.SpaceMembers.RemoveRange(await db.SpaceMembers.Where(m => m.SpaceId == feedSpaceId).ToListAsync());
         var space = await db.Spaces.FindAsync(feedSpaceId);

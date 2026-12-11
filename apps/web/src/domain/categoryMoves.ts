@@ -1,4 +1,4 @@
-import type { ReceiptItem, ReceiptPick, TxSplit, TxSplitCat } from '@/db/types';
+import type { LineCat, ReceiptPick, TxSplit, TxSplitCat } from '@/db/types';
 import { en } from '@/i18n/en';
 import { nl } from '@/i18n/nl';
 import { tr } from '@/i18n/tr';
@@ -75,16 +75,12 @@ export function movedIds(ids: readonly string[] | undefined, moves: CatMoves): s
   return [...new Set(ids!.map((id) => moves.get(id) ?? id))];
 }
 
-/** a receipt's lines with their suggested categories moved; null when none moved */
-export function movedItems(items: readonly ReceiptItem[] | undefined, moves: CatMoves): ReceiptItem[] | null {
-  if (!mentions(items, moves)) return null;
-  return items!.map((item) => (item.catId && moves.has(item.catId) ? { ...item, catId: moves.get(item.catId) } : item));
-}
-
-/** #648: the categories a reader suggested per line name, with the moved ones replaced; null when none moved */
-export function movedItemCats(itemCats: Readonly<Record<string, string>> | undefined, moves: CatMoves): Record<string, string> | null {
-  if (!Object.values(itemCats ?? {}).some((catId) => moves.has(catId))) return null;
-  return Object.fromEntries(Object.entries(itemCats ?? {}).map(([name, catId]) => [name, moves.get(catId) ?? catId]));
+/** the reader's answer per line with a moved predefined key replaced (only the catalog's own keys are ever in there);
+ *  null when none moved */
+export function movedLineCats(lineCats: Readonly<Record<string, LineCat>> | undefined, moves: CatMoves): Record<string, LineCat> | null {
+  const moved = (said: LineCat): boolean => !!said.k && moves.has(said.k);
+  if (!Object.values(lineCats ?? {}).some(moved)) return null;
+  return Object.fromEntries(Object.entries(lineCats!).map(([line, said]) => [line, moved(said) ? { ...said, k: moves.get(said.k!) } : said]));
 }
 
 /** what a receipt's lines were filed as, per transaction, with the moved categories replaced; null when none moved */

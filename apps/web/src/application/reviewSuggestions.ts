@@ -28,6 +28,7 @@ import type { ForeignMoney } from '@/features/review/reviewReceipt';
 import { candidatesFor } from '@/features/shopping/receiptPick';
 import { attachableReceiptsOf } from './connections';
 import type { AttachableReceipts } from './connections';
+import { eventsOfSpace } from './eventStore';
 import { buildSpaceMerchantMemory, memoViews } from './prediction';
 import type { SpaceViews } from './prediction';
 import { createMatchScheduler, receiptConverter } from './receiptMatching';
@@ -84,7 +85,7 @@ export async function prepareSpaceSuggestions(store: StorageBackend, spaceId: st
     store.allRows('category'),
     store.metaGet('catalog'),
     store.bySpace('recurring', spaceId),
-    store.bySpace('event', spaceId),
+    eventsOfSpace(store, spaceId),
     buildSpaceMerchantMemory(store, spaceId, views),
     attachableReceiptsOf(store, spaceId),
     store.bySpace('receiptLink', spaceId),
@@ -270,9 +271,12 @@ async function fingerprints(store: StorageBackend): Promise<{ inputs: string; ro
   const inputs: string[] = [];
   const rows: string[] = [];
   const feeds = new Set<string>();
+  const eventLinks = await store.allRows('eventSpace');
   for (const space of spaces) {
     const links = await spaceAccountLinks(store, space.id);
-    const [txCount, eventCount] = await Promise.all([store.countBySpace('transaction', space.id), store.countBySpace('event', space.id)]);
+    const txCount = await store.countBySpace('transaction', space.id);
+    // an event is counted by its link: one more for each event put in the space, removed ones included
+    const eventCount = eventLinks.filter((link) => link.linkedSpaceId === space.id).length;
     inputs.push(`${space.id}:${eventCount}:${links.length}`);
     rows.push(`${space.id}:${txCount}:${space.historyStartDate ?? ''}`);
     for (const link of links) {

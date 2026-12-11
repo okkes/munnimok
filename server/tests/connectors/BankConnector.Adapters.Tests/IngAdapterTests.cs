@@ -639,9 +639,8 @@ public sealed class IngAdapterTests
 
         var result = await Adapter().FetchAsync(
             ctx,
-            // Widened by the fourteen-day settlement lag to 2026-08-11, which
-            // is later than the first page's oldest row.
-            TransactionsFor("current") with { Since = new DateOnly(2026, 8, 25) },
+            // later than the first page's oldest row; the kit widened it by the settlement lag before the adapter saw it
+            TransactionsFor("current") with { Since = new DateOnly(2026, 8, 11) },
             portal,
             CancellationToken.None);
 

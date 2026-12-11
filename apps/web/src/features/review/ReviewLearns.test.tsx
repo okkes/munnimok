@@ -55,7 +55,7 @@ describe('the review learns from the card just confirmed', () => {
     fireEvent.click(await screen.findByTestId('catpicker-groceries'));
     fireEvent.click(screen.getByTestId('part-cat-save'));
     await waitFor(() => expect(screen.getByTestId('review-category-chip').textContent).toContain('Grocer'));
-    fireEvent.click(await screen.findByTestId('review-bulk-toggle'));
+    await screen.findByTestId('review-bulk-toggle');
     fireEvent.click(screen.getByTestId('review-confirm-btn'));
 
     await waitFor(async () => expect((await suggested('zk-3'))?.predictedCatId).toBe('groceries'), { timeout: 8000 });

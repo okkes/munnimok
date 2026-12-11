@@ -15,7 +15,8 @@ const KNOWN_ENTITIES: ReadonlySet<string> = new Set(ENTITY_NAMES);
 export interface RepoOptions {
   /** demo and offline identities never sync: no outbox, it would grow with nowhere to drain */
   trackOutbox: boolean;
-  onWrite?: () => void;
+  /** after a write that changed rows, with the kinds of row it wrote */
+  onWrite?: (entities: readonly EntityName[]) => void;
   /** #505: the spaces this identity may only read — every write into one is refused */
   readOnly?: (spaceId: string) => boolean;
   /** #505: the upkeep view — a write into a read-only space is skipped instead of refused */
@@ -37,21 +38,29 @@ function fingerprint(text: string): string {
   return (hash >>> 0).toString(36).padStart(7, '0');
 }
 
-/** right behind the newest stamp among what the write replaces (its fields and the row's tombstone; a removal replaces
- *  the whole row): ahead of what was seen, behind any later edit; the content's fingerprint orders two different writes
- *  from the same state alike on every device */
-export function derivedStamp(fieldVersions: Readonly<Record<string, string>> | undefined, fields: Record<string, unknown>, deleted: boolean): string {
-  const keys = deleted ? Object.keys(fieldVersions ?? {}) : [...Object.keys(fields), DELETED_FIELD];
-  const replaced = keys.map((field) => fieldVersions?.[field]).filter((stamp): stamp is string => !!stamp);
-  const newest = replaced.reduce((max, stamp) => (stamp > max ? stamp : max), FLOOR_STAMP);
+/** right behind the newest of the given stamps: ahead of what was seen, behind any later edit; the content's fingerprint
+ *  orders two different writes from the same state alike on every device */
+export function stampBehind(stamps: readonly (string | undefined)[], content: unknown): string {
+  const newest = stamps.filter((stamp): stamp is string => !!stamp).reduce((max, stamp) => (stamp > max ? stamp : max), FLOOR_STAMP);
   // behind a stamp that is itself derived: one more "~" in place of its fingerprint ("~" sorts after every character a
   // fingerprint has), so a row carried and taken apart again and again keeps a stamp the server has room for
   const [, clock, behind] = /^([^~]*)(~*)/.exec(newest) as RegExpExecArray;
-  return `${clock}${behind}~${fingerprint(JSON.stringify([fields, deleted]))}`;
+  return `${clock}${behind}~${fingerprint(JSON.stringify(content))}`;
+}
+
+/** right behind the newest stamp among what the write replaces (its fields and the row's tombstone; a removal replaces
+ *  the whole row) */
+export function derivedStamp(fieldVersions: Readonly<Record<string, string>> | undefined, fields: Record<string, unknown>, deleted: boolean): string {
+  const keys = deleted ? Object.keys(fieldVersions ?? {}) : [...Object.keys(fields), DELETED_FIELD];
+  return stampBehind(keys.map((field) => fieldVersions?.[field]), [fields, deleted]);
 }
 
 /** the longest stamp the server takes */
-const STAMP_ROOM = 64;
+export const STAMP_ROOM = 64;
+
+/** the op id of a derived write: the same write from the same state is one op on every device */
+export const derivedOpId = (spaceId: string, entity: string, entityId: string, hlc: string): string =>
+  uuidv5(`${spaceId}|${entity}|${entityId}|${hlc}`, DERIVED_NS);
 
 // the only write path to synced tables: every write merges via LWW and queues an outbox op,
 // so local and remote edits are one operation
@@ -129,7 +138,7 @@ export class Repo {
     await this.store.transact([entity, 'outbox'], async () => {
       for (const op of ops) await this.mergeLocal(op, false);
     });
-    this.options.onWrite?.();
+    this.options.onWrite?.([entity]);
   }
 
   /** stamps the caller derives from the content, not the clock: every device writes the same op, and one that
@@ -146,7 +155,7 @@ export class Repo {
     await this.store.transact([...new Set(writes.map((w) => w.entity)), 'outbox'], async () => {
       for (const op of ops) if (await this.mergeLocal(op, op.deleted === true)) changed += 1;
     });
-    if (changed > 0) this.options.onWrite?.();
+    if (changed > 0) this.options.onWrite?.([...new Set(writes.map((w) => w.entity))]);
     return changed;
   }
 
@@ -175,7 +184,7 @@ export class Repo {
       const op = this.options.derive ? await this.derivedOp(entity, spaceId, entityId, fields, deleted) : this.opFor(entity, spaceId, entityId, fields, deleted);
       changed = await this.mergeLocal(op, deleted);
     });
-    if (changed) this.options.onWrite?.();
+    if (changed) this.options.onWrite?.([entity]);
   }
 
   private async derivedOp(entity: EntityName, spaceId: string, entityId: string, fields: Record<string, unknown>, deleted: boolean): Promise<OutboxRow> {
@@ -184,7 +193,7 @@ export class Repo {
     // no room left behind that stamp: a refused op would hold up everything queued after it, so it is written as the
     // ordinary edit it then is
     if (hlc.length > STAMP_ROOM) return this.opFor(entity, spaceId, entityId, fields, deleted);
-    return { ...this.opFor(entity, spaceId, entityId, fields, deleted, hlc), opId: uuidv5(`${spaceId}|${entity}|${entityId}|${hlc}`, DERIVED_NS) };
+    return { ...this.opFor(entity, spaceId, entityId, fields, deleted, hlc), opId: derivedOpId(spaceId, entity, entityId, hlc) };
   }
 
   private async mergeLocal(op: OutboxRow, deleted: boolean): Promise<boolean> {

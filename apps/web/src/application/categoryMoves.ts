@@ -8,13 +8,13 @@ import {
   GROCERY_SUB_BY_NAME,
   MERGED_BUILTINS,
   movedIds,
-  movedItemCats,
-  movedItems,
+  movedLineCats,
   movedPicks,
   movedStory,
   normCatName,
 } from '@/domain/categoryMoves';
 import type { CatMoves } from '@/domain/categoryMoves';
+import { importOpId } from '@/domain/feedIds';
 import { myReceiptFeeds } from './storeFeed';
 
 /** the spaces this identity may write, and the feeds its own receipts live in (#648; a feed has no space row) */
@@ -85,20 +85,25 @@ async function moveReceipts(store: StorageBackend, repo: Repo, spaceId: string, 
     touched += 1;
   }
   for (const receipt of (await store.bySpace('receipt', spaceId)).filter((row) => row.deleted === 0)) {
-    const moved = movedReceiptCats(receipt, moves);
-    if (!moved) continue;
-    await repo.upsert('receipt', spaceId, receipt.id, moved);
-    touched += 1;
+    const write = lineCatsMove(receipt, moves);
+    if (write) touched += await repo.upsertStamped(spaceId, [write]);
   }
   return touched;
 }
 
-/** the categories a receipt's lines carry, and the ones suggested per line name, with the moved ones replaced */
-function movedReceiptCats(receipt: Pick<ReceiptRow, 'items' | 'itemCats'>, moves: CatMoves): Partial<Pick<ReceiptRow, 'items' | 'itemCats'>> | null {
-  const items = movedItems(receipt.items, moves);
-  const itemCats = movedItemCats(receipt.itemCats, moves);
-  if (!items && !itemCats) return null;
-  return { ...(items ? { items } : {}), ...(itemCats ? { itemCats } : {}) };
+// the server's CategoryMoves writes this very op (its id, right behind the answers it replaces): whoever comes second
+// changes nothing, and an answer the reader gives later wins over both
+function lineCatsMove(receipt: ReceiptRow, moves: CatMoves): Parameters<Repo['upsertStamped']>[1][number] | null {
+  const stamp = receipt.fieldVersions.lineCats;
+  const lineCats = movedLineCats(receipt.lineCats, moves);
+  if (!stamp || !lineCats) return null;
+  return {
+    entity: 'receipt',
+    entityId: receipt.id,
+    fields: { lineCats },
+    hlc: `${stamp}~`,
+    opId: importOpId(`repair:category-moves:${receipt.spaceId}:receipt:${receipt.id}:lineCats`),
+  };
 }
 
 async function moveSpaceRow(store: StorageBackend, repo: Repo, spaceId: string, moves: CatMoves): Promise<number> {

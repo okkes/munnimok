@@ -6,7 +6,7 @@ import { useCanEdit } from '@/app/useCanEdit';
 import { useQuery } from '@/db/useQuery';
 import { receiptImageIds, useReceiptFiles } from '@/application/receiptFiles';
 import { isTwin, useReceiptOps } from '@/application/receipts';
-import { useItemMemory, useProposedMatches, useTxReceiptEntry } from '@/application/receiptLinks';
+import { useProposedMatches, useTxReceiptEntry } from '@/application/receiptLinks';
 import { useAttachableReceipts } from '@/application/connections';
 import { useReceiptConverter } from '@/application/receiptMatching';
 import { useSpaceTransactions } from '@/application/transactions';
@@ -24,7 +24,7 @@ import { ReceiptAiRead } from './ReceiptAiRead';
 import type { ReceiptReadOutcome } from './ReceiptAiRead';
 import { ReceiptCatsSheet } from './ReceiptCatsSheet';
 import { ReceiptShotsStep, useKeepLabel, useReceiptShots } from './ReceiptShots';
-import { ReceiptItems } from './ReceiptItems';
+import { ReceiptItems, filedLines } from './ReceiptItems';
 import { DuplicateNote, OfferedTwinNote, useDuplicateKeeper } from './ReceiptDuplicate';
 import { markFreshPhoto, receiptPhotoCleanup } from './receiptAi';
 import { ReceiptPickSheet, ReceiptProposalCard } from './ReceiptPickSheet';
@@ -41,6 +41,7 @@ const NO_PICTURES: string[] = [];
 function AttachedReceiptCard({
   receipt,
   currency,
+  chosen,
   onOpen,
   onChange,
   onCategorise,
@@ -49,6 +50,8 @@ function AttachedReceiptCard({
 }: Readonly<{
   receipt: ReceiptRow;
   currency: string;
+  /** what the space filed the lines under on this payment */
+  chosen?: ReadonlyMap<number, string>;
   onOpen: () => void;
   onChange: () => void;
   onCategorise?: () => void;
@@ -87,7 +90,7 @@ function AttachedReceiptCard({
       </button>
       {!!receipt.items?.length && (
         <div className="border-t border-line-2 px-4" data-testid="receipt-card-items">
-          <ReceiptItems items={receipt.items} currency={own} testIdPrefix="receipt-card" limit={CARD_LINES} />
+          <ReceiptItems items={receipt.items} currency={own} lineCats={receipt.lineCats} chosen={chosen} testIdPrefix="receipt-card" limit={CARD_LINES} />
         </div>
       )}
       {onCategorise && (
@@ -155,7 +158,6 @@ export function ReceiptSection({
   };
   const [busy, setBusy] = useState(false);
   const [catsOpen, setCatsOpen] = useState(false);
-  const memory = useItemMemory();
   const cats = useCategories();
   const fileByReceipt = useFileByReceipt();
   /** #567: a receipt that lands on the payment files it by its lines where both say the same amount */
@@ -165,10 +167,11 @@ export function ReceiptSection({
   const money = useMemo(() => txMoneyOf(tx), [tx]);
   const suggestions = useMemo(() => {
     const known = (catId: string) => catId !== UNCATEGORIZED_ID && cats.byId(catId).id === catId;
-    return new Map(suggestedPicks(receipt?.items, memory, known).map((pick) => [pick.line, pick.catId]));
-  }, [receipt?.items, memory, cats]);
+    return new Map(suggestedPicks(receipt ?? {}, known).map((pick) => [pick.line, pick.catId]));
+  }, [receipt, cats]);
   const storedPicks = entry?.picks?.[tx.id];
   const standingPicks = picksStand(storedPicks, receipt?.items, money.held) ? (storedPicks ?? []) : [];
+  const chosen = useMemo(() => filedLines(storedPicks, receipt?.items, tx), [storedPicks, receipt?.items, tx]);
   const categorisable = filesByLines(!!onCategorise, entry?.linkId, receipt?.items, money.netCents);
 
   const applyPicks = (picks: ReceiptPick[]) => {
@@ -252,6 +255,7 @@ export function ReceiptSection({
         <AttachedReceiptCard
           receipt={receipt}
           currency={tx.currency}
+          chosen={chosen}
           onOpen={() => openReceipt(receipt.id)}
           onChange={() => setAttachOpen(true)}
           onCategorise={categorisable ? () => setCatsOpen(true) : undefined}
@@ -269,6 +273,7 @@ export function ReceiptSection({
         open={catsOpen}
         onOpenChange={setCatsOpen}
         items={receipt?.items}
+        lineCats={receipt?.lineCats}
         receiptCents={foreignTotal(receipt, tx.currency)}
         currency={tx.currency}
         netCents={money.netCents}

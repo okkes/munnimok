@@ -93,10 +93,10 @@ export const hasSliceOfType = (tx: SliceSource, txType: TxType): boolean =>
 
 /** floor + largest remainder: partitions `weights` onto `targetCents` summing exactly, like the pct editor */
 export function largestRemainder(weights: readonly number[], weightTotal: number, targetCents: number): number[] {
-  const raw = weights.map((w) => (w * targetCents) / weightTotal);
-  const floors = raw.map(Math.floor);
+  const floors = weights.map((w) => Math.floor((w * targetCents) / weightTotal));
   let rest = targetCents - floors.reduce((a, b) => a + b, 0);
-  const order = raw.map((value, i) => ({ frac: value - Math.floor(value), i })).sort((a, b) => b.frac - a.frac);
+  // whole-number remainders: a fraction compared as a float lets rounding noise break a tie against the earlier part
+  const order = weights.map((w, i) => ({ left: (w * targetCents) % weightTotal, i })).sort((a, b) => b.left - a.left || a.i - b.i);
   for (const { i } of order) {
     if (rest <= 0) break;
     floors[i] += 1;

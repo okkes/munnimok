@@ -55,6 +55,7 @@ const EventsScreen = lazyScreen(() => import('@/features/events/EventsScreen'), 
 const EventDetailScreen = lazyScreen(() => import('@/features/events/EventDetailScreen'), 'EventDetailScreen');
 const EventAttachScreen = lazyScreen(() => import('@/features/events/EventAttachScreen'), 'EventAttachScreen');
 const EventAddScreen = lazyScreen(() => import('@/features/events/EventAttachScreen'), 'EventAddScreen');
+const EventPaymentScreen = lazyScreen(() => import('@/features/events/EventPaymentScreen'), 'EventPaymentScreen');
 const GoalsScreen = lazyScreen(() => import('@/features/goals/GoalsScreen'), 'GoalsScreen');
 const GoalDetailScreen = lazyScreen(() => import('@/features/goals/GoalDetailScreen'), 'GoalDetailScreen');
 const GoalCashOutScreen = lazyScreen(() => import('@/features/goals/GoalCashOutScreen'), 'GoalCashOutScreen');
@@ -257,14 +258,35 @@ const reviewRoute = createRoute({
     ...(typeof search.part === 'string' && search.part.length > 0 ? { part: search.part } : {}),
   }),
 });
-/** #527/#528: the hubs' deep links — a party to connect (as a connection to sign in again), a connection or a no-longer-fetched account to bring into view */
-const hubSearch = (search: Record<string, unknown>): { connect?: string; reconnect?: string; connection?: string; uncovered?: string } => {
+/** #527/#528: the hubs' deep links — a party to connect (as a connection to sign in again), a connection or a no-longer-fetched account to bring into view;
+ *  q8: an account someone holds none of, to reconnect with their own sign-in once they read what that brings (a step of its own: back leaves it) */
+const hubSearch = (search: Record<string, unknown>): { connect?: string; reconnect?: string; connection?: string; uncovered?: string; join?: string } => {
   const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
   const connect = text(search.connect);
-  const out = { connect, reconnect: connect ? text(search.reconnect) : undefined, connection: text(search.connection), uncovered: text(search.uncovered) };
+  const out = {
+    connect,
+    reconnect: connect ? text(search.reconnect) : undefined,
+    connection: text(search.connection),
+    uncovered: text(search.uncovered),
+    join: text(search.join),
+  };
   return Object.fromEntries(Object.entries(out).filter(([, value]) => value !== undefined));
 };
-const accountsRoute = createRoute({ getParentRoute: () => appRoute, path: '/accounts', component: AccountsScreen, validateSearch: hubSearch });
+// "Merge into…": each step of the flow is a history entry, so back walks it step by step
+const accountsSearch = (search: Record<string, unknown>) => {
+  const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
+  const flow = {
+    merge: text(search.merge),
+    with: text(search.with),
+    diff: text(search.diff),
+    offer: text(search.offer),
+    merged: text(search.merged),
+    same: text(search.same),
+    sameAs: text(search.sameAs),
+  };
+  return { ...hubSearch(search), ...Object.fromEntries(Object.entries(flow).filter(([, value]) => value !== undefined)) };
+};
+const accountsRoute = createRoute({ getParentRoute: () => appRoute, path: '/accounts', component: AccountsScreen, validateSearch: accountsSearch });
 const categoriesRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/categories',
@@ -295,10 +317,26 @@ const budgetNewRoute = createRoute({ getParentRoute: () => appRoute, path: '/bud
 const budgetDetailRoute = createRoute({ getParentRoute: () => budgetsRoute, path: '$budgetId', component: BudgetDetailScreen });
 const budgetEditRoute = createRoute({ getParentRoute: () => appRoute, path: '/budgets/$budgetId/edit', component: BudgetFormScreen });
 const eventsRoute = createRoute({ getParentRoute: () => appRoute, path: '/events', component: EventsScreen });
-const eventDetailRoute = createRoute({ getParentRoute: () => appRoute, path: '/events/$eventId', component: EventDetailScreen });
+const eventDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/events/$eventId',
+  component: EventDetailScreen,
+  // the share sheet is a step of its own, so Back closes it
+  validateSearch: (search: Record<string, unknown>): { share?: string } => (searchText(search.share) ? { share: '1' } : {}),
+});
 // #144: attaching is a full screen, not a sheet
 const eventAttachRoute = createRoute({ getParentRoute: () => appRoute, path: '/events/$eventId/attach', component: EventAttachScreen });
 const eventAddRoute = createRoute({ getParentRoute: () => appRoute, path: '/events/$eventId/add', component: EventAddScreen });
+// another space's payment in a shared event, read-only; an enlarged receipt picture is a step of its own
+const eventPaymentRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/events/$eventId/payment/$claimId',
+  component: EventPaymentScreen,
+  validateSearch: (search: Record<string, unknown>): { picture?: string } => {
+    const picture = searchText(search.picture);
+    return picture ? { picture } : {};
+  },
+});
 const goalsRoute = createRoute({ getParentRoute: () => appRoute, path: '/goals', component: GoalsScreen });
 const goalDetailRoute = createRoute({ getParentRoute: () => appRoute, path: '/goals/$goalId', component: GoalDetailScreen });
 const goalCashOutRoute = createRoute({ getParentRoute: () => appRoute, path: '/goals/$goalId/cashout', component: GoalCashOutScreen });
@@ -446,6 +484,7 @@ export const routeTree = rootRoute.addChildren([
     eventDetailRoute,
     eventAttachRoute,
     eventAddRoute,
+    eventPaymentRoute,
     goalsRoute,
     goalDetailRoute,
     goalCashOutRoute,

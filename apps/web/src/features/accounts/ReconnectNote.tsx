@@ -6,8 +6,17 @@ import type { ReconnectDoor } from '@/features/connectors/useReconnect';
 import { Button } from '@/ui/Button';
 import { uncoveredDateText } from './coverage';
 
+type Translate = ReturnType<typeof useLang>['t'];
+
+function noteText(t: Translate, need: ReconnectNeed, party: string, date: string, joinable: boolean): string {
+  if (need.kind === 'signin') return t('acct.consentEnded', { party });
+  if (need.kind === 'gone') return t('acct.uncovered', { date, party });
+  return t(joinable ? 'acct.sharedUncovered' : 'acct.sharedUncoveredNoJoin', { date, party });
+}
+
 /** #528: says why the account needs its connection again (nothing fetches it, or the syncing one lost consent)
- *  and the button leads to that connection on the screen that manages it */
+ *  and the button leads to that connection on the screen that manages it; q8: someone who holds none of it is told too,
+ *  and may reconnect it with their own sign-in */
 export function ReconnectNote({
   account,
   need,
@@ -27,23 +36,26 @@ export function ReconnectNote({
 }>) {
   const { t, lang } = useLang();
   const navigate = useNavigate();
-  const text =
-    need.kind === 'gone' ? t('acct.uncovered', { date: uncoveredDateText(need.since, lang), party: door.name }) : t('acct.consentEnded', { party: door.name });
+  // an account without an IBAN cannot be told apart from another person's own: their sign-in would make a second one
+  const joinable = need.kind !== 'shared' || !!account.iban;
+  const date = need.kind === 'signin' ? '' : uncoveredDateText(need.since, lang);
   return (
     <div className={className} data-testid={testId} data-account={account.id}>
-      <span className="block">{text}</span>
-      <Button
-        size="sm"
-        variant="outline"
-        className="mt-2"
-        data-testid={actionTestId}
-        onClick={() => {
-          onLeave();
-          void navigate({ to: door.to, search: door.search });
-        }}
-      >
-        {t('acct.reconnect', { party: door.name })}
-      </Button>
+      <span className="block">{noteText(t, need, door.name, date, joinable)}</span>
+      {joinable && (
+        <Button
+          size="sm"
+          variant="outline"
+          className="mt-2"
+          data-testid={actionTestId}
+          onClick={() => {
+            onLeave();
+            void navigate({ to: door.to, search: door.search });
+          }}
+        >
+          {t('acct.reconnect', { party: door.name })}
+        </Button>
+      )}
     </div>
   );
 }

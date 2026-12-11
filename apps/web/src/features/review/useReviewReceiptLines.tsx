@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { useItemMemory } from '@/application/receiptLinks';
 import type { ReceiptEntry } from '@/application/receiptLinks';
 import type { ReceiptOps } from '@/application/receipts';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
@@ -19,7 +18,7 @@ import type { ReceiptFiled } from './useReceiptFiled';
 
 const largest = (entries: readonly TxSplitCat[]): TxSplitCat => entries.reduce((best, e) => (e.amountCents > best.amountCents ? e : best), entries[0]);
 
-/** mounted only while open: the item memory it suggests from is one more live query the card need not keep */
+/** mounted only while open: the card need not keep the sheet's state */
 function LinesSheet({
   receipt,
   currency,
@@ -37,11 +36,10 @@ function LinesSheet({
   onClose: () => void;
   onApply: (picks: ReceiptPick[]) => void;
 }>) {
-  const memory = useItemMemory();
   const suggestions = useMemo(() => {
     const known = (catId: string) => catId !== UNCATEGORIZED_ID && cats.byId(catId).id === catId;
-    return new Map(suggestedPicks(receipt.items, memory, known).map((pick) => [pick.line, pick.catId]));
-  }, [receipt.items, memory, cats]);
+    return new Map(suggestedPicks(receipt, known).map((pick) => [pick.line, pick.catId]));
+  }, [receipt, cats]);
   return (
     <ReceiptCatsSheet
       open
@@ -49,6 +47,7 @@ function LinesSheet({
         if (!next) onClose();
       }}
       items={receipt.items}
+      lineCats={receipt.lineCats}
       receiptCents={foreignTotal(receipt, currency)}
       currency={currency}
       netCents={money.netCents}
@@ -67,7 +66,6 @@ export interface ReviewReceiptLines {
   /** the door under the card's receipt row; nothing where the lines cannot file this card */
   door: ReactNode;
   sheet: ReactNode;
-  reset: () => void;
   /** after the confirm kept the picks: using a photo's lines says its reading is right */
   settlePhoto: () => Promise<void>;
 }
@@ -135,10 +133,6 @@ export function useReviewReceiptLines(args: {
     filed: handFiled ?? args.autoFiled,
     door,
     sheet,
-    reset: () => {
-      setOpen(false);
-      setFiledState(null);
-    },
     settlePhoto: async () => {
       if (handFiled && receipt && photoGoes(receipt, args.ops)) await args.ops.removePhoto(receipt);
     },

@@ -31,6 +31,8 @@ export interface SpaceHead {
   readableFrom?: string | null;
   /** rows before that date are still theirs another way (held before a cap, through a space they may write) */
   readsOlder?: boolean;
+  /** q8: a feed's accounts no connection fetches any more, with the last fetch; absent for a space that is no feed */
+  attention?: { accountId: string; since?: string | null }[] | null;
 }
 
 /** transport to the sync server; demo/offline identities never get an engine */
@@ -172,6 +174,8 @@ function emitSseChunk(chunk: string, onEvent: (frame: SyncEventFrame) => void): 
 
 /** #615: the 403 of a space its owner deleted — the server erased it; nobody was taken out of it */
 export const SPACE_DELETED = 'space-deleted';
+/** the 409 of a push into an event's scope whose link names a space the server has not seen yet: nothing was kept */
+export const SPACE_UNBORN = 'space-unborn';
 
 export class SyncHttpError extends Error {
   constructor(
@@ -183,9 +187,9 @@ export class SyncHttpError extends Error {
   }
 }
 
-/** the `error` word of a 403's body; a refusal without a body (or with another shape) has none */
+/** the `error` word of a 403's or a 409's body; a refusal without a body (or with another shape) has none */
 async function deniedReason(res: Response): Promise<string | undefined> {
-  if (res.status !== 403) return undefined;
+  if (res.status !== 403 && res.status !== 409) return undefined;
   try {
     const body = (await res.clone().json()) as { error?: unknown };
     return typeof body.error === 'string' ? body.error : undefined;

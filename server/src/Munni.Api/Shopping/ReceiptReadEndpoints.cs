@@ -1,22 +1,34 @@
 using System.Globalization;
+using Microsoft.EntityFrameworkCore;
+using Munni.Api.Accounts;
 using Munni.Api.Auth;
 using Munni.Api.Data;
+using Munni.Api.Social;
+using Munni.Api.Sync;
 
 namespace Munni.Api.Shopping;
 
-public sealed record ReceiptReadRequest(IReadOnlyList<string>? Images, IReadOnlyList<ReadCategory>? Categories);
+/// the reader answers from munni's own list: a category list an app still sends is not read
+public sealed record ReceiptReadRequest(IReadOnlyList<string>? Images);
 
 /// ok: the receipt. limited: this person's reads for today are used up. capped: the environment's reads for the month
 /// are used up (both back at Until). unreadable: no receipt made of the photos. unavailable: the reader did not answer.
 public sealed record ReceiptReadReply(string State, ReceiptReadResult? Receipt, DateTimeOffset? Until);
 
+/// <summary><c>Lines</c>: the places in the receipt's items to answer, else every line without a current answer;
+/// <c>Ai</c>: the reader may be asked (and a read spent) for what is not known without it.</summary>
+public sealed record ReceiptLinesRequest(string? SpaceId, string? ReceiptId, IReadOnlyList<int>? Lines, bool Ai);
+
+/// ok: an outcome per line answered — once the reader was asked, one per asked line, failed where no valid answer came.
+/// limited / capped: nothing read, reading is back at Until. unavailable: the reader gave no usable answer, every line
+/// it was asked failed. Whatever the state, the lines the product memory knew come back answered (cached). More: lines
+/// were left for a next call.
+public sealed record ReceiptLinesReply(string State, string Catalog, IReadOnlyList<LineResult> Lines, bool More, DateTimeOffset? Until);
+
+/// what a call to the reader needs from the host
+public sealed record ReaderServices(IReceiptReader Reader, ReceiptReadCounts Counts, ReaderCatalogSource Catalogs, AppDbContext Db, ILoggerFactory Logs);
+
 public sealed record ReceiptReadSettings(int? DailyPerUser, int? MonthlyCap, string? Model);
-
-public sealed record ReceiptCategoriseRequest(string? Merchant, IReadOnlyList<string>? Names, IReadOnlyList<ReadCategory>? Categories);
-
-/// ok: a category id per name asked about, in that order (null = none fits, or no answer for a line `Unanswered`
-/// names: that one is asked again). limited / capped / unavailable as for a read
-public sealed record ReceiptCategoriseReply(string State, IReadOnlyList<string?>? Categories, DateTimeOffset? Until, IReadOnlyList<int>? Unanswered = null);
 
 /// #567: the provider's key never leaves the server, every read is counted, nothing of the photo is kept here
 public static class ReceiptReadEndpoints
@@ -34,14 +46,19 @@ public static class ReceiptReadEndpoints
 
     /// the parts of one reading together: base64 adds a third, and the request stays under what the API and the provider take
     private const int MaxReadBytes = 20 * 1024 * 1024;
-    private const int MaxCategories = 400;
     private static readonly string[] PhotoTypes = ["image/jpeg", "image/png", "image/webp"];
+
+    private const string Ok = "ok";
+    private const string Limited = "limited";
+    private const string Capped = "capped";
+    private const string Unavailable = "unavailable";
+    private const string LogCategory = "ReceiptReading";
 
     public static void MapReceiptReading(this IEndpointRouteBuilder app, bool enabled)
     {
         // mapped without a key too, so the portal can say the reader is off
         var admin = app.MapGroup("/admin").RequireAuthorization(AdminScope.Policy);
-        admin.MapGet("/receipt-reading", async (AppDbContext db, ReceiptReadCounts counts, IServiceProvider services, CancellationToken ct) =>
+        admin.MapGet("/receipt-reading", async (AppDbContext db, ReceiptReadCounts counts, ReaderUsage usage, IServiceProvider services, CancellationToken ct) =>
             Results.Ok(new
             {
                 enabled,
@@ -51,12 +68,13 @@ public static class ReceiptReadEndpoints
                 dailyPerUser = await LimitAsync(db, DailyLimitKey, DefaultDailyPerUser, ct),
                 monthlyCap = await LimitAsync(db, MonthlyCapKey, DefaultMonthlyCap, ct),
                 readThisMonth = await MonthCountAsync(db, counts.MonthKey, ct),
+                usage = usage.Rows(),
             }));
         admin.MapPut("/receipt-reading", SaveSettingsAsync);
 
         if (!enabled) return;
         app.MapPost("/receipts/read", ReadAsync).RequireAuthorization();
-        app.MapPost("/receipts/categorise", CategoriseAsync).RequireAuthorization();
+        app.MapPost("/receipts/lines", LinesAsync).RequireAuthorization();
     }
 
     /// <summary>A stored limit; "0" is "no limit" and nothing stored is the default.</summary>
@@ -104,78 +122,146 @@ public static class ReceiptReadEndpoints
         else setting.Value = value;
     }
 
-    private static async Task<IResult> ReadAsync(
-        ReceiptReadRequest request, HttpContext http, IReceiptReader reader, ReceiptReadCounts counts, AppDbContext db, ILoggerFactory logs, CancellationToken ct)
+    /// <summary>Spends one read of the person's day, unless the month's or their day's reads are used up: then the
+    /// refusal and when reading is back.</summary>
+    private static async Task<(string? Refused, DateTimeOffset? Until)> SpendAsync(AppDbContext db, ReceiptReadCounts counts, string month, Guid user, CancellationToken ct)
+    {
+        var cap = await LimitAsync(db, MonthlyCapKey, DefaultMonthlyCap, ct);
+        if (cap is { } most && await MonthCountAsync(db, month, ct) >= most) return (Capped, counts.NextMonth);
+        if (!counts.TrySpend(user, await LimitAsync(db, DailyLimitKey, DefaultDailyPerUser, ct))) return (Limited, counts.Tomorrow);
+        return (null, null);
+    }
+
+    private static void LogFailure(ReaderServices services, string what, Exception e)
+    {
+        // the provider's own error text may quote the request: only its type is logged
+#pragma warning disable S6667 // deliberate: the exception itself stays out of the log, see above
+        services.Logs.CreateLogger(LogCategory).LogWarning("receipt {What} failed at {Provider}: {Kind}", what, services.Reader.Provider, e.GetType().Name);
+#pragma warning restore S6667
+    }
+
+    private static async Task<IResult> ReadAsync(ReceiptReadRequest request, HttpContext http, [AsParameters] ReaderServices services, CancellationToken ct)
     {
         var photos = Photos(request.Images);
-        var categories = (request.Categories ?? []).Where(c => !string.IsNullOrWhiteSpace(c.Id) && !string.IsNullOrWhiteSpace(c.Name)).Take(MaxCategories).ToList();
         if (photos is null) return Results.BadRequest();
 
-        var cap = await LimitAsync(db, MonthlyCapKey, DefaultMonthlyCap, ct);
-        var month = counts.MonthKey;
-        if (cap is { } most && await MonthCountAsync(db, month, ct) >= most)
-            return Results.Ok(new ReceiptReadReply("capped", null, counts.NextMonth));
+        var db = services.Db;
+        var month = services.Counts.MonthKey;
         var user = http.GetUserId();
-        if (!counts.TrySpend(user, await LimitAsync(db, DailyLimitKey, DefaultDailyPerUser, ct)))
-            return Results.Ok(new ReceiptReadReply("limited", null, counts.Tomorrow));
+        var (refused, until) = await SpendAsync(db, services.Counts, month, user, ct);
+        if (refused is not null) return Results.Ok(new ReceiptReadReply(refused, null, until));
 
+        var catalog = await services.Catalogs.CurrentAsync(db, ct);
         ReadReceipt? read;
         try
         {
-            read = await reader.ReadAsync(photos, categories, await ModelAsync(db, ct), ct);
+            read = await services.Reader.ReadAsync(photos, catalog, await ModelAsync(db, ct), ct);
         }
         // a provider that takes too long is a cancelled call too: only the app going away is not the provider's failure
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
-            // the provider's own error text may quote the request: only its type is logged
-#pragma warning disable S6667 // deliberate: the exception itself stays out of the log, see above
-            logs.CreateLogger("ReceiptReading").LogWarning("receipt read failed at {Provider}: {Kind}", reader.Provider, e.GetType().Name);
-#pragma warning restore S6667
-            counts.Refund(user);
-            return Results.Ok(new ReceiptReadReply("unavailable", null, null));
+            LogFailure(services, "read", e);
+            services.Counts.Refund(user);
+            return Results.Ok(new ReceiptReadReply(Unavailable, null, null));
         }
 
         // the provider was asked and answered: that read is paid for, whatever it says
         await CountMonthAsync(db, month, ct);
-        var receipt = ReceiptReadCheck.Normalize(read, categories);
-        return Results.Ok(receipt is null ? new ReceiptReadReply("unreadable", null, null) : new ReceiptReadReply("ok", receipt, null));
+        var receipt = ReceiptReadCheck.Normalize(read, catalog);
+        return Results.Ok(receipt is null ? new ReceiptReadReply("unreadable", null, null) : new ReceiptReadReply(Ok, receipt, null));
     }
 
-    /// #648: names only — no photo, no amounts — and one call counts as one read against the same limits
-    private static async Task<IResult> CategoriseAsync(
-        ReceiptCategoriseRequest request, HttpContext http, IReceiptReader reader, ReceiptReadCounts counts, AppDbContext db, ILoggerFactory logs, CancellationToken ct)
+    /// <summary>The lines of a receipt munni holds, categorised with the whole receipt as context. Only who may write
+    /// the receipt's feed or space asks; the row is read, never written — the device stores the answers.</summary>
+    private static async Task<IResult> LinesAsync(ReceiptLinesRequest request, HttpContext http, [AsParameters] ReaderServices services, CancellationToken ct)
     {
-        var names = (request.Names ?? []).Select(name => name?.Trim() ?? string.Empty).ToList();
-        if (names.Count is 0 or > ReceiptReadCheck.MaxLines || names.Any(name => name.Length is 0 or > ReceiptReadCheck.MaxNameLength)) return Results.BadRequest();
-        var categories = (request.Categories ?? []).Where(c => !string.IsNullOrWhiteSpace(c.Id) && !string.IsNullOrWhiteSpace(c.Name)).Take(MaxCategories).ToList();
-        if (categories.Count == 0) return Results.BadRequest();
-        var merchant = request.Merchant?.Trim() is { Length: > 0 } said ? said[..Math.Min(said.Length, 80)] : null;
-
-        var cap = await LimitAsync(db, MonthlyCapKey, DefaultMonthlyCap, ct);
-        var month = counts.MonthKey;
-        if (cap is { } most && await MonthCountAsync(db, month, ct) >= most)
-            return Results.Ok(new ReceiptCategoriseReply("capped", null, counts.NextMonth));
+        if (string.IsNullOrWhiteSpace(request.SpaceId) || string.IsNullOrWhiteSpace(request.ReceiptId)) return Results.BadRequest();
+        var db = services.Db;
+        var row = await db.EntityRows.AsNoTracking()
+            .FirstOrDefaultAsync(r => r.SpaceId == request.SpaceId && r.Entity == ReceiptFeeds.ReceiptEntity && r.EntityId == request.ReceiptId, ct);
+        if (row is null || row.Deleted) return Results.NotFound();
         var user = http.GetUserId();
-        if (!counts.TrySpend(user, await LimitAsync(db, DailyLimitKey, DefaultDailyPerUser, ct)))
-            return Results.Ok(new ReceiptCategoriseReply("limited", null, counts.Tomorrow));
+        if (!await MayWriteAsync(db, user, request.SpaceId)) return Results.Forbid();
 
-        IReadOnlyList<string?>? answer;
+        var catalog = await services.Catalogs.CurrentAsync(db, ct);
+        var stored = ReceiptLineCats.Load(row.DataJson, catalog);
+        var (asked, more) = stored.Ask(request.Lines);
+        var memory = new ProductCategoryCache(db, services.Logs.CreateLogger(LogCategory));
+        // a product munni already knows costs nobody a read and needs nobody's yes
+        var remembered = await memory.RecallAsync(stored.Source, asked.Select(line => stored.Context.Lines[line]), catalog, ct);
+        var open = asked.Except(remembered.Select(r => r.Line)).ToList();
+        var call = new LinesCall(row, stored, open, remembered, catalog, user);
+        var outcome = open.Count == 0 || !request.Ai ? new LinesOutcome(Ok, [], null) : await AskReaderAsync(call, memory, services, ct);
+        await memory.SaveAsync(DateOnly.FromDateTime(services.Counts.Now.UtcDateTime), ct);
+        var lines = remembered.Concat(outcome.Lines).OrderBy(line => line.Line).ToList();
+        return Results.Ok(new ReceiptLinesReply(outcome.State, catalog.Version, lines, more, outcome.Until));
+    }
+
+    /// <summary><c>Open</c>: the asked lines the memory did not know, the only ones the reader answers.</summary>
+    private sealed record LinesCall(EntityRow Row, StoredReceipt Stored, IReadOnlyList<int> Open, IReadOnlyList<LineResult> Remembered, ReaderCatalog Catalog, Guid User)
+    {
+        /// <summary>The receipt as the reader sees it: what was answered before and what the memory answered now are
+        /// context, the open lines are not.</summary>
+        public ReceiptContext Context()
+        {
+            var asked = Open.Concat(Remembered.Select(r => r.Line)).ToHashSet();
+            var remembered = Remembered.Select(r => new AnsweredLine(r.Line, r.Key ?? ReceiptReadCheck.SaidNone));
+            var answered = Stored.Context.Answered.Where(a => !asked.Contains(a.Line)).Concat(remembered);
+            return Stored.Context with { Answered = answered.OrderBy(a => a.Line).ToList() };
+        }
+    }
+
+    private sealed record LinesOutcome(string State, IReadOnlyList<LineResult> Lines, DateTimeOffset? Until);
+
+    private static async Task<LinesOutcome> AskReaderAsync(LinesCall call, ProductCategoryCache memory, ReaderServices services, CancellationToken ct)
+    {
+        var db = services.Db;
+        var month = services.Counts.MonthKey;
+        var (refused, until) = await SpendAsync(db, services.Counts, month, call.User, ct);
+        if (refused is not null) return new LinesOutcome(refused, [], until);
+
+        var receipt = call.Context();
+        ReaderLines? answer;
         try
         {
-            answer = await reader.CategoriseAsync(merchant, names, categories, await ModelAsync(db, ct), ct);
+            answer = await services.Reader.AnswerLinesAsync(receipt, call.Open, call.Catalog, await ModelAsync(db, ct), ct);
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
-#pragma warning disable S6667 // deliberate: the provider's error text may quote the request, only its type is logged
-            logs.CreateLogger("ReceiptReading").LogWarning("receipt categorising failed at {Provider}: {Kind}", reader.Provider, e.GetType().Name);
-#pragma warning restore S6667
-            counts.Refund(user);
-            return Results.Ok(new ReceiptCategoriseReply("unavailable", null, null));
+            LogFailure(services, "lines", e);
+            services.Counts.Refund(call.User);
+            return new LinesOutcome(Unavailable, AllFailed(call.Open), null);
         }
 
         await CountMonthAsync(db, month, ct);
-        var checkedIds = ReceiptReadCheck.Categories(answer, names.Count, categories);
-        return Results.Ok(checkedIds is null ? new ReceiptCategoriseReply("unavailable", null, null) : new ReceiptCategoriseReply("ok", checkedIds.Ids, null, checkedIds.Unanswered));
+        if (answer is null) return new LinesOutcome(Unavailable, AllFailed(call.Open), null);
+        var judged = ReceiptReadCheck.Answers(answer.Lines, call.Open, receipt, call.Catalog);
+        if (await memory.MayLearnFromAsync(call.Row, ct))
+        {
+            // a bag's answer belongs to the basket it carried: the same bag carries another basket next time
+            foreach (var said in judged.Lines.Where(l => !judged.Bags.Contains(l.Line)))
+            {
+                memory.Learn(call.Stored.Source, receipt.Lines[said.Line], said, call.Catalog, answer.Model);
+            }
+        }
+        var tally = judged.Counts;
+        var log = services.Logs.CreateLogger(LogCategory);
+        if (log.IsEnabled(LogLevel.Information))
+        {
+            log.LogInformation(
+                "receipt lines: asked {Asked}, answered {Answered}, missing {Missing}, duplicate {Duplicate}, invalid {Invalid}, not asked {Extra}, from memory {Remembered}",
+                tally.Asked, tally.Answered, tally.Missing, tally.Duplicate, tally.Invalid, tally.Extra, call.Remembered.Count);
+        }
+        return new LinesOutcome(Ok, judged.Lines, null);
+    }
+
+    private static List<LineResult> AllFailed(IReadOnlyList<int> asked) => asked.Select(ReceiptReadCheck.FailedLine).ToList();
+
+    /// <summary>As a device's push: a member who may change the space, and in a feed only an uncapped holder.</summary>
+    private static async Task<bool> MayWriteAsync(AppDbContext db, Guid user, string spaceId)
+    {
+        var member = await db.SpaceMembers.AsNoTracking().FirstOrDefaultAsync(m => m.SpaceId == spaceId && m.UserId == user);
+        return member is not null && SpaceRoles.CanWrite(member.Role) && await FeedAccess.MayWriteAsync(db, user, spaceId);
     }
 
     private static async Task CountMonthAsync(AppDbContext db, string month, CancellationToken ct)

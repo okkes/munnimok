@@ -106,9 +106,12 @@ if (logosEnabled)
 var receiptAiKey = builder.Configuration["ReceiptAi:ApiKey"];
 var receiptAiEnabled = !string.IsNullOrEmpty(receiptAiKey);
 builder.Services.AddSingleton<ReceiptReadCounts>();
+builder.Services.AddSingleton<ReaderCatalogSource>();
+builder.Services.AddSingleton<ReaderUsage>();
 if (receiptAiEnabled)
 {
-    builder.Services.AddSingleton<IReceiptReader>(_ => new ClaudeReceiptReader(new Anthropic.AnthropicClient { ApiKey = receiptAiKey }));
+    builder.Services.AddSingleton<IReceiptReader>(services => new ClaudeReceiptReader(
+        new Anthropic.AnthropicClient { ApiKey = receiptAiKey }, services.GetRequiredService<ILogger<ClaudeReceiptReader>>(), services.GetRequiredService<ReaderUsage>()));
 }
 
 var imageSearchEnabled = !string.IsNullOrEmpty(builder.Configuration["ImageSearch:BraveKey"]);
@@ -217,6 +220,10 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     }
     // a feed a verified holder shares with holders nobody verified: theirs stops where the bank's began, once per database
     await Munni.Api.Accounts.FeedReadCapFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
+    // every event leaves the space it was a row of for a scope of its own that the space links, once per database
+    await Munni.Api.Events.EventScopeFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
+    // the reader's answers leave a receipt's lines and its line names for one answer per line, once per database
+    await ReceiptLineCatsFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
 }
 
 // the caller's address, from the environment's own proxy only (TrustedProxies), before anything reads it
@@ -250,7 +257,7 @@ if (app.Environment.IsDevelopment())
     app.MapScalarApiReference(options => options.WithTitle("munni API")).AllowAnonymous();
 }
 
-app.MapGet("/health", () => Results.Ok(new
+app.MapGet("/health", async (AppDbContext db, ReaderCatalogSource readerCatalogs, CancellationToken ct) => Results.Ok(new
 {
     status = "ok",
     build = Environment.GetEnvironmentVariable("BUILD_NUMBER") ?? "dev",
@@ -267,6 +274,8 @@ app.MapGet("/health", () => Results.Ok(new
         logos = logosEnabled,
         imageSearch = imageSearchEnabled,
         receiptAi = receiptAiEnabled,
+        // the reader's list the answers are given against: an answer said under another version may be asked again
+        receiptAiCatalog = await readerCatalogs.VersionAsync(receiptAiEnabled, db, ct),
         ocr = ocrEnabled,
         quotes = true,
         // the Connections hub's "connect a party" door (#367)
@@ -288,6 +297,7 @@ if (ocrEnabled) app.MapOcr();
 app.MapQuotes();
 app.MapRates();
 app.MapAccounts();
+app.MapPrimaryConnections();
 app.MapStoreLinks();
 app.MapAdmin();
 app.MapControl();

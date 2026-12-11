@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { mergedRange, accountRangeKey } from '@/application/connections';
 import { manifestOf } from '@/test/connectorFixtures';
-import { manageRouteFor, renewalOf, sessionOver } from './connectionRules';
+import { manageRouteFor, personNeed, renewalOf, sessionOver } from './connectionRules';
 import type { SyncableConnection } from './connectionRules';
 
 describe('what a connection says about renewing it (#528)', () => {
@@ -45,12 +45,23 @@ describe('the quick sync’s connections (#548)', () => {
   });
 
   it('a session past the party’s own clock is signed in again first; a refreshable one never is', () => {
-    const ing = manifestOf({ id: 'ing-nl', auth: { ...manifestOf().auth, session: { ttlSeconds: 900, refreshable: false, rotatesOnUse: false } } });
+    const ing = manifestOf({ id: 'ing-nl', unattendedFetch: false, auth: { ...manifestOf().auth, session: { ttlSeconds: 900, refreshable: false, rotatesOnUse: false } } });
     const at = Date.parse('2026-10-01T10:00:00Z');
     expect(sessionOver(view(), ing, at + 60_000)).toBe(false);
     expect(sessionOver(view(), ing, at + 901_000)).toBe(true);
     expect(sessionOver(view(), manifestOf(), at + 365 * 86_400_000)).toBe(false);
     expect(sessionOver(view({ hasBundle: false }), ing, at)).toBe(true);
+  });
+
+  it('a kept month-long shop session is tried, never ended by the lifetime its manifest estimates — the shop’s own answer decides', () => {
+    const shop = manifestOf({ id: 'mock-shop-month', unattendedFetch: false, auth: { ...manifestOf().auth, session: { ttlSeconds: 2_592_000, refreshable: false, rotatesOnUse: true } } });
+    // signed in sixty days ago and kept alive by every sync since
+    const kept = { meta: { status: 'ok' as const }, device: { state: 'active' as const, refreshedAt: new Date(Date.now() - 60 * 86_400_000).toISOString() }, hasBundle: true };
+    expect(sessionOver(kept, shop)).toBe(false);
+    expect(personNeed(kept, shop)).toBeNull();
+    // the shop said the session ended: that is the word, at once
+    expect(personNeed({ ...kept, device: { ...kept.device, state: 'needs_reauth' } }, shop)).toBe('renew');
+    expect(personNeed({ ...kept, hasBundle: false }, shop)).toBe('renew');
   });
 });
 

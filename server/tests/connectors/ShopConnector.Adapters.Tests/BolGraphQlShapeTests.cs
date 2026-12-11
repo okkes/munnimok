@@ -164,6 +164,19 @@ public sealed class BolGraphQlShapeTests
         Assert.Equal("EUR", twoOf.Total.Currency);
     }
 
+    // an item's id is the order_item_id its own url carries, a line's; offerInformation names no product, so none is stated
+    [Fact]
+    public void A_line_names_no_product_because_its_only_id_is_the_order_line_s()
+    {
+        Assert.Contains("?order_item_id=43705078762000", Fixture(), StringComparison.Ordinal);
+
+        Assert.All(Parse().SelectMany(order => order.Items), line =>
+        {
+            Assert.Null(line.ProductId);
+            Assert.Null(line.QuantityUnit);
+        });
+    }
+
     [Fact]
     public void An_orders_total_is_the_sum_of_its_own_lines()
     {

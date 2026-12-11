@@ -25,7 +25,9 @@ in `sessionStorage` and the row carries none — it dies with the tab, and
 the card reads *sign in to sync on this device* next time. The bundle is
 never synced through spaces and never exported; the E2EE device sync
 ([architecture.md §7b](../architecture.md)) ferries it as ciphertext
-between the owner's devices.
+between the owner's devices. A sibling's fresher row is adopted for its
+bundle and session, not its memory: this device keeps the later
+`lastSyncAt` of the two and the older history either still owes (#730).
 
 ## The hub (`ConnectionsScreen`)
 
@@ -117,8 +119,15 @@ before (the hash of `providerAccount.externalId`).
 ## Sync (`connectorSync.ts`)
 
 `POST /connectors/{provider}/sync { connectionId, bundle, since }` with
-`since` = the day before the last sync (the relay widens by the party's
-settlement lag). A 200 keeps the rotated bundle when there is one,
+`since` = the day before the connection's last fetch (the connector kit
+widens it once by the party's settlement lag, adapters.md). The last fetch
+is the later of this device's `lastSyncAt` and the synced connection row's
+`fetchedOn` (#730): a regular pass that lands writes today's UTC day there —
+at most once a day, never backwards — so every one of the person's devices,
+a new phone, a row a fresh sign-in wrote and a row adopted from a sibling
+device ask from the connection's last fetch, not from the party's floor.
+Only a connection no device ever fetched asks without a `since` (its whole
+history). A 200 keeps the rotated bundle when there is one,
 marks the row `active` with `lastSyncAt`, pulls the feeds
 (`engine.syncAll()`) and matches receipts into every included space. A
 202 is a job: followed through frames and polls, a rotated bundle kept
@@ -135,14 +144,46 @@ them at once: pass after pass with `until = oldest` (the frontier day is
 asked again; a cap can cut a day in half), each one relay sync and,
 when it outruns its window, a job collected with that same window
 (`pendingJob.until`), until a pass comes back whole or reaches no
-further. The hub's line reads *Fetching older history… (date so far)*
-meanwhile. These passes run while the person is there — attended, so the
-party's unattended budget never sees them — and at most ten a sync (the
-relay's per-person budget is sixty an hour); a cap, the party's pause or
-a passing fault leaves the rest on the row for the next sync (*older
-history follows on the next sync*), and only a refusal that ends the
-session is spoken. The relay's scheduler takes one such pass per run for
-the connections it keeps (relay.md, "Scheduled syncs").
+further. Such a job a device left uncollected is resumed at the next sync
+and moves the backfill like any older pass; that sync still makes its
+regular pass, and only the regular pass moves the last fetch. The hub's
+line reads *Fetching older history… (date so far)* meanwhile. These passes
+run while the person is there — attended, so the party's unattended budget
+never sees them — and at most ten a sync (the relay's per-person budget is
+sixty an hour); a cap, the party's pause or a passing fault leaves the rest
+on the row for the next sync (*older history follows on the next sync*),
+and a party that stops the session (`blocked_by_provider`) is the sync's to
+speak. The relay's scheduler takes one such pass per run for the
+connections it keeps (relay.md, "Scheduled syncs").
+
+A bank connection's regular pass asks one `since` for all its accounts, so
+an account it reaches for the first time (#730: the relay's
+`GET /connectors/accounts` for the connection, read before and after the
+pass, names one it did not) has nothing from before that `since`: the older
+history then reaches down to the party's floor (`until` = the pass's
+`since`), for every account of the connection — the ingest absorbs what is
+held already. A relay that cannot say (offline) adds nothing.
+
+**A party whose session ends after one pass (#730).** ING ends its session
+after a sync, so the older pass right after the regular pass is refused
+(`session_expired` or another sign-in code). That refusal is a *miss*, not
+the sync's failure: the sync reports what the regular pass brought, the
+session is over (bundle dropped, `needs_reauth`: the card asks for the
+sign-in the next sync needs anyway) without a failure line, a report
+question or a bell, and `backfill.misses` counts it. An older pass that
+moves the frontier clears the count; a regular pass leaves it as it is. At
+two misses in a row the older history waits: no sync spends a run on it,
+the days stay on the row, and the result line says *older history before
+{date} waits: the session ends after one fetch* instead of *follows on the
+next sync*. The card says it too, under the accounts, with *Fetch it at the
+next sync* (`setOlderFirst` → `backfill.first`, this device's row): the next
+sync — the one after the sign-in it needs — makes older passes only, from
+where they left off, and no regular pass: the last fetch stays, the waiting
+count stays, and the party ending the session after the first older pass is
+no failure (a sign-in refused at that first pass is, and the choice stays
+for the next sync). *Keep the next sync for new transactions* takes the
+choice back. Each such sync brings one capped chunk; the card keeps saying
+what still waits.
 
 A refusal is spoken in the connector's envelope: `session_expired`,
 `invalid_credentials`, `mfa_failed`, `consent_expired` and
@@ -257,6 +298,30 @@ reconnect hint apply, the stale-export warning does not, and the source
 label reads "Fetched by munni from {party}". Beside a statement import
 of the same IBAN the bank keeps its own `acct:{iban}:bank` row until the
 explicit merge — the ingest follows #311 r4 exactly as open banking does.
+
+Several connections may reach one account; the server makes one its
+primary and the others standby (relay.md "Ingest") and tells the app on
+the account row: `sources` (the live ones, primary first) and
+`sourceSwitch` (the last change of primary), every fetched row naming the
+connection that wrote it (`fetchedBy`, `domain/accountSources.ts`). The
+account's sheet lists them where there is a standby (`AccountConnections`:
+the person's own connection by its name, another holder's by its party)
+with *Make primary* on a standby — `POST
+/feeds/{feed}/accounts/{account}/primary`, the history line written under
+the switch's own id; the bank card's account lines say *Primary* or
+*Standby · {primary} fetches it* (`ConnectionRole`). After a sync cycle
+`application/sourceSwitch.ts` looks after every switch of the last thirty
+days: the old connection's rows from `countsFrom` on are paired with the new
+one's by `domain/rowMatch.ts` and the old row is marked replaced by the new
+(the stage-5 carry moves each space's work), and a switch munni made — not
+one the person chose — is told once: a line in each space's history its
+writers keep, and a bell notice per space. A connection that only stands
+by is left out of the app-open sync. A fresh sign-in whose bank a
+connection of the same party already reaches (the institution picked
+matched against the accounts' `bankId`; a party that is one bank by the
+party alone) asks first: *Renew* signs in again as that connection — the
+same card, `reconnect` throughout — and *Add another login* makes a new
+connection (`sameBank.ts`, the `same` phase of `ConnectFlowSheet`).
 
 ## Registries (M5)
 

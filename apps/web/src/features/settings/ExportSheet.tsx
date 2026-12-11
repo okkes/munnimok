@@ -9,6 +9,7 @@ import { delimiterForLang, exportWindow, serializeCsv, toCsvRows } from '@/domai
 import type { ExportRange } from '@/domain/exportCsv';
 import { catName } from '@/features/categories/useCategories';
 import { localToday } from '@/application/recurring';
+import { eventsOfSpace } from '@/application/eventStore';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { InfoHint } from '@/ui/InfoHint';
@@ -73,7 +74,7 @@ export function ExportSheet({ open, onOpenChange }: Readonly<{ open: boolean; on
         );
         const accounts = await visibleAccounts(store, space.id);
         const recurrings = (await store.bySpace('recurring', space.id)).filter((r) => r.deleted === 0);
-        const events = (await store.bySpace('event', space.id)).filter((e) => e.deleted === 0);
+        const events = await eventsOfSpace(store, space.id);
         return { space, window, txs, accounts, recurrings, events };
       }),
     );

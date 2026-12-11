@@ -15,6 +15,7 @@ import {
   type InboxEntry,
   type InboxKind,
 } from '@/application/notifications';
+import { spaceHistory } from '@/application/activity';
 import { clearNotifications, syncNotificationsCleared } from '@/application/inboxClear';
 import { settleAnswered, settleReviewed } from '@/application/deliveredResolve';
 import { settleInbox } from '@/application/inboxResolve';
@@ -75,6 +76,9 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string; bare?: Tra
   eventAdd: { key: 'act.eventAdd', icon: 'calendar-star' },
   eventEdit: { key: 'act.eventEdit', icon: 'calendar-star' },
   eventRemove: { key: 'act.eventRemove', icon: 'calendar-remove' },
+  eventShare: { key: 'events.share.actShare', icon: 'share-variant-outline' },
+  eventUnshare: { key: 'events.share.actUnshare', icon: 'calendar-remove' },
+  eventTxLost: { key: 'events.other.actLost', icon: 'link-off' },
   goalAdd: { key: 'act.goalAdd', icon: 'flag-outline' },
   goalEdit: { key: 'act.goalEdit', icon: 'flag-outline' },
   goalRemove: { key: 'act.goalRemove', icon: 'flag-outline' },
@@ -136,7 +140,15 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string; bare?: Tra
   reconcile: { key: 'act.reconcile', icon: 'bank-check' },
   rowsReplaced: { key: 'act.rowsReplaced', icon: 'source-merge' },
   rowsRestored: { key: 'act.rowsRestored', icon: 'call-split' },
+  accountJoin: { key: 'act.accountJoin', icon: 'bank-plus' },
+  accountDisconnect: { key: 'act.accountDisconnect', icon: 'bank-minus' },
+  accountMerge: { key: 'act.accountMerge', icon: 'source-merge' },
+  oldDataDeleted: { key: 'act.oldDataDeleted', icon: 'delete-outline' },
+  sourcePrimary: { key: 'act.sourcePrimary', icon: 'swap-horizontal' },
+  sourceSwitch: { key: 'act.sourceSwitch', icon: 'swap-horizontal' },
   importRollback: { key: 'act.importRollback', icon: 'file-undo' },
+  importOlder: { key: 'act.importOlder', icon: 'history', bare: 'act.importOlderBare' },
+  importApart: { key: 'act.importApart', icon: 'call-split', bare: 'act.importApartBare' },
   trendGraphAdd: { key: 'act.trendGraphAdd', icon: 'chart-bar' },
   trendGraphEdit: { key: 'act.trendGraphEdit', icon: 'chart-bar' },
   trendGraphRemove: { key: 'act.trendGraphRemove', icon: 'chart-bar' },
@@ -144,7 +156,7 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string; bare?: Tra
 };
 const GENERIC_VISUAL: { key: TranslationKey; icon: string } = { key: 'act.generic', icon: 'history' };
 
-const INBOX_VISUAL: Record<InboxKind, { icon: string; to?: '/recurring' | '/debts' | '/insights' | '/planning' | '/connections' }> = {
+const INBOX_VISUAL: Record<InboxKind, { icon: string; to?: '/recurring' | '/debts' | '/insights' | '/planning' | '/connections' | '/accounts' }> = {
   whatsnew: { icon: 'bullhorn-variant-outline' },
   recurringDue: { icon: 'autorenew', to: '/recurring' },
   debtRate: { icon: 'scale-balance', to: '/debts' },
@@ -152,6 +164,7 @@ const INBOX_VISUAL: Record<InboxKind, { icon: string; to?: '/recurring' | '/debt
   planOverspent: { icon: 'clipboard-alert-outline', to: '/planning' },
   syncFailed: { icon: 'sync-alert', to: '/connections' },
   rowsReplaced: { icon: 'source-merge' },
+  sourceSwitched: { icon: 'swap-horizontal', to: '/accounts' },
 };
 
 /** #614: the name of a part of the list — "General", then the open space */
@@ -184,6 +197,13 @@ function InboxRow({ entry, line, age, onOpen }: Readonly<{ entry: InboxEntry; li
   );
 }
 
+const SWITCHED_KEYS: Record<string, TranslationKey> = {
+  ended: 'notif.sourceSwitched.ended',
+  removed: 'notif.sourceSwitched.removed',
+  stronger: 'notif.sourceSwitched.stronger',
+};
+const switchedKey = (reason: string | undefined): TranslationKey => SWITCHED_KEYS[reason ?? ''] ?? 'notif.sourceSwitched.ended';
+
 function inboxLine(t: TFunc, entry: InboxEntry): string {
   const p = entry.payload ?? {};
   if (entry.kind === 'whatsnew') return t('notif.whatsnewRow', { version: p.version ?? '' });
@@ -192,6 +212,7 @@ function inboxLine(t: TFunc, entry: InboxEntry): string {
   if (entry.kind === 'planOverspent') return t('notif.planOverspentRow', { names: p.names ?? '' });
   if (entry.kind === 'syncFailed') return t('notif.syncFailedRow', { name: p.name ?? '', what: t(errorKey(p.code)) });
   if (entry.kind === 'rowsReplaced') return t('notif.rowsReplacedRow', { from: p.from ?? '', to: p.to ?? '' });
+  if (entry.kind === 'sourceSwitched') return t(switchedKey(p.reason), { account: p.account ?? '', from: p.from ?? '', to: p.to ?? '' });
   return t('ins.digestBody', { n: p.n ?? '' });
 }
 
@@ -203,14 +224,7 @@ function HistoryList({ onNavigate }: Readonly<{ onNavigate: (to: '/profile' | 'm
   const { fmt } = useDisplayMoney();
   const currency = useQuery(store, async () => (await store.get('space', spaceId))?.currency, [spaceId]) ?? 'EUR';
   const money = (cents: number | undefined) => (cents === undefined ? '' : fmt(cents, currency));
-  const rows = useQuery(
-    store,
-    async () =>
-      (await store.bySpace('activity', spaceId))
-        .filter((r) => r.deleted === 0)
-        .sort((a, b) => b.at.localeCompare(a.at)),
-    [spaceId],
-  );
+  const rows = useQuery(store, async () => spaceHistory(store, spaceId), [spaceId]);
   if (!rows?.length) {
     return (
       <div className="flex flex-col items-center gap-2 pt-10 text-center" data-testid="history-empty">

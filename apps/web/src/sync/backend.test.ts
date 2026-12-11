@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiSyncBackend, SyncHttpError, retryAfterMs } from './backend';
+import { ApiSyncBackend, SPACE_UNBORN, SyncHttpError, retryAfterMs } from './backend';
 
 const jsonResponse = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -78,6 +78,11 @@ describe('ApiSyncBackend', () => {
       new SyncHttpError(403),
     );
     await expect(backend({ testSub: 'x' }).listSpaces()).rejects.toBeInstanceOf(SyncHttpError);
+  });
+
+  it('a push into a scope whose link names a space the server has not seen says so', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ error: SPACE_UNBORN }, 409));
+    await expect(backend({ testSub: 'x' }).push('ev-trip', 'dev1', [])).rejects.toMatchObject({ status: 409, reason: SPACE_UNBORN });
   });
 
   it('#606: a snapshot page is asked with the page before it, and "no content" means there is none to take', async () => {

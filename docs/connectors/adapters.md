@@ -30,6 +30,25 @@ Every shop requires NL residential egress from a pooled agent. None declares
 an upstream logout that the control plane can reach: custody is `client`, so
 the token is in the bundle on the device.
 
+A receipt line names its product (`product_id`) and what its quantity
+counts (`quantity_unit`, contract.md) only where a recorded payload shows
+what the field is:
+
+| Provider | `product_id` | `quantity_unit` |
+| --- | --- | --- |
+| Jumbo online orders | the line's `sku` (its product details repeat it; `lineId` restarts at 1 in every order) | `kg` for a line sold and priced by the KG |
+| Lidl printed receipt | the article's `data-art-id` (a weighed article's two printed rows share it under two line ids) | `kg` from the weight its continuation row prints |
+| Coolblue | the number of the product page the line links to (the review link carries the same one) | none: pieces |
+| Mock stores | made up, every line | `kg` on the loose bananas |
+| Albert Heijn | none: `products[].id` is on one recorded receipt only, so product and line cannot be told apart | none: AH states no unit |
+| MediaMarkt | none: `productId` is the order number plus a line number (one product in two parcels has two) | none |
+| bol.com | none: an item's only id is its `order_item_id` | none |
+| Amazon.nl | none: the recordings give every article the same scrubbed `/dp/` id | none |
+| Jumbo store receipts, Lidl JSON tickets | none: printed text without ids / field names never recorded | none |
+
+A unit is stated only when quantity × unit price gives the line's total
+within a cent, so the quantity is the weight itself.
+
 Jumbo's login is a hybrid and both credentials are optional; read the pack's
 README before enabling it — Auth0 raises a Turnstile on a risk score, the
 adapter checks for the wall before typing the password, and a walled day
@@ -46,6 +65,14 @@ settled until a live capture says so.
 | GoCardless | `gocardless` | `http` (inline) | yes | — | server | accounts, transactions |
 | Enable Banking | `enablebanking` | `http` (inline) | yes | — | server | accounts, transactions |
 | Mock ×5 | `mock-bank-*` | `http` … `browser_persistent` | — | — | client / agent | accounts, transactions |
+
+**The window a bank is asked for (#730).** A caller's `since` is widened ONCE,
+by the manifest's `settlement_lag_days`, in the kit (`ParamBinder`) — the
+same for every party — and clamped to the history limit; the bank adapters
+ask it as handed (`BankWindow`), with `until` (or today) as the end and 90
+days when no `since` is named at all. The lag is 14 days at ING and the mocks
+(card payments that book late), 0 at ASN (CAMT statements are booked) and 6
+at the aggregators.
 
 The two aggregators (#414) are the open-banking door: the person picks the
 bank from the party's own list (a `lookup` field the control plane serves
@@ -132,7 +159,12 @@ that fails is a provider that changed shape.
    egress requirement, whether it declares a logout.
 2. Write the adapter: `LoginAsync` (drive the sign-in; raise challenges
    through `ctx.AskAsync`; return the session material), `FetchAsync` (return
-   normalised records for a resource request), `LogoutAsync`.
+   normalised records for a resource request), `LogoutAsync`. Press a sign-in
+   control by what it is (`ILoginPage.ClickControlAsync` with a
+   `ControlSearch`: named selectors, the form of the step's own field, the
+   words that rule a control out), never the document's first submit; a
+   sign-in that ends without a verdict puts the page's drawn controls
+   (`ILoginPage.ControlsAsync`, structure only) in its error detail.
 3. Write the fixture tests in the pack's test project: the parser against
    recorded pages, the manifest through `ManifestValidator`, the adapter
    against a `PageShape` stub or a mock page.

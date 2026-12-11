@@ -6,7 +6,7 @@ import { accountLinkId, feedSpaceId, txMetaId } from '@/domain/feedIds';
 import { MunniDB } from './schema';
 import { Repo } from './repo';
 import { DexieBackend } from './backend';
-import { asSpaceAccount, historyTransactions, isShownRow, visibleAccounts, visibleTransactions, writeTxTransform } from './joined';
+import { asSpaceAccount, foldTargets, historyTransactions, isShownRow, visibleAccounts, visibleTransactions, writeTxTransform } from './joined';
 
 let counter = 0;
 let db: MunniDB;
@@ -116,6 +116,22 @@ describe('feature B join layer', () => {
     const inB = (await visibleTransactions(new DexieBackend(db), OTHER_SPACE)).find((t) => t.id === 'raw1');
     expect(inB?.catId).toBeUndefined();
     expect(inB?.needsReview).toBe(1);
+  });
+
+  it('an edit from a row read before the review keeps the review: only the first write brings the row’s flag along', async () => {
+    await seedFeed();
+    const [stale] = await visibleTransactions(new DexieBackend(db), SPACE);
+    expect(stale.needsReview).toBe(1);
+    await writeTxTransform(repo, stale, { catId: 'groceries', needsReview: 0 });
+    // the caller still holds the row as it read it, with the flag it had then
+    await writeTxTransform(repo, stale, { notes: 'weekly shop' });
+    const [now] = await visibleTransactions(new DexieBackend(db), SPACE);
+    expect(now).toMatchObject({ notes: 'weekly shop', catId: 'groceries', needsReview: 0 });
+
+    // a retired overlay is a first write again: the flag the caller names comes along
+    await repo.remove('txMeta', SPACE, txMetaId(SPACE, 'raw1'));
+    await writeTxTransform(repo, { ...stale, needsReview: 0 }, { notes: 'again' });
+    expect((await visibleTransactions(new DexieBackend(db), SPACE))[0]).toMatchObject({ notes: 'again', needsReview: 0 });
   });
 
   it('overlay ids are deterministic — concurrent edits converge on one row', async () => {
@@ -343,5 +359,49 @@ describe('feature B join layer', () => {
     expect(feedSpaceId('nl69 ingb 0123 4567 89')).toBe(FEED);
     expect(txMetaId(SPACE, 'raw1')).toBe(txMetaId(SPACE, 'raw1'));
     expect(txMetaId(SPACE, 'raw1')).not.toBe(txMetaId(OTHER_SPACE, 'raw1'));
+  });
+});
+
+describe('a merged account reads as the account it was merged into', () => {
+  const FILE_FEED = 'feed_wallet_old';
+  const account = { type: 'checking' as const, currency: 'EUR', balanceCents: 0 };
+  const store = () => new DexieBackend(db);
+  const ids = (rows: { id: string; accountId: string }[]) => rows.map((r) => `${r.id}@${r.accountId}`).sort((a, b) => a.localeCompare(b));
+
+  beforeEach(async () => {
+    db = new MunniDB(`joined_test_${++counter}`);
+    repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    await seedFeed();
+    await repo.upsert('accountLink', SPACE, accountLinkId(SPACE, FEED), { feedSpaceId: FEED, accountId: 'acct1', historyFrom: '2026-01-01' });
+  });
+
+  it('in the same feed: the folded account’s rows show under the staying one, with this space’s own work on them', async () => {
+    await repo.upsert('account', FEED, 'acct-file', { ...account, name: 'Statement', source: 'camt053', mergedInto: 'acct1', mergedFrom: '2026-06-15' });
+    await repo.upsert('transaction', FEED, 'file1', { accountId: 'acct-file', date: '2026-03-02', amountCents: -800, currency: 'EUR', merchant: 'Old bakery' });
+    await repo.upsert('txMeta', SPACE, txMetaId(SPACE, 'file1'), { txId: 'file1', needsReview: 0, catId: 'groceries' });
+
+    expect(ids(await visibleTransactions(store(), SPACE))).toEqual(['file1@acct1', 'raw1@acct1', 'raw2@acct1']);
+    expect((await historyTransactions(store(), SPACE)).find((t) => t.id === 'file1')).toMatchObject({ accountId: 'acct1', catId: 'groceries' });
+    expect((await visibleAccounts(store(), SPACE)).map((a) => a.id)).toEqual(['acct1']);
+  });
+
+  it('from another feed: the merged account’s own link only lets the space read it, and it is listed nowhere there', async () => {
+    await repo.upsert('account', FILE_FEED, 'acct-old', { ...account, name: 'Wallet (old)', source: 'connector', mergedInto: 'acct1', mergedFrom: '2026-06-15' });
+    await repo.upsert('transaction', FILE_FEED, 'old1', { accountId: 'acct-old', date: '2026-02-01', amountCents: -900, currency: 'EUR', merchant: 'Shop' });
+    await repo.upsert('accountLink', SPACE, accountLinkId(SPACE, FILE_FEED), { feedSpaceId: FILE_FEED, accountId: 'acct-old', historyFrom: '2026-01-01' });
+    // a space that shows only the merged account keeps it as itself
+    await repo.upsert('accountLink', OTHER_SPACE, accountLinkId(OTHER_SPACE, FILE_FEED), { feedSpaceId: FILE_FEED, accountId: 'acct-old', historyFrom: '2026-01-01' });
+
+    expect(ids(await visibleTransactions(store(), SPACE))).toEqual(['old1@acct1', 'raw1@acct1', 'raw2@acct1']);
+    expect((await visibleAccounts(store(), SPACE)).map((a) => a.id)).toEqual(['acct1']);
+    expect(ids(await visibleTransactions(store(), OTHER_SPACE))).toEqual(['old1@acct-old']);
+    expect((await visibleAccounts(store(), OTHER_SPACE)).map((a) => a.id)).toEqual(['acct-old']);
+  });
+
+  it('a chain of merges reads as the furthest account the space shows; a loop folds nothing', () => {
+    const row = (id: string, mergedInto?: string) => ({ id, deleted: 0 as const, mergedInto });
+    expect(foldTargets([row('a', 'b'), row('b', 'c'), row('c')], new Set(['b', 'c']))).toEqual(new Map([['a', 'c'], ['b', 'c']]));
+    expect(foldTargets([row('a', 'b'), row('b', 'c'), row('c')], new Set(['b']))).toEqual(new Map([['a', 'b']]));
+    expect(foldTargets([row('a', 'b'), row('b', 'a')], new Set(['a', 'b']))).toEqual(new Map());
   });
 });

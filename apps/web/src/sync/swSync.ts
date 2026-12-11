@@ -1,10 +1,12 @@
 import { MunniDB, identityDbName } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
+import type { OutboxRow } from '@/db/types';
 import { HlcClock } from './hlc';
-import { ApiSyncBackend } from './backend';
+import { ApiSyncBackend, SPACE_UNBORN, SyncHttpError } from './backend';
 import type { SyncBackend } from './backend';
 import { drainPull } from './drain';
+import { scopesLast } from './scopes';
 import { readSpaceRoles } from './spaceAccess';
 
 // a Web Push wakes the worker to pull into the app's IndexedDB; Android Background Sync also flushes the outbox
@@ -119,23 +121,33 @@ export async function flushOutbox(deps: SwSyncDeps = {}): Promise<number> {
       list.push(op);
       bySpace.set(op.spaceId, list);
     }
-    for (const [spaceId, ops] of bySpace) {
+    const spaceRows = new Set((await store.allRows('space')).map((space) => space.id));
+    for (const spaceId of scopesLast([...bySpace.keys()], spaceRows)) {
       // #505: a space this identity only reads refuses the push — the app
       // undoes those ops itself and tells the person
-      if (roles[spaceId] === 'reader') continue;
-      // #306: the engine marked this space evicted — pushing would 403
-      // forever; stray ops written after the purge are dropped instead
-      if (await store.metaGet(`evictedSpace_${spaceId}`)) {
-        await store.outboxDelete(ops.map((o) => o.opId));
-        continue;
-      }
-      ops.sort((a, b) => a.hlc.localeCompare(b.hlc));
-      await backend.push(spaceId, 'sw-bgsync', ops);
-      await store.outboxDelete(ops.map((o) => o.opId));
-      pushed += ops.length;
+      if (roles[spaceId] !== 'reader') pushed += await flushSpace(store, backend, spaceId, bySpace.get(spaceId) ?? []);
     }
   } finally {
     store.close();
   }
   return pushed;
+}
+
+async function flushSpace(store: DexieBackend, backend: SyncBackend, spaceId: string, ops: OutboxRow[]): Promise<number> {
+  // #306: the engine marked this space evicted — pushing would 403
+  // forever; stray ops written after the purge are dropped instead
+  if (await store.metaGet(`evictedSpace_${spaceId}`)) {
+    await store.outboxDelete(ops.map((o) => o.opId));
+    return 0;
+  }
+  ops.sort((a, b) => a.hlc.localeCompare(b.hlc));
+  try {
+    await backend.push(spaceId, 'sw-bgsync', ops);
+  } catch (err) {
+    // a scope whose link names a space the server has not seen yet: its ops wait for the app's next round
+    if (err instanceof SyncHttpError && err.status === 409 && err.reason === SPACE_UNBORN) return 0;
+    throw err;
+  }
+  await store.outboxDelete(ops.map((o) => o.opId));
+  return ops.length;
 }

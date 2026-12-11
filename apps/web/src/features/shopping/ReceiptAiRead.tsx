@@ -1,16 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { LOCALES, useLang } from '@/i18n';
-import type { ReceiptItem } from '@/db/types';
-import { readerCategories } from '@/domain/receiptCats';
-import { catName, useCategories } from '@/features/categories/useCategories';
+import type { LineCat, ReceiptItem } from '@/db/types';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import { itemsFromRead, readReceiptPhotos, receiptAiChoice, setReceiptAiChoice, takeFreshPhoto, useFreshPhoto } from './receiptAi';
-import type { ReadCategory, ReadReceipt, ReceiptReadReply } from './receiptAi';
+import type { ReadReceipt, ReceiptReadReply } from './receiptAi';
 
 export interface ReceiptReadOutcome {
   items: ReceiptItem[];
+  /** the reader's answer per line, written with the lines */
+  lineCats: Record<string, LineCat>;
   reconciled: boolean;
   totalCents: number;
   currency?: string;
@@ -20,12 +20,6 @@ export interface ReceiptReadOutcome {
   /** #726: what tells two equal purchases apart */
   time?: string;
   number?: string;
-}
-
-export function useReadCategories(): ReadCategory[] {
-  const { t } = useLang();
-  const cats = useCategories();
-  return useMemo(() => readerCategories(cats).map((entry) => ({ id: entry.id, name: entry.path.map((cat) => catName(cat, t)).join(' › ') })), [cats, t]);
 }
 
 /** #567: the one-time notice naming where a photo goes; "no" is remembered */
@@ -57,7 +51,7 @@ export function ReceiptAiConsentSheet({
 }
 
 const outcomeOf = (receipt: ReadReceipt): ReceiptReadOutcome => ({
-  items: itemsFromRead(receipt),
+  ...itemsFromRead(receipt, new Date().toISOString()),
   reconciled: receipt.reconciled,
   totalCents: receipt.totalCents,
   ...(receipt.currency ? { currency: receipt.currency } : {}),
@@ -90,7 +84,6 @@ export interface ReceiptReading {
 
 /** shared with the retake (#721), which reads the pictures it has just stored rather than the ones on screen */
 export function useReceiptReading(onRead: (outcome: ReceiptReadOutcome) => Promise<void>): ReceiptReading {
-  const categories = useReadCategories();
   const [busy, setBusy] = useState(false);
   const [reply, setReply] = useState<ReceiptReadReply | null>(null);
   const reading = useRef(false);
@@ -101,7 +94,7 @@ export function useReceiptReading(onRead: (outcome: ReceiptReadOutcome) => Promi
     setBusy(true);
     setReply(null);
     try {
-      const answer = await readReceiptPhotos(images, categories);
+      const answer = await readReceiptPhotos(images);
       setReply(answer);
       if (answer.state === 'ok' && answer.receipt) await onRead(outcomeOf(answer.receipt));
     } finally {

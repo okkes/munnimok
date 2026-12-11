@@ -71,6 +71,11 @@ export const ENTITIES: readonly EntityName[] = [
   'activity',
   // #296: forgotten here while Dexie had it: on native, user login crashed (`unknown entity: txSeen`)
   'txSeen',
+  'eventInfo',
+  'eventSpace',
+  'eventTx',
+  'eventFile',
+  'eventSplit',
 ];
 
 const ENTITY_SET: ReadonlySet<EntityName> = new Set(ENTITIES);
@@ -285,6 +290,12 @@ export class SqlStorageBackend implements StorageBackend {
     this.read(entityDep(entity));
     const rows = await this.sql.query(`SELECT COUNT(*) AS n FROM ${entityTable(entity)} WHERE spaceId = ?`, [spaceId]);
     return Number(rows[0]?.n ?? 0);
+  }
+
+  async spaceIdsOf(entity: Exclude<EntityName, 'space'>) {
+    this.read(entityDep(entity));
+    const rows = await this.sql.query(`SELECT DISTINCT spaceId FROM ${entityTable(entity)} WHERE spaceId IS NOT NULL`);
+    return rows.map((row) => row.spaceId as string);
   }
 
   async put(entity: EntityName, row: Record<string, unknown> & { id: string }) {

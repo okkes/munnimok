@@ -121,6 +121,40 @@ describe('E2EE connection sync (two devices, real crypto)', () => {
     expect(await listSyncDevices()).toEqual([]);
   });
 
+  it('a sibling’s fresher sign-in is adopted without losing this device’s last sync or the older history it still owes', async () => {
+    fakeServer();
+    const phone = backend();
+    const desktop = backend();
+    await phone.connectorConnPut({
+      id: 'c-bank',
+      provider: 'mock-bank',
+      bundle: 'sb_v1.phone',
+      state: 'active',
+      refreshedAt: '2026-11-01T10:00:00Z',
+      lastSyncAt: '2026-11-20T08:00:00Z',
+      backfill: { until: '2026-03-10' },
+    });
+    await enableConnectionSync(phone);
+    await requestEnrollment(desktop);
+    await approveDevice(phone, (await listSyncDevices()).find((d) => !d.hasWrap)!);
+    await adoptWrapIfApproved(desktop);
+
+    // the computer signed in again: a newer row that never synced and knows nothing of the older history
+    await desktop.connectorConnPut({ id: 'c-bank', provider: 'mock-bank', bundle: 'sb_v1.desktop', state: 'active', refreshedAt: '2026-11-21T09:00:00Z' });
+    await pushConnection(desktop, 'c-bank');
+    expect(await pullConnections(phone)).toBe(1);
+
+    const adopted = await phone.connectorConnGet('c-bank');
+    expect(adopted?.lastSyncAt).toBe('2026-11-20T08:00:00Z');
+    expect(adopted?.backfill).toEqual({ until: '2026-03-10' });
+
+    // both owe older history: the two windows joined, down to the party's floor this device still owed
+    await desktop.connectorConnPut({ ...(await desktop.connectorConnGet('c-bank'))!, refreshedAt: '2099-01-01T00:00:00Z', backfill: { since: '2025-09-01', until: '2026-05-01' } });
+    await pushConnection(desktop, 'c-bank');
+    await pullConnections(phone);
+    expect((await phone.connectorConnGet('c-bank'))?.backfill).toEqual({ until: '2026-05-01' });
+  });
+
   it('a device without a bundle for a connection pushes nothing for it', async () => {
     const server = fakeServer();
     const web = backend();

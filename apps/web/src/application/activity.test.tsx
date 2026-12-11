@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { renderApp } from '@/test/harness';
-import { ACTIVITY_CAP, completeActivity, logActivity, logActivityAs, logRowActivity, pruneActivity } from './activity';
+import { ACTIVITY_CAP, completeActivity, logActivity, logActivityAs, logRowActivity, pruneActivity, spaceHistory } from './activity';
 
 describe('activity history', () => {
   beforeEach(() => {
@@ -102,6 +102,28 @@ describe('activity history', () => {
     expect(await store.get('activity', 'scan:r1')).toMatchObject({ deleted: 1 });
     await completeActivity(store, repo, 'scan:nothing', 'Corner Shop');
     expect(await store.get('activity', 'scan:nothing')).toBeUndefined();
+    db.close();
+  });
+
+  it('a space’s history holds its own lines and those of the events it is in, newest first — nothing of another space’s event', async () => {
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const { saveEvent } = await import('./eventStore');
+    const { eventScopeId } = await import('@/domain/eventIds');
+    const db = new MunniDB('munni_act_test');
+    const store = new DexieBackend(db);
+    const repo = new Repo(store, new HlcClock('t'), { trackOutbox: false });
+    await saveEvent(repo, 's1', 'trip', { name: 'Trip' });
+    await saveEvent(repo, 's2', 'fair', { name: 'Fair' });
+    const line = (spaceId: string, id: string, kind: string, at: string) => repo.upsert('activity', spaceId, id, { kind, at });
+    await line('s1', 'a', 'txAdd', '2026-07-01T10:00:00Z');
+    await line(eventScopeId('trip'), 'b', 'eventEdit', '2026-07-02T10:00:00Z');
+    await line(eventScopeId('fair'), 'c', 'eventEdit', '2026-07-03T10:00:00Z');
+    await line('s2', 'd', 'txAdd', '2026-07-04T10:00:00Z');
+    expect((await spaceHistory(store, 's1')).map((row) => row.id)).toEqual(['b', 'a']);
+    expect((await spaceHistory(store, 's2')).map((row) => row.id)).toEqual(['d', 'c']);
     db.close();
   });
 

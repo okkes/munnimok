@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
+import { saveEvent } from '@/application/eventStore';
 
 /** the ask is answered with `pot`, or walked away from with null (#348) */
 const pickMovement = async (catId: string, pot: string | null) => {
@@ -166,7 +167,7 @@ describe('TxFormSheet (demo identity)', () => {
     await openForm();
     const seed = new MunniDB('munni_demo');
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('ev348'), { trackOutbox: false });
-    await seedRepo.upsert('event', 'demo_space', 'ev348', { name: 'Wedding' });
+    await saveEvent(seedRepo, 'demo_space', 'ev348', { name: 'Wedding' });
     await seedRepo.upsert('transaction', 'demo_space', 'pay348', {
       accountId: 'demo_main', date: new Date().toISOString().slice(0, 10), amountCents: 4_000, currency: 'EUR', merchant: 'Bas pays back', catId: 'uncategorized', needsReview: 0,
     });

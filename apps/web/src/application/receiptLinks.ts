@@ -1,12 +1,10 @@
-import { useMemo } from 'react';
 import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
 import { receiptLinkId } from '@/domain/feedIds';
-import { categorisedItems, itemMemoryOf } from '@/domain/receiptCats';
-import type { ItemMemory } from '@/domain/receiptCats';
+import { answeredItems } from '@/domain/receiptLineCats';
 import type { Repo } from '@/db/repo';
 import type { StorageBackend } from '@/db/backend';
-import type { LinkedReceipt, ReceiptLinkRow, ReceiptPick, ReceiptRow, StoreConnLinkRow } from '@/db/types';
+import type { LinkedReceipt, ReceiptLinkRow, ReceiptPick, ReceiptRow, ShownReceipt, StoreConnLinkRow } from '@/db/types';
 
 // #648: a receiptLink names a receipt and holds what the space decided about it; the receipt is read where it lives —
 // a feed the space includes, or the space itself — and a link whose receipt is not there shows nothing
@@ -37,11 +35,15 @@ export async function includedFeeds(store: StorageBackend, spaceId: string): Pro
   return feeds;
 }
 
-/** a receipt as it is shown and filed by: its lines carry the categories its owner had suggested for them (#648) */
-export const shownReceipt = (receipt: ReceiptRow): ReceiptRow => (receipt.itemCats ? { ...receipt, items: categorisedItems(receipt) } : receipt);
+/** a receipt as it is shown and filed by: each line carries the reader's key for it, the same in every space (what a
+ *  space makes of the key is its own catalogue's business); in memory only, never written back */
+export function shownReceipt(receipt: ReceiptRow): ShownReceipt {
+  const items = answeredItems(receipt);
+  return items === receipt.items ? receipt : { ...receipt, items: items && [...items] };
+}
 
 /** every receipt a space may put on a payment: its own and those of the feeds it reads; newest first */
-export async function receiptsInSpace(store: StorageBackend, spaceId: string): Promise<ReceiptRow[]> {
+export async function receiptsInSpace(store: StorageBackend, spaceId: string): Promise<ShownReceipt[]> {
   const rows = await store.bySpace('receipt', spaceId);
   for (const feedId of (await includedFeeds(store, spaceId)).keys()) rows.push(...(await store.bySpace('receipt', feedId)));
   return rows.filter((row) => row.deleted === 0).map(shownReceipt).sort((a, b) => b.date.localeCompare(a.date));
@@ -166,6 +168,7 @@ export const joinReceipt = (link: ReceiptLinkRow, stored: ReceiptRow, receipt = 
   totalCents: receipt.totalCents,
   merchant: receipt.merchant,
   items: receipt.items,
+  lineCats: receipt.lineCats,
   reconciled: receipt.reconciled,
   currency: receipt.currency,
   imageId: receipt.imageId,
@@ -197,17 +200,12 @@ export function useSpaceReceipts(): LinkedReceipt[] | undefined {
   return useQuery(store, async () => spaceReceipts(store, spaceId), [spaceId]);
 }
 
-export function useItemMemory(): ItemMemory {
-  const links = useSpaceReceipts();
-  return useMemo(() => itemMemoryOf(links ?? []), [links]);
-}
-
 export type ReceiptKind = 'link' | 'global';
 
 export interface ReceiptEntry {
   /** 'link' = seen from a space that has decided something about it; 'global' = the receipt alone */
   kind: ReceiptKind;
-  data: ReceiptRow;
+  data: ShownReceipt;
   /** the receiptLink row id (kind 'link' — the unlink target) */
   linkId?: string;
   txId?: string;

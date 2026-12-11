@@ -2,14 +2,12 @@ import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import { historyTransactions, isShownRow } from '@/db/joined';
 import type { SpaceTx } from '@/db/joined';
-import type { AccountLinkRow, AccountRow, ReceiptLinkRow, TransactionRow, TxMetaRow } from '@/db/types';
+import type { AccountRow, ReceiptLinkRow, TransactionRow, TxMetaRow } from '@/db/types';
 import { opinionBeforeFill } from '@/domain/autoFill';
 import { mirrorTxId } from '@/domain/feedIds';
 import { reconcilePlan } from '@/domain/reconcile';
 import type { ReconcileMatch, ReconcilePlan } from '@/domain/reconcile';
 import { isIngCardRow } from '@/domain/rowMatch';
-import { moveServerAttachment } from './accountAttach';
-import { repointAccountReferences } from './accountRelease';
 import { logActivity } from './activity';
 import { isLinkedTo, linkedTxIds } from './receiptLinks';
 import { carry, storyIn } from './rowCarry';
@@ -74,13 +72,6 @@ export async function planAccounts(store: StorageBackend, accountIds: readonly s
 export async function buildReconcilePlan(store: StorageBackend, accountId: string): Promise<ReconcilePlan | null> {
   const rows = await rowsOf(store, [accountId]);
   return rows.length === 0 ? null : planOf(store, [accountId], rows);
-}
-
-/** spans both accounts of the pair; the classifier splits the union by row provenance */
-export async function buildMergePlan(store: StorageBackend, importedAccountId: string, bankAccountId: string): Promise<ReconcilePlan | null> {
-  const ids = [importedAccountId, bankAccountId];
-  const rows = await rowsOf(store, ids);
-  return rows.length === 0 ? null : planOf(store, ids, rows);
 }
 
 type SpaceViews = (spaceId: string) => Promise<SpaceTx[]>;
@@ -214,70 +205,4 @@ export async function applyReconcile(
 
   void logActivity(store, repo, activeSpaceId, 'reconcile', `${migrated}/${toDelete.length}`);
   return { migrated, removed: toDelete.length, guarded: plan.guarded.length + worked.size };
-}
-
-export interface MergeResult extends ReconcileResult {
-  moved: number;
-}
-
-export interface MergeOptions {
-  onProgress?: (done: number, total: number) => void;
-  /** an identity whose spaces the server attaches accounts to */
-  syncing?: boolean;
-}
-
-/** the server could not move a space's attachment over: nothing was merged */
-export class MergeNeedsConnection extends Error {
-  constructor(cause: unknown) {
-    super('the merge needs the server', { cause });
-    this.name = 'MergeNeedsConnection';
-  }
-}
-
-async function linksNaming(store: StorageBackend, spaceIds: readonly string[], accountId: string): Promise<AccountLinkRow[]> {
-  const links: AccountLinkRow[] = [];
-  for (const spaceId of spaceIds) {
-    links.push(...(await store.bySpace('accountLink', spaceId)).filter((l) => l.deleted === 0 && l.accountId === accountId));
-  }
-  return links;
-}
-
-/** explicit MERGE of a statement-imported account into its bank twin (#311): surviving pre-coverage history MOVES,
- *  space links repoint, the imported account retires */
-export async function applyMerge(
-  store: StorageBackend,
-  repo: Repo,
-  activeSpaceId: string,
-  pair: { importedAccountId: string; bankAccountId: string },
-  plan: ReconcilePlan,
-  ignoredImportedIds: ReadonlySet<string>,
-  { onProgress, syncing = false }: MergeOptions = {},
-): Promise<MergeResult> {
-  const spaceIds = await writableSpaceIds(store, repo);
-  const links = await linksNaming(store, spaceIds, pair.importedAccountId);
-  // #238: every start reads a space's attachment back from the server, so it moves there first: offline, nothing changes
-  if (syncing) {
-    try {
-      for (const link of links) await moveServerAttachment(store, link, pair.bankAccountId);
-    } catch (err) {
-      throw new MergeNeedsConnection(err);
-    }
-  }
-  const result = await applyReconcile(store, repo, activeSpaceId, plan, ignoredImportedIds, onProgress);
-  let moved = 0;
-  for (const row of plan.kept) {
-    await repo.upsert('transaction', row.spaceId, row.id, { accountId: pair.bankAccountId });
-    moved++;
-  }
-  // a pair, a split part or a recurring naming the imported account would be let go (and sent back to review) once it is gone
-  for (const spaceId of spaceIds) await repointAccountReferences(store, repo, spaceId, pair.importedAccountId, pair.bankAccountId);
-  // links share their id across the pair; only the accountId fact changes hands
-  for (const link of links) {
-    await repo.upsert('accountLink', link.spaceId, link.id, { accountId: pair.bankAccountId });
-  }
-  // a row kept for somebody's work stays on the imported account: the account stays while it holds one
-  const imported = await store.get('account', pair.importedAccountId);
-  const holdsRows = (await rowsOf(store, [pair.importedAccountId])).length > 0;
-  if (imported?.deleted === 0 && !holdsRows) await repo.remove('account', imported.spaceId, imported.id);
-  return { ...result, moved };
 }

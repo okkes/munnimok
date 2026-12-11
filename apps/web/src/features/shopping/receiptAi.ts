@@ -1,22 +1,20 @@
 import { useSyncExternalStore } from 'react';
-import type { CategoriseAnswer } from '@/application/receiptCategorise';
-import type { ReceiptItem } from '@/db/types';
+import type { LinesReply } from '@/application/receiptCategorise';
+import type { LineCat, ReceiptItem } from '@/db/types';
+import { NO_CATALOG, answeredLineCat } from '@/domain/receiptLineCats';
+import type { LineSaid } from '@/domain/receiptLineCats';
 import { apiFetch } from '@/lib/api';
 import { settingChanged } from '@/lib/settingsBus';
 
-export interface ReadCategory {
-  id: string;
-  name: string;
-}
-
-/** one line as the API hands it back: checked there, in whole cents */
-export interface ReadLine {
+/** one line as the API hands it back: checked there, in whole cents; the answer is a key of munni's own list */
+export interface ReadLine extends LineSaid {
   name: string;
   quantity: number;
+  /** what the quantity measures; null = a count of pieces */
+  unit?: NonNullable<ReceiptItem['unit']> | null;
   unitCents: number;
   totalCents: number;
   kind: 'item' | 'discount' | 'deposit' | 'fee';
-  categoryId: string | null;
 }
 
 export interface ReadReceipt {
@@ -29,6 +27,8 @@ export interface ReadReceipt {
   /** #726: hh:mm and the receipt's own number, when printed (absent from a server that does not read them yet) */
   time?: string | null;
   number?: string | null;
+  /** the version of the reader's list the lines were answered against */
+  catalog?: string | null;
 }
 
 /**
@@ -47,29 +47,38 @@ export interface ReceiptReadReply {
 
 const UNAVAILABLE: ReceiptReadReply = { state: 'unavailable', receipt: null, until: null };
 
-/** #567: the photos go to munni's API, which has a vision model read them and checks every figure itself */
-export async function readReceiptPhotos(images: readonly string[], categories: readonly ReadCategory[]): Promise<ReceiptReadReply> {
-  const res = await apiFetch('/receipts/read', { method: 'POST', body: JSON.stringify({ images, categories }) }).catch(() => null);
+/** #567: the photos go to munni's API, which has a vision model read them and checks every figure itself; the reader
+ *  answers from munni's own list, so nothing of a space goes with them */
+export async function readReceiptPhotos(images: readonly string[]): Promise<ReceiptReadReply> {
+  const res = await apiFetch('/receipts/read', { method: 'POST', body: JSON.stringify({ images }) }).catch(() => null);
   if (!res?.ok) return UNAVAILABLE;
   return (await res.json()) as ReceiptReadReply;
 }
 
-/** the reader's lines as the receipt keeps them: a plain product carries no kind, a single piece no quantity */
-export function itemsFromRead(receipt: ReadReceipt): ReceiptItem[] {
-  return receipt.lines.map((line) => ({
-    name: line.name,
-    ...(line.quantity === 1 ? {} : { qty: line.quantity, unitCents: line.unitCents }),
-    totalCents: line.totalCents,
-    ...(line.kind === 'item' ? {} : { kind: line.kind }),
-    ...(line.categoryId ? { catId: line.categoryId } : {}),
-  }));
+/** a plain product carries no kind, a single piece no quantity; a weight or a volume keeps its amount */
+const itemOf = (line: ReadLine): ReceiptItem => ({
+  name: line.name,
+  ...(line.quantity === 1 && !line.unit ? {} : { qty: line.quantity, unitCents: line.unitCents }),
+  ...(line.unit ? { unit: line.unit } : {}),
+  totalCents: line.totalCents,
+  ...(line.kind === 'item' ? {} : { kind: line.kind }),
+});
+
+/** the reader's lines as the receipt keeps them, and its answer for each — said of the line as it is stored, so the
+ *  answer holds until the line itself changes */
+export function itemsFromRead(receipt: ReadReceipt, at: string): { items: ReceiptItem[]; lineCats: Record<string, LineCat> } {
+  const items = receipt.lines.map(itemOf);
+  const version = receipt.catalog || NO_CATALOG;
+  const lineCats = Object.fromEntries(receipt.lines.map((line, index) => [String(index), answeredLineCat(items[index], line, undefined, version, at)]));
+  return { items, lineCats };
 }
 
-/** #648: the line names of receipts a shop handed over go to munni's API for a category each — names only, no photo */
-export async function categoriseLines(merchant: string, names: readonly string[], categories: readonly ReadCategory[]): Promise<CategoriseAnswer> {
-  const res = await apiFetch('/receipts/categorise', { method: 'POST', body: JSON.stringify({ merchant, names, categories }) }).catch(() => null);
-  if (!res?.ok) return { state: 'unavailable', categories: null, until: null };
-  return (await res.json()) as CategoriseAnswer;
+/** the lines of a receipt munni's server holds, answered with the whole receipt as context; `ai` lets the reader be
+ *  asked (one of the day's reads), else only what is known of its products answers. null: no answer at all */
+export async function askLines(spaceId: string, receiptId: string, lines: readonly number[], ai: boolean): Promise<LinesReply | null> {
+  const res = await apiFetch('/receipts/lines', { method: 'POST', body: JSON.stringify({ spaceId, receiptId, lines, ai }) }).catch(() => null);
+  if (!res?.ok) return null;
+  return (await res.json()) as LinesReply;
 }
 
 // #700: the consent and the three standing orders below follow the account (application/accountSettings)

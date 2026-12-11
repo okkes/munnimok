@@ -12,6 +12,72 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '5.37.0',
+    date: '2026-12-11',
+    items: [
+      {
+        en: 'Receipts: munni now categorises a receipt’s lines from its own list of categories and reads the receipt as a whole, so a line is understood by what stands around it. Every line keeps one answer that all your spaces see, and a product munni already knows gets its category without a new read.',
+        nl: 'Bonnetjes: munni categoriseert de regels van een bonnetje nu vanuit zijn eigen lijst met categorieën en leest het bonnetje als geheel, zodat een regel wordt begrepen door wat eromheen staat. Elke regel houdt één antwoord dat al je ruimtes zien, en een product dat munni al kent krijgt zijn categorie zonder opnieuw te lezen.',
+        tr: 'Fişler: munni artık bir fişin satırlarını kendi kategori listesinden kategorilendiriyor ve fişi bütün olarak okuyor; böylece bir satır, çevresindekilerle birlikte anlaşılıyor. Her satır, tüm alanlarının gördüğü tek bir yanıt taşır ve munni’nin zaten tanıdığı bir ürün, yeniden okunmadan kategorisini alır.',
+      },
+      {
+        en: 'On a receipt the category now stands under the product’s name. A weight or a volume reads as what it is (0.75 kg, 330 ml), a count as 2×, and a discount shows the category of the product it comes off.',
+        nl: 'Op een bonnetje staat de categorie nu onder de naam van het product. Een gewicht of een inhoud staat er zoals het is (0,75 kg, 330 ml), een aantal als 2×, en een korting toont de categorie van het product waar ze vanaf gaat.',
+        tr: 'Fişte kategori artık ürün adının altında duruyor. Ağırlık ya da hacim olduğu gibi okunur (0,75 kg, 330 ml), adet 2× olarak; bir indirim de düşüldüğü ürünün kategorisini gösterir.',
+      },
+      {
+        en: 'A cheap carrier bag goes with what it carried: bought with groceries it counts as groceries, bought with a toy as entertainment. A bag of 2.00 or more stays a purchase of its own.',
+        nl: 'Een goedkope draagtas hoort bij wat erin zat: gekocht bij de boodschappen telt ze als boodschappen, gekocht bij speelgoed als entertainment. Een tas van 2,00 of meer blijft een aankoop op zich.',
+        tr: 'Ucuz bir alışveriş poşeti, taşıdığı şeyle birlikte sayılır: market alışverişiyle alındıysa market, oyuncakla alındıysa eğlence. 2,00 ve üzeri bir çanta ayrı bir alışveriş olarak kalır.',
+      },
+      {
+        en: 'An event can be in more than one space. “Share with another space” on the event’s page adds one; the event then lists the payments of every space, each with its space’s name, and counts each once. Tap a payment from another space to see its details.',
+        nl: 'Een evenement kan in meer dan één ruimte staan. “Delen met een andere ruimte” op de pagina van het evenement voegt er een toe; het evenement toont dan de betalingen van elke ruimte, elk met de naam van zijn ruimte, en telt elke betaling één keer. Tik op een betaling uit een andere ruimte om de details te zien.',
+        tr: 'Bir etkinlik birden fazla alanda olabilir. Etkinliğin sayfasındaki “Başka bir alanla paylaş” bir alan ekler; etkinlik o zaman her alanın ödemelerini, her birini alanının adıyla listeler ve her ödemeyi bir kez sayar. Ayrıntılarını görmek için başka bir alandan gelen ödemeye dokun.',
+      },
+      {
+        en: 'All accounts has “Merge into…” for two accounts that are really one, such as a file you imported and the account your bank fetches. You choose which one stays and from which day; nothing is deleted, and the merge can be taken apart again.',
+        nl: 'Alle rekeningen heeft “Samenvoegen met…” voor twee rekeningen die eigenlijk één zijn, zoals een bestand dat je importeerde en de rekening die je bank ophaalt. Je kiest welke blijft en vanaf welke dag; er wordt niets verwijderd, en het samenvoegen kan weer ongedaan worden gemaakt.',
+        tr: 'Tüm hesaplar’da, aslında tek olan iki hesap için “Şununla birleştir…” var; örneğin içe aktardığın bir dosya ile bankanın getirdiği hesap. Hangisinin kalacağını ve hangi günden itibaren olacağını sen seçersin; hiçbir şey silinmez ve birleştirme yeniden ayrılabilir.',
+      },
+      {
+        en: 'Importing a file for an account your bank already fetches asks once: add only the older history to that account, or keep the file as a separate account.',
+        nl: 'Een bestand importeren voor een rekening die je bank al ophaalt vraagt één keer: alleen de oudere geschiedenis aan die rekening toevoegen, of het bestand als aparte rekening bewaren.',
+        tr: 'Bankanın zaten getirdiği bir hesap için dosya içe aktarırken bir kez sorulur: yalnızca eski geçmişi o hesaba ekle ya da dosyayı ayrı bir hesap olarak tut.',
+      },
+      {
+        en: 'An account reached by two connections has one primary; the other stands by and takes over by itself when the primary ends. A card or wallet that looks like one you already have is asked about once: “Is this the same account as …?”',
+        nl: 'Een rekening die via twee koppelingen binnenkomt heeft één primaire; de andere staat stand-by en neemt het vanzelf over als de primaire stopt. Bij een kaart of wallet die lijkt op een rekening die je al hebt, vraagt munni één keer: “Is dit dezelfde rekening als …?”',
+        tr: 'İki bağlantıyla ulaşılan bir hesabın bir birincil bağlantısı olur; diğeri beklemede kalır ve birincil sona erdiğinde kendiliğinden devralır. Zaten sahip olduğun bir hesaba benzeyen kart ya da cüzdan için bir kez sorulur: “Bu, … ile aynı hesap mı?”',
+      },
+      {
+        en: 'A shared account that nobody fetches any more says so to every member, and anyone who can sign in at the bank can reconnect it.',
+        nl: 'Een gedeelde rekening die niemand meer ophaalt meldt dat aan elk lid, en iedereen die bij de bank kan inloggen kan haar opnieuw koppelen.',
+        tr: 'Artık kimsenin getirmediği ortak bir hesap bunu her üyeye söyler ve bankada oturum açabilen herkes onu yeniden bağlayabilir.',
+      },
+      {
+        en: 'A bank sync asks only for what is new since the last fetch, on every device. Older history a bank does not hand over waits, and “Fetch it at the next sync” asks for it again when you choose.',
+        nl: 'Een banksynchronisatie vraagt alleen wat nieuw is sinds de laatste keer ophalen, op elk apparaat. Oudere geschiedenis die een bank niet meegeeft wacht, en “Haal die op bij de volgende synchronisatie” vraagt er opnieuw om wanneer jij dat kiest.',
+        tr: 'Banka eşitlemesi, her cihazda yalnızca son getirmeden bu yana yeni olanı ister. Bankanın vermediği eski geçmiş bekler; “Bir sonraki eşitlemede al” ise sen istediğinde onu yeniden ister.',
+      },
+      {
+        en: 'Transaction Review no longer ticks similar payments for you: Confirm files only the card in front of you unless you tick others yourself. Every card also starts with its searches and filters cleared.',
+        nl: 'Transacties beoordelen vinkt vergelijkbare betalingen niet meer voor je aan: Bevestigen verwerkt alleen de kaart die voor je ligt, tenzij je zelf andere aanvinkt. Elke kaart begint ook met lege zoekvelden en filters.',
+        tr: 'İşlem inceleme artık benzer ödemeleri senin yerine işaretlemiyor: Onayla, başkalarını kendin işaretlemedikçe yalnızca önündeki kartı işler. Her kart ayrıca aramaları ve filtreleri temizlenmiş olarak başlar.',
+      },
+      {
+        en: 'A reimbursement picked on a review card shows its day, and the card’s amount shows at once what the link leaves: money that pays an expense back in full reads 0.00, with the original amount struck through under it.',
+        nl: 'Een terugbetaling die je op een beoordelingskaart kiest toont haar dag, en het bedrag van de kaart laat meteen zien wat de koppeling overlaat: geld dat een uitgave volledig terugbetaalt staat op 0,00, met het oorspronkelijke bedrag doorgestreept eronder.',
+        tr: 'İnceleme kartında seçilen bir geri ödeme gününü gösterir ve kartın tutarı, bağlantıdan geriye kalanı hemen gösterir: bir harcamayı tamamen geri ödeyen para 0,00 olarak görünür, asıl tutar altında üstü çizili durur.',
+      },
+      {
+        en: 'A shop connection that still works is synced without first asking you to sign in again; the sign-in only comes when the shop itself asks for it.',
+        nl: 'Een winkelkoppeling die nog werkt wordt gesynchroniseerd zonder je eerst opnieuw te laten inloggen; inloggen komt pas wanneer de winkel er zelf om vraagt.',
+        tr: 'Hâlâ çalışan bir mağaza bağlantısı, önce yeniden oturum açman istenmeden eşitlenir; oturum açma yalnızca mağazanın kendisi istediğinde gelir.',
+      },
+    ],
+  },
+  {
     version: '5.36.0',
     date: '2026-12-11',
     items: [

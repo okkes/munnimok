@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useReducer, useState } from 'react';
-import { useNavigate, useSearch } from '@tanstack/react-router';
+import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
 import { LOCALES, useLang } from '@/i18n';
 import type { Lang, TranslationKey } from '@/i18n';
 import type { ConnectorConnRow } from '@/db/types';
@@ -16,7 +16,8 @@ import {
   useLiveConnectionIds,
   useMyFeedIds,
 } from '@/application/connections';
-import { fetchingConnectionIds, ownsFeed, uncoveredSince } from '@/domain/accountCoverage';
+import { fetchingConnectionIds, ownsFeed, serverWordOf, uncoveredSince } from '@/domain/accountCoverage';
+import { readFeedAttention } from '@/sync/feedAttention';
 import { uncoveredDateText } from '@/features/accounts/coverage';
 import type { ConnectionView, ConnectorAccountView } from '@/application/connections';
 import { setSpaceAttachIntent } from '@/features/accounts/openHandoff';
@@ -28,6 +29,7 @@ import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
 import { Sheet } from '@/ui/Sheet';
 import { BankPickerSheet } from './BankPickerSheet';
+import { ConnectionRole } from './ConnectionRole';
 import { CatalogueSheet } from './CatalogueSheet';
 import { takeCatalogueIntent } from './catalogueIntent';
 import { ChallengeCard } from './ChallengeCard';
@@ -37,10 +39,12 @@ import { connectorApi } from './api';
 import { usePendingLogins } from './pendingLogins';
 import type { PendingLogin } from './pendingLogins';
 import { ConnectionSheet } from './ConnectionSheet';
-import { olderLine, rangeLine } from './ConnectionReceiptsScreen';
+import { JoinAccountSheet } from './JoinAccountSheet';
+import { fmtDay, olderAfter, olderLine, rangeLine } from './ConnectionReceiptsScreen';
 import { RESULT_TTL_MS, resultStillFresh, useSyncActivity } from './syncActivity';
 import { ReportAsk } from './ReportAsk';
 import { ConnectionSyncCard } from './ConnectionSyncCard';
+import { olderHistoryWaits } from './connectorSync';
 import type { SyncReport } from './connectorSync';
 import { kindIcon, partyLogo, partyName } from './logos';
 import { errorKey } from './manifestForm';
@@ -63,6 +67,13 @@ interface HubSearch {
   reconnect?: string;
   connection?: string;
   uncovered?: string;
+  join?: string;
+}
+
+/** an account no connection fetches any more, since when; join: the viewer holds none of it and would reconnect as a newcomer */
+interface Uncovered {
+  since: string;
+  join: boolean;
 }
 
 // #528: brings a card into view and flashes it once the smooth scroll settles
@@ -80,7 +91,7 @@ function flashIntoView(elementId: string): boolean {
 
 type Translate = ReturnType<typeof useLang>['t'];
 
-function okLine(state: SyncReport, t: Translate): string {
+function okLine(state: SyncReport, t: Translate, lang: Lang): string {
   let text: string;
   if (state.transactions > 0 || state.accounts > 0) {
     text = t('conn.syncAddedTx', { n: state.transactions });
@@ -90,9 +101,7 @@ function okLine(state: SyncReport, t: Translate): string {
   }
   if (state.linked > 0) text += ` · ${t('conn.syncLinked', { n: state.linked })}`;
   if (state.proposed > 0) text += ` · ${t('conn.syncProposed', { n: state.proposed })}`;
-  if (state.partial) text += ` · ${t('conn.syncPartial')}`;
-  if (state.olderPending) text += ` · ${t('conn.syncOlderLater')}`;
-  return text;
+  return text + olderAfter(state, t, lang);
 }
 
 const REFUSAL_KEYS: Partial<Record<SyncReport['status'], TranslationKey>> = {
@@ -114,7 +123,7 @@ function SyncResultLine({ id, state, found, older }: Readonly<{ id: string; stat
     );
   }
   const ok = state.status === 'ok';
-  const text = ok ? okLine(state, t) : t(REFUSAL_KEYS[state.status] ?? errorKey(state.error?.code));
+  const text = ok ? okLine(state, t, lang) : t(REFUSAL_KEYS[state.status] ?? errorKey(state.error?.code));
   return (
     <span className={`block text-[11px] ${ok ? 'text-accent-deep' : 'text-negative'}`} data-testid={`conn-result-${id}`}>
       {text}
@@ -208,6 +217,7 @@ export function ConnectionHub({
 }>) {
   const { t, lang } = useLang();
   const navigate = useNavigate();
+  const router = useRouter();
   const { store, spaceId } = useData();
   const connections = useConnections();
   const bankAccounts = useConnectorAccounts();
@@ -230,8 +240,18 @@ export function ConnectionHub({
   const activity = useSyncActivity((s) => s.activity);
   const finishedSyncs = Object.values(activity).filter((a) => a.phase === 'done').length;
   const reachedBy = useRelayAccountLinks(finishedSyncs);
-  const sinceOf = (view: ConnectorAccountView): string | null =>
-    liveIds ? uncoveredSince(view.account, liveIds, ownsFeed(view.account.spaceId, myFeeds, view.attachedTo, mySub), Date.now(), reachedBy) : null;
+  const attention = useQuery(store, () => readFeedAttention(store), []);
+  // q8: another holder's sign-in that still fetches it leaves nothing to do; one who holds none of it hears it from the server
+  const uncoveredOf = (view: ConnectorAccountView): Uncovered | null => {
+    const heard = serverWordOf(attention, view.account.spaceId, view.account.id);
+    if (!liveIds || heard?.fetched) return null;
+    if (ownsFeed(view.account.spaceId, myFeeds, view.attachedTo, mySub) === true) {
+      const since = uncoveredSince(view.account, liveIds, true, Date.now(), reachedBy);
+      return since === null ? null : { since, join: false };
+    }
+    if (heard?.fetched !== false || view.account.source !== 'connector') return null;
+    return { since: heard.since || (view.account.lastSyncedAt ?? ''), join: true };
+  };
   const search = useSearch({ strict: false }) as HubSearch;
   const { connect: connectParam, reconnect: reconnectParam } = search;
   const allSpaces = useQuery(store, async () => (await store.allRows('space')).filter((s) => s.deleted === 0), []);
@@ -279,8 +299,8 @@ export function ConnectionHub({
   // #445/#524: party-fed accounts no live connection fetches any more sit under no card, so they are listed here
   const orphaned = (bankAccounts ?? [])
     .filter((view) => kinds.includes(partyKindOf(view.account.provider ?? view.account.source)))
-    .map((view) => ({ account: view.account, since: sinceOf(view) }))
-    .filter((entry): entry is { account: typeof entry.account; since: string } => entry.since !== null);
+    .map((view) => ({ account: view.account, uncovered: uncoveredOf(view) }))
+    .filter((entry): entry is { account: typeof entry.account; uncovered: Uncovered } => entry.uncovered !== null);
   const managed = connections?.find((c) => c.meta.id === manageId) ?? null;
   const spaceNames = new Map((allSpaces ?? []).map((s) => [s.id, s.name]));
   const kindOf = (view: ConnectionView): ProviderKind => view.meta.kind ?? catalogue.byId.get(view.meta.store)?.kind ?? 'store';
@@ -443,6 +463,7 @@ export function ConnectionHub({
     );
   };
 
+  const connectionNames = new Map((connections ?? []).map((view) => [view.meta.id, view.meta.displayName]));
   const accountsOf = (view: ConnectionView) => {
     const mine = fetchedBy(view);
     return (
@@ -460,6 +481,7 @@ export function ConnectionHub({
                   <span className="block truncate text-[12px] text-ink">
                     {account.name} <span className="text-ink-4">{accountTail(account)}</span>
                   </span>
+                  <ConnectionRole account={account} connectionId={view.meta.id} names={connectionNames} />
                   {attachedTo.length > 0 && (
                     <span className="flex flex-wrap gap-1" data-testid={`conn-account-usedin-${account.id}`}>
                       {attachedTo.map((s) => (
@@ -534,6 +556,25 @@ export function ConnectionHub({
     );
   };
 
+  // the days stay on this device's row, said here rather than kept quiet: the person may spend a sync on them
+  const olderWaiting = (view: ConnectionView) => {
+    const backfill = view.device?.backfill;
+    if (!signedIn || !backfill || !olderHistoryWaits(backfill)) return null;
+    const date = fmtDay(backfill.until, lang);
+    return (
+      <div className="mt-2 pl-9" data-testid={`conn-older-${view.meta.id}`}>
+        <span className="block text-[11px] text-ink-4">{backfill.first ? t('conn.olderNextChosen', { date }) : t('conn.olderWaits', { date })}</span>
+        <button
+          data-testid={`conn-older-next-${view.meta.id}`}
+          onClick={() => void ops.setOlderFirst(view.meta.id, !backfill.first)}
+          className="m-tap mt-1 border-none bg-transparent p-0 text-left text-[12px] font-medium text-accent-deep"
+        >
+          {backfill.first ? t('conn.olderNextUndo') : t('conn.olderNext')}
+        </button>
+      </div>
+    );
+  };
+
   const renderCard = (view: ConnectionView) => {
     const manifest = catalogue.byId.get(view.meta.store);
     const kind = kindOf(view);
@@ -576,6 +617,7 @@ export function ConnectionHub({
           </button>
         </div>
         {kind === 'store' ? usedIn(view) : accountsOf(view)}
+        {olderWaiting(view)}
         {reportAsk(view)}
       </div>
     );
@@ -624,9 +666,14 @@ export function ConnectionHub({
               <span className="block text-[15px] text-ink">{t('conn.uncoveredTitle')}</span>
               <span className="block text-[12px] text-ink-4">{t('conn.uncoveredBody')}</span>
             </div>
-            {orphaned.map(({ account, since }) => {
+            {orphaned.map(({ account, uncovered }) => {
               const party = account.provider ?? account.source;
               const manifest = catalogue.byId.get(party);
+              const text = { date: uncoveredDateText(uncovered.since, lang), party: partyName(party) };
+              // an account without an IBAN cannot be joined: a newcomer's sign-in would bring a second one
+              const joinable = !uncovered.join || !!account.iban;
+              let line = t('acct.uncovered', text);
+              if (uncovered.join) line = t(joinable ? 'acct.sharedUncovered' : 'acct.sharedUncoveredNoJoin', text);
               return (
                 <div
                   key={account.id}
@@ -639,10 +686,14 @@ export function ConnectionHub({
                     <span className="block truncate text-[13px] text-ink">
                       {account.name} <span className="text-ink-4">{accountTail(account)}</span>
                     </span>
-                    <span className="block text-[11px] text-ink-4">{t('acct.uncovered', { date: uncoveredDateText(since, lang), party: partyName(party) })}</span>
+                    <span className="block text-[11px] text-ink-4">{line}</span>
                   </span>
-                  {manifest && signedIn && (
-                    <Button size="sm" data-testid={`conn-uncovered-reconnect-${account.id}`} onClick={() => openFlow(manifest, null)}>
+                  {manifest && signedIn && joinable && (
+                    <Button
+                      size="sm"
+                      data-testid={`conn-uncovered-reconnect-${account.id}`}
+                      onClick={() => (uncovered.join ? void navigate({ to: route, search: { join: account.id } }) : openFlow(manifest, null))}
+                    >
                       {t('conn.reconnect')}
                     </Button>
                   )}
@@ -717,6 +768,19 @@ export function ConnectionHub({
       )}
 
       <ConnectSteps flow={flow} onFlowChange={setFlow} catalogue={catalogue} />
+
+      {banks && (
+        <JoinAccountSheet
+          accountId={search.join}
+          manifestOf={(party) => catalogue.byId.get(party)}
+          signedIn={signedIn}
+          onSignIn={(manifest) => {
+            void navigate({ to: route, replace: true });
+            openFlow(manifest, null);
+          }}
+          onClose={() => router.history.back()}
+        />
+      )}
 
       <Sheet
         open={ask !== null}

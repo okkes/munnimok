@@ -1,9 +1,12 @@
 import { useState } from 'react';
 import { LOCALES, useLang } from '@/i18n';
 import { useData } from '@/app/data';
+import { eventViewSpace } from '@/application/eventStore';
+import { sharedClaimsOf } from '@/application/events';
 import { useQuery } from '@/db/useQuery';
 import { visibleTransactions } from '@/db/joined';
 import type { EventRow } from '@/db/types';
+import { unitRefsIn, wholeEvent } from '@/domain/eventClaims';
 import { eventNetText, eventTotals } from '@/domain/events';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { Icon } from '@/ui/Icon';
@@ -21,6 +24,7 @@ export function EventPickList({
   variant = 'check',
   subOf,
   foldArchived = false,
+  heldNote,
 }: Readonly<{
   events: readonly EventRow[];
   selectedId?: string | null;
@@ -35,6 +39,8 @@ export function EventPickList({
   subOf?: (event: EventRow) => string | undefined;
   /** the archived events wait behind one "Show archived" row; a ticked one stays in view, or a linked event would hide */
   foldArchived?: boolean;
+  /** why an event cannot be picked here: the row says so and does not pick */
+  heldNote?: (event: EventRow) => string | undefined;
 }>) {
   const { t } = useLang();
   const [peekId, setPeekId] = useState<string | null>(null);
@@ -61,6 +67,7 @@ export function EventPickList({
       testId={`${testIdPrefix}${event.id}`}
       variant={variant}
       sub={subOf?.(event)}
+      held={heldNote?.(event)}
     />
   );
   return (
@@ -93,6 +100,7 @@ function EventPickRow({
   testId,
   variant,
   sub,
+  held,
 }: Readonly<{
   event: EventRow;
   selected: boolean;
@@ -102,6 +110,7 @@ function EventPickRow({
   testId: string;
   variant: 'check' | 'multi';
   sub?: string;
+  held?: string;
 }>) {
   const { t, lang } = useLang();
   const day = (iso: string) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
@@ -114,7 +123,8 @@ function EventPickRow({
           data-testid={testId}
           onClick={onPick}
           aria-pressed={selected}
-          className="m-tap flex min-w-0 flex-1 items-center gap-3 border-none bg-transparent px-1 py-2.5 text-left"
+          disabled={!!held}
+          className={`m-tap flex min-w-0 flex-1 items-center gap-3 border-none bg-transparent px-1 py-2.5 text-left ${held ? 'opacity-60' : ''}`}
         >
           {variant === 'multi' && (
             <Icon
@@ -146,26 +156,36 @@ function EventPickRow({
           <Icon name={peeking ? 'eye-off-outline' : 'eye-outline'} size={18} />
         </button>
       </div>
+      {held && (
+        <p className="-mt-1 px-1 pb-2.5 text-[11px] leading-snug text-ink-3" data-testid={`${testId}-held`}>
+          {held}
+        </p>
+      )}
       {peeking && <EventPeek event={event} testId={`${testId}-preview`} />}
     </div>
   );
 }
 
-/** the unfolded event; its transactions are read from the event's own space */
+/** the unfolded event; its transactions are read from the open space when the event is in it, else from its own */
 function EventPeek({ event, testId }: Readonly<{ event: EventRow; testId: string }>) {
   const { t } = useLang();
-  const { store } = useData();
+  const { store, spaceId: openSpace } = useData();
   const { fmt } = useDisplayMoney();
   const summary = useQuery(
     store,
     async () => {
-      const [txs, space] = await Promise.all([visibleTransactions(store, event.spaceId), store.get('space', event.spaceId)]);
+      const spaceId = await eventViewSpace(store, event.id, openSpace);
+      if (!spaceId) return undefined;
+      const [txs, space, claims] = await Promise.all([visibleTransactions(store, spaceId), store.get('space', spaceId), sharedClaimsOf(store, event.id)]);
       const count = txs.filter(
         (tx) => tx.deleted === 0 && (tx.eventId === event.id || (tx.splits ?? []).some((s) => s.eventId === event.id)),
       ).length;
-      return { totals: eventTotals(txs, event.id), count, currency: space?.currency ?? 'EUR' };
+      const currency = space?.currency ?? 'EUR';
+      // a shared event counts every space's payments, a payment two spaces hold once
+      const whole = wholeEvent(eventTotals(txs, event.id), unitRefsIn(txs, event.id), claims, spaceId, currency);
+      return { totals: whole.totals, count: count + whole.others.length, currency };
     },
-    [event.id, event.spaceId],
+    [event.id, openSpace],
   );
   return (
     <div className="mb-2.5 overflow-hidden rounded-card bg-bg" data-testid={testId}>

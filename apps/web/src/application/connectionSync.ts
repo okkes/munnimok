@@ -1,7 +1,7 @@
 import { reportError } from '@/lib/report';
 import { apiFetch } from '@/lib/api';
 import type { StorageBackend } from '@/db/backend';
-import type { ConnectorConnRow } from '@/db/types';
+import type { ConnectorBackfill, ConnectorConnRow } from '@/db/types';
 import { decryptJson, encryptJson, generateDeviceKeys, mintCsk, unwrapCsk, wrapCsk } from '@/lib/connCrypto';
 import { nativePlatform } from '@/lib/platform';
 import { keepBundle, readBundle } from '@/features/connectors/bundles';
@@ -112,6 +112,27 @@ export async function pushAllConnections(store: StorageBackend): Promise<void> {
   }
 }
 
+const later = (a: string | undefined, b: string | undefined): string | undefined => {
+  if (!a || !b) return a ?? b;
+  return a > b ? a : b;
+};
+
+/** both devices' older history still to come: the lower bound absent is the party's floor, the earliest of all */
+function joinedBackfill(a: ConnectorBackfill | undefined, b: ConnectorBackfill | undefined): ConnectorBackfill | undefined {
+  if (!a || !b) return a ?? b;
+  const until = a.until > b.until ? a.until : b.until;
+  if (!a.since || !b.since) return { until };
+  return { since: a.since < b.since ? a.since : b.since, until };
+}
+
+// a sibling's fresher sign-in brings its bundle, not its memory: its row that never synced would wipe this device's
+// last sync (the next sync would ask the party's whole history) and the older history this device still owes
+const adoptedRow = (remote: ConnectorConnRow, local: ConnectorConnRow | undefined): ConnectorConnRow => {
+  const lastSyncAt = later(remote.lastSyncAt, local?.lastSyncAt);
+  const backfill = joinedBackfill(remote.backfill, local?.backfill);
+  return { ...remote, ...(lastSyncAt ? { lastSyncAt } : {}), ...(backfill ? { backfill } : {}) };
+};
+
 export async function pullConnections(store: StorageBackend): Promise<number> {
   const csk = (await store.metaGet(CSK_KEY))?.value as string | undefined;
   if (!csk) return 0;
@@ -124,7 +145,7 @@ export async function pullConnections(store: StorageBackend): Promise<number> {
       const remote = await decryptJson<ConnectionPayload>(csk, row.cipher);
       const local = await store.connectorConnGet(remote.id);
       if (local && Date.parse(remote.refreshedAt) <= Date.parse(local.refreshedAt)) continue;
-      const { bundle, ...rest } = remote;
+      const { bundle, ...rest } = adoptedRow(remote, local);
       await store.connectorConnPut({ ...rest, refreshedAt: remote.refreshedAt });
       if (bundle) await keepBundle(store, remote.id, bundle);
       adopted++;
