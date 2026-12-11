@@ -124,7 +124,11 @@ them the way the api's own open-banking service once did:
   the first IBAN the connection reaches (`BankZones`; the party's home
   country otherwise). The fetches declare `X-Connector-Trigger: schedule`,
   so the control plane holds them to the interval as well (a refusal is
-  remembered, not fought); a scheduled fetch tells each space how many
+  remembered, not fought). A run asks from the day before the session's own
+  last scheduled run (`LastScheduledSyncAt`; the connector kit adds the
+  settlement lag); a session's first run — a new sign-in or consent makes a
+  new session row — sends no `since` and asks the party's floor. A scheduled
+  fetch tells each space how many
   booked rows are new to it (push, #610): the rows the feed did not hold
   yet, on an account the space shows, from the day it shows it — a
   reserved row is told when the bank books it, a space the fetch brought
