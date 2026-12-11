@@ -1942,6 +1942,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'events.linkedMany': '{n} gekoppeld',
   'events.addTitle': 'Transacties toevoegen',
   'events.inOther': 'Nu bij {name} — toevoegen verplaatst hem hierheen',
+  'events.pickFrom': 'Dit zijn de betalingen van {space}. Wat je toevoegt, komt in het evenement als betaling van {space}, net alsof je het daar had toegevoegd.',
   'events.peekSelect': 'Selecteren',
   'events.peekDeselect': 'Uit selectie halen',
   'events.runningNow': 'Nu bezig',

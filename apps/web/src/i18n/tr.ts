@@ -1942,6 +1942,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'events.linkedMany': '{n} bağlantılı',
   'events.addTitle': 'İşlem ekle',
   'events.inOther': 'Şu an {name} içinde — eklemek onu buraya taşır',
+  'events.pickFrom': 'Bunlar {space} alanının ödemeleri. Eklediğin ödeme, etkinliğe {space} alanının ödemesi olarak girer; tıpkı orada eklemişsin gibi.',
   'events.peekSelect': 'Seç',
   'events.peekDeselect': 'Seçimden çıkar',
   'events.runningNow': 'Şu anda sürüyor',

@@ -1940,6 +1940,7 @@ export const en = {
   'events.linkedMany': '{n} linked',
   'events.addTitle': 'Add transactions',
   'events.inOther': 'Now in {name} — adding moves it here',
+  'events.pickFrom': 'These are the payments of {space}. What you add joins the event as a payment of {space}, just as if you added it there.',
   'events.peekSelect': 'Select',
   'events.peekDeselect': 'Remove from selection',
   'events.runningNow': 'Happening now',
