@@ -37,21 +37,29 @@ function fingerprint(text: string): string {
   return (hash >>> 0).toString(36).padStart(7, '0');
 }
 
-/** right behind the newest stamp among what the write replaces (its fields and the row's tombstone; a removal replaces
- *  the whole row): ahead of what was seen, behind any later edit; the content's fingerprint orders two different writes
- *  from the same state alike on every device */
-export function derivedStamp(fieldVersions: Readonly<Record<string, string>> | undefined, fields: Record<string, unknown>, deleted: boolean): string {
-  const keys = deleted ? Object.keys(fieldVersions ?? {}) : [...Object.keys(fields), DELETED_FIELD];
-  const replaced = keys.map((field) => fieldVersions?.[field]).filter((stamp): stamp is string => !!stamp);
-  const newest = replaced.reduce((max, stamp) => (stamp > max ? stamp : max), FLOOR_STAMP);
+/** right behind the newest of the given stamps: ahead of what was seen, behind any later edit; the content's fingerprint
+ *  orders two different writes from the same state alike on every device */
+export function stampBehind(stamps: readonly (string | undefined)[], content: unknown): string {
+  const newest = stamps.filter((stamp): stamp is string => !!stamp).reduce((max, stamp) => (stamp > max ? stamp : max), FLOOR_STAMP);
   // behind a stamp that is itself derived: one more "~" in place of its fingerprint ("~" sorts after every character a
   // fingerprint has), so a row carried and taken apart again and again keeps a stamp the server has room for
   const [, clock, behind] = /^([^~]*)(~*)/.exec(newest) as RegExpExecArray;
-  return `${clock}${behind}~${fingerprint(JSON.stringify([fields, deleted]))}`;
+  return `${clock}${behind}~${fingerprint(JSON.stringify(content))}`;
+}
+
+/** right behind the newest stamp among what the write replaces (its fields and the row's tombstone; a removal replaces
+ *  the whole row) */
+export function derivedStamp(fieldVersions: Readonly<Record<string, string>> | undefined, fields: Record<string, unknown>, deleted: boolean): string {
+  const keys = deleted ? Object.keys(fieldVersions ?? {}) : [...Object.keys(fields), DELETED_FIELD];
+  return stampBehind(keys.map((field) => fieldVersions?.[field]), [fields, deleted]);
 }
 
 /** the longest stamp the server takes */
-const STAMP_ROOM = 64;
+export const STAMP_ROOM = 64;
+
+/** the op id of a derived write: the same write from the same state is one op on every device */
+export const derivedOpId = (spaceId: string, entity: string, entityId: string, hlc: string): string =>
+  uuidv5(`${spaceId}|${entity}|${entityId}|${hlc}`, DERIVED_NS);
 
 // the only write path to synced tables: every write merges via LWW and queues an outbox op,
 // so local and remote edits are one operation
@@ -184,7 +192,7 @@ export class Repo {
     // no room left behind that stamp: a refused op would hold up everything queued after it, so it is written as the
     // ordinary edit it then is
     if (hlc.length > STAMP_ROOM) return this.opFor(entity, spaceId, entityId, fields, deleted);
-    return { ...this.opFor(entity, spaceId, entityId, fields, deleted, hlc), opId: uuidv5(`${spaceId}|${entity}|${entityId}|${hlc}`, DERIVED_NS) };
+    return { ...this.opFor(entity, spaceId, entityId, fields, deleted, hlc), opId: derivedOpId(spaceId, entity, entityId, hlc) };
   }
 
   private async mergeLocal(op: OutboxRow, deleted: boolean): Promise<boolean> {

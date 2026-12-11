@@ -1,0 +1,251 @@
+import 'fake-indexeddb/auto';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DexieBackend } from '@/db/backend';
+import { writeTxTransform } from '@/db/joined';
+import { Repo } from '@/db/repo';
+import { MunniDB } from '@/db/schema';
+import type { OutboxRow } from '@/db/types';
+import { heldElsewhere } from '@/domain/eventClaims';
+import { eventScopeId, eventSpaceId, eventTxId } from '@/domain/eventIds';
+import { accountLinkId, txMetaId } from '@/domain/feedIds';
+import { cursorKey } from '@/sync/drain';
+import { HlcClock } from '@/sync/hlc';
+import { followEvents, followEventsAfterSync } from './eventFollow';
+import { saveEvent, shareEvent } from './eventStore';
+
+// two spaces show one bank account: Home (a person's own) and Family; the same payment is one transaction id in both
+const HOME = 'space-home';
+const FAMILY = 'space-family';
+const FEED = 'feed-joint';
+const ACCOUNT = 'acct-joint';
+const E = 'ev-lake';
+const SCOPE = eventScopeId(E);
+const BOAT = 'tx-boat';
+const WHOLE = '10000#0';
+
+let seq = 0;
+const opened: MunniDB[] = [];
+afterEach(async () => {
+  for (const db of opened.splice(0)) await db.delete();
+});
+
+/** a clock that moves only when the test says so: attach order is the test's, not the machine's */
+const time = { now: Date.UTC(2026, 6, 1, 9, 0) };
+const tick = () => (time.now += 60_000);
+
+interface Device {
+  db: MunniDB;
+  store: DexieBackend;
+  repo: Repo;
+}
+
+interface DeviceOptions {
+  name?: string;
+  readOnly?: readonly string[];
+  deviceId?: string;
+}
+
+async function device(spaces: readonly string[], options: DeviceOptions = {}): Promise<Device> {
+  const { name = `event_follow_${++seq}`, readOnly = [], deviceId = name } = options;
+  const db = new MunniDB(name);
+  opened.push(db);
+  const store = new DexieBackend(db);
+  // the rows as every member's device holds them after a sync: the same values under the same stamps
+  const seedClock = new HlcClock('seed', undefined, (() => {
+    let at = Date.UTC(2026, 5, 1);
+    return () => (at += 1_000);
+  })());
+  const seeder = new Repo(store, seedClock, { trackOutbox: false });
+  for (const space of spaces) {
+    await seeder.upsert('space', space, space, { name: space === HOME ? 'Home' : 'Family', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await seeder.upsert('accountLink', space, accountLinkId(space, FEED), { feedSpaceId: FEED, accountId: ACCOUNT, historyFrom: '2026-01-01' });
+  }
+  await seeder.upsert('account', FEED, ACCOUNT, { name: 'Joint', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+  await seeder.upsert('transaction', FEED, BOAT, { accountId: ACCOUNT, date: '2026-07-01', amountCents: -10_000, currency: 'EUR', merchant: 'Boat rental', needsReview: 1 });
+  await saveEvent(seeder, HOME, E, { name: 'Lake weekend' });
+  await shareEvent(seeder, E, FAMILY);
+  const repo = new Repo(store, new HlcClock(deviceId, undefined, () => time.now), { trackOutbox: true, readOnly: (id) => readOnly.includes(id) });
+  return { db, store, repo };
+}
+
+const view = (space: string) => ({ id: BOAT, spaceId: space, feedSpaceId: FEED, needsReview: 1 as const, amountCents: -10_000 });
+const meta = (d: Device, space: string) => d.store.get('txMeta', txMetaId(space, BOAT));
+const claimOf = (d: Device, space: string, key = WHOLE, txId = BOAT) => d.store.get('eventTx', eventTxId(E, txId, key, space));
+
+async function attach(d: Device, space: string, eventId: string | null, splits?: { amount: number; inEvent: boolean }[]) {
+  tick();
+  if (!splits) return writeTxTransform(d.repo, view(space), { eventId: eventId ?? '' });
+  return writeTxTransform(d.repo, view(space), {
+    splits: splits.map((part, index) => ({ id: `p${index}`, catId: 'restaurants', amountCents: part.amount, ...(part.inEvent && eventId ? { eventId } : {}) })),
+  });
+}
+
+/** what reached the server from one device lands on another, the way a pull lays it down */
+async function relay(from: Device, to: Device, spaces: readonly string[]) {
+  const ops = (await from.store.outboxAll()).filter((op) => spaces.includes(op.spaceId));
+  await to.repo.applyRemoteOps(ops);
+}
+
+const queued = async (d: Device): Promise<OutboxRow[]> => d.store.outboxAll();
+
+describe('the spaces of a shared event follow each other', () => {
+  it('attached in one space it is attached in the other; let go of there, it leaves the first too', async () => {
+    const home = await device([HOME]);
+    const family = await device([FAMILY]);
+    await attach(home, HOME, E);
+    await followEvents(home.store, home.repo.upkeep());
+    expect(await claimOf(home, HOME)).toMatchObject({ deleted: 0, claimSpaceId: HOME, home: FEED, title: 'Boat rental', amountCents: -10_000, spentCents: 10_000, txAbsCents: 10_000 });
+
+    await relay(home, family, [SCOPE, FEED]);
+    await followEvents(family.store, family.repo.upkeep());
+    expect((await meta(family, FAMILY))?.eventId).toBe(E);
+    expect(await claimOf(family, FAMILY)).toMatchObject({ deleted: 0, title: 'Boat rental', spentCents: 10_000 });
+
+    // Family lets go: its own claim ends, and Home's ends too, since Family shows the payment's account
+    await attach(family, FAMILY, null);
+    await followEvents(family.store, family.repo.upkeep());
+    expect((await claimOf(family, FAMILY))?.deleted).toBe(1);
+    expect((await claimOf(family, HOME))?.deleted).toBe(1);
+
+    await relay(family, home, [SCOPE, FEED]);
+    await followEvents(home.store, home.repo.upkeep());
+    expect((await meta(home, HOME))?.eventId).toBe('');
+  });
+
+  it('one device holding both spaces follows on its own, with no network and no queue', async () => {
+    const d = await device([HOME, FAMILY]);
+    const offline = new Repo(d.store, new HlcClock('offline', undefined, () => time.now), { trackOutbox: false });
+    tick();
+    await writeTxTransform(offline, view(HOME), { eventId: E });
+    await followEvents(d.store, offline.upkeep());
+    expect((await meta(d, FAMILY))?.eventId).toBe(E);
+    expect((await claimOf(d, FAMILY))?.deleted).toBe(0);
+    expect(await d.store.outboxAll()).toEqual([]);
+  });
+
+  it('a different split leaves the other space’s payment as it is, and says it is held from there', async () => {
+    const home = await device([HOME]);
+    const family = await device([FAMILY]);
+    await attach(home, HOME, E, [{ amount: 6_000, inEvent: true }, { amount: 4_000, inEvent: false }]);
+    await followEvents(home.store, home.repo.upkeep());
+    expect((await claimOf(home, HOME, '6000#0'))?.deleted).toBe(0);
+
+    await relay(home, family, [SCOPE, FEED]);
+    const before = await meta(family, FAMILY);
+    await followEvents(family.store, family.repo.upkeep());
+    expect(await meta(family, FAMILY)).toEqual(before);
+    expect(await claimOf(family, FAMILY)).toBeUndefined();
+    const claims = await family.store.bySpace('eventTx', SCOPE);
+    expect(heldElsewhere(claims, FAMILY, BOAT, { key: WHOLE, absCents: 10_000 }, 10_000)?.claimSpaceId).toBe(HOME);
+  });
+
+  it('two spaces attach different splits: the later one loses, its attachment and claim go, and its history says why', async () => {
+    const home = await device([HOME]);
+    const family = await device([FAMILY]);
+    await attach(home, HOME, E, [{ amount: 6_000, inEvent: true }, { amount: 4_000, inEvent: false }]);
+    await followEvents(home.store, home.repo.upkeep());
+    // Family attaches the whole payment a minute later, before Home's claim reached it
+    await attach(family, FAMILY, E);
+    await followEvents(family.store, family.repo.upkeep());
+    expect((await claimOf(family, FAMILY))?.deleted).toBe(0);
+
+    await relay(home, family, [SCOPE]);
+    await relay(family, home, [SCOPE]);
+    await followEvents(home.store, home.repo.upkeep());
+    expect((await claimOf(home, HOME, '6000#0'))?.deleted).toBe(0);
+    await followEvents(family.store, family.repo.upkeep());
+    expect((await meta(family, FAMILY))?.eventId).toBe('');
+    expect((await claimOf(family, FAMILY))?.deleted).toBe(1);
+    const lines = (await family.store.bySpace('activity', FAMILY)).filter((line) => line.deleted === 0);
+    expect(lines.map((line) => [line.kind, line.detail, line.detail2])).toEqual([['eventTxLost', 'Boat rental', 'Lake weekend']]);
+  });
+
+  it('run twice the pass writes nothing the second time, and two devices of one space write the very same ops', async () => {
+    const one = await device([HOME, FAMILY], { name: `event_follow_same_${++seq}`, deviceId: 'phone' });
+    const two = await device([HOME, FAMILY], { name: `event_follow_same_${++seq}`, deviceId: 'laptop' });
+    const seedMeta = new Repo(one.store, new HlcClock('person', undefined, () => Date.UTC(2026, 6, 2)), { trackOutbox: false });
+    await writeTxTransform(seedMeta, view(HOME), { eventId: E });
+    await writeTxTransform(new Repo(two.store, new HlcClock('person', undefined, () => Date.UTC(2026, 6, 2)), { trackOutbox: false }), view(HOME), { eventId: E });
+
+    expect(await followEvents(one.store, one.repo.upkeep())).toBeGreaterThan(0);
+    expect(await followEvents(two.store, two.repo.upkeep())).toBeGreaterThan(0);
+    const ops = async (d: Device) => (await queued(d)).map((op) => `${op.spaceId}|${op.entity}|${op.entityId}|${op.hlc}|${op.opId}`).sort((a, b) => a.localeCompare(b));
+    expect(await ops(one)).toEqual(await ops(two));
+    expect((await ops(one)).length).toBe(3);
+
+    const count = (await queued(one)).length;
+    expect(await followEvents(one.store, one.repo.upkeep())).toBe(0);
+    expect((await queued(one)).length).toBe(count);
+  });
+
+  it('an event in one space writes no claim and reads none, so the update starts no rush of writes', async () => {
+    const d = await device([HOME, FAMILY]);
+    await d.repo.remove('eventSpace', SCOPE, eventSpaceId(E, FAMILY));
+    await attach(d, HOME, E);
+    await attach(d, FAMILY, E);
+    const before = (await queued(d)).length;
+    const reads = vi.spyOn(d.store, 'bySpace');
+    expect(await followEvents(d.store, d.repo.upkeep())).toBe(0);
+    expect(await followEventsAfterSync(d.store, d.repo.upkeep())).toBe(0);
+    expect(reads.mock.calls.some(([entity]) => entity === 'eventTx' || entity === 'transaction' || entity === 'txMeta')).toBe(false);
+    expect((await queued(d)).length).toBe(before);
+    expect(await d.store.bySpace('eventTx', SCOPE)).toEqual([]);
+  });
+
+  it('a reader of a space writes nothing there: no claim, no attachment', async () => {
+    const d = await device([HOME, FAMILY], { readOnly: [FAMILY] });
+    await attach(d, HOME, E);
+    await followEvents(d.store, d.repo.upkeep());
+    expect((await claimOf(d, HOME))?.deleted).toBe(0);
+    expect(await meta(d, FAMILY)).toBeUndefined();
+    expect(await claimOf(d, FAMILY)).toBeUndefined();
+    expect((await queued(d)).some((op) => op.spaceId === FAMILY)).toBe(false);
+  });
+
+  it('a payment the other space keeps in another event stays there', async () => {
+    const d = await device([HOME, FAMILY]);
+    await saveEvent(d.repo, FAMILY, 'ev-other', { name: 'Birthday' });
+    await attach(d, FAMILY, 'ev-other');
+    await attach(d, HOME, E);
+    await followEvents(d.store, d.repo.upkeep());
+    expect((await meta(d, FAMILY))?.eventId).toBe('ev-other');
+    expect(await claimOf(d, FAMILY)).toBeUndefined();
+    expect((await claimOf(d, HOME))?.deleted).toBe(0);
+  });
+
+  it('let go of in a space whose view of the account is archived, the other space keeps it: the server would refuse that end', async () => {
+    const d = await device([HOME, FAMILY], { readOnly: [HOME] });
+    await new Repo(d.store, new HlcClock('seed2'), { trackOutbox: false }).upsert('accountLink', FAMILY, accountLinkId(FAMILY, FEED), { archived: 1 });
+    // Home's claim as Home's writers published it
+    const homeWriter = new Repo(d.store, new HlcClock('home-writer', undefined, () => time.now), { trackOutbox: false, readOnly: (id) => id === FAMILY });
+    tick();
+    await writeTxTransform(homeWriter, view(HOME), { eventId: E });
+    await followEvents(d.store, homeWriter.upkeep());
+    await attach(d, FAMILY, E);
+    await followEvents(d.store, d.repo.upkeep());
+    await attach(d, FAMILY, null);
+    await followEvents(d.store, d.repo.upkeep());
+    expect((await claimOf(d, FAMILY))?.deleted).toBe(1);
+    expect((await claimOf(d, HOME))?.deleted).toBe(0);
+    expect((await queued(d)).some((op) => op.entityId === eventTxId(E, BOAT, WHOLE, HOME))).toBe(false);
+  });
+
+  it('the link carries a renamed space’s new name', async () => {
+    const d = await device([HOME, FAMILY]);
+    tick();
+    await d.repo.upsert('space', FAMILY, FAMILY, { name: 'The Family' });
+    await followEvents(d.store, d.repo.upkeep());
+    expect((await d.store.get('eventSpace', eventSpaceId(E, FAMILY)))?.spaceName).toBe('The Family');
+  });
+
+  it('after a sync round the pass runs only when something was pulled since its last run', async () => {
+    const d = await device([HOME, FAMILY]);
+    await attach(d, HOME, E);
+    expect(await followEventsAfterSync(d.store, d.repo.upkeep())).toBeGreaterThan(0);
+    await attach(d, HOME, null);
+    expect(await followEventsAfterSync(d.store, d.repo.upkeep())).toBe(0);
+    await d.store.metaPut(cursorKey(SCOPE), 7);
+    expect(await followEventsAfterSync(d.store, d.repo.upkeep())).toBeGreaterThan(0);
+    expect((await meta(d, FAMILY))?.eventId).toBe('');
+  });
+});

@@ -364,6 +364,7 @@ describe('NotificationsBell (user identity)', () => {
     const scope = eventScopeId('ev-fair');
     await repo.upsert('activity', scope, 'e1', { kind: 'eventShare', actorName: 'Sam', detail: 'Village fair', detail2: 'Family', at: '2026-07-01T10:00:00Z' });
     await repo.upsert('activity', 's-user', 'e2', { kind: 'eventUnshare', actorName: 'Sam', detail: 'Harbour trip', detail2: 'Personal', at: '2026-07-01T11:00:00Z' });
+    await repo.upsert('activity', 's-user', 'e3', { kind: 'eventTxLost', actorName: 'Sam', detail: 'Boat rental', detail2: 'Village fair', at: '2026-07-01T12:00:00Z' });
     await store.metaPut('whatsNewSeenVersion', latestWhatsNewVersion());
     await store.metaPut('activeSpaceId', 's-user');
     store.close();
@@ -381,6 +382,7 @@ describe('NotificationsBell (user identity)', () => {
     await screen.findByTestId('history-row-e1', {}, { timeout: 5000 });
     expect(sentence('e1')).toBe('Sam shared event Village fair with Family');
     expect(sentence('e2')).toBe('Sam removed event Harbour trip from Personal');
+    expect(sentence('e3')).toBe('Boat rental left event Village fair: another space had attached it first, split differently (noted by Sam)');
 
     localStorage.setItem('munni_lang', 'tr');
     act(() => settingsArrived());

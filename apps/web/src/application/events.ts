@@ -3,7 +3,9 @@ import type { Repo } from '@/db/repo';
 import type { StorageBackend } from '@/db/backend';
 import { useQuery } from '@/db/useQuery';
 import { eventScopeId } from '@/domain/eventIds';
+import { reportError } from '@/lib/report';
 import { logActivity, logRowActivity } from './activity';
+import { followEvents } from './eventFollow';
 import { dropUnlinkedScopes, eventLinks, eventsOfSpace, removeEventFromSpace, saveEvent, shareEvent, unlinkEventsOfSpace } from './eventStore';
 import type { EventFields } from './eventStore';
 import type { EventRow, EventSpaceRow } from '@/db/types';
@@ -107,6 +109,8 @@ export function useEventOps(): EventOps {
       await shareEvent(repo, id, targetSpaceId);
       const name = (await store.get('eventInfo', id))?.name;
       await logActivity(store, repo, eventScopeId(id), 'eventShare', name, { detail2: await spaceName(store, targetSpaceId) });
+      // now shared: each space this device writes says what it holds there, and takes the payments it shows too
+      await followEvents(store, repo.upkeep(), [id]).catch((err: unknown) => reportError('eventFollow', err));
     },
   };
 }

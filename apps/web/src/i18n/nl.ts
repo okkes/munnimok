@@ -1965,6 +1965,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'events.share.actUnshare': '{actor} haalde evenement {detail} uit {detail2}',
   'events.share.tourT': 'Eén evenement, meerdere ruimtes',
   'events.share.tourB': 'Een evenement kan in meer dan één ruimte staan — bijvoorbeeld de gezinsruimte en je eigen. Open het en tik op Delen met een andere ruimte; wie een van zijn ruimtes mag aanpassen, mag het evenement aanpassen. Uit een ruimte halen doe je in het bewerkformulier.',
+  'events.other.actLost': '{detail} is uit evenement {detail2} gehaald: een andere ruimte had deze betaling eerder gekoppeld, anders gesplitst (genoteerd door {actor})',
   'goals.new': 'Nieuw doel',
   'goals.noPicture': 'Geen afbeelding',
   'goals.edit': 'Doel bewerken',

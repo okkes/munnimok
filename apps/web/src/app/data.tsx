@@ -213,6 +213,10 @@ async function bootHeals(store: StorageBackend, upkeep: Repo, confirmed: boolean
   // a scope whose last held space is gone (left, deleted, dropped while going offline) leaves the device
   const { dropUnlinkedScopes } = await import('@/application/eventStore');
   if (confirmed) await dropUnlinkedScopes(store);
+  // the spaces of a shared event take each other's attaches and detaches; only on a confirmed copy, where a stale one
+  // would let go of what another space attached since
+  const { followEvents } = await import('@/application/eventFollow');
+  if (confirmed) await followEvents(store, upkeep).catch((err: unknown) => reportError('eventFollow', err));
 }
 
 async function startFirstSync(
@@ -275,6 +279,9 @@ function onEngineStatus(status: SyncStatus, store: StorageBackend, upkeep: Repo)
       // #547: then the bank's version of what was typed by hand — after the carry, which moves a link from a reserved row to its booking
       .then(() => import('@/application/entryLink'))
       .then(({ linkEntriesAfterSync }) => linkEntriesAfterSync(store, upkeep))
+      // then the spaces of a shared event take what another space attached or let go of
+      .then(() => import('@/application/eventFollow'))
+      .then(({ followEventsAfterSync }) => followEventsAfterSync(store, upkeep))
       .catch(() => undefined);
   }
 }
