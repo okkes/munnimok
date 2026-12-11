@@ -462,6 +462,59 @@ describe('#460 — older history after a partial pass', () => {
   });
 });
 
+describe('#730 — a sync asks from the connection’s last fetch', () => {
+  const whole = (transactions = 0) => ({
+    accepted: false as const,
+    outcome: { sessionId: 'ses_1', state: 'active' as const, ingested: { ...NO_INGEST, transactions }, complete: true },
+  });
+  const metaOf = async () => (await backend.allRows('storeConn')).find((c) => c.id === CONN);
+  const today = () => new Date().toISOString().slice(0, 10);
+
+  it('a device that never synced the connection (another phone, a sign-in that wrote a new row) asks from its last fetch, not from the floor', async () => {
+    await repo.upsert('storeConn', 'feed', CONN, { fetchedOn: '2026-11-20' });
+    const sync = vi.spyOn(connectorApi, 'sync').mockResolvedValue(whole());
+
+    await syncConnection(backend, repo, CONN);
+
+    expect(sync.mock.calls[0][1]).toEqual({ connectionId: CONN, bundle: 'sb_v1.old', since: '2026-11-19' });
+  });
+
+  it('the later of this device’s own sync and the connection’s last fetch decides', async () => {
+    await repo.upsert('storeConn', 'feed', CONN, { fetchedOn: '2026-11-02' });
+    await backend.connectorConnPut({ ...(await backend.connectorConnGet(CONN))!, lastSyncAt: '2026-11-20T08:00:00Z' });
+    const sync = vi.spyOn(connectorApi, 'sync').mockResolvedValue(whole());
+
+    await syncConnection(backend, repo, CONN);
+
+    expect(sync.mock.calls[0][1]).toMatchObject({ since: '2026-11-19' });
+  });
+
+  it('a landed pass tells every device: the connection’s last fetch moves to today, once a day and never backwards', async () => {
+    vi.spyOn(connectorApi, 'sync').mockResolvedValue(whole(3));
+
+    await syncConnection(backend, repo, CONN);
+    const stamped = await metaOf();
+    expect(stamped?.fetchedOn).toBe(today());
+
+    await syncConnection(backend, repo, CONN);
+    expect((await metaOf())?.fieldVersions).toEqual(stamped?.fieldVersions);
+
+    // a day another device wrote that lies past this one's today stays as it is
+    await repo.upsert('storeConn', 'feed', CONN, { fetchedOn: '2099-01-01' });
+    await syncConnection(backend, repo, CONN);
+    expect((await metaOf())?.fetchedOn).toBe('2099-01-01');
+  });
+
+  it('a sync that landed nothing leaves the connection’s last fetch where it was', async () => {
+    await repo.upsert('storeConn', 'feed', CONN, { fetchedOn: '2026-11-20' });
+    vi.spyOn(connectorApi, 'sync').mockRejectedValue(new ConnectorError(502, envelope('provider_changed')));
+
+    await syncConnection(backend, repo, CONN);
+
+    expect((await metaOf())?.fetchedOn).toBe('2026-11-20');
+  });
+});
+
 describe('a bank the relay alone fetches', () => {
   const EB = 'conn-eb';
   const AGGREGATOR = manifestOf({ id: 'mock-aggregator', name: 'Mock aggregator', kind: 'bank', secretCustody: 'server', unattendedFetch: true });

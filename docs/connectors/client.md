@@ -117,8 +117,15 @@ before (the hash of `providerAccount.externalId`).
 ## Sync (`connectorSync.ts`)
 
 `POST /connectors/{provider}/sync { connectionId, bundle, since }` with
-`since` = the day before the last sync (the connector kit widens it once by
-the party's settlement lag, adapters.md). A 200 keeps the rotated bundle when there is one,
+`since` = the day before the connection's last fetch (the connector kit
+widens it once by the party's settlement lag, adapters.md). The last fetch
+is the later of this device's `lastSyncAt` and the synced connection row's
+`fetchedOn` (#730): a regular pass that lands writes today's UTC day there —
+at most once a day, never backwards — so every one of the person's devices,
+a new phone, a row a fresh sign-in wrote and a row adopted from a sibling
+device ask from the connection's last fetch, not from the party's floor.
+Only a connection no device ever fetched asks without a `since` (its whole
+history). A 200 keeps the rotated bundle when there is one,
 marks the row `active` with `lastSyncAt`, pulls the feeds
 (`engine.syncAll()`) and matches receipts into every included space. A
 202 is a job: followed through frames and polls, a rotated bundle kept
