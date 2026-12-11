@@ -20,7 +20,7 @@ internal sealed record CoolblueListing
 internal readonly record struct CoolblueInvoiceLink(string Href, string InvoiceId);
 
 /// No unit price: the page states none, and dividing one out of a total is wrong as soon as a line carries a discount.
-internal readonly record struct CoolblueLine(string Name, Money Total, decimal Quantity);
+internal readonly record struct CoolblueLine(string Name, Money Total, decimal Quantity, string? ProductId = null);
 
 internal readonly record struct CoolblueOrder(Money Total, IReadOnlyList<ReceiptItem> Items);
 
@@ -271,10 +271,26 @@ internal static partial class CoolblueHtmlOrders
                     Value = MoneyParser.ToMinor(amount.Groups["money"].Value, unit, "line total"),
                     Currency = options.Currency,
                 },
-                quantity));
+                quantity,
+                ProductNumber(anchor.Groups["href"].Value, options)));
         }
 
         return lines;
+    }
+
+    /// The number after the product marker (/product/940557/...). It is the product's, not the line's: the product's
+    /// review link carries the same number, and an accessory nobody ordered has one of the same shape.
+    private static string? ProductNumber(string href, CoolblueOptions options)
+    {
+        var at = href.IndexOf(options.ProductHrefMarker, StringComparison.OrdinalIgnoreCase);
+        if (at < 0) return null;
+
+        var rest = href[(at + options.ProductHrefMarker.Length)..];
+        var end = rest.IndexOf('/', StringComparison.Ordinal);
+        if (end <= 0) return null;
+
+        var number = rest[..end];
+        return number.All(char.IsAsciiDigit) ? ProductIds.Shape(number) : null;
     }
 
     /// One when nothing is written: Coolblue writes "3x" before three and nothing before one (confirmed both ways). Safe to

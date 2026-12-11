@@ -366,6 +366,7 @@ public sealed class CoolblueAdapter : IProviderAdapter
                         Quantity = line.Quantity,
                         // never derived from total and count: wrong as soon as a line carries a bundle discount, and the page states none
                         UnitPrice = null,
+                        ProductId = line.ProductId,
                     })]
                 : []);
     }
