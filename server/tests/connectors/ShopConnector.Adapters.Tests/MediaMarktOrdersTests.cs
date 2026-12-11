@@ -42,6 +42,28 @@ public sealed class MediaMarktOrdersTests
         Assert.Equal(new Money(1_206, "EUR"), Order("90000003").Total);
     }
 
+    // one washing machine shipped in two parcels carries productId 90000001.1 and 90000001.2: the order number and a line
+    // number, so a line's id, and a line's id must never pass for the product's
+    [Fact]
+    public void A_line_names_no_product_because_the_payload_s_product_id_is_the_line_s()
+    {
+        using var document = Fixture.Doc("mediamarkt/orders-page.json");
+        var stated = document.RootElement.GetProperty("data").GetProperty("getCombinedOrders")[0]
+            .GetProperty("items")[0].GetProperty("fulfillments").EnumerateArray()
+            .Select(parcel => parcel.GetProperty("products")[0].GetProperty("productId").GetString())
+            .ToList();
+        Assert.Equal(["90000001.1", "90000001.2"], stated);
+
+        var parcels = Order("90000001").Items;
+        Assert.Equal(parcels[0].Name, parcels[1].Name);
+
+        Assert.All(Read().SelectMany(order => order.Items), line =>
+        {
+            Assert.Null(line.ProductId);
+            Assert.Null(line.QuantityUnit);
+        });
+    }
+
     [Fact]
     public void The_currency_comes_from_the_payload_rather_than_being_assumed()
     {

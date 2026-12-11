@@ -30,6 +30,25 @@ Every shop requires NL residential egress from a pooled agent. None declares
 an upstream logout that the control plane can reach: custody is `client`, so
 the token is in the bundle on the device.
 
+A receipt line names its product (`product_id`) and what its quantity
+counts (`quantity_unit`, contract.md) only where a recorded payload shows
+what the field is:
+
+| Provider | `product_id` | `quantity_unit` |
+| --- | --- | --- |
+| Jumbo online orders | the line's `sku` (its product details repeat it; `lineId` restarts at 1 in every order) | `kg` for a line sold and priced by the KG |
+| Lidl printed receipt | the article's `data-art-id` (a weighed article's two printed rows share it under two line ids) | `kg` from the weight its continuation row prints |
+| Coolblue | the number of the product page the line links to (the review link carries the same one) | none: pieces |
+| Mock stores | made up, every line | `kg` on the loose bananas |
+| Albert Heijn | none: `products[].id` is on one recorded receipt only, so product and line cannot be told apart | none: AH states no unit |
+| MediaMarkt | none: `productId` is the order number plus a line number (one product in two parcels has two) | none |
+| bol.com | none: an item's only id is its `order_item_id` | none |
+| Amazon.nl | none: the recordings give every article the same scrubbed `/dp/` id | none |
+| Jumbo store receipts, Lidl JSON tickets | none: printed text without ids / field names never recorded | none |
+
+A unit is stated only when quantity × unit price gives the line's total
+within a cent, so the quantity is the weight itself.
+
 Jumbo's login is a hybrid and both credentials are optional; read the pack's
 README before enabling it — Auth0 raises a Turnstile on a risk score, the
 adapter checks for the wall before typing the password, and a walled day
