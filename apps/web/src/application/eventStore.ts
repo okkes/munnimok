@@ -1,6 +1,6 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import type { EventRow, EventSpaceRow } from '@/db/types';
+import type { EventRow, EventSpaceRow, SpaceRow, TransactionRow } from '@/db/types';
 import { eventScopeId, eventSpaceId } from '@/domain/eventIds';
 import { purgeSpaceData } from '@/sync/purge';
 import { heldScopeIds } from '@/sync/scopes';
@@ -57,27 +57,113 @@ export async function eventViewSpace(store: StorageBackend, eventId: string, pre
   return undefined;
 }
 
+/** the link row of an event in a space, written only where none is live */
+async function linkEvent(repo: Repo, eventId: string, spaceId: string): Promise<void> {
+  const linkId = eventSpaceId(eventId, spaceId);
+  if ((await repo.store.get('eventSpace', linkId))?.deleted === 0) return;
+  const name = (await repo.store.get('space', spaceId))?.name;
+  await repo.upsert('eventSpace', eventScopeId(eventId), linkId, { eventId, linkedSpaceId: spaceId, ...(typeof name === 'string' ? { spaceName: name } : {}) });
+}
+
 /** an event's own facts; a space it is not in yet is linked first, so the event never stands in a scope without one */
 export async function saveEvent(repo: Repo, spaceId: string, eventId: string | null, fields: EventFields): Promise<string> {
   const id = eventId ?? repo.newId();
-  const scope = eventScopeId(id);
-  const linkId = eventSpaceId(id, spaceId);
-  if ((await repo.store.get('eventSpace', linkId))?.deleted !== 0) {
-    const name = (await repo.store.get('space', spaceId))?.name;
-    await repo.upsert('eventSpace', scope, linkId, { eventId: id, linkedSpaceId: spaceId, ...(typeof name === 'string' ? { spaceName: name } : {}) });
-  }
-  await repo.upsert('eventInfo', scope, id, fields);
+  await linkEvent(repo, id, spaceId);
+  await repo.upsert('eventInfo', eventScopeId(id), id, fields);
   return id;
 }
 
-/** the event leaves the space; out of its last space it is removed altogether */
-export async function removeEventFromSpace(repo: Repo, eventId: string, spaceId: string): Promise<void> {
+/** the spaces an event may join: held and live, written by this identity, and not holding the event yet */
+export async function shareTargets(repo: Repo, eventId: string): Promise<SpaceRow[]> {
+  const linked = new Set((await eventLinks(repo.store, eventId)).map((link) => link.linkedSpaceId));
+  return (await repo.store.allRows('space'))
+    .filter((space) => space.deleted === 0 && !linked.has(space.id) && repo.canWrite(space.id))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** the event joins one more space: a link row in its scope, the event itself unchanged */
+export async function shareEvent(repo: Repo, eventId: string, spaceId: string): Promise<void> {
+  await linkEvent(repo, eventId, spaceId);
+}
+
+/** a field the event's id sits in, cleared: '' on the row (as the payment's own event picker clears it), a part loses its own */
+function detachedFields(row: Pick<TransactionRow, 'eventId' | 'splits'>, eventId: string): Pick<TransactionRow, 'eventId' | 'splits'> | null {
+  const partsIn = (row.splits ?? []).some((part) => part.eventId === eventId);
+  if (row.eventId !== eventId && !partsIn) return null;
+  const splits = row.splits?.map((part) => {
+    if (part.eventId !== eventId) return part;
+    const { eventId: _gone, ...rest } = part;
+    return rest;
+  });
+  return { ...(row.eventId === eventId ? { eventId: '' } : {}), ...(partsIn ? { splits } : {}) };
+}
+
+/** what this space attached to the event lets go of it; the payments stay as they are otherwise */
+async function detachSpacePayments(repo: Repo, eventId: string, spaceId: string): Promise<void> {
+  for (const row of await repo.store.bySpace('transaction', spaceId)) {
+    const fields = row.deleted === 0 ? detachedFields(row, eventId) : null;
+    if (fields) await repo.upsert('transaction', spaceId, row.id, fields);
+  }
+  // a bank payment's event is the space's own overlay of it; another space's overlay of the same payment is not touched
+  for (const meta of await repo.store.bySpace('txMeta', spaceId)) {
+    const fields = meta.deleted === 0 ? detachedFields(meta, eventId) : null;
+    if (fields) await repo.upsert('txMeta', spaceId, meta.id, fields);
+  }
+}
+
+/** the space's claims in the event end, their pictures with them */
+async function endClaims(repo: Repo, eventId: string, spaceId: string): Promise<void> {
+  const scope = eventScopeId(eventId);
+  const claims = (await repo.store.bySpace('eventTx', scope)).filter((claim) => claim.deleted === 0 && claim.eventId === eventId && claim.claimSpaceId === spaceId);
+  if (claims.length === 0) return;
+  const ids = new Set(claims.map((claim) => claim.id));
+  for (const file of await repo.store.bySpace('eventFile', scope)) {
+    if (file.deleted === 0 && ids.has(file.claimId)) await repo.remove('eventFile', scope, file.id);
+  }
+  for (const claim of claims) await repo.remove('eventTx', scope, claim.id);
+}
+
+/** the link goes; out of its last space the event goes with it */
+async function unlinkEvent(repo: Repo, eventId: string, spaceId: string): Promise<'kept' | 'deleted'> {
   const scope = eventScopeId(eventId);
   const others = (await eventLinks(repo.store, eventId)).filter((link) => link.linkedSpaceId !== spaceId);
   // the event's own row first: a removal cut short leaves no event standing without a space
   if (others.length === 0) await repo.remove('eventInfo', scope, eventId);
+  else await endClaims(repo, eventId, spaceId);
   await repo.remove('eventSpace', scope, eventSpaceId(eventId, spaceId));
+  return others.length === 0 ? 'deleted' : 'kept';
+}
+
+/** the event leaves the space and the space's payments leave the event; out of its last space it is removed altogether */
+export async function removeEventFromSpace(repo: Repo, eventId: string, spaceId: string): Promise<void> {
+  await detachSpacePayments(repo, eventId, spaceId);
+  await unlinkEvent(repo, eventId, spaceId);
   await dropUnlinkedScopes(repo.store);
+}
+
+export interface SpaceEventFates {
+  /** events that stay in their other spaces */
+  kept: EventRow[];
+  /** events this space was the last space of */
+  deleted: EventRow[];
+}
+
+/** what deleting a space does to its events, before it happens */
+export async function spaceEventFates(store: StorageBackend, spaceId: string): Promise<SpaceEventFates> {
+  const fates: SpaceEventFates = { kept: [], deleted: [] };
+  for (const event of await eventsOfSpace(store, spaceId)) {
+    const others = (await eventLinks(store, event.id)).filter((link) => link.linkedSpaceId !== spaceId);
+    (others.length > 0 ? fates.kept : fates.deleted).push(event);
+  }
+  return fates;
+}
+
+/** a space about to be deleted lets go of its events first, so an event that is in another space stays there; the
+ *  space's own payments go with the space, so they are left as they are */
+export async function unlinkEventsOfSpace(repo: Repo, spaceId: string): Promise<SpaceEventFates> {
+  const fates = await spaceEventFates(repo.store, spaceId);
+  for (const event of [...fates.kept, ...fates.deleted]) await unlinkEvent(repo, event.id, spaceId);
+  return fates;
 }
 
 /** a scope no held, live space links leaves the device, unless something of it still waits to be sent: the queue is how

@@ -208,5 +208,5 @@ export function renderAppAsUser(path: string, options: UserAppOptions = {}) {
       </ThemeProvider>
     </LogtoAppProvider>,
   );
-  return { ...result, fetchMock };
+  return { ...result, fetchMock, router };
 }

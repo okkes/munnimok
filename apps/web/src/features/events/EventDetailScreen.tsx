@@ -3,7 +3,7 @@ import { useQuery } from '@/db/useQuery';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { LOCALES, useLang } from '@/i18n';
 import { useData } from '@/app/data';
-import { useCanEdit } from '@/app/useCanEdit';
+import { useCanEdit, useCanEditEvent } from '@/app/useCanEdit';
 import { useEvents } from '@/application/events';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useSpaceTransactions } from '@/application/transactions';
@@ -17,6 +17,7 @@ import { Chip, ProgressBar } from '@/ui/primitives';
 import { TxRow } from '@/ui/TxRow';
 import { TxPartRow } from '@/ui/TxPartRow';
 import { EventFormSheet, eventPicture, eventPictureStyle } from './EventsScreen';
+import { EventSpacesBlock } from './EventShareSheet';
 import { SplitEventSummary } from '@/features/splits/SplitEventSummary';
 import { REIMBURSED_ID } from '@/domain/categories';
 import { partNetCents } from '@/domain/reimbursement';
@@ -85,7 +86,9 @@ export function EventDetailScreen() {
   // every tap on Edit is an opening of its own; the form reads the live row, so what a save wrote is what it shows next
   const [editOpening, setEditOpening] = useState<number | null>(null);
   const openings = useRef(0);
+  // the attach controls follow the role in this space; the event's own controls the role in any of its spaces
   const canEdit = useCanEdit(); // #505
+  const canEditEvent = useCanEditEvent(eventId);
   const [drillMain, setDrillMain] = useState<string | null>(null);
   const [drillSub, setDrillSub] = useState<string | null>(null);
   const [linkedApart, setLinkedApart] = useState(() => linkedApartByEvent.get(eventId) ?? false);
@@ -195,7 +198,7 @@ export function EventDetailScreen() {
           </IconButton>
         }
         trailing={
-          canEdit && (
+          canEditEvent && (
             <IconButton label={t('events.edit')} testId="eventdetail-edit" onClick={() => setEditOpening((openings.current += 1))}>
               <Icon name="pencil-outline" size={20} />
             </IconButton>
@@ -241,6 +244,8 @@ export function EventDetailScreen() {
             )}
           </div>
         </div>
+
+        <EventSpacesBlock event={event} canEditEvent={canEditEvent} />
 
         <SplitEventSummary eventId={eventId} />
 

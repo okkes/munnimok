@@ -1,10 +1,12 @@
 import { useData } from '@/app/data';
+import type { Repo } from '@/db/repo';
+import type { StorageBackend } from '@/db/backend';
 import { useQuery } from '@/db/useQuery';
 import { eventScopeId } from '@/domain/eventIds';
-import { logRowActivity } from './activity';
-import { eventsOfSpace, removeEventFromSpace, saveEvent } from './eventStore';
+import { logActivity, logRowActivity } from './activity';
+import { dropUnlinkedScopes, eventLinks, eventsOfSpace, removeEventFromSpace, saveEvent, shareEvent, unlinkEventsOfSpace } from './eventStore';
 import type { EventFields } from './eventStore';
-import type { EventRow } from '@/db/types';
+import type { EventRow, EventSpaceRow } from '@/db/types';
 
 export function useEvents(): EventRow[] | undefined {
   const { store, spaceId } = useData();
@@ -21,10 +23,62 @@ export function useEvents(): EventRow[] | undefined {
   );
 }
 
+export interface EventSpaceName {
+  spaceId: string;
+  /** the space's own name where this device holds it, else the name the link was written with */
+  name?: string;
+}
+
+async function spaceNamesOf(store: StorageBackend, links: readonly EventSpaceRow[]): Promise<EventSpaceName[]> {
+  const out: EventSpaceName[] = [];
+  for (const link of links) {
+    const held = await store.get('space', link.linkedSpaceId);
+    out.push({ spaceId: link.linkedSpaceId, name: held?.deleted === 0 ? held.name : link.spaceName });
+  }
+  return out;
+}
+
+const byName = (a: EventSpaceName, b: EventSpaceName): number => (a.name ?? '').localeCompare(b.name ?? '');
+
+/** the spaces an event is in, the one it is looked at from first */
+export function useEventSpaces(eventId: string): EventSpaceName[] | undefined {
+  const { store, spaceId } = useData();
+  return useQuery(
+    store,
+    async () => {
+      const names = await spaceNamesOf(store, await eventLinks(store, eventId));
+      return [...names.filter((n) => n.spaceId === spaceId), ...names.filter((n) => n.spaceId !== spaceId).sort(byName)];
+    },
+    [eventId, spaceId],
+  );
+}
+
+/** per event of this space, the other spaces it is in */
+export function useEventsElsewhere(): ReadonlyMap<string, EventSpaceName[]> | undefined {
+  const { store, spaceId } = useData();
+  return useQuery(
+    store,
+    async () => {
+      const out = new Map<string, EventSpaceName[]>();
+      for (const event of await eventsOfSpace(store, spaceId)) {
+        const others = (await eventLinks(store, event.id)).filter((link) => link.linkedSpaceId !== spaceId);
+        if (others.length > 0) out.set(event.id, (await spaceNamesOf(store, others)).sort(byName));
+      }
+      return out;
+    },
+    [spaceId],
+  );
+}
+
 export interface EventOps {
   save: (id: string | null, fields: EventFields) => Promise<string>;
+  /** out of this space; out of its last space the event is deleted */
   remove: (id: string) => Promise<void>;
+  /** into one more space */
+  share: (id: string, targetSpaceId: string) => Promise<void>;
 }
+
+const spaceName = async (store: StorageBackend, spaceId: string): Promise<string | undefined> => (await store.get('space', spaceId))?.name;
 
 export function useEventOps(): EventOps {
   const { store, repo, spaceId } = useData();
@@ -36,9 +90,36 @@ export function useEventOps(): EventOps {
       return rowId;
     },
     remove: async (id) => {
-      // the space keeps this line: the scope goes with the event's last space
-      await logRowActivity(store, repo, spaceId, 'eventInfo', id, 'eventRemove');
+      const shared = (await eventLinks(store, id)).some((link) => link.linkedSpaceId !== spaceId);
+      if (shared) {
+        const name = (await store.get('eventInfo', id))?.name;
+        const figures = { detail2: await spaceName(store, spaceId) };
+        // written while this space still reaches the event; the space keeps its own line of it too
+        await logActivity(store, repo, eventScopeId(id), 'eventUnshare', name, figures);
+        await logActivity(store, repo, spaceId, 'eventUnshare', name, figures);
+      } else {
+        // the space keeps this line: the scope goes with the event's last space
+        await logRowActivity(store, repo, spaceId, 'eventInfo', id, 'eventRemove');
+      }
       await removeEventFromSpace(repo, id, spaceId);
     },
+    share: async (id, targetSpaceId) => {
+      await shareEvent(repo, id, targetSpaceId);
+      const name = (await store.get('eventInfo', id))?.name;
+      await logActivity(store, repo, eventScopeId(id), 'eventShare', name, { detail2: await spaceName(store, targetSpaceId) });
+    },
   };
+}
+
+/** a space about to be deleted lets go of its events first: one that is in another space stays there, and that space's
+ *  members read in its history which space it left */
+export async function unlinkSpaceEvents(store: StorageBackend, repo: Repo, spaceId: string): Promise<void> {
+  const name = await spaceName(store, spaceId);
+  for (const event of await eventsOfSpace(store, spaceId)) {
+    if ((await eventLinks(store, event.id)).some((link) => link.linkedSpaceId !== spaceId)) {
+      await logActivity(store, repo, eventScopeId(event.id), 'eventUnshare', event.name, { detail2: name });
+    }
+  }
+  await unlinkEventsOfSpace(repo, spaceId);
+  await dropUnlinkedScopes(store);
 }

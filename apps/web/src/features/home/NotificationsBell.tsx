@@ -76,6 +76,8 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string; bare?: Tra
   eventAdd: { key: 'act.eventAdd', icon: 'calendar-star' },
   eventEdit: { key: 'act.eventEdit', icon: 'calendar-star' },
   eventRemove: { key: 'act.eventRemove', icon: 'calendar-remove' },
+  eventShare: { key: 'events.share.actShare', icon: 'share-variant-outline' },
+  eventUnshare: { key: 'events.share.actUnshare', icon: 'calendar-remove' },
   goalAdd: { key: 'act.goalAdd', icon: 'flag-outline' },
   goalEdit: { key: 'act.goalEdit', icon: 'flag-outline' },
   goalRemove: { key: 'act.goalRemove', icon: 'flag-outline' },

@@ -10,7 +10,7 @@ import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { eventScopeId, eventSpaceId, eventSplitId } from '@/domain/eventIds';
 import { eventListUnits, unitsByDay } from './EventDetailScreen';
-import { saveEvent } from '@/application/eventStore';
+import { saveEvent, shareEvent } from '@/application/eventStore';
 
 // happy-dom has no canvas: the downscaler is covered by lib/image.test.ts (#446)
 const FAKE_PHOTO = 'data:image/jpeg;base64,ZmFrZQ==';
@@ -473,7 +473,10 @@ describe('Events (demo identity)', () => {
     await waitFor(() => expect(screen.queryByTestId('eventform-archive')).toBeNull());
     await waitFor(async () => expect((await db.eventInfos.get(id))?.archived).toBe(1));
     fireEvent.click(screen.getByTestId('eventdetail-edit'));
-    fireEvent.click(await screen.findByTestId('eventform-delete'));
+    // in its only space the event is deleted, after a line that says its payments stay
+    await waitFor(() => expect(screen.getByTestId('eventform-delete').textContent).toBe('Delete'));
+    fireEvent.click(screen.getByTestId('eventform-delete'));
+    expect(screen.getByTestId('eventform-remove-note').textContent).toBe('The event is deleted. Its payments stay, as normal transactions.');
     fireEvent.click(screen.getByTestId('eventform-delete'));
     await screen.findByTestId('screen-events');
     await waitFor(async () => expect(await db.eventInfos.get(id)).toBeUndefined());
@@ -534,6 +537,132 @@ describe('Events (demo identity)', () => {
     expect(queued.find((op) => op.spaceId === 's-user')).toMatchObject({ entity: 'event', entityId: 'ev-trip', deleted: true });
     check.close();
   }, 20_000);
+
+  it('an event is shared with another space the person writes: the sheet is a step of its own, and each space says where else the event is', async () => {
+    const app = renderApp('/events');
+    await screen.findByTestId('screen-events');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-share'), { trackOutbox: false });
+    await repo.upsert('space', 'family', 'family', { name: 'Family', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    const card = await createEvent('Lake weekend');
+    const id = card.getAttribute('data-testid')!.replace('event-card-', '');
+    fireEvent.click(card);
+    await waitFor(() => expect(screen.getByTestId('eventdetail-spaces').textContent).toBe('DemoShare with another space'));
+
+    fireEvent.click(screen.getByTestId('eventdetail-share'));
+    await screen.findByTestId('eventshare-space-family');
+    expect(screen.queryByTestId(`eventshare-space-${DEMO_SPACE_ID}`)).toBeNull();
+    expect(screen.queryByTestId('eventshare-confirm-line')).toBeNull();
+    // Back leaves the step and stays on the event
+    app.router.history.back();
+    await waitFor(() => expect(app.router.state.location.search).not.toHaveProperty('share'));
+    expect(app.router.state.location.pathname).toBe(`/events/${id}`);
+
+    fireEvent.click(screen.getByTestId('eventdetail-share'));
+    fireEvent.click(await screen.findByTestId('eventshare-space-family'));
+    expect(screen.getByTestId('eventshare-confirm-line').textContent).toBe('Everyone in Family will see this event and all its payments with their details.');
+    fireEvent.click(screen.getByTestId('eventshare-confirm'));
+    await waitFor(() => expect(screen.getByTestId('eventdetail-space-family').textContent).toBe('Family'));
+    await waitFor(() => expect(app.router.state.location.search).not.toHaveProperty('share'));
+    expect(app.router.state.location.pathname).toBe(`/events/${id}`);
+    await waitFor(async () => {
+      const lines = await db.activities.where('spaceId').equals(eventScopeId(id)).toArray();
+      expect(lines.map((line) => [line.kind, line.detail, line.detail2])).toContainEqual(['eventShare', 'Lake weekend', 'Family']);
+    });
+    expect(await db.eventSpaces.get(eventSpaceId(id, 'family'))).toMatchObject({ linkedSpaceId: 'family', spaceName: 'Family', deleted: 0 });
+
+    // from the other space: the event is there, says where else it is, and may be changed there too
+    await db.meta.put({ key: 'activeSpaceId', value: 'family' });
+    db.close();
+    cleanup();
+    renderApp('/events');
+    expect((await screen.findByTestId(`event-also-${id}`)).textContent).toBe('Also in Demo');
+    fireEvent.click(screen.getByTestId(`event-card-${id}`));
+    await waitFor(() => expect(screen.getByTestId('eventdetail-spaces').textContent).toBe('FamilyDemoShare with another space'));
+    expect(screen.getByTestId('eventdetail-edit')).toBeTruthy();
+  }, 30_000);
+
+  it('removed from one of its spaces after a confirmation that says what happens, the event stays in the other and this space’s payment lets go of it', async () => {
+    renderApp('/events');
+    await screen.findByTestId('screen-events');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-unshare'), { trackOutbox: false });
+    await repo.upsert('space', 'family', 'family', { name: 'Family', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await saveEvent(repo, DEMO_SPACE_ID, 'ev-lake', { name: 'Lake weekend' });
+    await shareEvent(repo, 'ev-lake', 'family');
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'tx-lake', {
+      accountId: 'demo_main', date: isoDaysAgo(3), amountCents: -1_850, currency: 'EUR', merchant: 'Boat rental', catId: 'transport', needsReview: 0, eventId: 'ev-lake',
+    });
+    db.close();
+    cleanup();
+    renderApp('/events');
+    expect((await screen.findByTestId('event-also-ev-lake')).textContent).toBe('Also in Family');
+    fireEvent.click(screen.getByTestId('event-card-ev-lake'));
+    fireEvent.click(await screen.findByTestId('eventdetail-edit'));
+    const red = await screen.findByTestId('eventform-delete');
+    await waitFor(() => expect(red.textContent).toBe('Remove from Demo'));
+    fireEvent.click(red);
+    expect(screen.getByTestId('eventform-remove-note').textContent).toBe(
+      '“Lake weekend” leaves Demo and stays in Family. The payments of Demo stay, as normal transactions.',
+    );
+    expect(red.textContent).toBe('Confirm');
+    fireEvent.click(red);
+    await screen.findByTestId('screen-events');
+
+    const check = new MunniDB('munni_demo');
+    await waitFor(async () => {
+      expect((await check.eventSpaces.get(eventSpaceId('ev-lake', DEMO_SPACE_ID)))?.deleted).toBe(1);
+      expect((await check.transactions.get('tx-lake'))?.eventId).toBe('');
+    });
+    expect((await check.eventInfos.get('ev-lake'))?.deleted).toBe(0);
+    expect((await check.eventSpaces.get(eventSpaceId('ev-lake', 'family')))?.deleted).toBe(0);
+    await waitFor(() => expect(screen.queryByTestId('event-card-ev-lake')).toBeNull());
+    const lines = (await check.activities.toArray()).map((line) => `${line.spaceId}:${line.kind}:${line.detail}:${line.detail2}`);
+    expect(lines).toContain(`${DEMO_SPACE_ID}:eventUnshare:Lake weekend:Demo`);
+    expect(lines).toContain(`${eventScopeId('ev-lake')}:eventUnshare:Lake weekend:Demo`);
+    check.close();
+  }, 30_000);
+
+  it('signed in, the event’s controls follow the role in its spaces: a reader sees none, a writer of another of its spaces may change it but adds no payment here and takes it out of no space they only read', async () => {
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-roles'), { trackOutbox: false });
+    const spaces = [
+      { id: 's-club', name: 'Club', role: 'reader' },
+      { id: 's-home', name: 'Personal', role: 'owner' },
+      { id: 's-work', name: 'Workshop', role: 'contributor' },
+      { id: 's-book', name: 'Book circle', role: 'reader' },
+    ] as const;
+    for (const space of spaces) await repo.upsert('space', space.id, space.id, { name: space.name, kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await saveEvent(repo, 's-club', 'ev-quiz', { name: 'Quiz night' });
+    await saveEvent(repo, 's-club', 'ev-fair', { name: 'Village fair' });
+    await shareEvent(repo, 'ev-fair', 's-home');
+    const roles = { [eventScopeId('ev-quiz')]: 'reader', [eventScopeId('ev-fair')]: 'contributor' } as const;
+    await db.meta.put({ key: 'spaceRoles', value: { ...Object.fromEntries(spaces.map((space) => [space.id, space.role])), ...roles } });
+    await db.meta.put({ key: 'activeSpaceId', value: 's-club' });
+    db.close();
+    const ids = [...spaces.map((space) => space.id), ...Object.keys(roles)];
+    const app = renderAppAsUser('/events/ev-quiz', { spaces: [...spaces], roles: { ...roles }, api: { 'GET /me/spaces': () => ids } });
+
+    // only reading every space of the event: nothing changes it from here
+    await screen.findByTestId('eventdetail-readonly-note');
+    await screen.findByTestId('eventdetail-space-s-club');
+    expect(screen.queryByTestId('eventdetail-edit')).toBeNull();
+    expect(screen.queryByTestId('eventdetail-share')).toBeNull();
+
+    // a writer of another of its spaces changes it from here; this space's payments stay out of reach
+    await app.router.navigate({ to: '/events/$eventId', params: { eventId: 'ev-fair' } });
+    fireEvent.click(await screen.findByTestId('eventdetail-share'));
+    await screen.findByTestId('eventshare-space-s-work');
+    expect(screen.queryByTestId('eventshare-space-s-book')).toBeNull();
+    expect(screen.queryByTestId('eventshare-space-s-home')).toBeNull();
+    app.router.history.back();
+    await waitFor(() => expect(app.router.state.location.search).not.toHaveProperty('share'));
+    expect(screen.queryByTestId('eventdetail-add')).toBeNull();
+    fireEvent.click(screen.getByTestId('eventdetail-edit'));
+    await screen.findByTestId('eventform-archive');
+    expect(screen.queryByTestId('eventform-delete')).toBeNull();
+  }, 30_000);
 
   it('Edit tapped while a save is still being written opens the form, and the save’s close does not take it away', async () => {
     renderApp('/events');
