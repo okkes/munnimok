@@ -377,7 +377,9 @@ async function pulledState(store: StorageBackend): Promise<string> {
     ids.add(eventScopeId(eventId));
     for (const link of links) ids.add(link.linkedSpaceId);
   }
-  for (const spaceId of [...ids]) {
+  // a copy: the walk adds the feeds to the set it reads from
+  const found = Array.from(ids);
+  for (const spaceId of found) {
     for (const link of await store.bySpace('accountLink', spaceId)) ids.add(link.feedSpaceId);
     for (const link of await store.bySpace('storeConnLink', spaceId)) if (link.feedSpaceId) ids.add(link.feedSpaceId);
   }

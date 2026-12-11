@@ -63,9 +63,8 @@ const metaOf = async (storage: StorageBackend, connectionId: string): Promise<St
 // the connection's last fetch is synced: a device's own memory is missing on a new phone, a fresh row or a sibling's
 // row, and without any the party's whole history is asked; the connector kit adds the settlement lag
 const sinceFor = (row: ConnectorConnRow, meta: StoreConnRow | undefined): string | undefined => {
-  const days = [row.lastSyncAt?.slice(0, 10), meta?.fetchedOn].filter((day): day is string => !!day);
-  if (days.length === 0) return undefined;
-  const latest = days.reduce((a, b) => (a > b ? a : b));
+  const latest = [row.lastSyncAt?.slice(0, 10), meta?.fetchedOn].reduce<string>((a, b) => (b && b > a ? b : a), '');
+  if (!latest) return undefined;
   return isoDate(Date.parse(latest) - DAY_MS);
 };
 
@@ -425,6 +424,9 @@ async function missed(storage: StorageBackend, connectionId: string, backfill: C
   return next;
 }
 
+// a sync spent on older history keeps the misses it started with; after a regular pass they start anew
+const carriedMisses = (start: ConnectorBackfill | undefined, mode: OlderMode): number | undefined => (mode.afterRegular ? undefined : start?.misses);
+
 // #460: fetches the older history a partial pass left while the person is here; a budget refusal or passing fault
 // leaves the rest on the row. A party whose session ends after one pass ends it here: counted, not spoken — unless no
 // pass had used the session yet, when the sign-in itself is gone
@@ -445,7 +447,7 @@ async function fetchOlder(storage: StorageBackend, row: ConnectorConnRow, start:
     if ('asked' in landed) return { ingested, remaining: backfill, asked: landed.asked };
     used = true;
     if (landed.ingested) ingested.push(landed.ingested);
-    backfill = counted(nextBackfill(backfill, landed.window, landed), mode.afterRegular ? undefined : start?.misses);
+    backfill = counted(nextBackfill(backfill, landed.window, landed), carriedMisses(start, mode));
     await patchRow(storage, row.id, { backfill });
   }
   return { ingested, remaining: backfill };
