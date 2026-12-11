@@ -111,7 +111,7 @@ public static class AccountSourceBook
         var importAccountId = ImportIds.ImportAccountId(feed.AccountRef);
         var landed = ops.Where(o => !o.Deleted).ToList();
         var accounts = landed
-            .Select(o => o.Entity == AccountEntity && o.EntityId == importAccountId ? importAccountId : ImportedAccount(o.Entity, o.EntityId, o.Fields))
+            .Select(o => IsImportStamp(o, importAccountId) ? importAccountId : ImportedAccount(o.Entity, o.EntityId, o.Fields))
             .OfType<string>()
             .Distinct(StringComparer.Ordinal)
             .ToList();
@@ -121,6 +121,10 @@ public static class AccountSourceBook
             await RecordFileAsync(db, spaceId, account, userId, now, newest.TryGetValue(account, out var day) ? day : null, ct);
         }
     }
+
+    // only an import stamps the row: a rename or a merge by another holder brings no file
+    private static bool IsImportStamp(SyncOpDto op, string importAccountId) =>
+        op.Entity == AccountEntity && op.EntityId == importAccountId && op.Fields.ContainsKey("lastSyncedAt");
 
     /// <summary>The newest day an import's rows in the ops reach, per account they land in.</summary>
     internal static Dictionary<string, DateOnly> NewestImportedDays(IEnumerable<SyncOpDto> ops)
