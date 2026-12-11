@@ -19,8 +19,11 @@ public sealed record BootstrapRow(string Entity, string EntityId, bool Deleted, 
 public sealed record BootstrapResponse(List<BootstrapRow> Rows, long LatestSeq, string? Next = null, string? ReadableFrom = null);
 /// where one space stands: its head as the caller may pull it (capped for an archived feed) and the caller's role
 /// (#505: a device refuses its own writes where it may only read); a feed reached only through an attachment reads "reader".
-/// ReadableFrom: a date moves in another space than the feed, so the feed's head never tells a device it moved
-public sealed record SpaceHead(string SpaceId, long LatestSeq, string Role, string? ReadableFrom = null, bool ReadsOlder = false);
+/// ReadableFrom: a date moves in another space than the feed, so the feed's head never tells a device it moved.
+/// Attention: a feed's accounts no connection fetches any more (empty: all fetched); null for a space that is no feed
+public sealed record SpaceHead(
+    string SpaceId, long LatestSeq, string Role, string? ReadableFrom = null, bool ReadsOlder = false,
+    IReadOnlyList<Accounts.AccountAttention>? Attention = null);
 
 public static class SyncEndpoints
 {
@@ -60,6 +63,7 @@ public static class SyncEndpoints
         // a feed's membership grants nothing by itself: what its holders and attachments read is what it shows
         var ids = roles.Keys.Where(id => !feeds.Contains(id)).Union(feedCaps.Keys).ToList();
         var lastSeqs = await db.Spaces.Where(s => ids.Contains(s.Id)).Select(s => new { s.Id, s.LastSeq }).ToDictionaryAsync(s => s.Id, s => s.LastSeq);
+        var attention = await Accounts.FeedAttention.OfAsync(db, feedCaps.Keys, http.RequestAborted);
         var heads = ids.Select(id =>
         {
             var reach = feedCaps.TryGetValue(id, out var feedCap) ? feedCap : long.MaxValue;
@@ -68,7 +72,7 @@ public static class SyncEndpoints
             var dated = reaches.GetValueOrDefault(id);
             return new SpaceHead(
                 id, Math.Min(lastSeqs.GetValueOrDefault(id), reach), member ? role! : Social.SpaceRoles.Reader,
-                dated?.From, dated?.ReadsOlder ?? false);
+                dated?.From, dated?.ReadsOlder ?? false, attention.GetValueOrDefault(id));
         }).ToList();
         return Results.Ok(heads);
     }
