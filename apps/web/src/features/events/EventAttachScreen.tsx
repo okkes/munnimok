@@ -7,9 +7,12 @@ import { useCanEdit } from '@/app/useCanEdit';
 import { useEvents } from '@/application/events';
 import { logActivity } from '@/application/activity';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
-import { useSpaceTransactions, useTxTransform } from '@/application/transactions';
+import { useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
+import { setUnitsEvent } from '@/application/eventAttach';
+import type { UnitPick } from '@/application/eventAttach';
 import type { EventRow, TxSplit } from '@/db/types';
+import { unitOfPart, wholeUnit } from '@/domain/eventClaims';
 import { eventNetText, isEventMoney, suggestableTxs } from '@/domain/events';
 import { filterTxs } from '@/domain/txFilter';
 import { partNetCents } from '@/domain/reimbursement';
@@ -63,7 +66,6 @@ export function EventAttachScreen({ mode = 'range' }: Readonly<{ mode?: 'range' 
   const { eventId } = useParams({ strict: false }) as { eventId: string };
   const events = useEvents();
   const txs = useSpaceTransactions();
-  const transform = useTxTransform();
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
   const [attaching, setAttaching] = useState(false);
@@ -111,21 +113,17 @@ export function EventAttachScreen({ mode = 'range' }: Readonly<{ mode?: 'range' 
   const attachPicked = async () => {
     setAttaching(true);
     try {
-      let n = 0;
+      const picks: UnitPick[] = [];
       for (const tx of suggestions ?? []) {
         // #143: multi-part rows attach part by part; the container stays bare
         const entries = partEntries(tx);
-        if (entries.length > 1) {
-          const idxs = new Set(entries.filter((e) => pickedSet.has(partPickKey(tx.id, e.idx))).map((e) => e.idx));
-          if (idxs.size === 0) continue;
-          const nextSplits = (tx.splits ?? []).map((s, i) => (idxs.has(i) ? { ...s, eventId: event.id } : s));
-          await transform(tx, { splits: nextSplits }, null);
-          n += idxs.size;
-        } else if (pickedSet.has(tx.id)) {
-          await transform(tx, { eventId: event.id }, null);
-          n++;
-        }
+        const keys =
+          entries.length > 1
+            ? entries.filter((e) => pickedSet.has(partPickKey(tx.id, e.idx))).flatMap((e) => unitOfPart(tx, e.idx)?.key ?? [])
+            : [pickedSet.has(tx.id) ? wholeUnit(tx)?.key : undefined].filter((key): key is string => !!key);
+        if (keys.length > 0) picks.push({ tx, keys });
       }
+      const n = await setUnitsEvent(repo, picks, event.id);
       if (n > 0) void logActivity(store, repo, spaceId, 'txLink', `${event.name} +${n}`);
       // replace, not push: back from the detail then leaves the event instead of re-opening the picker
       void navigate({ to: '/events/$eventId', params: { eventId: event.id }, replace: true });
