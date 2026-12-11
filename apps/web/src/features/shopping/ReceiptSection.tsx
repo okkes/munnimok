@@ -90,7 +90,7 @@ function AttachedReceiptCard({
       </button>
       {!!receipt.items?.length && (
         <div className="border-t border-line-2 px-4" data-testid="receipt-card-items">
-          <ReceiptItems items={receipt.items} currency={own} chosen={chosen} testIdPrefix="receipt-card" limit={CARD_LINES} />
+          <ReceiptItems items={receipt.items} currency={own} lineCats={receipt.lineCats} chosen={chosen} testIdPrefix="receipt-card" limit={CARD_LINES} />
         </div>
       )}
       {onCategorise && (

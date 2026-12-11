@@ -3715,6 +3715,8 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'receipt.failedN': 'Okuyucu {n} satır için yanıt vermedi. Yeniden sorulabilirler.',
   'receipt.stoppedOne': '1 satır kategorilenemedi. İşlemdeki Kategorileri uygula ile ona bir kategori seç.',
   'receipt.stoppedN': '{n} satır kategorilenemedi. İşlemdeki Kategorileri uygula ile onlara bir kategori seç.',
+  'receipt.spreadLines': '{n} satıra dağıtılır',
+  'receipt.spreadReceipt': 'Fişin tamamına dağıtılır',
   'receipt.attachedTo': '{tx} işlemine bağlı',
   'receipt.attachedToN': '{n} işleme bağlı',
   'receipt.linkedTitleN': 'İşlemler',

@@ -3715,6 +3715,8 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'receipt.failedN': 'De lezer gaf geen antwoord voor {n} regels. Die kunnen opnieuw worden gevraagd.',
   'receipt.stoppedOne': '1 regel kon niet worden gecategoriseerd. Kies er zelf een via Categorieën toepassen bij de transactie.',
   'receipt.stoppedN': '{n} regels konden niet worden gecategoriseerd. Kies er zelf een via Categorieën toepassen bij de transactie.',
+  'receipt.spreadLines': 'Verdeeld over {n} regels',
+  'receipt.spreadReceipt': 'Verdeeld over het hele bonnetje',
   'receipt.attachedTo': 'Gekoppeld aan {tx}',
   'receipt.attachedToN': 'Gekoppeld aan {n} transacties',
   'receipt.linkedTitleN': 'Transacties',
