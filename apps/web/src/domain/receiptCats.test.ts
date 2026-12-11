@@ -1,23 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import type { CategoryRow, LineCat, ReceiptItem } from '@/db/types';
-import { buildCatalog } from './catalog';
+import type { LineCat, ReceiptItem } from '@/db/types';
 import {
-  categorisedItems,
   itemKey,
   itemMemoryOf,
   linesDisagree,
   linesInPayment,
   picksSpread,
   picksStand,
-  readerCategories,
-  readerListKey,
   receiptBalance,
   receiptFiling,
   receiptLines,
   suggestedCat,
   suggestedPicks,
   txMoneyOf,
-  uncategorisedNames,
 } from './receiptCats';
 import { lineMark } from './receiptLineCats';
 
@@ -247,45 +242,6 @@ describe('receipt lines as categories', () => {
     expect(linesDisagree({ reconciled: false, totalCents: 3500, items: [] })).toBe(false);
     expect(linesDisagree({ reconciled: false, totalCents: 3500 })).toBe(false);
   });
-
-  it('#648: a fetched receipt’s lines show the category kept for their name, however the shop spells it; a line with its own category or kind keeps it', () => {
-    const items: ReceiptItem[] = [
-      { name: 'HALFVOLLE  Melk ', totalCents: 129 },
-      { name: 'Chocolade', totalCents: 250, catId: 'sweets' },
-      { name: 'Statiegeld', totalCents: 25, kind: 'deposit' },
-      { name: 'Cadeaukaart', totalCents: 1000 },
-      { name: 'Brood', totalCents: 199 },
-    ];
-    const itemCats = { 'halfvolle melk': 'groceryDairy', chocolade: 'groceries', statiegeld: 'groceries', cadeaukaart: '' };
-    expect(categorisedItems({ items, itemCats })?.map((item) => item.catId)).toEqual(['groceryDairy', 'sweets', undefined, undefined, undefined]);
-    // nothing kept: the lines are the shop's as they came
-    expect(categorisedItems({ items })).toBe(items);
-    expect(categorisedItems({ itemCats })).toBeUndefined();
-  });
-
-  it('#648: the lines still to ask about are the products nobody asked for — not a discount, a deposit, a line with a category or a name already answered', () => {
-    const items: ReceiptItem[] = [
-      { name: 'Melk', totalCents: 129 },
-      { name: 'Chocolade', totalCents: 250, catId: 'sweets' },
-      { name: 'Statiegeld', totalCents: 25, kind: 'deposit' },
-      { name: 'Bonus', totalCents: -50, kind: 'discount' },
-      { name: 'Cadeau  kaart', totalCents: 1000 },
-      { name: 'Brood', totalCents: 199 },
-    ];
-    expect(uncategorisedNames({ items, itemCats: { 'cadeau kaart': '' }, itemCatsFor: ['list-a'] }, 'list-a')).toEqual(['Melk', 'Brood']);
-    expect(uncategorisedNames({}, 'list-a')).toEqual([]);
-  });
-
-  it('#724: a "none fits" said for another list, or kept before lists were told apart, is to ask again', () => {
-    const items: ReceiptItem[] = [
-      { name: 'Gift Card', totalCents: 1000 },
-      { name: 'Steak Pack', totalCents: 499 },
-    ];
-    const itemCats = { 'gift card': '', 'steak pack': 'groceryMeat' };
-    expect(uncategorisedNames({ items, itemCats, itemCatsFor: ['list-a', 'list-b'] }, 'list-b')).toEqual([]);
-    expect(uncategorisedNames({ items, itemCats, itemCatsFor: ['list-a'] }, 'list-b')).toEqual(['Gift Card']);
-    expect(uncategorisedNames({ items, itemCats }, 'list-a')).toEqual(['Gift Card']);
-  });
 });
 
 const answer = (items: readonly ReceiptItem[], line: number, rest: Omit<LineCat, 'of' | 'v'>): Record<string, LineCat> => ({
@@ -496,57 +452,5 @@ describe('discounts over generated receipts', () => {
       expect(receiptLines(structuredClone(items), structuredClone(lineCats))).toEqual(receiptLines(items, lineCats));
     }
     expect(balanced).toBeGreaterThan(200);
-  });
-});
-
-const customRow = (over: Partial<CategoryRow> & Pick<CategoryRow, 'id'>): CategoryRow => ({
-  spaceId: 's1',
-  icon: 'tag-outline',
-  color: '',
-  txType: 'expense',
-  sortOrder: 0,
-  builtin: 0,
-  deleted: 0,
-  fieldVersions: {},
-  ...over,
-});
-
-describe('#724: the categories the reader may answer with', () => {
-  const rows = [
-    customRow({ id: 'c-craft', name: 'Workshop', isParent: 1 }),
-    customRow({ id: 'c-wood', parentId: 'c-craft', name: 'Wood' }),
-    customRow({ id: 'c-craft-other', parentId: 'c-craft', name: 'Other', isOther: 1 }),
-    customRow({ id: 'c-presents', name: 'Presents', isParent: 1 }),
-  ];
-  const catalog = buildCatalog(rows, false);
-  const offered = new Map(readerCategories(catalog).map((entry) => [entry.id, entry.path.map((cat) => cat.id)]));
-
-  it('the list’s key ignores order and the app’s language, and moves when a category of the person’s is added or renamed', () => {
-    const entries = readerCategories(catalog);
-    const key = readerListKey(entries);
-    expect(readerListKey([...entries].reverse())).toBe(key);
-    const translated = entries.map((entry) => ({ ...entry, path: entry.path.map((cat) => (cat.custom ? cat : { ...cat, names: { en: 'Food', nl: 'Eten', tr: 'Yemek' } })) }));
-    expect(readerListKey(translated)).toBe(key);
-
-    const renamed = rows.map((row) => (row.id === 'c-wood' ? { ...row, name: 'Timber' } : row));
-    expect(readerListKey(readerCategories(buildCatalog(renamed, false)))).not.toBe(key);
-    const added = [...rows, customRow({ id: 'c-metal', parentId: 'c-craft', name: 'Metal' })];
-    expect(readerListKey(readerCategories(buildCatalog(added, false)))).not.toBe(key);
-  });
-
-  it('a main that has subcategories is offered as a whole — its catch-all, under the main’s own name — before its subcategories', () => {
-    expect(offered.get('groceries')).toEqual(['grocery']);
-    expect(offered.get('groceryMeat')).toEqual(['grocery', 'groceryMeat']);
-    expect(offered.get('c-craft-other')).toEqual(['c-craft']);
-    expect(offered.get('c-wood')).toEqual(['c-craft', 'c-wood']);
-    const ids = [...offered.keys()];
-    expect(ids.indexOf('groceries')).toBeLessThan(ids.indexOf('groceryAlcohol'));
-    // a main without subcategories is itself; the main's own id is never a second name for its catch-all
-    expect(offered.get('c-presents')).toEqual(['c-presents']);
-    expect(offered.has('grocery')).toBe(false);
-  });
-
-  it('only spending is offered, and never one of munni’s bookkeeping families', () => {
-    for (const id of ['salary', 'reimbursed', 'expenseReimburse', 'fundingOut', 'transferOut']) expect(offered.has(id)).toBe(false);
   });
 });

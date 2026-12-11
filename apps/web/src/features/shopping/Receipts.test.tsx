@@ -170,8 +170,8 @@ describe('Receipts (demo identity)', () => {
         totalCents: 328,
         reconciled: true,
         lines: [
-          { name: 'Halfvolle melk', quantity: 1, unitCents: 129, totalCents: 129, kind: 'item', categoryId: 'groceries' },
-          { name: 'Volkoren brood', quantity: 1, unitCents: 199, totalCents: 199, kind: 'item', categoryId: null },
+          { name: 'Halfvolle melk', quantity: 1, unitCents: 129, totalCents: 129, kind: 'item', result: 'cat', key: 'groceries' },
+          { name: 'Volkoren brood', quantity: 1, unitCents: 199, totalCents: 199, kind: 'item', result: 'none', key: null },
         ],
       },
     });
@@ -190,6 +190,17 @@ describe('Receipts (demo identity)', () => {
       expect(screen.getByTestId('receipt-item-cat-0').textContent).toBe('Groceries');
       expect(read.mock.calls[0][0]).toEqual([FAKE_PHOTO]);
       await waitFor(() => expect(screen.getByTestId('receipt-ai-read').textContent).toBe('Read again'));
+      // the answers ride the same write as their lines, kept apart from them
+      const { db, repo } = await demoRepo();
+      const [kept] = (await repo.store.bySpace('receipt', 'demo_space')).filter((row) => row.items?.length);
+      expect(kept.items).toEqual([
+        { name: 'Halfvolle melk', totalCents: 129 },
+        { name: 'Volkoren brood', totalCents: 199 },
+      ]);
+      expect(kept.lineCats?.['0']).toMatchObject({ s: 'cat', k: 'groceries' });
+      expect(kept.lineCats?.['1']).toMatchObject({ s: 'none' });
+      expect(kept.fieldVersions.lineCats).toBe(kept.fieldVersions.items);
+      db.close();
     } finally {
       caps.mockRestore();
       read.mockRestore();
@@ -212,8 +223,8 @@ describe('Receipts (demo identity)', () => {
         totalCents: 328,
         reconciled: true,
         lines: [
-          { name: 'Halfvolle melk', quantity: 1, unitCents: 129, totalCents: 129, kind: 'item', categoryId: 'groceries' },
-          { name: 'Volkoren brood', quantity: 1, unitCents: 199, totalCents: 199, kind: 'item', categoryId: null },
+          { name: 'Halfvolle melk', quantity: 1, unitCents: 129, totalCents: 129, kind: 'item', result: 'cat', key: 'groceries' },
+          { name: 'Volkoren brood', quantity: 1, unitCents: 199, totalCents: 199, kind: 'item', result: 'none', key: null },
         ],
       },
     });
@@ -264,10 +275,10 @@ describe('Receipts (demo identity)', () => {
         totalCents: 2310,
         reconciled: true,
         lines: [
-          { name: 'Halfvolle melk', quantity: 1, unitCents: 1000, totalCents: 1000, kind: 'item', categoryId: null },
-          { name: 'Chocolade', quantity: 1, unitCents: 800, totalCents: 800, kind: 'item', categoryId: 'sweets' },
-          { name: 'Brood', quantity: 1, unitCents: 760, totalCents: 760, kind: 'item', categoryId: null },
-          { name: 'Bonus', quantity: 1, unitCents: 250, totalCents: -250, kind: 'discount', categoryId: null },
+          { name: 'Halfvolle melk', quantity: 1, unitCents: 1000, totalCents: 1000, kind: 'item', result: 'none', key: null },
+          { name: 'Chocolade', quantity: 1, unitCents: 800, totalCents: 800, kind: 'item', result: 'cat', key: 'sweets' },
+          { name: 'Brood', quantity: 1, unitCents: 760, totalCents: 760, kind: 'item', result: 'none', key: null },
+          { name: 'Bonus', quantity: 1, unitCents: 250, totalCents: -250, kind: 'discount', result: 'na', key: null },
         ],
       },
     });
@@ -1101,8 +1112,8 @@ describe('Receipts (demo identity)', () => {
         totalCents: 328,
         reconciled: true,
         lines: [
-          { name: 'Halfvolle melk', quantity: 1, unitCents: 129, totalCents: 129, kind: 'item', categoryId: null },
-          { name: 'Volkoren brood', quantity: 1, unitCents: 199, totalCents: 199, kind: 'item', categoryId: null },
+          { name: 'Halfvolle melk', quantity: 1, unitCents: 129, totalCents: 129, kind: 'item', result: 'none', key: null },
+          { name: 'Volkoren brood', quantity: 1, unitCents: 199, totalCents: 199, kind: 'item', result: 'none', key: null },
         ],
       },
     });
@@ -1130,7 +1141,7 @@ describe('Receipts (demo identity)', () => {
       const ops = { setRead: vi.fn(async () => undefined), removePhoto: vi.fn(async () => undefined) };
       const fileBy = vi.fn(async () => true);
       const entry = { kind: 'link', data: { id: 'r1', spaceId: 'demo_space' }, txIds: ['t1'] } as unknown as ReceiptEntry;
-      await keepRead(ops as unknown as ReceiptOps, fileBy, entry, { ...reading, items: reading.items ?? [] });
+      await keepRead(ops as unknown as ReceiptOps, fileBy, entry, { ...reading, items: reading.items ?? [], lineCats: {} });
       expect(ops.setRead).toHaveBeenCalledTimes(1);
       expect(fileBy).toHaveBeenCalledWith('t1');
       return ops.removePhoto.mock.calls.length;
@@ -1296,7 +1307,7 @@ describe('Receipts (demo identity)', () => {
         currency: 'EUR',
         totalCents: 450,
         reconciled: true,
-        lines: [{ name: 'Bruine bonen', quantity: 1, unitCents: 450, totalCents: 450, kind: 'item', categoryId: null }],
+        lines: [{ name: 'Bruine bonen', quantity: 1, unitCents: 450, totalCents: 450, kind: 'item', result: 'none', key: null }],
       },
     });
     receiptAi.setReceiptAiChoice('yes');
@@ -1356,7 +1367,7 @@ describe('Receipts (demo identity)', () => {
         currency: 'EUR',
         totalCents: 450,
         reconciled: true,
-        lines: [{ name: 'Bruine bonen', quantity: 1, unitCents: 450, totalCents: 450, kind: 'item', categoryId: null }],
+        lines: [{ name: 'Bruine bonen', quantity: 1, unitCents: 450, totalCents: 450, kind: 'item', result: 'none', key: null }],
       },
     });
     receiptAi.setReceiptAiChoice('yes');
@@ -1424,7 +1435,7 @@ describe('Receipts (demo identity)', () => {
         currency: 'EUR',
         totalCents: amounts.reduce((sum, cents) => sum + cents, 0),
         reconciled: true,
-        lines: amounts.map((cents, index) => ({ name: `Line ${index + 1}`, quantity: 1, unitCents: cents, totalCents: cents, kind: 'item' as const, categoryId: null })),
+        lines: amounts.map((cents, index) => ({ name: `Line ${index + 1}`, quantity: 1, unitCents: cents, totalCents: cents, kind: 'item' as const, result: 'none' as const, key: null })),
       },
     });
     receiptAi.setReceiptAiChoice('yes');

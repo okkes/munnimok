@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import type { CategoryRow, LineCat, ReceiptItem } from '@/db/types';
 import { buildCatalog } from './catalog';
-import { AUTO_TRIES, HAND_TRIES, RETRY_WAITS, dueLines, failedLineCat, lineCatOf, lineMark, lineState, resolvedCat } from './receiptLineCats';
+import {
+  AUTO_TRIES,
+  HAND_TRIES,
+  RETRY_WAITS,
+  answeredItems,
+  answeredLineCat,
+  dueLines,
+  failedLineCat,
+  lineCatOf,
+  lineMark,
+  lineNotes,
+  lineState,
+  readerOffers,
+  resolvedCat,
+} from './receiptLineCats';
 import type { DueOptions } from './receiptLineCats';
 
 const HOUR = 60 * 60 * 1000;
@@ -130,6 +144,59 @@ describe('which lines are due to be asked', () => {
     expect(dueLines(receipt(lineCats, 'photo'), auto)).toEqual([0]);
     expect(dueLines(receipt(lineCats, 'photo'), hand)).toEqual([0, 1, 2, 3, 4]);
     expect(dueLines(receipt(lineCats), auto)).toEqual([0, 1, 2, 3, 4]);
+  });
+});
+
+describe('what the reader said, as the receipt keeps it', () => {
+  const at = ago(0);
+
+  it('a key, "none fits" (from what is known of the product too) and a line that needs none, with what a discount takes off', () => {
+    expect(answeredLineCat(ITEMS[0], { result: 'cat', key: 'grocerySnacks' }, undefined, 'c1', at)).toEqual(said(0, { s: 'cat', k: 'grocerySnacks', v: 'c1' }));
+    expect(answeredLineCat(ITEMS[4], { result: 'none', cached: true }, undefined, 'c1', at)).toEqual(said(4, { s: 'none', v: 'c1', c: 1 }));
+    expect(answeredLineCat(ITEMS[2], { result: 'na', offLines: [0] }, undefined, 'c1', at)).toEqual(said(2, { s: 'na', off: [0], v: 'c1' }));
+    expect(answeredLineCat(ITEMS[2], { result: 'na', offLines: [0], offReceipt: true }, undefined, 'c1', at).off).toBe('r');
+    expect(answeredLineCat(ITEMS[3], { result: 'na', offLines: [] }, undefined, 'c1', at)).toEqual(said(3, { s: 'na', v: 'c1' }));
+  });
+
+  it('a failure, or a category without a key, counts a try — never "none fits"', () => {
+    const before = said(0, { s: 'failed', v: 'c1', n: 1, at: ago(HOUR) });
+    expect(answeredLineCat(ITEMS[0], { result: 'failed' }, before, 'c1', at)).toEqual(said(0, { s: 'failed', v: 'c1', n: 2, at }));
+    expect(answeredLineCat(ITEMS[0], { result: 'cat', key: null }, undefined, 'c1', at)).toEqual(said(0, { s: 'failed', v: 'c1', n: 1, at }));
+  });
+
+  it('the lines as a screen shows them: the reader’s key on a line it answered, nothing an older build kept on it, nothing written back', () => {
+    const items: ReceiptItem[] = [{ ...ITEMS[0], catId: 'c-old-custom' }, { ...ITEMS[1], catId: 'groceries' }, ITEMS[4]];
+    const row = { items, lineCats: { '0': said(0, { s: 'cat', k: 'grocerySnacks', v: 'c1' }), '2': said(4, { s: 'none', v: 'c1' }) } };
+    expect(answeredItems(row)?.map((item) => item.catId)).toEqual(['grocerySnacks', undefined, undefined]);
+    expect(items[0].catId).toBe('c-old-custom');
+    expect(answeredItems({ items: [ITEMS[4]] })?.[0]).toBe(ITEMS[4]);
+    expect(answeredItems({})).toBeUndefined();
+  });
+});
+
+describe('what a receipt tells under its lines', () => {
+  const lineCats = {
+    '0': said(0, { s: 'none', v: 'c1' }),
+    '1': { of: 'not-this-line', s: 'none' as const, v: 'c1' },
+    '3': said(3, { s: 'failed', v: 'c1', n: 2, at: ago(HOUR) }),
+    '4': said(4, { s: 'failed', v: 'c1', n: HAND_TRIES, at: ago(HOUR) }),
+  };
+
+  it('none fits, no answer yet, and no answer at the hard stop — which only another list lifts', () => {
+    expect(lineNotes(receipt(lineCats), 'c1')).toEqual({ none: 1, failed: 1, stopped: 1 });
+    expect(lineNotes(receipt(lineCats), 'c2')).toEqual({ none: 1, failed: 2, stopped: 0 });
+    expect(lineNotes(receipt(lineCats))).toEqual({ none: 1, failed: 1, stopped: 1 });
+    expect(lineNotes({})).toEqual({ none: 0, failed: 0, stopped: 0 });
+  });
+});
+
+describe('whether the reader’s list still offers a key', () => {
+  it('a built-in it holds, never an operator’s tombstone, another space’s own or a made-up key', () => {
+    const offers = readerOffers(buildCatalog([], false));
+    expect(offers('grocerySnacks')).toBe(true);
+    expect(offers('madeUpKey')).toBe(false);
+    const tombstone = { id: 'grocerySnacks', names: { en: 'Snacks', nl: 'Snacks', tr: 'Atıştırmalık' }, icon: 'cookie-outline', deleted: true };
+    expect(readerOffers(buildCatalog([], false, [], { version: 1, categories: [tombstone], keywords: [] }))('grocerySnacks')).toBe(false);
   });
 });
 

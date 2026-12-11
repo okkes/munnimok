@@ -3,13 +3,14 @@ import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/lib/api';
-import type { ReceiptRow } from '@/db/types';
+import type { LineCat, ReceiptItem, ReceiptRow } from '@/db/types';
+import { shownReceipt } from '@/application/receiptLinks';
+import { lineMark } from '@/domain/receiptLineCats';
 import { renderWithData } from '@/test/harness';
 import { ReceiptAiRead } from './ReceiptAiRead';
 import { ReceiptBody } from './ReceiptBody';
 import { ReceiptItems } from './ReceiptItems';
 import * as receiptAi from './receiptAi';
-import * as categoriser from './useCategoriser';
 import type { ReadReceipt, ReceiptReadReply } from './receiptAi';
 
 const PHOTO = 'data:image/jpeg;base64,ZmFrZQ==';
@@ -19,13 +20,15 @@ const receipt = (over: Partial<ReadReceipt> = {}): ReadReceipt => ({
   currency: 'EUR',
   totalCents: 879,
   reconciled: true,
+  catalog: 'c1',
   lines: [
-    { name: 'Melk', quantity: 1, unitCents: 129, totalCents: 129, kind: 'item', categoryId: 'groceries' },
-    { name: 'Appels', quantity: 0.75, unitCents: 1200, totalCents: 900, kind: 'item', categoryId: null },
-    { name: 'Bonus', quantity: 1, unitCents: 150, totalCents: -150, kind: 'discount', categoryId: null },
+    { name: 'Melk', quantity: 1, unitCents: 129, totalCents: 129, kind: 'item', result: 'cat', key: 'groceries' },
+    { name: 'Appels', quantity: 0.75, unit: 'kg', unitCents: 1200, totalCents: 900, kind: 'item', result: 'none', key: null },
+    { name: 'Bonus', quantity: 1, unitCents: 150, totalCents: -150, kind: 'discount', result: 'na', key: null, offLines: [1], offReceipt: false },
   ],
   ...over,
 });
+const said = (item: ReceiptItem, rest: Omit<LineCat, 'of'>): LineCat => ({ of: lineMark(item), ...rest });
 const reply = (over: Partial<ReceiptReadReply>): ReceiptReadReply => ({ state: 'ok', receipt: receipt(), until: null, ...over });
 
 describe('reading a receipt photo', () => {
@@ -39,7 +42,7 @@ describe('reading a receipt photo', () => {
     vi.restoreAllMocks();
   });
 
-  it('asks once where the photo may go; no is remembered and nothing is sent; yes reads with the person’s categories', async () => {
+  it('asks once where the photo may go; no is remembered and nothing is sent; yes sends the photos and nothing else', async () => {
     const read = vi.spyOn(receiptAi, 'readReceiptPhotos').mockResolvedValue(reply({}));
     const onRead = vi.fn(async () => undefined);
     renderWithData(<ReceiptAiRead images={[PHOTO]} hasItems={false} onRead={onRead} />);
@@ -54,23 +57,50 @@ describe('reading a receipt photo', () => {
     fireEvent.click(screen.getByTestId('receipt-ai-yes'));
     await waitFor(() => expect(onRead).toHaveBeenCalledTimes(1));
     expect(receiptAi.receiptAiChoice()).toBe('yes');
-    const [images, categories] = read.mock.calls[0];
-    expect(images).toEqual([PHOTO]);
-    // every sub under its main, so the reader can tell a grocery from a restaurant; a main as a whole by its own name
-    const named = (id: string) => categories.find((c) => c.id === id)?.name;
-    expect(named('groceryMeat')).toBe('Groceries › Meat');
-    expect(named('groceries')).toBe('Groceries');
+    // no space's categories, no person's language: the reader answers from munni's own list
+    expect(read.mock.calls[0]).toEqual([[PHOTO]]);
+    const items: ReceiptItem[] = [
+      { name: 'Melk', totalCents: 129 },
+      { name: 'Appels', qty: 0.75, unitCents: 1200, unit: 'kg', totalCents: 900 },
+      { name: 'Bonus', totalCents: -150, kind: 'discount' },
+    ];
     expect(onRead).toHaveBeenCalledWith({
       reconciled: true,
       totalCents: 879,
       currency: 'EUR',
       merchant: 'Albert Heijn',
       date: '2026-11-12',
-      items: [
-        { name: 'Melk', totalCents: 129, catId: 'groceries' },
-        { name: 'Appels', qty: 0.75, unitCents: 1200, totalCents: 900 },
-        { name: 'Bonus', totalCents: -150, kind: 'discount' },
+      items,
+      // each answer said of the line as it is stored, so it holds until the line changes
+      lineCats: {
+        '0': said(items[0], { s: 'cat', k: 'groceries', v: 'c1' }),
+        '1': said(items[1], { s: 'none', v: 'c1' }),
+        '2': said(items[2], { s: 'na', off: [1], v: 'c1' }),
+      },
+    });
+  });
+
+  it('a line the reader gave no valid answer for is failed — asked again later, never "none fits"; a discount for the whole receipt says so', () => {
+    const at = '2026-11-12T10:00:00.000Z';
+    const read = receipt({
+      catalog: null,
+      lines: [
+        { name: 'Melk', quantity: 1, unitCents: 129, totalCents: 129, kind: 'item', result: 'failed', key: null },
+        { name: 'Brood', quantity: 1, unitCents: 199, totalCents: 199, kind: 'item', result: 'cat', key: null },
+        { name: 'Korting', quantity: 1, unitCents: 50, totalCents: -50, kind: 'discount', result: 'na', key: null, offReceipt: true },
+        { name: 'Statiegeld', quantity: 1, unitCents: 15, totalCents: 15, kind: 'deposit', result: 'na', key: null },
       ],
+    });
+
+    const { items, lineCats } = receiptAi.itemsFromRead(read, at);
+
+    expect(items.map((item) => item.kind)).toEqual([undefined, undefined, 'discount', 'deposit']);
+    // a reply without its list's version counts as said against none: what it says is asked again once
+    expect(lineCats).toEqual({
+      '0': said(items[0], { s: 'failed', v: '0', n: 1, at }),
+      '1': said(items[1], { s: 'failed', v: '0', n: 1, at }),
+      '2': said(items[2], { s: 'na', off: 'r', v: '0' }),
+      '3': said(items[3], { s: 'na', v: '0' }),
     });
   });
 
@@ -109,21 +139,40 @@ describe('reading a receipt photo', () => {
     expect(read.mock.calls).toHaveLength(reads);
   });
 
-  it('the API is asked with the photos and the categories; no answer is "not available", never an error', async () => {
+  it('the API is asked with the photos alone; no answer is "not available", never an error', async () => {
     const apiFetch = vi.spyOn(api, 'apiFetch').mockResolvedValue(new Response(JSON.stringify(reply({})), { status: 200 }));
-    const answer = await receiptAi.readReceiptPhotos([PHOTO], [{ id: 'groceries', name: 'Groceries' }]);
+    const answer = await receiptAi.readReceiptPhotos([PHOTO]);
     expect(answer.state).toBe('ok');
     const [path, init] = apiFetch.mock.calls[0];
     expect(path).toBe('/receipts/read');
-    expect(JSON.parse(String(init?.body))).toEqual({ images: [PHOTO], categories: [{ id: 'groceries', name: 'Groceries' }] });
+    expect(JSON.parse(String(init?.body))).toEqual({ images: [PHOTO] });
 
     apiFetch.mockResolvedValue(new Response(null, { status: 502 }));
-    expect((await receiptAi.readReceiptPhotos([PHOTO], [])).state).toBe('unavailable');
+    expect((await receiptAi.readReceiptPhotos([PHOTO])).state).toBe('unavailable');
     apiFetch.mockRejectedValue(new Error('offline'));
-    expect(await receiptAi.readReceiptPhotos([PHOTO], [])).toEqual({ state: 'unavailable', receipt: null, until: null });
+    expect(await receiptAi.readReceiptPhotos([PHOTO])).toEqual({ state: 'unavailable', receipt: null, until: null });
   });
 
-  it('the receipt shows the reader’s suggestion under a line, two identical lines as two, and says when the lines do not add up', async () => {
+  it('the lines of a stored receipt are asked by the receipt’s place alone; no answer at all is nothing to keep', async () => {
+    const answer = { state: 'ok', catalog: 'c1', lines: [{ line: 0, result: 'cat', key: 'groceryDairy', offLines: null, offReceipt: false, cached: false }], more: false, until: null };
+    const apiFetch = vi.spyOn(api, 'apiFetch').mockResolvedValue(new Response(JSON.stringify(answer), { status: 200 }));
+    expect(await receiptAi.askLines('feed-1', 'r1', [0, 2], false)).toEqual(answer);
+    const [path, init] = apiFetch.mock.calls[0];
+    expect(path).toBe('/receipts/lines');
+    expect(JSON.parse(String(init?.body))).toEqual({ spaceId: 'feed-1', receiptId: 'r1', lines: [0, 2], ai: false });
+
+    apiFetch.mockResolvedValue(new Response(null, { status: 404 }));
+    expect(await receiptAi.askLines('feed-1', 'r1', [0], true)).toBeNull();
+    apiFetch.mockRejectedValue(new Error('offline'));
+    expect(await receiptAi.askLines('feed-1', 'r1', [0], true)).toBeNull();
+  });
+
+  it('the receipt shows the reader’s answer under a line, two identical lines as two, and says when the lines do not add up', async () => {
+    vi.spyOn(api, 'getApiCapabilities').mockResolvedValue({});
+    const items: ReceiptItem[] = [
+      { name: 'Lavazza', totalCents: 199 },
+      { name: 'Lavazza', totalCents: 199 },
+    ];
     const row = {
       id: 'r1',
       spaceId: 'demo_space',
@@ -132,15 +181,13 @@ describe('reading a receipt photo', () => {
       totalCents: 500,
       merchant: 'Shop',
       reconciled: false,
-      items: [
-        { name: 'Lavazza', totalCents: 199, catId: 'coffee' },
-        { name: 'Lavazza', totalCents: 199 },
-      ],
+      items,
+      lineCats: { '0': said(items[0], { s: 'cat', k: 'coffee', v: 'c1' }) },
       hlc: '',
       deleted: 0,
       fieldVersions: {},
     } as unknown as ReceiptRow;
-    renderWithData(<ReceiptBody receipt={row} currency="EUR" />);
+    renderWithData(<ReceiptBody receipt={shownReceipt(row)} currency="EUR" />);
     const first = await screen.findByTestId(/item-cat-0$/);
     expect(first.textContent).toBe('Eating out › Coffee & Cafés');
     expect(screen.queryByTestId(/item-cat-1$/)).toBeNull();
@@ -149,50 +196,51 @@ describe('reading a receipt photo', () => {
 
     // #642: a total that is the lines' own sum carries the same mark from the party and says nothing
     cleanup();
-    renderWithData(<ReceiptBody receipt={{ ...row, totalCents: 398 }} currency="EUR" />);
+    renderWithData(<ReceiptBody receipt={shownReceipt({ ...row, totalCents: 398 })} currency="EUR" />);
     await screen.findByTestId(/item-cat-0$/);
     expect(screen.queryByTestId(/unreconciled$/)).toBeNull();
   });
 
-  it('#724: lines the reader found no category for are told apart under the receipt, with where to pick one', async () => {
-    vi.spyOn(categoriser, 'useReadListKey').mockReturnValue('list-a');
+  it('under its lines a receipt tells what no category fits, what got no answer yet and what no longer will', async () => {
+    vi.spyOn(api, 'getApiCapabilities').mockResolvedValue({ receiptAi: true, receiptAiCatalog: 'c1' });
+    const items: ReceiptItem[] = [
+      { name: 'Steak Pack', totalCents: 499 },
+      { name: 'Gift Card', totalCents: 1000 },
+      { name: 'Stamps', totalCents: 799 },
+      { name: 'Bean Jar', totalCents: 199 },
+      { name: 'Crumb Tart', totalCents: 699 },
+    ];
     const row = {
       id: 'r2',
       spaceId: 'demo_space',
       source: 'mock',
       date: '2026-11-12',
-      totalCents: 1397,
+      totalCents: 3196,
       merchant: 'Shop',
-      items: [
-        { name: 'Steak Pack', totalCents: 499, catId: 'groceryMeat' },
-        { name: 'Bean Jar', totalCents: 199 },
-        { name: 'Crumb Tart', totalCents: 799 },
-        { name: 'Tart Bonus', totalCents: -100 },
-      ],
-      itemCats: { 'steak pack': 'groceryMeat', 'bean jar': '', 'crumb tart': '' },
-      itemCatsFor: ['list-a'],
+      items,
+      lineCats: {
+        '0': said(items[0], { s: 'cat', k: 'c-other-space', v: 'c1' }),
+        '1': said(items[1], { s: 'none', v: 'c1' }),
+        '2': said(items[2], { s: 'none', v: 'c0' }),
+        '3': said(items[3], { s: 'failed', v: 'c1', n: 2, at: '2026-11-12T10:00:00Z' }),
+        '4': said(items[4], { s: 'failed', v: 'c1', n: 6, at: '2026-11-12T10:00:00Z' }),
+      },
       deleted: 0,
       fieldVersions: {},
     } as unknown as ReceiptRow;
-    renderWithData(<ReceiptBody receipt={row} currency="EUR" />);
+    renderWithData(<ReceiptBody receipt={shownReceipt(row)} currency="EUR" />);
     expect((await screen.findByTestId('receipt-none-fits')).textContent).toBe('No category fits 2 lines. Pick one for them under Apply categories on the transaction.');
-
-    cleanup();
-    renderWithData(<ReceiptBody receipt={{ ...row, itemCats: { 'steak pack': 'groceryMeat', 'bean jar': '', 'crumb tart': 'groceries' } }} currency="EUR" />);
-    expect((await screen.findByTestId('receipt-none-fits')).textContent).toBe('No category fits 1 line. Pick one for it under Apply categories on the transaction.');
-
-    // a category of another space's own is not this space's: the line shows none, never "Uncategorized"
-    cleanup();
-    const elsewhere = { ...row, items: [{ name: 'Steak Pack', totalCents: 499, catId: 'c-other-space' }, ...row.items!.slice(1)] } as ReceiptRow;
-    renderWithData(<ReceiptBody receipt={elsewhere} currency="EUR" />);
-    await screen.findByTestId('receipt-none-fits');
+    expect(screen.getByTestId('receipt-lines-failed').textContent).toBe('The reader gave no answer for 1 line. It can be asked again.');
+    await waitFor(() => expect(screen.getByTestId('receipt-lines-stopped').textContent).toBe('1 line could not be categorised. Pick a category for it under Apply categories on the transaction.'));
+    // a key no category of this space stands for shows none, never "Uncategorized"
     expect(screen.queryByTestId('receipt-item-cat-0')).toBeNull();
 
-    // said for another list: it is asked again, so nothing is told yet
+    // the hard stop said against an older list is asked again under this one
     cleanup();
-    renderWithData(<ReceiptBody receipt={{ ...row, itemCatsFor: ['list-b'] }} currency="EUR" />);
-    await screen.findByTestId('receipt-item-cat-0');
-    expect(screen.queryByTestId('receipt-none-fits')).toBeNull();
+    vi.mocked(api.getApiCapabilities).mockResolvedValue({ receiptAi: true, receiptAiCatalog: 'c2' });
+    renderWithData(<ReceiptBody receipt={shownReceipt(row)} currency="EUR" />);
+    await waitFor(() => expect(screen.getByTestId('receipt-lines-failed').textContent).toBe('The reader gave no answer for 2 lines. They can be asked again.'));
+    expect(screen.queryByTestId('receipt-lines-stopped')).toBeNull();
   });
 
   it('#648: the standing order reads a photo taken a moment ago without the button, once; a no to the reader ends the order', async () => {

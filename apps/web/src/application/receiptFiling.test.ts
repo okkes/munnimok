@@ -6,8 +6,9 @@ import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
 import { visibleTransactions } from '@/db/joined';
-import type { ReceiptItem } from '@/db/types';
+import type { LineCat, ReceiptItem } from '@/db/types';
 import { receiptLinkId } from '@/domain/feedIds';
+import { lineMark } from '@/domain/receiptLineCats';
 import { RATES_META_KEY } from '@/lib/rates';
 import { fileByReceipt } from './receiptFiling';
 
@@ -18,12 +19,20 @@ let store: DexieBackend;
 let repo: Repo;
 
 const known = () => true;
-const LINES: ReceiptItem[] = [
-  { name: 'Halfvolle melk', totalCents: 1000 },
-  { name: 'Chocolade', totalCents: 800, catId: 'sweets' },
-  { name: 'Brood', totalCents: 760 },
-  { name: 'Bonus', totalCents: -250, kind: 'discount' },
-];
+/** lines with the reader's key on some of them, as a reading keeps them */
+const answered = (items: ReceiptItem[], keys: Record<number, string>): { items: ReceiptItem[]; lineCats: Record<string, LineCat> } => ({
+  items,
+  lineCats: Object.fromEntries(Object.entries(keys).map(([line, k]) => [line, { of: lineMark(items[Number(line)]), s: 'cat', k, v: 'c1' }])),
+});
+const LINES = answered(
+  [
+    { name: 'Halfvolle melk', totalCents: 1000 },
+    { name: 'Chocolade', totalCents: 800 },
+    { name: 'Brood', totalCents: 760 },
+    { name: 'Bonus', totalCents: -250, kind: 'discount' },
+  ],
+  { 1: 'sweets' },
+);
 
 const payment = (id: string, amountCents: number, more: Record<string, unknown> = {}) =>
   repo.upsert('transaction', SPACE, id, {
@@ -31,7 +40,7 @@ const payment = (id: string, amountCents: number, more: Record<string, unknown> 
   } as never);
 /** a photo taken on the payment: the space's own receipt, and the link that ties it to the payment */
 const receipt = async (id: string, txId: string, totalCents: number, facts: Record<string, unknown> = {}, state: Record<string, unknown> = {}) => {
-  await repo.upsert('receipt', SPACE, id, { source: 'photo', date: '2026-11-12', totalCents, merchant: 'Albert Heijn', items: LINES, ...facts } as never);
+  await repo.upsert('receipt', SPACE, id, { source: 'photo', date: '2026-11-12', totalCents, merchant: 'Albert Heijn', ...LINES, ...facts } as never);
   await repo.upsert('receiptLink', SPACE, receiptLinkId(SPACE, id), { receiptId: id, feedSpaceId: SPACE, txId, auto: 0, ...state });
 };
 const linkOf = (id: string) => store.get('receiptLink', receiptLinkId(SPACE, id));
@@ -77,7 +86,7 @@ describe('a payment filed by its receipt', () => {
 
   it('every line under one category is a plain category, no spread', async () => {
     await payment('t3', -500, { catId: 'groceries', needsReview: 1 });
-    await receipt('r3', 't3', 500, { items: [{ name: 'Reep', totalCents: 500, catId: 'sweets' }] });
+    await receipt('r3', 't3', 500, answered([{ name: 'Reep', totalCents: 500 }], { 0: 'sweets' }));
     expect(await fileByReceipt(store, repo, SPACE, 't3', known)).toBe(true);
     const tx = await viewed('t3');
     expect(tx.catId).toBe('sweets');
@@ -95,7 +104,7 @@ describe('a payment filed by its receipt', () => {
 
     // verified but never categorised: there is nothing of the person's to override
     await payment('t7', -500, { catId: undefined });
-    await receipt('r7', 't7', 500, { items: [{ name: 'Reep', totalCents: 500, catId: 'sweets' }] });
+    await receipt('r7', 't7', 500, answered([{ name: 'Reep', totalCents: 500 }], { 0: 'sweets' }));
     expect(await fileByReceipt(store, repo, SPACE, 't7', known)).toBe(true);
     expect((await viewed('t7')).catId).toBe('sweets');
   });

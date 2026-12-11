@@ -96,3 +96,75 @@ export function failedLineCat(item: ReceiptItem, before: LineCat | undefined, ve
   const again = before?.s === 'failed' && before.of === of && before.v === version;
   return { of, s: 'failed', v: version, n: again ? (before.n ?? 1) + 1 : 1, at };
 }
+
+/** a version no reader list ever has: an answer kept under it is asked again once */
+export const NO_CATALOG = '0';
+
+/** what the reader said of one line, in the API's words */
+export interface LineSaid {
+  result: LineCat['s'];
+  key?: string | null;
+  offLines?: readonly number[] | null;
+  offReceipt?: boolean;
+  /** answered from what is known of the product, not read now */
+  cached?: boolean;
+}
+
+function offOf(said: LineSaid): Pick<LineCat, 'off'> {
+  if (said.offReceipt) return { off: 'r' };
+  return said.offLines?.length ? { off: [...said.offLines] } : {};
+}
+
+// a category without a key is no answer either
+export function answeredLineCat(item: ReceiptItem, said: LineSaid, before: LineCat | undefined, version: string, at: string): LineCat {
+  const of = lineMark(item);
+  const known = said.cached ? { c: 1 as const } : {};
+  if (said.result === 'cat' && said.key) return { of, s: 'cat', k: said.key, v: version, ...known };
+  if (said.result === 'none') return { of, s: 'none', v: version, ...known };
+  if (said.result === 'na') return { of, s: 'na', v: version, ...offOf(said) };
+  return failedLineCat(item, before, version, at);
+}
+
+export interface LineNotes {
+  /** recognised, and nothing in the list fits */
+  none: number;
+  /** no answer yet: asked again */
+  failed: number;
+  /** no answer at the hard stop: only another list asks them again */
+  stopped: number;
+}
+
+/** what a receipt tells under its lines; without the list's version a line at the hard stop counts as stopped */
+export function lineNotes(receipt: LineCatsOf, version?: string): LineNotes {
+  const notes: LineNotes = { none: 0, failed: 0, stopped: 0 };
+  for (let index = 0; index < (receipt.items?.length ?? 0); index++) {
+    const said = lineCatOf(receipt, index);
+    if (said?.s === 'none') notes.none += 1;
+    if (said?.s !== 'failed') continue;
+    const given = (said.n ?? 1) >= HAND_TRIES && (version === undefined || said.v === version);
+    notes[given ? 'stopped' : 'failed'] += 1;
+  }
+  return notes;
+}
+
+/** whether the reader's list still offers a key: one the operator hid or took away is asked again */
+export const readerOffers =
+  (cats: Pick<Catalog, 'byId'>) =>
+  (key: string): boolean => {
+    const cat = cats.byId(key);
+    return cat.id === key && !cat.hidden;
+  };
+
+/** the lines as a screen shows them: each with the reader's key where it gave one, whatever an older build kept on the
+ *  line. Shown only, never written back */
+export function answeredItems(receipt: LineCatsOf): ReceiptItem[] | undefined {
+  return receipt.items?.map((item, index) => {
+    const said = lineCatOf(receipt, index);
+    const catId = said?.s === 'cat' ? said.k : undefined;
+    if (item.catId === catId) return item;
+    const line: ReceiptItem = { ...item };
+    if (catId) line.catId = catId;
+    else delete line.catId;
+    return line;
+  });
+}

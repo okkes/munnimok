@@ -2,8 +2,9 @@ import { useMemo } from 'react';
 import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
 import { receiptLinkId } from '@/domain/feedIds';
-import { categorisedItems, itemMemoryOf } from '@/domain/receiptCats';
+import { itemMemoryOf } from '@/domain/receiptCats';
 import type { ItemMemory } from '@/domain/receiptCats';
+import { answeredItems } from '@/domain/receiptLineCats';
 import type { Repo } from '@/db/repo';
 import type { StorageBackend } from '@/db/backend';
 import type { LinkedReceipt, ReceiptLinkRow, ReceiptPick, ReceiptRow, StoreConnLinkRow } from '@/db/types';
@@ -37,8 +38,9 @@ export async function includedFeeds(store: StorageBackend, spaceId: string): Pro
   return feeds;
 }
 
-/** a receipt as it is shown and filed by: its lines carry the categories its owner had suggested for them (#648) */
-export const shownReceipt = (receipt: ReceiptRow): ReceiptRow => (receipt.itemCats ? { ...receipt, items: categorisedItems(receipt) } : receipt);
+/** a receipt as it is shown and filed by: each line carries the reader's key for it, the same in every space (what a
+ *  space makes of the key is its own catalogue's business); in memory only, never written back */
+export const shownReceipt = (receipt: ReceiptRow): ReceiptRow => (receipt.items ? { ...receipt, items: answeredItems(receipt) } : receipt);
 
 /** every receipt a space may put on a payment: its own and those of the feeds it reads; newest first */
 export async function receiptsInSpace(store: StorageBackend, spaceId: string): Promise<ReceiptRow[]> {

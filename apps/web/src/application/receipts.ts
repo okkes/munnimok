@@ -76,7 +76,17 @@ export interface ReceiptOps {
    *  (which has no transaction to take them from) the shop and the day as printed */
   setRead: (
     receipt: ReceiptRef,
-    read: { items: NonNullable<ReceiptRow['items']>; reconciled: boolean; totalCents: number; currency?: string; merchant?: string; date?: string; time?: string; number?: string },
+    read: {
+      items: NonNullable<ReceiptRow['items']>;
+      lineCats: NonNullable<ReceiptRow['lineCats']>;
+      reconciled: boolean;
+      totalCents: number;
+      currency?: string;
+      merchant?: string;
+      date?: string;
+      time?: string;
+      number?: string;
+    },
   ) => Promise<void>;
   /** #648: the pictures go, the receipt and its lines stay — on every device, and out of the server's log */
   removePhoto: (receipt: ReceiptRef) => Promise<void>;
@@ -182,8 +192,10 @@ export function useReceiptOps(): ReceiptOps {
       // the total is the receipt's own from here on: a photo starts with its transaction's amount as a stand-in;
       // a photo taken on a payment keeps that payment's shop and day, a scan has only what is printed
       const scan = receipt.spaceId !== spaceId;
+      // the answers in the same write as their lines: no copy ever holds the one without the other
       await repo.upsert('receipt', receipt.spaceId, receipt.id, {
         items: read.items,
+        lineCats: read.lineCats,
         reconciled: read.reconciled,
         ...(read.totalCents > 0 ? { totalCents: read.totalCents } : {}),
         ...(read.currency ? { currency: read.currency } : {}),

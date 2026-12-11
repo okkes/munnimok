@@ -118,6 +118,8 @@ export interface ApiCapabilities {
   imageSearch?: boolean;
   /** #567: the API has a vision model read receipt photos (the reader's key configured) */
   receiptAi?: boolean;
+  /** the version of the reader's own category list: an answer said against another may be asked again */
+  receiptAiCatalog?: string;
   /** sign-up is closed: accounts come from invitation links (Logto's magic link, /invite) */
   inviteOnly?: boolean;
 }

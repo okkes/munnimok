@@ -6,7 +6,8 @@ import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { HlcClock } from '@/sync/hlc';
 import { receiptLinkId, storeConnLinkId } from '@/domain/feedIds';
-import type { ReceiptLinkRow, ReceiptRow } from '@/db/types';
+import { lineMark } from '@/domain/receiptLineCats';
+import type { ReceiptItem, ReceiptLinkRow, ReceiptRow } from '@/db/types';
 import { writeReceiptPhoto } from './receiptFiles';
 import {
   attachReceiptTo,
@@ -196,5 +197,38 @@ describe('a link names a receipt that lives once (#648)', () => {
 
     await repo.remove('storeConnLink', SPACE, storeConnLinkId(SPACE, 'conn-bol'));
     expect((await receiptsInSpace(backend, SPACE)).map((r) => r.id)).toEqual(['own-photo']);
+  });
+});
+
+describe('one receipt seen from two spaces', () => {
+  const OTHER = 's2';
+  const items: ReceiptItem[] = [
+    { name: 'USB-C KABEL 1M', totalCents: 999 },
+    { name: 'KRUIMELVLAAI', totalCents: 1299, catId: 'c-written-by-an-older-build' },
+  ];
+
+  it('both show the reader’s same answer for each line; what one space picked stays its own; nothing is written back', async () => {
+    await repo.upsert('receipt', FEED, RECEIPT, {
+      source: 'bol',
+      instanceId: 'conn-bol',
+      date: '2026-05-29',
+      totalCents: 2298,
+      items,
+      lineCats: { '0': { of: lineMark(items[0]), s: 'cat', k: 'electronics', v: 'c1' }, '1': { of: lineMark(items[1]), s: 'none', v: 'c1' } },
+    });
+    for (const space of [SPACE, OTHER]) {
+      await repo.upsert('storeConnLink', space, storeConnLinkId(space, 'conn-bol'), { instanceId: 'conn-bol', store: 'bol', displayName: 'bol', feedSpaceId: FEED });
+      await attachReceiptTo(repo, space, { id: RECEIPT, spaceId: FEED }, `pay-${space}`);
+    }
+    await repo.upsert('receiptLink', SPACE, receiptLinkId(SPACE, RECEIPT), { picks: { [`pay-${SPACE}`]: [{ line: 1, catId: 'c-own-bakery', amountCents: 1299 }] } });
+
+    const [here] = await spaceReceipts(backend, SPACE);
+    const [there] = await spaceReceipts(backend, OTHER);
+    expect(here.items?.map((item) => item.catId)).toEqual(['electronics', undefined]);
+    expect(there.items?.map((item) => item.catId)).toEqual(['electronics', undefined]);
+    expect((await receiptsInSpace(backend, OTHER))[0].items?.[0].catId).toBe('electronics');
+    expect(here.picks).toEqual({ [`pay-${SPACE}`]: [{ line: 1, catId: 'c-own-bakery', amountCents: 1299 }] });
+    expect(there.picks).toBeUndefined();
+    expect((await backend.get('receipt', RECEIPT))?.items).toEqual(items);
   });
 });
