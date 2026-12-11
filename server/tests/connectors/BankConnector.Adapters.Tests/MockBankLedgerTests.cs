@@ -73,10 +73,9 @@ public sealed class MockBankLedgerTests
     [Fact]
     public void The_corruption_sits_inside_a_realistic_fetch_window()
     {
-        var recent = new FetchWindow(Today.AddDays(-104), Today);
+        var recent = new FetchWindow(Today.AddDays(-BankWindow.DefaultSinceDays), Today);
 
-        // the default 90-day window plus the 14-day settlement lag: an older corruption would not be fetched and the
-        // provider would look healthy
+        // the default window: an older corruption would not be fetched and the provider would look healthy
         Assert.Throws<ConnectorException>(
             () => BankEmission.VerifyPerAccount("mock-bank-broken", Rows(Broken, recent)));
     }

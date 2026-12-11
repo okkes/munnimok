@@ -10,8 +10,8 @@ public readonly record struct FetchWindow(DateOnly From, DateOnly To)
     public bool Contains(DateOnly day) => day >= From && day <= To;
 }
 
-// the window asked of the bank is wider than since/until: a booked row can settle late and appear dated before the
-// cursor, so fetching strictly since the last sync loses it for good; widen by the settlement lag, hashes absorb the overlap
+// the since arrives widened by the settlement lag already (the kit's ParamBinder, for every party): a second widening
+// here doubles the overlap every sync asks a bank for
 public static class BankWindow
 {
     /// when since is not named: short enough for a first connect, long enough for a monthly credit-card statement
@@ -29,13 +29,12 @@ public static class BankWindow
                              ?? manifest.Limits.MaxHistoryDays;
 
         var to = request.Until ?? today;
-        var from = (request.Since ?? today.AddDays(-DefaultSinceDays))
-            .AddDays(-manifest.Limits.SettlementLagDays);
+        var from = request.Since ?? today.AddDays(-DefaultSinceDays);
 
         var floor = today.AddDays(-maxHistoryDays);
         if (from < floor) from = floor;
 
-        // widening only moves `from` earlier, so an inverted window is the caller's own doing
+        // the floor only moves `from` later, so an inverted window is the caller's own doing
         if (to < from)
         {
             throw ConnectorException.InvalidRequest(

@@ -47,6 +47,14 @@ settled until a live capture says so.
 | Enable Banking | `enablebanking` | `http` (inline) | yes | — | server | accounts, transactions |
 | Mock ×5 | `mock-bank-*` | `http` … `browser_persistent` | — | — | client / agent | accounts, transactions |
 
+**The window a bank is asked for (#730).** A caller's `since` is widened ONCE,
+by the manifest's `settlement_lag_days`, in the kit (`ParamBinder`) — the
+same for every party — and clamped to the history limit; the bank adapters
+ask it as handed (`BankWindow`), with `until` (or today) as the end and 90
+days when no `since` is named at all. The lag is 14 days at ING and the mocks
+(card payments that book late), 0 at ASN (CAMT statements are booked) and 6
+at the aggregators.
+
 The two aggregators (#414) are the open-banking door: the person picks the
 bank from the party's own list (a `lookup` field the control plane serves
 from the aggregator, logos vendored), consents at the bank through a
