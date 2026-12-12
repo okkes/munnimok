@@ -59,12 +59,12 @@ public class ConnectorNoiseTests
         Assert.Empty(refused.Fingerprint);
         Assert.Equal("control-plane", refused.Tags["role"]);
 
-        // a query that ran past its time is a slow query, not an outage
+        // a query that ran past its time is a slow spell, not an outage: one issue of its own, whoever waited for it
         var slow = ConnectorNoise.Quiet(Thrown(
             ("System.TimeoutException", "Timeout during reading attempt"),
             ("Npgsql.NpgsqlException", "Exception while reading from stream"),
             ("System.InvalidOperationException", "An exception has been raised that is likely due to a transient failure.")))!;
-        Assert.Empty(slow.Fingerprint);
+        Assert.Equal([ConnectorNoise.SlowFingerprint], slow.Fingerprint);
 
         var changed = ConnectorNoise.Quiet(new SentryEvent { Message = new SentryMessage { Formatted = "job job_1 (Login/asn) failed: provider_changed" } })!;
         Assert.Empty(changed.Fingerprint);

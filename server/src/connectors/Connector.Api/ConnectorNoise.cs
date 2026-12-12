@@ -12,8 +12,20 @@ public static class ConnectorNoise
         if (IsConnectionLogLine(sentryEvent)) return null;
         sentryEvent.SetTag("role", "control-plane");
         if (IsDatabaseUnreachable(sentryEvent)) sentryEvent.SetFingerprint(UnreachableFingerprint);
+        else if (IsSlowStatement(sentryEvent)) sentryEvent.SetFingerprint(SlowFingerprint);
         else if (FailedStatement(sentryEvent) is { } statement) sentryEvent.SetFingerprint(StatementFingerprint, statement);
         return sentryEvent;
+    }
+
+    public const string SlowFingerprint = "database-slow";
+
+    // a statement that ran past its time throws wherever it was awaited, and every request worded an issue of its own: a
+    // slow spell of the database read as a dozen faults. One issue counts the spell, apart from an outage; which query it
+    // was is told by that statement's own line (FailedStatement)
+    public static bool IsSlowStatement(SentryEvent sentryEvent)
+    {
+        ArgumentNullException.ThrowIfNull(sentryEvent);
+        return sentryEvent.SentryExceptions?.Any(ex => ex.Value?.Contains(SlowStatement, StringComparison.Ordinal) == true) == true;
     }
 
     public const string StatementFingerprint = "statement-failed";
