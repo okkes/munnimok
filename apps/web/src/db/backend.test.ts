@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MunniDB } from './schema';
 import { DexieBackend, LIVE_QUERY_QUIET_MS } from './backend';
 import { Repo } from './repo';
@@ -111,5 +111,49 @@ describe('DexieBackend.subscribe', () => {
     off(); // inside the quiet window
     await sleep(LIVE_QUERY_QUIET_MS * 4);
     expect(seen).toEqual([0]);
+  });
+});
+
+describe('DexieBackend.spaceIdsOf', () => {
+  const dbs: MunniDB[] = [];
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    for (const db of dbs.splice(0)) await db.delete();
+  });
+
+  // WebKit's 18 line (every iPhone before iOS 26) fails to open a unique cursor over an index that holds no rows
+  const likeWebKit18 = () => {
+    const refused = (direction?: IDBCursorDirection) => {
+      if (direction === 'nextunique' || direction === 'prevunique') throw new DOMException('Unable to open cursor', 'UnknownError');
+    };
+    const withValues = IDBIndex.prototype.openCursor;
+    vi.spyOn(IDBIndex.prototype, 'openCursor').mockImplementation(function (this: IDBIndex, range, direction) {
+      refused(direction);
+      return withValues.call(this, range, direction);
+    });
+    const keysOnly = IDBIndex.prototype.openKeyCursor;
+    vi.spyOn(IDBIndex.prototype, 'openKeyCursor').mockImplementation(function (this: IDBIndex, range, direction) {
+      refused(direction);
+      return keysOnly.call(this, range, direction);
+    });
+  };
+
+  const fresh = () => {
+    const db = new MunniDB(`munni_backend_${Math.random().toString(36).slice(2)}`);
+    dbs.push(db);
+    const store = new DexieBackend(db);
+    return { store, repo: new Repo(store, new HlcClock('be'), { trackOutbox: false }) };
+  };
+
+  it('names each space once, in order, and none for a store without rows — also where a unique cursor does not open', async () => {
+    likeWebKit18();
+    const { store, repo } = fresh();
+    expect(await store.spaceIdsOf('eventTx')).toEqual([]);
+    await repo.upsert('eventInfo', 'ev-trip', 'trip', { name: 'Trip' });
+    await repo.upsert('eventInfo', 'ev-fair', 'fair', { name: 'Fair' });
+    await repo.upsert('eventSpace', 'ev-trip', 'link-1', { eventId: 'trip', linkedSpaceId: 's1' });
+    await repo.upsert('eventSpace', 'ev-trip', 'link-2', { eventId: 'trip', linkedSpaceId: 's2' });
+    expect(await store.spaceIdsOf('eventInfo')).toEqual(['ev-fair', 'ev-trip']);
+    expect(await store.spaceIdsOf('eventSpace')).toEqual(['ev-trip']);
   });
 });
