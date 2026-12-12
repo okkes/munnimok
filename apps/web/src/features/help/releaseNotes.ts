@@ -12,6 +12,22 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '5.37.1',
+    date: '2026-12-12',
+    items: [
+      {
+        en: 'On an iPhone, iPad or Mac with Safari 18 or older (iOS 18 and before), a sync never finished since the last update and munni kept saying it was offline. That is fixed. Your changes were kept all along; nothing needs to be done again.',
+        nl: 'Op een iPhone, iPad of Mac met Safari 18 of ouder (iOS 18 en eerder) kwam een synchronisatie sinds de vorige update nooit af, en munni bleef zeggen dat het offline was. Dat is opgelost. Je wijzigingen zijn al die tijd bewaard gebleven; je hoeft niets opnieuw te doen.',
+        tr: 'Safari 18 veya daha eski bir sürümü olan iPhone, iPad ya da Mac’te (iOS 18 ve öncesi) son güncellemeden beri eşitleme hiç tamamlanmıyor, munni de çevrimdışı olduğunu söylemeyi sürdürüyordu. Bu düzeltildi. Değişikliklerin bu süre boyunca saklandı; hiçbir şeyi yeniden yapman gerekmiyor.',
+      },
+      {
+        en: 'If syncing ever stops because of a fault in the app on your device, munni now says so, instead of “munni isn’t available right now”. Such a fault is reported to us by itself.',
+        nl: 'Stopt het synchroniseren ooit door een fout in de app op je apparaat, dan zegt munni dat nu ook, in plaats van “munni is momenteel niet beschikbaar”. Zo’n fout wordt vanzelf aan ons gemeld.',
+        tr: 'Eşitleme bir gün cihazındaki uygulamada oluşan bir hata yüzünden durursa, munni artık “munni şu anda kullanılamıyor” demek yerine bunu söylüyor. Böyle bir hata bize kendiliğinden bildirilir.',
+      },
+    ],
+  },
+  {
     version: '5.37.0',
     date: '2026-12-11',
     items: [
