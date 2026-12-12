@@ -141,7 +141,12 @@ public class SentryNoiseTests
             ("System.TimeoutException", "Timeout during reading attempt"),
             ("Npgsql.NpgsqlException", "Exception while reading from stream"),
             ("System.InvalidOperationException", "An exception has been raised that is likely due to a transient failure."));
-        Assert.Empty(SentryNoise.Quiet(slow)!.Fingerprint);
+        // past its time is neither refused nor an outage: the spell is one issue of its own
+        Assert.Equal([SentryNoise.SlowFingerprint], SentryNoise.Quiet(slow)!.Fingerprint);
+        var elsewhere = Thrown(
+            ("System.TimeoutException", "Timeout during reading attempt"),
+            ("Microsoft.EntityFrameworkCore.DbUpdateException", "An error occurred while saving the entity changes."));
+        Assert.Equal(SentryNoise.Quiet(slow)!.Fingerprint, SentryNoise.Quiet(elsewhere)!.Fingerprint);
 
         var race = LogEvent("Microsoft.EntityFrameworkCore.Database.Command", "Failed executing DbCommand (5ms)\nINSERT INTO \"UserDevices\" (\"Id\") VALUES (@p0);");
         Assert.Null(SentryNoise.Quiet(race));
