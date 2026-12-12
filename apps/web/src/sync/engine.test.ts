@@ -387,6 +387,25 @@ describe('SyncEngine', () => {
     off();
   });
 
+  it('a device that was disconnected elsewhere (410) is no fault: its erasing has its own path and nothing is reported', async () => {
+    let w = 2_500_000;
+    const a = device('devGone', () => ++w, server);
+    dbs.push(a.db);
+    await a.repo.upsert('space', 's1', 's1', { name: 'Paced', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await a.engine.syncAll();
+    const statuses: string[] = [];
+    const off = a.engine.onStatus((s) => statuses.push(s));
+    vi.mocked(reportError).mockClear();
+
+    server.pullStatus = 410;
+    await a.engine.syncAll();
+
+    expect(statuses.at(-1)).toBe('idle');
+    expect(a.engine.lastRoundOk()).toBe(false);
+    expect(reportError).not.toHaveBeenCalled();
+    off();
+  });
+
   it('a pause the server asked for (429) or a gateway answer (502/503/504) is waited out — no report, status offline; a 500 is a fault and reports (user rule 2026-10-05)', async () => {
     let w = 1_000_000;
     let now = 0;
