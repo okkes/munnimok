@@ -143,11 +143,24 @@ public class SentryNoiseTests
             ("System.InvalidOperationException", "An exception has been raised that is likely due to a transient failure."));
         Assert.Empty(SentryNoise.Quiet(slow)!.Fingerprint);
 
-        var command = LogEvent("Microsoft.EntityFrameworkCore.Database.Command", "Failed executing DbCommand (100ms)\nSELECT * FROM \"Spaces\";");
-        Assert.Empty(SentryNoise.Quiet(command)!.Fingerprint);
-
         var race = LogEvent("Microsoft.EntityFrameworkCore.Database.Command", "Failed executing DbCommand (5ms)\nINSERT INTO \"UserDevices\" (\"Id\") VALUES (@p0);");
         Assert.Null(SentryNoise.Quiet(race));
+    }
+
+    [Fact]
+    public void AStatementThatFailedIsOneIssueHoweverLongEachAttemptTook()
+    {
+        const string Logger = "Microsoft.EntityFrameworkCore.Database.Command";
+        var first = LogEvent(Logger, "Failed executing DbCommand (31,096ms) [Parameters=[@p1='?', @p0='?' (DbType = DateTime)], CommandType='Text', CommandTimeout='30']\nUPDATE \"Budgets\" SET \"Seen\" = @p0\nWHERE \"Id\" = @p1;");
+        var second = LogEvent(Logger, "Failed executing DbCommand (31,457ms) [Parameters=[@p1='?', @p0='?' (DbType = DateTime)], CommandType='Text', CommandTimeout='30']\nUPDATE \"Budgets\" SET \"Seen\" = @p0\nWHERE \"Id\" = @p1;");
+        var other = LogEvent(Logger, "Failed executing DbCommand (100ms) [Parameters=[]]\nSELECT * FROM \"Spaces\";");
+
+        Assert.Equal([SentryNoise.StatementFingerprint, "UPDATE \"Budgets\" SET \"Seen\" = @p0"], SentryNoise.Quiet(first)!.Fingerprint);
+        Assert.Equal(SentryNoise.Quiet(first)!.Fingerprint, SentryNoise.Quiet(second)!.Fingerprint);
+        Assert.Equal([SentryNoise.StatementFingerprint, "SELECT * FROM \"Spaces\";"], SentryNoise.Quiet(other)!.Fingerprint);
+        // a statement that ran fine, or another logger's words, is grouped as before
+        Assert.Empty(SentryNoise.Quiet(LogEvent(Logger, "Executed DbCommand (3ms)\nSELECT 1;"))!.Fingerprint);
+        Assert.Empty(SentryNoise.Quiet(LogEvent("Munni.Api.Banking", "Failed executing DbCommand (3ms)\nSELECT 1;"))!.Fingerprint);
     }
 
     [Theory]

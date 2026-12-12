@@ -41,6 +41,18 @@ public class ConnectorNoiseTests
     }
 
     [Fact]
+    public void A_statement_that_failed_is_one_issue_however_long_each_attempt_took()
+    {
+        static SentryEvent Line(string message) => new() { Logger = "Microsoft.EntityFrameworkCore.Database.Command", Message = new SentryMessage { Formatted = message } };
+        var first = ConnectorNoise.Quiet(Line("Failed executing DbCommand (42,226ms) [Parameters=[@serveable='?' (DbType = Object)], CommandType='Text', CommandTimeout='30']\nUPDATE \"Jobs\" SET \"State\" = 1\nWHERE \"Id\" = @id;"))!;
+        var second = ConnectorNoise.Quiet(Line("Failed executing DbCommand (43,289ms) [Parameters=[@serveable='?' (DbType = Object)], CommandType='Text', CommandTimeout='30']\nUPDATE \"Jobs\" SET \"State\" = 1\nWHERE \"Id\" = @id;"))!;
+
+        Assert.Equal([ConnectorNoise.StatementFingerprint, "UPDATE \"Jobs\" SET \"State\" = 1"], first.Fingerprint);
+        Assert.Equal(first.Fingerprint, second.Fingerprint);
+        Assert.Empty(ConnectorNoise.Quiet(Line("Executed DbCommand (3ms)\nSELECT 1;"))!.Fingerprint);
+    }
+
+    [Fact]
     public void Everything_else_leaves_as_itself_with_the_role_it_came_from()
     {
         var refused = ConnectorNoise.Quiet(Thrown(("Npgsql.PostgresException", "42703: column \"Nope\" does not exist")))!;
