@@ -68,28 +68,40 @@ public sealed class GrantClaimPolicy(IConfiguration config, TimeProvider time, I
     private long _from;
     private long _lookedUpAt;
     private long _warnedAt;
+    private readonly SemaphoreSlim _gate = new(1, 1);
 
     public bool Required => string.Equals(config[DeviceGrants.ModeKey], "required", StringComparison.OrdinalIgnoreCase);
 
     public async Task SawAsync(ClaimsPrincipal user, AppDbContext db)
     {
         if (!Required || Volatile.Read(ref _from) != 0 || IssuedAt(user) is not { } issued) return;
-        var stored = await StoredAsync(db);
-        if (stored is null)
+        // the first requests after a start arrive together: one writes the row and the rest wait for its answer,
+        // because every write that loses is a failed statement in the error log
+        await _gate.WaitAsync();
+        try
         {
-            db.AppSettings.Add(new AppSetting { Key = SeenKey, Value = issued.ToString(CultureInfo.InvariantCulture) });
-            try
+            if (Volatile.Read(ref _from) != 0) return;
+            var stored = await StoredAsync(db);
+            if (stored is null)
             {
-                await db.SaveChangesAsync();
+                db.AppSettings.Add(new AppSetting { Key = SeenKey, Value = issued.ToString(CultureInfo.InvariantCulture) });
+                try
+                {
+                    await db.SaveChangesAsync();
+                }
+                catch (DbUpdateException)
+                {
+                    // another instance of the api wrote it first: one row wins and both mean the same moment
+                    db.ChangeTracker.Clear();
+                    stored = await StoredAsync(db);
+                }
             }
-            catch (DbUpdateException)
-            {
-                // two first requests at once: one row wins and both mean the same moment
-                db.ChangeTracker.Clear();
-                stored = await StoredAsync(db);
-            }
+            Volatile.Write(ref _from, stored ?? issued);
         }
-        Volatile.Write(ref _from, stored ?? issued);
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     public async Task<bool> RefusesAsync(ClaimsPrincipal user, AppDbContext db)
