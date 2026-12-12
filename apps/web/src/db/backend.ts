@@ -113,7 +113,18 @@ export class DexieBackend implements StorageBackend {
   }
 
   async spaceIdsOf(entity: SpaceScopedEntity) {
-    return (await this.db.tableFor(entity).orderBy('spaceId').uniqueKeys()) as string[];
+    // one step per space, never a unique cursor: WebKit's 18 line fails to open one over an index that holds no rows,
+    // which ended every sync round on an iPhone
+    const table = this.db.tableFor(entity);
+    const ids: string[] = [];
+    await this.db.transaction('r', table, async () => {
+      let [next] = await table.orderBy('spaceId').limit(1).keys();
+      while (next !== undefined) {
+        ids.push(next as string);
+        [next] = await table.where('spaceId').above(next).limit(1).keys();
+      }
+    });
+    return ids;
   }
 
   async put(entity: EntityName, row: Record<string, unknown> & { id: string }) {
