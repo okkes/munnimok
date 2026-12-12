@@ -417,6 +417,32 @@ describe('SyncEngine', () => {
     off();
   });
 
+  it('a round that fails in the device’s own store is told apart from a server that failed', async () => {
+    let w = 1_000_000;
+    const a = device('devA', () => ++w, server);
+    dbs.push(a.db);
+    await a.repo.upsert('space', 's1', 's1', { name: 'Home', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await a.engine.syncAll();
+    expect(a.engine.failedOnDevice()).toBe(false);
+    vi.mocked(reportError).mockClear();
+
+    vi.spyOn(a.storeBackend, 'spaceIdsOf').mockRejectedValueOnce(new DOMException('Unable to open cursor', 'UnknownError'));
+    await a.engine.syncAll();
+    expect(a.engine.getStatus()).toBe('error');
+    expect(a.engine.failedOnDevice()).toBe(true);
+    expect(reportError).toHaveBeenCalledTimes(1);
+
+    server.pullStatus = 500;
+    await a.engine.syncAll();
+    expect(a.engine.getStatus()).toBe('error');
+    expect(a.engine.failedOnDevice()).toBe(false);
+
+    server.pullStatus = null;
+    await a.engine.syncAll();
+    expect(a.engine.getStatus()).toBe('idle');
+    expect(a.engine.failedOnDevice()).toBe(false);
+  });
+
   it('#569: a round asks every space’s head at once and pulls only the spaces that moved', async () => {
     let wa = 1_000_000;
     let wb = 2_000_000;

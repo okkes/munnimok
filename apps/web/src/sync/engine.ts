@@ -294,6 +294,7 @@ export class SyncEngine {
       await measure('sync.handshake', () => getApiCapabilities(), undefined, { parent: round });
       if (getProtocolIssue()) {
         this.lastError = `protocol mismatch: ${getProtocolIssue()}`;
+        this.faultHere = false;
         this.setStatus('error');
         return;
       }
@@ -320,6 +321,7 @@ export class SyncEngine {
       if (firstError) throw firstError;
       await this.store.metaPut(LAST_SYNC_KEY, Date.now());
       this.roundOk = true;
+      this.faultHere = false;
       this.setStatus('idle');
     } catch (err) {
       this.settleFailure(err);
@@ -334,6 +336,13 @@ export class SyncEngine {
     return this.roundOk;
   }
 
+  private faultHere = false;
+
+  /** the last round ended on this device's own code or store: neither the network nor an answer of the server stopped it */
+  failedOnDevice(): boolean {
+    return this.faultHere;
+  }
+
   // offline (a fetch TypeError) is the next tick's business; a 429 or a gateway 502/503/504 is waited out (#569)
   // a breadcrumb, never an event; 401/403 are identity states the auth path reports itself; only a real fault reports
   private settleFailure(err: unknown): void {
@@ -341,6 +350,8 @@ export class SyncEngine {
     const offline = isLostConnection(err); // a fetch that failed, or one that ran into its time limit
     const authState = err instanceof SyncHttpError && (err.status === 401 || err.status === 403);
     const transient = isTransient(err);
+    // set before the status goes out: the banner reads it there
+    this.faultHere = !offline && !(err instanceof SyncHttpError);
     if (transient) this.pause(err.retryAfterMs ?? DEFAULT_PAUSE_MS);
     else if (!offline && !authState) reportError('sync', err);
     // a 401 is the session's business: the banner names an expired session, and a request sent before the post-sign-in token
