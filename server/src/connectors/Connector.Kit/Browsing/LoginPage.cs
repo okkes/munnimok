@@ -213,7 +213,11 @@ public sealed class PlaywrightLoginPage : ILoginPage
             if (ControlPick.Choose(search, await FactsAsync(search).ConfigureAwait(false)) is { } pick
                 && await ElementAsync(search.Selectors[pick.Selector], pick.Nth).ConfigureAwait(false) is { } target)
             {
-                await target.ClickAsync(new() { Timeout = timeoutMs }).ConfigureAwait(false);
+                // the press alone: waited for inside the window, a shop that took longer than it to answer failed a press
+                // that had landed. The page it asks for comes in its own time and the caller's next wait is for it
+#pragma warning disable CS0612, S1874 // marked obsolete only because not waiting becomes the library's default
+                await target.ClickAsync(new() { Timeout = timeoutMs, NoWaitAfter = true }).ConfigureAwait(false);
+#pragma warning restore CS0612, S1874
                 return true;
             }
 
