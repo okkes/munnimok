@@ -18,14 +18,29 @@ export const activeStoreBackend = (): ActiveStoreBackend => activeBackend;
 export const encryptedStoreEnabled = (): boolean =>
   isNativeApp() && sqliteAvailable() && localStorage.getItem(FLAG_KEY) !== '0';
 
-export async function openStorageBackend(name: string): Promise<StorageBackend> {
+const loadEncryptedStore = () => Promise.all([import('./capacitorSql'), import('./sqlBackend')]);
+
+const CODE_LOAD_PAUSE_MS = 200;
+const CODE_LOAD_ATTEMPTS = 3;
+
+// the store's code is a file of its own, and a web view now and then fails to hand one over at start; asked again it
+// arrives (WebKit fetches it anew). The fallback is for good, so one hiccup must not be what decides it
+async function loaded<T>(load: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await load();
+    } catch (err) {
+      if (attempt >= CODE_LOAD_ATTEMPTS) throw err;
+      await new Promise((resolve) => setTimeout(resolve, CODE_LOAD_PAUSE_MS));
+    }
+  }
+}
+
+export async function openStorageBackend(name: string, load: typeof loadEncryptedStore = loadEncryptedStore): Promise<StorageBackend> {
   if (encryptedStoreEnabled()) {
     // never brick the app on the encrypted path: a plugin config error once left the shell stuck on connecting until reinstall
     try {
-      const [{ openEncryptedExecutor }, { SqlStorageBackend, initSqlSchema }] = await Promise.all([
-        import('./capacitorSql'),
-        import('./sqlBackend'),
-      ]);
+      const [{ openEncryptedExecutor }, { SqlStorageBackend, initSqlSchema }] = await loaded(load);
       const executor = await openEncryptedExecutor(name);
       await initSqlSchema(executor);
       const backend = new SqlStorageBackend(executor);

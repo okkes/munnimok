@@ -60,6 +60,36 @@ describe('E4: native always opens the encrypted store', () => {
   });
 });
 
+describe('the encrypted store\'s code', () => {
+  beforeEach(async () => {
+    localStorage.clear();
+    await wipeIndexedDb();
+  });
+  afterEach(() => setPlugin(undefined));
+
+  const realCode = () => Promise.all([import('./capacitorSql'), import('./sqlBackend')]);
+
+  it('failing to load once is asked again: the phone keeps its encrypted store', async () => {
+    setPlugin(makePlugin());
+    const load = vi.fn(realCode).mockRejectedValueOnce(new TypeError('Importing a module script failed.'));
+    const backend = await openStorageBackend('munni_hiccup', load);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(activeStoreBackend()).toBe('sqlcipher');
+    expect(localStorage.getItem(FLAG_KEY)).toBeNull();
+    backend.close();
+  });
+
+  it('that never loads leaves the app on the fallback store', async () => {
+    setPlugin(makePlugin());
+    const load = vi.fn(realCode).mockRejectedValue(new TypeError('Importing a module script failed.'));
+    const backend = await openStorageBackend('munni_nocode', load);
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(activeStoreBackend()).toBe('dexie');
+    expect(localStorage.getItem(FLAG_KEY)).toBe('0');
+    backend.close();
+  });
+});
+
 describe('#363: the identity wipe', () => {
   it('removes the database even while another handle still holds it open, and says so when it could not', async () => {
     const name = `munni_wipe_${Math.random().toString(36).slice(2)}`;
