@@ -166,7 +166,14 @@ function DeviceRowText({ device, label, mine }: Readonly<Pick<RowProps, 'device'
         {myBrowser && <span data-testid="device-browser">{myBrowser} · </span>}
         {device.revoked ? t('devices.revoked') : t('devices.seen', { when: fmtTimeAgo(device.lastSeenAt, lang) })}
         {/* #685: twins of one phone tell apart by when each came: the newest is the app as it is installed now */}
-        {!device.revoked && <span data-testid={`device-since-${device.id}`}> · {t('devices.since', { date: fmtConnected(device.createdAt, lang) })}</span>}
+        {!device.revoked && (
+          <>
+            {' · '}
+            <span className="whitespace-nowrap" data-testid={`device-since-${device.id}`}>
+              {t('devices.since', { date: fmtConnected(device.createdAt, lang) })}
+            </span>
+          </>
+        )}
       </span>
     </span>
   );
