@@ -2657,6 +2657,7 @@ export const en = {
   'receipt.dup.askBody': 'A receipt from {shop} of {date} for {amount} is already kept. Is this the same receipt? Two equal purchases on one day look alike — keep both if you bought twice.',
   'receipt.dup.same': 'Same receipt',
   'receipt.dup.both': 'Keep both',
+  'receipt.dup.look': 'Look at that receipt',
   'receipt.dup.replaceBody': 'You scanned this receipt before, and this reading is better. Its picture and lines can take the place of the old ones — corrections you made by hand to them go too.',
   'receipt.dup.keepOld': 'Keep the old reading',
   'receipt.dup.sameNote': 'Already scanned: this is the receipt you kept before. The new picture was not kept.',

@@ -2659,6 +2659,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'receipt.dup.askBody': 'Er is al een bonnetje van {shop} van {date} voor {amount}. Is dit hetzelfde bonnetje? Twee gelijke aankopen op één dag lijken op elkaar — bewaar ze allebei als je twee keer kocht.',
   'receipt.dup.same': 'Hetzelfde bonnetje',
   'receipt.dup.both': 'Allebei bewaren',
+  'receipt.dup.look': 'Bekijk die bon',
   'receipt.dup.replaceBody': 'Je scande dit bonnetje al eerder, en deze lezing is beter. De foto en de regels kunnen de oude vervangen — wat je er met de hand aan verbeterde verdwijnt ook.',
   'receipt.dup.keepOld': 'Oude lezing houden',
   'receipt.dup.sameNote': 'Al gescand: dit is het bonnetje dat je al bewaarde. De nieuwe foto is niet bewaard.',
