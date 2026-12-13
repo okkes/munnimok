@@ -12,8 +12,8 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
-    version: '5.37.1',
-    date: '2026-12-12',
+    version: '5.38.0',
+    date: '2026-12-13',
     items: [
       {
         en: 'On an iPhone, iPad or Mac with Safari 18 or older (iOS 18 and before), a sync never finished since the last update and munni kept saying it was offline. That is fixed. Your changes were kept all along; nothing needs to be done again.',
@@ -24,6 +24,21 @@ export const WHATS_NEW: WhatsNewEntry[] = [
         en: 'If syncing ever stops because of a fault in the app on your device, munni now says so, instead of “munni isn’t available right now”. Such a fault is reported to us by itself.',
         nl: 'Stopt het synchroniseren ooit door een fout in de app op je apparaat, dan zegt munni dat nu ook, in plaats van “munni is momenteel niet beschikbaar”. Zo’n fout wordt vanzelf aan ons gemeld.',
         tr: 'Eşitleme bir gün cihazındaki uygulamada oluşan bir hata yüzünden durursa, munni artık “munni şu anda kullanılamıyor” demek yerine bunu söylüyor. Böyle bir hata bize kendiliğinden bildirilir.',
+      },
+      {
+        en: 'Global settings → Devices has “Start this device afresh”: it empties munni’s copy on that one device and fetches everything from the server again, after checking that nothing made there would be lost. You stay signed in, and the banner about a fault on your device leads there.',
+        nl: 'Algemene instellingen → Apparaten heeft “Dit apparaat opnieuw laten beginnen”: het leegt de kopie van munni op dat ene apparaat en haalt alles opnieuw van de server, nadat is nagekeken dat er niets verloren gaat van wat daar is gemaakt. Je blijft aangemeld, en de melding over een fout op je apparaat brengt je erheen.',
+        tr: 'Genel ayarlar → Cihazlar’da “Bu cihazı baştan başlat” var: orada yapılan hiçbir şeyin kaybolmayacağını kontrol ettikten sonra munni’nin o tek cihazdaki kopyasını boşaltır ve her şeyi sunucudan yeniden getirir. Oturumun açık kalır; cihazındaki bir hatayla ilgili bildirim de seni oraya götürür.',
+      },
+      {
+        en: 'The phone app: a phone that once could not open its encrypted store and went on with a spare one now moves back by itself at a later start. It keeps its spare copy until the encrypted one has synced, and tries again later when the move does not work at once.',
+        nl: 'De telefoon-app: een telefoon die zijn versleutelde opslag ooit niet kon openen en met een reserve verderging, gaat nu bij een latere start vanzelf terug. De reservekopie blijft bewaard tot de versleutelde heeft gesynchroniseerd, en lukt het niet meteen, dan probeert de telefoon het later opnieuw.',
+        tr: 'Telefon uygulaması: şifreli deposunu bir kez açamayıp yedek bir depoyla devam eden telefon, artık sonraki bir açılışta kendiliğinden geri döner. Şifreli depo eşitlenene kadar yedek kopyasını saklar; taşıma hemen olmazsa daha sonra yeniden dener.',
+      },
+      {
+        en: 'Categorise by receipt has a new sheet. Tick the lines and tap Change category; one pill on top says how much of the payment is left, or that it is fully categorised. Nothing changes on the payment until you tap Apply to transaction, and leaving with changes you did not apply asks first.',
+        nl: 'Categoriseer per bonregel heeft een nieuw venster. Vink de regels aan en tik op Categorie wijzigen; één label bovenaan zegt hoeveel van de betaling nog over is, of dat alles is gecategoriseerd. Aan de betaling verandert niets tot je op Toepassen op transactie tikt, en weggaan met wijzigingen die je niet hebt toegepast vraagt het eerst.',
+        tr: 'Fişe göre kategorile’nin yeni bir penceresi var. Satırları işaretle ve Kategoriyi değiştir’e dokun; üstteki tek etiket ödemenin ne kadarının kaldığını ya da tamamının kategorilendiğini söyler. İşleme uygula’ya dokunana kadar ödemede hiçbir şey değişmez; uygulamadığın değişikliklerle çıkarken de önce sorulur.',
       },
     ],
   },
