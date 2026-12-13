@@ -2098,6 +2098,8 @@ describe('reimbursements on the review card', () => {
 
     fireEvent.click(screen.getByTestId('review-reimb-row'));
     expect((await screen.findByTestId('reimb-link-anchor', {}, { timeout: 5000 })).textContent).toContain('TEAMLUNCH');
+    // #744: the row being linked names its day too
+    expect(screen.getByTestId('reimb-link-anchor').textContent).toContain('1 Mar 2020');
     expect(screen.getByTestId('screen-review').className).toContain('hidden');
     fireEvent.click(screen.getByTestId('reimb-link-back'));
     await waitFor(() => expect(screen.queryByTestId('screen-reimb-link')).toBeNull(), { timeout: 5000 });
