@@ -26,7 +26,7 @@ import { Sheet } from '@/ui/Sheet';
 import { sourceKeyFor, sourceParamsFor } from './AttachSheet';
 import { AccountTypeRow } from './AccountTypeRow';
 import { isLiability, manualBalanceDate, typeDef } from './accountTypes';
-import { isCustomCadence, LoanCadenceControl, NoFixedPaymentToggle, offersNoPlan, parsedDueDay } from './LoanCadenceControl';
+import { isCustomCadence, LoanCadenceControl, offersNoPlan, parsedDueDay } from './LoanCadenceControl';
 import { DecimalInput } from '@/ui/DecimalInput';
 
 /** an emptied field must clear the row (null): undefined would drop from the op and leave the stale value */
@@ -260,7 +260,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
 
   return (
     <>
-      <Sheet open={!!account} onOpenChange={(open) => !open && onClose()} title={t('acct.editAccount')} size={liability ? 'tall' : 'form'} dirty={dirty}>
+      <Sheet open={!!account} onOpenChange={(open) => !open && onClose()} title={t('acct.editAccount')} size={liability ? 'long' : 'form'} dirty={dirty}>
         <div className="flex flex-col gap-3 pt-1">
           <div className="m-cap px-1">{t('acct.sectionBasics')}</div>
           <label className="text-[12px] text-ink-3">
@@ -369,10 +369,20 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                   />
                 </label>
               </div>
-              {noPlanOffered && <NoFixedPaymentToggle checked={noPlan} onChange={setNoPlan} testId="acctedit-no-plan" />}
-              {!whenever && (
-                <div className="flex gap-2">
-                  <label className="min-w-0 flex-[2] text-[12px] text-ink-3">
+              {/* #377: the due day is asked after the rhythm (inside the control), like recurring */}
+              <LoanCadenceControl
+                value={{ every: payEvery, everyN: payEveryN }}
+                custom={payCustom}
+                onChange={(next, isCustom) => {
+                  setPayEvery(next.every);
+                  setPayEveryN(next.everyN);
+                  setPayCustom(isCustom);
+                }}
+                offersFlexible={noPlanOffered}
+                flexible={noPlan}
+                onFlexible={setNoPlan}
+                amount={
+                  <label className="text-[12px] text-ink-3">
                     {t('debts.payment')}
                     <DecimalInput
                       data-testid="acctedit-payment"
@@ -382,8 +392,11 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                       className="mt-1 h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
                     />
                   </label>
-                </div>
-              )}
+                }
+                dueDay={payDay}
+                onDueDay={setPayDay}
+                testIdPrefix="acctedit"
+              />
               {/* #413: how much the debt weighs on the person — the planner's tsunami order pays the heaviest first */}
               <div className="text-[12px] text-ink-3">
                 {t('debtplan.stress')}
@@ -395,21 +408,6 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                   ))}
                 </div>
               </div>
-              {/* #377: the due day is asked after the rhythm (inside the control), like recurring */}
-              {!whenever && (
-                <LoanCadenceControl
-                  value={{ every: payEvery, everyN: payEveryN }}
-                  custom={payCustom}
-                  onChange={(next, isCustom) => {
-                    setPayEvery(next.every);
-                    setPayEveryN(next.everyN);
-                    setPayCustom(isCustom);
-                  }}
-                  dueDay={payDay}
-                  onDueDay={setPayDay}
-                  testIdPrefix="acctedit"
-                />
-              )}
               <textarea
                 data-testid="acctedit-note"
                 value={note}

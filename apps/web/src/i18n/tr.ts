@@ -2111,6 +2111,8 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'debts.apr': 'Faiz % / yıl',
   'debts.aprShort': 'faiz',
   'debts.payment': 'Ödeme tutarı',
+  'debts.rhythm': 'Geri ödeme',
+  'debts.everyFlexible': 'Esnek',
   'debts.noFixedPaymentOption': 'Sabit ödeme yok — ne zaman olursa geri ödenir',
   'debts.noFixedPayment': 'Sabit ödeme yok',
   'debts.noFixedPaymentDetail': 'Sabit ödeme yok · ne zaman olursa geri ödenir',
