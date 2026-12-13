@@ -540,9 +540,16 @@ public sealed record AmazonOptions
 
     public int LoginSettleSeconds { get; init; } = 240;
 
-    // a submit that left answers within this, so the typed password still in its field after it means nothing was sent;
-    // short, as the click that did not take once cost a four-minute wait
+    // the typed password still in its field after this, with no request for a new document either, means nothing was
+    // sent; short, as the click that did not take once cost a four-minute wait
     public int SubmitTakesSeconds { get; init; } = 10;
+
+    // how long a sign-in request that did leave may stay without an answer; past it the shop is not answering
+    public int AnswerWaitSeconds { get; init; } = 90;
+
+    // a press waits this long at most for the step to finish loading: a form pressed while its scripts still load can
+    // leave without what they add to it
+    public int PageLoadedMs { get; init; } = 10_000;
 
     public int RedirectPollSeconds { get; init; } = 5;
 

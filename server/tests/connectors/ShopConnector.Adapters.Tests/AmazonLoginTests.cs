@@ -604,38 +604,175 @@ public sealed class AmazonLoginTests
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), $"took {clock.Elapsed}");
     }
 
-    /// asserted whole: the next failure on the live step is read from this sentence, so every part of it is the contract
+    private const string DrawnOnThePasswordStep =
+        "last path was '/ax/claim'; drawn controls: "
+        + "input[type=submit][aria-labelledby=auth-passkey-signin-button-announce] in form auth-password-form, "
+        + "input[type=password]#ap_password[name=password] in form auth-password-form (filled), "
+        + "input[type=submit][aria-labelledby=auth-signin-button-announce] in form auth-password-form";
+
+    private const string NothingLeftThePage =
+        "on the wire since the press: no document was asked for; 0 other request(s), 0 unanswered, 0 failed; "
+        + "frames: none; script errors: 0";
+
+    private static PageTraffic Posted(DocumentAnswer answer, TimeSpan took, int? status = null, string? failure = null) =>
+        new() { Documents = [new DocumentCall("POST", "/ax/claim", answer, status, failure, took)] };
+
     [Fact]
-    public async Task Nothing_taking_fails_in_seconds_naming_the_drawn_controls_and_never_a_value_or_a_text()
+    public async Task A_press_that_does_not_take_goes_to_the_person_in_the_live_view_once_the_password_left_the_page()
     {
         var page = ToPasswordStep();
-        using var ctx = Shopper();
+        string? fieldWhenStreamed = null;
+        using var ctx = Shopper(_ =>
+        {
+            fieldWhenStreamed = page.ValueOf("#ap_password");
+            page.SignIn();
+            return string.Empty;
+        });
+
         var (adapter, clock, waiter) = Clocked();
+
+        await adapter.LoginAsync(ctx, page, waiter, CancellationToken.None);
+
+        Assert.Equal(ChallengeType.LiveView, Assert.Single(ctx.Asked).Type);
+        Assert.Equal(string.Empty, fieldWhenStreamed);
+
+        // one Enter, never a third press of anything, and the person is asked within half a minute
+        Assert.Single(page.Pressed, p => p.StartsWith("enter", StringComparison.Ordinal));
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(40), $"took {clock.Elapsed}");
+    }
+
+    /// asserted whole: the next failure on the live step is read from this sentence, so every part of it is the contract
+    [Fact]
+    public async Task What_the_stalled_step_drew_and_sent_is_in_the_runs_record_even_when_the_person_then_signs_in()
+    {
+        var page = ToPasswordStep();
+        using var ctx = Shopper(_ =>
+        {
+            page.SignIn();
+            return string.Empty;
+        });
+
+        var (adapter, _, waiter) = Clocked();
+
+        await adapter.LoginAsync(ctx, page, waiter, CancellationToken.None);
+
+        var note = Assert.Single(ctx.Notes);
+        Assert.Equal(
+            "amazon-nl: the sign-in press did not take: the password stayed in its field; "
+            + DrawnOnThePasswordStep + "; " + NothingLeftThePage + "; the step went to the person in the live view",
+            note);
+
+        foreach (var never in new[] { Address, Secret, "Inloggen", "Wijzigen", "toegangssleutel", "arb", "www.", "?" })
+        {
+            Assert.DoesNotContain(never, note, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public async Task A_stalled_step_nobody_finishes_is_munnis_to_repair_and_says_what_it_drew()
+    {
+        var page = ToPasswordStep();
+        using var ctx = new FakeJobContext
+        {
+            Inputs = new Dictionary<string, string>(StringComparer.Ordinal) { ["username"] = Address, ["password"] = Secret },
+            AnswersNothing = true,
+        };
+
+        var (adapter, _, waiter) = Clocked();
 
         var error = await Assert.ThrowsAsync<ConnectorException>(
             () => adapter.LoginAsync(ctx, page, waiter, CancellationToken.None));
 
         Assert.Equal(ErrorCode.ProviderChanged, error.Code);
         Assert.Equal(
-            "amazon-nl: the sign-in neither reached the order list nor stated an error; "
-            + "the password stayed in its field after the submit and after one Enter in it, so nothing was sent; "
-            + "last path was '/ax/claim'; drawn controls: "
-            + "input[type=submit][aria-labelledby=auth-passkey-signin-button-announce] in form auth-password-form, "
-            + "input[type=password]#ap_password[name=password] in form auth-password-form (filled), "
-            + "input[type=submit][aria-labelledby=auth-signin-button-announce] in form auth-password-form",
+            "amazon-nl: the sign-in press did not take: the password stayed in its field, "
+            + "and the person did not finish it in the live view; " + DrawnOnThePasswordStep + "; " + NothingLeftThePage,
             error.Detail);
-
-        foreach (var never in new[] { Address, Secret, "Inloggen", "Wijzigen", "toegangssleutel", "arb", "www.", "?" })
-        {
-            Assert.DoesNotContain(never, error.Detail, StringComparison.OrdinalIgnoreCase);
-        }
-
-        // one Enter, never a third press of anything, and minutes earlier than the settle budget
-        Assert.Single(page.Pressed, p => p.StartsWith("enter", StringComparison.Ordinal));
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), $"took {clock.Elapsed}");
 
         // the photograph of the failed page is only possible once the password left it
         Assert.Equal(string.Empty, page.ValueOf("#ap_password"));
+        // the ask is ended, or the shutter and the browser would stay taken after the run failed
+        Assert.True(Assert.Single(ctx.AskTokens).IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task A_sign_in_whose_answer_is_still_on_its_way_is_waited_for_and_never_pressed_again()
+    {
+        var (adapter, clock, waiter) = Clocked();
+        var lands = TimeSpan.FromSeconds(40);
+        var page = ToPasswordStep()
+            .Wire(() => clock.Elapsed < lands
+                ? Posted(DocumentAnswer.Unanswered, clock.Elapsed)
+                : Posted(DocumentAnswer.Answered, lands, 200))
+            .Later(() => clock.Elapsed >= lands, p => p.SignIn());
+
+        using var ctx = Shopper();
+
+        await adapter.LoginAsync(ctx, page, waiter, CancellationToken.None);
+
+        Assert.Single(page.Pressed, p => p.Contains("auth-signin-button-announce", StringComparison.Ordinal));
+        Assert.DoesNotContain(page.Pressed, p => p.StartsWith("enter", StringComparison.Ordinal));
+        Assert.Empty(ctx.Asked);
+
+        Assert.Equal(
+            "amazon-nl: signed in; on the wire since the press: documents: POST /ax/claim answered 200 after 40.0s; "
+            + "0 other request(s), 0 unanswered, 0 failed; frames: none; script errors: 0",
+            Assert.Single(ctx.Notes));
+    }
+
+    [Fact]
+    public async Task A_sign_in_the_shop_never_answers_ends_as_the_shop_not_answering_well_before_the_settle_budget()
+    {
+        var (adapter, clock, waiter) = Clocked();
+        var page = ToPasswordStep().Wire(() => Posted(DocumentAnswer.Unanswered, clock.Elapsed));
+        using var ctx = Shopper();
+
+        var error = await Assert.ThrowsAsync<ConnectorException>(
+            () => adapter.LoginAsync(ctx, page, waiter, CancellationToken.None));
+
+        Assert.Equal(ErrorCode.ProviderUnavailable, error.Code);
+        Assert.StartsWith("amazon-nl: the sign-in was sent and the shop gave no answer within 90s; last path was", error.Detail, StringComparison.Ordinal);
+        Assert.Contains("documents: POST /ax/claim unanswered for", error.Detail, StringComparison.Ordinal);
+
+        Assert.DoesNotContain(page.Pressed, p => p.StartsWith("enter", StringComparison.Ordinal));
+        Assert.Empty(ctx.Asked);
+        Assert.InRange(clock.Elapsed, TimeSpan.FromSeconds(Options.AnswerWaitSeconds), TimeSpan.FromSeconds(Options.LoginSettleSeconds / 2));
+        Assert.Equal(string.Empty, page.ValueOf("#ap_password"));
+    }
+
+    [Theory]
+    [InlineData(DocumentAnswer.Answered, 204, null)]
+    [InlineData(DocumentAnswer.Failed, null, "net::ERR_CONNECTION_RESET")]
+    public async Task A_press_that_did_leave_the_page_is_never_followed_by_an_Enter(DocumentAnswer answer, int? status, string? failure)
+    {
+        // the step still stands with the password in it, but the request went out: a second one could lock the account
+        var page = ToPasswordStep().Wire(() => Posted(answer, TimeSpan.FromSeconds(2), status, failure));
+        using var ctx = Shopper(_ =>
+        {
+            page.SignIn();
+            return string.Empty;
+        });
+
+        var (adapter, _, waiter) = Clocked();
+
+        await adapter.LoginAsync(ctx, page, waiter, CancellationToken.None);
+
+        Assert.DoesNotContain(page.Pressed, p => p.StartsWith("enter", StringComparison.Ordinal));
+        Assert.Equal(ChallengeType.LiveView, Assert.Single(ctx.Asked).Type);
+    }
+
+    [Fact]
+    public async Task The_sign_in_is_pressed_on_a_page_that_finished_loading_and_the_wire_is_watched_from_before_the_press()
+    {
+        var page = ToPasswordStep().OnPress(SignInPress, p => p.SignIn());
+        using var ctx = Shopper();
+        var (adapter, _, waiter) = Clocked();
+
+        await adapter.LoginAsync(ctx, page, waiter, CancellationToken.None);
+
+        // the continue's click, then for the sign-in: loaded, watched, pressed
+        string[] order = ["click", "loaded", "watch", "click"];
+        Assert.Equal(order, page.Calls.Where(call => call is "click" or "loaded" or "watch" or "enter"));
     }
 
     [Fact]
