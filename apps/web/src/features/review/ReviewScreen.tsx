@@ -53,6 +53,7 @@ import { loanOwedOf, overpaidByPayment, wouldOverpayCents } from '@/application/
 import { useData } from '@/app/data';
 import { logActivity } from '@/application/activity';
 import { pairWithExistingRow, releasePeerLeg } from '@/application/counterPair';
+import { clearCounterPayments, clearCounterRow, showsFundedPurchases } from '@/domain/counterMatch';
 import { CatSaid } from '@/features/categories/CatSaid';
 import { catParts, useCategories } from '@/features/categories/useCategories';
 import { fmtCents } from '@/lib/money';
@@ -375,6 +376,8 @@ async function writeConfirmation(args: {
   pairPeerId?: string;
   /** a stored pair released on the card: the row forgets its peer; the peer leg was released beforehand */
   releasePeer?: boolean;
+  /** #745: a similar row's own plain other side, by row id — it rides that row's write like the card's does */
+  bulkPeers?: ReadonlyMap<string, string>;
 }): Promise<void> {
   const { draft } = args;
   // cleared fields on a tx that had them need an explicit null; a landed split always writes cats null so the
@@ -398,7 +401,36 @@ async function writeConfirmation(args: {
     ...(args.note !== undefined ? { notes: args.note } : {}),
   }, null); // confirm logs its own richer 'review' line (with bulk count)
   for (const item of args.bulk) {
-    await args.transform(item, bulkFieldsFor(item, draft, args.recurringId, args.eventId, args.note), null);
+    const fields = bulkFieldsFor(item, draft, args.recurringId, args.eventId, args.note);
+    await args.transform(item, { ...fields, ...peerWriteFor(args.bulkPeers?.get(item.id), false) }, null);
+  }
+}
+
+/** #745: without a pick of the person's own, each similar row takes its own plain other side along — on a wallet's
+ *  feed only, where a payment of the same amount is the other side */
+function bulkCounterPeers(args: {
+  picked: boolean;
+  walletFeed: boolean;
+  counterAcct: { id: string; type: AccountType } | undefined;
+  rows: SpaceTx[] | undefined;
+  bulk: SpaceTx[];
+  cardPeerId: string | undefined;
+}): Map<string, string> {
+  const { counterAcct } = args;
+  if (args.picked || !args.walletFeed || !counterAcct || counterAcct.type === 'funding') return new Map();
+  const taken = args.cardPeerId ? [args.cardPeerId] : [];
+  return clearCounterPayments(args.rows ?? [], counterAcct.id, args.bulk, taken);
+}
+
+async function pairBulkPeers(
+  deps: { store: ReturnType<typeof useData>['store']; repo: ReturnType<typeof useData>['repo']; spaceId: string },
+  bulk: readonly SpaceTx[],
+  peers: ReadonlyMap<string, string>,
+  rows: SpaceTx[] | undefined,
+): Promise<void> {
+  for (const item of bulk) {
+    const peerId = peers.get(item.id);
+    if (peerId) await pairWithExistingRow(deps.store, deps.repo, deps.spaceId, item, peerId, rows);
   }
 }
 
@@ -1820,6 +1852,8 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
   const [pickedPeer, setPickedPeer] = useState<{ txId: string; linkedId: string } | null>(null);
   // the create/wait door on a STORED pair means release it: the card shows the default again until confirm
   const [releaseStored, setReleaseStored] = useState(false);
+  // #745: the counter account for which the person said "not that one" (a door of the picker): nothing is linked by itself there
+  const [autoPeerOffFor, setAutoPeerOffFor] = useState<string | null>(null);
   const [pickWarn, setPickWarn] = useState<{ n: number; stage: () => void } | null>(null);
   const [counterTxOpen, setCounterTxOpen] = useState(false);
   // user edits live here, only Confirm writes; null = untouched, follow tx + prediction live
@@ -1947,12 +1981,21 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
   // #693: every row of the loan, as its page reads them — one borrowed before the space's start is still owed
   const loanRows = useSpaceHistoryTransactions(isLoanCounter);
   const counterBankFed = (counterAcct?.source ?? 'manual') !== 'manual';
+  const walletFeed = useMemo(() => !!counterAcct && !!allTxs && showsFundedPurchases(allTxs, counterAcct), [counterAcct, allTxs]);
+  // #745: a counter row that is plainly this row's other side is linked without asking, shown on the card like a pick.
+  // Unlike the person's own pick it is not specific to this card: the similar rows find theirs the same way
+  const autoPeerId = useMemo(() => {
+    if (pickedPeer || tx.transferPeerId || !allTxs || !counterAcct || counterAcct.type === 'funding') return undefined;
+    // a split's parts carry their own counterparties: the row itself has no other side
+    if (autoPeerOffFor === counterAcct.id || multiPartSplits(draft)) return undefined;
+    return clearCounterRow(allTxs, counterAcct.id, tx, walletFeed)?.id;
+  }, [pickedPeer, tx, allTxs, counterAcct, autoPeerOffFor, draft, walletFeed]);
   const peerFaceRow = useMemo(
     () => {
-      const standingPeerId = pickedPeer?.txId ?? (releaseStored ? undefined : tx.transferPeerId);
+      const standingPeerId = pickedPeer?.txId ?? (releaseStored ? undefined : tx.transferPeerId) ?? autoPeerId;
       return standingPeerId ? allTxs?.find((r) => r.id === standingPeerId) : undefined;
     },
-    [tx.transferPeerId, pickedPeer, releaseStored, allTxs],
+    [tx.transferPeerId, pickedPeer, releaseStored, allTxs, autoPeerId],
   );
   const counterTxRow = counterTxDescriptor(tx, counterAcct, peerFaceRow, counterBankFed, lang, t, () => setCounterTxOpen(true));
   const activeEvents = useMemo(() => (events ?? []).filter((e) => e.archived !== 1), [events]);
@@ -2197,6 +2240,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
       // the gate above guarantees every movement confirm carries its picked link (#309); a stored pair re-pointed,
       // released or orphaned lets its peer leg go first, else a stale peer keeps collapsing the pair in the list
       const { releasePeer, pairNew } = pairReleasePlan(tx, draft, pickedPeer, releaseStored);
+      const bulkPeers = bulkCounterPeers({ picked: !!pickedPeer, walletFeed, counterAcct, rows: allTxs, bulk, cardPeerId: autoPeerId });
       // the confirm's writes are one burst, so the screens refresh once when all has landed (Confirm took 3–4 s)
       await repo.batch(async () => {
         if (releasePeer) await releasePeerLeg(store, repo, spaceId, tx, allTxs);
@@ -2208,10 +2252,12 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
           note,
           bulk: pickedPeer ? [] : bulk,
           transform,
-          pairPeerId: pickedPeer?.txId,
+          pairPeerId: pickedPeer?.txId ?? autoPeerId,
           releasePeer: releasePeer && !pickedPeer,
+          bulkPeers,
         });
-        await pairReviewPicks({ store, repo, spaceId }, tx, pairNew, partPeers);
+        await pairReviewPicks({ store, repo, spaceId }, tx, pairNew ?? autoPeerId, partPeers);
+        await pairBulkPeers({ store, repo, spaceId }, bulk, bulkPeers, allTxs);
         await settleReceipt();
         await reimbs.writeStaged();
       });
@@ -2667,8 +2713,8 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
           target={{ id: counterAcct.id, name: counterAcct.name }}
           anchor={{ id: tx.id, amountCents: tx.amountCents, date: tx.date }}
           rows={allTxs ?? []}
-          onCreate={resetPickDoor(counterBankFed, false, () => { setPickedPeer(null); setReleaseStored(!!tx.transferPeerId); })}
-          onWait={resetPickDoor(counterBankFed, true, () => { setPickedPeer(null); setReleaseStored(!!tx.transferPeerId); })}
+          onCreate={resetPickDoor(counterBankFed, false, () => { setPickedPeer(null); setReleaseStored(!!tx.transferPeerId); setAutoPeerOffFor(counterAcct.id); })}
+          onWait={resetPickDoor(counterBankFed, true, () => { setPickedPeer(null); setReleaseStored(!!tx.transferPeerId); setAutoPeerOffFor(counterAcct.id); })}
           onPick={(pickedId) => {
             setReleaseStored(false);
             setPickedPeer({ txId: pickedId, linkedId: counterAcct.id });

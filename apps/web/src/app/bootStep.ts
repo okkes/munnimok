@@ -15,6 +15,13 @@ export const bootStepText = (at: BootStep): string => {
   return at.step;
 };
 
+/** what counts as movement: a step's counts. A step that only changes its name has not moved — a retry walks the steps again (#741) */
+export const bootMovement = (at: BootStep): string => {
+  if (at.step === 'spaces') return `spaces ${at.done}:${at.changes}`;
+  if (at.step === 'opening' && at.moved) return `moving ${at.moved.done}`;
+  return '';
+};
+
 export const BOOT_STEPS = ['opening', 'signin', 'server', 'spaces'] as const;
 
 export const useBootStep = create<{ at: BootStep; set: (at: BootStep) => void }>((set) => ({
