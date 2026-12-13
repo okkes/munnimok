@@ -413,3 +413,43 @@ describe('§5 niceties seam', () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe('what the phone keeps outside the app’s own storage (#685)', () => {
+  it('there is none outside the shell, or in a shell whose plugin has no store', async () => {
+    const { nativeKeep } = await import('./platform');
+    expect(nativeKeep()).toBeNull();
+    setCapacitor({ isNativePlatform: () => true, Plugins: { NativeBiometric: { isAvailable: () => Promise.resolve({}) } } });
+    expect(nativeKeep()).toBeNull();
+  });
+
+  it('reads and writes by key; a key it does not hold, a refusal and a call that never answers all read as nothing', async () => {
+    const { nativeKeep } = await import('./platform');
+    const held = new Map<string, string>();
+    const setData = vi.fn(({ key, value }: { key: string; value: string }) => {
+      held.set(key, value);
+      return Promise.resolve();
+    });
+    const getData = ({ key }: { key: string }) =>
+      held.has(key) ? Promise.resolve({ value: held.get(key) }) : Promise.reject(new Error('No data found'));
+    setCapacitor({ isNativePlatform: () => true, Plugins: { NativeBiometric: { getData, setData } } });
+    const keep = nativeKeep()!;
+    expect(await keep.read('k')).toBeNull();
+    expect(await keep.write('k', 'v1')).toBe(true);
+    expect(await keep.read('k')).toBe('v1');
+
+    vi.useFakeTimers();
+    try {
+      setCapacitor({
+        isNativePlatform: () => true,
+        Plugins: { NativeBiometric: { getData: () => new Promise(() => undefined), setData: () => Promise.reject(new Error('locked')) } },
+      });
+      const silent = nativeKeep()!;
+      const reading = silent.read('k');
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(await reading).toBeNull();
+      expect(await silent.write('k', 'v2')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

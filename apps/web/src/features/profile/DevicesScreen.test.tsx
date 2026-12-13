@@ -85,6 +85,9 @@ describe('DevicesScreen (logged-in devices)', () => {
 
     expect(screen.getByTestId('device-row-older-web').textContent).not.toContain('(2)');
     expect(screen.getByTestId(`device-row-${getDeviceId()}`).textContent).toContain('Browser (2)');
+    // #685: twins tell apart by when each was connected
+    expect(screen.getByTestId('device-since-older-web').textContent).toContain('connected 1 Jun 2026');
+    expect(screen.getByTestId(`device-since-${getDeviceId()}`).textContent).toContain('connected 5 Jul 2026');
     // only this device knows its own browser (server keeps no UA)
     expect(screen.getByTestId('device-browser').textContent).toContain('Chrome');
     expect(screen.getByTestId('device-browser').closest(`[data-testid="device-row-${getDeviceId()}"]`)).toBeTruthy();

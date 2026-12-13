@@ -847,6 +847,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'devices.sub': 'Elk apparaat dat op dit account is ingelogd. Ontkoppelen logt het apparaat meteen uit en wist munni-gegevens erop zodra het weer verbinding maakt.',
   'devices.thisDevice': 'Dit apparaat',
   'devices.seen': 'Gezien {when}',
+  'devices.since': 'gekoppeld op {date}',
   'devices.revoked': 'Ontkoppeld — wordt gewist bij de volgende verbinding',
   'devices.rename': 'Apparaat hernoemen',
   'devices.disconnect': 'Apparaat ontkoppelen',

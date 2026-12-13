@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
-import { useLang } from '@/i18n';
+import { LOCALES, useLang } from '@/i18n';
+import type { Lang } from '@/i18n';
 import { useData } from '@/app/data';
 import { logActivity } from '@/application/activity';
 import { getDeviceId } from '@/db/device';
@@ -33,6 +34,9 @@ export function browserLabel(): string | null {
   if (ua.includes('Safari/')) return 'Safari';
   return null;
 }
+
+const fmtConnected = (iso: string, lang: Lang): string =>
+  new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
 
 // this device can never be disconnected from here, and a disconnected one is already gone
 const isSelectable = (device: DeviceDto, myId: string) => device.id !== myId && !device.revoked;
@@ -161,6 +165,8 @@ function DeviceRowText({ device, label, mine }: Readonly<Pick<RowProps, 'device'
         {/* #158: only this device knows its own browser; the server has no UA */}
         {myBrowser && <span data-testid="device-browser">{myBrowser} · </span>}
         {device.revoked ? t('devices.revoked') : t('devices.seen', { when: fmtTimeAgo(device.lastSeenAt, lang) })}
+        {/* #685: twins of one phone tell apart by when each came: the newest is the app as it is installed now */}
+        {!device.revoked && <span data-testid={`device-since-${device.id}`}> · {t('devices.since', { date: fmtConnected(device.createdAt, lang) })}</span>}
       </span>
     </span>
   );
