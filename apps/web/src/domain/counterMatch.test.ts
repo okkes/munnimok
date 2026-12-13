@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { counterDuplicates, counterOpenRows, counterSameSignCandidates } from './counterMatch';
+import { clearCounterRow, counterDuplicates, counterOpenRows, counterSameSignCandidates, showsFundedPurchases } from './counterMatch';
 import type { TransactionRow } from '@/db/types';
 
 const base = (over: Partial<TransactionRow>): TransactionRow =>
@@ -103,5 +103,76 @@ describe('#237: the wallet story + the browse-all door', () => {
     expect(counterSameSignCandidates(rows, 'counter', anchor).map((row) => row.id)).toEqual(['free']);
     expect(counterOpenRows(rows, 'counter', anchor.id).map((row) => row.id)).toEqual(['free']);
     expect(counterDuplicates(rows, 'counter', { ...anchor, amountCents: 5240 }).map((row) => row.id)).toEqual(['free']);
+  });
+});
+
+describe('clearCounterRow (#745): the one row that is plainly the other side', () => {
+  // a debit at the bank that funds a wallet purchase: the wallet shows the purchase, on its own day, as a payment too
+  const debit = { id: 'debit', accountId: 'bank', amountCents: -1899, date: '2026-03-10', currency: 'EUR' };
+  const purchase = (over: Partial<TransactionRow> = {}): TransactionRow =>
+    base({ id: 'purchase', accountId: 'wallet', amountCents: -1899, date: '2026-03-08', ...over });
+  const found = (rows: TransactionRow[]) => clearCounterRow(rows, 'wallet', debit, true)?.id;
+
+  it('finds the wallet purchase of the same amount a few days before the debit', () => {
+    expect(found([purchase()])).toBe('purchase');
+  });
+
+  it('finds a transfer\'s real other leg, and prefers it to a payment that happens to cost the same', () => {
+    const leg = base({ id: 'leg', accountId: 'wallet', amountCents: 1899, date: '2026-03-10' });
+    expect(found([leg])).toBe('leg');
+    expect(found([leg, purchase()])).toBe('leg');
+  });
+
+  it('wants the amount to the cent and the days close: what the picker merely offers is not linked', () => {
+    expect(found([purchase({ amountCents: -1900 })])).toBeUndefined();
+    expect(found([purchase({ date: '2026-03-06' })])).toBeUndefined();
+    expect(found([purchase({ currency: 'USD' })])).toBeUndefined();
+  });
+
+  it('leaves it to a person when a second row fits as well — unless one is nearer in days, alone', () => {
+    expect(found([purchase(), purchase({ id: 'twice', date: '2026-03-12' })])).toBeUndefined();
+    expect(found([purchase(), purchase({ id: 'nearer', date: '2026-03-09' })])).toBe('nearer');
+  });
+
+  it('leaves it to a person when another debit on the anchor\'s side could be meant as well', () => {
+    const other = base({ id: 'other-debit', accountId: 'bank', amountCents: -1899, date: '2026-03-09' });
+    expect(found([purchase(), other])).toBeUndefined();
+    // one that found its pair, or lies further from the purchase than the anchor, is no rival
+    expect(found([purchase(), { ...other, transferPeerId: 'elsewhere' }])).toBe('purchase');
+    expect(found([purchase(), { ...other, date: '2026-03-14' }])).toBe('purchase');
+  });
+
+  it('never takes a payment while a transfer leg is near that does not fit to the cent', () => {
+    const offLeg = base({ id: 'off-leg', accountId: 'wallet', amountCents: 1910, date: '2026-03-10' });
+    expect(found([offLeg, purchase()])).toBeUndefined();
+  });
+
+  it('takes no row that is spoken for: paired, pointed at, linked elsewhere or split in parts', () => {
+    expect(found([purchase({ transferPeerId: 'p' })])).toBeUndefined();
+    expect(found([purchase({ linkedAccountId: 'somewhere' })])).toBeUndefined();
+    expect(found([purchase(), base({ id: 'pointer', accountId: 'bank', amountCents: -500, transferPeerId: 'purchase' })])).toBeUndefined();
+    const parts = [{ id: 'a', catId: 'groceries', amountCents: 1000 }, { id: 'b', catId: 'household', amountCents: 899 }];
+    expect(found([purchase({ splits: parts })])).toBeUndefined();
+  });
+
+  it('takes a payment of the same amount only on a wallet\'s feed: elsewhere money that arrives is an income row, and only that leg counts', () => {
+    const leg = base({ id: 'leg', accountId: 'wallet', amountCents: 1899, date: '2026-03-10' });
+    expect(clearCounterRow([purchase()], 'wallet', debit)).toBeUndefined();
+    expect(clearCounterRow([purchase(), leg], 'wallet', debit)?.id).toBe('leg');
+  });
+
+  it('knows a wallet by its name, or by a same-sign pair the person linked there before', () => {
+    expect(showsFundedPurchases([], { id: 'wallet', name: 'PayPal' })).toBe(true);
+    expect(showsFundedPurchases([], { id: 'wallet', name: 'Savings' })).toBe(false);
+    const funded = base({ id: 'funded', accountId: 'bank', amountCents: -700, transferPeerId: 'bought' });
+    const bought = purchase({ id: 'bought', amountCents: -700, transferPeerId: 'funded' });
+    expect(showsFundedPurchases([funded, bought], { id: 'wallet', name: 'Savings' })).toBe(true);
+    // a transfer's two legs teach nothing: that is what every account shows
+    const arrived = purchase({ id: 'bought', amountCents: 700, transferPeerId: 'funded' });
+    expect(showsFundedPurchases([funded, arrived], { id: 'wallet', name: 'Savings' })).toBe(false);
+  });
+
+  it('lets a row that already names the anchor\'s account win a tie', () => {
+    expect(found([purchase(), purchase({ id: 'naming', date: '2026-03-12', linkedAccountId: 'bank' })])).toBe('naming');
   });
 });
