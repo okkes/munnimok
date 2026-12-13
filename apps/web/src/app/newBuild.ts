@@ -39,8 +39,10 @@ function countPress(): number {
 // #742: the worker in charge answers from the network once its cache is gone, so the next load is the server's shell
 // whatever became of the newer worker. Only the app's files go: nothing a person made is kept there
 async function dropShell(workers: ServiceWorkerContainer, storage: CacheStorage | undefined, letGo: boolean): Promise<void> {
-  const names = (await storage?.keys().catch(() => [])) ?? [];
-  await Promise.all(names.filter((name) => name.startsWith('workbox-precache')).map((name) => storage?.delete(name).catch(() => false)));
+  if (storage) {
+    const names = await storage.keys().catch(() => [] as string[]);
+    await Promise.all(names.filter((name) => name.startsWith('workbox-precache')).map((name) => storage.delete(name).catch(() => false)));
+  }
   // letting the worker go takes its push subscription with it: only for a press that already came back twice
   if (!letGo) return;
   const registrations = await workers.getRegistrations().catch(() => []);
