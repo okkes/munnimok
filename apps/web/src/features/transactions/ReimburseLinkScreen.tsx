@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
-import { useLang } from '@/i18n';
+import { LOCALES, useLang } from '@/i18n';
 import { fmtCents, parseCents } from '@/lib/money';
 import { cleanBankText } from '@/lib/text';
 import { filterTxs } from '@/domain/txFilter';
@@ -451,7 +451,9 @@ export function ReimburseLinkPicker({
       />
       {tx && (
         <div className="shrink-0 border-b border-line-2 px-5 pb-2 text-[12px] text-ink-3" data-testid="reimb-link-anchor">
-          {cleanBankText(tx.merchant)} · {fmtCents(tx.amountCents, tx.currency, lang, { sign: true })}
+          {/* #744: the day is what the rows below are read against */}
+          {cleanBankText(tx.merchant)} · {new Date(tx.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' })} ·{' '}
+          {fmtCents(tx.amountCents, tx.currency, lang, { sign: true })}
         </div>
       )}
       {/* the field sits above the scroller: the sticky+translate version left its slot as a void (#273) */}
