@@ -22,6 +22,40 @@ compose() { docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"; }
 # an environment stack's postgres service is named postgres-<env>
 pg_service() { grep -oE '^  postgres(-[a-z0-9]+)?:' "$COMPOSE_FILE" | head -n 1 | tr -d ' :'; }
 
+# pgrep is not on every NAS
+children_of() {
+  if command -v pgrep >/dev/null 2>&1; then pgrep -P "$1" 2>/dev/null || true; return 0; fi
+  # "pid (name) state parent …": a name may hold spaces, so each line is cut at its closing bracket
+  cat /proc/[0-9]*/stat 2>/dev/null | sed 's/^\([0-9]*\) .*) [^ ]* \([0-9]*\) .*$/\1 \2/' | awk -v parent="$1" '$2 == parent { print $1 }'
+}
+# PID first, then all under it — listed before anything is killed: the child of a dead parent can no longer be found
+tree_of() {
+  echo "$1"
+  for child in $(children_of "$1"); do tree_of "$child"; done
+}
+# a docker call that never returns would hold the whole apply, and the NAS starts no new cycle while one runs:
+# every seed call gets a limit. 124 = the limit passed, the call and what it started were killed.
+# </dev/null: an exec keeps its input open, and an input that never ends is one more way to never return
+CALL_LIMIT="${MUNNI_CALL_LIMIT:-60}"
+bounded() {
+  limit="$1"; shift
+  "$@" </dev/null &
+  call=$!
+  waited=0
+  while kill -0 "$call" 2>/dev/null; do
+    if [ "$waited" -ge "$limit" ]; then
+      for p in $(tree_of "$call"); do kill -9 "$p" 2>/dev/null || true; done
+      wait "$call" 2>/dev/null || true
+      return 124
+    fi
+    sleep 1
+    waited=$(( waited + 1 ))
+  done
+  wait "$call"
+}
+# a call's answer goes through a file: a pipe would wait for whatever a killed call left behind
+CALL_OUT=".seed-call.out"
+
 # Logto machine credentials minted by the bootstrap go into Logto's own db (idempotent): `infra` in the
 # default tenant (Management API role) and one in the admin tenant. Logto creates its tables on first
 # boot, so wait for the role row; a seed that cannot run yet leaves .logto-seed-pending for the poller.
@@ -32,18 +66,24 @@ logto_seed() {
   grep -qE '^  logto(-[a-z0-9]+)?:' "$COMPOSE_FILE" || return 0
   PG="$(pg_service)"
   ready=0
+  why="Logto has not created its roles yet"
   for _ in $(seq 1 60); do
-    n="$(compose exec -T "$PG" psql -U munni -d logto -A -t -c "select count(*) from roles where tenant_id='default' and name='Logto Management API access';" 2>/dev/null | tr -d '[:space:]' || true)"
-    if [ "$n" = "1" ]; then ready=1; break; fi
+    rc=0
+    bounded "$CALL_LIMIT" compose exec -T "$PG" psql -U munni -d logto -A -t -c "select count(*) from roles where tenant_id='default' and name='Logto Management API access';" >"$CALL_OUT" 2>/dev/null || rc=$?
+    if [ "$rc" -eq 124 ]; then why="the database did not answer within ${CALL_LIMIT}s"; break; fi
+    if [ "$(tr -d '[:space:]' <"$CALL_OUT")" = "1" ]; then ready=1; break; fi
     sleep 10
   done
+  rm -f "$CALL_OUT"
   if [ "$ready" -ne 1 ]; then
-    echo "logto seed: Logto has not created its roles yet — retried next cycle"
+    echo "logto seed: $why — retried next cycle"
     touch .logto-seed-pending
     return 0
   fi
   META='{"redirectUris":[],"postLogoutRedirectUris":[]}'
+  # a row another session holds would keep a statement waiting for ever: it gives up, and the seed is retried
   set -- \
+    -c "set lock_timeout = '20s'" -c "set statement_timeout = '60s'" \
     -c "delete from applications where tenant_id='default' and name='infra (munni setup)' and id <> '$SEED_ID';" \
     -c "insert into applications (tenant_id, id, name, secret, description, type, oidc_client_metadata, custom_client_metadata) values ('default', '$SEED_ID', 'infra (munni setup)', '$SEED_SECRET', 'created by the munni setup', 'MachineToMachine', '$META', '{}') on conflict (id) do update set secret = excluded.secret, name = excluded.name;" \
     -c "insert into applications_roles (tenant_id, id, application_id, role_id) select 'default', 'link0' || substr(md5('$SEED_ID'), 1, 16), '$SEED_ID', r.id from roles r where r.tenant_id = 'default' and r.name = 'Logto Management API access' on conflict do nothing;"
@@ -53,7 +93,7 @@ logto_seed() {
       -c "insert into applications (tenant_id, id, name, secret, description, type, oidc_client_metadata, custom_client_metadata) values ('admin', '$ADM_ID', 'infra admin (munni setup)', '$ADM_SECRET', 'created by the munni setup — claims the console admin', 'MachineToMachine', '$META', '{}') on conflict (id) do update set secret = excluded.secret, name = excluded.name;" \
       -c "insert into applications_roles (tenant_id, id, application_id, role_id) select 'admin', 'link1' || substr(md5('$ADM_ID'), 1, 16), '$ADM_ID', ar.role_id from applications_roles ar where ar.tenant_id = 'admin' and ar.application_id = 'm-admin' on conflict do nothing;"
   fi
-  if compose exec -T "$PG" psql -U munni -d logto -v ON_ERROR_STOP=1 -q "$@"; then
+  if bounded "$(( CALL_LIMIT * 2 ))" compose exec -T "$PG" psql -U munni -d logto -v ON_ERROR_STOP=1 -q "$@"; then
     echo "logto seed: machine credentials in place (infra + admin tenant) — the next bootstrap turns sign-in into code"
     rm -f .logto-seed-pending
   else
@@ -68,12 +108,16 @@ glitchtip_seed() {
   if [ -z "$GT_EMAIL" ] || [ -z "$GT_PASSWORD" ] || [ -z "$GT_TOKEN" ]; then return 0; fi
   grep -q '^  glitchtip:' "$COMPOSE_FILE" || return 0
   ready=0
+  why="GlitchTip has not applied its migrations yet"
   for _ in $(seq 1 60); do
-    if compose exec -T glitchtip ./manage.py migrate --check >/dev/null 2>&1; then ready=1; break; fi
+    rc=0
+    bounded "$(( CALL_LIMIT * 2 ))" compose exec -T glitchtip ./manage.py migrate --check >/dev/null 2>&1 || rc=$?
+    if [ "$rc" -eq 0 ]; then ready=1; break; fi
+    if [ "$rc" -eq 124 ]; then why="GlitchTip did not answer within $(( CALL_LIMIT * 2 ))s"; break; fi
     sleep 10
   done
   if [ "$ready" -ne 1 ]; then
-    echo "glitchtip seed: GlitchTip has not applied its migrations yet — retried next cycle"
+    echo "glitchtip seed: $why — retried next cycle"
     touch .glitchtip-seed-pending
     return 0
   fi
@@ -98,7 +142,8 @@ else:
     APIToken.objects.create(user=u, token=token, scopes=(1 << len(flags)) - 1)
     print("TOKEN:created")
 '
-  if GT_ADMIN_EMAIL="$GT_EMAIL" GT_ADMIN_PASSWORD="$GT_PASSWORD" GT_TOKEN="$GT_TOKEN" compose exec -T -e GT_ADMIN_EMAIL -e GT_ADMIN_PASSWORD -e GT_TOKEN glitchtip ./manage.py shell -c "$GT_PY"; then
+  # exported in a subshell: the values reach the call's environment and nothing else
+  if (export GT_ADMIN_EMAIL="$GT_EMAIL" GT_ADMIN_PASSWORD="$GT_PASSWORD" GT_TOKEN; bounded "$(( CALL_LIMIT * 3 ))" compose exec -T -e GT_ADMIN_EMAIL -e GT_ADMIN_PASSWORD -e GT_TOKEN glitchtip ./manage.py shell -c "$GT_PY"); then
     echo "glitchtip seed: admin + API token in place — the next bootstrap writes the DSNs back"
     rm -f .glitchtip-seed-pending
   else

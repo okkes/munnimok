@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { LOCALES, useLang } from '@/i18n';
 import { useData } from '@/app/data';
@@ -99,6 +99,21 @@ export function DuplicateNote({ updated, testId, onClose }: Readonly<{ updated: 
   );
 }
 
+/** the callback while its screen stands: a reading can land after the person went on (#748, the next scan), and what it
+ *  finds must not steer them from wherever they are by then */
+function useWhileHere<A extends unknown[]>(tell: (...args: A) => void): (...args: A) => void {
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+  return (...args) => {
+    if (here.current) tell(...args);
+  };
+}
+
 type Pending =
   | { step: 'ask'; copy: ReceiptRow; kept: ReceiptRow; outcome: ReceiptReadOutcome; sameness: Sameness }
   | { step: 'replace'; copy: ReceiptRow; kept: ReceiptRow; outcome: ReceiptReadOutcome };
@@ -123,6 +138,7 @@ export function useDuplicateKeeper(
   const fileByReceipt = useFileByReceipt();
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
+  const tellMerged = useWhileHere(onMerged);
   // #743: the receipt the question is about can be looked at first; it outlives the close flag so the look never empties mid-slide
   const [peeked, setPeeked] = useState<ReceiptRow | null>(null);
   const [peekOpen, setPeekOpen] = useState(false);
@@ -141,7 +157,7 @@ export function useDuplicateKeeper(
       const now = (await store.get('receipt', kept.id)) ?? kept;
       await keepRead(ops, fileByReceipt, await entryFor(store, spaceId, now), outcome);
     }
-    onMerged(kept, upgrade);
+    tellMerged(kept, upgrade);
   };
 
   const settle = async (copy: ReceiptRow, kept: ReceiptRow, outcome: ReceiptReadOutcome) => {

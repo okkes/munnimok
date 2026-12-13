@@ -16,6 +16,38 @@ log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >>"$LOG"; }
 
 date +%s >"$LIVE/.apply.heartbeat" 2>/dev/null || true
 
+# pgrep is not on every NAS
+children_of() {
+  if command -v pgrep >/dev/null 2>&1; then pgrep -P "$1" 2>/dev/null; return 0; fi
+  # "pid (name) state parent …": a name may hold spaces, so each line is cut at its closing bracket
+  cat /proc/[0-9]*/stat 2>/dev/null | sed 's/^\([0-9]*\) .*) [^ ]* \([0-9]*\) .*$/\1 \2/' | awk -v parent="$1" '$2 == parent { print $1 }'
+}
+# PID first, then all under it — listed before anything is killed: the child of a dead parent can no longer be found
+tree_of() {
+  echo "$1"
+  for child in $(children_of "$1"); do tree_of "$child"; done
+}
+
+# DSM starts no new cycle while one runs, so a command that never returns would hold every later deploy: the
+# cycle keeps the limit itself. 124 = the limit passed, the command and all it started were killed.
+# 9>&-: nothing the cycle starts may inherit its lock — left behind, it would keep every later cycle out
+STEP_LIMIT="${MUNNI_STEP_LIMIT:-3600}"
+limited() {
+  "$@" 9>&- </dev/null &
+  step=$!
+  waited=0
+  while kill -0 "$step" 2>/dev/null; do
+    if [ "$waited" -ge "$STEP_LIMIT" ]; then
+      for p in $(tree_of "$step"); do kill -9 "$p" 2>/dev/null; done
+      wait "$step" 2>/dev/null
+      return 124
+    fi
+    sleep 2
+    waited=$(( waited + 2 ))
+  done
+  wait "$step"
+}
+
 # never run two applies at once (an image pull can outlast the schedule);
 # a holder older than 90 minutes is a hung apply and is killed
 if command -v flock >/dev/null 2>&1; then
@@ -26,10 +58,7 @@ if command -v flock >/dev/null 2>&1; then
     age=$(( $(date +%s) - started ))
     if [ -n "$holder" ] && [ "$age" -gt 5400 ] && grep -q "apply" "/proc/$holder/cmdline" 2>/dev/null; then
       log "apply held by PID $holder for ${age}s — killing the stale holder; next cycle retries"
-      if command -v pgrep >/dev/null 2>&1; then
-        for child in $(pgrep -P "$holder" 2>/dev/null); do kill -9 "$child" 2>/dev/null; done
-      fi
-      kill -9 "$holder" 2>/dev/null
+      for p in $(tree_of "$holder"); do kill -9 "$p" 2>/dev/null; done
     elif [ "$age" -gt 5400 ]; then
       log "apply lock held >90min with no identifiable holder — waiting; if this repeats, reboot the NAS or clear the lock"
     fi
@@ -57,7 +86,7 @@ apply_stack() { # apply_stack STACK
     [ "$old" = "removed" ] && return 0
     if [ -d "$target" ]; then
       log "removal requested for $stack — stopping its containers and deleting $target"
-      (cd "$target" && docker compose --env-file .env -f "$compose" down -v --remove-orphans) >>"$LOG" 2>&1 || log "compose down failed for $stack (continuing with the folder)"
+      (cd "$target" && limited docker compose --env-file .env -f "$compose" down -v --remove-orphans) >>"$LOG" 2>&1 || log "compose down failed for $stack (continuing with the folder)"
       rm -rf "$target"
     fi
     rm -f "$PUBLISHED/$bundle" "$PUBLISHED/$stamp"
@@ -73,10 +102,13 @@ apply_stack() { # apply_stack STACK
     return 1
   fi
   log "updating $stack"
-  if sh "$target/update.sh" "$compose" >>"$LOG" 2>&1; then
+  done_rc=0
+  limited sh "$target/update.sh" "$compose" >>"$LOG" 2>&1 || done_rc=$?
+  if [ "$done_rc" -eq 0 ]; then
     log "$stack ok"
     echo "$new" >"$LIVE/$marker"
   else
+    [ "$done_rc" -eq 124 ] && log "$stack: its update was still running after ${STEP_LIMIT}s and was stopped"
     log "$stack FAILED (see above) — its previous containers keep running; retried next cycle"
     return 1
   fi
@@ -100,7 +132,7 @@ for d in "$(dirname "$LIVE")"/munni-*; do
   if { [ -f "$d/.logto-seed-pending" ] || [ -f "$d/.glitchtip-seed-pending" ]; } && [ -f "$d/update.sh" ]; then
     compose="$(ls "$d"/docker-compose.*.yml 2>/dev/null | head -n 1)"
     log "seed pending in $(basename "$d") — retrying"
-    (cd "$d" && sh ./update.sh --seed "$(basename "$compose")") >>"$LOG" 2>&1 || log "seed retry in $(basename "$d") failed — next cycle"
+    (cd "$d" && limited sh ./update.sh --seed "$(basename "$compose")") >>"$LOG" 2>&1 || log "seed retry in $(basename "$d") failed — next cycle"
   fi
 done
 

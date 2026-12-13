@@ -275,8 +275,10 @@ describe('ManageCategoriesScreen (demo identity)', { timeout: 15_000 }, () => {
     fireEvent.click(screen.getByTestId('catform-save'));
     fireEvent.click((await screen.findByText('Padel', {}, { timeout: 5000 })).closest('button')!);
 
-    expect((await screen.findByTestId('catform-save') as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(await screen.findByTestId('catform-move-open'));
+    // the add form's Save is still mounted: Move is what says the edit form is up
+    const move = await screen.findByTestId('catform-move-open', {}, { timeout: 5000 });
+    expect((screen.getByTestId('catform-save') as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(move);
     fireEvent.click(await screen.findByTestId('catform-move-entertainment'));
     await screen.findByTestId('catform-icon-taken');
     expect((screen.getByTestId('catform-save') as HTMLButtonElement).disabled).toBe(true);

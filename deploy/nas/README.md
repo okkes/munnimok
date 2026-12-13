@@ -74,6 +74,14 @@ workflow until the marker matches and the services answer with the
 seeded credentials, then the Bootstrap runs once more and writes the app
 ids and DSNs back.
 
+DSM starts no new run of the task while one is still running, so nothing
+a cycle starts may wait for ever. Every seed call has a limit (a minute,
+longer for the slow ones) and its statements give up on a lock; a seed
+stopped that way is retried like one that came too early. An update as a
+whole is stopped after an hour, with everything it started, and retried
+in the next cycle (`deploy.log` says so). Nothing a cycle starts inherits
+its lock.
+
 ## Cleanup
 
 `iac.yml` with `cleanup=true` (the wizard's Clean up button): the
