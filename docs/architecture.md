@@ -434,6 +434,15 @@ flowchart TB
   tables, the outbox and the sync state in one transaction
   (`StorageBackend.emptySynced`) and lets the ordinary first sync fill
   the copy; what lives on the device alone stays.
+* **Device identity (#685)**: a device is one id (`db/device.ts`), the
+  node of its HLC stamps and the key of its row on the server; it lives
+  in the app's storage. The phone app keeps it a second time in the
+  phone's keychain (`nativeKeep` in `lib/platform.ts`) and takes it
+  back at the start when the storage holds none, so an iPhone app
+  installed again is the device it was. The id in storage always wins
+  and overwrites the kept one: a disconnected device, whose id the
+  server refuses for good, makes its successor at once. Android keeps
+  nothing past an uninstall.
 * **Telemetry discipline**: demo/offline identities have a hard
   zero-network gate (enforced at the single `apiFetch` choke point, the
   Sentry `beforeSend`/`beforeSendTransaction` gates and a gated
