@@ -264,7 +264,7 @@ describe('Receipts (demo identity)', () => {
     }
   }, 20_000);
 
-  it('#648: a photo read on a payment the person verified leaves its category alone; the lines stand in the transaction with “Apply categories” under them', async () => {
+  it('#648: a photo read on a payment the person verified leaves its category alone; the lines stand in the transaction with “Categorise by receipt” under them', async () => {
     const api = await import('@/lib/api');
     const receiptAi = await import('./receiptAi');
     const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue({ receiptAi: true });
@@ -347,7 +347,9 @@ describe('Receipts (demo identity)', () => {
       ],
     });
 
-    fireEvent.click(await screen.findByTestId('receipt-categorise'));
+    const door = await screen.findByTestId('receipt-categorise');
+    expect(door.textContent).toBe('Categorise by receipt');
+    fireEvent.click(door);
     await screen.findByTestId('receiptcats-sheet');
     expect(screen.getByTestId('receiptcats-left').textContent).toContain('23.10');
     fireEvent.click(screen.getByTestId('receiptcats-tick-1'));
@@ -1706,7 +1708,7 @@ describe('A receipt’s lines', () => {
     const picks = [{ line: 0, catId: 'sweets', amountCents: 1299 }];
     const filed = { amountCents: -1498, catId: 'groceries', cats: [{ catId: 'sweets', amountCents: 1299 }, { catId: 'groceries', amountCents: 199 }] };
     expect(filedLines(picks, items, filed)).toEqual(new Map([[0, 'sweets']]));
-    // moved to one category by hand: the lines read the reader's answers again, as Apply categories opens with them
+    // moved to one category by hand: the lines read the reader's answers again, as the categorise sheet opens with them
     expect(filedLines(picks, items, { amountCents: -1498, catId: 'groceries' })).toBeUndefined();
     expect(filedLines(picks, items, undefined)).toBeUndefined();
     expect(filedLines(undefined, items, filed)).toBeUndefined();
