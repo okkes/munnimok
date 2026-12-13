@@ -173,6 +173,92 @@ describe('ReviewScreen (demo identity)', () => {
     db.close();
   }, 25_000);
 
+  // #745: seeds a wallet and its rows — a payment there that is the bank row's own purchase (same sign, same cents)
+  const seedCounterTwins = async (rows: Record<string, { accountId: string; date: string; merchant: string; review?: boolean }>, counter = 'demo_wallet') => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revauto'), { trackOutbox: false });
+    await seedRepo.upsert('account', DEMO_SPACE_ID, 'demo_wallet', { name: 'PayPal', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    for (const [id, row] of Object.entries(rows)) {
+      await seedRepo.upsert('transaction', DEMO_SPACE_ID, id, {
+        accountId: row.accountId, date: row.date, amountCents: -1234, currency: 'EUR', merchant: row.merchant,
+        ...(row.review ? { needsReview: 1 } : { needsReview: 0, catId: 'groceries' }),
+      });
+    }
+    seed.close();
+    cleanup();
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    fireEvent.click(screen.getByTestId('review-counter-row'));
+    fireEvent.click(await screen.findByTestId(`counter-pick-${counter}`));
+    await waitFor(() => expect(screen.getByTestId('review-counter-row').textContent).toContain(counter === 'demo_wallet' ? 'PayPal' : 'Demo Savings'));
+  };
+
+  it('#745: a counter row that is plainly the other side is linked without asking, for the card and for a similar row filed with it', async () => {
+    await seedCounterTwins({
+      ra1: { accountId: 'demo_main', date: '2026-01-02', merchant: 'Wallet payment', review: true },
+      ra2: { accountId: 'demo_main', date: '2026-01-09', merchant: 'Wallet payment', review: true },
+      rac: { accountId: 'demo_wallet', date: '2026-01-01', merchant: 'Corner shop' },
+      rac2: { accountId: 'demo_wallet', date: '2026-01-10', merchant: 'Book shop' },
+    });
+    await waitFor(() => expect(screen.getByTestId('review-countertx-row').textContent).toContain('Corner shop'));
+    fireEvent.click(screen.getByTestId('review-bulk-toggle'));
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => {
+      const card = await db.transactions.get('ra1');
+      expect(card?.needsReview).toBe(0);
+      expect(card?.linkedAccountId).toBe('demo_wallet');
+      expect(card?.transferPeerId).toBe('rac');
+      expect((await db.transactions.get('rac'))?.transferPeerId).toBe('ra1');
+      const sibling = await db.transactions.get('ra2');
+      expect(sibling?.needsReview).toBe(0);
+      expect(sibling?.transferPeerId).toBe('rac2');
+      expect((await db.transactions.get('rac2'))?.transferPeerId).toBe('ra2');
+    }, { timeout: 8000 });
+    // each row found its own: no sibling was asked, the purchase keeps its category and no new counter row was made
+    expect(screen.queryByTestId('counter-queue-context')).toBeNull();
+    expect((await db.transactions.get('rac'))?.catId).toBe('groceries');
+    const walletRows = (await db.transactions.toArray()).filter((row) => row.accountId === 'demo_wallet' && Math.abs(row.amountCents) === 1234);
+    expect(walletRows.map((row) => row.id).sort((a, b) => a.localeCompare(b))).toEqual(['rac', 'rac2']);
+    db.close();
+  }, 25_000);
+
+  it('#745: the picker\'s own door takes the automatic link off again', async () => {
+    await seedCounterTwins({
+      rb1: { accountId: 'demo_main', date: '2026-01-02', merchant: 'Wallet payment', review: true },
+      rbc: { accountId: 'demo_wallet', date: '2026-01-01', merchant: 'Corner shop' },
+    });
+    await waitFor(() => expect(screen.getByTestId('review-countertx-row').textContent).toContain('Corner shop'));
+    fireEvent.click(screen.getByTestId('review-countertx-row'));
+    fireEvent.click(await screen.findByTestId('counter-fork-create'));
+    await waitFor(() => expect(screen.getByTestId('review-countertx-row').textContent).toContain('created on confirm'));
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => {
+      const card = await db.transactions.get('rb1');
+      expect(card?.needsReview).toBe(0);
+      expect(card?.transferPeerId).toBeTruthy();
+      expect(card?.transferPeerId).not.toBe('rbc');
+    }, { timeout: 8000 });
+    expect((await db.transactions.get('rbc'))?.transferPeerId ?? null).toBeNull();
+    db.close();
+  }, 25_000);
+
+  it('#745: on an account that is no wallet a payment of the same amount is not taken for the other side', async () => {
+    await seedCounterTwins({
+      rs1: { accountId: 'demo_main', date: '2026-01-02', merchant: 'Pot top-up', review: true },
+      rsc: { accountId: 'demo_save', date: '2026-01-01', merchant: 'Pot fee' },
+    }, 'demo_save');
+    const row = await screen.findByTestId('review-countertx-row');
+    await waitFor(() => expect(row.textContent).toContain('created on confirm'));
+    expect(row.textContent).not.toContain('Pot fee');
+  }, 25_000);
+
   it('#268 r2: the bulk list holds only LATER unreviewed siblings — reviewed, current and skipped rows drop out', async () => {
     renderApp('/home');
     await screen.findByTestId('screen-home');

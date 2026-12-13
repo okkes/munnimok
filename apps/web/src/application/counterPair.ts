@@ -58,7 +58,8 @@ export async function pairWithExistingRow(
   const account = await store.get('account', picked.accountId);
   const stamp = account?.deleted === 0 ? accountStamp(account.type) : undefined;
   // #133 r5: an unstamped picked row files by its counter's kind (the source account)
-  // it leaves the review: every caller is the person pointing at this exact row, so the category is their decision
+  // it leaves the review: the person pointed at this exact row, or confirmed the card that named it (#745), so the
+  // category is their decision
   const sourceType = (await store.get('account', source.accountId))?.type;
   await writeTxTransform(repo, picked, {
     linkedAccountId: source.accountId,
