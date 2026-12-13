@@ -43,3 +43,42 @@ describe('dragLock + the full height (user request 2026-10-01: taps on the strea
     expect(body.style.height).toContain('100dvh');
   });
 });
+
+describe('#683: a long form stands close to the top edge on a phone', () => {
+  const heightOf = (size: 'tall' | 'long'): string => {
+    const view = render(
+      <LangProvider>
+        <Sheet open onOpenChange={() => undefined} title="t" size={size}>
+          <div />
+        </Sheet>
+      </LangProvider>,
+    );
+    const height = (document.querySelector('[data-sheet-body]') as HTMLElement).style.height;
+    view.unmount();
+    return height;
+  };
+
+  it('it takes the phone\'s whole height, where a tall sheet keeps its own', () => {
+    expect(heightOf('tall')).toBe('600px');
+    expect(heightOf('long')).toContain('100dvh');
+  });
+
+  it('on desktop its dialog is not pinned to the ceiling: it grows with what it holds', () => {
+    const original = window.matchMedia;
+    window.matchMedia = (() => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;
+    try {
+      render(
+        <LangProvider>
+          <Sheet open onOpenChange={() => undefined} title="t" size="long">
+            <div />
+          </Sheet>
+        </LangProvider>,
+      );
+      const dialog = document.querySelector('dialog') as HTMLDialogElement;
+      expect(dialog.hasAttribute('data-full')).toBe(false);
+      expect(dialog.style.height).toBe('auto');
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+});
