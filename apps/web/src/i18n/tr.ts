@@ -2634,6 +2634,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'receipt.quick.body': 'Fişi şimdi, işlemi henüz yokken sakla. Taradığın fişlerin arasına girer — bunları paylaştığın alanlar onu listeler — ve uyduğu ödeme geldiğinde munni onu o ödeme için önerir.',
   'receipt.quick.offline': 'İşlemi olmayan bir fişi saklamak ilk seferde bağlantı gerektirir. Çevrimiçi olduğunda yeniden dene.',
   'receipt.scan.title': 'Fiş tara',
+  'receipt.scan.next': 'Bir tane daha tara',
   'receipt.scan.body': 'Fişin fotoğrafını çek. Taradığın fişlere eklenir ve munni onu uyduğu ödemeye önerir.',
   'receipt.shots.takeMore': 'Bir fotoğraf daha çek',
   'receipt.shots.uploadMore': 'Bir resim daha ekle',

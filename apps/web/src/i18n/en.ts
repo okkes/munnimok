@@ -2632,6 +2632,7 @@ export const en = {
   'receipt.quick.body': 'Keep a receipt now, before its transaction exists. It joins your scanned receipts — the spaces you share them with list it — and munni proposes it to the payment it fits when that arrives.',
   'receipt.quick.offline': 'Keeping a receipt without a transaction needs a connection the first time. Try again when you are online.',
   'receipt.scan.title': 'Scan a receipt',
+  'receipt.scan.next': 'Scan another',
   'receipt.scan.body': 'Take a photo of the receipt. It joins your scanned receipts, and munni proposes it to the payment it fits.',
   'receipt.shots.takeMore': 'Take another photo',
   'receipt.shots.uploadMore': 'Add another picture',

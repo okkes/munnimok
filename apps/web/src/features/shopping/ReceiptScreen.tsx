@@ -79,6 +79,29 @@ function filedHere(entry: ReceiptEntry | null | undefined, txs: readonly SpaceTx
   return txId ? filedLines(entry?.picks?.[txId], entry?.data.items, txs?.find((tx) => tx.id === txId)) : undefined;
 }
 
+// #748: straight from a scan, the next receipt is one tap away; the receipt is kept already, so the other door says Done, not Save
+function ScanRunBar() {
+  const { t } = useLang();
+  const navigate = useNavigate();
+  // opened from the app icon there is nothing to go back to: the run ends on the receipts it made
+  const finish = () => (window.history.length > 1 ? window.history.back() : void navigate({ to: '/receipts', replace: true }));
+  // the scan screen takes this receipt's place, so back from the run is one step however many receipts it made
+  const next = () => void navigate({ to: '/scan', search: { at: String(Date.now()) }, replace: true });
+  return (
+    <div className="shrink-0 border-t border-line-2 bg-bg px-5 pt-3 pb-[max(16px,env(safe-area-inset-bottom))]" data-testid="receipt-scan-bar">
+      <div className="mx-auto flex w-full max-w-[520px] gap-2">
+        <Button variant="outline" className="min-w-0 flex-1" data-testid="receipt-scan-finish" onClick={finish}>
+          {t('action.done')}
+        </Button>
+        <Button className="min-w-0 flex-[2]" data-testid="receipt-scan-next" onClick={next}>
+          <Icon name="camera-plus-outline" size={18} />
+          {t('receipt.scan.next')}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 // from a space it carries the matching; from the connections hub it is the party's document as fetched,
 // with no linking (a space's business)
 export function ReceiptScreen({
@@ -114,11 +137,12 @@ export function ReceiptScreen({
   const cats = useCategories();
 
   // #726: a second copy went into the receipt kept before; its screen says so
-  const { dup } = useSearch({ strict: false }) as { dup?: string };
+  // #748: `scan` marks a receipt opened straight from a scan; it rides along to the receipt a copy goes into
+  const { dup, scan } = useSearch({ strict: false }) as { dup?: string; scan?: string };
   const toKept = (kept: { id: string }, updated: boolean) => {
     const note = updated ? 'updated' : 'same';
     if (scope === 'global') void navigate({ to: '/connections/receipts/$receiptId', params: { receiptId: kept.id }, search: { dup: note }, replace: true });
-    else void navigate({ to: '/receipts/$receiptId', params: { receiptId: kept.id }, search: { from: contextTxId, dup: note }, replace: true });
+    else void navigate({ to: '/receipts/$receiptId', params: { receiptId: kept.id }, search: { from: contextTxId, dup: note, scan }, replace: true });
   };
   const duplicates = useDuplicateKeeper(entry, toKept);
   const dropNote = () => void navigate({ to: '.', search: ((prev: Record<string, unknown>) => ({ ...prev, dup: undefined })) as never, replace: true });
@@ -363,6 +387,7 @@ export function ReceiptScreen({
           </div>
         )}
       </div>
+      {scan === '1' && scope === 'space' && entry && <ScanRunBar />}
     </div>
   );
 }

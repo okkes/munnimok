@@ -1179,6 +1179,38 @@ describe('Receipts (demo identity)', () => {
     db.close();
   }, 20_000);
 
+  it('#748: a receipt opened straight from a scan offers the next one; the scan screen takes its place, and Done ends the run', async () => {
+    const { downscaleImage } = await import('@/lib/image');
+    vi.mocked(downscaleImage).mockImplementation(async (file) => `data:image/jpeg;base64,${btoa((file as File).name)}`);
+    try {
+      const { router } = renderApp('/scan');
+      const scan = async (name: string) => {
+        await screen.findByTestId('screen-receipt-scan');
+        fireEvent.change(screen.getByTestId('receipt-scan-upload-file'), { target: { files: [new File(['x'], `${name}.jpg`, { type: 'image/jpeg' })] } });
+        fireEvent.click(await screen.findByTestId('receipt-scan-shots-done'));
+        await screen.findByTestId('screen-receipt', {}, { timeout: 5000 });
+        return router.state.location.pathname;
+      };
+      const first = await scan('first');
+      fireEvent.click(await screen.findByTestId('receipt-scan-next'));
+      const second = await scan('second');
+      expect(second).not.toBe(first);
+      const { db, rows } = await liveScans();
+      expect(rows).toHaveLength(2);
+      db.close();
+
+      fireEvent.click(await screen.findByTestId('receipt-scan-finish'));
+      await screen.findByTestId('screen-receipts', {}, { timeout: 5000 });
+
+      // a receipt opened from the list is no scan: it has no such bar
+      void router.navigate({ to: '/receipts/$receiptId', params: { receiptId: rows[0].id } });
+      await screen.findByTestId('receipt-facts', {}, { timeout: 5000 });
+      expect(screen.queryByTestId('receipt-scan-bar')).toBeNull();
+    } finally {
+      vi.mocked(downscaleImage).mockImplementation(async () => FAKE_PHOTO);
+    }
+  }, 25_000);
+
   it('#722: a long receipt is gathered in parts — six at most, any can go again — and kept as ONE receipt with its pictures in order', async () => {
     const { downscaleImage } = await import('@/lib/image');
     const part = (name: string) => new File([name], `${name}.jpg`, { type: 'image/jpeg' });
@@ -1538,6 +1570,39 @@ describe('Receipts (demo identity)', () => {
       db.close();
       fireEvent.click(screen.getByTestId('receipt-dup-note-close'));
       await waitFor(() => expect(screen.queryByTestId('receipt-dup-note')).toBeNull());
+    } finally {
+      restore();
+    }
+  }, 25_000);
+
+  it('#748: a reading that lands after the person went on to the next scan goes into the receipt kept before, and leaves them on the scan screen', async () => {
+    const restore = await readAs();
+    const receiptAi = await import('./receiptAi');
+    const reply = await receiptAi.readReceiptPhotos([]);
+    let land = () => {};
+    vi.mocked(receiptAi.readReceiptPhotos).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          land = () => resolve(reply);
+        }),
+    );
+    await seedKeptScan({ time: '14:32', number: '1187', reconciled: true, items: [{ name: 'Line 1', totalCents: 450 }] });
+    try {
+      const { router } = renderApp('/scan');
+      await scanAndRead('second');
+      fireEvent.click(screen.getByTestId('receipt-scan-next'));
+      await screen.findByTestId('screen-receipt-scan');
+      land();
+      await waitFor(
+        async () => {
+          const { db, rows } = await liveScans();
+          db.close();
+          expect(rows.map((row) => row.id)).toEqual(['scan-kept']);
+        },
+        { timeout: 5000 },
+      );
+      expect(router.state.location.pathname).toBe('/scan');
+      expect(screen.getByTestId('screen-receipt-scan')).toBeTruthy();
     } finally {
       restore();
     }

@@ -37,7 +37,7 @@ export function useScanKeeper({ replace = false, onKept, onTwin }: { replace?: b
         markFreshPhoto(receiptId);
         onKept?.();
         // from the app icon's shortcut the scan screen is not a place to come back to
-        void navigate({ to: '/receipts/$receiptId', params: { receiptId }, replace });
+        void navigate({ to: '/receipts/$receiptId', params: { receiptId }, search: { scan: '1' }, replace });
       } finally {
         setBusy(false);
       }
