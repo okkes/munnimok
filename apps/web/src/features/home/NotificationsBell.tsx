@@ -137,6 +137,7 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string; bare?: Tra
   storeAttach: { key: 'act.storeAttach', icon: 'storefront-outline' },
   storeDetach: { key: 'act.storeDetach', icon: 'storefront-outline' },
   deviceRevoke: { key: 'act.deviceRevoke', icon: 'cellphone-remove' },
+  deviceAfresh: { key: 'act.deviceAfresh', icon: 'restart' },
   reconcile: { key: 'act.reconcile', icon: 'bank-check' },
   rowsReplaced: { key: 'act.rowsReplaced', icon: 'source-merge' },
   rowsRestored: { key: 'act.rowsRestored', icon: 'call-split' },
