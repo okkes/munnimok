@@ -52,6 +52,18 @@ public interface ILoginPage
 
     // for an operator's diagnosis (PageControls); null when the page cannot say
     Task<string?> ControlsAsync(CancellationToken ct) => Task.FromResult<string?>(null);
+
+    // best effort like SettleAsync: back once the document and what it loads have finished, or the budget ran out
+    Task LoadedAsync(int timeoutMs, CancellationToken ct) => Task.CompletedTask;
+
+    // from here on the page's own traffic is kept (PageTraffic): called right before a press whose effect is in doubt.
+    // a page that cannot watch its wire keeps nothing
+    void WatchTraffic()
+    {
+    }
+
+    // null while nothing is watched: the caller then knows no more than the page shows
+    PageTraffic? Traffic => null;
 }
 
 public sealed class PlaywrightLoginPage : ILoginPage
@@ -97,6 +109,7 @@ public sealed class PlaywrightLoginPage : ILoginPage
 
     private readonly IPage _page;
     private readonly string[] _secretSelectors;
+    private PageTrafficWatch? _traffic;
 
     public PlaywrightLoginPage(IPage page, ProviderManifest manifest)
     {
@@ -108,6 +121,24 @@ public sealed class PlaywrightLoginPage : ILoginPage
     }
 
     public string Url => _page.Url;
+
+    public PageTraffic? Traffic => _traffic?.Read();
+
+    public void WatchTraffic() => (_traffic ??= new PageTrafficWatch(_page)).Mark();
+
+    public async Task LoadedAsync(int timeoutMs, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        try
+        {
+            await _page.WaitForLoadStateAsync(LoadState.Load, new() { Timeout = timeoutMs }).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (PageOps.IsSelectorMiss(ex))
+        {
+            // a page that never finishes loading is pressed anyway: the wait only spares a press on a half-built form
+        }
+    }
 
     public async Task GotoAsync(string url, CancellationToken ct)
     {
