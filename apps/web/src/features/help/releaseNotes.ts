@@ -36,6 +36,11 @@ export const WHATS_NEW: WhatsNewEntry[] = [
         tr: 'Telefon uygulaması: şifreli deposunu bir kez açamayıp yedek bir depoyla devam eden telefon, artık sonraki bir açılışta kendiliğinden geri döner. Şifreli depo eşitlenene kadar yedek kopyasını saklar; taşıma hemen olmazsa daha sonra yeniden dener.',
       },
       {
+        en: 'The iPhone and iPad app stays the same device when you delete it and install it again; until now every reinstall added one more row under Global settings → Devices. Each row there now says when it was connected, so leftover rows are easy to tell apart and disconnect.',
+        nl: 'De iPhone- en iPad-app blijft hetzelfde apparaat als je hem verwijdert en opnieuw installeert; tot nu toe kwam er bij elke herinstallatie een regel bij onder Algemene instellingen → Apparaten. Elke regel zegt daar nu wanneer het apparaat is gekoppeld, zodat je overgebleven regels makkelijk herkent en kunt ontkoppelen.',
+        tr: 'iPhone ve iPad uygulaması, silip yeniden yüklediğinde aynı cihaz olarak kalır; şimdiye kadar her yeniden yükleme Genel ayarlar → Cihazlar’a bir satır daha ekliyordu. Oradaki her satır artık cihazın ne zaman bağlandığını söylüyor; böylece geride kalan satırları kolayca ayırt edip bağlantılarını kesebilirsin.',
+      },
+      {
         en: 'Categorise by receipt has a new sheet. Tick the lines and tap Change category; one pill on top says how much of the payment is left, or that it is fully categorised. Nothing changes on the payment until you tap Apply to transaction, and leaving with changes you did not apply asks first.',
         nl: 'Categoriseer per bonregel heeft een nieuw venster. Vink de regels aan en tik op Categorie wijzigen; één label bovenaan zegt hoeveel van de betaling nog over is, of dat alles is gecategoriseerd. Aan de betaling verandert niets tot je op Toepassen op transactie tikt, en weggaan met wijzigingen die je niet hebt toegepast vraagt het eerst.',
         tr: 'Fişe göre kategorile’nin yeni bir penceresi var. Satırları işaretle ve Kategoriyi değiştir’e dokun; üstteki tek etiket ödemenin ne kadarının kaldığını ya da tamamının kategorilendiğini söyler. İşleme uygula’ya dokunana kadar ödemede hiçbir şey değişmez; uygulamadığın değişikliklerle çıkarken de önce sorulur.',
