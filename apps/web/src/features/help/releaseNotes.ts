@@ -16,6 +16,16 @@ export const WHATS_NEW: WhatsNewEntry[] = [
     date: '2026-12-13',
     items: [
       {
+        en: 'Scanning several receipts in a row: the receipt that opens after a scan now has “Scan another” at the bottom, so the camera comes straight back for the next one, and “Done” when you are through. Each receipt is kept as soon as it is read — there is nothing to save.',
+        nl: 'Meerdere bonnetjes achter elkaar scannen: het bonnetje dat na een scan opent heeft nu onderaan “Nog een scannen”, zodat de camera meteen terugkomt voor het volgende, en “Klaar” als je alles hebt gehad. Elk bonnetje is bewaard zodra het gelezen is — opslaan hoeft niet.',
+        tr: 'Art arda birkaç fiş taramak: taramadan sonra açılan fişin altında artık “Bir tane daha tara” var; kamera sıradaki fiş için hemen geri gelir, işin bitince de “Tamam”. Her fiş okunur okunmaz saklanır — kaydetmen gerekmez.',
+      },
+      {
+        en: 'Loans: “no fixed payment” is now one of the repayment rhythms — choose “Flexible” next to Monthly, Yearly and Custom… — instead of a separate checkbox. On a phone the loan form also opens almost to the top of the screen, so more of its fields show without scrolling.',
+        nl: 'Leningen: “geen vaste aflossing” is nu een van de aflossingsritmes — kies “Flexibel” naast Maandelijks, Jaarlijks en Anders… — in plaats van een apart vinkje. Op een telefoon opent het leningformulier ook bijna tot bovenaan het scherm, zodat er meer velden zichtbaar zijn zonder te scrollen.',
+        tr: 'Krediler: “sabit ödeme yok” artık ayrı bir onay kutusu değil, geri ödeme düzenlerinden biri — Aylık, Yıllık ve Özel… seçeneklerinin yanında “Esnek”i seç. Telefonda kredi formu da neredeyse ekranın en üstüne kadar açılıyor; böylece kaydırmadan daha fazla alan görünüyor.',
+      },
+      {
         en: 'A browser that stayed on “Update munni to continue” however often you pressed Reload now gets the new version by itself: munni clears its stored app files (never your data or your sign-in) and loads again. The button also says that it is working.',
         nl: 'Een browser die op “Werk munni bij om verder te gaan” bleef staan, hoe vaak je ook op Herladen drukte, krijgt de nieuwe versie nu vanzelf: munni wist zijn opgeslagen app-bestanden (nooit je gegevens of je aanmelding) en laadt opnieuw. De knop laat ook zien dat hij bezig is.',
         tr: 'Yeniden yükle’ye kaç kez basarsan bas “Devam etmek için munni’yi güncelle” ekranında kalan bir tarayıcı artık yeni sürümü kendiliğinden alıyor: munni saklanan uygulama dosyalarını (verilerini ya da oturumunu asla değil) temizler ve yeniden yükler. Düğme de çalıştığını gösteriyor.',
