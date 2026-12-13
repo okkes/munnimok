@@ -6,6 +6,19 @@ import { Sheet } from './Sheet';
 // a cooldown before Confirm arms: a stray double-tap must not destroy anything
 const DEFAULT_COOLDOWN = import.meta.env.MODE === 'test' ? 0 : 5;
 
+/** seconds left before a destructive button arms, counted from the moment it shows */
+export function useArmDelay(showing: boolean, seconds: number = DEFAULT_COOLDOWN): number {
+  const [left, setLeft] = useState(seconds);
+  useEffect(() => {
+    if (!showing) return;
+    setLeft(seconds);
+    if (seconds === 0) return;
+    const timer = setInterval(() => setLeft((v) => (v <= 1 ? 0 : v - 1)), 1000);
+    return () => clearInterval(timer);
+  }, [showing, seconds]);
+  return left;
+}
+
 export function DangerConfirmSheet({
   open,
   onOpenChange,
@@ -34,16 +47,7 @@ export function DangerConfirmSheet({
   cooldown?: number;
 }>) {
   const { t } = useLang();
-  const wait = cooldown ?? DEFAULT_COOLDOWN;
-  const [left, setLeft] = useState(wait);
-
-  useEffect(() => {
-    if (!open) return;
-    setLeft(wait);
-    if (wait === 0) return;
-    const timer = setInterval(() => setLeft((v) => (v <= 1 ? 0 : v - 1)), 1000);
-    return () => clearInterval(timer);
-  }, [open, wait]);
+  const left = useArmDelay(open, cooldown);
 
   const label = confirmLabel ?? t('action.confirm');
   return (

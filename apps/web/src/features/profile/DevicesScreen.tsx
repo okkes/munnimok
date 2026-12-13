@@ -12,6 +12,7 @@ import { Button } from '@/ui/Button';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
+import { DeviceAfresh } from './DeviceAfresh';
 import { revokeDevices, useDeviceList } from './deviceList';
 import type { DeviceDto, DeviceListStatus } from './deviceList';
 
@@ -366,6 +367,7 @@ export function DevicesScreen() {
   const bulk = bulkCopy(t, select.chosen.length);
   const live = (devices ?? []).filter((device) => !device.revoked);
   const gone = (devices ?? []).filter((device) => device.revoked);
+  const mine = (devices ?? []).find((device) => device.id === myId);
   const row = (device: DeviceDto) => (
     <DeviceRow
       key={device.id}
@@ -419,6 +421,7 @@ export function DevicesScreen() {
           {devices !== null && live.length === 0 && <div className="px-4 py-6 text-center text-[12px] text-ink-4">—</div>}
         </div>
         <DisconnectedFold count={gone.length}>{gone.map(row)}</DisconnectedFold>
+        {!select.selecting && <DeviceAfresh deviceName={mine ? logName(mine) : t('devices.thisDevice')} />}
       </div>
 
       {select.selecting && (

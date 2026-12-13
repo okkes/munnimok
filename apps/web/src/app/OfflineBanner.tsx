@@ -88,6 +88,7 @@ const DISMISS_KEY = 'munni_offline_banner_dismissed';
 
 export function OfflineBanner() {
   const { t } = useLang();
+  const navigate = useNavigate();
   const reason = useOfflineReason();
   const [dismissed, setDismissed] = useState(() => sessionStorage.getItem(DISMISS_KEY) === '1');
   if (!reason || dismissed) return null;
@@ -123,6 +124,16 @@ export function OfflineBanner() {
             {t('sync.anotherAccount')}
           </button>
         </span>
+      )}
+      {reason === 'device-fault' && (
+        // the way out a person can take themselves; its sheet says what it costs before anything happens
+        <button
+          data-testid="offline-banner-afresh"
+          onClick={() => void navigate({ to: '/devices', search: { afresh: true } })}
+          className="m-tap shrink-0 border-none bg-transparent p-0 text-[11px] font-medium text-accent-deep underline"
+        >
+          {t('sync.startAfresh')}
+        </button>
       )}
       <button
         aria-label={t('action.dismiss')}
