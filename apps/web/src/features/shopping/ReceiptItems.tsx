@@ -55,7 +55,7 @@ export function formatQty(item: Pick<ReceiptItem, 'qty' | 'unit'>, lang: Lang): 
 }
 
 /** what a space filed each line under on one payment — only while the payment still holds what the picks placed there,
- *  the rule Apply categories opens with, so the lines and the sheet never tell two stories */
+ *  the rule the categorise sheet opens with, so the lines and the sheet never tell two stories */
 export function filedLines(
   picks: readonly ReceiptPick[] | undefined,
   items: readonly ReceiptItem[] | undefined,

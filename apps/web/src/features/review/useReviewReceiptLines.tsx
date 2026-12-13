@@ -70,7 +70,7 @@ export interface ReviewReceiptLines {
   settlePhoto: () => Promise<void>;
 }
 
-/** the transaction page's "Apply categories", staged on the card until its Confirm like every other choice there */
+/** the transaction page's "Categorise by receipt", staged on the card until its Confirm like every other choice there */
 export function useReviewReceiptLines(args: {
   tx: { id: string; amountCents: number; currency: string } | undefined;
   /** what the lines refine: the person's staged draft, else the card's own */
@@ -100,9 +100,10 @@ export function useReviewReceiptLines(args: {
   const money = useMemo(() => txMoneyOf({ amountCents: tx?.amountCents ?? 0, catId: base?.catId, cats: base?.cats }), [tx?.amountCents, base?.catId, base?.cats]);
   const storedPicks = entry?.data.id === receipt?.id ? entry?.picks?.[tx?.id ?? ''] : undefined;
   const initial = handFiled?.picks ?? args.autoFiled?.picks ?? (picksStand(storedPicks, receipt?.items, money.held) ? (storedPicks ?? []) : []);
+  const lineCount = useMemo(() => receiptLines(receipt?.items).length, [receipt?.items]);
   const files =
     args.mayFile && !args.base?.splits?.length && !!tx && !!base && !!receipt && tx.amountCents < 0 && base.txType === 'expense' && !base.linkedAccountId &&
-    receiptLines(receipt.items).length > 0 && money.netCents > 0;
+    lineCount > 0 && money.netCents > 0;
 
   const apply = (picks: ReceiptPick[]) => {
     if (!base || !receipt) return;
@@ -117,10 +118,14 @@ export function useReviewReceiptLines(args: {
     <button
       data-testid="review-receipt-categorise"
       onClick={() => setOpen(true)}
-      className="m-tap flex w-full items-center gap-1.5 border-none bg-transparent py-1.5 pr-4 pl-11 text-left text-[12px] font-medium text-accent-deep"
+      className="m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-4 py-2.5 text-left text-[14px] text-ink"
     >
-      <Icon name="shape-outline" size={14} />
-      {t('receiptcats.door')}
+      <Icon name="shape-outline" size={18} color="var(--m-ink-3)" />
+      <span className="min-w-0 flex-1 truncate">{t('receiptcats.door')}</span>
+      <span className="text-[11px] text-ink-4" data-testid="review-receipt-categorise-lines">
+        {lineCount === 1 ? t('receiptcats.lineOne') : t('receiptcats.lineN', { n: lineCount })}
+      </span>
+      <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />
     </button>
   ) : null;
 
