@@ -2109,6 +2109,8 @@ export const en = {
   'debts.apr': 'Interest % / year',
   'debts.aprShort': 'interest',
   'debts.payment': 'Payment amount',
+  'debts.rhythm': 'Repayment',
+  'debts.everyFlexible': 'Flexible',
   'debts.noFixedPaymentOption': 'No fixed payment — paid back whenever',
   'debts.noFixedPayment': 'No fixed payment',
   'debts.noFixedPaymentDetail': 'No fixed payment · paid back whenever',

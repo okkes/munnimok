@@ -2111,6 +2111,8 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'debts.apr': 'Rente % / jaar',
   'debts.aprShort': 'rente',
   'debts.payment': 'Aflossingsbedrag',
+  'debts.rhythm': 'Aflossing',
+  'debts.everyFlexible': 'Flexibel',
   'debts.noFixedPaymentOption': 'Geen vast aflossingsbedrag — terugbetalen wanneer het uitkomt',
   'debts.noFixedPayment': 'Geen vaste aflossing',
   'debts.noFixedPaymentDetail': 'Geen vaste aflossing · terugbetalen wanneer het uitkomt',

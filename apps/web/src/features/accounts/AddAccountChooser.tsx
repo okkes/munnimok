@@ -19,10 +19,11 @@ import { ACCOUNT_TYPES, isLiability, manualBalanceDate, typeDef } from './accoun
 import { Button } from '@/ui/Button';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { Chip } from '@/ui/primitives';
-import { isCustomCadence, LoanCadenceControl, NoFixedPaymentToggle, offersNoPlan, parsedDueDay } from './LoanCadenceControl';
+import { isCustomCadence, LoanCadenceControl, offersNoPlan, parsedDueDay } from './LoanCadenceControl';
 import { Icon } from '@/ui/Icon';
 import { InfoHint } from '@/ui/InfoHint';
 import { Sheet } from '@/ui/Sheet';
+import type { SheetSize } from '@/ui/Sheet';
 import { DecimalInput } from '@/ui/DecimalInput';
 
 // the ONE "Add an account" entry, routing by intent; the manual form is embedded and liability types add the debt story
@@ -44,6 +45,10 @@ export const setChooserLoanPrefill = (next: ChooserLoanPrefill | null): void => 
 
 const prefillPaymentText = (cents: number | undefined): string => (cents ? (cents / 100).toFixed(2) : '');
 const prefillPayDayText = (day: number | undefined): string => (day ? String(day) : '');
+
+// #683: a liability's form has many fields: it stands close to the top edge, the short steps before it do not
+const chooserSize = (step: 'intent' | 'manual', type: AccountType | null): SheetSize =>
+  step === 'manual' && type !== null && isLiability(type) ? 'long' : 'tall';
 
 function chooserRings(attempted: boolean, nameMissing: boolean, balanceMissing: boolean) {
   if (!attempted) return { nameBad: false, balanceBad: false };
@@ -222,7 +227,7 @@ export function AddAccountChooser({
 
   return (
     <>
-    <Sheet open={open} onOpenChange={close} title={t(loanFlavor ? 'debts.new' : 'acct.addAccount')} size="tall" dirty={manualDirty}>
+    <Sheet open={open} onOpenChange={close} title={t(loanFlavor ? 'debts.new' : 'acct.addAccount')} size={chooserSize(step, newType)} dirty={manualDirty}>
       {step === 'intent' && (
         <div className="flex flex-col gap-2 pt-1" data-testid="add-account-chooser">
           {syncing && (
@@ -390,38 +395,36 @@ export function AddAccountChooser({
                       />
                     </label>
                   </div>
-                  {noPlanOffered && <NoFixedPaymentToggle checked={noPlan} onChange={setNoPlan} testId="chooser-acctform-no-plan" />}
-                  {!(noPlanOffered && noPlan) && (
-                    <>
-                      <div className="flex gap-2">
-                        <label className="min-w-0 flex-[2] text-[12px] text-ink-3">
-                          {t('debts.payment')}
-                          <input
-                            data-testid="chooser-acctform-payment"
-                            inputMode="decimal"
-                            value={payment}
-                            onChange={(e) => setPayment(e.target.value)}
-                            onBlur={() => evalField(payment, setPayment)}
-                            placeholder="0.00"
-                            className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
-                          />
-                        </label>
-                      </div>
-                      {/* #377: the due day is asked after the rhythm (inside the control), like recurring */}
-                      <LoanCadenceControl
-                        value={{ every: payEvery, everyN: payEveryN }}
-                        custom={payCustom}
-                        onChange={(next, isCustom) => {
-                          setPayEvery(next.every);
-                          setPayEveryN(next.everyN);
-                          setPayCustom(isCustom);
-                        }}
-                        dueDay={payDay}
-                        onDueDay={setPayDay}
-                        testIdPrefix="chooser-acctform"
-                      />
-                    </>
-                  )}
+                  {/* #377: the due day is asked after the rhythm (inside the control), like recurring */}
+                  <LoanCadenceControl
+                    value={{ every: payEvery, everyN: payEveryN }}
+                    custom={payCustom}
+                    onChange={(next, isCustom) => {
+                      setPayEvery(next.every);
+                      setPayEveryN(next.everyN);
+                      setPayCustom(isCustom);
+                    }}
+                    offersFlexible={noPlanOffered}
+                    flexible={noPlan}
+                    onFlexible={setNoPlan}
+                    amount={
+                      <label className="text-[12px] text-ink-3">
+                        {t('debts.payment')}
+                        <input
+                          data-testid="chooser-acctform-payment"
+                          inputMode="decimal"
+                          value={payment}
+                          onChange={(e) => setPayment(e.target.value)}
+                          onBlur={() => evalField(payment, setPayment)}
+                          placeholder="0.00"
+                          className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
+                        />
+                      </label>
+                    }
+                    dueDay={payDay}
+                    onDueDay={setPayDay}
+                    testIdPrefix="chooser-acctform"
+                  />
                   <textarea
                     data-testid="chooser-acctform-note"
                     value={note}

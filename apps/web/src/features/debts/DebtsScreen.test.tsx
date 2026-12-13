@@ -320,10 +320,15 @@ describe('Debts (demo identity)', () => {
     fireEvent.change(await screen.findByTestId('chooser-acctform-name'), { target: { value: 'Loan from family' } });
     fireEvent.change(screen.getByTestId('chooser-acctform-balance'), { target: { value: '3000' } });
     fireEvent.change(screen.getByTestId('chooser-acctform-payment'), { target: { value: '100' } });
-    fireEvent.click(screen.getByTestId('chooser-acctform-no-plan'));
-    // no payment, no rhythm to ask
+    // "Flexible" is one of the rhythms
+    expect(screen.getByTestId('chooser-acctform-every-month').getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByTestId('chooser-acctform-every-flexible'));
+    expect(screen.getByTestId('chooser-acctform-every-flexible').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('chooser-acctform-every-month').getAttribute('aria-pressed')).toBe('false');
+    // no amount, no due day to ask
     expect(screen.queryByTestId('chooser-acctform-payment')).toBeNull();
-    expect(screen.queryByTestId('chooser-acctform-every-custom')).toBeNull();
+    expect(screen.queryByTestId('chooser-acctform-payday')).toBeNull();
+    expect(screen.getByTestId('chooser-acctform-flexible-note').textContent).toBe('No fixed payment — paid back whenever');
     fireEvent.click(screen.getByTestId('chooser-acctform-save'));
 
     const db = new MunniDB('munni_demo');
@@ -365,10 +370,10 @@ describe('Debts (demo identity)', () => {
     await screen.findByTestId('debtdetail-hero');
 
     fireEvent.click(screen.getByTestId('debtdetail-edit'));
-    const toggle = (await screen.findByTestId('acctedit-no-plan')) as HTMLInputElement;
-    expect(toggle.checked).toBe(false);
+    const flexible = await screen.findByTestId('acctedit-every-flexible');
+    expect(flexible.getAttribute('aria-pressed')).toBe('false');
     fireEvent.change(screen.getByTestId('acctedit-payday'), { target: { value: '15' } });
-    fireEvent.click(toggle);
+    fireEvent.click(flexible);
     expect(screen.queryByTestId('acctedit-payment')).toBeNull();
     fireEvent.click(screen.getByTestId('acctedit-save'));
     const db = new MunniDB('munni_demo');
@@ -381,8 +386,9 @@ describe('Debts (demo identity)', () => {
     await screen.findByTestId('debtdetail-no-plan');
 
     fireEvent.click(screen.getByTestId('debtdetail-edit'));
-    await waitFor(() => expect((screen.getByTestId('acctedit-no-plan') as HTMLInputElement).checked).toBe(true));
-    fireEvent.click(screen.getByTestId('acctedit-no-plan'));
+    await waitFor(() => expect(screen.getByTestId('acctedit-every-flexible').getAttribute('aria-pressed')).toBe('true'));
+    // any other rhythm brings the amount back
+    fireEvent.click(screen.getByTestId('acctedit-every-month'));
     fireEvent.change(await screen.findByTestId('acctedit-payment'), { target: { value: '300' } });
     fireEvent.click(screen.getByTestId('acctedit-save'));
     await waitFor(async () => {
