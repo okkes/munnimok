@@ -28,6 +28,8 @@ export const READ_PAGE = 2000;
 // characters one message to or from native code may carry (#594): rows are no measure, a receipt holds its invoice.
 // Android builds a read as one string, several times its size while it grows: 75 million characters ended the app
 export const NATIVE_CHARS = 4_000_000;
+/** ids per read: at some forty characters each, well inside one message */
+const ID_PAGE = 20_000;
 /** a row up to this size travels with its page, so a full page of them is one message's worth */
 const INLINE_CHARS = NATIVE_CHARS / READ_PAGE;
 
@@ -459,6 +461,57 @@ export class SqlStorageBackend implements StorageBackend {
       () => undefined,
     );
     return next;
+  }
+
+  async emptySynced(drops: (key: string) => boolean) {
+    await this.transact([], async () => {
+      for (const entity of ENTITIES) {
+        await this.sql.run(`DELETE FROM ${entityTable(entity)}`);
+        this.emit(entityDep(entity));
+      }
+      await this.sql.run('DELETE FROM outbox');
+      this.emit(OUTBOX_DEP);
+      await this.sql.run('DELETE FROM quote_cache');
+      this.emit(QUOTE_DEP);
+      for (const key of (await this.metaKeys()).filter(drops)) {
+        await this.sql.run('DELETE FROM meta WHERE key = ?', [key]);
+        this.emit(metaDep(key));
+      }
+    });
+  }
+
+  /** nothing is left, the device's own tables included: the store takes a whole copy next (storeReturn) */
+  async emptyAll(): Promise<void> {
+    await this.transact([], async () => {
+      for (const table of [...ENTITIES.map(entityTable), 'outbox', 'meta', 'connector_conn', 'quote_cache']) {
+        await this.sql.run(`DELETE FROM ${table}`);
+      }
+    });
+  }
+
+  // one column of a table, paged like every read: a hundred thousand ids are more than one message from native code
+  private async column(table: string, name: string): Promise<string[]> {
+    const out: string[] = [];
+    let after = 0;
+    for (;;) {
+      const page = await this.sql.query(`SELECT rowid AS place, ${name} AS value FROM ${table} WHERE rowid > ? ORDER BY rowid LIMIT ${ID_PAGE}`, [after]);
+      for (const row of page) out.push(row.value as string);
+      if (page.length < ID_PAGE) return out;
+      after = Number(page.at(-1)?.place);
+    }
+  }
+
+  /** the ids a table holds and nothing of its rows: a copy is checked against them */
+  idsOf(entity: EntityName): Promise<string[]> {
+    return this.column(entityTable(entity), 'id');
+  }
+
+  outboxIds(): Promise<string[]> {
+    return this.column('outbox', 'opId');
+  }
+
+  metaKeys(): Promise<string[]> {
+    return this.column('meta', 'key');
   }
 
   subscribe<T>(query: () => Promise<T>, onNext: (value: T) => void, onError?: (err: unknown) => void) {

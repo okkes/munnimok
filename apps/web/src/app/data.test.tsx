@@ -10,6 +10,7 @@ import { HlcClock } from '@/sync/hlc';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
+import { dropFallbackCopy } from '@/db/openStore';
 import { writeTxTransform } from '@/db/joined';
 import { defaultAccountId, retireDefaultAccounts } from '@/application/defaultAccounts';
 import { settlePristineLoans } from '@/application/loanBalance';
@@ -25,6 +26,12 @@ vi.mock('@/app/config', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/app/config')>()),
   logtoConfigured: false,
 }));
+
+// the real store, with an ear on the one call that lets go of a phone's fallback copy
+vi.mock('@/db/openStore', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/db/openStore')>();
+  return { ...real, dropFallbackCopy: vi.fn(real.dropFallbackCopy) };
+});
 
 /** a returning device renders from its database; a hanging server/OIDC endpoint must not hold it on the connecting screen */
 describe('DataProvider startup (local-first)', () => {
@@ -105,6 +112,22 @@ describe('DataProvider startup (local-first)', () => {
     await waitFor(() =>
       expect((screen.getByTestId('connect-diagnose-report') as HTMLTextAreaElement).value).toContain('waitingAt: spaces 0/24, 12000 changes'),
     );
+  }, 15_000);
+
+  it('#739: a start that moves a phone’s copy back says so under its first step, and the report names the store', async () => {
+    connectTuning.patienceMs = 400;
+    const hang = () => new Promise<never>(() => undefined);
+    renderAppAsUser('/', { api: { 'GET /health': hang, 'GET /me/spaces': hang, 'GET /me': hang } });
+
+    const steps = await screen.findByTestId('connect-steps', {}, { timeout: 4000 });
+    await waitFor(() => expect(steps.querySelector('[data-step="server"]')?.getAttribute('data-state')).toBe('now'));
+    act(() => useBootStep.getState().set({ step: 'opening', moved: { done: 120, total: 3400 } }));
+    await waitFor(() => expect(steps.querySelector('[data-step="opening"]')?.textContent).toContain('moving it back to its encrypted store, 120 of 3400'));
+
+    fireEvent.click(await screen.findByTestId('connect-diagnose', {}, { timeout: 4000 }));
+    const report = (await screen.findByTestId('connect-diagnose-report', {}, { timeout: 4000 })) as HTMLTextAreaElement;
+    expect(report.value).toContain('waitingAt: opening, moving 120/3400');
+    expect(report.value).toContain('store: dexie');
   }, 15_000);
 
   it(
@@ -396,6 +419,32 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
       db.close();
       await other.store.destroy();
     }
+  }, 20_000);
+
+  it('#739: the copy a phone’s store was filled from is let go only after a whole round with the server', async () => {
+    const other = otherDevice();
+    await seedSpace(other.repo);
+    await shareCopy(other);
+    const server = serverBehind([]);
+    vi.mocked(dropFallbackCopy).mockClear();
+
+    renderAppAsUser('/', { api: server.api });
+    await screen.findByTestId('screen-home', {}, { timeout: 5000 });
+    await bootChain();
+    try {
+      expect(dropFallbackCopy).not.toHaveBeenCalled();
+      server.reach();
+      await waitFor(() => expect(dropFallbackCopy).toHaveBeenCalledWith(USER_TEST_DB), { timeout: 5000 });
+    } finally {
+      await other.store.destroy();
+    }
+  }, 20_000);
+
+  it('#739: an identity that never syncs lets go of that copy once the app has started on its store', async () => {
+    vi.mocked(dropFallbackCopy).mockClear();
+    renderApp('/');
+    await screen.findByTestId('screen-home', {}, { timeout: 5000 });
+    await waitFor(() => expect(dropFallbackCopy).toHaveBeenCalledWith(expect.stringMatching(/^munni_/)));
   }, 20_000);
 
   it('a device whose first round finished retires the defaults on the copy it pulled', async () => {

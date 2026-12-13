@@ -229,9 +229,9 @@ describe('reading a receipt photo', () => {
       fieldVersions: {},
     } as unknown as ReceiptRow;
     renderWithData(<ReceiptBody receipt={shownReceipt(row)} currency="EUR" />);
-    expect((await screen.findByTestId('receipt-none-fits')).textContent).toBe('No category fits 2 lines. Pick one for them under Apply categories on the transaction.');
+    expect((await screen.findByTestId('receipt-none-fits')).textContent).toBe('No category fits 2 lines. Pick one for them with Categorise by receipt on the transaction.');
     expect(screen.getByTestId('receipt-lines-failed').textContent).toBe('The reader gave no answer for 1 line. It can be asked again.');
-    await waitFor(() => expect(screen.getByTestId('receipt-lines-stopped').textContent).toBe('1 line could not be categorised. Pick a category for it under Apply categories on the transaction.'));
+    await waitFor(() => expect(screen.getByTestId('receipt-lines-stopped').textContent).toBe('1 line could not be categorised. Pick a category for it with Categorise by receipt on the transaction.'));
     // a key no category of this space stands for shows none, never "Uncategorized"
     expect(screen.queryByTestId('receipt-item-cat-0')).toBeNull();
 

@@ -298,13 +298,15 @@ const splitJoinRoute = createRoute({ getParentRoute: () => appRoute, path: '/spl
 const splitDetailRoute = createRoute({ getParentRoute: () => appRoute, path: '/splits/$splitId', component: SplitDetailScreen });
 const onboardingRoute = createRoute({ getParentRoute: () => appRoute, path: '/onboarding', component: OnboardingScreen });
 const profileRoute = createRoute({ getParentRoute: () => appRoute, path: '/profile', component: ProfileScreen });
-// ?select=true is the bulk-select mode: a history entry, so back leaves it like its Cancel
+// ?select=true is the bulk-select mode, ?afresh=true the fresh-start sheet: history entries, so back leaves them like their Cancel
 const devicesRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/devices',
   component: DevicesScreen,
-  validateSearch: (search: Record<string, unknown>): { select?: boolean } =>
-    search.select === true || search.select === 'true' ? { select: true } : {},
+  validateSearch: (search: Record<string, unknown>): { select?: boolean; afresh?: boolean } => ({
+    ...(search.select === true || search.select === 'true' ? { select: true } : {}),
+    ...(search.afresh === true || search.afresh === 'true' ? { afresh: true } : {}),
+  }),
 });
 const overviewRoute = createRoute({ getParentRoute: () => appRoute, path: '/overview/$kind', component: OverviewScreen });
 const budgetsRoute = createRoute({

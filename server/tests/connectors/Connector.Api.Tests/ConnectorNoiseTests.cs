@@ -41,18 +41,30 @@ public class ConnectorNoiseTests
     }
 
     [Fact]
+    public void A_statement_that_failed_is_one_issue_however_long_each_attempt_took()
+    {
+        static SentryEvent Line(string message) => new() { Logger = "Microsoft.EntityFrameworkCore.Database.Command", Message = new SentryMessage { Formatted = message } };
+        var first = ConnectorNoise.Quiet(Line("Failed executing DbCommand (42,226ms) [Parameters=[@serveable='?' (DbType = Object)], CommandType='Text', CommandTimeout='30']\nUPDATE \"Jobs\" SET \"State\" = 1\nWHERE \"Id\" = @id;"))!;
+        var second = ConnectorNoise.Quiet(Line("Failed executing DbCommand (43,289ms) [Parameters=[@serveable='?' (DbType = Object)], CommandType='Text', CommandTimeout='30']\nUPDATE \"Jobs\" SET \"State\" = 1\nWHERE \"Id\" = @id;"))!;
+
+        Assert.Equal([ConnectorNoise.StatementFingerprint, "UPDATE \"Jobs\" SET \"State\" = 1"], first.Fingerprint);
+        Assert.Equal(first.Fingerprint, second.Fingerprint);
+        Assert.Empty(ConnectorNoise.Quiet(Line("Executed DbCommand (3ms)\nSELECT 1;"))!.Fingerprint);
+    }
+
+    [Fact]
     public void Everything_else_leaves_as_itself_with_the_role_it_came_from()
     {
         var refused = ConnectorNoise.Quiet(Thrown(("Npgsql.PostgresException", "42703: column \"Nope\" does not exist")))!;
         Assert.Empty(refused.Fingerprint);
         Assert.Equal("control-plane", refused.Tags["role"]);
 
-        // a query that ran past its time is a slow query, not an outage
+        // a query that ran past its time is a slow spell, not an outage: one issue of its own, whoever waited for it
         var slow = ConnectorNoise.Quiet(Thrown(
             ("System.TimeoutException", "Timeout during reading attempt"),
             ("Npgsql.NpgsqlException", "Exception while reading from stream"),
             ("System.InvalidOperationException", "An exception has been raised that is likely due to a transient failure.")))!;
-        Assert.Empty(slow.Fingerprint);
+        Assert.Equal([ConnectorNoise.SlowFingerprint], slow.Fingerprint);
 
         var changed = ConnectorNoise.Quiet(new SentryEvent { Message = new SentryMessage { Formatted = "job job_1 (Login/asn) failed: provider_changed" } })!;
         Assert.Empty(changed.Fingerprint);
