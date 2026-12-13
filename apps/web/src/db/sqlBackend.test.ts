@@ -1,7 +1,5 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import initSqlJs from 'sql.js';
-import type { Database } from 'sql.js';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { HlcClock } from '@/sync/hlc';
 import type { Op } from '@/sync/merge';
@@ -12,49 +10,15 @@ import { Repo } from './repo';
 import { MunniDB } from './schema';
 import { NATIVE_CHARS, READ_PAGE, SqlStorageBackend, initSqlSchema } from './sqlBackend';
 import type { SqlExecutor } from './sqlBackend';
+import { sqlJs, sqlJsExecutor } from '@/test/sqlJsExecutor';
 
 // parity: every scenario runs against BOTH backends and asserts the same results;
 // on device the executor is SQLCipher, here sql.js
 
-let SQL: Awaited<ReturnType<typeof initSqlJs>>;
+let SQL: Awaited<ReturnType<typeof sqlJs>>;
 beforeAll(async () => {
-  SQL = await initSqlJs();
+  SQL = await sqlJs();
 });
-
-function sqlJsExecutor(db: Database): SqlExecutor {
-  return {
-    async run(sql, params = []) {
-      db.run(sql, params);
-    },
-    async batch(statements) {
-      for (const statement of statements) db.run(statement.sql, statement.params);
-    },
-    async query(sql, params = []) {
-      const stmt = db.prepare(sql);
-      stmt.bind(params);
-      const rows: Record<string, unknown>[] = [];
-      while (stmt.step()) rows.push(stmt.getAsObject());
-      stmt.free();
-      return rows;
-    },
-    async transaction(fn) {
-      db.run('BEGIN');
-      try {
-        await fn();
-        db.run('COMMIT');
-      } catch (err) {
-        db.run('ROLLBACK');
-        throw err;
-      }
-    },
-    async close() {
-      db.close();
-    },
-    async destroy() {
-      db.close();
-    },
-  };
-}
 
 interface Ctx {
   name: string;
@@ -100,6 +64,25 @@ describe('SqlStorageBackend parity with DexieBackend', () => {
       const outbox = await store.outboxBySpace(SPACE);
       expect(outbox.length, name).toBe(4);
       expect([...outbox].sort((x, y) => x.hlc.localeCompare(y.hlc)), name).toEqual(outbox);
+    }
+  });
+
+  it('#739: a fresh start empties what the server gives back and keeps what lives on this device alone', async () => {
+    for (const { name, store, repo } of await bothBackends()) {
+      await repo.upsert('account', SPACE, 'a1', { name: 'Checking', type: 'checking', balanceCents: 1000 });
+      await store.metaPut(`syncCursor_${SPACE}`, 41);
+      await store.metaPut('activeSpaceId', SPACE);
+      await store.connectorConnPut({ id: 'conn-1', provider: 'shop', state: 'active', refreshedAt: '2026-01-01T00:00:00Z' });
+      await store.quoteCachePutAll([{ key: 'q1', price: 1, currency: 'EUR', at: '2026-01-01T00:00:00Z' }]);
+
+      await store.emptySynced((key) => key.startsWith('syncCursor_'));
+
+      expect(await store.allRows('account'), name).toEqual([]);
+      expect(await store.outboxAll(), name).toEqual([]);
+      expect(await store.quoteCacheAll(), name).toEqual([]);
+      expect(await store.metaGet(`syncCursor_${SPACE}`), name).toBeUndefined();
+      expect((await store.metaGet('activeSpaceId'))?.value, name).toBe(SPACE);
+      expect(await store.connectorConnAll(), name).toHaveLength(1);
     }
   });
 

@@ -1535,6 +1535,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'sync.step.signin': 'Je aanmelding herstellen',
   'sync.step.server': 'De server naar je account vragen',
   'sync.step.spaces': 'Je ruimtes ophalen',
+  'sync.step.moving': 'terug naar de versleutelde opslag, {done} van {total}',
   'sync.step.count': '{done} van {total}',
   'sync.step.changes': '{count} wijzigingen',
   'sync.stillWaiting': 'Dit duurt langer dan zou moeten. munni wacht nog bij de vetgedrukte stap. Blijf wachten, of log uit en meld je opnieuw aan — Diagnose laat zien wat de app ziet.',

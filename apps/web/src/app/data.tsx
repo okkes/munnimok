@@ -5,7 +5,7 @@ import { useLang } from '@/i18n';
 import { Icon } from '@/ui/Icon';
 import { identityDbName } from '@/db/schema';
 import type { StorageBackend } from '@/db/backend';
-import { destroyStorage, openStorageBackend } from '@/db/openStore';
+import { destroyStorage, dropFallbackCopy, openStorageBackend, storeStateText } from '@/db/openStore';
 import { Repo } from '@/db/repo';
 import { setPredictionCountry } from '@/domain/predictCategory';
 import { forgetDeviceId, getClock, getDeviceId } from '@/db/device';
@@ -366,7 +366,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
     void measure('app.boot', async (boot) => {
       boot.setAttribute('boot.identity', identity.kind);
       // the backend is chosen here: Dexie, or SQLCipher with the native dev flag (openStore.ts)
-      const store = await measure('app.boot.open', () => openStorageBackend(identityDbName(identityKey(identity))), undefined, { parent: boot });
+      const dbName = identityDbName(identityKey(identity));
+      const onReturn = (done: number, total: number) => {
+        if (!cancelled) useBootStep.getState().set({ step: 'opening', moved: { done, total } });
+      };
+      const store = await measure('app.boot.open', () => openStorageBackend(dbName, { syncs: identity.kind === 'user', onReturn }), undefined, { parent: boot });
       if (cancelled) {
         store.close();
         boot.setAttribute('boot.cancelled', true);
@@ -412,7 +416,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
         const syncEngine = buildSyncEngine(identity, store, repo, access);
         engine = syncEngine;
         syncEngine.onStatus((status) => {
-          if (status === 'idle' && syncEngine.lastRoundOk()) follow?.open();
+          if (status === 'idle' && syncEngine.lastRoundOk()) {
+            follow?.open();
+            // #739: a whole round ended on this store — only now is the copy it came from no longer needed
+            void dropFallbackCopy(dbName).catch((err: unknown) => reportError('store-return', err));
+          }
           onEngineStatus(status, store, upkeep);
         });
         // remote wipe: an account deleted or taken offline on another device wipes this copy (the /me binding mismatch)
@@ -456,6 +464,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       tagSpacePeriod(spaces.find((s) => s.id === spaceId)?.periodType);
       if (!spaceId && !(await minaOwnsFirstRun(store))) throw new Error('no space available after seed');
       if (!cancelled) setState({ store, repo, spaceId: spaceId ?? '', engine, access });
+      // an identity that never syncs has no round to wait for: its store has proven itself by starting the app
+      if (!cancelled && !engine) void dropFallbackCopy(dbName).catch((err: unknown) => reportError('store-return', err));
     }).catch((err) => {
       // StrictMode double-mount closes the first db mid-seed — expected
       if (!cancelled) throw err;
@@ -537,6 +547,7 @@ function BootSteps() {
             <Icon name={icons[state]} size={15} color={state === 'done' ? 'var(--m-accent-deep)' : 'var(--m-ink-4)'} />
             <span className={state === 'now' ? 'font-semibold' : ''}>
               {t(STEP_LABEL[step])}
+              {step === 'opening' && at.step === 'opening' && at.moved && ` — ${t('sync.step.moving', { done: at.moved.done, total: at.moved.total })}`}
               {step === 'spaces' && at.step === 'spaces' && at.total > 0 && ` — ${t('sync.step.count', { done: at.done, total: at.total })}`}
               {step === 'spaces' && at.step === 'spaces' && at.changes > 0 && ` · ${t('sync.step.changes', { count: at.changes })}`}
             </span>
@@ -615,6 +626,7 @@ function ConnectingScreen({ failedAttempts = 0, errorDetail }: { failedAttempts?
       `rehealAttempts: ${sessionStorage.getItem(REHEAL_KEY) ?? '0'}`,
       `lastError: ${errorDetail ?? '-'}`,
       `waitingAt: ${bootStepText(useBootStep.getState().at)}`,
+      `store: ${identity ? storeStateText(identityDbName(identityKey(identity))) : '-'}`,
       `restore: ${authWaits().restore} tokenMint: ${authWaits().mint}`,
     ];
     try {

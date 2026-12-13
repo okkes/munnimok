@@ -1533,6 +1533,7 @@ export const en = {
   'sync.step.signin': 'Restoring your sign-in',
   'sync.step.server': 'Asking the server about your account',
   'sync.step.spaces': 'Fetching your spaces',
+  'sync.step.moving': 'moving it back to its encrypted store, {done} of {total}',
   'sync.step.count': '{done} of {total}',
   'sync.step.changes': '{count} changes',
   'sync.stillWaiting': 'This is taking longer than it should. munni is still waiting at the step in bold. Keep waiting, or sign out and sign in again — Diagnose shows what the app sees.',
