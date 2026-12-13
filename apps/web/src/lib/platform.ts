@@ -351,17 +351,23 @@ export interface NativeKeep {
 // a plugin call that never answers must not hold up what waits for it (the app's start)
 const KEEP_WAIT_MS = 1500;
 
-const within = <T,>(call: Promise<T>, fallback: T): Promise<T> =>
-  Promise.race([call.catch(() => fallback), new Promise<T>((resolve) => setTimeout(() => resolve(fallback), KEEP_WAIT_MS))]);
+// the call is made inside the promise: a plugin that throws at once reads as one that refused
+const within = <T,>(call: () => Promise<T> | undefined, fallback: T): Promise<T> =>
+  Promise.race([
+    Promise.resolve()
+      .then(call)
+      .then((answer) => answer ?? fallback)
+      .catch(() => fallback),
+    new Promise<T>((resolve) => setTimeout(() => resolve(fallback), KEEP_WAIT_MS)),
+  ]);
 
 /** null outside the shell, and on a shell from before its plugin had the store */
 export function nativeKeep(): NativeKeep | null {
   const plugin = capacitor()?.Plugins?.NativeBiometric;
   if (!isNativeApp() || !plugin?.getData || !plugin.setData) return null;
-  const { getData, setData } = plugin;
   return {
-    read: (key) => within(getData({ key }).then((answer) => answer.value || null), null),
-    write: (key, value) => within(setData({ key, value }).then(() => true), false),
+    read: (key) => within<string | null>(() => plugin.getData?.({ key }).then((answer) => answer.value || null), null),
+    write: (key, value) => within(() => plugin.setData?.({ key, value }).then(() => true), false),
   };
 }
 
