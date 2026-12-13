@@ -378,9 +378,11 @@ const receiptDetailRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/receipts/$receiptId',
   component: withScreens(SpaceReceipt, ReceiptScreen),
-  validateSearch: (search: Record<string, unknown>): { from?: string; retake?: string; dup?: 'same' | 'updated' } => ({
+  validateSearch: (search: Record<string, unknown>): { from?: string; retake?: string; dup?: 'same' | 'updated'; scan?: string } => ({
     from: typeof search.from === 'string' ? search.from : undefined,
     ...retakeSearch(search),
+    // #748: opened straight from a scan: the screen offers the next one
+    ...(searchText(search.scan) ? { scan: '1' } : {}),
   }),
 });
 // #648: the app icon's "Scan a receipt" (munni://scan, the installed web app's shortcut); `at` marks each arrival, so

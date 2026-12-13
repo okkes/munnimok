@@ -2634,6 +2634,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'receipt.quick.body': 'Bewaar nu een bonnetje, nog voordat de transactie er is. Het komt bij je gescande bonnetjes — de spaces waarmee je die deelt tonen het — en munni stelt het voor bij de betaling waar het bij past zodra die binnenkomt.',
   'receipt.quick.offline': 'Een bonnetje zonder transactie bewaren heeft de eerste keer verbinding nodig. Probeer het opnieuw als je online bent.',
   'receipt.scan.title': 'Bonnetje scannen',
+  'receipt.scan.next': 'Nog een scannen',
   'receipt.scan.body': 'Maak een foto van het bonnetje. Het komt bij je gescande bonnetjes, en munni stelt het voor bij de betaling waar het bij past.',
   'receipt.shots.takeMore': 'Nog een foto maken',
   'receipt.shots.uploadMore': 'Nog een afbeelding toevoegen',
