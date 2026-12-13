@@ -2659,6 +2659,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'receipt.dup.askBody': '{date} tarihli, {amount} tutarında bir {shop} fişi zaten var. Bu aynı fiş mi? Aynı gün yapılan iki eşit alışveriş birbirine benzer — iki kez aldıysan ikisini de sakla.',
   'receipt.dup.same': 'Aynı fiş',
   'receipt.dup.both': 'İkisini de sakla',
+  'receipt.dup.look': 'O fişe bak',
   'receipt.dup.replaceBody': 'Bu fişi daha önce taradın ve bu okuma daha iyi. Fotoğrafı ve satırları eskilerinin yerini alabilir — elle yaptığın düzeltmeler de gider.',
   'receipt.dup.keepOld': 'Eski okumayı tut',
   'receipt.dup.sameNote': 'Zaten tarandı: bu, daha önce sakladığın fiş. Yeni fotoğraf saklanmadı.',

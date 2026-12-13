@@ -1571,6 +1571,13 @@ describe('Receipts (demo identity)', () => {
       const { router } = renderApp('/scan');
       const both = await scanAndRead('first');
       expect((await screen.findByTestId('receipt-dup-ask', {}, { timeout: 5000 })).getAttribute('data-state')).toBe('probably');
+      // #743: the kept receipt can be looked at first, and the question waits under the look
+      fireEvent.click(screen.getByTestId('receipt-dup-look'));
+      expect((await screen.findByTestId('receipt-dup-peek-items', {}, { timeout: 5000 })).textContent).toContain('Line 1');
+      expect(screen.getByTestId('receipt-dup-peek-head').textContent).toContain('12 November 2026');
+      expect(screen.queryByTestId('receipt-dup-peek-attach')).toBeNull();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(screen.getByTestId('receipt-dup-ask')).toBeTruthy();
       fireEvent.click(screen.getByTestId('receipt-dup-both'));
       await waitFor(() => expect(screen.queryByTestId('receipt-dup-ask')).toBeNull());
       let scans = await liveScans();

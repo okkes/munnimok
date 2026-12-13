@@ -16,6 +16,7 @@ import { fmtCents } from '@/lib/money';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import type { ReceiptReadOutcome } from './ReceiptAiRead';
+import { ReceiptPeekSheet } from './ReceiptPeekSheet';
 import { keepRead } from './keepRead';
 import { useFileByReceipt } from './useFileByReceipt';
 
@@ -122,6 +123,9 @@ export function useDuplicateKeeper(
   const fileByReceipt = useFileByReceipt();
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
+  // #743: the receipt the question is about can be looked at first; it outlives the close flag so the look never empties mid-slide
+  const [peeked, setPeeked] = useState<ReceiptRow | null>(null);
+  const [peekOpen, setPeekOpen] = useState(false);
 
   const keptOnHere = async (receipt: ReceiptRow): Promise<string[]> => {
     const link = await store.get('receiptLink', receiptLinkId(spaceId, receipt.id));
@@ -185,10 +189,23 @@ export function useDuplicateKeeper(
   let panel: ReactNode = null;
   if (pending?.step === 'ask') {
     const said = describe(pending.kept, t, lang);
+    const look = () => {
+      setPeeked(pending.kept);
+      setPeekOpen(true);
+    };
     panel = (
       <div className="flex flex-col gap-2 rounded-card border border-line bg-surface p-3 text-left" data-testid={`${testIdPrefix}-ask`} data-state={pending.sameness}>
         <p className="text-[13px] font-semibold text-ink">{t(pending.sameness === 'same' ? 'receipt.dup.already' : 'receipt.dup.askTitle')}</p>
         <p className="text-[12px] leading-snug text-ink-3">{t('receipt.dup.askBody', said)}</p>
+        <button
+          type="button"
+          data-testid={`${testIdPrefix}-look`}
+          onClick={look}
+          className="m-tap flex items-center gap-1.5 self-start border-none bg-transparent p-0 text-[12px] font-semibold text-accent-deep"
+        >
+          <Icon name="eye-outline" size={15} />
+          {t('receipt.dup.look')}
+        </button>
         <div className="flex gap-2">
           <Button variant="outline" size="sm" className="flex-1" data-testid={`${testIdPrefix}-both`} disabled={busy} onClick={() => setPending(null)}>
             {t('receipt.dup.both')}
@@ -197,6 +214,13 @@ export function useDuplicateKeeper(
             {t('receipt.dup.same')}
           </Button>
         </div>
+        <ReceiptPeekSheet
+          open={peekOpen}
+          onOpenChange={setPeekOpen}
+          receipt={peeked}
+          currency={pending.kept.currency ?? 'EUR'}
+          testIdPrefix={`${testIdPrefix}-peek`}
+        />
       </div>
     );
   } else if (pending?.step === 'replace') {
