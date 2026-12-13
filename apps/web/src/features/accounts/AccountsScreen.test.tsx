@@ -897,6 +897,9 @@ describe('AccountsScreen (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('chooser-manual'));
     fireEvent.click(await screen.findByTestId('chooser-accttype-credit'));
     fireEvent.change(screen.getByTestId('chooser-acctform-name'), { target: { value: 'Visa' } });
+    // #683: a card has a minimum by nature — its rhythms have no "Flexible"
+    expect(screen.getByTestId('chooser-acctform-every-month')).toBeTruthy();
+    expect(screen.queryByTestId('chooser-acctform-every-flexible')).toBeNull();
     fireEvent.change(screen.getByTestId('chooser-acctform-balance'), { target: { value: '100' } });
     fireEvent.click(screen.getByTestId('chooser-acctform-save'));
     await screen.findByText('Visa');

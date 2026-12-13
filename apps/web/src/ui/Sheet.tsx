@@ -10,8 +10,9 @@ import { isIOS, isNativeApp } from '@/lib/platform';
 import { Button } from './Button';
 
 /** `full` is the whole screen bar the status bar (the streamed login needs every pixel); on desktop the dialog's ceiling */
-export type SheetSize = 'compact' | 'form' | 'tall' | 'full';
-const SIZE_PX: Record<Exclude<SheetSize, 'full'>, number> = { compact: 320, form: 440, tall: 600 };
+/** `long` is a form with many fields: that same height on a phone, while its desktop dialog still grows with the content */
+export type SheetSize = 'compact' | 'form' | 'tall' | 'long' | 'full';
+const SIZE_PX: Record<Exclude<SheetSize, 'full'>, number> = { compact: 320, form: 440, tall: 600, long: 600 };
 const FULL_HEIGHT = 'calc(100dvh - env(safe-area-inset-top, 0px) - 12px)';
 const FULL_DIALOG = 'min(92dvh, 1000px)';
 
@@ -445,6 +446,7 @@ function DesktopDialog({ id, open, isLocked, fixedHeight, title, children, foote
 export function Sheet({ open, onOpenChange, title, children, size, height, footer, dirty, busyNote, wide, steady, dragLock }: Readonly<SheetProps>) {
   const { t } = useLang();
   const full = size === 'full';
+  const fillsPhone = full || size === 'long';
   const requested = height ?? (size && size !== 'full' ? SIZE_PX[size] : undefined);
   const { id, isLocked, depth } = useSheetStack(open);
   // user dismissals route through here: the Mina tutorial owns the flow while it runs, and unsaved edits get a "discard?" ask
@@ -672,9 +674,9 @@ export function Sheet({ open, onOpenChange, title, children, size, height, foote
         <div
           ref={(el) => registerCoveredEl(id, el)}
           data-sheet-body=""
-          data-full={full ? '' : undefined}
+          data-full={fillsPhone ? '' : undefined}
           className="flex min-h-0 flex-initial flex-col"
-          style={{ transformOrigin: 'top center', height: full ? FULL_HEIGHT : fixedHeight, transition: 'height 220ms ease-out' }}
+          style={{ transformOrigin: 'top center', height: fillsPhone ? FULL_HEIGHT : fixedHeight, transition: 'height 220ms ease-out' }}
           // a gesture on an editable, a self-handling element or a mid-scroll list must NEVER become a sheet drag
           // (typing cancelled; list and sheet scrolled together); capture phase on both event families:
           // the lib's drag binds pointer events, its scroll coordination touch events

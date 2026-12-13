@@ -8,25 +8,39 @@ import { execFileSync } from 'node:child_process';
 const UPDATE = new URL('../../deploy/update.sh', import.meta.url);
 const APPLY = new URL('../../deploy/nas/apply.sh', import.meta.url);
 
-function fakeBin(dir) {
+// the sleep on the PATH below is a stub, so what has to hang waits on the real one
+const REAL_SLEEP = execFileSync('sh', ['-c', 'command -v sleep'], { encoding: 'utf8' }).trim();
+const alive = (pid) => {
+  try { execFileSync('sh', ['-c', `kill -0 ${pid}`], { stdio: 'ignore' }); return true; } catch { return false; }
+};
+
+// ticking: the stub sleep takes a moment, so a limit counted in sleeps leaves a hanging fake the time to start
+function fakeBin(dir, { ticking = false } = {}) {
   const bin = join(dir, 'bin');
   mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, 'docker'), `#!/bin/sh
 printf '%s\\n' "$*" >> "$FAKE_LOG"
+if [ -n "$FAKE_HANG" ]; then
+  case "$*" in *"$FAKE_HANG"*) echo $$ >> "$FAKE_PIDS"; exec "$FAKE_REAL_SLEEP" 300 ;; esac
+fi
 case "$*" in
   *"select count(*) from roles"*) echo $FAKE_READY ;;
 esac
+[ -n "$GT_ADMIN_EMAIL" ] && [ -n "$GT_ADMIN_PASSWORD" ] && [ -n "$GT_TOKEN" ] && printf 'its environment holds the GlitchTip values\\n' >> "$FAKE_LOG"
 exit 0
 `);
-  writeFileSync(join(bin, 'sleep'), '#!/bin/sh\nexit 0\n');
+  writeFileSync(join(bin, 'sleep'), ticking ? '#!/bin/sh\nexec "$FAKE_REAL_SLEEP" 0.05\n' : '#!/bin/sh\nexit 0\n');
   writeFileSync(join(bin, 'flock'), '#!/bin/sh\nexit 0\n');
   for (const f of ['docker', 'sleep', 'flock']) chmodSync(join(bin, f), 0o755);
   const log = join(dir, 'docker.log');
+  const pids = join(dir, 'pids.log');
   writeFileSync(log, '');
+  writeFileSync(pids, '');
   return {
     log,
-    env: (extra = {}) => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, FAKE_READY: '1', ...extra }),
+    env: (extra = {}) => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, FAKE_READY: '1', FAKE_HANG: '', FAKE_PIDS: pids, FAKE_REAL_SLEEP: REAL_SLEEP, ...extra }),
     calls: () => readFileSync(log, 'utf8').split('\n').filter(Boolean),
+    pids: () => readFileSync(pids, 'utf8').split('\n').filter(Boolean).map(Number),
     clear: () => writeFileSync(log, ''),
   };
 }
@@ -34,15 +48,18 @@ exit 0
 const ENV_COMPOSE = 'services:\n  postgres-prod:\n    image: postgres\n  web-prod:\n    image: web\n  logto-prod:\n    image: svhd/logto\n';
 const SHARED_COMPOSE = 'services:\n  glitchtip-db:\n    image: postgres\n  glitchtip:\n    image: glitchtip/glitchtip\n';
 
-function apply({ token = '' } = {}) {
+function apply({ token = '', hang = '', shared = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'munni-apply-'));
   copyFileSync(UPDATE, join(dir, 'update.sh'));
-  const compose = 'docker-compose.munni-nas-prod.yml';
-  writeFileSync(join(dir, compose), ENV_COMPOSE);
-  writeFileSync(join(dir, '.env'), ['GHCR_USER=okkes', `GHCR_PAT=${token}`, 'LOGTO_SEED_INFRA_ID=infra0123456789abcdef', 'LOGTO_SEED_INFRA_SECRET=s3cr3t', ''].join('\n'));
-  const fake = fakeBin(dir);
-  const out = execFileSync('sh', ['./update.sh', compose], { cwd: dir, env: fake.env(), encoding: 'utf8' });
-  return { dir, out, calls: fake.calls() };
+  const compose = shared ? 'docker-compose.munni-nas-shared.yml' : 'docker-compose.munni-nas-prod.yml';
+  writeFileSync(join(dir, compose), shared ? SHARED_COMPOSE : ENV_COMPOSE);
+  writeFileSync(join(dir, '.env'), [
+    'GHCR_USER=okkes', `GHCR_PAT=${token}`, 'LOGTO_SEED_INFRA_ID=infra0123456789abcdef', 'LOGTO_SEED_INFRA_SECRET=s3cr3t',
+    'GLITCHTIP_SEED_EMAIL=admin@munni.nas', 'GLITCHTIP_SEED_PASSWORD=gt-pw', 'GLITCHTIP_SEED_TOKEN=0123456789abcdef0123456789abcdef01234567', '',
+  ].join('\n'));
+  const fake = fakeBin(dir, { ticking: hang !== '' });
+  const out = execFileSync('sh', ['./update.sh', compose], { cwd: dir, env: fake.env({ FAKE_HANG: hang, ...(hang ? { MUNNI_CALL_LIMIT: '8' } : {}) }), encoding: 'utf8' });
+  return { dir, out, calls: fake.calls(), pids: fake.pids() };
 }
 
 function seed({ ready = true, admin = true, shared = false } = {}) {
@@ -112,7 +129,31 @@ test('glitchtip seed (the shared stack): once the migrations are applied, the ad
   assert.match(raw, /APIToken\.objects\.filter\(token=token\)\.exists\(\)/, 'an existing token is left alone');
   assert.match(raw, /APIToken\.objects\.create\(user=u, token=token/, 'the MINTED token value is created — the bootstrap already knows it');
   assert.ok(!raw.includes('gt-pw') && !raw.includes('0123456789abcdef0123456789abcdef01234567'), 'no secret on a docker command line');
+  assert.equal(calls.filter((c) => c === 'its environment holds the GlitchTip values').length, 1, 'the one call that needs them finds them in its environment');
   assert.equal(existsSync(join(dir, '.glitchtip-seed-pending')), false);
+});
+
+test('update.sh: a seed call that never returns is stopped at its limit and the seed is left for the next cycle — the apply itself runs to its end (#751)', () => {
+  for (const [hang, said, marker, shared] of [
+    ['select count(*) from roles', /logto seed: the database did not answer within 8s — retried next cycle/, '.logto-seed-pending', false],
+    ['ON_ERROR_STOP=1', /logto seed FAILED — retried next cycle/, '.logto-seed-pending', false],
+    ['migrate --check', /glitchtip seed: GlitchTip did not answer within 16s — retried next cycle/, '.glitchtip-seed-pending', true],
+    ['manage.py shell', /glitchtip seed FAILED — retried next cycle/, '.glitchtip-seed-pending', true],
+  ]) {
+    const run = apply({ hang, shared });
+    assert.match(run.out, said);
+    assert.ok(existsSync(join(run.dir, marker)), `${hang}: the seed waits for the next cycle`);
+    assert.ok(run.calls.includes('image prune -f'), `${hang}: the apply went on after the seed`);
+    assert.equal(run.pids.length, 1, `${hang}: one call hung, and none was tried after it`);
+    assert.equal(alive(run.pids[0]), false, `${hang}: the hung call is gone`);
+  }
+});
+
+test('logto seed: its statements give up on a lock another session holds, instead of waiting for ever (#751)', () => {
+  const psql = seed().calls.find((c) => c.includes('ON_ERROR_STOP=1'));
+  const at = (text) => psql.indexOf(text);
+  assert.ok(at("set lock_timeout = '20s'") > 0 && at("set statement_timeout = '60s'") > 0);
+  assert.ok(at("set lock_timeout = '20s'") < at('delete from applications'), 'set before the first statement that writes');
 });
 
 const stampOf = (stack) => `VERSION_${stack.replace(/^munni-/, '').replace(/-/g, '_').toUpperCase()}`;
@@ -120,16 +161,16 @@ const stampOf = (stack) => `VERSION_${stack.replace(/^munni-/, '').replace(/-/g,
 const OK_UPDATE = '#!/bin/sh\ncd "$(dirname "$0")"\nprintf "update %s %s\\n" "$(basename "$(pwd)")" "$*" >> "$FAKE_LOG"\nexit 0\n';
 const FAILING_UPDATE = '#!/bin/sh\ncd "$(dirname "$0")"\nprintf "update %s %s\\n" "$(basename "$(pwd)")" "$*" >> "$FAKE_LOG"\necho boom\nexit 1\n';
 
-function liveDir() {
+function liveDir({ ticking = false, extra = {} } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'munni-apply-'));
   const live = join(root, 'munni-nas');
   const published = join(live, 'published');
   mkdirSync(published, { recursive: true });
   copyFileSync(APPLY, join(live, 'apply.sh'));
-  const fake = fakeBin(root);
+  const fake = fakeBin(root, { ticking });
   // forward slashes + --force-local: GNU tar under MSYS (Windows) would read "C:\…" as a remote host; both are no-ops on Linux
   const posix = (p) => p.replaceAll('\\', '/');
-  const env = fake.env({ MUNNI_LIVE_DIR: posix(live), MUNNI_PUBLISHED_DIR: posix(published), TAR_OPTIONS: '--force-local' });
+  const env = fake.env({ MUNNI_LIVE_DIR: posix(live), MUNNI_PUBLISHED_DIR: posix(published), TAR_OPTIONS: '--force-local', ...extra });
   return {
     root, live, published, fake,
     run: () => {
@@ -218,4 +259,27 @@ test('apply.sh: a seed that could not run yet (.logto-seed-pending / .glitchtip-
   assert.equal(nas.run().rc, 0);
   assert.deepEqual(nas.fake.calls().sort(), ['update munni-nas-prod --seed docker-compose.munni-nas-prod.yml', 'update munni-nas-shared --seed docker-compose.munni-nas-shared.yml']);
   assert.match(nas.log(), /seed pending in munni-nas-prod — retrying/);
+});
+
+// an update that hangs with a child of its own: both name themselves first
+const HUNG_UPDATE = '#!/bin/sh\ncd "$(dirname "$0")"\nprintf "update %s %s\\n" "$(basename "$(pwd)")" "$*" >> "$FAKE_LOG"\nsh -c \'echo $$ >> "$FAKE_PIDS"; exec "$FAKE_REAL_SLEEP" 300\' &\necho $$ >> "$FAKE_PIDS"\nwait\n';
+
+test('apply.sh: an update that never returns is stopped at the limit with everything it started — the stacks after it are applied in the same cycle, and the next cycle finds nothing in its way (#751)', () => {
+  const nas = liveDir({ ticking: true, extra: { MUNNI_STEP_LIMIT: '20' } });
+  nas.bundle('munni-nas-prod', HUNG_UPDATE);
+  nas.bundle('munni-nas-staging');
+  for (const s of ['munni-nas-prod', 'munni-nas-staging']) nas.stamp(s, 'abc123.7');
+  const first = nas.run();
+  assert.equal(first.rc, 1);
+  assert.equal(nas.marker('munni-nas-prod'), null, 'no marker: retried next cycle');
+  assert.equal(nas.marker('munni-nas-staging'), 'abc123.7', 'the stack after it is not kept waiting');
+  assert.match(nas.log(), /munni-nas-prod: its update was still running after 20s and was stopped/);
+  assert.match(nas.log(), /munni-nas-prod FAILED/);
+  const pids = nas.fake.pids();
+  assert.equal(pids.length, 2, 'the update and its own child');
+  assert.deepEqual(pids.map(alive), [false, false], 'both are gone');
+
+  nas.bundle('munni-nas-prod');
+  assert.equal(nas.run().rc, 0);
+  assert.equal(nas.marker('munni-nas-prod'), 'abc123.7');
 });
