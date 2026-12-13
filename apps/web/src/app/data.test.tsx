@@ -108,6 +108,10 @@ describe('DataProvider startup (local-first)', () => {
     // one large space keeps the space count at 0 a long while: the changes fetched so far show it moves (screen and report)
     act(() => useBootStep.getState().set({ step: 'spaces', done: 0, total: 24, changes: 12_000 }));
     await waitFor(() => expect(steps.querySelector('[data-step="spaces"]')?.textContent).toContain('0 of 24 · 12000 changes'));
+    // #741: a start that moves is slow, not stuck — the warning and its exits leave, and return only once it stops moving
+    await waitFor(() => expect(screen.queryByTestId('connect-waiting')).toBeNull());
+    expect(screen.queryByTestId('connect-signout')).toBeNull();
+    expect(await screen.findByTestId('connect-waiting', {}, { timeout: 4000 })).toBeTruthy();
     fireEvent.click(screen.getByTestId('connect-diagnose'));
     await waitFor(() =>
       expect((screen.getByTestId('connect-diagnose-report') as HTMLTextAreaElement).value).toContain('waitingAt: spaces 0/24, 12000 changes'),
