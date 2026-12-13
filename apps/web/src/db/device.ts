@@ -44,7 +44,8 @@ export async function settleDeviceId(keep: NativeKeep | null = nativeKeep()): Pr
     }
     const id = getDeviceId();
     if (kept === id) return 'same';
-    await keep.write(KEPT_KEY, id);
+    // not waited for: a keychain slow to write must not hold the start, and the next start writes again
+    void keep.write(KEPT_KEY, id).catch(() => undefined);
     return 'kept';
   } catch {
     return 'none';
@@ -77,7 +78,7 @@ export function forgetDeviceId(keep: NativeKeep | null = nativeKeep()): void {
   if (!keep) return;
   // the keychain would hand the refused id back at the next start: its successor is made now and kept in its place
   try {
-    void keep.write(KEPT_KEY, getDeviceId());
+    void keep.write(KEPT_KEY, getDeviceId()).catch(() => undefined);
   } catch {
     // no storage for a new id: the next start makes one
   }
