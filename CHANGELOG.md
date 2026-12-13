@@ -1,5 +1,24 @@
 # Changelog
 
+## [5.39.0](https://github.com/okkes/munnimok/compare/v5.38.0...v5.39.0) (2026-12-13)
+
+
+### ✨ Features
+
+* **web:** "no fixed payment" is a rhythm called Flexible, on a loan form that reaches the top edge ([#683](https://github.com/okkes/munnimok/issues/683)) ([ab93b98](https://github.com/okkes/munnimok/commit/ab93b986a7695c408ef46361ea9c3d91022876f3))
+* **web:** "Scanned before?" lets you look at the kept receipt ([#743](https://github.com/okkes/munnimok/issues/743)) ([1933aa9](https://github.com/okkes/munnimok/commit/1933aa9399cabb5753687e9ff9e06bfeb1022cd5))
+* **web:** a counter transaction that is plainly the other side is linked without asking ([#745](https://github.com/okkes/munnimok/issues/745)) ([59b46f9](https://github.com/okkes/munnimok/commit/59b46f905564cad49b45c0726f6a39017a83e5f9))
+* **web:** a scanned receipt's screen offers the next scan ([#748](https://github.com/okkes/munnimok/issues/748)) ([c8bc3fc](https://github.com/okkes/munnimok/commit/c8bc3fcf3507c4f507f68a4b059ef5f70683f16b))
+* **web:** the link screens name the payment's day ([#744](https://github.com/okkes/munnimok/issues/744)) ([5f97013](https://github.com/okkes/munnimok/commit/5f97013d5f199b0450f320e44595b098ae9afed9))
+* **web:** the shared sheet has a size for long forms ([#683](https://github.com/okkes/munnimok/issues/683)) ([8c595f9](https://github.com/okkes/munnimok/commit/8c595f917ac81933f32263e604d106295664a91a))
+
+
+### 🐞 Bug Fixes
+
+* **nas:** a step that never returns no longer stops every later deploy ([#751](https://github.com/okkes/munnimok/issues/751)) ([3d2411a](https://github.com/okkes/munnimok/commit/3d2411aa025f2660fde97c488ec7db1c60d3d971))
+* **web:** a browser stuck on an old build frees itself ([#742](https://github.com/okkes/munnimok/issues/742)) ([3655fde](https://github.com/okkes/munnimok/commit/3655fdee25f83b72a6bdd1784beb56fb67287df8))
+* **web:** the connecting screen warns only when its count stands still ([#741](https://github.com/okkes/munnimok/issues/741)) ([5e0ba08](https://github.com/okkes/munnimok/commit/5e0ba0869612b6a117e50493f14be81ef529535d))
+
 ## [5.38.0](https://github.com/okkes/munnimok/compare/v5.37.0...v5.38.0) (2026-12-13)
 
 
