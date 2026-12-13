@@ -12,6 +12,37 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '5.39.0',
+    date: '2026-12-13',
+    items: [
+      {
+        en: 'A browser that stayed on “Update munni to continue” however often you pressed Reload now gets the new version by itself: munni clears its stored app files (never your data or your sign-in) and loads again. The button also says that it is working.',
+        nl: 'Een browser die op “Werk munni bij om verder te gaan” bleef staan, hoe vaak je ook op Herladen drukte, krijgt de nieuwe versie nu vanzelf: munni wist zijn opgeslagen app-bestanden (nooit je gegevens of je aanmelding) en laadt opnieuw. De knop laat ook zien dat hij bezig is.',
+        tr: 'Yeniden yükle’ye kaç kez basarsan bas “Devam etmek için munni’yi güncelle” ekranında kalan bir tarayıcı artık yeni sürümü kendiliğinden alıyor: munni saklanan uygulama dosyalarını (verilerini ya da oturumunu asla değil) temizler ve yeniden yükler. Düğme de çalıştığını gösteriyor.',
+      },
+      {
+        en: 'A payment to another account of yours is linked to its counter transaction without asking when there is no doubt: within three days, the one transaction there of exactly the same amount — the money arriving, or on a wallet such as PayPal the purchase it paid for. The review card shows it; tap the row to choose another or to leave it open.',
+        nl: 'Een betaling naar een andere rekening van jou wordt zonder vragen aan haar tegentransactie gekoppeld als er geen twijfel is: binnen drie dagen de ene transactie daar van precies hetzelfde bedrag — het geld dat binnenkomt, of bij een wallet zoals PayPal de aankoop die ermee is betaald. De kaart bij Transacties beoordelen toont haar; tik op de regel om een andere te kiezen of haar open te laten.',
+        tr: 'Başka bir hesabına yapılan ödeme, kuşku yoksa sormadan karşı işlemine bağlanır: üç gün içinde orada tam aynı tutardaki tek işlem — gelen para ya da PayPal gibi bir cüzdanda bu ödemeyle yapılan alışveriş. İşlem inceleme kartı onu gösterir; başka birini seçmek ya da açık bırakmak için satıra dokun.',
+      },
+      {
+        en: '“Scanned before?” has “Look at that receipt”: see the receipt munni already keeps, picture and lines, before you say whether the new one is the same.',
+        nl: '“Al eerder gescand?” heeft “Bekijk die bon”: bekijk de bon die munni al bewaart, met foto en regels, voordat je zegt of de nieuwe dezelfde is.',
+        tr: '“Daha önce tarandı mı?” sorusunda “O fişe bak” var: yenisinin aynı olup olmadığını söylemeden önce munni’nin zaten sakladığı fişi, fotoğrafı ve satırlarıyla gör.',
+      },
+      {
+        en: 'Linking a counter transaction or a reimbursed expense: the screen now also shows the date of the payment you are linking, next to its name and amount.',
+        nl: 'Een tegentransactie of een vergoede uitgave koppelen: het scherm toont nu ook de datum van de betaling die je koppelt, naast haar naam en bedrag.',
+        tr: 'Bir karşı işlemi ya da geri ödenen bir harcamayı bağlarken: ekran artık bağladığın ödemenin tarihini de adının ve tutarının yanında gösteriyor.',
+      },
+      {
+        en: 'A first sign-in that has a lot to fetch no longer says “This is taking longer than it should” while its numbers keep moving; the message appears only when nothing has moved for 20 seconds.',
+        nl: 'Een eerste aanmelding die veel moet ophalen zegt niet meer “Dit duurt langer dan zou moeten” zolang de tellers doorlopen; de melding verschijnt pas als er 20 seconden niets is bewogen.',
+        tr: 'Getirecek çok şeyi olan bir ilk oturum açma, sayılar ilerlediği sürece artık “Bu, olması gerekenden uzun sürüyor” demiyor; mesaj yalnızca 20 saniye boyunca hiçbir şey ilerlemediğinde çıkıyor.',
+      },
+    ],
+  },
+  {
     version: '5.38.0',
     date: '2026-12-13',
     items: [
