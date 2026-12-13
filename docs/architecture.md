@@ -366,6 +366,7 @@ escrow, no server-side recovery, no honeypot.
 | Dexie schema + Repo | `apps/web/src/db/*` |
 | Sync engine + HLC | `apps/web/src/sync/*` |
 | Service worker | `apps/web/src/sw.ts` (+ `sync/swNotifications.ts`) |
+| A browser stuck on an old build: its way out | `apps/web/src/app/newBuild.ts` (the gate's Reload) and `deploy/nginx/shell-rescue.js`, which the web container serves inside `/runtime-config.js` — the one script an old shell still reads from the network |
 | API endpoints | `server/src/Munni.Api/*` (vertical slices) |
 | Sync fold/merge (C# twin of the client) | `server/src/Munni.Api/Sync/*` |
 | Connector relay, ingest + schedule (banks included) | `server/src/Munni.Api/Connectors/*` |

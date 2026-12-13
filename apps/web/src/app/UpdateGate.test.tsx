@@ -6,7 +6,7 @@ import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { USER_TEST_DB, renderAppAsUser } from '@/test/harness';
 import { reloadIntoNewBuild } from './newBuild';
 
-vi.mock('./newBuild', () => ({ reloadIntoNewBuild: vi.fn(async () => undefined) }));
+vi.mock(import('./newBuild'), async (original) => ({ ...(await original()), reloadIntoNewBuild: vi.fn(async () => undefined) }));
 
 /** the forced update: a server that no longer speaks this build takes the screen, not just the banner */
 describe('UpdateGate', () => {
@@ -27,6 +27,10 @@ describe('UpdateGate', () => {
     expect(screen.getByTestId('update-gate-go').textContent).toBe('Reload');
     fireEvent.click(screen.getByTestId('update-gate-go'));
     expect(reloadIntoNewBuild).toHaveBeenCalledTimes(1);
+    // #742: the press shows at once, and cannot be made twice while the new build comes in
+    const pressed = screen.getByTestId<HTMLButtonElement>('update-gate-go');
+    expect(pressed.textContent).toBe('Getting the new version…');
+    expect(pressed.disabled).toBe(true);
   }, 15_000);
 
   it('stays out of the way while the handshake agrees', async () => {

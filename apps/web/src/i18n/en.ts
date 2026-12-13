@@ -2431,6 +2431,7 @@ export const en = {
   'update.cardTitle': 'munni {version} is ready in the store',
   'update.cta': 'Update',
   'update.reload': 'Reload',
+  'update.reloading': 'Getting the new version…',
   'update.gateTitle': 'Update munni to continue',
   'update.gateStore': 'This version of munni is too old for the server. Update the app from the store, then come back — nothing on this device is lost.',
   'update.gateWeb': 'This version of munni is too old for the server. Reload to get the current one — nothing on this device is lost.',

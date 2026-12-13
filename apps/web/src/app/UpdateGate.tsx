@@ -4,11 +4,13 @@ import { useLang } from '@/i18n';
 import { getProtocolIssue } from '@/lib/api';
 import { nativePlatform } from '@/lib/platform';
 import { nativeStoreUrl } from '@/domain/updateCheck';
-import { reloadIntoNewBuild } from './newBuild';
+import { INSTALL_WAIT_MS, TAKEOVER_WAIT_MS, reloadIntoNewBuild } from './newBuild';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 
 const RECHECK_MS = 1_000;
+/** the longest a press can take to end in a reload; a page still here after it offers the button again */
+const BUSY_MS = INSTALL_WAIT_MS + TAKEOVER_WAIT_MS + 1_000;
 
 /** the handshake's verdict, read on a beat — every sync cycle refreshes it (lib/protocol.ts) */
 export function useClientOutdated(): boolean {
@@ -26,6 +28,12 @@ export function useClientOutdated(): boolean {
 export function UpdateGate() {
   const { t } = useLang();
   const outdated = useClientOutdated();
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!busy) return undefined;
+    const handle = setTimeout(() => setBusy(false), BUSY_MS);
+    return () => clearTimeout(handle);
+  }, [busy]);
   if (!outdated) return null;
 
   const store = nativeStoreUrl(nativePlatform(), config.channel);
@@ -34,8 +42,12 @@ export function UpdateGate() {
       window.open(store, '_blank');
       return;
     }
+    // #742: the press is answered at once, the new build can take a while to come in
+    setBusy(true);
     void reloadIntoNewBuild();
   };
+  let label = t(store ? 'update.cta' : 'update.reload');
+  if (busy) label = t('update.reloading');
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-bg px-6 text-center" data-testid="update-gate" role="alertdialog" aria-modal="true">
@@ -44,8 +56,8 @@ export function UpdateGate() {
       <p className="max-w-[320px] text-[13px] leading-relaxed text-ink-3" data-testid="update-gate-note">
         {t(store ? 'update.gateStore' : 'update.gateWeb')}
       </p>
-      <Button data-testid="update-gate-go" onClick={update}>
-        {t(store ? 'update.cta' : 'update.reload')}
+      <Button data-testid="update-gate-go" onClick={update} disabled={busy} aria-busy={busy}>
+        {label}
       </Button>
     </div>
   );
