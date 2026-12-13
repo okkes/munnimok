@@ -361,6 +361,15 @@ export function CounterMatchSheet({
   const showMore = useCallback(() => setShownRows((n) => n + PAGE_ROWS), []);
   const { scrollerRef, jump, jumpedId } = useJumpToDate(rest, (index) => setShownRows((n) => Math.max(n, index + 40)));
   const shownRest = rest.slice(0, shownRows);
+  // #744: the row looking for its other side, named above the list — its day is what the rows below are read against
+  const anchorRow = rows.find((row) => row.id === anchor.id);
+  const anchorLine = [
+    anchorRow && txTitle(anchorRow),
+    new Date(anchor.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' }),
+    anchorRow && fmtCents(anchor.amountCents, anchorRow.currency, lang, { sign: true }),
+  ]
+    .filter(Boolean)
+    .join(' · ');
   // the browse view is full height so its list reaches the bottom; the short shape only for a sheet with nothing to browse
   const size = allRest.length > 0 ? 'full' : 'form';
   const pick = (txId: string) => {
@@ -403,6 +412,11 @@ export function CounterMatchSheet({
     <Sheet open={open} onOpenChange={onOpenChange} title={target?.name ?? ''} size={size}>
       {target && (
         <div className="flex h-full min-h-0 flex-col pt-1" data-testid="counter-fork">
+          {!contextRow && (
+            <p className="mb-2 shrink-0 truncate px-1 text-[12px] text-ink-3" data-testid="counter-anchor">
+              {anchorLine}
+            </p>
+          )}
           {contextRow && (
             <div className="mb-2 rounded-card border border-accent/40 bg-accent-soft/30 px-3 py-2" data-testid="counter-queue-context">
               <div className="m-cap flex flex-wrap items-center gap-1 pb-0.5 text-accent-deep">

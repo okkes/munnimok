@@ -117,7 +117,8 @@ public sealed class LoginPageTrafficTests : IAsyncLifetime
         Assert.True(await login.ClickControlAsync(new ControlSearch(["#go"]), 2_000, CancellationToken.None));
         await page.WaitForFunctionAsync("() => window.failed === true");
 
-        var traffic = await UntilAsync(login, seen => seen.Frames.Count == 1 && seen.OthersFailed == 1 && seen.FirstErrors.Any(error => error.Contains("no token", StringComparison.Ordinal)));
+        // a frame stands on the page a moment before it has its address: the wait is for the address
+        var traffic = await UntilAsync(login, seen => seen.Frames.Contains("vendor.test/widget/{n}") && seen.OthersFailed == 1 && seen.FirstErrors.Any(error => error.Contains("no token", StringComparison.Ordinal)));
 
         Assert.Equal("vendor.test/widget/{n}", Assert.Single(traffic.Frames));
         Assert.Equal("fetch vendor.test/token net::ERR_FAILED", Assert.Single(traffic.Failures));

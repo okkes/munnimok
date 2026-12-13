@@ -407,6 +407,8 @@ describe('TxDetailScreen (demo identity)', () => {
 
     fireEvent.click(screen.getByTestId('tx-part-countertx-edit'));
     await screen.findByTestId('counter-fork', {}, { timeout: 5000 });
+    // #744: the picker names the row it is for, with its day
+    expect(screen.getByTestId('counter-anchor').textContent).toContain('5 Mar 2020');
 
     // #255 r4 heal-leak regression: visiting the container's detail must not lift the part's pair to a row-level pointer
     // (it minted a duplicate pair row)

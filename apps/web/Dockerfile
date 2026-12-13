@@ -27,5 +27,7 @@ COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf
 COPY deploy/nginx/security-headers.conf /etc/nginx/snippets/security-headers.conf
 # runtime config from MUNNI_* env at start: one image serves every stack (empty env = baked config)
 COPY --chmod=755 deploy/nginx/40-runtime-config.sh /docker-entrypoint.d/40-runtime-config.sh
+# appended to runtime-config.js at start: the one script an old shell still reads from the network (#742)
+COPY deploy/nginx/shell-rescue.js /etc/nginx/shell-rescue.js
 COPY --from=build /repo/apps/web/dist /usr/share/nginx/html
 EXPOSE 80

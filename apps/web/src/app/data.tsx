@@ -22,7 +22,7 @@ import { reportError } from '@/lib/report';
 import { ensurePersistentStorage } from '@/lib/platform';
 import { disablePush } from '@/lib/push';
 import { authWaits, getAccessToken, oidcSignIn, waitForAuthReady } from './authToken';
-import { BOOT_STEPS, bootStepText, useBootStep } from './bootStep';
+import { BOOT_STEPS, bootMovement, bootStepText, useBootStep } from './bootStep';
 import { LOGTO_WIPE_KEY, clearStaleLogtoState } from '@/lib/authState';
 import { clearQueryCache } from '@/db/useQuery';
 import { forgetNavCache } from '@/features/navigation/navCache';
@@ -598,8 +598,15 @@ function ConnectingScreen({ failedAttempts = 0, errorDetail }: { failedAttempts?
   }, []);
   const authSettling = (errorDetail ?? '').includes('401') && !patienceOver;
   const unreachable = (failedAttempts >= 2 && !authSettling) || (patienceOver && failedAttempts >= 1);
+  // #741: a start that still counts forward is slow, not stuck — the warning waits for a stretch in which nothing moved
+  const moved = useBootStep((s) => bootMovement(s.at));
+  const [stalledAt, setStalledAt] = useState<string | null>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => setStalledAt(moved), connectTuning.patienceMs);
+    return () => clearTimeout(timer);
+  }, [moved]);
   // #594: nothing failed because nothing ever answered — the exits are owed all the same
-  const waiting = patienceOver && failedAttempts === 0;
+  const waiting = stalledAt === moved && failedAttempts === 0;
   const exits = unreachable || waiting;
   // the stuck platform is iOS-only, where DevTools are out of reach: a built-in probe produces a copyable report
   const [report, setReport] = useState<string | null>(null);
