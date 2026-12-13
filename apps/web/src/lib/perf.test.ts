@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Sentry from '@sentry/react';
 import type { INPMetricWithAttribution } from 'web-vitals/attribution';
@@ -76,6 +77,56 @@ describe('measure', () => {
     measure('planning.build', () => undefined);
     measure('no.budget', () => undefined);
     expect(sink).not.toHaveBeenCalled();
+  });
+});
+
+describe('a span the app was put away during', () => {
+  const show = (state: 'visible' | 'hidden') => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  afterEach(() => show('visible'));
+
+  const running = (name: string) => {
+    let end = (): void => undefined;
+    const marks: unknown[][] = [];
+    const done = measure(name, (span) => {
+      vi.spyOn(span, 'setAttribute').mockImplementation((...args: unknown[]) => {
+        marks.push(args);
+        return span;
+      });
+      return new Promise<void>((resolve) => {
+        end = resolve;
+      });
+    });
+    return { end: () => (end(), done), marks };
+  };
+
+  it('is marked, and its transaction is not sent: the clock ran while the work stood still', async () => {
+    const heal = running('app.boot.heal');
+    show('hidden');
+    show('visible');
+    await heal.end();
+    expect(heal.marks).toContainEqual(['munni.put_away', true]);
+
+    const stillAway = running('receipts.match');
+    show('hidden');
+    await stillAway.end();
+    expect(stillAway.marks).toContainEqual(['munni.put_away', true]);
+
+    const sent = transaction({ transaction: 'app.boot.heal', contexts: { trace: { trace_id: 't', span_id: 's', data: { 'munni.put_away': true } } } });
+    expect(transactionFilter(sent)).toBeNull();
+  });
+
+  it('that stayed in view is measured as before, also when it began the moment the app came back', async () => {
+    show('hidden');
+    show('visible');
+    const round = running('sync.round');
+    await round.end();
+    expect(round.marks.map(([key]) => key)).not.toContain('munni.put_away');
+
+    const kept = transaction({ transaction: 'app.boot.heal', contexts: { trace: { trace_id: 't', span_id: 's', data: {} } } });
+    expect(transactionFilter(kept)).toBe(kept);
   });
 });
 

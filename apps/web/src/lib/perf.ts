@@ -54,6 +54,19 @@ export function slowLog(name: string, ms: number, budget: number | undefined = p
   return true;
 }
 
+// a phone in a pocket keeps the clock running while the work stands still: a span that saw the app put away measured
+// the pocket, and its minutes drowned the figures of the work itself
+const PUT_AWAY = 'munni.put_away';
+let visibilityChangedAt = Number.NEGATIVE_INFINITY;
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    visibilityChangedAt = performance.now();
+  });
+}
+// strictly after: a round the app starts the moment it comes back shares that moment's reading of the clock
+const putAwaySince = (started: number): boolean =>
+  typeof document !== 'undefined' && (document.visibilityState === 'hidden' || visibilityChangedAt > started);
+
 const isThenable = (value: unknown): value is PromiseLike<unknown> =>
   typeof (value as { then?: unknown } | null)?.then === 'function';
 
@@ -61,6 +74,7 @@ function settle(span: Span, name: string, started: number): void {
   const ms = performance.now() - started;
   const budget = perfBudget[name];
   span.setAttribute('munni.ms', Math.round(ms));
+  if (putAwaySince(started)) span.setAttribute(PUT_AWAY, true);
   if (budget !== undefined) {
     span.setAttribute('munni.budget_ms', budget);
     span.setAttribute('munni.over_budget', ms > budget);
@@ -169,9 +183,11 @@ export function isIdleSyncRound(event: TransactionEvent): boolean {
   return moved === 0 && ms <= perfBudget['sync.round'];
 }
 
-/** beforeSendTransaction (after the zero-network gate): idle rounds out, every URL scrubbed */
+const wasPutAway = (event: TransactionEvent): boolean => event.contexts?.trace?.data?.[PUT_AWAY] === true;
+
+/** beforeSendTransaction (after the zero-network gate): idle rounds and put-away spans out, every URL scrubbed */
 export const transactionFilter = (event: TransactionEvent): TransactionEvent | null =>
-  isIdleSyncRound(event) ? null : scrubEvent(event);
+  isIdleSyncRound(event) || wasPutAway(event) ? null : scrubEvent(event);
 
 // held-open responses (sync stream, live view #429) are never a span: an open one keeps its pageload/navigation waiting
 // until the deadline and reads as the slowest request; the API leaves them out the same way

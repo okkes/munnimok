@@ -477,7 +477,7 @@ export function SubjectScreen({
             <div className="flex gap-2">
               <ActionTile icon="undo-variant" label={t('plan.fund.empty')} testId="plan-fund-empty" disabled={amount === 0} onClick={() => setDraft(centsText(0))} />
               <ActionTile
-                icon="bullseye"
+                icon={fillToSpent ? 'cash-minus' : 'bullseye'}
                 label={t(fillToSpent ? 'plan.fund.fillSpent' : 'plan.fund.fill')}
                 testId="plan-fund-fill"
                 disabled={fillTo === null || fillTo <= 0 || amount === fillTo}

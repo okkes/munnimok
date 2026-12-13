@@ -13,6 +13,7 @@ import '@/ui/styles.css';
 import { LangProvider } from '@/i18n';
 import { config } from '@/app/config';
 import { useSession } from '@/app/session';
+import { settleDeviceId } from '@/db/device';
 import { initPwa } from '@/app/pwa';
 import { initDeepLinks } from '@/lib/platform';
 import { watchNativeExits } from '@/lib/nativeExit';
@@ -99,17 +100,32 @@ if (config.glitchtipDsn) {
   installWebVitals();
 }
 
-initPwa();
-initLockWatcher();
-initPressFeedback();
-initDeepLinks(); // native shell only: munni:// callbacks re-enter here
-watchNativeExits(); // the Android shell only: what ended the app last time, told before a screen can end it again
-installViewportGuard(); // iOS keyboard focus-scroll must never displace the shell
-installKeyboardDismiss();
-installKeyboardReveal(); // iOS: fields the keyboard swallowed scroll back into view (#129)
-// #135: sustained JS-heap growth pages GlitchTip once per session (the
-// zero-network gate in beforeSend keeps demo/offline identities silent)
-installMemWatch((message, extra) => reportWarning('memwatch', message, extra));
+function start() {
+  initPwa();
+  initLockWatcher();
+  initPressFeedback();
+  initDeepLinks(); // native shell only: munni:// callbacks re-enter here
+  watchNativeExits(); // the Android shell only: what ended the app last time, told before a screen can end it again
+  installViewportGuard(); // iOS keyboard focus-scroll must never displace the shell
+  installKeyboardDismiss();
+  installKeyboardReveal(); // iOS: fields the keyboard swallowed scroll back into view (#129)
+  // #135: sustained JS-heap growth pages GlitchTip once per session (the
+  // zero-network gate in beforeSend keeps demo/offline identities silent)
+  installMemWatch((message, extra) => reportWarning('memwatch', message, extra));
+
+  ReactDOM.createRoot(document.getElementById('root')!).render(
+    <React.StrictMode>
+      <ThemeProvider>
+        <LangProvider>
+          <LogtoAppProvider>
+            <AppEntry />
+            <UpdateToast />
+          </LogtoAppProvider>
+        </LangProvider>
+      </ThemeProvider>
+    </React.StrictMode>,
+  );
+}
 
 function AppEntry() {
   // the lock gates a signed-in session (and its callbacks); signed out
@@ -122,15 +138,7 @@ function AppEntry() {
   return <RouterProvider router={router} />;
 }
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <ThemeProvider>
-      <LangProvider>
-        <LogtoAppProvider>
-          <AppEntry />
-          <UpdateToast />
-        </LogtoAppProvider>
-      </LangProvider>
-    </ThemeProvider>
-  </React.StrictMode>,
-);
+// the phone app first takes its device id back from the keychain (#685): nothing that could make a new one runs before it.
+// Anywhere else there is nothing to wait for, and it never throws
+await settleDeviceId();
+start();

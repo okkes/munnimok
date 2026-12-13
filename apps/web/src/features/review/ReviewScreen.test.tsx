@@ -1766,6 +1766,7 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     renderApp('/review');
     await screen.findByTestId('review-card');
     await waitFor(() => expect(screen.getByTestId('review-cats').textContent).toMatch(/Coffee/), { timeout: 5000 });
+    expect(screen.getByTestId('review-receipt-categorise-lines').textContent).toBe('1 line');
     fireEvent.click(screen.getByTestId('review-receipt-row'));
     fireEvent.click(await screen.findByTestId('review-receipt-none'));
     await waitFor(() => expect(screen.getByTestId('review-cats').textContent).not.toMatch(/Coffee/));
@@ -1786,7 +1787,12 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('suggested'), { timeout: 5000 });
     expect(screen.getByTestId('review-cats').textContent).not.toMatch(/Coffee/);
 
-    fireEvent.click(await screen.findByTestId('review-receipt-categorise'));
+    // #718: a row of the card's own, right under the Receipt row, naming how many lines the receipt has
+    const door = await screen.findByTestId('review-receipt-categorise');
+    expect(door.textContent).toContain('Categorise by receipt');
+    expect(screen.getByTestId('review-receipt-categorise-lines').textContent).toBe('2 lines');
+    expect(screen.getByTestId('review-receipt-row').closest('div')?.nextElementSibling).toBe(door);
+    fireEvent.click(door);
     await screen.findByTestId('receiptcats-sheet');
     fireEvent.click(screen.getByTestId('receiptcats-tick-0'));
     fireEvent.click(screen.getByTestId('receiptcats-categorise'));

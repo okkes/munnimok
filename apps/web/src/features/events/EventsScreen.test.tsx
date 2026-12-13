@@ -1175,7 +1175,7 @@ describe('another space’s payment in a shared event opens read-only (demo iden
     const check = new MunniDB('munni_demo');
     await waitFor(async () => expect(await check.eventTxs.get(FUEL)).not.toHaveProperty('card'), { timeout: 8000 });
     expect(await check.eventTxs.get(FUEL)).not.toHaveProperty('title');
-    expect(await check.eventFiles.get(PICTURE)).not.toHaveProperty('dataUrl');
+    await waitFor(async () => expect(await check.eventFiles.get(PICTURE)).not.toHaveProperty('dataUrl'), { timeout: 8000 });
     check.close();
   }, 30_000);
 });

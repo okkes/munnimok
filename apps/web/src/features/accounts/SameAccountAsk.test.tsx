@@ -49,8 +49,9 @@ async function landed(later = 5_000) {
   const first = renderApp('/accounts');
   await screen.findByTestId('accounts-space-head-demo_space', {}, WAIT);
   await waitFor(async () => expect(await read((db) => db.meta.get('sameAccountSince'))).toBeTruthy(), WAIT);
-  await seedCard(later);
+  // closed before the card lands: a screen still open would ask at once, and the next one never asks by itself again
   first.unmount();
+  await seedCard(later);
   return renderApp('/accounts');
 }
 

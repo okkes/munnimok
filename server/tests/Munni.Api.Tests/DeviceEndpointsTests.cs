@@ -322,6 +322,45 @@ public class GrantClaimPolicyTests
         }
     }
 
+    private sealed class HeldSaves(Func<Task> onSave) : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+    {
+        public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+            Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            await onSave();
+            return result;
+        }
+    }
+
+    [Fact]
+    public async Task The_first_requests_after_a_start_write_the_moment_once()
+    {
+        var name = $"claim-{Guid.NewGuid():N}";
+        var saves = 0;
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held = new HeldSaves(() =>
+        {
+            saves++;
+            return hold.Task;
+        });
+        AppDbContext Db() => new(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(name).AddInterceptors(held).Options);
+        var policy = Policy();
+        await using var one = Db();
+        await using var two = Db();
+
+        var first = policy.SawAsync(Token(Seen, "g-1"), one);
+        var second = policy.SawAsync(Token(Seen.AddSeconds(1), "g-2"), two);
+        // the second request waits for the first one's answer: a write of its own would be a failed statement in the log
+        Assert.Equal(1, saves);
+        hold.SetResult();
+        await Task.WhenAll(first, second);
+
+        Assert.Equal(1, saves);
+        Assert.Equal(Seen.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture), one.AppSettings.Single(s => s.Key == GrantClaimPolicy.SeenKey).Value);
+    }
+
     [Fact]
     public async Task Where_the_claim_is_not_required_nothing_is_stored_and_nobody_is_refused()
     {

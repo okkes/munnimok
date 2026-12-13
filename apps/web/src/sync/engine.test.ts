@@ -387,6 +387,25 @@ describe('SyncEngine', () => {
     off();
   });
 
+  it('a device that was disconnected elsewhere (410) is no fault: its erasing has its own path and nothing is reported', async () => {
+    let w = 2_500_000;
+    const a = device('devGone', () => ++w, server);
+    dbs.push(a.db);
+    await a.repo.upsert('space', 's1', 's1', { name: 'Paced', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await a.engine.syncAll();
+    const statuses: string[] = [];
+    const off = a.engine.onStatus((s) => statuses.push(s));
+    vi.mocked(reportError).mockClear();
+
+    server.pullStatus = 410;
+    await a.engine.syncAll();
+
+    expect(statuses.at(-1)).toBe('idle');
+    expect(a.engine.lastRoundOk()).toBe(false);
+    expect(reportError).not.toHaveBeenCalled();
+    off();
+  });
+
   it('a pause the server asked for (429) or a gateway answer (502/503/504) is waited out — no report, status offline; a 500 is a fault and reports (user rule 2026-10-05)', async () => {
     let w = 1_000_000;
     let now = 0;
@@ -415,6 +434,32 @@ describe('SyncEngine', () => {
     await a.engine.syncAll();
     expect(statuses.at(-1)).toBe('idle');
     off();
+  });
+
+  it('a round that fails in the device’s own store is told apart from a server that failed', async () => {
+    let w = 1_000_000;
+    const a = device('devA', () => ++w, server);
+    dbs.push(a.db);
+    await a.repo.upsert('space', 's1', 's1', { name: 'Home', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await a.engine.syncAll();
+    expect(a.engine.failedOnDevice()).toBe(false);
+    vi.mocked(reportError).mockClear();
+
+    vi.spyOn(a.storeBackend, 'spaceIdsOf').mockRejectedValueOnce(new DOMException('Unable to open cursor', 'UnknownError'));
+    await a.engine.syncAll();
+    expect(a.engine.getStatus()).toBe('error');
+    expect(a.engine.failedOnDevice()).toBe(true);
+    expect(reportError).toHaveBeenCalledTimes(1);
+
+    server.pullStatus = 500;
+    await a.engine.syncAll();
+    expect(a.engine.getStatus()).toBe('error');
+    expect(a.engine.failedOnDevice()).toBe(false);
+
+    server.pullStatus = null;
+    await a.engine.syncAll();
+    expect(a.engine.getStatus()).toBe('idle');
+    expect(a.engine.failedOnDevice()).toBe(false);
   });
 
   it('#569: a round asks every space’s head at once and pulls only the spaces that moved', async () => {

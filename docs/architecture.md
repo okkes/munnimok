@@ -419,9 +419,30 @@ flowchart TB
 
 * **Local-first**: every feature works offline; the server is only a sync
   relay. All writes go through the Repo → outbox → sync engine.
-* **Encryption at rest**: on native shells the store can run on SQLCipher
+* **Encryption at rest**: on native shells the store runs on SQLCipher
   with a Keychain/Keystore-held passphrase. Browser storage relies on the
   OS user profile sandbox.
+* **Store recovery (#739)**: a phone whose encrypted store will not open
+  runs on IndexedDB instead, and goes back by itself. Where a database
+  lives is one `localStorage` key per database (`db/storeHome.ts`): it
+  outlives both stores, and one write moves a database from one to the
+  other. At a start the fallback copy is copied whole into the encrypted
+  store and read back (`db/storeReturn.ts`); it is deleted only after a
+  whole sync round ended on the encrypted store. A try that fails or is
+  cut short waits 10 minutes, 1 hour, 6 hours, then a day. "Start this
+  device afresh" (`application/deviceAfresh.ts`) empties the synced
+  tables, the outbox and the sync state in one transaction
+  (`StorageBackend.emptySynced`) and lets the ordinary first sync fill
+  the copy; what lives on the device alone stays.
+* **Device identity (#685)**: a device is one id (`db/device.ts`), the
+  node of its HLC stamps and the key of its row on the server; it lives
+  in the app's storage. The phone app keeps it a second time in the
+  phone's keychain (`nativeKeep` in `lib/platform.ts`) and takes it
+  back at the start when the storage holds none, so an iPhone app
+  installed again is the device it was. The id in storage always wins
+  and overwrites the kept one: a disconnected device, whose id the
+  server refuses for good, makes its successor at once. Android keeps
+  nothing past an uninstall.
 * **Telemetry discipline**: demo/offline identities have a hard
   zero-network gate (enforced at the single `apiFetch` choke point, the
   Sentry `beforeSend`/`beforeSendTransaction` gates and a gated

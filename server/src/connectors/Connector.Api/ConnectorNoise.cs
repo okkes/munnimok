@@ -12,7 +12,32 @@ public static class ConnectorNoise
         if (IsConnectionLogLine(sentryEvent)) return null;
         sentryEvent.SetTag("role", "control-plane");
         if (IsDatabaseUnreachable(sentryEvent)) sentryEvent.SetFingerprint(UnreachableFingerprint);
+        else if (IsSlowStatement(sentryEvent)) sentryEvent.SetFingerprint(SlowFingerprint);
+        else if (FailedStatement(sentryEvent) is { } statement) sentryEvent.SetFingerprint(StatementFingerprint, statement);
         return sentryEvent;
+    }
+
+    public const string SlowFingerprint = "database-slow";
+
+    // a statement that ran past its time throws wherever it was awaited, and every request worded an issue of its own: a
+    // slow spell of the database read as a dozen faults. One issue counts the spell, apart from an outage; which query it
+    // was is told by that statement's own line (FailedStatement)
+    public static bool IsSlowStatement(SentryEvent sentryEvent)
+    {
+        ArgumentNullException.ThrowIfNull(sentryEvent);
+        return sentryEvent.SentryExceptions?.Any(ex => ex.Value?.Contains(SlowStatement, StringComparison.Ordinal) == true) == true;
+    }
+
+    public const string StatementFingerprint = "statement-failed";
+
+    // EF's line for a failed statement opens with the time the attempt took, so every failure was an issue of its own:
+    // under the statement's first line one query's failures are one issue whose count says how often
+    public static string? FailedStatement(SentryEvent sentryEvent)
+    {
+        ArgumentNullException.ThrowIfNull(sentryEvent);
+        if (sentryEvent.Logger?.StartsWith("Microsoft.EntityFrameworkCore.Database.Command", StringComparison.Ordinal) != true) return null;
+        var lines = (sentryEvent.Message?.Formatted ?? sentryEvent.Message?.Message ?? string.Empty).Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        return lines.Length > 1 && lines[0].StartsWith("Failed executing DbCommand", StringComparison.Ordinal) ? lines[1] : null;
     }
 
     // the database did not answer (restart, deploy, overloaded host): sweeps, pump and requests each worded it differently and

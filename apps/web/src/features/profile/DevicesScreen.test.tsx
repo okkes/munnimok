@@ -1,9 +1,13 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, renderAppAsUser } from '@/test/harness';
+import { DexieBackend } from '@/db/backend';
 import { getDeviceId } from '@/db/device';
+import { MunniDB } from '@/db/schema';
+import { writeAway } from '@/db/storeHome';
+import { afreshSeams } from './DeviceAfresh';
 
 const otherDevice = {
   id: 'phone-abc',
@@ -81,6 +85,9 @@ describe('DevicesScreen (logged-in devices)', () => {
 
     expect(screen.getByTestId('device-row-older-web').textContent).not.toContain('(2)');
     expect(screen.getByTestId(`device-row-${getDeviceId()}`).textContent).toContain('Browser (2)');
+    // #685: twins tell apart by when each was connected
+    expect(screen.getByTestId('device-since-older-web').textContent).toContain('connected 1 Jun 2026');
+    expect(screen.getByTestId(`device-since-${getDeviceId()}`).textContent).toContain('connected 5 Jul 2026');
     // only this device knows its own browser (server keeps no UA)
     expect(screen.getByTestId('device-browser').textContent).toContain('Chrome');
     expect(screen.getByTestId('device-browser').closest(`[data-testid="device-row-${getDeviceId()}"]`)).toBeTruthy();
@@ -314,5 +321,132 @@ describe('DevicesScreen (logged-in devices)', () => {
     expect(screen.getByTestId('devices-selected-count').textContent).toBe('1 selected');
     expect(screen.getByTestId('device-row-phone-b').getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByTestId('devices-bulk-disconnect').textContent).toContain('(1)');
+  }, 20_000);
+});
+
+describe('#739: start this device afresh', () => {
+  const SPACE = 's-user';
+  const restart = vi.fn();
+  const realSeams = { ...afreshSeams };
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    restart.mockClear();
+    afreshSeams.restart = restart;
+  });
+  afterEach(() => {
+    Object.assign(afreshSeams, realSeams);
+    vi.restoreAllMocks();
+  });
+
+  const devices = { 'GET /me/devices': () => [{ ...otherDevice, id: getDeviceId(), platform: 'web', name: 'Kitchen tablet' }] };
+
+  async function onDevices(api: Record<string, (body: unknown, url: URL) => unknown> = devices) {
+    const app = renderAppAsUser('/devices', { api });
+    await screen.findByTestId('screen-devices', {}, { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('device-this')).toBeTruthy(), { timeout: 5000 });
+    return app;
+  }
+
+  const inStore = async <T,>(read: (db: MunniDB) => Promise<T>): Promise<T> => {
+    const db = new MunniDB(USER_TEST_DB);
+    try {
+      return await read(db);
+    } finally {
+      db.close();
+    }
+  };
+
+  it('a device whose changes are all on the server is emptied and started again; what only it knows stays', async () => {
+    const pushed: { entity: string; fields: Record<string, unknown> }[] = [];
+    await onDevices({
+      ...devices,
+      [`POST /sync/${SPACE}/push`]: (body) => {
+        pushed.push(...(body as { ops: typeof pushed }).ops);
+        return { lastSeq: 0 };
+      },
+    });
+    await inStore((db) => db.meta.put({ key: 'tipsDisabled', value: true }));
+
+    fireEvent.click(screen.getByTestId('devices-afresh-open'));
+    await screen.findByTestId('afresh-ready', {}, { timeout: 5000 });
+    expect(screen.queryByTestId('afresh-go-lose')).toBeNull();
+    fireEvent.click(screen.getByTestId('afresh-go'));
+
+    await waitFor(() => expect(restart).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    expect(await inStore((db) => db.spaces.count())).toBe(0);
+    expect(await inStore((db) => db.outbox.count())).toBe(0);
+    expect(await inStore((db) => db.meta.get(`syncCursor_${SPACE}`))).toBeUndefined();
+    expect((await inStore((db) => db.meta.get('tipsDisabled')))?.value).toBe(true);
+    // the history line left with the last round, naming the device
+    expect(pushed.filter((op) => op.entity === 'activity').map((op) => [op.fields.kind, op.fields.detail])).toContainEqual(['deviceAfresh', 'Kitchen tablet']);
+  }, 20_000);
+
+  it('the sync banner of a fault on this device leads here; changes the server does not have are named, and only the losing button goes on', async () => {
+    renderAppAsUser('/home');
+    await screen.findByTestId('screen-home', {}, { timeout: 5000 });
+    await inStore((db) => db.meta.put({ key: `parkedOps_${SPACE}`, value: [{ opId: 'p1' }, { opId: 'p2' }] }));
+    vi.spyOn(DexieBackend.prototype, 'spaceIdsOf').mockRejectedValue(new DOMException('Unable to open cursor', 'UnknownError'));
+    window.dispatchEvent(new Event('online'));
+
+    const banner = await screen.findByTestId('offline-banner', {}, { timeout: 5000 });
+    await waitFor(() => expect(banner.getAttribute('data-reason')).toBe('device-fault'), { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('offline-banner-afresh'));
+
+    const note = await screen.findByTestId('afresh-unsent', {}, { timeout: 5000 });
+    expect(note.textContent).toMatch(/the server does not have: [2-9]\d*\./);
+    expect(screen.queryByTestId('afresh-go')).toBeNull();
+    fireEvent.click(screen.getByTestId('afresh-go-lose'));
+
+    await waitFor(() => expect(restart).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    expect(await inStore((db) => db.spaces.count())).toBe(0);
+    // what the server refused is the device's own: it is offered again
+    expect((await inStore((db) => db.meta.get(`parkedOps_${SPACE}`)))?.value).toHaveLength(2);
+  }, 20_000);
+
+  it('a phone says which of its two stores holds the data, and that it finds its way back; a browser has one store and says nothing', async () => {
+    const app = await onDevices();
+    expect(screen.queryByTestId('devices-store')).toBeNull();
+    app.unmount();
+
+    afreshSeams.onPhone = () => true;
+    await onDevices();
+    expect(screen.getByTestId('devices-store').getAttribute('data-standing')).toBe('home');
+    cleanup();
+
+    writeAway(USER_TEST_DB, { since: 1, tries: 1, nextTryAt: 2 });
+    await onDevices();
+    expect(screen.getByTestId('devices-store').textContent).toContain('spare store for now');
+    cleanup();
+
+    writeAway(USER_TEST_DB, { since: 1, tries: 1, nextTryAt: 0, movedAt: 3 });
+    await onDevices();
+    expect(screen.getByTestId('devices-store').getAttribute('data-standing')).toBe('proving');
+  }, 30_000);
+
+  it('a device that cannot sync right now is not emptied: the sheet says why, checks again, and back leaves it', async () => {
+    const server = { online: true };
+    const app = await onDevices({
+      ...devices,
+      'GET /sync/heads': () => (server.online ? [{ spaceId: SPACE, latestSeq: 1 }] : Promise.reject(new TypeError('Failed to fetch'))),
+    });
+    server.online = false;
+
+    fireEvent.click(screen.getByTestId('devices-afresh-open'));
+    await screen.findByTestId('afresh-unreachable', {}, { timeout: 5000 });
+    expect(app.router.state.location.search).toEqual({ afresh: true });
+    expect(screen.queryByTestId('afresh-go')).toBeNull();
+    expect(screen.queryByTestId('afresh-go-lose')).toBeNull();
+
+    server.online = true;
+    fireEvent.click(screen.getByTestId('afresh-retry'));
+    await screen.findByTestId('afresh-ready', {}, { timeout: 5000 });
+
+    fireEvent.click(screen.getByTestId('afresh-cancel'));
+    await waitFor(() => expect(app.router.state.location.search).toEqual({}), { timeout: 5000 });
+    expect(restart).not.toHaveBeenCalled();
+    expect(await inStore((db) => db.spaces.count())).toBe(1);
   }, 20_000);
 });

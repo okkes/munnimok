@@ -1,6 +1,7 @@
 import Dexie, { liveQuery } from 'dexie';
 import type { Table } from 'dexie';
 import type { MunniDB } from './schema';
+import { ENTITY_NAMES } from './types';
 import type {
   ConnectorConnRow,
   EntityName,
@@ -46,6 +47,8 @@ export interface StorageBackend {
   metaGet(key: string): Promise<MetaRow | undefined>;
   metaPut(key: string, value: unknown): Promise<void>;
   metaDelete(key: string): Promise<void>;
+  /** every key the device keeps, none of its values */
+  metaKeys(): Promise<string[]>;
 
   connectorConnAll(): Promise<ConnectorConnRow[]>;
   /** by connection id (#367) */
@@ -56,6 +59,9 @@ export interface StorageBackend {
   quoteCachePutAll(rows: QuoteCacheRow[]): Promise<void>;
 
   transact(tables: TableScope[], fn: () => Promise<void>): Promise<void>;
+  /** a fresh start: every synced row, every queued op and the meta keys `drops` names go, all or nothing — the copy is
+   *  filled again from the server. What lives on the device alone (the rest of meta, its kept sign-ins) stays */
+  emptySynced(drops: (key: string) => boolean): Promise<void>;
   /** declare fn's writes one burst: live queries hold their re-run until it ends; optional (else just runs fn) */
   burst?<T>(fn: () => Promise<T>): Promise<T>;
   /**
@@ -113,7 +119,18 @@ export class DexieBackend implements StorageBackend {
   }
 
   async spaceIdsOf(entity: SpaceScopedEntity) {
-    return (await this.db.tableFor(entity).orderBy('spaceId').uniqueKeys()) as string[];
+    // one step per space, never a unique cursor: WebKit's 18 line fails to open one over an index that holds no rows,
+    // which ended every sync round on an iPhone
+    const table = this.db.tableFor(entity);
+    const ids: string[] = [];
+    await this.db.transaction('r', table, async () => {
+      let [next] = await table.orderBy('spaceId').limit(1).keys();
+      while (next !== undefined) {
+        ids.push(next as string);
+        [next] = await table.where('spaceId').above(next).limit(1).keys();
+      }
+    });
+    return ids;
   }
 
   async put(entity: EntityName, row: Record<string, unknown> & { id: string }) {
@@ -176,6 +193,10 @@ export class DexieBackend implements StorageBackend {
     await this.db.meta.delete(key);
   }
 
+  metaKeys() {
+    return this.db.meta.toCollection().primaryKeys();
+  }
+
   connectorConnAll() {
     return this.db.connectorConns.toArray();
   }
@@ -209,6 +230,21 @@ export class DexieBackend implements StorageBackend {
     this.writesInFlight += 1;
     try {
       await this.db.transaction('rw', dexieTables, fn);
+    } finally {
+      this.writesInFlight -= 1;
+      this.lastCommitAt = performance.now();
+    }
+  }
+
+  async emptySynced(drops: (key: string) => boolean) {
+    this.writesInFlight += 1;
+    try {
+      await this.db.transaction('rw', this.db.tables, async () => {
+        for (const entity of ENTITY_NAMES) await this.db.tableFor(entity).clear();
+        await this.db.outbox.clear();
+        await this.db.quoteCache.clear();
+        await this.db.meta.bulkDelete((await this.metaKeys()).filter(drops));
+      });
     } finally {
       this.writesInFlight -= 1;
       this.lastCommitAt = performance.now();

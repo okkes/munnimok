@@ -51,9 +51,23 @@ describe('resolveOfflineReason', () => {
 
   it('#222: a spent session outranks even that — "unreachable" sent users chasing the wrong problem', () => {
     expect(resolveOfflineReason(true, true, 'error', null, true)).toBe('session-expired');
+    expect(resolveOfflineReason(true, true, 'error', null, true, true)).toBe('session-expired');
     expect(resolveOfflineReason(true, true, 'idle', 'client-outdated', true)).toBe('session-expired');
     expect(resolveOfflineReason(true, false, 'offline', null, true)).toBe('session-expired');
     expect(resolveOfflineReason(false, true, 'error', null, true)).toBeNull();
+  });
+});
+
+describe('a round that failed on the device itself', () => {
+  it('is not called unreachable: the server answered, the fault is here', () => {
+    expect(resolveOfflineReason(true, true, 'error', null, false, true)).toBe('device-fault');
+    expect(resolveOfflineReason(true, true, 'error', null, false, false)).toBe('unreachable');
+  });
+
+  it('yields to what is certain: no network, a version mismatch, a round that has since gone through', () => {
+    expect(resolveOfflineReason(true, false, 'error', null, false, true)).toBe('no-network');
+    expect(resolveOfflineReason(true, true, 'error', 'client-outdated', false, true)).toBe('client-outdated');
+    expect(resolveOfflineReason(true, true, 'idle', null, false, true)).toBeNull();
   });
 });
 
@@ -118,6 +132,8 @@ describe('offline banner + home indicator', () => {
     expect(syncPillFace('no-network', 2, 'idle', t)).toEqual({ icon: 'wifi-off', text: 'sync.offlineShort · sync.pendingShort 2' });
     expect(syncPillFace('no-network', 0, 'idle', t)).toEqual({ icon: 'wifi-off', text: 'sync.offlineShort' });
     expect(syncPillFace('session-expired', 2, 'idle', t)).toEqual({ icon: 'account-lock-outline', text: 'sync.signInAgain' });
+    expect(syncPillFace('device-fault', 0, 'error', t)).toEqual({ icon: 'cloud-alert-outline', text: 'sync.faultShort' });
+    expect(syncPillFace('device-fault', 2, 'error', t)).toEqual({ icon: 'cloud-alert-outline', text: 'sync.faultShort · sync.pendingShort 2' });
   });
 
   it('stays dismissed on remount within the same session', async () => {

@@ -126,6 +126,8 @@ describe('a plan subject on its own page (#692)', () => {
     expect(text('plan-page-target')).toBe('Target €900.00');
     expect(text('plan-page-second')).toBe('Overspent€950.00');
     expect(text('plan-fund-fill')).toBe('Fill to spent');
+    // the tile wears what it fills to: money that left, not a target
+    expect(screen.getByTestId('plan-fund-fill').querySelector('.mdi-cash-minus')).toBeTruthy();
     fireEvent.click(screen.getByTestId('plan-fund-fill'));
     expect(input().value).toBe('950.00');
     expect(text('plan-page-second')).toBe('Not funded€0.00');
@@ -142,6 +144,7 @@ describe('a plan subject on its own page (#692)', () => {
 
     await show({ sourceId: 'rent', spent: 40_000 });
     expect(text('plan-fund-fill')).toBe('Fill to target');
+    expect(screen.getByTestId('plan-fund-fill').querySelector('.mdi-bullseye')).toBeTruthy();
     fireEvent.click(screen.getByTestId('plan-fund-fill'));
     expect(input().value).toBe('900.00');
   });
