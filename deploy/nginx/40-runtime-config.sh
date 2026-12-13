@@ -19,6 +19,15 @@ done
 printf 'window.__MUNNI_CONFIG__={%s};\n' "$json" > "$OUT"
 echo "40-runtime-config: rendered $OUT ($([ -n "$json" ] && echo 'overlay active' || echo 'empty — baked config applies'))"
 
+# the web app's way out of a shell its worker cannot replace (shell-rescue.js): only an image that carries the script
+# and has an entry bundle to name gets it
+RESCUE="${MUNNI_SHELL_RESCUE:-/etc/nginx/shell-rescue.js}"
+entry=$(grep -o 'assets/index-[A-Za-z0-9_-]*\.js' "$ROOT/index.html" 2>/dev/null | head -n 1)
+if [ -f "$RESCUE" ] && [ -n "$entry" ]; then
+  sed "s|__MUNNI_ENTRY__|$entry|" "$RESCUE" >> "$OUT"
+  echo "40-runtime-config: shell rescue names $entry"
+fi
+
 WK="$ROOT/.well-known"
 mkdir -p "$WK"
 if [ -n "${MUNNI_ANDROID_PACKAGE:-}" ] && [ -n "${MUNNI_ANDROID_CERT_SHA256:-}" ]; then

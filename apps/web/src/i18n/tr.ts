@@ -2433,6 +2433,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'update.cardTitle': 'munni {version} mağazada hazır',
   'update.cta': 'Güncelle',
   'update.reload': 'Yeniden yükle',
+  'update.reloading': 'Yeni sürüm alınıyor…',
   'update.gateTitle': 'Devam etmek için munni’yi güncelle',
   'update.gateStore': 'munni’nin bu sürümü sunucu için çok eski. Uygulamayı mağazadan güncelleyip geri gel — bu cihazda hiçbir şey kaybolmaz.',
   'update.gateWeb': 'munni’nin bu sürümü sunucu için çok eski. Güncel sürümü almak için yeniden yükle — bu cihazda hiçbir şey kaybolmaz.',

@@ -2433,6 +2433,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'update.cardTitle': 'munni {version} staat klaar in de store',
   'update.cta': 'Bijwerken',
   'update.reload': 'Herladen',
+  'update.reloading': 'Nieuwe versie ophalen…',
   'update.gateTitle': 'Werk munni bij om verder te gaan',
   'update.gateStore': 'Deze versie van munni is te oud voor de server. Werk de app bij vanuit de store en kom terug — er gaat niets op dit apparaat verloren.',
   'update.gateWeb': 'Deze versie van munni is te oud voor de server. Herlaad om de huidige te krijgen — er gaat niets op dit apparaat verloren.',
