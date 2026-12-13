@@ -1,5 +1,33 @@
 # Changelog
 
+## [5.38.0](https://github.com/okkes/munnimok/compare/v5.37.0...v5.38.0) (2026-12-13)
+
+
+### ✨ Features
+
+* **web:** a phone on its fallback store goes back to its encrypted store by itself ([#739](https://github.com/okkes/munnimok/issues/739)) ([1b3e7b9](https://github.com/okkes/munnimok/commit/1b3e7b95d28e792c7242a4182454c8b08fa0134e))
+* **web:** start this device afresh, from Settings → Devices ([#739](https://github.com/okkes/munnimok/issues/739)) ([e5f08b8](https://github.com/okkes/munnimok/commit/e5f08b84dde8bf8d2edd1463744821ec99beb02f))
+* **web:** the phone app is the same device after it was deleted and installed again ([#685](https://github.com/okkes/munnimok/issues/685)) ([64e6b86](https://github.com/okkes/munnimok/commit/64e6b867f2bc76e12fdfcca409eebd7c30eb355b))
+* **web:** the plan subject's "Fill to spent" tile wears a spent icon ([#692](https://github.com/okkes/munnimok/issues/692)) ([df79593](https://github.com/okkes/munnimok/commit/df79593a6aff421c9eba92a7a5d6571eaeec6618))
+* **web:** the receipt's categories sheet says when you are changing and when you are applying ([#718](https://github.com/okkes/munnimok/issues/718)) ([8a79293](https://github.com/okkes/munnimok/commit/8a7929321ed521abd8f99bc5490ad7742bda2a60))
+
+
+### 🐞 Bug Fixes
+
+* **api:** a slow spell of the database is one issue in the error log, not one per request that waited ([#738](https://github.com/okkes/munnimok/issues/738)) ([bb0baba](https://github.com/okkes/munnimok/commit/bb0baba8d98551c799cf2377a421587707549a49))
+* **api:** a statement that failed is one issue in the error log, however long each attempt took ([#738](https://github.com/okkes/munnimok/issues/738)) ([416648b](https://github.com/okkes/munnimok/commit/416648bba7b5f61ff39ca1b7a48a1a95bf8eaec9))
+* **api:** the first requests after a start write the grant claim's moment once ([#738](https://github.com/okkes/munnimok/issues/738)) ([84718fd](https://github.com/okkes/munnimok/commit/84718fd7c493e496b455e4cf02a59f8d5a6f35c2))
+* **connectors:** a sign-in page says what it did on the wire after a press ([#734](https://github.com/okkes/munnimok/issues/734)) ([b3ac8d6](https://github.com/okkes/munnimok/commit/b3ac8d62edbeb117fc3e9ff1c65d9c775bdf2daa))
+* **connectors:** a sign-in press that landed no longer fails while the shop takes its time to answer ([#734](https://github.com/okkes/munnimok/issues/734)) ([181f98f](https://github.com/okkes/munnimok/commit/181f98fccb5615d6a12eb10ae70aa9d7a99afc5d))
+* **connectors:** an Amazon sign-in press that does not take goes to the person, and one that was sent is never sent twice ([#734](https://github.com/okkes/munnimok/issues/734)) ([31b1b9a](https://github.com/okkes/munnimok/commit/31b1b9af86013926f556c934da8007e87989d12c))
+* **web:** a device row keeps its connected date in one piece ([#685](https://github.com/okkes/munnimok/issues/685)) ([2458f22](https://github.com/okkes/munnimok/commit/2458f2284c20e2db3521b37f01668dab9f31889e))
+* **web:** a device that was disconnected elsewhere is not reported as a sync fault ([#738](https://github.com/okkes/munnimok/issues/738)) ([53b8c4e](https://github.com/okkes/munnimok/commit/53b8c4e894c53531f9a563f680daeeb7852f3c68))
+* **web:** a measurement taken while the app was put away is not sent ([#738](https://github.com/okkes/munnimok/issues/738)) ([faf440b](https://github.com/okkes/munnimok/commit/faf440bb0d12083f6b82250d65564a08262fde43))
+* **web:** a sync round ends again on Safari 18 and older ([#737](https://github.com/okkes/munnimok/issues/737)) ([ff9d1b6](https://github.com/okkes/munnimok/commit/ff9d1b674aefa69b8439206d4050488d3bf8b1bd))
+* **web:** a sync that fails on the device itself says so, not "munni isn't available" ([#737](https://github.com/okkes/munnimok/issues/737)) ([790c63d](https://github.com/okkes/munnimok/commit/790c63d685580a0c093f102db83946004c0ff9d7))
+* **web:** one failed load of the encrypted store's code no longer moves a phone to the fallback store ([#737](https://github.com/okkes/munnimok/issues/737)) ([a40bf3a](https://github.com/okkes/munnimok/commit/a40bf3a9ddf779094dcbb44e53fe98b15efed73c))
+* **web:** the kept device id never holds the phone app's start ([#685](https://github.com/okkes/munnimok/issues/685)) ([7db139a](https://github.com/okkes/munnimok/commit/7db139acca499e12af4cf3bfe33923f4fc18d667))
+
 ## [5.37.0](https://github.com/okkes/munnimok/compare/v5.36.0...v5.37.0) (2026-12-11)
 
 
