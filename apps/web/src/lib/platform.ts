@@ -51,6 +51,9 @@ interface CapacitorGlobal {
     NativeBiometric?: {
       isAvailable?: () => Promise<{ isAvailable?: boolean }>;
       verifyIdentity?: (options: { reason?: string; title?: string }) => Promise<void>;
+      /** the plugin's plain store: the keychain on iOS, the key store on Android; a key it does not hold rejects */
+      getData?: (options: { key: string }) => Promise<{ value?: string }>;
+      setData?: (options: { key: string; value: string }) => Promise<void>;
     };
     Haptics?: {
       notification?: (options: { type: 'SUCCESS' | 'WARNING' | 'ERROR' }) => Promise<void>;
@@ -336,6 +339,30 @@ export async function nativeBiometricVerify(reason: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** what the phone keeps outside the web view's storage. iOS keeps its keychain when the app is deleted; Android keeps nothing */
+export interface NativeKeep {
+  /** null: nothing kept under the key, or the phone would not say */
+  read: (key: string) => Promise<string | null>;
+  write: (key: string, value: string) => Promise<boolean>;
+}
+
+// a plugin call that never answers must not hold up what waits for it (the app's start)
+const KEEP_WAIT_MS = 1500;
+
+const within = <T,>(call: Promise<T>, fallback: T): Promise<T> =>
+  Promise.race([call.catch(() => fallback), new Promise<T>((resolve) => setTimeout(() => resolve(fallback), KEEP_WAIT_MS))]);
+
+/** null outside the shell, and on a shell from before its plugin had the store */
+export function nativeKeep(): NativeKeep | null {
+  const plugin = capacitor()?.Plugins?.NativeBiometric;
+  if (!isNativeApp() || !plugin?.getData || !plugin.setData) return null;
+  const { getData, setData } = plugin;
+  return {
+    read: (key) => within(getData({ key }).then((answer) => answer.value || null), null),
+    write: (key, value) => within(setData({ key, value }).then(() => true), false),
+  };
 }
 
 export function hapticNotify(type: 'SUCCESS' | 'WARNING' = 'SUCCESS'): void {

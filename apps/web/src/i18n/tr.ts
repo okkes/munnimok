@@ -847,6 +847,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'devices.sub': 'Bu hesapta oturum açmış her cihaz. Bir cihazı ayırmak oturumunu hemen kapatır; üzerindeki munni verileri tekrar bağlandığı anda silinir.',
   'devices.thisDevice': 'Bu cihaz',
   'devices.seen': '{when} görüldü',
+  'devices.since': 'bağlandı: {date}',
   'devices.revoked': 'Bağlantısı kesildi — bir sonraki bağlantıda silinecek',
   'devices.rename': 'Cihazı yeniden adlandır',
   'devices.disconnect': 'Cihaz bağlantısını kes',

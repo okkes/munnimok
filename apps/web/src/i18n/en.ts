@@ -845,6 +845,7 @@ export const en = {
   'devices.sub': 'Every device signed in to this account. Disconnecting a device signs it out right away, and munni’s data on it is erased as soon as it connects again.',
   'devices.thisDevice': 'This device',
   'devices.seen': 'Seen {when}',
+  'devices.since': 'connected {date}',
   'devices.revoked': 'Disconnected — wipes on its next connection',
   'devices.rename': 'Rename device',
   'devices.disconnect': 'Disconnect device',
