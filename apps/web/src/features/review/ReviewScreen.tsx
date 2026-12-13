@@ -406,6 +406,34 @@ async function writeConfirmation(args: {
   }
 }
 
+/** #745: without a pick of the person's own, each similar row takes its own plain other side along — on a wallet's
+ *  feed only, where a payment of the same amount is the other side */
+function bulkCounterPeers(args: {
+  picked: boolean;
+  walletFeed: boolean;
+  counterAcct: { id: string; type: AccountType } | undefined;
+  rows: SpaceTx[] | undefined;
+  bulk: SpaceTx[];
+  cardPeerId: string | undefined;
+}): Map<string, string> {
+  const { counterAcct } = args;
+  if (args.picked || !args.walletFeed || !counterAcct || counterAcct.type === 'funding') return new Map();
+  const taken = args.cardPeerId ? [args.cardPeerId] : [];
+  return clearCounterPayments(args.rows ?? [], counterAcct.id, args.bulk, taken);
+}
+
+async function pairBulkPeers(
+  deps: { store: ReturnType<typeof useData>['store']; repo: ReturnType<typeof useData>['repo']; spaceId: string },
+  bulk: readonly SpaceTx[],
+  peers: ReadonlyMap<string, string>,
+  rows: SpaceTx[] | undefined,
+): Promise<void> {
+  for (const item of bulk) {
+    const peerId = peers.get(item.id);
+    if (peerId) await pairWithExistingRow(deps.store, deps.repo, deps.spaceId, item, peerId, rows);
+  }
+}
+
 function peerWriteFor(pairPeerId: string | undefined, releasePeer: boolean | undefined): { transferPeerId?: string } {
   if (pairPeerId) return { transferPeerId: pairPeerId };
   // an explicit null clears the stored pointer (the transform's write shape, as the detail screen does it)
@@ -2212,11 +2240,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
       // the gate above guarantees every movement confirm carries its picked link (#309); a stored pair re-pointed,
       // released or orphaned lets its peer leg go first, else a stale peer keeps collapsing the pair in the list
       const { releasePeer, pairNew } = pairReleasePlan(tx, draft, pickedPeer, releaseStored);
-      // #745: without a pick of the person's own, each similar row takes its own plain other side along
-      const bulkPeers =
-        !pickedPeer && counterAcct && walletFeed && counterAcct.type !== 'funding'
-          ? clearCounterPayments(allTxs ?? [], counterAcct.id, bulk, autoPeerId ? [autoPeerId] : [])
-          : new Map<string, string>();
+      const bulkPeers = bulkCounterPeers({ picked: !!pickedPeer, walletFeed, counterAcct, rows: allTxs, bulk, cardPeerId: autoPeerId });
       // the confirm's writes are one burst, so the screens refresh once when all has landed (Confirm took 3–4 s)
       await repo.batch(async () => {
         if (releasePeer) await releasePeerLeg(store, repo, spaceId, tx, allTxs);
@@ -2233,10 +2257,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
           bulkPeers,
         });
         await pairReviewPicks({ store, repo, spaceId }, tx, pairNew ?? autoPeerId, partPeers);
-        for (const item of bulk) {
-          const peerId = bulkPeers.get(item.id);
-          if (peerId) await pairWithExistingRow(store, repo, spaceId, item, peerId, allTxs);
-        }
+        await pairBulkPeers({ store, repo, spaceId }, bulk, bulkPeers, allTxs);
         await settleReceipt();
         await reimbs.writeStaged();
       });
