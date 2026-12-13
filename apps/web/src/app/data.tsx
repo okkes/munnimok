@@ -419,7 +419,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
           if (status === 'idle' && syncEngine.lastRoundOk()) {
             follow?.open();
             // #739: a whole round ended on this store — only now is the copy it came from no longer needed
-            void dropFallbackCopy(dbName).catch((err: unknown) => reportError('store-return', err));
+            dropFallback(dbName);
           }
           onEngineStatus(status, store, upkeep);
         });
@@ -465,7 +465,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       if (!spaceId && !(await minaOwnsFirstRun(store))) throw new Error('no space available after seed');
       if (!cancelled) setState({ store, repo, spaceId: spaceId ?? '', engine, access });
       // an identity that never syncs has no round to wait for: its store has proven itself by starting the app
-      if (!cancelled && !engine) void dropFallbackCopy(dbName).catch((err: unknown) => reportError('store-return', err));
+      if (!cancelled && !engine) dropFallback(dbName);
     }).catch((err) => {
       // StrictMode double-mount closes the first db mid-seed — expected
       if (!cancelled) throw err;
@@ -724,6 +724,11 @@ export function SpaceLens({ spaceId, children }: Readonly<{ spaceId: string; chi
   const ctx = useData();
   const value = useMemo(() => ({ ...ctx, spaceId }), [ctx, spaceId]);
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
+}
+
+/** a fallback copy that will not go is reported and tried again after the next round: the app runs on either way */
+function dropFallback(dbName: string): void {
+  void dropFallbackCopy(dbName).catch((err: unknown) => reportError('store-return', err));
 }
 
 // one module-level listener; the identity it wipes follows the active DataProvider

@@ -139,5 +139,6 @@ function AppEntry() {
 }
 
 // the phone app first takes its device id back from the keychain (#685): nothing that could make a new one runs before it.
-// Anywhere else there is nothing to wait for
-void settleDeviceId().finally(start);
+// Anywhere else there is nothing to wait for, and it never throws
+await settleDeviceId();
+start();
