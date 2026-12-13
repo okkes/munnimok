@@ -26,6 +26,8 @@ public sealed class AmazonAdapter : IProviderAdapter
 
     private static readonly char[] PathEnd = ['?', '#'];
 
+    private const string StalledPress = "the sign-in press did not take: the password stayed in its field";
+
     private readonly AmazonOptions _options;
     private readonly TimeProvider _time;
     private readonly CaptchaGate _captcha;
@@ -145,6 +147,11 @@ public sealed class AmazonAdapter : IProviderAdapter
         // idempotent. After this a lost lease fails the job: a retried login locks an account and Amazon may have sent a code
         ctx.CredentialSubmitted();
 
+        // a person presses once the page stands; from the press on the wire is watched, as the page alone cannot tell
+        // "nothing was sent" from "sent, and the answer is still on its way"
+        await page.LoadedAsync(_options.PageLoadedMs, ct).ConfigureAwait(false);
+        page.WatchTraffic();
+
         await ClickSubmitAsync(page, _options.SubmitSelectors, _options.PasswordSelectors, "sign-in submit", ct)
             .ConfigureAwait(false);
 
@@ -172,8 +179,11 @@ public sealed class AmazonAdapter : IProviderAdapter
 
         Unpassed,
 
-        /// the submit and the one Enter after it both left the password where it was typed: nothing was sent
+        /// the press moved nothing munni can follow: the password is still where it was typed and no answer is under way
         Stalled,
+
+        /// the sign-in left the page and the shop gave no answer in the time it gets
+        Unanswered,
     }
 
     private enum FirstStep
@@ -200,6 +210,8 @@ public sealed class AmazonAdapter : IProviderAdapter
         public bool CameBackEmpty { get; set; }
 
         public bool Stalled { get; set; }
+
+        public bool Unanswered { get; set; }
     }
 
     /// the last case is not invalid_credentials: guessing "wrong password" from silence is permanent, as it is never retried
@@ -216,8 +228,13 @@ public sealed class AmazonAdapter : IProviderAdapter
 
             var outcome = await SettleOnceAsync(ctx, page, watcher, poll, settle, ct).ConfigureAwait(false);
 
-            if (outcome is SettleOutcome.Landed) return;
-            if (outcome is SettleOutcome.Unpassed or SettleOutcome.Stalled) break;
+            if (outcome is SettleOutcome.Landed)
+            {
+                NoteTheAnswer(ctx, page);
+                return;
+            }
+
+            if (outcome is SettleOutcome.Unpassed or SettleOutcome.Stalled or SettleOutcome.Unanswered) break;
 
             if (outcome is SettleOutcome.Restart)
             {
@@ -237,18 +254,50 @@ public sealed class AmazonAdapter : IProviderAdapter
                 $"{ProviderId}: a challenge stood between the sign-in and the order list and was not passed");
         }
 
+        if (settle.Stalled)
+        {
+            await HandOverAsync(ctx, page, watcher, ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (settle.Unanswered)
+        {
+            var diagnosis = await DiagnosisAsync(page, ct).ConfigureAwait(false);
+            await page.ClearSecretsAsync(ct).ConfigureAwait(false);
+
+            throw new ConnectorException(
+                ErrorCode.ProviderUnavailable,
+                $"{ProviderId}: the sign-in was sent and the shop gave no answer within {_options.AnswerWaitSeconds}s; {diagnosis}");
+        }
+
         throw await NoVerdictAsync(
             page, $"the sign-in neither reached the order list nor stated an error{Why(settle)}", ct).ConfigureAwait(false);
     }
 
     private static string Why(SettleState settle) => settle switch
     {
-        { Stalled: true } =>
-            "; the password stayed in its field after the submit and after one Enter in it, so nothing was sent",
         { CameBackEmpty: true } =>
             "; the password field came back empty, so a round trip happened without a verdict",
         _ => string.Empty,
     };
+
+    /// munni's press moved nothing it can follow, a person's may: the step goes to its owner in the live view, as a puzzle
+    /// does. What was seen is written into the run first, so a sign-in the person finishes still tells the operator why
+    private async Task HandOverAsync(IJobContext ctx, ILoginPage page, IRedirectWaiter watcher, CancellationToken ct)
+    {
+        // read before the live view empties the field: whether it still held the password is half the diagnosis
+        var diagnosis = await DiagnosisAsync(page, ct).ConfigureAwait(false);
+        ctx.Note($"{ProviderId}: {StalledPress}; {diagnosis}; the step went to the person in the live view");
+
+        await LiveAsync(ctx, page, watcher, ct, $"{StalledPress}, and the person did not finish it in the live view; {diagnosis}")
+            .ConfigureAwait(false);
+    }
+
+    // where a sign-in that worked went, for the operator: the next change of the shop's chain is read off a run that passed
+    private static void NoteTheAnswer(IJobContext ctx, ILoginPage page)
+    {
+        if (page.Traffic is { } traffic) ctx.Note($"{ProviderId}: signed in; on the wire since the press: {traffic.Describe()}");
+    }
 
     /// the step nobody has seen describes itself: which controls it draws, so the next failure names the one to press
     private static async Task<ConnectorException> NoVerdictAsync(ILoginPage page, string what, CancellationToken ct)
@@ -269,7 +318,9 @@ public sealed class AmazonAdapter : IProviderAdapter
     private static async Task<string> DiagnosisAsync(ILoginPage page, CancellationToken ct)
     {
         var controls = await page.ControlsAsync(ct).ConfigureAwait(false);
-        return $"last path was '{PageControls.PathOf(page.Url)}'; drawn controls: {controls ?? "not readable"}";
+        var wire = page.Traffic is { } traffic ? $"; on the wire since the press: {traffic.Describe()}" : string.Empty;
+
+        return $"last path was '{PageControls.PathOf(page.Url)}'; drawn controls: {controls ?? "not readable"}{wire}";
     }
 
     /// by what the control is, never the document's first submit: on a password page that grew a passkey button,
@@ -389,8 +440,8 @@ public sealed class AmazonAdapter : IProviderAdapter
             .ConfigureAwait(false);
     }
 
-    /// nothing moved yet: the typed password still in its drawn field means nothing left, an emptied one a round trip
-    /// that came back without a verdict
+    /// nothing moved yet. The wire first: a request for a new document that has no answer is a round trip under way.
+    /// Then the field: the typed password still in it means nothing came back, an emptied one a round trip without a verdict
     private async Task<SettleOutcome> SubmitTookAsync(ILoginPage page, SettleState settle, CancellationToken ct)
     {
         if (settle.CameBackEmpty || _time.GetUtcNow() < settle.SubmittedAt.AddSeconds(_options.SubmitTakesSeconds))
@@ -398,12 +449,24 @@ public sealed class AmazonAdapter : IProviderAdapter
             return SettleOutcome.Waiting;
         }
 
+        var traffic = page.Traffic;
+
+        // pressed again now, the password would go out a second time and the first answer would be thrown away
+        if (traffic is { Unanswered: true })
+        {
+            if (_time.GetUtcNow() < settle.SubmittedAt.AddSeconds(_options.AnswerWaitSeconds)) return SettleOutcome.Waiting;
+
+            settle.Unanswered = true;
+            return SettleOutcome.Unanswered;
+        }
+
         var field = await page.FieldAsync(_options.PasswordSelectors, ct).ConfigureAwait(false);
         if (field is FieldFill.Empty) settle.CameBackEmpty = true;
         if (field is not FieldFill.Filled) return SettleOutcome.Waiting;
 
-        // once only: a second try at a password that did reach the shop can lock the account
-        if (settle.Resubmitted)
+        // once only, and never after the page asked for a document: a second try at a password that did reach the shop
+        // can lock the account
+        if (settle.Resubmitted || traffic is { Asked: true })
         {
             settle.Stalled = true;
             return SettleOutcome.Stalled;
@@ -544,7 +607,7 @@ public sealed class AmazonAdapter : IProviderAdapter
     /// lands on a verification page from a pooled one. The live view replaces the old app_approval wall, which pointed
     /// at an app that does not exist for this puzzle. The form is cleared first: the redactor refuses a filled secret field.
     internal async Task LiveAsync(
-        IJobContext ctx, ILoginPage page, IRedirectWaiter watcher, CancellationToken ct)
+        IJobContext ctx, ILoginPage page, IRedirectWaiter watcher, CancellationToken ct, string? unfinished = null)
     {
         ArgumentNullException.ThrowIfNull(ctx);
         ArgumentNullException.ThrowIfNull(page);
@@ -582,9 +645,12 @@ public sealed class AmazonAdapter : IProviderAdapter
                 if (asked.IsCompleted) break;
             }
 
-            throw ConnectorException.Blocked(
-                $"{ProviderId}: the streamed sign-in ended without reaching the order list; " +
-                "the verification Amazon asked for was not completed");
+            // a wall the person did not pass is the shop refusing; a press of ours that did not take is ours to repair
+            throw unfinished is null
+                ? ConnectorException.Blocked(
+                    $"{ProviderId}: the streamed sign-in ended without reaching the order list; " +
+                    "the verification Amazon asked for was not completed")
+                : ConnectorException.ProviderChanged($"{ProviderId}: {unfinished}");
         }
         finally
         {

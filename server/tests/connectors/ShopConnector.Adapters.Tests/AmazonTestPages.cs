@@ -359,6 +359,9 @@ internal static class AmazonSignInPages
 internal sealed class AmazonHtmlPage : ILoginPage
 {
     private readonly List<(string Selector, Action<AmazonHtmlPage> Then)> _onPress = [];
+    private readonly List<(Func<bool> Due, Action<AmazonHtmlPage> Then)> _later = [];
+    private Func<PageTraffic>? _wire;
+    private bool _watched;
     private readonly Dictionary<HtmlNode, string> _values = new();
     private readonly List<string> _pressed = [];
     private readonly List<string> _filled = [];
@@ -385,6 +388,41 @@ internal sealed class AmazonHtmlPage : ILoginPage
     {
         _onPress.Add((selector, then));
         return this;
+    }
+
+    /// what the wire shows since the press; unscripted, a watched page shows that nothing left it
+    public AmazonHtmlPage Wire(Func<PageTraffic> wire)
+    {
+        _wire = wire;
+        return this;
+    }
+
+    /// the page's own time: what happens to it without a press, such as an answer that lands late
+    public AmazonHtmlPage Later(Func<bool> due, Action<AmazonHtmlPage> then)
+    {
+        _later.Add((due, then));
+        return this;
+    }
+
+    public PageTraffic? Traffic
+    {
+        get
+        {
+            Tick();
+            return _watched ? _wire?.Invoke() ?? new PageTraffic() : null;
+        }
+    }
+
+    public void WatchTraffic()
+    {
+        _calls.Add("watch");
+        _watched = true;
+    }
+
+    public Task LoadedAsync(int timeoutMs, CancellationToken ct)
+    {
+        _calls.Add("loaded");
+        return Task.CompletedTask;
     }
 
     /// a new document: what was typed is gone, as after a round trip
@@ -426,8 +464,11 @@ internal sealed class AmazonHtmlPage : ILoginPage
         return Task.CompletedTask;
     }
 
-    public Task<PageMatch?> FindAsync(IReadOnlyList<string> selectors, int timeoutMs, CancellationToken ct) =>
-        Task.FromResult(Drawn(selectors) is null ? null : new PageMatch(null));
+    public Task<PageMatch?> FindAsync(IReadOnlyList<string> selectors, int timeoutMs, CancellationToken ct)
+    {
+        Tick();
+        return Task.FromResult(Drawn(selectors) is null ? null : new PageMatch(null));
+    }
 
     public Task<bool> FillAsync(IReadOnlyList<string> selectors, string value, int timeoutMs, CancellationToken ct)
     {
@@ -531,8 +572,18 @@ internal sealed class AmazonHtmlPage : ILoginPage
             }))];
     }
 
+    private void Tick()
+    {
+        foreach (var due in _later.Where(later => later.Due()).ToList())
+        {
+            _later.Remove(due);
+            due.Then(this);
+        }
+    }
+
     private void Press(string action, HtmlNode target)
     {
+        _calls.Add(action);
         _pressed.Add($"{action} {Describe(target)}");
 
         foreach (var (selector, then) in _onPress)
