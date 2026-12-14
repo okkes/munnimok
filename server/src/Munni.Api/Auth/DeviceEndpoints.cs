@@ -51,9 +51,10 @@ public static class DeviceEndpoints
         if (device is null) return Results.NotFound();
         var now = time.GetUtcNow();
         device.RevokedAt ??= now; // idempotent
+        // the device first, in a write of its own: the grant's row may be written by another request at the same moment
+        await db.SaveChangesAsync();
         if (device.GrantId is { } grant && !IsCallersOtherSignIn(http, deviceId, grant))
             await DeviceGrants.RecordAsync(db, device.UserId, grant, device.SessionUid, now);
-        await db.SaveChangesAsync();
         signal.Nudge();
         return Results.Ok();
     }
