@@ -12,6 +12,8 @@ public sealed record DeviceDto(
     DateTimeOffset LastSeenAt,
     bool Revoked);
 public sealed record RenameDeviceRequest(string Name);
+public sealed record DeviceStandingRequest(string Sub, string DeviceId);
+public sealed record DeviceStanding(bool Revoked);
 
 // disconnect = wipe: a revoked device wipes itself on its next request.
 // enforcement and last-seen stamping live in UserResolution.TouchDeviceAsync and DeviceGrants.AdmitAsync
@@ -23,6 +25,16 @@ public static class DeviceEndpoints
         group.MapGet("", List);
         group.MapPatch("/{deviceId}", Rename).WithValidation<RenameDeviceRequest>();
         group.MapPost("/{deviceId}/revoke", Revoke);
+        // a disconnected device's sign-in is ended, so it can no longer ask as itself whether it has to erase: it asks
+        // with the two ids only its account and it hold, and the answer says nothing but that
+        app.MapPost("/devices/standing", Standing).AllowAnonymous().WithValidation<DeviceStandingRequest>();
+    }
+
+    private static async Task<IResult> Standing(DeviceStandingRequest request, AppDbContext db)
+    {
+        var userId = await db.Users.Where(u => u.Sub == request.Sub).Select(u => (Guid?)u.Id).FirstOrDefaultAsync();
+        var device = userId is { } id ? await db.UserDevices.FindAsync(id, request.DeviceId) : null;
+        return Results.Ok(new DeviceStanding(device?.RevokedAt is not null));
     }
 
     private static async Task<IResult> List(AppDbContext db, HttpContext http)

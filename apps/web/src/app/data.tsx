@@ -29,6 +29,7 @@ import { clearQueryCache } from '@/db/useQuery';
 import { forgetNavCache } from '@/features/navigation/navCache';
 import { adoptedStoreKeys } from '@/features/auth/offlineProfiles';
 import { markDeviceDisconnected } from '@/features/auth/deviceDisconnected';
+import { watchDeviceStanding } from './deviceStanding';
 import { identityKey, useSession } from './session';
 import type { Identity } from './session';
 import { useEvicted } from './evicted';
@@ -357,6 +358,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     let engine: SyncEngine | null = null;
     let openedStore: StorageBackend | null = null;
     let releaseHeals: () => void = () => undefined;
+    let stopStanding: () => void = () => undefined;
     // a write that changes what a shared event holds reaches its other spaces at once, not at the next start or round
     let follow: FollowTrigger | null = null;
     // #363: the remount cache is per identity; a sign-in after a wipe must never seed a screen with the last user's rows
@@ -417,6 +419,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         revokedWipeIdentity = identity;
         globalThis.removeEventListener('munni:device-revoked', onDeviceRevoked);
         globalThis.addEventListener('munni:device-revoked', onDeviceRevoked);
+        // #685: a disconnected device whose session has run out hears no 410 — it asks whether it was disconnected
+        stopStanding = watchDeviceStanding(identity);
       }
 
       // ask the browser not to evict our data (iOS 7-day ITP wipe etc.);
@@ -462,6 +466,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       follow?.close();
       releaseHeals();
+      stopStanding();
       engine?.stop();
       openedStore?.close();
       if (liveStore === openedStore) liveStore = null;

@@ -145,6 +145,15 @@ public sealed class RenameDeviceRequestValidator : AbstractValidator<Munni.Api.A
     }
 }
 
+public sealed class DeviceStandingRequestValidator : AbstractValidator<Munni.Api.Auth.DeviceStandingRequest>
+{
+    public DeviceStandingRequestValidator()
+    {
+        RuleFor(r => r.Sub).NotEmpty().MaximumLength(128);
+        RuleFor(r => r.DeviceId).NotEmpty().MaximumLength(64);
+    }
+}
+
 public sealed class SubscribeRequestValidator : AbstractValidator<Munni.Api.Push.SubscribeRequest>
 {
     public SubscribeRequestValidator()

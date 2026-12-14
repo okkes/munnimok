@@ -109,6 +109,42 @@ public class DeviceEndpointsTests : IClassFixture<DevicesApiFactory>
         Assert.Contains(devices!, d => d.Id == "phone-3" && d.Revoked);
         Assert.Equal(HttpStatusCode.NotFound, (await laptop.PostAsync("/me/devices/ghost/revoke", null)).StatusCode);
     }
+
+    private async Task<bool> StandsRevoked(string sub, string deviceId)
+    {
+        var answer = await _factory.CreateClient().PostAsJsonAsync("/devices/standing", new DeviceStandingRequest(sub, deviceId));
+        Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        return (await answer.Content.ReadFromJsonAsync<DeviceStanding>())!.Revoked;
+    }
+
+    [Fact]
+    public async Task A_device_whose_sign_in_is_gone_still_learns_that_it_was_disconnected()
+    {
+        var sub = $"dev_{Guid.NewGuid():N}";
+        var other = $"dev_{Guid.NewGuid():N}";
+        var laptop = ClientFor(sub, "laptop-8", "web");
+        await ClientFor(sub, "phone-8", "ios").GetAsync("/me/devices");
+        await laptop.GetAsync("/me/devices");
+        await ClientFor(other, "phone-8", "ios").GetAsync("/me/devices");
+        Assert.False(await StandsRevoked(sub, "phone-8"));
+
+        await laptop.PostAsync("/me/devices/phone-8/revoke", null);
+
+        Assert.True(await StandsRevoked(sub, "phone-8"));
+        // nothing about a device that is connected, another person's device of the same name, or one nobody knows
+        Assert.False(await StandsRevoked(sub, "laptop-8"));
+        Assert.False(await StandsRevoked(other, "phone-8"));
+        Assert.False(await StandsRevoked($"dev_{Guid.NewGuid():N}", "phone-8"));
+        Assert.False(await StandsRevoked(sub, "never-seen"));
+    }
+
+    [Fact]
+    public async Task The_standing_question_takes_two_ids_of_a_sane_length()
+    {
+        var anonymous = _factory.CreateClient();
+        Assert.Equal(HttpStatusCode.BadRequest, (await anonymous.PostAsJsonAsync("/devices/standing", new DeviceStandingRequest("", "phone-9"))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await anonymous.PostAsJsonAsync("/devices/standing", new DeviceStandingRequest("someone", new string('x', 65)))).StatusCode);
+    }
 }
 
 /// the api's own machine app and a stand-in sign-in service, so the background worker's revocations can be watched
