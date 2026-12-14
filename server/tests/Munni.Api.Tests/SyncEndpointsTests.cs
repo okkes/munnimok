@@ -60,6 +60,60 @@ public class SyncEndpointsTests : IClassFixture<SyncApiFactory>
         Assert.Equal("c1", pull.Ops[0].EntityId);
     }
 
+    private HttpClient ClientNaming(string sub, string? protocol)
+    {
+        var client = ClientFor(sub);
+        client.DefaultRequestHeaders.Remove(ApiProtocol.Header);
+        if (protocol is not null) client.DefaultRequestHeaders.Add(ApiProtocol.Header, protocol);
+        return client;
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("10")]
+    [InlineData("0")]
+    [InlineData("-11")]
+    [InlineData("eleven")]
+    public async Task An_app_that_names_no_protocol_or_an_old_one_is_told_to_update_on_every_sync_route(string? protocol)
+    {
+        var spaceId = $"space_{Guid.NewGuid():N}";
+        var current = ClientFor("vera");
+        await current.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("dev1", [Op(spaceId, "c1", "name", "Food", "000000100-0000-devA")]));
+        var old = ClientNaming("vera", protocol);
+        var late = new PushRequest("dev2", [Op(spaceId, "c2", "name", "Rent", "000000200-0000-devB")]);
+
+        HttpResponseMessage[] refused =
+        [
+            await old.GetAsync("/me/spaces"),
+            await old.GetAsync("/sync/heads"),
+            await old.GetAsync("/sync/events"),
+            await old.GetAsync($"/sync/{spaceId}/pull?since=0"),
+            await old.GetAsync($"/sync/{spaceId}/bootstrap"),
+            await old.PostAsJsonAsync($"/sync/{spaceId}/push", late),
+        ];
+
+        foreach (var answer in refused)
+        {
+            Assert.Equal(HttpStatusCode.UpgradeRequired, answer.StatusCode);
+            var body = await answer.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(ClientProtocolFilter.Error, body.GetProperty("error").GetString());
+            Assert.Equal(ApiProtocol.MinClient, body.GetProperty("minClientProtocol").GetInt32());
+        }
+        var held = await current.GetFromJsonAsync<PullResponse>($"/sync/{spaceId}/pull?since=0");
+        Assert.Equal("c1", Assert.Single(held!.Ops).EntityId);
+    }
+
+    [Fact]
+    public async Task An_app_ahead_of_the_server_syncs_and_a_refused_one_still_reaches_what_shows_its_update_screen()
+    {
+        var ahead = ClientNaming("vera", (ApiProtocol.Version + 1).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal(HttpStatusCode.OK, (await ahead.GetAsync("/me/spaces")).StatusCode);
+
+        var unnamed = ClientNaming("vera", null);
+        Assert.Equal(HttpStatusCode.OK, (await unnamed.GetAsync("/health")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await unnamed.GetAsync("/me")).StatusCode);
+    }
+
     [Fact]
     public async Task NonMemberIsForbidden()
     {
@@ -441,7 +495,7 @@ public class SyncEndpointsTests : IClassFixture<SyncApiFactory>
     }
 }
 
-public class SyncApiFactory : WebApplicationFactory<Program>
+public class SyncApiFactory : MunniApiFactory
 {
     protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
     {

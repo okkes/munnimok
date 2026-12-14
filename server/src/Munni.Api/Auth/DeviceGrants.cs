@@ -49,9 +49,24 @@ public static class DeviceGrants
     /// <summary>Remembers the grant as ended for this api; the sign-in service is told by <see cref="GrantRevoker"/>.</summary>
     public static async Task RecordAsync(AppDbContext db, Guid userId, string grantId, string? sessionUid, DateTimeOffset now)
     {
-        if (await db.RevokedGrants.FindAsync(grantId) is not null) return;
-        db.RevokedGrants.Add(new RevokedGrant { GrantId = grantId, UserId = userId, SessionUid = sessionUid, RevokedAt = now });
+        if (await Recorded(db, grantId)) return;
+        var row = new RevokedGrant { GrantId = grantId, UserId = userId, SessionUid = sessionUid, RevokedAt = now };
+        db.RevokedGrants.Add(row);
+        try
+        {
+            await db.SaveChangesAsync();
+        }
+        // a phone installed again kept its sign-in, so several of a person's rows name one grant: disconnected
+        // together, each request writes it and one write wins. The grant is ended either way
+        catch (DbUpdateException)
+        {
+            db.Entry(row).State = EntityState.Detached;
+            if (!await Recorded(db, grantId)) throw;
+        }
     }
+
+    private static Task<bool> Recorded(AppDbContext db, string grantId) =>
+        db.RevokedGrants.AsNoTracking().AnyAsync(r => r.GrantId == grantId);
 }
 
 // the claim is demanded from the first token seen to carry it, not from a deploy: the api can reach an environment

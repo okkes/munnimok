@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LangProvider } from '@/i18n';
 // harness registers RTL cleanup between tests
@@ -14,8 +14,10 @@ const mocks = vi.hoisted(() => ({
   liveStream: vi.fn((_provider: string, _session: string, _challenge: string, _after: number, _signal: AbortSignal): Promise<Response> =>
     Promise.reject(Object.assign(new Error('no such route'), { status: 404 })),
   ),
+  reportWarning: vi.fn(),
 }));
 vi.mock('./api', () => ({ connectorApi: { liveFrame: mocks.liveFrame, liveInput: mocks.liveInput, liveStream: mocks.liveStream } }));
+vi.mock('@/lib/report', async (original) => ({ ...(await original<typeof import('@/lib/report')>()), reportWarning: mocks.reportWarning }));
 
 import { LiveView } from './LiveView';
 
@@ -238,5 +240,155 @@ describe('the pushed stream (#429)', () => {
     await waitFor(() => expect(signal).toBeDefined());
     view.unmount();
     expect(signal?.aborted).toBe(true);
+  });
+});
+
+describe('a mouse and a keyboard on the streamed page (#734)', () => {
+  const sent = (): LiveInputEvent[] => mocks.liveInput.mock.calls.flatMap((call) => call[3]);
+  const open = (challengeId: string) => {
+    render(
+      <LangProvider>
+        <LiveView provider="p" sessionId="s" challengeId={challengeId} />
+      </LangProvider>,
+    );
+    const surface = screen.getByTestId('connect-live-surface');
+    surface.getBoundingClientRect = () => rect(200, 400);
+    return surface;
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    mocks.liveInput.mockReset();
+    mocks.liveInput.mockImplementation(() => Promise.resolve());
+    mocks.reportWarning.mockClear();
+  });
+
+  it('a click gives the page the keyboard: letters, named keys and a paste reach it, the browser’s own shortcuts and the way out do not', async () => {
+    mocks.liveInput.mockClear();
+    const surface = open('c-keys');
+
+    fireEvent.pointerDown(surface, { clientX: 100, clientY: 200, pointerType: 'mouse', buttons: 1 });
+    fireEvent.pointerUp(surface, { clientX: 100, clientY: 200, pointerType: 'mouse' });
+    expect(document.activeElement).toBe(surface);
+
+    fireEvent.keyDown(surface, { key: 'a' });
+    fireEvent.keyDown(surface, { key: '@', ctrlKey: true, altKey: true, modifierAltGraph: true });
+    fireEvent.keyDown(surface, { key: 'Tab' });
+    fireEvent.keyDown(surface, { key: 'Enter' });
+    fireEvent.paste(surface, { clipboardData: { getData: () => 'made-up words' } });
+    // none of these is the page's: a shortcut, a bare modifier, the dialog's close, the keyboard's way back out
+    fireEvent.keyDown(surface, { key: 'c', ctrlKey: true });
+    fireEvent.keyDown(surface, { key: 'v', metaKey: true });
+    fireEvent.keyDown(surface, { key: 'Shift' });
+    fireEvent.keyDown(surface, { key: 'Escape' });
+    fireEvent.keyDown(surface, { key: 'Tab', shiftKey: true });
+
+    await waitFor(() => expect(sent()).toHaveLength(7));
+    expect(sent().map((e) => e.text ?? e.key ?? e.kind)).toEqual(['down', 'up', 'a', '@', 'Tab', 'Enter', 'made-up words']);
+    expect(sent().map((e) => e.sequence)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  });
+
+  it('a finger leaves the keyboard where it is', () => {
+    const surface = open('c-finger');
+    fireEvent.pointerDown(surface, { clientX: 100, clientY: 200, pointerType: 'touch' });
+    expect(document.activeElement).not.toBe(surface);
+  });
+
+  it('a resting mouse sends where it stopped, a drag every point on its way', async () => {
+    mocks.liveInput.mockClear();
+    let now = 10_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const surface = open('c-hover');
+
+    for (const clientX of [20, 60, 100, 140]) {
+      now += 130;
+      fireEvent.pointerMove(surface, { clientX, clientY: 200, pointerType: 'mouse', buttons: 0 });
+    }
+    // closer together than a resting pointer is listened to
+    now += 50;
+    fireEvent.pointerMove(surface, { clientX: 180, clientY: 200, pointerType: 'mouse', buttons: 0 });
+    fireEvent.pointerDown(surface, { clientX: 140, clientY: 200, pointerType: 'mouse', buttons: 1 });
+    for (const clientX of [150, 160, 170]) {
+      now += 50;
+      fireEvent.pointerMove(surface, { clientX, clientY: 200, pointerType: 'mouse', buttons: 1 });
+    }
+    fireEvent.pointerUp(surface, { clientX: 170, clientY: 200, pointerType: 'mouse' });
+
+    await waitFor(() => expect(sent().at(-1)?.kind).toBe('up'));
+    expect(sent().map((e) => e.kind)).toEqual(['move', 'down', 'move', 'move', 'move', 'up']);
+    expect(sent()[0].x).toBeCloseTo(0.7);
+    expect(sent().slice(2, 5).map((e) => Math.round((e.x ?? 0) * 200))).toEqual([150, 160, 170]);
+  });
+
+  it('the wheel moves the page by its share of the view, under the pointer', async () => {
+    mocks.liveInput.mockClear();
+    const surface = open('c-wheel');
+    // the test DOM's wheel event carries no pointer position of its own
+    const wheel = (init: { deltaY: number; deltaMode?: number }, at?: { clientX: number; clientY: number }) => {
+      const event = createEvent.wheel(surface, init);
+      if (at) Object.defineProperties(event, { clientX: { value: at.clientX }, clientY: { value: at.clientY } });
+      fireEvent(surface, event);
+    };
+    wheel({ deltaY: 100 }, { clientX: 50, clientY: 100 });
+    wheel({ deltaY: 3, deltaMode: 1 }, { clientX: 50, clientY: 100 });
+    wheel({ deltaY: 40 });
+
+    await waitFor(() => expect(sent()).toHaveLength(3));
+    expect(sent()[0]).toMatchObject({ kind: 'scroll', x: 0.25, y: 0.25, deltaY: 0.25 });
+    expect(sent()[1].deltaY).toBeCloseTo(0.12);
+    expect(sent()[2]).toMatchObject({ kind: 'scroll', x: 0.5, y: 0.5, deltaY: 0.1 });
+  });
+
+  it('input goes out one request at a time, in the order it was made', async () => {
+    mocks.liveInput.mockClear();
+    let land: () => void = () => {};
+    mocks.liveInput.mockImplementationOnce(() => new Promise<void>((resolve) => (land = resolve)));
+    const surface = open('c-order');
+
+    fireEvent.keyDown(surface, { key: 'a' });
+    await waitFor(() => expect(mocks.liveInput).toHaveBeenCalledTimes(1));
+    fireEvent.keyDown(surface, { key: 'b' });
+    fireEvent.keyDown(surface, { key: 'c' });
+    // several flushes pass while the first request is still out
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(mocks.liveInput).toHaveBeenCalledTimes(1);
+
+    land();
+    await waitFor(() => expect(mocks.liveInput).toHaveBeenCalledTimes(2));
+    expect(sent().map((e) => e.text)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('input the platform does not take is said, reported once, and the line goes when it is taken again', async () => {
+    mocks.liveInput.mockClear();
+    mocks.liveInput
+      .mockImplementationOnce(() => Promise.reject(Object.assign(new Error('refused'), { status: 500 })))
+      .mockImplementationOnce(() => Promise.reject(Object.assign(new Error('refused'), { status: 500 })));
+    const surface = open('c-refused');
+
+    fireEvent.keyDown(surface, { key: 'a' });
+    expect(await screen.findByTestId('connect-live-refused')).toBeTruthy();
+    fireEvent.keyDown(surface, { key: 'b' });
+    await waitFor(() => expect(mocks.liveInput).toHaveBeenCalledTimes(2));
+    fireEvent.keyDown(surface, { key: 'c' });
+    await waitFor(() => expect(screen.queryByTestId('connect-live-refused')).toBeNull());
+
+    expect(mocks.reportWarning).toHaveBeenCalledTimes(1);
+    expect(mocks.reportWarning).toHaveBeenCalledWith('live-input', expect.any(String), { provider: 'p', status: 500 });
+  });
+
+  it('a desktop says what the keyboard does: click the page first, then it types there', async () => {
+    localStorage.setItem('munni_lang', 'en');
+    const original = window.matchMedia;
+    window.matchMedia = (() => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;
+    try {
+      const surface = open('c-hint');
+      expect(screen.getByTestId('connect-live-keys').textContent).toMatch(/click the page/i);
+      fireEvent.pointerDown(surface, { clientX: 100, clientY: 200, pointerType: 'mouse', buttons: 1 });
+      await waitFor(() => expect(screen.getByTestId('connect-live-keys').textContent).toMatch(/now types in the page/i));
+      fireEvent.blur(surface);
+      await waitFor(() => expect(screen.getByTestId('connect-live-keys').textContent).toMatch(/click the page/i));
+    } finally {
+      window.matchMedia = original;
+    }
   });
 });

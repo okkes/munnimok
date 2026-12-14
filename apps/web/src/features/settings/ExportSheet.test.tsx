@@ -144,6 +144,8 @@ describe('ExportSheet (demo identity)', () => {
 
     renderWithData(<ExportSheet open onOpenChange={onOpenChange} />);
     fireEvent.click(await screen.findByTestId('export-range-all'));
+    // the sheet lists its spaces a moment after it opens, and an export pressed before that has no space to take
+    await screen.findByTestId('export-space-demo_space');
     fireEvent.click(screen.getByTestId('export-run'));
     await waitFor(() => expect(share).toHaveBeenCalledTimes(1), { timeout: 5000 });
     expect(onOpenChange).not.toHaveBeenCalled();

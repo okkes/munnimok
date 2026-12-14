@@ -62,7 +62,7 @@ internal sealed class FakeEcbHandler : HttpMessageHandler
     }
 }
 
-public class RatesApiFactory : WebApplicationFactory<Program>
+public class RatesApiFactory : MunniApiFactory
 {
     internal FakeEcbHandler Ecb { get; } = new();
 
@@ -164,7 +164,7 @@ internal sealed class DeadEcbHandler : HttpMessageHandler
         Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
 }
 
-public class DeadRatesApiFactory : WebApplicationFactory<Program>
+public class DeadRatesApiFactory : MunniApiFactory
 {
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {

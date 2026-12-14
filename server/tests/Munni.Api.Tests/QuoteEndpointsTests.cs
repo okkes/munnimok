@@ -52,7 +52,7 @@ internal sealed class FakeCoinGeckoHandler : HttpMessageHandler
     }
 }
 
-public class QuotesApiFactory : WebApplicationFactory<Program>
+public class QuotesApiFactory : MunniApiFactory
 {
     internal FakeYahooHandler Yahoo { get; } = new();
 

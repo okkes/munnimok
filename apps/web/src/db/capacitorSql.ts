@@ -28,7 +28,12 @@ interface CapacitorSqlitePlugin {
   rollbackTransaction(options: { database: string }): Promise<void>;
   closeConnection(options: { database: string; readonly: boolean }): Promise<void>;
   deleteDatabase(options: { database: string }): Promise<void>;
+  /** whether the database's file exists; asks for no connection */
+  isDatabase(options: { database: string }): Promise<{ result?: boolean }>;
 }
+
+/** how often an erase asks for the delete before it says the database survived */
+const DESTROY_TRIES = 3;
 
 const sqlitePlugin = (): CapacitorSqlitePlugin | undefined =>
   (globalThis as { Capacitor?: { Plugins?: { CapacitorSQLite?: CapacitorSqlitePlugin } } }).Capacitor?.Plugins
@@ -111,8 +116,23 @@ export async function openEncryptedExecutor(database: string): Promise<SqlExecut
       await plugin.closeConnection({ database, readonly: false }).catch(() => undefined);
     },
     async destroy() {
-      await plugin.deleteDatabase({ database }).catch(() => undefined);
+      // #685: the plugin deletes only through the name's one connection, and the store the app is leaving closes that
+      // connection by name whenever its screen goes away: a delete that met no connection failed, unnoticed, and the
+      // phone kept every row of a device that was told it had been erased. The file is asked for, and the delete tried
+      // again on a fresh connection
+      let failure: unknown;
+      for (let attempt = 0; attempt < DESTROY_TRIES; attempt += 1) {
+        failure = await plugin.deleteDatabase({ database }).then(
+          () => undefined,
+          (err: unknown) => err,
+        );
+        await plugin.closeConnection({ database, readonly: false }).catch(() => undefined);
+        if (!(await plugin.isDatabase({ database })).result) return;
+        await plugin.createConnection({ database, version: 1, encrypted: true, mode: 'secret', readonly: false }).catch(() => undefined);
+      }
       await plugin.closeConnection({ database, readonly: false }).catch(() => undefined);
+      const said = failure instanceof Error ? failure.message : 'no error from the plugin';
+      throw new Error(`the encrypted database survived its erase: ${said}`);
     },
   };
 }

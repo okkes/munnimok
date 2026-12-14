@@ -4,6 +4,7 @@ import type { HlcClock } from '@/sync/hlc';
 import { DELETED_FIELD, applyOp } from '@/sync/merge';
 import type { Op, SyncEnvelope } from '@/sync/merge';
 import { reportError } from '@/lib/report';
+import { noteSkippedKinds } from '@/sync/skippedKinds';
 import { SpaceReadOnlyError } from '@/sync/spaceAccess';
 import type { StorageBackend } from './backend';
 import { InvariantViolation, rowProblems } from './invariants';
@@ -221,9 +222,12 @@ export class Repo {
     // an unknown entity (retired here, still pushed by an older device or replayed from the log) is skipped:
     // one row must never stall a space's pull
     const ops = allOps.filter((op) => KNOWN_ENTITIES.has(op.entity));
-    for (const entity of new Set(allOps.filter((op) => !KNOWN_ENTITIES.has(op.entity)).map((op) => op.entity))) {
+    const skipped = allOps.filter((op) => !KNOWN_ENTITIES.has(op.entity));
+    for (const entity of new Set(skipped.map((op) => op.entity))) {
       reportError('sync', new Error(`skipped ops of unknown entity: ${entity}`));
     }
+    // #752: kept, so the build that knows the kind asks for these spaces from their start
+    if (skipped.length > 0) await noteSkippedKinds(this.store, skipped);
     if (ops.length === 0) return;
     const entities = [...new Set(ops.map((op) => op.entity as EntityName))];
     await this.store.transact(entities, async () => {

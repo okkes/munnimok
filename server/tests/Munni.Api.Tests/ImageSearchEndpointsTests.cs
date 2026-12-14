@@ -59,7 +59,7 @@ internal sealed class HandClock(DateTimeOffset start) : TimeProvider
     public void Advance(TimeSpan by) => _now += by;
 }
 
-public class ImageSearchApiFactory : WebApplicationFactory<Program>
+public class ImageSearchApiFactory : MunniApiFactory
 {
     private readonly string _databaseName = $"image-search-tests-{Guid.NewGuid():N}";
     internal FakeBraveHandler Brave { get; } = new();

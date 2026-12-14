@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getProtocolIssue, refreshApiCapabilities, resetApiCapabilitiesCache } from '@/lib/api';
+import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { ApiSyncBackend, SPACE_UNBORN, SyncHttpError, retryAfterMs } from './backend';
 
 const jsonResponse = (body: unknown, status = 200) =>
@@ -22,7 +24,28 @@ describe('ApiSyncBackend', () => {
     // every API call carries the device pair: the server refuses device-less requests
     expect(headers.get('X-Munni-Device')).toMatch(/^[0-9a-f]{12}$/);
     expect(headers.get('X-Munni-Platform')).toBe('web');
+    // #752: and the build's protocol, which the server's sync routes check
+    expect(headers.get('X-Munni-Protocol')).toBe(String(CLIENT_PROTOCOL));
     expect(init!.method).toBe('POST');
+  });
+
+  it('#752: a 426 client-outdated is the server\'s word that this build is too old, and a fresh look at /health does not take it back', async () => {
+    resetApiCapabilitiesCache();
+    try {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ error: 'something-else' }, 426));
+      await expect(backend({ testSub: 'x' }).heads()).rejects.toMatchObject({ status: 426 });
+      expect(getProtocolIssue()).toBeNull();
+
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ error: 'client-outdated', minClientProtocol: CLIENT_PROTOCOL + 1 }, 426));
+      await expect(backend({ testSub: 'x' }).pull('s1', 0)).rejects.toMatchObject({ status: 426 });
+      expect(getProtocolIssue()).toBe('client-outdated');
+      vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
+      expect(await refreshApiCapabilities()).toBeNull();
+      expect(getProtocolIssue()).toBe('client-outdated');
+    } finally {
+      resetApiCapabilitiesCache();
+    }
+    expect(getProtocolIssue()).toBeNull();
   });
 
   it('every request of a round ends by itself: a connection that stalls is a failed request, not a round that never returns (#594)', async () => {

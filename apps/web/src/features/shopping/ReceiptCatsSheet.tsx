@@ -2,44 +2,59 @@ import { Fragment, useEffect, useId, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useLang } from '@/i18n';
 import type { LineCat, ReceiptItem, ReceiptPick } from '@/db/types';
-import { linesInPayment, receiptLines } from '@/domain/receiptCats';
-import type { ReceiptLine } from '@/domain/receiptCats';
+import { UNCATEGORIZED_ID } from '@/domain/categories';
+import { leftoverCat, lineAmounts, linesInPayment, picksTotal, receiptLines } from '@/domain/receiptCats';
+import type { LineAmount, ReceiptLine } from '@/domain/receiptCats';
 import { CategoryPicker } from '@/features/categories/CategoryPicker';
-import { catParts, useCategories } from '@/features/categories/useCategories';
-import { fmtCents, parseCents } from '@/lib/money';
+import { catName, useCategories } from '@/features/categories/useCategories';
+import { fmtCents } from '@/lib/money';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
-import { Chip } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { CatPath, useCatPath } from './ReceiptItems';
 
-interface LineState {
-  catId?: string;
-  amountCents: number;
+/** by line index: the category a line is filed under */
+type FiledCats = ReadonlyMap<number, string>;
+
+interface Row {
+  line: ReceiptLine;
+  amount: LineAmount;
 }
 
-const seedLines = (lines: readonly ReceiptLine[], initial: readonly ReceiptPick[]): Map<number, LineState> =>
+// a line's amount is the sheet's own: what was stored before only says which category each line had
+const seedCats = (lines: readonly ReceiptLine[], initial: readonly ReceiptPick[]): FiledCats =>
   new Map(
-    lines.map((line) => {
+    lines.flatMap((line) => {
       const pick = initial.find((p) => p.line === line.index);
-      return [line.index, pick ? { catId: pick.catId, amountCents: pick.amountCents } : { amountCents: line.paidCents }];
+      return pick ? [[line.index, pick.catId] as const] : [];
     }),
   );
 
-const toText = (cents: number) => (cents / 100).toFixed(2).replace('.', ',');
-
-type Standing = 'done' | 'open' | 'over';
-
-const standingOf = (leftCents: number): Standing => {
-  if (leftCents < 0) return 'over';
-  return leftCents === 0 ? 'done' : 'open';
+const filedUnder = (cats: FiledCats, indexes: Iterable<number>, catOf: (index: number) => string | undefined): FiledCats => {
+  const next = new Map(cats);
+  for (const index of indexes) {
+    const catId = catOf(index);
+    if (catId) next.set(index, catId);
+  }
+  return next;
 };
 
-const STANDING_TONE: Record<Standing, string> = {
-  done: 'bg-accent-soft text-accent-deep',
-  open: 'bg-bg-2 text-ink-2',
-  over: 'bg-negative-soft text-negative',
-};
+// a line worth nothing on this payment (scratched, or free on the receipt) is no pick
+const picksOf = (rows: readonly Row[], cats: FiledCats): ReceiptPick[] =>
+  rows.flatMap(({ line, amount }) => {
+    const catId = cats.get(line.index);
+    return catId && amount.cents > 0 ? [{ line: line.index, catId, amountCents: amount.cents }] : [];
+  });
+
+function sheetLines(
+  items: readonly ReceiptItem[] | undefined,
+  lineCats: Readonly<Record<string, LineCat>> | undefined,
+  receiptCents: number | undefined,
+  wholeCents: number,
+): ReceiptLine[] {
+  const own = receiptLines(items, lineCats);
+  return receiptCents === undefined ? own : linesInPayment(own, receiptCents, wholeCents);
+}
 
 const rowShape = (ticked: boolean, before: boolean, after: boolean): string => {
   if (!ticked) return '';
@@ -52,68 +67,34 @@ const seamTone = (before: boolean, after: boolean): string => {
   return !before && !after ? 'mx-2.5 bg-line-2' : 'bg-transparent';
 };
 
-function ValueEditor({
-  line,
-  state,
-  leftCents,
-  currency,
-  onAmount,
-}: Readonly<{ line: ReceiptLine; state: LineState; leftCents: number; currency: string; onAmount: (cents: number) => void }>) {
-  const { t, lang } = useLang();
-  const [typed, setTyped] = useState(toText(state.amountCents));
-  const set = (cents: number) => {
-    setTyped(toText(cents));
-    onAmount(cents);
-  };
-  const fill = state.catId ? state.amountCents + leftCents : leftCents;
+function RestNote({ catId }: Readonly<{ catId: string }>) {
+  const { t } = useLang();
+  const cats = useCategories();
+  const catPath = useCatPath();
+  // Uncategorized is no main's: as a path it would read "General › Uncategorized"
+  const said =
+    catId === UNCATEGORIZED_ID
+      ? t('receiptcats.restOpen', { name: catName(cats.byId(catId), t) })
+      : t('receiptcats.restOther', { name: catPath(catId).label });
   return (
-    <div className="flex flex-wrap items-center gap-1.5 pb-2 pl-8" data-testid={`receiptcats-values-${line.index}`}>
-      {line.printedCents !== line.paidCents && (
-        <>
-          <Chip selected={state.amountCents === line.paidCents} onClick={() => set(line.paidCents)} testId={`receiptcats-paid-${line.index}`}>
-            {t('receiptcats.paid', { amount: fmtCents(line.paidCents, currency, lang) })}
-          </Chip>
-          <Chip selected={state.amountCents === line.printedCents} onClick={() => set(line.printedCents)} testId={`receiptcats-printed-${line.index}`}>
-            {t('receiptcats.printed', { amount: fmtCents(line.printedCents, currency, lang) })}
-          </Chip>
-        </>
-      )}
-      {fill > 0 && fill !== state.amountCents && (
-        <Chip selected={false} tone="warning" onClick={() => set(fill)} testId={`receiptcats-fill-${line.index}`}>
-          {t('receiptcats.fill', { amount: fmtCents(fill, currency, lang) })}
-        </Chip>
-      )}
-      <input
-        data-testid={`receiptcats-typed-${line.index}`}
-        aria-label={t('receiptcats.typed')}
-        inputMode="decimal"
-        value={typed}
-        onChange={(e) => {
-          setTyped(e.target.value);
-          const cents = parseCents(e.target.value);
-          if (cents !== null && cents >= 0) onAmount(cents);
-        }}
-        className="m-num w-24 rounded-input border border-line bg-surface px-2 py-1 text-right text-[13px] text-ink"
-      />
-    </div>
+    <p className="mt-2 text-[12px] leading-snug text-ink-3" data-testid="receiptcats-rest" data-cat={catId}>
+      {said}
+    </p>
   );
 }
 
-/** the lines' own sum stands in the Apply button: what is applied is said where it is applied */
+/** the lines' own sum stands in the Apply button: what is applied is said where it is applied. `restCatId` is absent
+ *  while no line carries a category: where the rest goes means nothing before anything is filed */
 function CatsSummary({
   netCents,
   leftCents,
   settledCents,
-  restName,
+  overCents,
+  restCatId,
   fmt,
-}: Readonly<{ netCents: number; leftCents: number; settledCents: number; restName: string; fmt: (cents: number) => string }>) {
+}: Readonly<{ netCents: number; leftCents: number; settledCents: number; overCents: number; restCatId?: string; fmt: (cents: number) => string }>) {
   const { t } = useLang();
-  const standing = standingOf(leftCents);
-  const said: Record<Standing, string> = {
-    done: t('receiptcats.allFiled'),
-    open: t('receiptcats.leftOf', { amount: fmt(leftCents) }),
-    over: t('receiptcats.tooMuch', { amount: fmt(-leftCents) }),
-  };
+  const done = leftCents <= 0;
   return (
     <section className="rounded-card border border-line bg-surface px-4 py-3" data-testid="receiptcats-summary">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
@@ -125,12 +106,11 @@ function CatsSummary({
         </div>
         <span
           data-testid="receiptcats-left"
-          data-state={standing}
-          data-over={standing === 'over' ? 'true' : undefined}
-          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-semibold ${STANDING_TONE[standing]}`}
+          data-state={done ? 'done' : 'open'}
+          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-semibold ${done ? 'bg-accent-soft text-accent-deep' : 'bg-bg-2 text-ink-2'}`}
         >
-          {standing === 'done' && <Icon name="check" size={13} />}
-          {said[standing]}
+          {done && <Icon name="check" size={13} />}
+          {done ? t('receiptcats.allFiled') : t('receiptcats.leftOf', { amount: fmt(leftCents) })}
         </span>
       </div>
       {settledCents > 0 && (
@@ -138,16 +118,12 @@ function CatsSummary({
           {t('receiptcats.settledNote', { settled: fmt(settledCents), net: fmt(netCents) })}
         </p>
       )}
-      {standing === 'over' && (
-        <p className="mt-2 text-[12px] leading-snug text-negative" data-testid="receiptcats-over">
-          {t('receiptcats.over', { amount: fmt(-leftCents) })}
+      {overCents > 0 && (
+        <p className="mt-2 text-[12px] leading-snug text-ink-3" data-testid="receiptcats-lowered">
+          {t('receiptcats.lowered', { amount: fmt(overCents) })}
         </p>
       )}
-      {standing === 'open' && (
-        <p className="mt-2 text-[12px] leading-snug text-ink-3" data-testid="receiptcats-rest">
-          {t('receiptcats.rest', { name: restName })}
-        </p>
-      )}
+      {!done && restCatId !== undefined && <RestNote catId={restCatId} />}
     </section>
   );
 }
@@ -220,27 +196,15 @@ function LineCategory({
   tickId,
   catId,
   suggestion,
-  onClear,
   onSuggest,
-}: Readonly<{ index: number; tickId: string; catId?: string; suggestion?: string; onClear: () => void; onSuggest: () => void }>) {
+}: Readonly<{ index: number; tickId: string; catId?: string; suggestion?: string; onSuggest: () => void }>) {
   const { t } = useLang();
   const catPath = useCatPath();
   if (catId) {
     return (
-      <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[12px] text-ink-3">
-        <label htmlFor={tickId} className="min-w-0 cursor-pointer">
-          <CatPath catId={catId} block testId={`receiptcats-cat-${index}`} />
-        </label>
-        <button
-          type="button"
-          data-testid={`receiptcats-clear-${index}`}
-          aria-label={t('receiptcats.clear')}
-          onClick={onClear}
-          className="m-tap -my-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-none bg-transparent p-0 text-ink-4"
-        >
-          <Icon name="close" size={13} />
-        </button>
-      </div>
+      <label htmlFor={tickId} className="mt-0.5 block min-w-0 cursor-pointer text-[12px] text-ink-3">
+        <CatPath catId={catId} block testId={`receiptcats-cat-${index}`} />
+      </label>
     );
   }
   if (suggestion) {
@@ -262,73 +226,128 @@ function LineCategory({
   );
 }
 
+// what the line cost stays in sight, struck through: a lowered or scratched line explains itself
+function LineFigure({ row, fmt }: Readonly<{ row: Row; fmt: (cents: number) => string }>) {
+  const { line, amount } = row;
+  if (amount.scratched) {
+    return (
+      <s data-testid={`receiptcats-amount-${line.index}`} className="m-num shrink-0 text-[13px] font-semibold text-ink-4">
+        {fmt(line.paidCents)}
+      </s>
+    );
+  }
+  return (
+    <span className="flex shrink-0 items-baseline gap-1.5">
+      {amount.lowered && (
+        <s data-testid={`receiptcats-was-${line.index}`} className="m-num text-[11px] text-ink-4">
+          {fmt(line.paidCents)}
+        </s>
+      )}
+      <span data-testid={`receiptcats-amount-${line.index}`} className="m-num text-[13px] font-semibold text-ink">
+        {fmt(amount.cents)}
+      </span>
+    </span>
+  );
+}
+
 function LineRow({
-  line,
-  state,
+  row,
+  catId,
   ticked,
   shape,
   suggestion,
-  editing,
-  amount,
+  fmt,
   onToggle,
-  onClear,
   onSuggest,
-  onEdit,
-  children,
 }: Readonly<{
-  line: ReceiptLine;
-  state: LineState;
+  row: Row;
+  catId?: string;
   ticked: boolean;
   shape: string;
   suggestion?: string;
-  editing: boolean;
-  amount: string;
+  fmt: (cents: number) => string;
   onToggle: () => void;
-  onClear: () => void;
   onSuggest: () => void;
-  onEdit: () => void;
-  children?: ReactNode;
 }>) {
   const tickId = useId();
+  const { line, amount } = row;
   return (
     <div
       data-testid={`receiptcats-line-${line.index}`}
-      data-filed={state.catId ? 'true' : undefined}
+      data-filed={catId ? 'true' : undefined}
       data-ticked={ticked ? 'true' : undefined}
+      data-lowered={amount.lowered ? 'true' : undefined}
+      data-scratched={amount.scratched ? 'true' : undefined}
       className={`px-2.5 ${shape}`}
     >
-      <div className="flex items-start gap-3 py-2.5">
+      <div className="flex items-center gap-3 py-2.5">
         <input
           id={tickId}
           type="checkbox"
           data-testid={`receiptcats-tick-${line.index}`}
           aria-label={line.name}
           checked={ticked}
+          disabled={amount.scratched}
           onChange={onToggle}
-          className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--m-accent-deep)]"
+          className="h-5 w-5 shrink-0 accent-[var(--m-accent-deep)] disabled:opacity-40"
         />
         <div className="min-w-0 flex-1">
           <label
             htmlFor={tickId}
             data-testid={`receiptcats-name-${line.index}`}
-            className="block cursor-pointer text-[13px] leading-snug font-semibold break-words text-ink"
+            className={`block text-[13px] leading-snug font-semibold break-words ${amount.scratched ? 'text-ink-4 line-through' : 'cursor-pointer text-ink'}`}
           >
             {line.name}
           </label>
-          <LineCategory index={line.index} tickId={tickId} catId={state.catId} suggestion={suggestion} onClear={onClear} onSuggest={onSuggest} />
+          {!amount.scratched && <LineCategory index={line.index} tickId={tickId} catId={catId} suggestion={suggestion} onSuggest={onSuggest} />}
         </div>
-        <button
-          type="button"
-          data-testid={`receiptcats-amount-${line.index}`}
-          aria-expanded={editing}
-          onClick={onEdit}
-          className="m-tap m-num flex shrink-0 items-center gap-1 border-none bg-transparent p-0 text-[13px] font-semibold text-ink"
-        >
-          {amount}
-          <Icon name={editing ? 'chevron-up' : 'chevron-down'} size={14} color="var(--m-ink-4)" />
-        </button>
+        <LineFigure row={row} fmt={fmt} />
       </div>
-      {children}
+    </div>
+  );
+}
+
+function LineList({
+  rows,
+  cats,
+  selected,
+  suggestions,
+  fmt,
+  onToggle,
+  onSuggest,
+}: Readonly<{
+  rows: readonly Row[];
+  cats: FiledCats;
+  selected: ReadonlySet<number>;
+  suggestions: ReadonlyMap<number, string>;
+  fmt: (cents: number) => string;
+  onToggle: (index: number) => void;
+  onSuggest: (index: number) => void;
+}>) {
+  const tickedAt = (at: number) => at >= 0 && at < rows.length && selected.has(rows[at].line.index);
+  return (
+    <div className="rounded-b-card border border-t-0 border-line bg-surface p-1.5" data-testid="receiptcats-lines">
+      {rows.map((row, at) => {
+        const { index } = row.line;
+        const catId = cats.get(index);
+        const ticked = tickedAt(at);
+        const suggestion = catId ? undefined : suggestions.get(index);
+        return (
+          <Fragment key={index}>
+            {at > 0 && <div aria-hidden className={`h-px ${seamTone(tickedAt(at - 1), ticked)}`} />}
+            <LineRow
+              row={row}
+              catId={catId}
+              ticked={ticked}
+              shape={rowShape(ticked, tickedAt(at - 1), tickedAt(at + 1))}
+              suggestion={suggestion}
+              fmt={fmt}
+              onToggle={() => onToggle(index)}
+              onSuggest={() => onSuggest(index)}
+            />
+          </Fragment>
+        );
+      })}
     </div>
   );
 }
@@ -345,7 +364,6 @@ export function ReceiptCatsSheet({
   currency,
   netCents,
   settledCents = 0,
-  restCatId,
   initial,
   suggestions,
   onApply,
@@ -362,94 +380,69 @@ export function ReceiptCatsSheet({
   netCents: number;
   /** what of the transaction was paid back — said, so the smaller amount explains itself */
   settledCents?: number;
-  /** where the money no line claims stays */
-  restCatId: string;
   initial: readonly ReceiptPick[];
   /** by line index: the category to suggest */
   suggestions: ReadonlyMap<number, string>;
   onApply: (picks: ReceiptPick[]) => void;
 }>) {
   const { t, lang } = useLang();
-  const cats = useCategories();
-  const lines = useMemo(() => {
-    const own = receiptLines(items, lineCats);
-    return receiptCents === undefined ? own : linesInPayment(own, receiptCents, netCents + settledCents);
-  }, [items, lineCats, receiptCents, netCents, settledCents]);
-  const [states, setStates] = useState<ReadonlyMap<number, LineState>>(new Map());
-  const [seeded, setSeeded] = useState<ReadonlyMap<number, LineState>>(new Map());
+  const catalog = useCategories();
+  const lines = useMemo(() => sheetLines(items, lineCats, receiptCents, netCents + settledCents), [items, lineCats, receiptCents, netCents, settledCents]);
+  const fit = useMemo(() => lineAmounts(lines, netCents, settledCents), [lines, netCents, settledCents]);
+  const rows = useMemo(() => lines.map((line, at): Row => ({ line, amount: fit.lines[at] })), [lines, fit]);
+  const [cats, setCats] = useState<FiledCats>(new Map());
+  const [seeded, setSeeded] = useState<FiledCats>(new Map());
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
-  const [valueFor, setValueFor] = useState<number | null>(null);
   const [picking, setPicking] = useState(false);
 
   useEffect(() => {
     if (!open) return;
-    const seed = seedLines(lines, initial);
-    setStates(seed);
+    const seed = seedCats(lines, initial);
+    setCats(seed);
     setSeeded(seed);
     setSelected(new Set());
-    setValueFor(null);
     // deliberately only on open: the sheet owns its lines while open
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const stateOf = (index: number): LineState => states.get(index) ?? { amountCents: 0 };
-  const patch = (indexes: Iterable<number>, change: (state: LineState) => LineState) => {
-    const next = new Map(states);
-    for (const index of indexes) next.set(index, change(stateOf(index)));
-    setStates(next);
-  };
   const toggle = (index: number) => {
     const next = new Set(selected);
     if (!next.delete(index)) next.add(index);
     setSelected(next);
   };
-  const tickedAt = (at: number) => at >= 0 && at < lines.length && selected.has(lines[at].index);
 
-  const filed = lines.filter((line) => stateOf(line.index).catId);
-  const placed = filed.reduce((sum, line) => sum + stateOf(line.index).amountCents, 0);
-  const left = netCents - placed;
-  const unfiled = lines.filter((line) => !stateOf(line.index).catId);
+  // a scratched line is no part of the payment: nothing to tick, select or file
+  const live = rows.filter((row) => !row.amount.scratched);
+  const picks = picksOf(live, cats);
+  const placed = picksTotal(picks);
+  const unfiled = live.filter(({ line }) => !cats.has(line.index));
   // #648: with lines ticked, the suggestions are taken for those alone
-  const suggestible = unfiled.filter((line) => suggestions.has(line.index) && (selected.size === 0 || selected.has(line.index)));
+  const suggestible = unfiled.filter(({ line }) => suggestions.has(line.index) && (selected.size === 0 || selected.has(line.index)));
   const fmt = (cents: number) => fmtCents(cents, currency, lang);
   // what was changed lives only here until Apply: leaving by a swipe, the backdrop or Escape asks first
-  const changed = lines.some((line) => {
-    const was = seeded.get(line.index);
-    const now = states.get(line.index);
-    return !!was && !!now && (was.catId !== now.catId || was.amountCents !== now.amountCents);
-  });
+  const changed = lines.some((line) => seeded.get(line.index) !== cats.get(line.index));
+  const suggest = (indexes: Iterable<number>) => setCats(filedUnder(cats, indexes, (index) => suggestions.get(index)));
 
   const takeSuggestions = () => {
-    const next = new Map(states);
-    for (const line of suggestible) next.set(line.index, { ...stateOf(line.index), catId: suggestions.get(line.index) });
-    setStates(next);
+    suggest(suggestible.map(({ line }) => line.index));
     setSelected(new Set());
   };
 
   const apply = () => {
-    onApply(
-      filed
-        .map((line) => ({ line: line.index, catId: stateOf(line.index).catId!, amountCents: stateOf(line.index).amountCents }))
-        .filter((pick) => pick.amountCents > 0),
-    );
+    onApply(picks);
     onOpenChange(false);
   };
 
   const footer = (
-    <div className="flex flex-col gap-1.5">
-      <Button className="w-full" data-testid="receiptcats-apply" disabled={left < 0 || filed.length === 0} onClick={apply}>
-        {/* a long amount wraps as a whole onto a second line: cut off, the figure being applied would be lost */}
-        <span className="text-center leading-tight">
-          {t('receiptcats.apply')}{' '}
-          <span className="whitespace-nowrap">
-            · <span data-testid="receiptcats-placed">{fmt(placed)}</span>
-          </span>
+    <Button className="w-full" data-testid="receiptcats-apply" disabled={picks.length === 0} onClick={apply}>
+      {/* a long amount wraps as a whole onto a second line: cut off, the figure being applied would be lost */}
+      <span className="text-center leading-tight">
+        {t('receiptcats.apply')}{' '}
+        <span className="whitespace-nowrap">
+          · <span data-testid="receiptcats-placed">{fmt(placed)}</span>
         </span>
-      </Button>
-      <p className="text-center text-[11px] leading-snug text-ink-4" data-testid="receiptcats-draft">
-        {t('receiptcats.draft')}
-      </p>
-    </div>
+      </span>
+    </Button>
   );
 
   return (
@@ -461,9 +454,10 @@ export function ReceiptCatsSheet({
           </p>
           <CatsSummary
             netCents={netCents}
-            leftCents={left}
+            leftCents={netCents - placed}
             settledCents={settledCents}
-            restName={catParts(cats.byId(restCatId), cats, t).name}
+            overCents={fit.overCents}
+            restCatId={picks.length > 0 ? leftoverCat(picks, catalog) : undefined}
             fmt={fmt}
           />
           {lines.length === 0 ? (
@@ -474,56 +468,30 @@ export function ReceiptCatsSheet({
             <div>
               <SelectionBar
                 ticked={selected.size}
-                total={lines.length}
-                onAll={(all) => setSelected(new Set(all ? lines.map((line) => line.index) : []))}
+                total={live.length}
+                onAll={(all) => setSelected(new Set(all ? live.map(({ line }) => line.index) : []))}
                 onChange={() => setPicking(true)}
               >
                 <Shortcuts
                   openCount={unfiled.length}
                   suggestCount={suggestible.length}
                   tickedOnly={selected.size > 0}
-                  onSelectOpen={() => setSelected(new Set(unfiled.map((line) => line.index)))}
+                  onSelectOpen={() => setSelected(new Set(unfiled.map(({ line }) => line.index)))}
                   onSuggest={takeSuggestions}
                 />
               </SelectionBar>
-              <div className="rounded-b-card border border-t-0 border-line bg-surface p-1.5" data-testid="receiptcats-lines">
-                {lines.map((line, at) => {
-                  const state = stateOf(line.index);
-                  const ticked = tickedAt(at);
-                  const suggestion = state.catId ? undefined : suggestions.get(line.index);
-                  return (
-                    <Fragment key={line.index}>
-                      {at > 0 && <div aria-hidden className={`h-px ${seamTone(tickedAt(at - 1), ticked)}`} />}
-                      <LineRow
-                        line={line}
-                        state={state}
-                        ticked={ticked}
-                        shape={rowShape(ticked, tickedAt(at - 1), tickedAt(at + 1))}
-                        suggestion={suggestion}
-                        editing={valueFor === line.index}
-                        amount={fmt(state.amountCents)}
-                        onToggle={() => toggle(line.index)}
-                        onClear={() => patch([line.index], (s) => ({ amountCents: s.amountCents }))}
-                        onSuggest={() => patch([line.index], (s) => ({ ...s, catId: suggestion }))}
-                        onEdit={() => setValueFor(valueFor === line.index ? null : line.index)}
-                      >
-                        {valueFor === line.index && (
-                          <ValueEditor
-                            line={line}
-                            state={state}
-                            leftCents={left}
-                            currency={currency}
-                            onAmount={(cents) => patch([line.index], (s) => ({ ...s, amountCents: cents }))}
-                          />
-                        )}
-                      </LineRow>
-                    </Fragment>
-                  );
-                })}
-              </div>
+              <LineList
+                rows={rows}
+                cats={cats}
+                selected={selected}
+                suggestions={suggestions}
+                fmt={fmt}
+                onToggle={toggle}
+                onSuggest={(index) => suggest([index])}
+              />
             </div>
           )}
-          {lines.length > 0 && filed.length === 0 && selected.size === 0 && (
+          {lines.length > 0 && unfiled.length === live.length && selected.size === 0 && (
             <p className="px-1 text-center text-[12px] text-ink-4" data-testid="receiptcats-hint">
               {t('receiptcats.pickFirst')}
             </p>
@@ -536,7 +504,7 @@ export function ReceiptCatsSheet({
         direction="debit"
         noSpecials
         onPick={(catId) => {
-          patch(selected, (state) => ({ ...state, catId }));
+          setCats(filedUnder(cats, selected, () => catId));
           setSelected(new Set());
           setPicking(false);
         }}

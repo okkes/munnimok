@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { LineCat, ReceiptItem } from '@/db/types';
+import type { CategoryRow, LineCat, ReceiptItem } from '@/db/types';
+import { buildCatalog } from './catalog';
 import {
+  leftoverCat,
+  lineAmounts,
   linesDisagree,
   linesInPayment,
   picksSpread,
@@ -236,6 +239,118 @@ describe('receipt lines as categories', () => {
     expect(linesDisagree({ totalCents: 3500, items: lines })).toBe(false);
     expect(linesDisagree({ reconciled: false, totalCents: 3500, items: [] })).toBe(false);
     expect(linesDisagree({ reconciled: false, totalCents: 3500 })).toBe(false);
+  });
+});
+
+/** lines as the receipt has them after its discounts, one per amount, top to bottom */
+const fitted = (paid: readonly number[], netCents: number, settledCents = 0) =>
+  lineAmounts(
+    paid.map((cents, index) => ({ index, name: `Line ${index}`, printedCents: cents, paidCents: cents })),
+    netCents,
+    settledCents,
+  );
+const centsOf = (fit: ReturnType<typeof fitted>) => fit.lines.map((line) => line.cents);
+const marked = (fit: ReturnType<typeof fitted>, mark: 'lowered' | 'scratched') => fit.lines.flatMap((line) => (line[mark] ? [line.index] : []));
+
+describe('#718: what a line files, and where the rest goes', () => {
+  it('a payment that holds more than the receipt leaves every line its own amount', () => {
+    const fit = fitted([500, 200, 300], 1200);
+    expect(centsOf(fit)).toEqual([500, 200, 300]);
+    expect(fit.overCents).toBe(0);
+    expect(marked(fit, 'lowered')).toEqual([]);
+    expect(marked(fit, 'scratched')).toEqual([]);
+  });
+
+  it('a receipt that says more than the payment gives the difference from its cheapest line', () => {
+    const fit = fitted([500, 200, 300], 900);
+    expect(centsOf(fit)).toEqual([500, 100, 300]);
+    expect(fit.overCents).toBe(100);
+    expect(marked(fit, 'lowered')).toEqual([1]);
+    expect(marked(fit, 'scratched')).toEqual([]);
+  });
+
+  it('when the cheapest line is not enough it is scratched and the next cheapest gives the rest', () => {
+    const fit = fitted([500, 200, 300], 650);
+    expect(centsOf(fit)).toEqual([500, 0, 150]);
+    expect(fit.overCents).toBe(350);
+    expect(marked(fit, 'scratched')).toEqual([1]);
+    expect(marked(fit, 'lowered')).toEqual([2]);
+    // the whole receipt gone but one line: every cheaper line is scratched, never below nothing
+    expect(centsOf(fitted([500, 200, 300], 100))).toEqual([100, 0, 0]);
+  });
+
+  it('of two lines that cost the same, the one further down the receipt gives first', () => {
+    expect(centsOf(fitted([300, 200, 200], 600))).toEqual([300, 200, 100]);
+    const fit = fitted([300, 200, 200], 450);
+    expect(centsOf(fit)).toEqual([300, 150, 0]);
+    expect(marked(fit, 'scratched')).toEqual([2]);
+  });
+
+  it('a line that was free on the receipt is never the cheapest one to give, nor marked', () => {
+    const fit = fitted([0, 200, 300], 400);
+    expect(centsOf(fit)).toEqual([0, 100, 300]);
+    expect(fit.lines[0]).toEqual({ index: 0, cents: 0, lowered: false, scratched: false });
+  });
+
+  it('half of the payment paid back: every line files its half, to the cent', () => {
+    const fit = fitted([600, 400], 500, 500);
+    expect(centsOf(fit)).toEqual([300, 200]);
+    expect(fit.overCents).toBe(0);
+    expect(marked(fit, 'lowered')).toEqual([0, 1]);
+    // cents that do not halve still add up to what is yours
+    expect(centsOf(fitted([333, 333, 334], 500, 500)).reduce((sum, cents) => sum + cents, 0)).toBe(500);
+    // a receipt short of the payment: the lines file their share and leave the rest's share open
+    expect(centsOf(fitted([600, 300], 500, 500))).toEqual([300, 150]);
+  });
+
+  it('a receipt over the payment and part of it paid back: the cheapest lines give first, then every line files its share', () => {
+    const fit = fitted([600, 400, 200], 500, 500);
+    expect(fit.overCents).toBe(200);
+    expect(centsOf(fit)).toEqual([300, 200, 0]);
+    expect(marked(fit, 'scratched')).toEqual([2]);
+    expect(marked(fit, 'lowered')).toEqual([0, 1]);
+  });
+
+  const row = (id: string, fields: Partial<CategoryRow>): CategoryRow => ({
+    id,
+    spaceId: 'home',
+    name: id,
+    icon: 'tag-outline',
+    color: '',
+    txType: 'expense',
+    sortOrder: 0,
+    builtin: 0,
+    fieldVersions: {},
+    deleted: 0,
+    ...fields,
+  });
+  const catalog = buildCatalog(
+    [
+      row('garden', { isParent: 1 }),
+      row('gardenPlants', { parentId: 'garden' }),
+      row('workshop', { isParent: 1 }),
+      row('workshopTools', { parentId: 'workshop' }),
+      row('workshopRest', { parentId: 'workshop', isOther: 1 }),
+    ],
+    false,
+  );
+  const restOf = (...catIds: string[]) => leftoverCat(catIds.map((catId) => ({ catId })), catalog);
+
+  it('the rest joins the Other of the one main every filed line belongs to', () => {
+    expect(restOf('groceryVegetables', 'groceryDairy')).toBe('groceries');
+    expect(restOf('sweets', 'coffee', 'sweets')).toBe('consumptionOther');
+    // a line filed under the main itself counts as that main, and so does one under its Other
+    expect(restOf('grocery', 'groceryMeat')).toBe('groceries');
+    expect(restOf('groceries')).toBe('groceries');
+    expect(restOf('workshopTools')).toBe('workshopRest');
+  });
+
+  it('lines of two mains, a main without an Other, or no filed line at all leave the rest Uncategorized', () => {
+    expect(restOf('groceryDairy', 'coffee')).toBe('uncategorized');
+    expect(restOf('gardenPlants')).toBe('uncategorized');
+    expect(restOf('garden')).toBe('uncategorized');
+    expect(restOf()).toBe('uncategorized');
+    expect(restOf('gone')).toBe('uncategorized');
   });
 });
 

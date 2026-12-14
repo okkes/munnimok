@@ -1,4 +1,6 @@
 import type { LineCat, ReceiptItem, ReceiptPick, TxSplit, TxSplitCat, TxType } from '@/db/types';
+import { isOtherSub } from './catalog';
+import type { Catalog } from './catalog';
 import { REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType } from './categories';
 import { lineCatOf } from './receiptLineCats';
 import type { LineCatsOf } from './receiptLineCats';
@@ -101,6 +103,67 @@ export function linesInPayment(lines: readonly ReceiptLine[], receiptCents: numb
     paidCents: paid[at],
     printedCents: paid[at] + Math.round(((line.printedCents - line.paidCents) * paymentCents) / base),
   }));
+}
+
+export interface LineAmount {
+  index: number;
+  /** what the line files on this payment */
+  cents: number;
+  /** files less than it cost, yet something */
+  lowered: boolean;
+  /** lowered to nothing: the line is no part of this payment */
+  scratched: boolean;
+}
+
+const sumOf = (cents: readonly number[]): number => cents.reduce((sum, each) => sum + each, 0);
+
+// #718, the owner's rule: the cheapest line gives first and is used up before the next one gives; of two that cost
+// the same, the one further down the receipt
+function cheapestFirst(paid: readonly number[], overCents: number): number[] {
+  const cents = [...paid];
+  let over = overCents;
+  const order = [...paid.keys()].filter((at) => paid[at] > 0).sort((a, b) => paid[a] - paid[b] || b - a);
+  for (const at of order) {
+    if (over <= 0) break;
+    const take = Math.min(over, cents[at]);
+    cents[at] -= take;
+    over -= take;
+  }
+  return cents;
+}
+
+/** a line's amount is never typed: it is what was paid for it, fitted to the payment. `netCents` is what the payment
+ *  has to file, `settledCents` what of it was paid back; the lines never add up to more than `netCents` */
+export function lineAmounts(lines: readonly ReceiptLine[], netCents: number, settledCents: number): { lines: LineAmount[]; overCents: number } {
+  const paid = lines.map((line) => line.paidCents);
+  const whole = netCents + settledCents;
+  const overCents = Math.max(0, sumOf(paid) - whole);
+  const fitted = cheapestFirst(paid, overCents);
+  // money paid back is a part of the whole shop, not of its cheapest lines: every line keeps its share of what is yours
+  const cents = settledCents > 0 ? largestRemainder([...fitted, whole - sumOf(fitted)], whole, netCents) : fitted;
+  return {
+    lines: lines.map((line, at) => ({
+      index: line.index,
+      cents: cents[at],
+      lowered: cents[at] > 0 && cents[at] < line.paidCents,
+      scratched: cents[at] === 0 && line.paidCents > 0,
+    })),
+    overCents,
+  };
+}
+
+/** #718, the owner's rule: what no line claims joins the Other of the one main every filed line belongs to; lines of
+ *  several mains, or a main without an Other, leave it Uncategorized for the person to settle on the transaction */
+export function leftoverCat(picks: readonly Pick<ReceiptPick, 'catId'>[], cats: Pick<Catalog, 'byId' | 'childrenOf'>): string {
+  const mains = new Set(
+    picks.map((pick) => {
+      const cat = cats.byId(pick.catId);
+      return cat.parentId ?? cat.id;
+    }),
+  );
+  if (mains.size !== 1) return UNCATEGORIZED_ID;
+  const [main] = mains;
+  return cats.childrenOf(main).find(isOtherSub)?.id ?? UNCATEGORIZED_ID;
 }
 
 /** a cent, for a shop's own rounding */

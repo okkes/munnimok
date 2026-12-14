@@ -54,7 +54,7 @@ internal sealed class ScriptedReceiptReader : IReceiptReader
     }
 }
 
-public class ReceiptReadApiFactory : WebApplicationFactory<Program>
+public class ReceiptReadApiFactory : MunniApiFactory
 {
     private readonly string _databaseName = $"receipt-read-tests-{Guid.NewGuid():N}";
     internal ScriptedReceiptReader Reader { get; } = new();

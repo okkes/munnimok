@@ -20,7 +20,7 @@ file sealed class FakeTesseractHandler : HttpMessageHandler
         });
 }
 
-public class ShoppingApiFactory : WebApplicationFactory<Program>
+public class ShoppingApiFactory : MunniApiFactory
 {
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {

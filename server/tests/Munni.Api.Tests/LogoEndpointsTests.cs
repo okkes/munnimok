@@ -25,7 +25,7 @@ internal sealed class FakeLogoHandler : HttpMessageHandler
     }
 }
 
-public class LogoApiFactory : WebApplicationFactory<Program>
+public class LogoApiFactory : MunniApiFactory
 {
     private readonly string _databaseName = $"logo-tests-{Guid.NewGuid():N}";
     internal FakeLogoHandler Logos { get; } = new();
