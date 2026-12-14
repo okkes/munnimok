@@ -131,7 +131,8 @@ export async function openEncryptedExecutor(database: string): Promise<SqlExecut
         await plugin.createConnection({ database, version: 1, encrypted: true, mode: 'secret', readonly: false }).catch(() => undefined);
       }
       await plugin.closeConnection({ database, readonly: false }).catch(() => undefined);
-      throw new Error(`the encrypted database survived its erase: ${String(failure ?? 'no error from the plugin')}`);
+      const said = failure instanceof Error ? failure.message : 'no error from the plugin';
+      throw new Error(`the encrypted database survived its erase: ${said}`);
     },
   };
 }

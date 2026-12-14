@@ -1,3 +1,4 @@
+using System.Globalization;
 using Connector.Kit.Challenges;
 using Connector.Kit.Exploring;
 using Microsoft.Extensions.Logging;
@@ -193,7 +194,8 @@ internal sealed class LiveInputLedger
         }
     }
 
-    public string Describe() => FormattableString.Invariant(
+    public string Describe() => string.Create(
+        CultureInfo.InvariantCulture,
         $"{Presses} press(es), typing {(Typed ? "yes" : "no")}, {Keys} named key(s), {Scrolls} scroll(s), {Positions} pointer position(s) and {PassedOver} passed over; {Undelivered} event(s) the page did not take, {RefusedBatches} batch(es) refused");
 }
 
@@ -283,21 +285,7 @@ internal static class LiveInputReplay
             // every failure but cancellation: a login is a hundred gestures, and the channel must carry the next whatever went wrong
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // a text failure is logged without the exception: relayed characters must not reach a failure detail,
-                // and the scrubber is built from job inputs, empty for a streamed login (the password never entered the platform)
-                if (input.Kind is LiveInputKind.Text)
-                {
-                    logger.LogWarning(
-                        "live input: a text event of {Length} character(s) was not delivered; " +
-                        "the rest of the batch is dropped",
-                        input.Text?.Length ?? 0);
-                }
-                else
-                {
-                    logger.LogWarning(
-                        ex, "live input: a {Kind} event was not delivered; the rest of the batch is dropped", input.Kind);
-                }
-
+                LogUndelivered(logger, input, ex);
                 ledger.Undelivered += events.Count - i;
                 break;
             }
@@ -307,6 +295,23 @@ internal static class LiveInputReplay
         logger.LogDebug("replayed {Dispatched} of {Count} live input event(s)", dispatched, events.Count);
 
         return dispatched;
+    }
+
+    // a text failure is logged without the exception: relayed characters must not reach a failure detail,
+    // and the scrubber is built from job inputs, empty for a streamed login (the password never entered the platform)
+    private static void LogUndelivered(ILogger logger, LiveInput input, Exception ex)
+    {
+        if (input.Kind is LiveInputKind.Text)
+        {
+            logger.LogWarning(
+                "live input: a text event of {Length} character(s) was not delivered; " +
+                "the rest of the batch is dropped",
+                input.Text?.Length ?? 0);
+            return;
+        }
+
+        logger.LogWarning(
+            ex, "live input: a {Kind} event was not delivered; the rest of the batch is dropped", input.Kind);
     }
 
     // which positions of a resting pointer are not replayed. A drag keeps every one: its path is the gesture (a slider puzzle)
