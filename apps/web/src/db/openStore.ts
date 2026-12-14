@@ -5,12 +5,16 @@ import { DexieBackend } from './backend';
 import type { StorageBackend } from './backend';
 import Dexie from 'dexie';
 import { MunniDB } from './schema';
-import { sqliteAvailable } from './capacitorSql';
+import { openEncryptedExecutor, sqliteAvailable } from './capacitorSql';
+import { SqlStorageBackend, initSqlSchema } from './sqlBackend';
 import { adoptLegacyFlag, afterFailure, arrived, clearAway, erasedAway, readAway, writeAway } from './storeHome';
 import type { Away } from './storeHome';
+import { copyHome } from './storeReturn';
 
 // native shells run the encrypted SQLCipher store, no toggle. Dexie there is the never-brick fallback: a phone whose
-// encrypted store would not open runs on it, and goes back by itself (storeHome keeps where each database lives)
+// encrypted store would not open runs on it, and goes back by itself (storeHome keeps where each database lives).
+// The encrypted store's code is imported here, never loaded as a file of its own: a web view that failed to hand that
+// file over at a start sent the phone to its fallback store, with the whole account to fetch again (#754)
 
 /** what actually opened — the truth signal: encrypted is intent, this is fact */
 export type ActiveStoreBackend = 'sqlcipher' | 'dexie';
@@ -21,31 +25,12 @@ export const activeStoreBackend = (): ActiveStoreBackend => activeBackend;
 
 const onPhone = (): boolean => isNativeApp() && sqliteAvailable();
 
-const loadEncryptedStore = () => Promise.all([import('./capacitorSql'), import('./sqlBackend')]);
-type EncryptedCode = Awaited<ReturnType<typeof loadEncryptedStore>>;
-
-const CODE_LOAD_PAUSE_MS = 200;
-const CODE_LOAD_ATTEMPTS = 3;
-
-// the store's code is a file of its own, and a web view now and then fails to hand one over at start; asked again it
-// arrives (WebKit fetches it anew). One hiccup must not be what sends a phone to its fallback store
-async function loaded<T>(load: () => Promise<T>): Promise<T> {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      return await load();
-    } catch (err) {
-      if (attempt >= CODE_LOAD_ATTEMPTS) throw err;
-      await new Promise((resolve) => setTimeout(resolve, CODE_LOAD_PAUSE_MS));
-    }
-  }
-}
-
 export interface OpenOptions {
   /** the identity syncs with a server (see storeReturn: it decides what a store left behind still owes) */
   syncs?: boolean;
   /** told while a fallback copy moves home: a start that takes longer for it says why */
   onReturn?: (done: number, total: number) => void;
-  load?: typeof loadEncryptedStore;
+  openExecutor?: typeof openEncryptedExecutor;
   now?: () => number;
 }
 
@@ -66,8 +51,8 @@ function schedule(name: string, away: Away): void {
   }
 }
 
-async function openEncrypted([{ openEncryptedExecutor }, { SqlStorageBackend, initSqlSchema }]: EncryptedCode, name: string) {
-  const executor = await openEncryptedExecutor(name);
+async function openEncrypted(open: typeof openEncryptedExecutor, name: string) {
+  const executor = await open(name);
   try {
     await initSqlSchema(executor);
   } catch (err) {
@@ -91,7 +76,6 @@ async function roundEndedOn(name: string): Promise<boolean> {
 // the fallback copy goes home: copied whole, read back, and only then does one write make the encrypted store the
 // current one. The fallback copy stays where it is until that store has proven itself (dropFallbackCopy)
 async function bringHome(name: string, away: Away, backend: Awaited<ReturnType<typeof openEncrypted>>['backend'], options: OpenOptions, now: () => number): Promise<void> {
-  const { copyHome } = await loaded(() => import('./storeReturn'));
   const source = new MunniDB(name);
   try {
     await copyHome(source, backend, { syncs: options.syncs ?? false, rescue: !away.wiped, onProgress: options.onReturn });
@@ -116,7 +100,7 @@ export async function openStorageBackend(name: string, options: OpenOptions = {}
   // never brick the app on the encrypted path: a plugin config error once left the shell stuck on connecting until reinstall
   let opened: Awaited<ReturnType<typeof openEncrypted>>;
   try {
-    opened = await openEncrypted(await loaded(options.load ?? loadEncryptedStore), name);
+    opened = await openEncrypted(options.openExecutor ?? openEncryptedExecutor, name);
   } catch (err) {
     console.error('encrypted store failed to open — running on the fallback store', err);
     // #554: static — a dynamic import of the SDK kept every export (Replay, Feedback) in the first load
@@ -176,7 +160,6 @@ export async function destroyStorage(name: string): Promise<void> {
   if (onPhone()) {
     const away = readAway(name);
     try {
-      const { openEncryptedExecutor } = await import('./capacitorSql');
       const executor = await openEncryptedExecutor(name);
       await executor.destroy();
     } catch (err) {

@@ -168,6 +168,8 @@ describe('Payoff planner (#413)', () => {
     await seedLoans();
     await screen.findByTestId('debtplan-hero');
     await screen.findByTestId('debtplan-order-loan-car');
+    // the live query lands the two seeded loans one by one: the card's own block says both are in
+    await screen.findByTestId('debtplan-debt-end-loan-card');
     const carEnd = screen.getByTestId('debtplan-debt-end-loan-car').textContent;
     const carPath = screen.getByTestId('debtplan-debt-chart-plan-loan-car').getAttribute('d');
     const carNumbers = screen.getByTestId('debtplan-debt-numbers-loan-car').textContent;

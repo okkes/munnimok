@@ -6,7 +6,6 @@ import { HlcClock } from '@/sync/hlc';
 import { sqlJs, sqlJsExecutor } from '@/test/sqlJsExecutor';
 import type { StorageBackend } from './backend';
 import { activeStoreBackend, destroyStorage, dropFallbackCopy, openStorageBackend } from './openStore';
-import type { OpenOptions } from './openStore';
 import { Repo } from './repo';
 import { MunniDB } from './schema';
 import type { SqlExecutor } from './sqlBackend';
@@ -37,8 +36,6 @@ const wipeIndexedDb = async () => {
   for (const db of await indexedDB.databases()) if (db.name) indexedDB.deleteDatabase(db.name);
 };
 
-const realCode = () => Promise.all([import('./capacitorSql'), import('./sqlBackend')]);
-
 const MINUTE = 60_000;
 const SPACE = 's1';
 const START = 1_800_000_000_000;
@@ -54,11 +51,7 @@ async function encryptedStore() {
     if (!state.opens) throw new Error('the encrypted store would not open');
     return executor;
   });
-  const load: NonNullable<OpenOptions['load']> = async () => {
-    const [capacitor, sql] = await realCode();
-    return [{ ...capacitor, openEncryptedExecutor: open }, sql];
-  };
-  return { executor, open, load, state };
+  return { executor, open, state };
 }
 
 const writer = (store: StorageBackend, device: string) => new Repo(store, new HlcClock(device), { trackOutbox: true });
@@ -95,33 +88,13 @@ describe('E4: native always opens the encrypted store', () => {
   });
 });
 
-describe('the encrypted store\'s code', () => {
-  it('failing to load once is asked again: the phone keeps its encrypted store', async () => {
-    const load = vi.fn(realCode).mockRejectedValueOnce(new TypeError('Importing a module script failed.'));
-    const backend = await openStorageBackend('munni_hiccup', { load });
-    expect(load).toHaveBeenCalledTimes(2);
-    expect(activeStoreBackend()).toBe('sqlcipher');
-    expect(readAway('munni_hiccup')).toBeNull();
-    backend.close();
-  });
-
-  it('that never loads leaves the app on the fallback store', async () => {
-    const load = vi.fn(realCode).mockRejectedValue(new TypeError('Importing a module script failed.'));
-    const backend = await openStorageBackend('munni_nocode', { load });
-    expect(load).toHaveBeenCalledTimes(3);
-    expect(activeStoreBackend()).toBe('dexie');
-    expect(readAway('munni_nocode')).not.toBeNull();
-    backend.close();
-  });
-});
-
 describe('#739: a phone on its fallback store goes back by itself', () => {
   const NAME = 'munni_away';
 
   // the phone falls back at START and its person goes on working on the fallback copy
   async function fallenBack(phone: Awaited<ReturnType<typeof encryptedStore>>) {
     phone.state.opens = false;
-    const fallback = await openStorageBackend(NAME, { load: phone.load, now: () => START });
+    const fallback = await openStorageBackend(NAME, { openExecutor: phone.open, now: () => START });
     expect(activeStoreBackend()).toBe('dexie');
     await writer(fallback, 'on-fallback').upsert('account', SPACE, 'a1', account('Made on the fallback copy'));
     await fallback.metaPut('activeSpaceId', SPACE);
@@ -135,13 +108,13 @@ describe('#739: a phone on its fallback store goes back by itself', () => {
     await fallenBack(phone);
     phone.open.mockClear();
 
-    const early = await openStorageBackend(NAME, { load: phone.load, now: () => START + 9 * MINUTE });
+    const early = await openStorageBackend(NAME, { openExecutor: phone.open, now: () => START + 9 * MINUTE });
     expect(activeStoreBackend()).toBe('dexie');
     expect(phone.open).not.toHaveBeenCalled();
     early.close();
 
     const steps: number[] = [];
-    const home = await openStorageBackend(NAME, { load: phone.load, syncs: true, now: () => START + 11 * MINUTE, onReturn: (done) => steps.push(done) });
+    const home = await openStorageBackend(NAME, { openExecutor: phone.open, syncs: true, now: () => START + 11 * MINUTE, onReturn: (done) => steps.push(done) });
     expect(activeStoreBackend()).toBe('sqlcipher');
     expect(await home.get('account', 'a1')).toMatchObject({ name: 'Made on the fallback copy' });
     expect((await home.metaGet('activeSpaceId'))?.value).toBe(SPACE);
@@ -154,18 +127,18 @@ describe('#739: a phone on its fallback store goes back by itself', () => {
   it('a copy no round with the server has ended on stays where it is, and that is not counted as a try', async () => {
     const phone = await encryptedStore();
     phone.state.opens = false;
-    (await openStorageBackend(NAME, { load: phone.load, now: () => START })).close();
+    (await openStorageBackend(NAME, { openExecutor: phone.open, now: () => START })).close();
     phone.state.opens = true;
     phone.open.mockClear();
 
-    const half = await openStorageBackend(NAME, { load: phone.load, syncs: true, now: () => START + 11 * MINUTE });
+    const half = await openStorageBackend(NAME, { openExecutor: phone.open, syncs: true, now: () => START + 11 * MINUTE });
     expect(activeStoreBackend()).toBe('dexie');
     expect(phone.open).not.toHaveBeenCalled();
     expect(readAway(NAME)).toEqual({ since: START, tries: 0, nextTryAt: START + 10 * MINUTE });
     await half.metaPut('lastSyncAt', START + 12 * MINUTE);
     half.close();
 
-    await openStorageBackend(NAME, { load: phone.load, syncs: true, now: () => START + 13 * MINUTE });
+    await openStorageBackend(NAME, { openExecutor: phone.open, syncs: true, now: () => START + 13 * MINUTE });
     expect(activeStoreBackend()).toBe('sqlcipher');
   });
 
@@ -177,7 +150,7 @@ describe('#739: a phone on its fallback store goes back by itself', () => {
     expect(await Dexie.exists(NAME)).toBe(true);
     expect(readAway(NAME)).not.toBeNull();
 
-    await openStorageBackend(NAME, { load: phone.load, syncs: true, now: () => START + 11 * MINUTE });
+    await openStorageBackend(NAME, { openExecutor: phone.open, syncs: true, now: () => START + 11 * MINUTE });
     await dropFallbackCopy(NAME);
     expect(await Dexie.exists(NAME)).toBe(false);
     expect(readAway(NAME)).toBeNull();
@@ -192,14 +165,14 @@ describe('#739: a phone on its fallback store goes back by itself', () => {
     let closed: (reason: Error) => void = () => undefined;
     phone.open.mockImplementationOnce(() => new Promise<SqlExecutor>((_, reject) => (closed = reject)));
 
-    const cutShort = openStorageBackend(NAME, { load: phone.load, syncs: true, now: () => START + 11 * MINUTE });
+    const cutShort = openStorageBackend(NAME, { openExecutor: phone.open, syncs: true, now: () => START + 11 * MINUTE });
     await vi.waitFor(() => expect(phone.open).toHaveBeenCalledTimes(2));
     // the app is closed here: what the next start reads is already written
     expect(readAway(NAME)).toEqual({ since: START, tries: 1, nextTryAt: START + 11 * MINUTE + 60 * MINUTE });
     closed(new Error('the app was closed'));
     (await cutShort).close();
 
-    const next = await openStorageBackend(NAME, { load: phone.load, syncs: true, now: () => START + 30 * MINUTE });
+    const next = await openStorageBackend(NAME, { openExecutor: phone.open, syncs: true, now: () => START + 30 * MINUTE });
     expect(activeStoreBackend()).toBe('dexie');
     expect(await next.get('account', 'a1')).toMatchObject({ name: 'Made on the fallback copy' });
     next.close();
@@ -217,7 +190,7 @@ describe('#739: a phone on its fallback store goes back by itself', () => {
       for (const statement of statements) await phone.executor.run(statement.sql, statement.params);
     };
 
-    const stays = await openStorageBackend(NAME, { load: phone.load, syncs: true, now: () => START + 11 * MINUTE });
+    const stays = await openStorageBackend(NAME, { openExecutor: phone.open, syncs: true, now: () => START + 11 * MINUTE });
     expect(activeStoreBackend()).toBe('dexie');
     expect(phone.executor.close).toHaveBeenCalled();
     expect(readAway(NAME)).toMatchObject({ tries: 1 });
@@ -229,11 +202,11 @@ describe('#739: a phone on its fallback store goes back by itself', () => {
   it('a store that fails again after the move: the phone runs on the fallback copy it kept, and what was made in between comes along on the next way back', async () => {
     const phone = await encryptedStore();
     await fallenBack(phone);
-    const home = await openStorageBackend(NAME, { load: phone.load, syncs: true, now: () => START + 11 * MINUTE });
+    const home = await openStorageBackend(NAME, { openExecutor: phone.open, syncs: true, now: () => START + 11 * MINUTE });
     await writer(home, 'at-home').upsert('account', SPACE, 'a2', account('Made after the move, never sent'));
 
     phone.state.opens = false;
-    const again = await openStorageBackend(NAME, { load: phone.load, syncs: true, now: () => START + 20 * MINUTE });
+    const again = await openStorageBackend(NAME, { openExecutor: phone.open, syncs: true, now: () => START + 20 * MINUTE });
     expect(activeStoreBackend()).toBe('dexie');
     expect(readAway(NAME)).toEqual({ since: START + 20 * MINUTE, tries: 0, nextTryAt: START + 30 * MINUTE });
     expect(await again.get('account', 'a1')).toBeDefined();
@@ -241,7 +214,7 @@ describe('#739: a phone on its fallback store goes back by itself', () => {
     again.close();
 
     phone.state.opens = true;
-    const back = await openStorageBackend(NAME, { load: phone.load, syncs: true, now: () => START + 31 * MINUTE });
+    const back = await openStorageBackend(NAME, { openExecutor: phone.open, syncs: true, now: () => START + 31 * MINUTE });
     expect(activeStoreBackend()).toBe('sqlcipher');
     expect(await back.get('account', 'a2')).toMatchObject({ name: 'Made after the move, never sent' });
     expect(await back.outboxAll()).toHaveLength(2);
@@ -258,7 +231,7 @@ describe('#739: a phone on its fallback store goes back by itself', () => {
     second.close();
     localStorage.setItem(LEGACY_FLAG_KEY, '0');
 
-    const home = await openStorageBackend('munni_old', { load: phone.load, syncs: true, now: () => START });
+    const home = await openStorageBackend('munni_old', { openExecutor: phone.open, syncs: true, now: () => START });
     expect(activeStoreBackend()).toBe('sqlcipher');
     expect((await home.metaGet('activeSpaceId'))?.value).toBe(SPACE);
     expect(readAway('munni_old')).toMatchObject({ since: 0, movedAt: START });
@@ -294,7 +267,7 @@ describe('the identity wipe', () => {
 
   it('#739: an encrypted store out of reach is marked, and the way back empties it without bringing its rows to the next person', async () => {
     const phone = await encryptedStore();
-    const earlier = await openStorageBackend('munni_erased', { load: phone.load, now: () => START });
+    const earlier = await openStorageBackend('munni_erased', { openExecutor: phone.open, now: () => START });
     await writer(earlier, 'earlier').upsert('account', SPACE, 'theirs', account('The erased person'));
 
     const plugin = makePlugin();
@@ -304,7 +277,7 @@ describe('the identity wipe', () => {
     await destroyStorage('munni_erased');
     expect(readAway('munni_erased')).toMatchObject({ wiped: true, nextTryAt: 0 });
 
-    const next = await openStorageBackend('munni_erased', { load: phone.load, now: () => START + MINUTE });
+    const next = await openStorageBackend('munni_erased', { openExecutor: phone.open, now: () => START + MINUTE });
     expect(activeStoreBackend()).toBe('sqlcipher');
     expect(await next.get('account', 'theirs')).toBeUndefined();
     expect(await next.outboxAll()).toEqual([]);

@@ -18,6 +18,7 @@ import { config } from './config';
 import { requestOutboxSync } from './pwa';
 import { clearSwSession, jwtExpiryMs, mirrorSessionForSw } from '@/lib/swBridge';
 import { measure, tagSpacePeriod } from '@/lib/perf';
+import { loadCode } from '@/lib/codeLoad';
 import { reportError } from '@/lib/report';
 import { ensurePersistentStorage } from '@/lib/platform';
 import { disablePush } from '@/lib/push';
@@ -159,7 +160,7 @@ async function followNow(store: StorageBackend, upkeep: Repo): Promise<boolean> 
 }
 
 async function moveOldEvents(store: StorageBackend, repo: Repo): Promise<number> {
-  const { moveEventScopes } = await import('@/application/eventMove');
+  const { moveEventScopes } = await loadCode(() => import('@/application/eventMove'), 'eventMove');
   return moveEventScopes(store, repo);
 }
 
@@ -397,22 +398,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
       // events live in scopes of their own: a store still in the old shape moves before the first screen, offline too
       await measure('app.boot.events', () => moveOldEvents(store, repo), undefined, { parent: boot }).catch((err: unknown) => reportError('eventMove', err));
       if (syncing) {
-        // operator catalog: ETag revalidation, tombstones applied once per version; fire-and-forget
-        void (async () => {
-          const { cachedCatalog, refreshCatalog } = await import('@/sync/catalogSync');
-          await refreshCatalog(store);
-          const { applyCatalogTombstones } = await import('@/application/catalogMaintenance');
-          await applyCatalogTombstones(store, upkeep);
-          // R9: operator-curated store fingerprints feed the receipt matcher
-          const { setCatalogStorePatterns } = await import('@/domain/storeReceipts');
-          setCatalogStorePatterns((await cachedCatalog(store))?.stores ?? []);
-        })().catch(() => undefined);
-        // reinstall gap: the Settings avatar reads the local profile copy —
-        // hydrate it from /me when missing (fire-and-forget)
-        void (async () => {
-          const { hydrateProfileMeta } = await import('@/application/profileHydrate');
-          await hydrateProfileMeta(store);
-        })().catch(() => undefined);
+        // neither holds the first screen
+        void refreshOperatorCatalog(store, upkeep).catch(() => undefined);
+        void hydrateProfile(store).catch(() => undefined);
         const syncEngine = buildSyncEngine(identity, store, repo, access);
         engine = syncEngine;
         syncEngine.onStatus((status) => {
@@ -510,8 +498,25 @@ export function DataProvider({ children }: { children: ReactNode }) {
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }
 
+// operator catalog: ETag revalidation, tombstones applied once per version
+async function refreshOperatorCatalog(store: StorageBackend, upkeep: Repo): Promise<void> {
+  const { cachedCatalog, refreshCatalog } = await loadCode(() => import('@/sync/catalogSync'), 'catalogSync');
+  await refreshCatalog(store);
+  const { applyCatalogTombstones } = await import('@/application/catalogMaintenance');
+  await applyCatalogTombstones(store, upkeep);
+  // R9: operator-curated store fingerprints feed the receipt matcher
+  const { setCatalogStorePatterns } = await import('@/domain/storeReceipts');
+  setCatalogStorePatterns((await cachedCatalog(store))?.stores ?? []);
+}
+
+// reinstall gap: the Settings avatar reads the local profile copy, filled from /me when it is missing
+async function hydrateProfile(store: StorageBackend): Promise<void> {
+  const { hydrateProfileMeta } = await loadCode(() => import('@/application/profileHydrate'), 'profileHydrate');
+  await hydrateProfileMeta(store);
+}
+
 async function mirrorSpaceLinks(store: StorageBackend, repo: Repo): Promise<void> {
-  const { reconcileSpaceLinks } = await import('@/application/accountAttach');
+  const { reconcileSpaceLinks } = await loadCode(() => import('@/application/accountAttach'), 'accountAttach');
   for (const space of await liveSpaces(store)) {
     await reconcileSpaceLinks(store, repo, space.id).catch(() => undefined);
   }
@@ -759,7 +764,7 @@ function onDeviceRevoked(): void {
 }
 
 async function enforceAccountBinding(store: StorageBackend, identity: Identity): Promise<void> {
-  const { verifyAccountBinding } = await import('@/features/auth/accountBinding');
+  const { verifyAccountBinding } = await loadCode(() => import('@/features/auth/accountBinding'), 'accountBinding');
   await verifyAccountBinding(store, identity, async () => {
     const { useSession } = await import('./session');
     // the account is gone from the server: its notifications end on the device alone
