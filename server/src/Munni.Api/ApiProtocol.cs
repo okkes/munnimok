@@ -4,6 +4,9 @@ namespace Munni.Api;
 // raise MinClient only when an OLD client would misbehave, not just miss a feature
 public static class ApiProtocol
 {
+    /// <summary>the app's protocol on every request it sends; the sync routes refuse one that names none or an old one</summary>
+    public const string Header = "X-Munni-Protocol";
+
     // v2 (#148 r3): the txSeen entity — a v2 client's push would 400 on a v1 server
     // v3 (#546): the family default accounts retire on the client
     // v3 (#569): GET /sync/heads — a v3 client's round asks it instead of pulling every space
@@ -16,9 +19,10 @@ public static class ApiProtocol
     // v9 (#727): an event lives in a scope of its own that its spaces reach; (#238): a merged account reads as the
     // one it went into, and an account takes its rows from one primary connection
     // v10: a receipt keeps the reader's answer per line, one for every space, asked a receipt at a time
-    public const int Version = 10;
-    /// <summary>oldest client protocol this server still speaks — v10: a v9
-    /// client keeps a receipt's answers by line name, where no app reads
-    /// them any more, and asks for a route that is gone</summary>
-    public const int MinClient = 10;
+    // v11 (#752): the app names its protocol on every request and the sync routes check it
+    public const int Version = 11;
+    /// <summary>oldest client protocol this server still speaks — v11: a v10
+    /// client names no protocol, and syncs when its own question to /health
+    /// got no answer: an outdated one then skips rows of kinds it does not know</summary>
+    public const int MinClient = 11;
 }

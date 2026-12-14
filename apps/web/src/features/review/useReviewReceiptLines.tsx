@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import type { ReceiptEntry } from '@/application/receiptLinks';
 import type { ReceiptOps } from '@/application/receipts';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
-import { picksSpread, picksStand, receiptLines, suggestedPicks, txMoneyOf } from '@/domain/receiptCats';
+import { leftoverCat, picksSpread, picksStand, receiptLines, suggestedPicks, txMoneyOf } from '@/domain/receiptCats';
 import type { TxMoney } from '@/domain/receiptCats';
 import { foreignTotal } from '@/domain/storeReceipts';
 import { withCats } from '@/domain/reviewDraft';
@@ -52,7 +52,6 @@ function LinesSheet({
       currency={currency}
       netCents={money.netCents}
       settledCents={money.settledCents}
-      restCatId={money.restCatId}
       initial={initial}
       suggestions={suggestions}
       onApply={onApply}
@@ -107,7 +106,7 @@ export function useReviewReceiptLines(args: {
 
   const apply = (picks: ReceiptPick[]) => {
     if (!base || !receipt) return;
-    const entries = picksSpread(picks, money.netCents, money.restCatId);
+    const entries = picksSpread(picks, money.netCents, leftoverCat(picks, args.cats));
     if (entries.length === 0) return;
     const full = args.settledEntry ? [...entries, args.settledEntry] : entries;
     setFiledState({ filed: { draft: { ...withCats(base, full), catId: largest(entries).catId }, picks, receiptId: receipt.id }, base });

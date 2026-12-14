@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Munni.Api.Tests;
 
-public class DevicesApiFactory : WebApplicationFactory<Program>
+public class DevicesApiFactory : MunniApiFactory
 {
     protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
     {
@@ -28,11 +28,13 @@ public class DevicesApiFactory : WebApplicationFactory<Program>
             {
                 services.Remove(d);
             }
-            services.AddDbContext<AppDbContext>(o => o.UseInMemoryDatabase(DatabaseName));
+            services.AddDbContext<AppDbContext>(ConfigureDb);
         });
     }
 
     protected virtual string DatabaseName => "device-tests";
+
+    protected virtual void ConfigureDb(DbContextOptionsBuilder options) => options.UseInMemoryDatabase(DatabaseName);
 }
 
 // revoked device -> 410 so the client wipes itself; 403 would read as a lost space membership
@@ -107,6 +109,42 @@ public class DeviceEndpointsTests : IClassFixture<DevicesApiFactory>
         Assert.Contains(devices!, d => d.Id == "phone-3" && d.Revoked);
         Assert.Equal(HttpStatusCode.NotFound, (await laptop.PostAsync("/me/devices/ghost/revoke", null)).StatusCode);
     }
+
+    private async Task<bool> StandsRevoked(string sub, string deviceId)
+    {
+        var answer = await _factory.CreateClient().PostAsJsonAsync("/devices/standing", new DeviceStandingRequest(sub, deviceId));
+        Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        return (await answer.Content.ReadFromJsonAsync<DeviceStanding>())!.Revoked;
+    }
+
+    [Fact]
+    public async Task A_device_whose_sign_in_is_gone_still_learns_that_it_was_disconnected()
+    {
+        var sub = $"dev_{Guid.NewGuid():N}";
+        var other = $"dev_{Guid.NewGuid():N}";
+        var laptop = ClientFor(sub, "laptop-8", "web");
+        await ClientFor(sub, "phone-8", "ios").GetAsync("/me/devices");
+        await laptop.GetAsync("/me/devices");
+        await ClientFor(other, "phone-8", "ios").GetAsync("/me/devices");
+        Assert.False(await StandsRevoked(sub, "phone-8"));
+
+        await laptop.PostAsync("/me/devices/phone-8/revoke", null);
+
+        Assert.True(await StandsRevoked(sub, "phone-8"));
+        // nothing about a device that is connected, another person's device of the same name, or one nobody knows
+        Assert.False(await StandsRevoked(sub, "laptop-8"));
+        Assert.False(await StandsRevoked(other, "phone-8"));
+        Assert.False(await StandsRevoked($"dev_{Guid.NewGuid():N}", "phone-8"));
+        Assert.False(await StandsRevoked(sub, "never-seen"));
+    }
+
+    [Fact]
+    public async Task The_standing_question_takes_two_ids_of_a_sane_length()
+    {
+        var anonymous = _factory.CreateClient();
+        Assert.Equal(HttpStatusCode.BadRequest, (await anonymous.PostAsJsonAsync("/devices/standing", new DeviceStandingRequest("", "phone-9"))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await anonymous.PostAsJsonAsync("/devices/standing", new DeviceStandingRequest("someone", new string('x', 65)))).StatusCode);
+    }
 }
 
 /// the api's own machine app and a stand-in sign-in service, so the background worker's revocations can be watched
@@ -129,6 +167,51 @@ public class GrantsApiFactory : DevicesApiFactory
         using var scope = Services.CreateScope();
         return query(scope.ServiceProvider.GetRequiredService<AppDbContext>());
     }
+}
+
+/// holds every save that writes a grant until as many wait as were asked for, then lets one through and answers the
+/// others as PostgreSQL's key does (23505 inside a DbUpdateException, as production reported it): the in-memory
+/// database checks no constraint that way
+public sealed class GrantWriteBarrier : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+{
+    private static readonly TimeSpan Longest = TimeSpan.FromSeconds(10);
+
+    private readonly TaskCompletionSource _together = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _oneWritten = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private DbContext? _winner;
+    private int _waiting;
+
+    public int Writers { get; set; }
+
+    public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+        Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData,
+        Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+        CancellationToken cancellationToken = default)
+    {
+        var context = eventData.Context!;
+        if (Writers == 0 || !context.ChangeTracker.Entries<RevokedGrant>().Any(e => e.State == EntityState.Added)) return result;
+        if (Interlocked.Increment(ref _waiting) >= Writers) _together.TrySetResult();
+        await _together.Task.WaitAsync(Longest, cancellationToken);
+        if (Interlocked.CompareExchange(ref _winner, context, null) is null) return result;
+        await _oneWritten.Task.WaitAsync(Longest, cancellationToken);
+        throw new DbUpdateException("23505: duplicate key value violates unique constraint \"PK_RevokedGrants\"");
+    }
+
+    public override ValueTask<int> SavedChangesAsync(
+        Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default)
+    {
+        if (ReferenceEquals(eventData.Context, _winner)) _oneWritten.TrySetResult();
+        return ValueTask.FromResult(result);
+    }
+}
+
+public class SharedGrantFactory : GrantsApiFactory
+{
+    public GrantWriteBarrier Barrier { get; } = new();
+
+    protected override string DatabaseName { get; } = $"device-shared-{Guid.NewGuid():N}";
+
+    protected override void ConfigureDb(DbContextOptionsBuilder options) => options.UseInMemoryDatabase(DatabaseName).AddInterceptors(Barrier);
 }
 
 public class RequiredGrantFactory : DevicesApiFactory
@@ -283,6 +366,42 @@ public class DeviceGrantTests : IClassFixture<GrantsApiFactory>, IClassFixture<R
 
         Assert.Equal(HttpStatusCode.Forbidden, answer.StatusCode);
         Assert.Contains("machine-not-admitted", await answer.Content.ReadAsStringAsync());
+    }
+}
+
+// a phone whose app was installed again kept its sign-in: its rows share one grant, and the person ticks them together
+public class SharedGrantTests : IClassFixture<SharedGrantFactory>
+{
+    private readonly SharedGrantFactory _factory;
+
+    public SharedGrantTests(SharedGrantFactory factory) => _factory = factory;
+
+    private HttpClient Signed(string sub, string device, string grant)
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-User-Sub", sub);
+        client.DefaultRequestHeaders.Add("X-Munni-Device", device);
+        client.DefaultRequestHeaders.Add("X-User-Grant", grant);
+        return client;
+    }
+
+    [Fact]
+    public async Task Rows_that_share_one_sign_in_are_disconnected_in_the_same_moment()
+    {
+        var sub = $"shared-{Guid.NewGuid():N}";
+        var grant = $"g-{Guid.NewGuid():N}";
+        string[] installs = ["install-1", "install-2", "install-3"];
+        foreach (var install in installs) await Signed(sub, install, grant).GetAsync("/me/devices");
+        var laptop = Signed(sub, "laptop", $"g-{Guid.NewGuid():N}");
+        await laptop.GetAsync("/me/devices");
+        _factory.Barrier.Writers = installs.Length;
+
+        var answers = await Task.WhenAll(installs.Select(install => laptop.PostAsync($"/me/devices/{install}/revoke", null)));
+
+        Assert.All(answers, answer => Assert.Equal(HttpStatusCode.OK, answer.StatusCode));
+        var devices = await laptop.GetFromJsonAsync<List<DeviceDto>>("/me/devices");
+        Assert.All(installs, install => Assert.Contains(devices!, d => d.Id == install && d.Revoked));
+        Assert.Equal(1, _factory.Read(db => db.RevokedGrants.Count(r => r.GrantId == grant)));
     }
 }
 

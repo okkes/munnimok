@@ -316,9 +316,10 @@ describe('Receipts (demo identity)', () => {
       const after = await demoRepo();
       await waitFor(async () => {
         const tx = await after.repo.store.get('transaction', 'dm101');
+        // #718: the one filed line is eating out, so the rest joins that main's Other
         expect(tx?.cats?.map(({ catId, amountCents }) => ({ catId, amountCents }))).toEqual([
           { catId: 'sweets', amountCents: 722 },
-          { catId: 'groceries', amountCents: 1588 },
+          { catId: 'consumptionOther', amountCents: 1588 },
         ]);
       });
       after.db.close();
@@ -328,7 +329,7 @@ describe('Receipts (demo identity)', () => {
     }
   }, 20_000);
 
-  it('a payment is categorised by its receipt’s lines (#567): a ticked line takes a category and its paid share, the rest stays where it was, and the sheet reopens on it', async () => {
+  it('a payment is categorised by its receipt’s lines (#567): a ticked line takes a category and its paid share, the rest joins the Other of the lines’ main (#718), and the sheet reopens on it', async () => {
     renderApp('/transactions/dm101');
     await screen.findByTestId('receipt-empty');
     await attachPhoto();
@@ -357,12 +358,12 @@ describe('Receipts (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('catpicker-sweets'));
     expect((await screen.findByTestId('receiptcats-cat-1')).textContent).toBe('Eating out › Treats');
     expect(screen.getByTestId('receiptcats-left').textContent).toContain('15.88');
-    // #711: the rest sits under Groceries › Other, which reads as its main
-    expect(screen.getByTestId('receiptcats-rest').textContent).toContain('Groceries');
+    // #718: the rest joins Eating out › Other, whatever the payment was filed under before; it reads as its main (#711)
+    expect(screen.getByTestId('receiptcats-rest').textContent).toContain('Eating out');
     fireEvent.click(screen.getByTestId('receiptcats-apply'));
 
     await waitFor(() => expect(screen.getByTestId('tx-detail-categories').textContent).toMatch(/Treats.*7\.22/));
-    expect(screen.getByTestId('tx-detail-categories').textContent).toMatch(/Groceries.*15\.88/);
+    expect(screen.getByTestId('tx-detail-categories').textContent).toMatch(/Eating out.*15\.88/);
     await waitFor(async () => {
       const stored = await repo.store.get('receiptLink', link.id);
       expect(stored?.picks).toEqual({ dm101: [{ line: 1, catId: 'sweets', amountCents: 722 }] });

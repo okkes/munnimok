@@ -105,6 +105,68 @@ describe('capacitorSql executor', () => {
     expect(reportError).toHaveBeenCalledTimes(1);
   });
 
+  // the native side as it behaves: one connection per name, a file once opened, and a delete only through a connection
+  const makeNative = () => {
+    const connections = new Set<string>();
+    const files = new Set<string>();
+    const need = (database: string) => {
+      if (!connections.has(database)) throw new Error(`Connection to ${database} not available`);
+    };
+    return {
+      connections,
+      files,
+      plugin: {
+        ...makePlugin([]),
+        createConnection: vi.fn(async ({ database }: { database: string }) => {
+          if (connections.has(database)) throw new Error(`Connection ${database} already exists`);
+          connections.add(database);
+        }),
+        open: vi.fn(async ({ database }: { database: string }) => {
+          need(database);
+          files.add(database);
+        }),
+        closeConnection: vi.fn(async ({ database }: { database: string }) => {
+          need(database);
+          connections.delete(database);
+        }),
+        deleteDatabase: vi.fn(async ({ database }: { database: string }) => {
+          need(database);
+          files.delete(database);
+        }),
+        isDatabase: vi.fn(async ({ database }: { database: string }) => ({ result: files.has(database) })),
+      },
+    };
+  };
+
+  it('#685: an erase is over when the file is gone — a close that arrives from elsewhere in the middle of it costs one more try', async () => {
+    const native = makeNative();
+    setPlugin(native.plugin);
+    const executor = await openEncryptedExecutor('munni-test');
+    // what the app's own store does as its screen goes away: it closes by name, whoever holds the connection now
+    await native.plugin.closeConnection({ database: 'munni-test' });
+
+    await executor.destroy();
+
+    expect(native.files.has('munni-test')).toBe(false);
+    expect(native.connections.has('munni-test')).toBe(false);
+    expect(native.plugin.deleteDatabase).toHaveBeenCalledTimes(2);
+  });
+
+  it('#685: an erase that worked asks once, and one that leaves the file behind says so instead of passing for done', async () => {
+    const native = makeNative();
+    setPlugin(native.plugin);
+    await (await openEncryptedExecutor('munni-test')).destroy();
+    expect(native.files.has('munni-test')).toBe(false);
+    expect(native.plugin.deleteDatabase).toHaveBeenCalledTimes(1);
+
+    const stuck = makeNative();
+    stuck.plugin.deleteDatabase.mockRejectedValue(new Error('deleteDB return false'));
+    setPlugin(stuck.plugin);
+    const executor = await openEncryptedExecutor('munni-test');
+    await expect(executor.destroy()).rejects.toThrow(/survived/);
+    expect(stuck.files.has('munni-test')).toBe(true);
+  });
+
   it('captures the cipher_version proof at open — an empty answer records null (E3a)', async () => {
     // SQLCipher answers the PRAGMA with a version row, plain SQLite empty: the recorded value is engine-reported proof
     const plugin = makePlugin([]);

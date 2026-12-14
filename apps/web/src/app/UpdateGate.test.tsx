@@ -2,6 +2,7 @@
 import 'fake-indexeddb/auto';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetApiCapabilitiesCache } from '@/lib/api';
 import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { USER_TEST_DB, renderAppAsUser } from '@/test/harness';
 import { reloadIntoNewBuild } from './newBuild';
@@ -31,6 +32,17 @@ describe('UpdateGate', () => {
     const pressed = screen.getByTestId<HTMLButtonElement>('update-gate-go');
     expect(pressed.textContent).toBe('Getting the new version…');
     expect(pressed.disabled).toBe(true);
+  }, 15_000);
+
+  it('#752: takes the screen when the server refuses a sync request as too old, whatever the handshake heard', async () => {
+    const refused = () => new Response(JSON.stringify({ error: 'client-outdated', minClientProtocol: CLIENT_PROTOCOL + 1 }), { status: 426 });
+    try {
+      renderAppAsUser('/home', { api: { 'GET /sync/heads': refused } });
+      const gate = await screen.findByTestId('update-gate', {}, { timeout: 5000 });
+      expect(gate.textContent).toContain('Update munni');
+    } finally {
+      resetApiCapabilitiesCache();
+    }
   }, 15_000);
 
   it('stays out of the way while the handshake agrees', async () => {

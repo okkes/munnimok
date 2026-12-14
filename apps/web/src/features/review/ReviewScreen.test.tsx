@@ -1886,7 +1886,8 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     await waitFor(() => expect(screen.getByTestId('receiptcats-cat-0').textContent).toContain('Coffee'));
     fireEvent.click(screen.getByTestId('receiptcats-apply'));
     await waitFor(() => expect(screen.getByTestId('review-cats').textContent).toMatch(/Coffee/));
-    expect(screen.getByTestId('review-cats').textContent).toMatch(/Groceries/);
+    // #718: the rest joins the Other of the one main the filed line belongs to
+    expect(screen.getByTestId('review-cats').textContent).toMatch(/Eating out/);
 
     fireEvent.click(screen.getByTestId('review-receipt-categorise'));
     await waitFor(() => expect(screen.getByTestId('receiptcats-cat-0').textContent).toContain('Coffee'));
@@ -1900,7 +1901,7 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
       expect(tx?.needsReview).toBe(0);
       expect(tx?.cats?.map(({ catId, amountCents }) => ({ catId, amountCents }))).toEqual([
         { catId: 'coffee', amountCents: 3956 },
-        { catId: 'groceries', amountCents: 2000 },
+        { catId: 'consumptionOther', amountCents: 2000 },
       ]);
       const link = await db.receiptLinks.get(receiptLinkId(DEMO_SPACE_ID, AMAZON));
       expect(link?.txId).toBe('ra1');

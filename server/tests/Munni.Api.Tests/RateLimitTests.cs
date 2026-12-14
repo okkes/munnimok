@@ -268,7 +268,7 @@ public class RateLimitTests : IClassFixture<RateLimitedApiFactory>
     }
 }
 
-public class RateLimitedApiFactory : WebApplicationFactory<Program>
+public class RateLimitedApiFactory : MunniApiFactory
 {
     /// <summary>The environment's own reverse proxy, as the deployed stack names it.</summary>
     public const string Proxy = "10.9.0.1";

@@ -99,6 +99,32 @@ public class LiveViewChallengeTests
         Assert.Equal(0, rig.Control.DiscardedFrames);
     }
 
+    // #734: input that never arrived and a page that did not react looked the same in a run; the note tells them apart
+    [Fact]
+    public async Task A_closed_live_view_leaves_a_note_of_what_its_person_s_input_came_to()
+    {
+        using var rig = new TestRig(ScriptedAdapter.Wedges());
+        await using var context = rig.Context(TestRig.Login(budgetSeconds: 60));
+
+        var page = await context.Browser.PageAsync(CancellationToken.None);
+        await page.RouteAsync("**/*", route => route.FulfillAsync(new RouteFulfillOptions
+        {
+            ContentType = "text/html",
+            Body = LiveFrameTests.LoginForm(),
+        }));
+
+        await page.GotoAsync("https://provider.test/login");
+
+        await OneLiveViewAsync(rig, context);
+
+        var note = Assert.Single(context.Notes, n => n.StartsWith("live view:", StringComparison.Ordinal));
+        Assert.EndsWith(
+            "0 press(es), typing no, 0 named key(s), 0 scroll(s), 0 pointer position(s) and 0 passed over; " +
+            "0 event(s) the page did not take, 0 batch(es) refused",
+            note,
+            StringComparison.Ordinal);
+    }
+
     // the manifest declares two hosts, the context hands them to the stream, which follows the hop (DUO to DigiD froze it)
     [Fact]
     public async Task A_login_that_crosses_to_an_identity_provider_keeps_streaming()

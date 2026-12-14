@@ -7,7 +7,7 @@ using Munni.Api.Data;
 
 namespace Munni.Api.Tests;
 
-public class ControlApiFactory : WebApplicationFactory<Program>
+public class ControlApiFactory : MunniApiFactory
 {
     protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
     {

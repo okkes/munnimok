@@ -39,15 +39,15 @@ public static class SyncEndpoints
             var feeds = await Accounts.FeedAccess.ReachableFeedsAsync(db, userId);
             var scopes = await EventScopes.RolesAsync(db, userId);
             return Results.Ok(spaceIds.Union(feeds).Union(scopes.Keys).ToList());
-        }).RequireAuthorization();
+        }).RequireAuthorization().AddEndpointFilter<ClientProtocolFilter>();
 
         // #569: every reached space with its head in one call: a round over ~25 spaces was ~25 requests,
         // and a burst of writes ran the rate limiter dry
-        app.MapGet("/sync/heads", Heads).RequireAuthorization();
+        app.MapGet("/sync/heads", Heads).RequireAuthorization().AddEndpointFilter<ClientProtocolFilter>();
 
-        app.MapGet("/sync/events", StreamEvents).RequireAuthorization();
+        app.MapGet("/sync/events", StreamEvents).RequireAuthorization().AddEndpointFilter<ClientProtocolFilter>();
 
-        var group = app.MapGroup("/sync/{spaceId}").RequireAuthorization().WithSafeRouteParams();
+        var group = app.MapGroup("/sync/{spaceId}").RequireAuthorization().WithSafeRouteParams().AddEndpointFilter<ClientProtocolFilter>();
         group.MapPost("/push", Push).WithValidation<PushRequest>();
         group.MapGet("/pull", Pull);
         group.MapGet("/bootstrap", Bootstrap);

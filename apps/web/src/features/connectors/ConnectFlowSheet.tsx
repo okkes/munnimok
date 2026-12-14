@@ -139,7 +139,8 @@ export function ConnectFlowSheet({
   // a party that only talks to a browser on the person's own machine: the agent that will hold the sign-in
   const [agents, setAgents] = useState<AgentView[] | null>(null);
   const [agentId, setAgentId] = useState<string | null>(null);
-  const [landscape, setLandscape] = useState(false);
+  // the streamed page's shape, width over height: a phone's until its first picture says otherwise
+  const [pageShape, setPageShape] = useState(390 / 844);
   // #543: signing in again with the login this device keeps sealed (the party offers the store) — nothing to type
   const [savedLogin, setSavedLogin] = useState(false);
   const connectionId = useRef('');
@@ -166,7 +167,7 @@ export function ConnectFlowSheet({
     setBusy(false);
     setAgents(null);
     setAgentId(null);
-    setLandscape(false);
+    setPageShape(390 / 844);
     setSavedLogin(false);
     attempt.current += 1;
     released.current = false;
@@ -693,7 +694,7 @@ export function ConnectFlowSheet({
               onRestart={restart}
               onClose={close}
               onEnded={() => liveEnded(phase.view)}
-              onFrame={(size) => setLandscape(size.width > size.height)}
+              onFrame={(size) => setPageShape(size.width / size.height)}
             />
           </div>
         );
@@ -730,7 +731,7 @@ export function ConnectFlowSheet({
   };
 
   return (
-    <Sheet open={open} onOpenChange={(next) => !next && close()} title={title} size={live ? 'full' : 'tall'} dragLock={live} wide={live && landscape}>
+    <Sheet open={open} onOpenChange={(next) => !next && close()} title={title} size={live ? 'full' : 'tall'} dragLock={live} fitWindow={live ? { aspect: pageShape } : undefined}>
       {body()}
     </Sheet>
   );

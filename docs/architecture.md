@@ -139,6 +139,14 @@ sequenceDiagram
   point gets `204` and replays its capped history instead, since rows
   as they stand cannot be cut off at that point.
 - Deletes are tombstones, so an offline device cannot resurrect a row.
+- **Both sides check the version** (#752): a round asks `/health` first and
+  syncs only on an answer that fits (`lib/protocol.ts`); no answer is no
+  verdict, and the round waits. Every request names the app's protocol in
+  `X-Munni-Protocol`, and the sync routes answer `426 client-outdated` to a
+  request that names none or one below the server's minimum — the app
+  shows its update screen. Rows of a kind a build does not know are
+  skipped; the device keeps which kinds it skipped where, and a build that
+  knows one pulls those spaces from their start once.
 
 ## 4. Two people, one shared space
 

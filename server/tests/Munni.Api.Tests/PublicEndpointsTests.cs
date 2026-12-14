@@ -19,6 +19,8 @@ public class PublicEndpointsTests(ConnectorApiFactory factory) : IClassFixture<C
     [
         "GET /health",
         "GET /catalog",
+        // a device whose sign-in was ended asks whether it was disconnected: a yes or no for two ids nobody else holds
+        "POST /devices/standing",
         // the brand image an <img> tag fetches, nothing of anyone's in it
         "GET /connectors/{provider}/options/{field}/{token}/logo",
         // the API description and its reader's own files: mapped in Development only (the test host runs as Development)

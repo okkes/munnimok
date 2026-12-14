@@ -15,8 +15,41 @@ export type SheetSize = 'compact' | 'form' | 'tall' | 'long' | 'full';
 const SIZE_PX: Record<Exclude<SheetSize, 'full'>, number> = { compact: 320, form: 440, tall: 600, long: 600 };
 const FULL_HEIGHT = 'calc(100dvh - env(safe-area-inset-top, 0px) - 12px)';
 const FULL_DIALOG = 'min(92dvh, 1000px)';
+const WINDOW_DIALOG = '94dvh';
+/** what a streamed page does not get of its dialog's height: the title, the view's own lines and typing bar, the paddings */
+const WINDOW_CHROME_PX = 200;
+/** the backdrop layer's own padding, both sides */
+const LAYER_PAD_PX = 48;
+/** the dialog body's own side padding, both sides */
+const BODY_PAD_PX = 40;
 
-function dialogHeights(full: boolean | undefined, steady: boolean | undefined, fixedHeight: number | undefined): { height: string | number; maxHeight: string } {
+/** a streamed page's shape, width over height */
+export interface WindowFit {
+  aspect: number;
+}
+
+// as wide as the page needs at the height the window gives, and no taller than the page needs at the width it gets:
+// a phone-shaped page stays a column, a desktop page takes the window
+export function windowDialogBox(aspect: number): { width: string; height: string } {
+  const shape = (Number.isFinite(aspect) && aspect > 0 ? aspect : 1).toFixed(4);
+  return {
+    width: `clamp(480px, calc((${WINDOW_DIALOG} - ${WINDOW_CHROME_PX}px) * ${shape} + ${BODY_PAD_PX}px), calc(100vw - ${LAYER_PAD_PX}px))`,
+    height: `min(${WINDOW_DIALOG}, calc((100vw - ${LAYER_PAD_PX + BODY_PAD_PX}px) / ${shape} + ${WINDOW_CHROME_PX}px))`,
+  };
+}
+
+function dialogWidthClass(wide: boolean | undefined, fitWindow: WindowFit | undefined): string {
+  if (fitWindow) return 'max-w-full';
+  return wide ? 'w-[760px] max-w-[94vw]' : 'w-[480px] max-w-[92vw]';
+}
+
+function dialogHeights(
+  full: boolean | undefined,
+  steady: boolean | undefined,
+  fixedHeight: number | undefined,
+  fitWindow?: WindowFit,
+): { height: string | number; maxHeight: string; width?: string } {
+  if (fitWindow) return { ...windowDialogBox(fitWindow.aspect), maxHeight: WINDOW_DIALOG };
   if (full) return { height: FULL_DIALOG, maxHeight: FULL_DIALOG };
   return { height: steady && fixedHeight !== undefined ? fixedHeight : 'auto', maxHeight: 'min(85dvh, 900px)' };
 }
@@ -303,6 +336,8 @@ interface SheetProps {
   busyNote?: string | null;
   /** #311: data-dense sheets may take a wider desktop dialog; the mobile sheet is untouched */
   wide?: boolean;
+  /** #734: the content is a page streamed at this shape: the desktop dialog takes the window; the mobile sheet is untouched */
+  fitWindow?: WindowFit;
   // #344: pins the desktop dialog to the requested size: content toggling per keystroke made the auto-height dialog pump;
   // mobile is height-locked either way
   steady?: boolean;
@@ -336,6 +371,7 @@ interface DesktopDialogProps {
   children: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
+  fitWindow?: WindowFit;
   steady?: boolean;
   full?: boolean;
   // a user dismissal request (backdrop/Escape): the owner decides whether it closes, asks about unsaved edits,
@@ -343,7 +379,7 @@ interface DesktopDialogProps {
   onDismiss: () => void;
 }
 
-function DesktopDialog({ id, open, isLocked, fixedHeight, title, children, footer, wide, steady, full, onDismiss }: Readonly<DesktopDialogProps>) {
+function DesktopDialog({ id, open, isLocked, fixedHeight, title, children, footer, wide, fitWindow, steady, full, onDismiss }: Readonly<DesktopDialogProps>) {
   const [phase, setPhase] = useState<'closed' | 'hidden' | 'open'>('closed');
   const [origin, setOrigin] = useState<Point | null>(null);
   // the origin is taken in the render that opens the dialog: taken an effect later, the first frame stood on the
@@ -418,14 +454,15 @@ function DesktopDialog({ id, open, isLocked, fixedHeight, title, children, foote
           aria-modal="true"
           data-sheet-body=""
           data-full={full ? '' : undefined}
+          data-window={fitWindow ? '' : undefined}
           ref={(el) => registerCoveredEl(id, el)}
           // #389/#390: overflow-hidden, or the pinned footer's rectangular background squares off the bottom corners
-          className={`react-modal-sheet-container relative m-0 flex ${wide ? 'w-[760px] max-w-[94vw]' : 'w-[480px] max-w-[92vw]'} flex-col overflow-hidden rounded-[20px] border-none bg-bg p-0 text-ink shadow-2xl outline-none`}
+          className={`react-modal-sheet-container relative m-0 flex ${dialogWidthClass(wide, fitWindow)} flex-col overflow-hidden rounded-[20px] border-none bg-bg p-0 text-ink shadow-2xl outline-none`}
           style={{
             // #276: grows with its content (the phone's fixed heights left half-empty dialogs); the size sets a floor,
             // the ceiling is viewport-relative
             // #344: `steady` opts out of the growth: per-keystroke content made the dialog pump between floor and ceiling
-            ...dialogHeights(full, steady, fixedHeight),
+            ...dialogHeights(full, steady, fixedHeight, fitWindow),
             minHeight: fixedHeight === undefined ? undefined : Math.round(fixedHeight * 0.6),
           }}
         >
@@ -443,7 +480,7 @@ function DesktopDialog({ id, open, isLocked, fixedHeight, title, children, foote
 
 // the one shared bottom sheet; never build inline overlays
 // react-modal-sheet replaced vaul: its gesture capture cancelled inputs mid-typing
-export function Sheet({ open, onOpenChange, title, children, size, height, footer, dirty, busyNote, wide, steady, dragLock }: Readonly<SheetProps>) {
+export function Sheet({ open, onOpenChange, title, children, size, height, footer, dirty, busyNote, wide, fitWindow, steady, dragLock }: Readonly<SheetProps>) {
   const { t } = useLang();
   const full = size === 'full';
   const fillsPhone = full || size === 'long';
@@ -601,7 +638,7 @@ export function Sheet({ open, onOpenChange, title, children, size, height, foote
   if (panel) {
     return (
       <>
-        <DesktopDialog id={id} open={open} isLocked={isLocked} fixedHeight={fixedHeight} title={title} footer={footer} wide={wide} steady={steady} full={full} onDismiss={requestDismiss}>
+        <DesktopDialog id={id} open={open} isLocked={isLocked} fixedHeight={fixedHeight} title={title} footer={footer} wide={wide} fitWindow={fitWindow} steady={steady} full={full} onDismiss={requestDismiss}>
           {busyBanner}
           {children}
         </DesktopDialog>

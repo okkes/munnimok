@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { HlcClock } from '@/sync/hlc';
 import type { PullResult, PushResult, SpaceHead, SyncBackend } from '@/sync/backend';
 import { SyncHttpError } from '@/sync/backend';
@@ -55,6 +56,12 @@ const setup = () => {
   const engine = new SyncEngine(new DexieBackend(db), repo, server, 't');
   return { db, repo, server, engine };
 };
+
+// a round asks the server's version first and syncs only on an answer (#752): here it always gets one
+beforeEach(() => {
+  vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ capabilities: {}, protocol: CLIENT_PROTOCOL, minClientProtocol: 1 })));
+});
+afterEach(() => vi.unstubAllGlobals());
 
 // tiny real-timer backoff — fake timers would freeze fake-indexeddb
 const FAST_RETRY_MS = 5;
