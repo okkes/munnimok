@@ -51,6 +51,25 @@ public sealed class PageTrafficTests
         Assert.False(traffic.Unanswered);
     }
 
+    /// #734: a press that asked for no document went somewhere; which kinds of request it made, and what a script asked
+    /// the shop itself, is where
+    [Fact]
+    public void A_press_a_script_took_names_the_kinds_of_request_and_what_the_script_asked()
+    {
+        var traffic = new PageTraffic
+        {
+            Others = 9,
+            Kinds = ["6 image", "2 fetch", "1 ping"],
+            Calls = ["fetch POST shop.test/ax/claim/validate answered 200", "fetch GET vendor.test/token unanswered"],
+        };
+
+        Assert.Equal(
+            "no document was asked for; 9 other request(s), 0 unanswered, 0 failed; kinds: 6 image, 2 fetch, 1 ping; "
+            + "scripts asked: fetch POST shop.test/ax/claim/validate answered 200, fetch GET vendor.test/token unanswered; "
+            + "frames: none; script errors: 0",
+            traffic.Describe());
+    }
+
     [Fact]
     public void Only_the_newest_document_decides_whether_an_answer_is_still_on_its_way()
     {

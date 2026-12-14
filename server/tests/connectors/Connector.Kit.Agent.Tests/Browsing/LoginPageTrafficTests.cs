@@ -80,6 +80,37 @@ public sealed class LoginPageTrafficTests : IAsyncLifetime
             traffic.Describe());
     }
 
+    /// #734: a sign-in a script sends itself asks for no document, so the record names the call and its answer instead
+    [Fact]
+    public async Task A_press_a_script_sends_itself_is_named_by_its_call_and_the_shops_answer()
+    {
+        var (page, login) = await OpenAsync(route =>
+        {
+            var url = route.Request.Url;
+            if (url.Contains("/pixel", StringComparison.Ordinal)) return route.FulfillAsync(new() { Status = 204 });
+            if (url.Contains("/signin/check", StringComparison.Ordinal))
+            {
+                return route.FulfillAsync(new() { Status = 403, ContentType = "application/json", Body = "{}" });
+            }
+
+            return route.FulfillAsync(Html(
+                "<form onsubmit=\"new Image().src = '/pixel/123456?who=made-up'; "
+                + "fetch('/signin/check?arb=made-up', { method: 'POST' }).then(() => { window.answered = true; }); return false\">"
+                + "<input type='password' id='secret'><input type='submit' id='go' value='Sign in'></form>"));
+        });
+
+        login.WatchTraffic();
+        Assert.True(await login.ClickControlAsync(new ControlSearch(["#go"]), 2_000, CancellationToken.None));
+        await page.WaitForFunctionAsync("() => window.answered === true");
+
+        var traffic = await UntilAsync(login, seen => seen.Others == 2 && seen.Calls.Any(call => call.EndsWith("answered 403", StringComparison.Ordinal)));
+
+        Assert.False(traffic.Asked);
+        Assert.Equal(["1 fetch", "1 image"], traffic.Kinds);
+        Assert.Equal("fetch POST shop.test/signin/check answered 403", Assert.Single(traffic.Calls));
+        Assert.DoesNotContain("made-up", traffic.Describe(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_request_the_browser_could_not_finish_is_a_failure_with_the_browsers_reason()
     {
