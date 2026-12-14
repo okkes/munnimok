@@ -12,6 +12,32 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '5.40.0',
+    date: '2026-12-14',
+    items: [
+      {
+        en: 'Every device now shows that it is up to date before it syncs. An app that was not updated stops syncing and shows “Update munni to continue” — everything on the device stays readable. In a browser, reloading is enough; on an iPhone or Android phone, install the new version of the app.',
+        nl: 'Elk apparaat laat nu eerst zien dat het bij is voordat het synchroniseert. Een app die niet is bijgewerkt, stopt met synchroniseren en toont “Werk munni bij om verder te gaan” — alles op het apparaat blijft leesbaar. In een browser is herladen genoeg; installeer op een iPhone of Android-telefoon de nieuwe versie van de app.',
+        tr: 'Artık her cihaz eşitlemeden önce güncel olduğunu gösteriyor. Güncellenmemiş bir uygulama eşitlemeyi bırakır ve “Devam etmek için munni’yi güncelle” ekranını gösterir — cihazdaki her şey okunabilir kalır. Tarayıcıda yeniden yüklemek yeter; iPhone ya da Android telefonda uygulamanın yeni sürümünü yükle.',
+      },
+      {
+        en: 'Categorise receipt: a line now always stands for its own amount. Amounts can no longer be typed and the cross on a line is gone — tick lines and use “Change category” for everything. When the receipt and the transaction differ, munni settles it by itself: if you paid more than the receipt says, the rest goes to “Other” of the main category your lines share, or stays uncategorized when they come from several; if the receipt says more, the cheapest lines are lowered — and struck through once they are used up — until it fits.',
+        nl: 'Bonnetje categoriseren: een regel staat nu altijd voor zijn eigen bedrag. Bedragen typen kan niet meer en het kruisje bij een regel is weg — vink regels aan en gebruik “Categorie wijzigen” voor alles. Verschillen het bonnetje en de transactie, dan lost munni dat zelf op: betaalde je meer dan het bonnetje zegt, dan gaat de rest naar “Overig” van de hoofdcategorie die je regels delen, of blijft hij niet gecategoriseerd als ze uit meerdere komen; zegt het bonnetje meer, dan worden de goedkoopste regels verlaagd — en doorgestreept zodra ze op zijn — tot het klopt.',
+        tr: 'Fişi kategorile: bir satır artık her zaman kendi tutarını temsil eder. Tutar yazılamıyor ve satırdaki çarpı kalktı — satırları işaretle ve her şey için “Kategoriyi değiştir”i kullan. Fiş ile işlem farklıysa munni bunu kendisi çözer: fişte yazandan fazla ödediysen kalan, satırlarının ortak ana kategorisinin “Diğer” alt kategorisine gider, satırlar birkaç ana kategoridense kategorisiz kalır; fiş daha fazla tutuyorsa en ucuz satırlar tutar denk gelene kadar düşürülür — tükenen satırın üstü çizilir.',
+      },
+      {
+        en: 'A sign-in page that is streamed to you now works with a mouse and keyboard on a computer: click in the page and type — pasting works too — and scroll with the wheel. A click no longer waits behind the mouse’s own trail. The window for it is also much bigger on a computer: it takes as much of your screen as the page needs.',
+        nl: 'Een aanmeldpagina die naar je wordt gestreamd werkt nu op een computer met muis en toetsenbord: klik in de pagina en typ — plakken werkt ook — en scrol met het wieltje. Een klik wacht niet meer achter het spoor van de muis zelf. Het venster ervoor is op een computer ook veel groter: het neemt zoveel van je scherm als de pagina nodig heeft.',
+        tr: 'Sana aktarılan bir giriş sayfası artık bilgisayarda fare ve klavyeyle çalışıyor: sayfaya tıkla ve yaz — yapıştırmak da olur — ve tekerlekle kaydır. Bir tıklama artık farenin kendi izinin arkasında beklemiyor. Bunun penceresi de bilgisayarda çok daha büyük: ekranından sayfanın gerektirdiği kadarını kaplar.',
+      },
+      {
+        en: 'Devices: disconnecting several devices at once no longer fails for some of them. A disconnected device now also erases its data when its session had already expired, and a phone checks that the erase really took.',
+        nl: 'Apparaten: meerdere apparaten tegelijk ontkoppelen mislukt niet meer voor een deel ervan. Een ontkoppeld apparaat wist zijn gegevens nu ook als zijn sessie al was verlopen, en een telefoon controleert of het wissen echt is gelukt.',
+        tr: 'Cihazlar: birkaç cihazın bağlantısını aynı anda kesmek artık bazılarında başarısız olmuyor. Bağlantısı kesilen bir cihaz, oturumu çoktan dolmuş olsa da verilerini artık siliyor; telefon da silmenin gerçekten gerçekleştiğini denetliyor.',
+      },
+    ],
+  },
+  {
     version: '5.39.1',
     date: '2026-12-14',
     items: [
