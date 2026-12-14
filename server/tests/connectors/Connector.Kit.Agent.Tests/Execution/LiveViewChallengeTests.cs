@@ -99,9 +99,10 @@ public class LiveViewChallengeTests
         Assert.Equal(0, rig.Control.DiscardedFrames);
     }
 
-    // #734: input that never arrived and a page that did not react looked the same in a run; the note tells them apart
+    // #734: input that never arrived, a page that did not react and a picture that never left looked the same in a run;
+    // the two notes tell them apart
     [Fact]
-    public async Task A_closed_live_view_leaves_a_note_of_what_its_person_s_input_came_to()
+    public async Task A_closed_live_view_leaves_a_note_of_what_its_person_s_input_came_to_and_one_of_what_they_were_shown()
     {
         using var rig = new TestRig(ScriptedAdapter.Wedges());
         await using var context = rig.Context(TestRig.Login(budgetSeconds: 60));
@@ -117,12 +118,19 @@ public class LiveViewChallengeTests
 
         await OneLiveViewAsync(rig, context);
 
-        var note = Assert.Single(context.Notes, n => n.StartsWith("live view:", StringComparison.Ordinal));
+        var note = Assert.Single(context.Notes, n => n.StartsWith("live view: of the person's input", StringComparison.Ordinal));
         Assert.EndsWith(
             "0 press(es), typing no, 0 named key(s), 0 scroll(s), 0 pointer position(s) and 0 passed over; " +
             "0 event(s) the page did not take, 0 batch(es) refused",
             note,
             StringComparison.Ordinal);
+
+        var shown = Assert.Single(context.Notes, n => n.StartsWith("live view: the person was shown", StringComparison.Ordinal));
+        Assert.Matches(
+            @"^live view: the person was shown [1-9]\d* picture\(s\) sent, \d+ unchanged and not sent, " +
+            @"0 withheld while a page loaded, \d+ replaced by a newer one before leaving, 0 the control plane did not take; " +
+            "it ended because the challenge is over$",
+            shown);
     }
 
     // the manifest declares two hosts, the context hands them to the stream, which follows the hop (DUO to DigiD froze it)
