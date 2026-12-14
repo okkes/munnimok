@@ -283,7 +283,7 @@ describe('a mouse and a keyboard on the streamed page (#734)', () => {
     fireEvent.keyDown(surface, { key: 'Escape' });
     fireEvent.keyDown(surface, { key: 'Tab', shiftKey: true });
 
-    await waitFor(() => expect(sent().length).toBe(7));
+    await waitFor(() => expect(sent()).toHaveLength(7));
     expect(sent().map((e) => e.text ?? e.key ?? e.kind)).toEqual(['down', 'up', 'a', '@', 'Tab', 'Enter', 'made-up words']);
     expect(sent().map((e) => e.sequence)).toEqual([1, 2, 3, 4, 5, 6, 7]);
   });
@@ -333,7 +333,7 @@ describe('a mouse and a keyboard on the streamed page (#734)', () => {
     wheel({ deltaY: 3, deltaMode: 1 }, { clientX: 50, clientY: 100 });
     wheel({ deltaY: 40 });
 
-    await waitFor(() => expect(sent().length).toBe(3));
+    await waitFor(() => expect(sent()).toHaveLength(3));
     expect(sent()[0]).toMatchObject({ kind: 'scroll', x: 0.25, y: 0.25, deltaY: 0.25 });
     expect(sent()[1].deltaY).toBeCloseTo(0.12);
     expect(sent()[2]).toMatchObject({ kind: 'scroll', x: 0.5, y: 0.5, deltaY: 0.1 });

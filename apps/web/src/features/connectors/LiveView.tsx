@@ -374,9 +374,9 @@ export function LiveView({
             </p>
           )}
           {refused && (
-            <p className="text-[11px] text-negative" role="status" data-testid="connect-live-refused">
+            <output className="block text-[11px] text-negative" data-testid="connect-live-refused">
               {t('connect.live.refused')}
-            </p>
+            </output>
           )}
         </div>
         {onClose && (
@@ -386,12 +386,12 @@ export function LiveView({
         )}
       </div>
       <div className="flex justify-center">
-        <div
+        <div // NOSONAR(S6847) the picture stands for a whole page, so it takes the pointer and the keys as an application
           ref={surface}
           data-testid="connect-live-surface"
           role="application"
           aria-label={t('connect.live.surface')}
-          tabIndex={0}
+          tabIndex={0} // NOSONAR(S6845) the keyboard reaches the streamed page only through this element's focus
           className={`relative touch-none select-none overflow-hidden rounded-card border bg-bg-2 outline-none ${keysToPage ? 'border-accent ring-2 ring-accent' : 'border-line'}`}
           style={box ? { width: box.width, height: box.height } : { width: '100%', aspectRatio: `${size.width} / ${size.height}` }}
           onPointerDown={onPointer('down')}
