@@ -340,6 +340,71 @@ public sealed class LiveViewSessionTests(ITestOutputHelper output) : IAsyncLifet
         Assert.False(session.Stopped);
     }
 
+    /// #734: the step a shop's script swallowed munni's press on goes to its person; what they then do has to show
+    [Fact]
+    public async Task A_press_the_page_s_script_swallows_leaves_the_picture_following_the_page()
+    {
+        var shop = new MadeUpShop();
+        var (page, control) = await OpenAsync(MadeUpShop.SignIn(), shop);
+
+        await page.FillAsync("#password", "made-up-secret");
+        await page.ClickAsync("#submit");
+        await UntilAsync(() => shop.Beacons >= 9, "the page's own requests after the press");
+        await page.EvaluateAsync("() => { document.querySelector('#password').value = ''; }");
+
+        await using var session = Session(page, control, o => o with { MaxSilence = TimeSpan.FromMinutes(5) });
+        session.Start(CancellationToken.None);
+        await UntilAsync(() => control.Frames.Count >= 1, "the first frame");
+
+        var (x, y) = await CentreOfAsync(page, "#password");
+        List<LiveInput> first =
+        [
+            .. Enumerable.Range(1, 6).Select(n => new LiveInput { Kind = LiveInputKind.Move, X = n / 10d, Y = 0.5, Sequence = n }),
+            new LiveInput { Kind = LiveInputKind.Down, X = x, Y = y, Sequence = 7 },
+            new LiveInput { Kind = LiveInputKind.Up, X = x, Y = y, Sequence = 8 },
+            new LiveInput { Kind = LiveInputKind.Text, Text = "made-up", Sequence = 9 },
+        ];
+        control.SendLiveInput(new LiveInputBatch { Events = first });
+        await UntilAsync(async () => await ValueOfAsync(page, "#password") == "made-up", "the typing to land");
+
+        var (bx, by) = await CentreOfAsync(page, "#submit");
+        control.SendLiveInput(new LiveInputBatch
+        {
+            Events =
+            [
+                new LiveInput { Kind = LiveInputKind.Down, X = bx, Y = by, Sequence = 10 },
+                new LiveInput { Kind = LiveInputKind.Up, X = bx, Y = by, Sequence = 11 },
+            ],
+        });
+        await UntilAsync(() => shop.Beacons >= 18, "the person's own press to reach the page");
+
+        var shown = await QuietCountAsync(control);
+        control.SendLiveInput(new LiveInputBatch
+        {
+            Events =
+            [
+                new LiveInput { Kind = LiveInputKind.Down, X = x, Y = y, Sequence = 12 },
+                new LiveInput { Kind = LiveInputKind.Up, X = x, Y = y, Sequence = 13 },
+                new LiveInput { Kind = LiveInputKind.Text, Text = "-more", Sequence = 14 },
+            ],
+        });
+        await UntilAsync(async () => await ValueOfAsync(page, "#password") == "made-up-more", "the later typing to land");
+        await UntilAsync(() => control.Frames.Count > shown, "the picture that shows the later typing");
+
+        // read once the loops have finished, as the run's note is
+        await session.DisposeAsync();
+        Assert.Equal(
+            "3 press(es), typing yes, 0 named key(s), 0 scroll(s), 4 pointer position(s) and 2 passed over; " +
+            "0 event(s) the page did not take, 0 batch(es) refused",
+            session.InputSummary);
+        Assert.Matches(
+            @"^\d+ picture\(s\) sent, \d+ unchanged and not sent, 0 withheld while a page loaded, " +
+            @"\d+ replaced by a newer one before leaving, 0 the control plane did not take; " +
+            "it ended because the challenge is over$",
+            session.PictureSummary);
+        Assert.StartsWith($"{control.Frames.Count} picture(s) sent, ", session.PictureSummary, StringComparison.Ordinal);
+    }
+
     /// HttpClient.Timeout surfaces as TaskCanceledException, an OperationCanceledException like the shutter's stop signal;
     /// treated as one, a single stalled POST ended the shutter silently and permanently
     [Fact]
@@ -529,7 +594,7 @@ public sealed class LiveViewSessionTests(ITestOutputHelper output) : IAsyncLifet
     }
 
     /// SetContentAsync leaves the page on about:blank, which has no host: the origin latch would refuse to open
-    private async Task<(IPage Page, FakeControlPlane Control)> OpenAsync(string? body = null)
+    private async Task<(IPage Page, FakeControlPlane Control)> OpenAsync(string? body = null, MadeUpShop? shop = null)
     {
         var context = await _browser!.NewContextAsync(new BrowserNewContextOptions
         {
@@ -538,14 +603,66 @@ public sealed class LiveViewSessionTests(ITestOutputHelper output) : IAsyncLifet
         });
 
         var page = await context.NewPageAsync();
-        await page.RouteAsync("**/*", route => route.FulfillAsync(new RouteFulfillOptions
+        await page.RouteAsync("**/*", async route =>
         {
-            ContentType = "text/html",
-            Body = body ?? LiveFrameTests.LoginForm(),
-        }));
+            if (shop is not null && await shop.TakesAsync(route)) return;
+
+            await route.FulfillAsync(new RouteFulfillOptions
+            {
+                ContentType = "text/html",
+                Body = body ?? LiveFrameTests.LoginForm(),
+            });
+        });
 
         await page.GotoAsync(LoginUrl);
         return (page, new FakeControlPlane());
+    }
+
+    /// a sign-in step of nobody's shop: the page's script swallows the press and only reports home
+    private sealed class MadeUpShop
+    {
+        private int _beacons;
+
+        public int Beacons => Volatile.Read(ref _beacons);
+
+        public async Task<bool> TakesAsync(IRoute route)
+        {
+            if (new Uri(route.Request.Url).AbsolutePath != "/beacon") return false;
+
+            Interlocked.Increment(ref _beacons);
+            await route.FulfillAsync(new RouteFulfillOptions { Status = 204 });
+            return true;
+        }
+
+        public static string SignIn() =>
+            "<!doctype html><html><body style='margin:0;background:#ffffff;font:16px sans-serif'>"
+            + "<h1 style='margin:24px 16px'>Inloggen</h1>"
+            + "<form id='sign-in' method='post' action='/sign-in'>"
+            + "<input id='password' name='password' type='password' placeholder='Wachtwoord' "
+            + "style='display:block;margin:8px 16px;width:calc(100% - 32px);height:48px;font-size:16px' />"
+            + "<button id='submit' style='margin:16px;width:calc(100% - 32px);height:48px'>Inloggen</button>"
+            + "</form>"
+            + "<script>document.getElementById('sign-in').addEventListener('submit', (e) => { e.preventDefault(); "
+            + "for (let n = 0; n < 9; n++) fetch('/beacon?n=' + n); });</script>"
+            + "</body></html>";
+    }
+
+    /// the count once nothing is on its way any more: a picture taken before the moment under test must not pass for one after
+    private static async Task<int> QuietCountAsync(FakeControlPlane control)
+    {
+        var count = control.Frames.Count;
+        var quietSince = DateTimeOffset.UtcNow;
+
+        while (DateTimeOffset.UtcNow - quietSince < TimeSpan.FromMilliseconds(600))
+        {
+            await Task.Delay(50);
+            if (control.Frames.Count == count) continue;
+
+            count = control.Frames.Count;
+            quietSince = DateTimeOffset.UtcNow;
+        }
+
+        return count;
     }
 
     private static async Task<(double X, double Y)> CentreOfAsync(IPage page, string selector)
