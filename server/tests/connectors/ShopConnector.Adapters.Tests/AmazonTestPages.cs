@@ -448,6 +448,12 @@ internal sealed class AmazonHtmlPage : ILoginPage
     public void SignIn() =>
         Open(AmazonStubPage.OrderList, "<html><body><div class=\"your-orders-content-container\"></div></body></html>");
 
+    /// the person's own hand in the live view: it types where munni's fill would, and is not listed as a fill of munni's
+    public void TypedByThePerson(string selector, string value)
+    {
+        if (HtmlQuery.First(_document, selector) is { } field) _values[field] = value;
+    }
+
     public string? ValueOf(string selector) =>
         HtmlQuery.First(_document, selector) is { } node && _values.TryGetValue(node, out var value) ? value : null;
 
@@ -521,6 +527,7 @@ internal sealed class AmazonHtmlPage : ILoginPage
     /// what PageControls.Script answers in a browser, read off the markup: the typed values stay in _values
     public Task<string?> ControlsAsync(CancellationToken ct)
     {
+        Tick();
         var drawn = _document.Elements().Where(node => IsControl(node) && IsDrawn(node)).ToList();
         var controls = drawn.Take(PageControls.Cap).Select(Control).ToList();
 
