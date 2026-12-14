@@ -72,6 +72,8 @@ internal sealed class LiveViewSession : IAsyncDisposable
     private readonly LiveViewMeter _meter;
     private readonly HashSet<string> _origins;
 
+    private readonly LiveInputLedger _ledger = new();
+
     // bounded at one so a burst cannot bank wake-ups that fire after the page went still
     private readonly SemaphoreSlim _nudge = new(0, 1);
 
@@ -125,6 +127,9 @@ internal sealed class LiveViewSession : IAsyncDisposable
 
     // written by the picture loop, read once the loops have finished
     public long FramesPosted { get; private set; }
+
+    // for the run's notes: a view whose person saw nothing happen is told apart from one whose input never came
+    public string InputSummary => _ledger.Describe();
 
     public void Start(CancellationToken ct)
     {
@@ -412,15 +417,20 @@ internal sealed class LiveViewSession : IAsyncDisposable
                     continue;
                 }
 
-                if (!Accepts(batch, inbox)) continue;
+                if (!Accepts(batch, inbox))
+                {
+                    _ledger.RefusedBatches++;
+                    continue;
+                }
 
                 var size = Volatile.Read(ref _frameSize);
                 var frame = ((int)(size >> 32), (int)(size & 0xFFFFFFFF));
 
                 var dispatched = await LiveInputReplay
-                    .ReplayAsync(batch.Events, frame, _surface, _logger, ct, _options.Navigation).ConfigureAwait(false);
+                    .ReplayAsync(batch.Events, frame, _surface, _logger, ct, _options.Navigation, _ledger).ConfigureAwait(false);
 
                 if (dispatched > 0) Nudge(batch.Events.Any(e => e.Kind is LiveInputKind.Move or LiveInputKind.Scroll));
+                else _ledger.RefusedBatches++;
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

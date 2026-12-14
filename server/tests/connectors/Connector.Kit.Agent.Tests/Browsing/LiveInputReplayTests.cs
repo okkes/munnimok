@@ -250,8 +250,77 @@ public class LiveInputReplayTests
             surface.Trace);
     }
 
-    private static Task<int> ReplayAsync(ILiveSurface surface, IReadOnlyList<LiveInput> events) =>
-        LiveInputReplay.ReplayAsync(events, Frame, surface, NullLogger.Instance, CancellationToken.None);
+    /// #734: a page takes one pointer position a frame, and a click waited behind every position the pointer had already left
+    [Fact]
+    public async Task A_resting_pointer_s_long_run_keeps_its_ends_and_two_between_and_the_click_behind_it_lands()
+    {
+        var surface = new RecordingLiveSurface();
+        var ledger = new LiveInputLedger();
+
+        var dispatched = await ReplayAsync(surface, [.. Run(61), Down(0.9, 0.5), Up(0.9, 0.5)], ledger);
+
+        Assert.Equal(LiveInputReplay.HoverKept + 2, dispatched);
+        Assert.Equal([0d, 78d, 156d, 234d], surface.Moves.Take(LiveInputReplay.HoverKept).Select(m => Math.Round(m.X)));
+        Assert.Equal(["move 351,422", "down", "move 351,422", "up"], surface.Trace.Skip(LiveInputReplay.HoverKept));
+        Assert.Equal(57, ledger.PassedOver);
+        Assert.Equal(4, ledger.Positions);
+        Assert.False(ledger.Held);
+    }
+
+    /// a drag's path IS the gesture (a slider puzzle), and its press may have come a poll earlier
+    [Fact]
+    public async Task A_drag_keeps_every_position_also_when_its_press_came_in_an_earlier_batch()
+    {
+        var surface = new RecordingLiveSurface();
+        var ledger = new LiveInputLedger();
+
+        await ReplayAsync(surface, [Down(0, 0.5)], ledger);
+        Assert.True(ledger.Held);
+        var dispatched = await ReplayAsync(surface, [.. Run(30), Up(0.3, 0.5)], ledger);
+
+        Assert.Equal(31, dispatched);
+        Assert.Equal(0, ledger.PassedOver);
+        Assert.False(ledger.Held);
+
+        // released, the same path is a resting pointer again
+        await ReplayAsync(surface, Run(30), ledger);
+        Assert.Equal(30 - LiveInputReplay.HoverKept, ledger.PassedOver);
+    }
+
+    [Fact]
+    public void Each_resting_run_is_thinned_by_itself_and_a_short_one_is_left_alone()
+    {
+        LiveInput[] events =
+        [
+            .. Run(6), Key(LiveKey.Tab), .. Run(3), Down(0.5, 0.5), .. Run(6), Up(0.5, 0.5), .. Run(5),
+        ];
+
+        var passedOver = LiveInputReplay.PassedOver(events, held: false);
+
+        // six keep four, three stay, the drag's six stay, five keep four
+        Assert.Equal([1, 4, 20], Enumerable.Range(0, events.Length).Where(i => passedOver[i]));
+    }
+
+    [Fact]
+    public async Task The_ledger_counts_what_reached_the_page_and_what_did_not_and_only_says_whether_anything_was_typed()
+    {
+        var surface = new RecordingLiveSurface { FailOn = "scroll" };
+        var ledger = new LiveInputLedger();
+
+        await ReplayAsync(surface, [Down(0.5, 0.5), Up(0.5, 0.5), Text("made-up"), Key(LiveKey.Enter)], ledger);
+        await ReplayAsync(surface, [Scroll(0.5, 0.5, deltaY: 0.1), Move(0.1, 0.1)], ledger);
+
+        Assert.Equal(
+            "1 press(es), typing yes, 1 named key(s), 0 scroll(s), 0 pointer position(s) and 0 passed over; " +
+            "2 event(s) the page did not take, 0 batch(es) refused",
+            ledger.Describe());
+    }
+
+    private static Task<int> ReplayAsync(ILiveSurface surface, IReadOnlyList<LiveInput> events, LiveInputLedger? ledger = null) =>
+        LiveInputReplay.ReplayAsync(events, Frame, surface, NullLogger.Instance, CancellationToken.None, ledger: ledger);
+
+    private static List<LiveInput> Run(int positions) =>
+        [.. Enumerable.Range(0, positions).Select(n => Move(n / 100d, 0.5))];
 
     private static LiveInput Move(double x, double y) => new() { Kind = LiveInputKind.Move, X = x, Y = y };
 

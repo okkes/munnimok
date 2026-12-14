@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLang } from '@/i18n';
+import { reportWarning } from '@/lib/report';
 import { useLgViewport } from '@/lib/viewport';
 import { IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
@@ -23,7 +24,20 @@ const STREAM_REOPEN_MS = 300;
 const MIN_POLL_GAP_MS = 60;
 const FLUSH_MS = 80;
 const MOVE_GAP_MS = 40;
+// a resting pointer, no button held: only where it stops matters, and a page that works on every move falls behind a mouse
+const HOVER_GAP_MS = 120;
 const BATCH_MAX = 64;
+/** a request for input that has not come back in this long no longer holds the next one */
+const POST_PATIENCE_MS = 8_000;
+/** a wheel that reports lines: one line in pixels */
+const WHEEL_LINE_PX = 16;
+// the keys a streamed page takes by name. Escape is left to the dialog, which it closes
+const PAGE_KEYS = new Set(['Backspace', 'Delete', 'Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
+
+const printable = (text: string): string => [...text].filter((ch) => ch >= ' ' && ch !== '\u007f').join('');
+
+// a wheel that names no place scrolls the middle of the page: the page's side moves the pointer to wherever a scroll says
+const unit = (value: number): number => (Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0.5);
 /** the gaps between the head line, the frame and the bar, plus the sheet scroller's own bottom padding */
 const CHROME_PX = 8 + 8 + 24;
 
@@ -93,6 +107,8 @@ export function LiveView({
   const [origin, setOrigin] = useState<string | undefined>(undefined);
   const [text, setText] = useState('');
   const [box, setBox] = useState<{ width: number; height: number } | null>(null);
+  const [keysToPage, setKeysToPage] = useState(false);
+  const [refused, setRefused] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const head = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
@@ -100,6 +116,9 @@ export function LiveView({
   const sequence = useRef(0);
   const inputSequence = useRef(0);
   const queue = useRef<LiveInputEvent[]>([]);
+  const hoverTail = useRef(false);
+  const postingSince = useRef(0);
+  const reported = useRef(false);
   const lastMove = useRef(0);
   const downAt = useRef<{ x: number; y: number } | null>(null);
   const over = useRef(false);
@@ -200,10 +219,26 @@ export function LiveView({
   useEffect(() => {
     const timer = setInterval(() => {
       if (queue.current.length === 0 || over.current) return;
+      // one request at a time: two in flight can land in the other order, and the page's side drops what arrives late
+      if (postingSince.current && Date.now() - postingSince.current < POST_PATIENCE_MS) return;
       const batch = queue.current.splice(0, BATCH_MAX);
-      void connectorApi.liveInput(provider, sessionId, challengeId, batch).catch((err: unknown) => {
-        if (liveViewOver(err)) finish();
-      });
+      const started = Date.now();
+      postingSince.current = started;
+      connectorApi
+        .liveInput(provider, sessionId, challengeId, batch)
+        .then(
+          () => setRefused(false),
+          (err: unknown) => {
+            if (liveViewOver(err)) return finish();
+            setRefused(true);
+            if (reported.current) return;
+            reported.current = true;
+            reportWarning('live-input', 'input for a streamed page was not taken', { provider, status: (err as { status?: number } | null)?.status ?? null });
+          },
+        )
+        .finally(() => {
+          if (postingSince.current === started) postingSince.current = 0;
+        });
     }, FLUSH_MS);
     return () => clearInterval(timer);
   }, [provider, sessionId, challengeId, finish]);
@@ -241,9 +276,13 @@ export function LiveView({
     };
   }, [measure, desktop]);
 
-  const push = (event: Omit<LiveInputEvent, 'sequence'>) => {
+  const push = (event: Omit<LiveInputEvent, 'sequence'>, hover = false) => {
     inputSequence.current += 1;
-    queue.current.push({ ...event, sequence: inputSequence.current });
+    const next = { ...event, sequence: inputSequence.current };
+    // a resting position still waiting to go out is replaced by the newer one
+    if (hover && hoverTail.current && queue.current.length > 0) queue.current[queue.current.length - 1] = next;
+    else queue.current.push(next);
+    hoverTail.current = hover;
   };
 
   const pointAt = (e: React.PointerEvent): { x: number; y: number } | null => {
@@ -256,10 +295,11 @@ export function LiveView({
   };
 
   const onPointer = (kind: 'down' | 'up' | 'move') => (e: React.PointerEvent) => {
+    const hover = kind === 'move' && e.buttons === 0;
     if (kind === 'move') {
-      if (e.buttons === 0 && e.pointerType !== 'mouse') return;
+      if (hover && e.pointerType !== 'mouse') return;
       const now = Date.now();
-      if (now - lastMove.current < MOVE_GAP_MS) return;
+      if (now - lastMove.current < (hover ? HOVER_GAP_MS : MOVE_GAP_MS)) return;
       lastMove.current = now;
     }
     let point = pointAt(e);
@@ -267,11 +307,45 @@ export function LiveView({
     // the default would move focus off the text field and close the
     // keyboard mid-tap, shifting the frame under the finger
     e.preventDefault();
+    // a keyboard types where its person clicked, which is the page in the picture; a finger keeps the bar and its keyboard
+    if (kind === 'down' && e.pointerType !== 'touch') surface.current?.focus({ preventScroll: true });
     if (kind === 'down') downAt.current = point;
     // a tap is one down and one up at ONE point: the finger's wobble, or
     // the frame moving under it, must not reach the party's page as a drag
     if (kind === 'up' && downAt.current && isTap(downAt.current, point)) point = downAt.current;
-    push({ kind, ...point });
+    push({ kind, ...point }, hover);
+  };
+
+  const onWheel = (e: React.WheelEvent) => {
+    const rect = surface.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0 || rect.height === 0) return;
+    // the wire carries a share of the view; a wheel reports pixels, lines or pages
+    let pixels = e.deltaY;
+    if (e.deltaMode === 1) pixels = e.deltaY * WHEEL_LINE_PX;
+    if (e.deltaMode === 2) pixels = e.deltaY * rect.height;
+    push({ kind: 'scroll', x: unit((e.clientX - rect.left) / rect.width), y: unit((e.clientY - rect.top) / rect.height), deltaY: pixels / rect.height });
+  };
+
+  const onKey = (e: React.KeyboardEvent) => {
+    // the browser's own shortcuts stay its own; AltGr reads as Ctrl+Alt and is how "@" is typed on many keyboards
+    if (e.metaKey || (e.ctrlKey && !e.getModifierState('AltGraph'))) return;
+    // Shift+Tab is the keyboard's way back out of the page
+    if (e.key === 'Tab' && e.shiftKey) return;
+    if (PAGE_KEYS.has(e.key)) {
+      e.preventDefault();
+      push({ kind: 'key', key: e.key });
+      return;
+    }
+    if (e.key.length !== 1) return;
+    e.preventDefault();
+    push({ kind: 'text', text: e.key });
+  };
+
+  const onPaste = (e: React.ClipboardEvent) => {
+    const pasted = printable(e.clipboardData.getData('text'));
+    if (!pasted) return;
+    e.preventDefault();
+    push({ kind: 'text', text: pasted.slice(0, 256) });
   };
 
   const sendText = () => {
@@ -294,6 +368,16 @@ export function LiveView({
               {t('connect.live.origin', { origin })}
             </p>
           )}
+          {desktop && !refused && (
+            <p className="truncate text-[11px] text-ink-4" data-testid="connect-live-keys">
+              {t(keysToPage ? 'connect.live.keys.on' : 'connect.live.keys.click')}
+            </p>
+          )}
+          {refused && (
+            <p className="text-[11px] text-negative" role="status" data-testid="connect-live-refused">
+              {t('connect.live.refused')}
+            </p>
+          )}
         </div>
         {onClose && (
           <IconButton label={t('connect.live.close')} testId="connect-live-close" onClick={onClose}>
@@ -305,12 +389,19 @@ export function LiveView({
         <div
           ref={surface}
           data-testid="connect-live-surface"
-          className="relative touch-none select-none overflow-hidden rounded-card border border-line bg-bg-2"
+          role="application"
+          aria-label={t('connect.live.surface')}
+          tabIndex={0}
+          className={`relative touch-none select-none overflow-hidden rounded-card border bg-bg-2 outline-none ${keysToPage ? 'border-accent ring-2 ring-accent' : 'border-line'}`}
           style={box ? { width: box.width, height: box.height } : { width: '100%', aspectRatio: `${size.width} / ${size.height}` }}
           onPointerDown={onPointer('down')}
           onPointerUp={onPointer('up')}
           onPointerMove={onPointer('move')}
-          onWheel={(e) => push({ kind: 'scroll', deltaY: e.deltaY })}
+          onWheel={onWheel}
+          onKeyDown={onKey}
+          onPaste={onPaste}
+          onFocus={() => setKeysToPage(true)}
+          onBlur={() => setKeysToPage(false)}
         >
           {frameUrl ? (
             <img src={frameUrl} alt="" className="h-full w-full object-contain" draggable={false} />
