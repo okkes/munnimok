@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { LangProvider } from '@/i18n';
 // harness registers RTL cleanup between tests
 import '@/test/harness';
-import { PRESS_FRESH_MS, Sheet, leaveGhost, openingPoint, panelAwayTransform, sheetLibAvoidsKeyboard } from './Sheet';
+import { PRESS_FRESH_MS, Sheet, leaveGhost, openingPoint, panelAwayTransform, sheetLibAvoidsKeyboard, windowDialogBox } from './Sheet';
 
 const stubDesktop = () => {
   const original = window.matchMedia;
@@ -58,6 +58,29 @@ describe('desktop dialog', () => {
     } finally {
       restore();
     }
+  });
+
+  it('#734: a streamed page takes the window, as wide as its shape needs and no taller than its width allows', () => {
+    localStorage.setItem('munni_lang', 'en');
+    const restore = stubDesktop();
+    try {
+      const dialog = dialogFor(
+        <Sheet open onOpenChange={() => undefined} title="t" size="full" fitWindow={{ aspect: 16 / 9 }}>
+          <div />
+        </Sheet>,
+      );
+      expect(dialog.hasAttribute('data-window')).toBe(true);
+      // the fixed widths of every other dialog would cap it
+      expect(dialog.className).not.toContain('w-[480px]');
+    } finally {
+      restore();
+    }
+    const desktopPage = windowDialogBox(16 / 9);
+    expect(desktopPage.width).toMatch(/^clamp\(480px, calc\(\(94dvh - \d+px\) \* 1\.7778 \+ 40px\), calc\(100vw - 48px\)\)$/);
+    expect(desktopPage.height).toMatch(/^min\(94dvh, calc\(\(100vw - 88px\) \/ 1\.7778 \+ \d+px\)\)$/);
+    // a shape nobody can draw falls back to a square
+    expect(windowDialogBox(Number.NaN).width).toContain('* 1.0000');
+    expect(windowDialogBox(0).height).toContain('/ 1.0000');
   });
 
   it('#389/#390: a pinned footer keeps the rounded bottom corners — the dialog clips what it holds', () => {
