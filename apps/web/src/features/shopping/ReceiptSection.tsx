@@ -11,7 +11,7 @@ import { useAttachableReceipts } from '@/application/connections';
 import { useReceiptConverter } from '@/application/receiptMatching';
 import { useSpaceTransactions } from '@/application/transactions';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
-import { picksSpread, picksStand, receiptLines, suggestedPicks, txMoneyOf } from '@/domain/receiptCats';
+import { leftoverCat, picksSpread, picksStand, receiptLines, suggestedPicks, txMoneyOf } from '@/domain/receiptCats';
 import { foreignTotal } from '@/domain/storeReceipts';
 import { useCategories } from '@/features/categories/useCategories';
 import { partyName } from '@/features/connectors/logos';
@@ -177,7 +177,7 @@ export function ReceiptSection({
   const applyPicks = (picks: ReceiptPick[]) => {
     if (!entry?.linkId || !onCategorise) return;
     void receiptOps.setPicks(entry.linkId, tx.id, picks);
-    onCategorise(picksSpread(picks, money.netCents, money.restCatId));
+    onCategorise(picksSpread(picks, money.netCents, leftoverCat(picks, cats)));
     // #648: using a photo's lines is the person saying the reading is right — with that standing order the photo goes
     if (photoGoes(entry.data, receiptOps)) void receiptOps.removePhoto(entry.data);
   };
@@ -278,7 +278,6 @@ export function ReceiptSection({
         currency={tx.currency}
         netCents={money.netCents}
         settledCents={money.settledCents}
-        restCatId={money.restCatId}
         initial={standingPicks}
         suggestions={suggestions}
         onApply={applyPicks}

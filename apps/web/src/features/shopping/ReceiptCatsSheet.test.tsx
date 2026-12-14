@@ -34,7 +34,6 @@ function open(props: Partial<Parameters<typeof ReceiptCatsSheet>[0]> = {}) {
       items={ITEMS}
       currency="EUR"
       netCents={10_000}
-      restCatId="uncategorized"
       initial={[]}
       suggestions={new Map()}
       onApply={onApply}
@@ -81,6 +80,8 @@ describe('categorise by receipt', () => {
     expect(screen.getByTestId('receiptcats-left').getAttribute('data-state')).toBe('open');
     expect((screen.getByTestId('receiptcats-apply') as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId('receiptcats-hint')).toBeTruthy();
+    // where the rest goes depends on the lines filed: before any, it is not said
+    expect(screen.queryByTestId('receiptcats-rest')).toBeNull();
     expect(text('receiptcats-nocat-0')).toBe('No category yet');
 
     fireEvent.click(screen.getByTestId('receiptcats-tick-0'));
@@ -95,11 +96,22 @@ describe('categorise by receipt', () => {
     expect(text('receiptcats-placed')).toMatch(/€[1-9]/);
     expect(text('receiptcats-placed')).toContain('50.00');
     expect(text('receiptcats-left')).toBe('€50.00 left');
-    expect(text('receiptcats-rest')).toContain('Uncategorized');
+    // the lines share one main: the rest joins its Other, which reads as the main (#711)
+    expect(screen.getByTestId('receiptcats-rest').getAttribute('data-cat')).toBe('groceries');
+    expect(text('receiptcats-rest')).toBe('What is left goes under Groceries.');
+
+    // a line of another main: the rest is the person's to say on the transaction
+    fireEvent.click(screen.getByTestId('receiptcats-tick-2'));
+    picker.next = 'sweets';
+    fireEvent.click(screen.getByTestId('receiptcats-categorise'));
+    fireEvent.click(screen.getByTestId('picker-pick'));
+    expect(screen.getByTestId('receiptcats-rest').getAttribute('data-cat')).toBe('uncategorized');
+    expect(text('receiptcats-rest')).toBe('What is left goes under Uncategorized — give it a category on the transaction afterwards.');
     fireEvent.click(screen.getByTestId('receiptcats-apply'));
     expect(onApply).toHaveBeenCalledWith([
       { line: 0, catId: 'groceries', amountCents: 2727 },
       { line: 1, catId: 'groceries', amountCents: 2273 },
+      { line: 2, catId: 'sweets', amountCents: 4091 },
     ]);
   });
 
@@ -112,7 +124,6 @@ describe('categorise by receipt', () => {
     expect(change().disabled).toBe(true);
     expect(text('receiptcats-count')).toBe('0 of 4 selected');
     expect(text('receiptcats-apply')).toContain('Apply to transaction · ');
-    expect(text('receiptcats-draft')).toBe('Your changes stay here until you apply them.');
 
     // the line's name ticks it as its box does; the footer stays Apply with lines ticked
     fireEvent.click(screen.getByTestId('receiptcats-name-2'));
@@ -149,76 +160,99 @@ describe('categorise by receipt', () => {
     expect(onApply.mock.calls[0][0].reduce((sum, pick) => sum + pick.amountCents, 0)).toBe(10_000);
   });
 
-  it('a line’s value is the person’s to choose — after discount, as printed, typed, or what is left — and lines never claim more than the transaction holds', async () => {
-    // €100 paid, €75 paid back by friends: €25 is left to file (the ticket's example)
-    open({ netCents: 2500, settledCents: 7500, initial: [{ line: 0, catId: 'groceries', amountCents: 2727 }] });
+  it('#718: a receipt over the transaction lowers its cheapest line; one used up is scratched — out of the count, the ticks and the picks — and the next cheapest gives the rest', async () => {
+    open({ netCents: 9500 });
     await screen.findByTestId('receiptcats-sheet');
-    expect(text('receiptcats-settled')).toMatch(/75\.00 .*paid back.*25\.00/);
-    expect(screen.getByTestId('receiptcats-left').getAttribute('data-over')).toBe('true');
-    expect(screen.getByTestId('receiptcats-left').getAttribute('data-state')).toBe('over');
-    expect(text('receiptcats-left')).toBe('€2.27 too much');
-    expect(text('receiptcats-over')).toContain('2.27');
-    expect(screen.queryByTestId('receiptcats-rest')).toBeNull();
-    expect((screen.getByTestId('receiptcats-apply') as HTMLButtonElement).disabled).toBe(true);
+    // the gift card, at €9.09 the cheapest line, gives the €5.00
+    expect(screen.getByTestId('receiptcats-line-3').getAttribute('data-lowered')).toBe('true');
+    expect(text('receiptcats-amount-3')).toBe('€4.09');
+    expect(text('receiptcats-was-3')).toBe('€9.09');
+    expect(screen.getByTestId('receiptcats-line-0').getAttribute('data-lowered')).toBeNull();
+    expect(screen.queryByTestId('receiptcats-was-0')).toBeNull();
+    expect(text('receiptcats-lowered')).toBe('The receipt adds up to €5.00 more than the transaction, so its cheapest lines were lowered to fit.');
 
-    fireEvent.click(screen.getByTestId('receiptcats-amount-0'));
-    expect(text('receiptcats-fill-0')).toContain('25.00');
-    fireEvent.click(screen.getByTestId('receiptcats-fill-0'));
-    expect(text('receiptcats-amount-0')).toContain('25.00');
+    cleanup();
+    const onApply = open({ netCents: 8000, suggestions: new Map([[3, 'sweets']]) });
+    await screen.findByTestId('receiptcats-sheet');
+    const giftCard = screen.getByTestId('receiptcats-line-3');
+    expect(giftCard.getAttribute('data-scratched')).toBe('true');
+    expect(giftCard.getAttribute('data-lowered')).toBeNull();
+    expect(screen.getByTestId('receiptcats-amount-3').tagName).toBe('S');
+    expect(text('receiptcats-amount-3')).toBe('€9.09');
+    expect((screen.getByTestId('receiptcats-tick-3') as HTMLInputElement).disabled).toBe(true);
+    expect(screen.queryByTestId('receiptcats-suggest-3')).toBeNull();
+    expect(screen.queryByTestId('receiptcats-suggest-all')).toBeNull();
+    // the ice cream, next cheapest, gives what the gift card could not
+    expect(text('receiptcats-amount-1')).toBe('€11.82');
+    expect(text('receiptcats-was-1')).toBe('€22.73');
+    expect(text('receiptcats-lowered')).toContain('€20.00');
+    expect(text('receiptcats-count')).toBe('0 of 3 selected');
+
+    fireEvent.click(screen.getByTestId('receiptcats-select-open'));
+    expect(text('receiptcats-count')).toBe('3 of 3 selected');
+    expect((screen.getByTestId('receiptcats-tick-3') as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(screen.getByTestId('receiptcats-categorise'));
+    fireEvent.click(screen.getByTestId('picker-pick'));
     expect(text('receiptcats-left')).toBe('Fully categorised');
-    expect(screen.getByTestId('receiptcats-left').getAttribute('data-state')).toBe('done');
-    expect(screen.getByTestId('receiptcats-left').getAttribute('data-over')).toBeNull();
-    expect(screen.queryByTestId('receiptcats-over')).toBeNull();
-    expect(screen.queryByTestId('receiptcats-rest')).toBeNull();
-    expect((screen.getByTestId('receiptcats-apply') as HTMLButtonElement).disabled).toBe(false);
-
-    fireEvent.click(screen.getByTestId('receiptcats-printed-0'));
-    expect(text('receiptcats-amount-0')).toContain('30.00');
-    expect(screen.getByTestId('receiptcats-over')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('receiptcats-paid-0'));
-    expect(text('receiptcats-amount-0')).toContain('27.27');
-
-    fireEvent.change(screen.getByTestId('receiptcats-typed-0'), { target: { value: '12,50' } });
-    expect(text('receiptcats-amount-0')).toContain('12.50');
-    expect(text('receiptcats-left')).toContain('12.50');
-    fireEvent.change(screen.getByTestId('receiptcats-typed-0'), { target: { value: 'x' } });
-    expect(text('receiptcats-amount-0')).toContain('12.50');
-    fireEvent.click(screen.getByTestId('receiptcats-amount-0'));
-    expect(screen.queryByTestId('receiptcats-values-0')).toBeNull();
+    expect(text('receiptcats-placed')).toBe('€80.00');
+    fireEvent.click(screen.getByTestId('receiptcats-apply'));
+    expect(onApply).toHaveBeenCalledWith([
+      { line: 0, catId: 'groceries', amountCents: 2727 },
+      { line: 1, catId: 'groceries', amountCents: 1182 },
+      { line: 2, catId: 'groceries', amountCents: 4091 },
+    ]);
   });
 
-  it('a suggestion is one tap, all of them one more; a category comes off again; every open line can be selected at once', async () => {
+  it('#718: a transaction partly paid back files every line’s share of what is yours; stored picks give the lines their categories, never their amounts', async () => {
+    // €100 paid, €75 paid back by friends: €25 is left to file
+    const onApply = open({ netCents: 2500, settledCents: 7500, initial: [{ line: 0, catId: 'groceries', amountCents: 2727 }] });
+    await screen.findByTestId('receiptcats-sheet');
+    expect(text('receiptcats-settled')).toMatch(/75\.00 .*paid back.*25\.00.*your share/);
+    expect(screen.queryByTestId('receiptcats-lowered')).toBeNull();
+    expect(text('receiptcats-cat-0')).toBe('Groceries');
+    expect(text('receiptcats-amount-0')).toBe('€6.82');
+    expect(text('receiptcats-was-0')).toBe('€27.27');
+    expect(screen.getByTestId('receiptcats-line-3').getAttribute('data-lowered')).toBe('true');
+    expect(text('receiptcats-placed')).toBe('€6.82');
+
+    fireEvent.click(screen.getByTestId('receiptcats-select-open'));
+    fireEvent.click(screen.getByTestId('receiptcats-categorise'));
+    fireEvent.click(screen.getByTestId('picker-pick'));
+    expect(text('receiptcats-left')).toBe('Fully categorised');
+    expect(screen.getByTestId('receiptcats-left').getAttribute('data-state')).toBe('done');
+    expect(screen.queryByTestId('receiptcats-rest')).toBeNull();
+    fireEvent.click(screen.getByTestId('receiptcats-apply'));
+    expect(onApply.mock.calls[0][0].map((pick) => pick.amountCents)).toEqual([682, 568, 1023, 227]);
+  });
+
+  it('a suggestion is one tap, all of them one more; a filed line takes another category through Change category; every open line can be selected at once', async () => {
     const onApply = open({ suggestions: new Map([[0, 'groceries'], [2, 'sweets']]) });
     await screen.findByTestId('receiptcats-sheet');
     expect(text('receiptcats-suggest-0')).toBe('Suggested: Groceries');
-    fireEvent.click(screen.getByTestId('receiptcats-suggest-0'));
-    expect(text('receiptcats-cat-0')).toBe('Groceries');
-    expect(text('receiptcats-suggest-all')).toBe('Use the suggestions (1)');
-    fireEvent.click(screen.getByTestId('receiptcats-suggest-all'));
-    expect(text('receiptcats-cat-2')).toBe('Eating out › Treats');
-    expect(screen.queryByTestId('receiptcats-suggest-all')).toBeNull();
-
-    fireEvent.click(screen.getByTestId('receiptcats-clear-0'));
-    expect(screen.queryByTestId('receiptcats-cat-0')).toBeNull();
-    expect(screen.getByTestId('receiptcats-suggest-0')).toBeTruthy();
+    expect(text('receiptcats-suggest-all')).toBe('Use the suggestions (2)');
 
     // #648: with lines ticked, the suggestions are taken for those alone
-    fireEvent.click(screen.getByTestId('receiptcats-clear-2'));
-    expect(text('receiptcats-suggest-all')).toBe('Use the suggestions (2)');
     fireEvent.click(screen.getByTestId('receiptcats-tick-2'));
     expect(text('receiptcats-suggest-all')).toBe('Use the suggestions for the ticked lines (1)');
     fireEvent.click(screen.getByTestId('receiptcats-suggest-all'));
     expect(text('receiptcats-cat-2')).toBe('Eating out › Treats');
     expect(screen.queryByTestId('receiptcats-cat-0')).toBeNull();
     expect((screen.getByTestId('receiptcats-tick-2') as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(screen.getByTestId('receiptcats-suggest-0'));
+    expect(text('receiptcats-cat-0')).toBe('Groceries');
+    expect(screen.queryByTestId('receiptcats-suggest-all')).toBeNull();
 
     fireEvent.click(screen.getByTestId('receiptcats-select-open'));
-    expect(text('receiptcats-count')).toBe('3 of 4 selected');
+    expect(text('receiptcats-count')).toBe('2 of 4 selected');
     fireEvent.click(screen.getByTestId('receiptcats-tick-3'));
+    fireEvent.click(screen.getByTestId('receiptcats-tick-0'));
     expect(text('receiptcats-count')).toBe('2 of 4 selected');
     picker.next = 'coffee';
     fireEvent.click(screen.getByTestId('receiptcats-categorise'));
     fireEvent.click(screen.getByTestId('picker-pick'));
+    expect(text('receiptcats-cat-0')).toBe('Eating out › Coffee & Cafés');
+    // coffee and treats are both eating out: the rest joins its Other
+    expect(screen.getByTestId('receiptcats-rest').getAttribute('data-cat')).toBe('consumptionOther');
     fireEvent.click(screen.getByTestId('receiptcats-apply'));
     expect(onApply).toHaveBeenCalledWith([
       { line: 0, catId: 'coffee', amountCents: 2727 },
@@ -237,27 +271,42 @@ describe('categorise by receipt', () => {
     fireEvent.click(screen.getByTestId('picker-pick'));
     expect(text('receiptcats-placed')).toContain('117.00');
     expect(text('receiptcats-left')).toBe('Fully categorised');
-    fireEvent.click(screen.getByTestId('receiptcats-amount-0'));
-    expect(text('receiptcats-printed-0')).toContain('35.10');
+    expect(screen.queryByTestId('receiptcats-lowered')).toBeNull();
     fireEvent.click(screen.getByTestId('receiptcats-apply'));
     expect(onApply.mock.calls[0][0].reduce((sum, pick) => sum + pick.amountCents, 0)).toBe(11_700);
   });
 
-  it('it reopens on the picks the transaction stands on; a line worth nothing is left out of them; a receipt without paid lines says so', async () => {
-    const onApply = open({
+  it('it reopens on the categories the transaction stands on, each line at its own amount; a line worth nothing is left out of the picks; a receipt without paid lines says so', async () => {
+    open({
       initial: [
         { line: 0, catId: 'groceries', amountCents: 1000 },
         { line: 3, catId: 'sweets', amountCents: 909 },
       ],
     });
     await screen.findByTestId('receiptcats-sheet');
-    expect(text('receiptcats-amount-0')).toContain('10.00');
+    expect(text('receiptcats-amount-0')).toBe('€27.27');
+    expect(text('receiptcats-cat-0')).toBe('Groceries');
     expect(text('receiptcats-cat-3')).toBe('Eating out › Treats');
-    expect(text('receiptcats-placed')).toContain('19.09');
-    fireEvent.click(screen.getByTestId('receiptcats-amount-3'));
-    fireEvent.change(screen.getByTestId('receiptcats-typed-3'), { target: { value: '0' } });
+    expect(text('receiptcats-placed')).toContain('36.36');
+
+    cleanup();
+    // a free sample is free on the receipt, not scratched: it can carry a category, and files nothing
+    const onApply = open({
+      items: [
+        { name: 'Bread', totalCents: 250 },
+        { name: 'Sample', totalCents: 100, discountCents: -100 },
+      ],
+      netCents: 250,
+      initial: [
+        { line: 0, catId: 'groceries', amountCents: 250 },
+        { line: 1, catId: 'groceries', amountCents: 0 },
+      ],
+    });
+    await screen.findByTestId('receiptcats-sheet');
+    expect(screen.getByTestId('receiptcats-line-1').getAttribute('data-scratched')).toBeNull();
+    expect(text('receiptcats-cat-1')).toBe('Groceries');
     fireEvent.click(screen.getByTestId('receiptcats-apply'));
-    expect(onApply).toHaveBeenCalledWith([{ line: 0, catId: 'groceries', amountCents: 1000 }]);
+    expect(onApply).toHaveBeenCalledWith([{ line: 0, catId: 'groceries', amountCents: 250 }]);
 
     cleanup();
     open({ items: [{ name: 'Discount', totalCents: -100, kind: 'discount' }] });
