@@ -1,5 +1,22 @@
 # Changelog
 
+## [5.40.0](https://github.com/okkes/munnimok/compare/v5.39.1...v5.40.0) (2026-12-14)
+
+
+### ✨ Features
+
+* **web:** a receipt line files its own amount, and what does not add up is settled by rule ([#718](https://github.com/okkes/munnimok/issues/718)) ([14b74fe](https://github.com/okkes/munnimok/commit/14b74fe97d552208b040cfee06ae3a0346b07454))
+* **web:** a streamed page's desktop dialog takes the window ([#734](https://github.com/okkes/munnimok/issues/734)) ([28e9f69](https://github.com/okkes/munnimok/commit/28e9f69048278074326a8232254a2da898140413))
+
+
+### 🐞 Bug Fixes
+
+* a disconnected device whose session ran out still erases itself ([#685](https://github.com/okkes/munnimok/issues/685)) ([0c215b8](https://github.com/okkes/munnimok/commit/0c215b88e77e59565e5fcd9af840465abc2e57bd))
+* **api:** rows that share one sign-in are disconnected together ([#685](https://github.com/okkes/munnimok/issues/685)) ([d8e8cde](https://github.com/okkes/munnimok/commit/d8e8cde5a894ebccd80a359ebf35b851c8ee3065))
+* **sync:** the server checks the app's version, and no answer is no verdict ([#752](https://github.com/okkes/munnimok/issues/752)) ([1f8ee5b](https://github.com/okkes/munnimok/commit/1f8ee5b432cfd84d4a4f1da5e0fa2df7b07d7f11))
+* the streamed page takes a mouse and a keyboard ([#734](https://github.com/okkes/munnimok/issues/734)) ([7c52acd](https://github.com/okkes/munnimok/commit/7c52acd0625554204db66983c294e7a94d3092ce))
+* **web:** a phone checks that its erase took, and a failed one stops the wipe ([#685](https://github.com/okkes/munnimok/issues/685)) ([ecaa0c5](https://github.com/okkes/munnimok/commit/ecaa0c5c1af639b7c36d626cccc1c8514a754378))
+
 ## [5.39.1](https://github.com/okkes/munnimok/compare/v5.39.0...v5.39.1) (2026-12-14)
 
 
