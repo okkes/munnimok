@@ -1,6 +1,7 @@
 import { use, useEffect, useState } from 'react';
 import type { ComponentType, FunctionComponent } from 'react';
 import { useLang } from '@/i18n';
+import { loadCode } from '@/lib/codeLoad';
 import { reportWarning } from '@/lib/report';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
@@ -11,14 +12,15 @@ export type LazyScreen<P = object> = FunctionComponent<P> & { preload?: () => Pr
 type ScreenProps<C> = C extends ComponentType<infer P> ? P : never;
 
 /** #554: a screen in its own chunk; a chunk that cannot load (a deploy replaced the files)
- * moves to the current build, never a blank screen */
+ * moves to the current build, never a blank screen. It is asked again first: a file a web view failed to hand over
+ * once is no reason to start the whole app anew */
 export function lazyScreen<M, K extends keyof M & string>(load: () => Promise<M>, name: K): LazyScreen<ScreenProps<M[K]>> {
   type P = ScreenProps<M[K]>;
   let Screen: ComponentType<object> | undefined;
   let loading: Promise<void> | undefined;
   let failure: unknown;
   const start = () => {
-    loading ??= load().then(
+    loading ??= loadCode(load, name).then(
       (loaded) => {
         Screen = loaded[name] as ComponentType<object>;
         failure = undefined;

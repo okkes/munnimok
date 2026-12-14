@@ -105,6 +105,12 @@ export default defineConfig(({ mode }) => {
     build: {
       outDir: 'dist',
       assetsInlineLimit: 0,
+      // a lazily loaded file gets no preload link: on WebKit 18 (every iPhone before iOS 26) a link whose fetch failed
+      // makes every later import of that file fail as well, after a reload too. Without the link, asking again fetches
+      // again (lib/codeLoad). The first load's own links in index.html stay
+      modulePreload: {
+        resolveDependencies: (_file, deps, { hostType }) => (hostType === 'js' ? deps.filter((dep) => !dep.endsWith('.js')) : deps),
+      },
       // #552: module assets (pdf.js's worker) leave as .js — see lib/buildAssets
       rolldownOptions: { output: { assetFileNames: assetFileName } },
     },

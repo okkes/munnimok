@@ -10,6 +10,11 @@ const pwa = vi.hoisted(() => ({ needRefresh: false, update: vi.fn() }));
 const report = vi.hoisted(() => ({ reportWarning: vi.fn() }));
 vi.mock('./pwa', () => ({ usePwa: { getState: () => pwa } }));
 vi.mock('@/lib/report', () => report);
+// the asks follow each other at once here: the wait between them is the loader's own test
+vi.mock('@/lib/codeLoad', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/lib/codeLoad')>();
+  return { loadCode: <T,>(load: () => Promise<T>, what: string) => real.loadCode(load, what, 0) };
+});
 
 let show: (ui: ReactNode) => void = () => undefined;
 /** a fresh module per test (the once-per-page reload flag starts clear), with the language provider of the same graph */
@@ -79,6 +84,18 @@ describe('lazyScreen (#554: a screen in a chunk of its own)', () => {
     expect(Layout.preload).toBeUndefined();
     show(<Layout />);
     expect(screen.getByTestId('hello').textContent).toBe('hello list');
+  });
+
+  it('a chunk that fails to arrive once is asked again: the screen shows, and the app is not started anew', async () => {
+    const { lazyScreen } = await fresh();
+    let asks = 0;
+    const Hello = lazyScreen(() => (++asks === 1 ? gone() : Promise.resolve(helloChunk)), 'Hello');
+    await Hello.preload?.();
+    expect(Hello.preload).toBeUndefined();
+    show(<Hello who="Ada" />);
+    expect(screen.getByTestId('hello').textContent).toBe('hello Ada');
+    expect(asks).toBe(2);
+    expect(reload).not.toHaveBeenCalled();
   });
 
   it('a chunk that is gone takes the waiting service worker (the update toast’s path) instead of a blank screen', async () => {
@@ -172,12 +189,12 @@ describe('lazyScreen (#554: a screen in a chunk of its own)', () => {
   it('the next visit tries the chunk again', async () => {
     const { lazyScreen } = await fresh();
     let attempts = 0;
-    const Hello = lazyScreen(() => (++attempts === 1 ? gone() : Promise.resolve(helloChunk)), 'Hello');
+    const Hello = lazyScreen(() => (++attempts <= 3 ? gone() : Promise.resolve(helloChunk)), 'Hello');
     await Hello.preload?.();
     expect(Hello.preload).toBeTypeOf('function');
     await Hello.preload?.();
     show(<Hello who="Ada" />);
     expect(screen.getByTestId('hello').textContent).toBe('hello Ada');
-    expect(attempts).toBe(2);
+    expect(attempts).toBe(4);
   });
 });

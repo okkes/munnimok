@@ -12,6 +12,22 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '5.39.1',
+    date: '2026-12-14',
+    items: [
+      {
+        en: 'The iPhone app, opened after some hours away, could start by fetching all your spaces again and then say “Offline” — until it was installed again. A part of the app that did not load at such a start made it switch to a spare store. That part now loads together with the app itself, so this can no longer happen. If your iPhone still shows it, update the app to this version.',
+        nl: 'De iPhone-app kon, als je hem na een paar uur weer opende, beginnen met al je ruimtes opnieuw ophalen en daarna “Offline” melden — tot je de app opnieuw installeerde. Een onderdeel van de app dat bij zo’n start niet laadde, liet hem overschakelen naar een reserveopslag. Dat onderdeel laadt nu samen met de app zelf, dus dit kan niet meer gebeuren. Zie je het nog op je iPhone, werk de app dan bij naar deze versie.',
+        tr: 'iPhone uygulaması, birkaç saat sonra yeniden açıldığında tüm alanlarını baştan getirmeye başlayıp ardından “Çevrimdışı” diyebiliyordu — uygulama yeniden yüklenene kadar. Böyle bir açılışta yüklenmeyen bir uygulama parçası, uygulamanın yedek bir depoya geçmesine yol açıyordu. O parça artık uygulamanın kendisiyle birlikte yükleniyor; bu yüzden bu artık olamaz. iPhone’unda hâlâ görüyorsan uygulamayı bu sürüme güncelle.',
+      },
+      {
+        en: 'A screen that did not load at the first try is asked for again before munni starts over, so a single hiccup no longer reloads the whole app.',
+        nl: 'Een scherm dat bij de eerste poging niet laadde, wordt opnieuw opgevraagd voordat munni opnieuw begint; één hapering herlaadt dus niet meer de hele app.',
+        tr: 'İlk denemede yüklenmeyen bir ekran, munni baştan başlamadan önce yeniden istenir; böylece tek bir takılma artık bütün uygulamayı yeniden yüklemez.',
+      },
+    ],
+  },
+  {
     version: '5.39.0',
     date: '2026-12-13',
     items: [

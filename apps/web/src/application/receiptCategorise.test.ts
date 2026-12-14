@@ -352,4 +352,10 @@ it('a receipt is new by the day its shop handed it over, not by the day of the p
   expect(handedOverOnOrAfter(await stored('late'), '2026-11-24')).toBe(true);
   expect(handedOverOnOrAfter(await stored('early'), '2026-11-24')).toBe(false);
   expect(handedOverOnOrAfter(await stored('early'), '2026-10-01')).toBe(true);
+
+  // the day is the person's own: half an hour past their midnight is that day, half an hour before it is not
+  await stamped('past-midnight', new Date(2026, 10, 24, 0, 30).getTime(), '2026-11-20');
+  await stamped('before-midnight', new Date(2026, 10, 23, 23, 30).getTime(), '2026-11-20');
+  expect(handedOverOnOrAfter(await stored('past-midnight'), '2026-11-24')).toBe(true);
+  expect(handedOverOnOrAfter(await stored('before-midnight'), '2026-11-24')).toBe(false);
 });
