@@ -483,8 +483,10 @@ describe('Events (demo identity)', () => {
     await waitFor(async () => expect(await db.eventInfos.get(id)).toBeUndefined());
     expect(await db.eventSpaces.count()).toBe(0);
     // the event's own lines went with its scope; the space keeps the line that it was deleted
-    const kinds = (await db.activities.toArray()).filter((row) => row.deleted === 0).map((row) => `${row.spaceId}:${row.kind}:${row.detail ?? ''}`);
-    expect(kinds).toContain(`${DEMO_SPACE_ID}:eventRemove:Lake week`);
+    await waitFor(async () => {
+      const kinds = (await db.activities.toArray()).filter((row) => row.deleted === 0).map((row) => `${row.spaceId}:${row.kind}:${row.detail ?? ''}`);
+      expect(kinds).toContain(`${DEMO_SPACE_ID}:eventRemove:Lake week`);
+    });
     db.close();
   }, 30_000);
 
@@ -627,9 +629,11 @@ describe('Events (demo identity)', () => {
     expect((await check.eventInfos.get('ev-lake'))?.deleted).toBe(0);
     expect((await check.eventSpaces.get(eventSpaceId('ev-lake', 'family')))?.deleted).toBe(0);
     await waitFor(() => expect(screen.queryByTestId('event-card-ev-lake')).toBeNull());
-    const lines = (await check.activities.toArray()).map((line) => `${line.spaceId}:${line.kind}:${line.detail}:${line.detail2}`);
-    expect(lines).toContain(`${DEMO_SPACE_ID}:eventUnshare:Lake weekend:Demo`);
-    expect(lines).toContain(`${eventScopeId('ev-lake')}:eventUnshare:Lake weekend:Demo`);
+    await waitFor(async () => {
+      const lines = (await check.activities.toArray()).map((line) => `${line.spaceId}:${line.kind}:${line.detail}:${line.detail2}`);
+      expect(lines).toContain(`${DEMO_SPACE_ID}:eventUnshare:Lake weekend:Demo`);
+      expect(lines).toContain(`${eventScopeId('ev-lake')}:eventUnshare:Lake weekend:Demo`);
+    });
     check.close();
   }, 30_000);
 
@@ -902,8 +906,10 @@ describe('Events (demo identity)', () => {
     // Demo shows neither payment: it wrote no overlay, no claim and no history line of its own
     expect(await check.txMeta.get(txMetaId(DEMO_SPACE_ID, 'tx-ferry'))).toBeUndefined();
     expect((await check.eventTxs.toArray()).filter((claim) => claim.claimSpaceId === DEMO_SPACE_ID)).toEqual([]);
-    const lines = (await check.activities.toArray()).filter((line) => line.kind === 'txLink' && line.detail?.startsWith('Lake weekend')).map((line) => `${line.spaceId}:${line.detail}`);
-    expect(lines).toEqual(['family:Lake weekend +2']);
+    await waitFor(async () => {
+      const lines = (await check.activities.toArray()).filter((line) => line.kind === 'txLink' && line.detail?.startsWith('Lake weekend')).map((line) => `${line.spaceId}:${line.detail}`);
+      expect(lines).toEqual(['family:Lake weekend +2']);
+    });
     expect((await check.txMeta.get(txMetaId('family', 'tx-boat')))?.eventId).toBeUndefined();
     check.close();
   }, 45_000);

@@ -236,8 +236,8 @@ describe('Goals (demo identity)', () => {
     expect(done.textContent).toContain('Naar betaalrekening');
     expect(screen.getByTestId('goaldetail-bought-txs').textContent).toContain('Autobedrijf Jansen');
     expect(screen.queryByTestId('goaldetail-fund')).toBeNull();
-    const activity = (await db.activities.toArray()).map((row) => row.kind);
-    expect(activity).toContain('goalCashOut');
+    // the history line is written after the goal, which the screen above already shows
+    await waitFor(async () => expect((await db.activities.toArray()).map((row) => row.kind)).toContain('goalCashOut'));
 
     cleanup();
     renderApp('/overview/saving');
