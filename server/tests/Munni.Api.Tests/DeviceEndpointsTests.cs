@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Munni.Api.Tests;
 
-public class DevicesApiFactory : WebApplicationFactory<Program>
+public class DevicesApiFactory : MunniApiFactory
 {
     protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
     {

@@ -1,5 +1,5 @@
 import type { Span } from '@sentry/react';
-import { getApiCapabilities, getProtocolIssue, resetApiCapabilitiesCache } from '@/lib/api';
+import { getProtocolIssue, refreshApiCapabilities } from '@/lib/api';
 import { measure } from '@/lib/perf';
 import { reportError } from '@/lib/report';
 import { reportEviction } from '@/app/evicted';
@@ -18,6 +18,7 @@ import { noteUnsavedUndone } from './spaceAccess';
 import type { SpaceAccess } from './spaceAccess';
 import { parkedKey, purgeSpaceData, undoKey } from './purge';
 import { heldScopeIds, scopesLast } from './scopes';
+import { reopenSkippedSpaces } from './skippedKinds';
 
 /** answers that mean "not now", never "broken": the server's pause and the gateway's own errors */
 export const TRANSIENT_STATUSES: ReadonlySet<number> = new Set([429, 502, 503, 504]);
@@ -291,14 +292,22 @@ export class SyncEngine {
       this.tell({ phase: 'server' });
       // version handshake FIRST (lib/protocol.ts): native apps and the API deploy separately; a mismatch must refuse to sync
       // checked fresh each cycle: an updated server lifts the block by itself
-      resetApiCapabilitiesCache();
-      await measure('sync.handshake', () => getApiCapabilities(), undefined, { parent: round });
+      const answered = await measure('sync.handshake', () => refreshApiCapabilities(), undefined, { parent: round });
       if (getProtocolIssue()) {
         this.lastError = `protocol mismatch: ${getProtocolIssue()}`;
         this.faultHere = false;
         this.setStatus('error');
         return;
       }
+      // #752: no answer is no verdict. A build that synced on it while outdated skipped rows of kinds it did not know
+      // and moved its cursor past them: the round waits for the next one, as it does without a connection
+      if (!answered) {
+        this.lastError = 'version check got no answer';
+        this.faultHere = false;
+        this.setStatus('offline');
+        return;
+      }
+      await reopenSkippedSpaces(this.store);
       const spaces = (await this.store.allRows('space')).filter((s) => s.deleted === 0);
       // also flush outbox ops for spaces we no longer have rows for
       const outboxSpaces = await this.store.outboxSpaceIds();
@@ -352,10 +361,12 @@ export class SyncEngine {
     const offline = isLostConnection(err); // a fetch that failed, or one that ran into its time limit
     const authState = err instanceof SyncHttpError && HANDLED_ELSEWHERE.has(err.status);
     const transient = isTransient(err);
+    // 426: the server refused this build as too old — the update screen says so, and there is nothing to report
+    const outdated = err instanceof SyncHttpError && err.status === 426;
     // set before the status goes out: the banner reads it there
     this.faultHere = !offline && !(err instanceof SyncHttpError);
     if (transient) this.pause(err.retryAfterMs ?? DEFAULT_PAUSE_MS);
-    else if (!offline && !authState) reportError('sync', err);
+    else if (!offline && !authState && !outdated) reportError('sync', err);
     // a 401 is the session's business: the banner names an expired session, and a request sent before the post-sign-in token
     // exists is tried again on the next tick without a word
     if (authState) {

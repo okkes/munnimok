@@ -1,0 +1,20 @@
+using System.Globalization;
+
+namespace Munni.Api.Sync;
+
+// #752: the version check was the app's alone, and an app whose question to /health got no answer synced anyway — an
+// outdated one skipped rows of kinds it did not know, for good. The sync routes ask it themselves: no number or an old
+// one is 426 with the minimum, which the app shows as its update screen
+public sealed class ClientProtocolFilter : IEndpointFilter
+{
+    public const string Error = "client-outdated";
+
+    public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        if (Speaks(context.HttpContext.Request.Headers[ApiProtocol.Header].FirstOrDefault())) return await next(context);
+        return Results.Json(new { error = Error, minClientProtocol = ApiProtocol.MinClient }, statusCode: StatusCodes.Status426UpgradeRequired);
+    }
+
+    internal static bool Speaks(string? named) =>
+        int.TryParse(named, NumberStyles.None, CultureInfo.InvariantCulture, out var protocol) && protocol >= ApiProtocol.MinClient;
+}

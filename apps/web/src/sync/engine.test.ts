@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CLIENT_PROTOCOL } from '@/lib/protocol';
-import { HlcClock } from './hlc';
+import { HlcClock, encodeHlc } from './hlc';
+import { SKIPPED_KINDS_KEY } from './skippedKinds';
 import { applyOp } from './merge';
 import type { Op, SyncEnvelope } from './merge';
 import type { PullResult, PushResult, SnapshotPage, SpaceHead, SyncBackend } from './backend';
@@ -226,6 +227,81 @@ describe('SyncEngine', () => {
     server.heads = heads;
     await a.engine.syncAll();
     expect(a.engine.lastRoundOk()).toBe(true);
+  });
+
+  it('#752: a round whose version question got no answer does not sync — it waits like a round without a connection, and the next one goes out', async () => {
+    let w = 2_500_000;
+    const a = device('devNoAnswer', () => ++w, server);
+    dbs.push(a.db);
+    await a.repo.upsert('space', 's1', 's1', { name: 'Waiting', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    const statuses: string[] = [];
+    a.engine.onStatus((s) => statuses.push(s));
+    vi.mocked(reportError).mockClear();
+
+    vi.stubGlobal('fetch', async () => {
+      throw new TypeError('Failed to fetch');
+    });
+    await a.engine.syncAll();
+    expect(statuses.at(-1)).toBe('offline');
+    expect(a.engine.lastRoundOk()).toBe(false);
+    expect(a.engine.failedOnDevice()).toBe(false);
+    expect(server.headsCalls).toBe(0);
+    expect(server.pushAttempts).toEqual([]);
+    expect(reportError).not.toHaveBeenCalled();
+
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ capabilities: {}, protocol: CLIENT_PROTOCOL, minClientProtocol: 1 })));
+    await a.engine.syncAll();
+    expect(a.engine.lastRoundOk()).toBe(true);
+    expect(server.pushAttempts).toEqual(['s1']);
+  });
+
+  it('#752: a build the server refuses as too old ends its round without a report — the update screen says it', async () => {
+    let w = 2_600_000;
+    const a = device('devRefused', () => ++w, server);
+    dbs.push(a.db);
+    await a.repo.upsert('space', 's1', 's1', { name: 'Refused', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    const statuses: string[] = [];
+    a.engine.onStatus((s) => statuses.push(s));
+    vi.mocked(reportError).mockClear();
+
+    server.pullStatus = 426;
+    await a.engine.syncAll();
+    expect(statuses.at(-1)).toBe('error');
+    expect(a.engine.lastRoundOk()).toBe(false);
+    expect(a.engine.failedOnDevice()).toBe(false);
+    expect(reportError).not.toHaveBeenCalled();
+  });
+
+  it('#752: rows of a kind this build does not know are skipped and remembered, and the build that knows the kind takes the space from its start', async () => {
+    let w = 2_700_000;
+    const writer = device('devNewer', () => ++w, server);
+    const a = device('devOlder', () => ++w, server);
+    dbs.push(writer.db, a.db);
+    await writer.repo.upsert('space', 's1', 's1', { name: 'Shared', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await writer.repo.upsert('category', 's1', 'c1', { name: 'Food' });
+    await writer.engine.syncAll();
+    // what a newer build writes: a kind of row this one has no table for
+    await server.push('s1', 'devNewer', [{ opId: 'future-1', spaceId: 's1', entity: 'futureKind', entityId: 'f1', fields: { name: 'Later' }, hlc: encodeHlc({ wallMs: ++w, counter: 0, deviceId: 'devNewer' }) }]);
+
+    await a.engine.syncAll();
+    expect(a.engine.lastRoundOk()).toBe(true);
+    expect((await a.storeBackend.metaGet(SKIPPED_KINDS_KEY))?.value).toEqual({ s1: ['futureKind'] });
+    const head = (await a.storeBackend.metaGet(cursorKey('s1')))?.value;
+    const pulls = server.pullCalls;
+    await a.engine.syncAll();
+    // a kind still unknown asks for nothing again
+    expect(server.pullCalls).toBe(pulls);
+
+    // the same device as a build that knew no categories left it: the row never arrived, the cursor is past it
+    await a.storeBackend.deleteRow('category', 'c1');
+    await a.storeBackend.metaPut(SKIPPED_KINDS_KEY, { s1: ['futureKind', 'category'], gone: ['category'] });
+    await a.engine.syncAll();
+    expect((await a.db.categories.get('c1'))?.name).toBe('Food');
+    expect((await a.storeBackend.metaGet(SKIPPED_KINDS_KEY))?.value).toEqual({ s1: ['futureKind'] });
+    expect((await a.storeBackend.metaGet(cursorKey('s1')))?.value).toBe(head);
+    const again = server.pullCalls;
+    await a.engine.syncAll();
+    expect(server.pullCalls).toBe(again);
   });
 
   it('a round tells where it stands: asking the server, then each space as it is done (#594: the first start shows it)', async () => {

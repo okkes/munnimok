@@ -16,13 +16,19 @@
 // it went into and an account takes its rows from one primary connection — a v8 client shows both twice
 // v10: a receipt keeps the reader's answer per line, one for every space — a v9 client writes the answers by name
 // again, where no app reads them, and asks a route the server no longer has
-export const CLIENT_PROTOCOL = 10;
+// v11 (#752): the app names its protocol on every request and the server's sync routes check it — a v10 client synced
+// when its own question got no answer, and an outdated one then skipped rows of kinds it did not know
+export const CLIENT_PROTOCOL = 11;
+/** how every request names the build's protocol; the server answers a sync request without a current one 426 */
+export const PROTOCOL_HEADER = 'X-Munni-Protocol';
+/** the word of that 426 — and of the handshake's own verdict */
+export const CLIENT_OUTDATED = 'client-outdated';
 /** oldest server protocol this client can safely talk to — v10: a v9 server
  *  answers a receipt's lines by name and knows no answer per line, so this
  *  client would ask it a route it does not have */
 export const MIN_SERVER_PROTOCOL = 10;
 
-export type ProtocolIssue = 'client-outdated' | 'server-outdated';
+export type ProtocolIssue = typeof CLIENT_OUTDATED | 'server-outdated';
 
 /** both fields are part of the contract: a server that does not advertise them is not supported */
 export function protocolIssueFor(server: { protocol: number; minClientProtocol: number }): ProtocolIssue | null {

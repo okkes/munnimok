@@ -151,7 +151,7 @@ public sealed class RecordingPushSender : Munni.Api.Push.IPushSender
     }
 }
 
-public class ConnectorApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
+public class ConnectorApiFactory : MunniApiFactory, IAsyncLifetime
 {
     public const string SubjectSalt = "relay-test-salt";
     public const string AgentPublicUrl = "https://api.munni.test/connector/";
