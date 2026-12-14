@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
+import Dexie from 'dexie';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setOidcSignIn } from '@/app/authToken';
@@ -227,6 +228,55 @@ describe('DataProvider startup (local-first)', () => {
       } finally {
         assign.mockRestore();
         held.remove();
+      }
+    },
+    15_000,
+  );
+
+  it(
+    '#685: a disconnected device whose session ran out asks whether it was disconnected, and erases itself on a yes',
+    async () => {
+      const { markSessionExpired, resetSessionExpiryForTests } = await import('@/app/sessionExpiry');
+      const assign = vi.spyOn(globalThis.location, 'assign').mockImplementation(() => undefined);
+      const asked: unknown[] = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          if (!String(input).endsWith('/devices/standing')) return new Response('', { status: 401 });
+          asked.push(JSON.parse(String(init?.body)));
+          return new Response(JSON.stringify({ revoked: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }),
+      );
+      await new Promise((resolve) => {
+        const req = indexedDB.deleteDatabase('munni_user_gone-user');
+        req.onsuccess = req.onerror = req.onblocked = () => resolve(undefined);
+      });
+      const seeded = new MunniDB('munni_user_gone-user');
+      await new Repo(new DexieBackend(seeded), new HlcClock('seed'), { trackOutbox: false }).upsert('space', 's-gone', 's-gone', {
+        name: 'Mine',
+        kind: 'personal',
+        currency: 'EUR',
+        periodType: 'month',
+        periodDay: 1,
+      });
+      seeded.close();
+      const { getDeviceId } = await import('@/db/device');
+      const disconnected = getDeviceId();
+      try {
+        // the sign-in service refused the refresh: the grant was ended with the disconnect
+        markSessionExpired();
+        renderApp('/', { identity: { kind: 'user', sub: 'gone-user' } });
+
+        await waitFor(() => expect(assign).toHaveBeenCalledWith('/#/login'), { timeout: 8000 });
+        expect(asked).toEqual([{ sub: 'gone-user', deviceId: disconnected }]);
+        expect(useSession.getState().identity).toBeNull();
+        expect(wasDeviceDisconnected()).toBe(true);
+        expect(getDeviceId()).not.toBe(disconnected);
+        expect(await Dexie.exists('munni_user_gone-user')).toBe(false);
+      } finally {
+        assign.mockRestore();
+        resetSessionExpiryForTests();
+        vi.unstubAllGlobals();
       }
     },
     15_000,
