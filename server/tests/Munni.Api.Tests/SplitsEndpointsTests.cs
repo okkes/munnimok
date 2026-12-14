@@ -23,7 +23,7 @@ internal sealed class RecordingPushSender : IPushSender
     }
 }
 
-public class SplitsApiFactory : WebApplicationFactory<Program>
+public class SplitsApiFactory : MunniApiFactory
 {
     private readonly string _databaseName = $"splits-tests-{Guid.NewGuid():N}";
     internal HandClock Clock { get; } = new(new DateTimeOffset(2026, 11, 12, 10, 0, 0, TimeSpan.Zero));

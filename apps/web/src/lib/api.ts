@@ -2,7 +2,7 @@ import { config } from '@/app/config';
 import { getAccessToken, waitForAuthReady } from '@/app/authToken';
 import { readSessionIdentity } from '@/app/session';
 import { isSessionExpired } from '@/app/sessionExpiry';
-import { protocolIssueFor } from './protocol';
+import { CLIENT_OUTDATED, CLIENT_PROTOCOL, PROTOCOL_HEADER, protocolIssueFor } from './protocol';
 import type { ProtocolIssue } from './protocol';
 import { getDeviceId } from '@/db/device';
 import { isNativeApp } from './platform';
@@ -12,9 +12,21 @@ function devicePlatform(): string {
   return /Android/i.test(navigator.userAgent) ? 'android' : 'ios';
 }
 
-/** every request names the calling device and platform: the server refuses device-less calls with 401 {device-required} */
+/** every request names the calling device, its platform and the build's protocol: the server refuses device-less calls
+ *  with 401 {device-required} and a sync request without a current protocol with 426 {client-outdated} */
 export function deviceHeaders(): Record<string, string> {
-  return { 'X-Munni-Device': getDeviceId(), 'X-Munni-Platform': devicePlatform() };
+  return { 'X-Munni-Device': getDeviceId(), 'X-Munni-Platform': devicePlatform(), [PROTOCOL_HEADER]: String(CLIENT_PROTOCOL) };
+}
+
+// the server's minimum only ever rises: a build it refused once stays refused until the page loads a newer one, also
+// through a round whose question to /health gets no answer
+let refusedAsOutdated = false;
+
+/** a 426 client-outdated is the server's own word that this build is too old: the update screen takes over from there */
+export async function noticeClientOutdated(response: Response): Promise<void> {
+  if (response.status !== 426) return;
+  const body = await response.clone().json().catch(() => null);
+  if ((body as { error?: string } | null)?.error === CLIENT_OUTDATED) refusedAsOutdated = true;
 }
 
 /** a 410 device-revoked from any endpoint means another device revoked this one (disconnect = wipe): data.tsx erases it */
@@ -131,18 +143,19 @@ let protocolIssue: ProtocolIssue | null = null;
 export function resetApiCapabilitiesCache(): void {
   capabilities = null;
   protocolIssue = null;
+  refusedAsOutdated = false;
 }
 
-export const getProtocolIssue = (): ProtocolIssue | null => protocolIssue;
+export const getProtocolIssue = (): ProtocolIssue | null => (refusedAsOutdated ? CLIENT_OUTDATED : protocolIssue);
 
 /** false until /health has answered: an empty answer from getApiCapabilities then means "could not ask", not "offers nothing" */
 export const apiCapabilitiesKnown = (): boolean => capabilities !== null;
 
-export async function getApiCapabilities(): Promise<ApiCapabilities> {
-  if (capabilities) return capabilities;
+/** null: the question got no answer, and nothing is cached — the next caller asks again */
+async function askHealth(): Promise<ApiCapabilities | null> {
   const identity = readSessionIdentity();
-  // offline identities get "no server features" without a network call, and uncached in case a user signs in later
-  if (identity && identity.kind !== 'user') return {};
+  // offline identities ask no server anything, and nothing is kept in case a user signs in later
+  if (identity && identity.kind !== 'user') return null;
   try {
     const res = await fetch(`${config.apiUrl}/health`, { signal: AbortSignal.timeout(3000) });
     const body = (await res.json()) as {
@@ -154,7 +167,19 @@ export async function getApiCapabilities(): Promise<ApiCapabilities> {
     capabilities = body.capabilities ?? {};
     return capabilities;
   } catch {
-    // transient failure (booted offline): answer "no features" but do not cache it, the next caller retries
-    return {};
+    return null;
   }
+}
+
+/** what the server offers; "no features" while it could not be asked (booted offline, an identity without a server) */
+export async function getApiCapabilities(): Promise<ApiCapabilities> {
+  return capabilities ?? (await askHealth()) ?? {};
+}
+
+/** a sync round's version question (#752), asked afresh each time: an updated server lifts its own block, and what the
+ *  server refused stays refused. Null when it got no answer — no verdict, so the round does not sync on it */
+export async function refreshApiCapabilities(): Promise<ApiCapabilities | null> {
+  capabilities = null;
+  protocolIssue = null;
+  return askHealth();
 }

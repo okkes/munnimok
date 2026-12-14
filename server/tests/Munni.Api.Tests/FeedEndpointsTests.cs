@@ -646,7 +646,7 @@ public class FeedEndpointsTests : IClassFixture<FeedsApiFactory>
     }
 }
 
-public class FeedsApiFactory : WebApplicationFactory<Program>
+public class FeedsApiFactory : MunniApiFactory
 {
     // a database per test class: several classes take this factory, and a repair that reads the WHOLE database
     // counted the rows another class had just written (TxMetaOverlayRepairTests failed with one repair too many)

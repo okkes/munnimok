@@ -1,5 +1,5 @@
 import { isSessionExpired } from '@/app/sessionExpiry';
-import { deviceHeaders, noticeDeviceRevoked } from '@/lib/api';
+import { deviceHeaders, noticeClientOutdated, noticeDeviceRevoked } from '@/lib/api';
 import type { Op, SnapshotRow } from './merge';
 
 /** #606: one page of a space's rows as the server holds them */
@@ -70,7 +70,7 @@ interface ApiBackendOptions {
 export class ApiSyncBackend implements SyncBackend {
   constructor(private readonly options: ApiBackendOptions) {}
 
-  /** the same device pair apiFetch sends: the server refuses calls naming no device (401 device-required) */
+  /** what apiFetch sends too: the server refuses calls naming no device (401 device-required) or no current protocol (426) */
   private async headers(): Promise<Record<string, string>> {
     const auth = await this.options.getAuth();
     // #654: a session known to be gone sends nothing — the round ends as the server's 401 would end it
@@ -81,9 +81,10 @@ export class ApiSyncBackend implements SyncBackend {
     return headers;
   }
 
-  /** a 410 device-revoked raises the remote-disconnect event before the error surfaces */
+  /** a 410 device-revoked raises the remote-disconnect event, a 426 the update screen, before the error surfaces */
   private async failed(res: Response): Promise<SyncHttpError> {
     await noticeDeviceRevoked(res);
+    await noticeClientOutdated(res);
     return new SyncHttpError(res.status, retryAfterMs(res.headers.get('Retry-After')), await deniedReason(res));
   }
 

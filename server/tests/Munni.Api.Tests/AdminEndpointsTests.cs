@@ -13,7 +13,7 @@ namespace Munni.Api.Tests;
 
 /// one in-memory database PER FIXTURE INSTANCE: EF's service-provider cache is process-wide and keyed by options,
 /// so same-named databases share a store (the ~50 % flake on dev when classes ran in parallel)
-public class AdminApiFactory : WebApplicationFactory<Program>
+public class AdminApiFactory : MunniApiFactory
 {
     private readonly string _databaseName = $"admin-tests-{Guid.NewGuid():N}";
 

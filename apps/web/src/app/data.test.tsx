@@ -6,6 +6,7 @@ import { setOidcSignIn } from '@/app/authToken';
 import { useBootStep } from '@/app/bootStep';
 import { connectTuning } from '@/app/data';
 import { useSession } from '@/app/session';
+import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { HlcClock } from '@/sync/hlc';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
@@ -238,7 +239,9 @@ describe('DataProvider startup (local-first)', () => {
       setOidcSignIn(async (uri) => {
         calls.push(uri);
       });
-      vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 401 })));
+      // the version question needs no sign-in and is answered; everything asked as the person is refused
+      const health = JSON.stringify({ capabilities: {}, protocol: CLIENT_PROTOCOL, minClientProtocol: 1 });
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => (String(input).endsWith('/health') ? new Response(health) : new Response('', { status: 401 }))));
       await new Promise((resolve) => {
         const req = indexedDB.deleteDatabase('munni_user_heal-user');
         req.onsuccess = req.onerror = req.onblocked = () => resolve(undefined);
