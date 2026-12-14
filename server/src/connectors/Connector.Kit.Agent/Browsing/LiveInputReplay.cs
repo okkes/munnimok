@@ -142,6 +142,61 @@ internal sealed class PlaywrightLiveSurface(IMouse mouse, IKeyboard keyboard, IP
     }
 }
 
+// what one live view did with its person's input, across polls: whether the button is held (a drag that spans two polls
+// is still a drag) and the counts an operator reads in the run. Kinds and counts only: never a position, never a character
+internal sealed class LiveInputLedger
+{
+    public bool Held { get; set; }
+
+    public int Presses { get; private set; }
+
+    public int Keys { get; private set; }
+
+    public int Scrolls { get; private set; }
+
+    public int Positions { get; private set; }
+
+    public int PassedOver { get; set; }
+
+    public int Undelivered { get; set; }
+
+    public int RefusedBatches { get; set; }
+
+    // yes or no, not a count: on a keyboard one text event is one character, and the count would be a password's length
+    public bool Typed { get; private set; }
+
+    public void Took(LiveInputKind kind)
+    {
+        switch (kind)
+        {
+            case LiveInputKind.Down:
+                Held = true;
+                Presses++;
+                break;
+            case LiveInputKind.Up:
+                Held = false;
+                break;
+            case LiveInputKind.Move:
+                Positions++;
+                break;
+            case LiveInputKind.Scroll:
+                Scrolls++;
+                break;
+            case LiveInputKind.Text:
+                Typed = true;
+                break;
+            case LiveInputKind.Key:
+                Keys++;
+                break;
+            default:
+                break;
+        }
+    }
+
+    public string Describe() => FormattableString.Invariant(
+        $"{Presses} press(es), typing {(Typed ? "yes" : "no")}, {Keys} named key(s), {Scrolls} scroll(s), {Positions} pointer position(s) and {PassedOver} passed over; {Undelivered} event(s) the page did not take, {RefusedBatches} batch(es) refused");
+}
+
 // maps through Tap.ToPagePixels, shared with the still relay so a coordinate means the same in both
 // a streamed frame is the whole viewport, region (0, 0, width, height)
 internal static class LiveInputReplay
@@ -149,6 +204,10 @@ internal static class LiveInputReplay
     // a distance, so clamped rather than refused: a page clamps its own scroll,
     // and a huge double becomes float.Infinity and throws mid-batch
     private const double MaxScrollScreens = 20;
+
+    // a browser takes one pointer position a frame, so positions queue up behind a busy page and a click waited behind every
+    // one the pointer had already left (256 waiting cost a click 5 to 20 s). A resting pointer's run keeps its ends and two between
+    internal const int HoverKept = 4;
 
     // zero is a real answer: every refusal returns it, decided BEFORE the first event is dispatched
     // a batch is [Down, Move, Move, Up]: refusing one midway leaves the button held down, so the batch is the unit
@@ -159,11 +218,14 @@ internal static class LiveInputReplay
         ILiveSurface surface,
         ILogger logger,
         CancellationToken ct,
-        bool allowNavigation = false)
+        bool allowNavigation = false,
+        LiveInputLedger? ledger = null)
     {
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(surface);
         ArgumentNullException.ThrowIfNull(logger);
+
+        ledger ??= new LiveInputLedger();
 
         if (events.Count == 0) return 0;
 
@@ -187,11 +249,18 @@ internal static class LiveInputReplay
             if (!TryResolve(events, i, region, logger, allowNavigation, out points[i], out scrolls[i])) return 0;
         }
 
+        var passedOver = PassedOver(events, ledger.Held);
         var dispatched = 0;
 
         for (var i = 0; i < events.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
+
+            if (passedOver[i])
+            {
+                ledger.PassedOver++;
+                continue;
+            }
 
             var input = events[i];
             try
@@ -199,6 +268,7 @@ internal static class LiveInputReplay
                 // no gap between events, unlike the tap relay's 180 ms: these carry the human's own rhythm
                 if (await DispatchAsync(input, points[i], scrolls[i], surface, ct).ConfigureAwait(false))
                 {
+                    ledger.Took(input.Kind);
                     dispatched++;
                     continue;
                 }
@@ -228,6 +298,7 @@ internal static class LiveInputReplay
                         ex, "live input: a {Kind} event was not delivered; the rest of the batch is dropped", input.Kind);
                 }
 
+                ledger.Undelivered += events.Count - i;
                 break;
             }
         }
@@ -236,6 +307,47 @@ internal static class LiveInputReplay
         logger.LogDebug("replayed {Dispatched} of {Count} live input event(s)", dispatched, events.Count);
 
         return dispatched;
+    }
+
+    // which positions of a resting pointer are not replayed. A drag keeps every one: its path is the gesture (a slider puzzle)
+    internal static bool[] PassedOver(IReadOnlyList<LiveInput> events, bool held)
+    {
+        var skip = new bool[events.Count];
+        var i = 0;
+
+        while (i < events.Count)
+        {
+            var kind = events[i].Kind;
+            if (kind is LiveInputKind.Down) held = true;
+            if (kind is LiveInputKind.Up) held = false;
+
+            if (kind is not LiveInputKind.Move || held)
+            {
+                i++;
+                continue;
+            }
+
+            var end = i;
+            while (end + 1 < events.Count && events[end + 1].Kind is LiveInputKind.Move) end++;
+
+            Thin(skip, i, end);
+            i = end + 1;
+        }
+
+        return skip;
+    }
+
+    private static void Thin(bool[] skip, int first, int last)
+    {
+        var length = last - first + 1;
+        if (length <= HoverKept) return;
+
+        for (var n = first; n <= last; n++) skip[n] = true;
+
+        for (var kept = 0; kept < HoverKept; kept++)
+        {
+            skip[first + (int)Math.Round(kept * (length - 1) / (double)(HoverKept - 1))] = false;
+        }
     }
 
     // press and release move first: Playwright's mouse has no coordinates and acts where the pointer already is

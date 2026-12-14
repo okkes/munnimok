@@ -176,6 +176,37 @@ public sealed class LiveViewSessionTests(ITestOutputHelper output) : IAsyncLifet
             "the password box to hold what was typed");
     }
 
+    /// #734: a mouse left its resting positions waiting ahead of a click; the run is thinned, the click and the typing land,
+    /// and the view can say what its person's input came to
+    [Fact]
+    public async Task A_click_behind_a_resting_pointer_s_run_lands_and_the_view_says_what_the_input_came_to()
+    {
+        var (page, control) = await OpenAsync();
+        await using var session = Session(page, control);
+
+        session.Start(CancellationToken.None);
+        await UntilAsync(() => control.Frames.Count >= 1, "the first frame");
+
+        var (x, y) = await CentreOfAsync(page, "#password");
+        List<LiveInput> events =
+        [
+            .. Enumerable.Range(1, 60).Select(n => new LiveInput { Kind = LiveInputKind.Move, X = n / 100d, Y = 0.1, Sequence = n }),
+            new LiveInput { Kind = LiveInputKind.Down, X = x, Y = y, Sequence = 61 },
+            new LiveInput { Kind = LiveInputKind.Up, X = x, Y = y, Sequence = 62 },
+            new LiveInput { Kind = LiveInputKind.Text, Text = "made-up", Sequence = 63 },
+        ];
+        control.SendLiveInput(new LiveInputBatch { Events = events });
+
+        await UntilAsync(
+            async () => await ValueOfAsync(page, "#password") == "made-up",
+            "the password box to hold what was typed");
+        await UntilAsync(() => session.InputSummary.Contains("typing yes", StringComparison.Ordinal), "the typing to be counted");
+        Assert.Equal(
+            "1 press(es), typing yes, 0 named key(s), 0 scroll(s), 4 pointer position(s) and 56 passed over; " +
+            "0 event(s) the page did not take, 0 batch(es) refused",
+            session.InputSummary);
+    }
+
     /// a code page has one box per digit and moves focus on at once: the whole code inserted at once landed in the first
     /// box (Albert Heijn SMS code); typed a beat apart, each digit finds its box
     [Fact]

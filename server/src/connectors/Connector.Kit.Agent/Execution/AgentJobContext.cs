@@ -333,6 +333,11 @@ public sealed class AgentJobContext : IJobContext, IAsyncDisposable
             throw new ConnectorException(ErrorCode.MfaTimeout,
                 $"nobody answered challenge {raised.ChallengeId} before {challenge.ExpiresAt:O}");
         }
+        finally
+        {
+            // a person who saw nothing happen on the streamed page: this tells input that never came from a page that did not react
+            if (live is not null) Note($"live view: of the person's input the page was sent {live.InputSummary}");
+        }
     }
 
     // before the terminal result or failure, so the control plane has the credential latch before it decides what may be retried
