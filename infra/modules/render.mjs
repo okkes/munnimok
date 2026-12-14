@@ -615,7 +615,7 @@ ${s.features.connectors ? connectorService(s) : ''}${s.features.connectors ? poo
   # guessing passwords and codes: past a short burst per client address the routes that check them answer 429
   # for a while (GATE_CONF below); every other request passes untouched. Logto's ports are published here
   logto-gate-${e}:
-    image: nginx:1.30-alpine
+    image: nginx:1.31-alpine
     restart: unless-stopped
     # the gate's configuration travels in this file: nothing beside it has to reach the host (a deploy started by an
     # image build runs the workflow as the default branch has it, with that branch's list of files), and a changed
