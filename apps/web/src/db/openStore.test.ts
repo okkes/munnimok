@@ -26,6 +26,7 @@ const makePlugin = () => ({
   rollbackTransaction: vi.fn().mockResolvedValue(undefined),
   closeConnection: vi.fn().mockResolvedValue(undefined),
   deleteDatabase: vi.fn().mockResolvedValue(undefined),
+  isDatabase: vi.fn().mockResolvedValue({ result: false }),
 });
 
 const setPlugin = (plugin: unknown) => {
@@ -288,5 +289,14 @@ describe('the identity wipe', () => {
     plugin.open.mockRejectedValue(new Error('the encrypted store would not open'));
     setPlugin(plugin);
     await expect(destroyStorage('munni_current')).rejects.toThrow('would not open');
+  });
+
+  it('#685: an encrypted database that is still there after its erase fails the wipe out loud — nobody is told their data is gone', async () => {
+    const plugin = makePlugin();
+    plugin.deleteDatabase.mockRejectedValue(new Error('Connection to munni_kept not available'));
+    plugin.isDatabase.mockResolvedValue({ result: true });
+    setPlugin(plugin);
+    await expect(destroyStorage('munni_kept')).rejects.toThrow(/survived its erase/);
+    expect(plugin.deleteDatabase).toHaveBeenCalledTimes(3);
   });
 });
