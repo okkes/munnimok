@@ -1,5 +1,15 @@
 # Changelog
 
+## [5.39.1](https://github.com/okkes/munnimok/compare/v5.39.0...v5.39.1) (2026-12-14)
+
+
+### 🐞 Bug Fixes
+
+* the iPhone app keeps its encrypted store at a start after hours away ([#754](https://github.com/okkes/munnimok/issues/754)) ([6e4f797](https://github.com/okkes/munnimok/commit/6e4f797eeb97dc3e377f3bff6442d70278d7e50f))
+* **web:** a code file that failed to load once is fetched again when it is asked again ([#754](https://github.com/okkes/munnimok/issues/754)) ([f379c41](https://github.com/okkes/munnimok/commit/f379c4112298f6fba54bcc501999f0ca64999690))
+* **web:** a receipt handed over just after midnight counts for that day ([#755](https://github.com/okkes/munnimok/issues/755)) ([a039fe2](https://github.com/okkes/munnimok/commit/a039fe23553213294933d97ac461f1ac7d8eb2fa))
+* **web:** the encrypted store's code is part of the first script ([#754](https://github.com/okkes/munnimok/issues/754)) ([df68b2a](https://github.com/okkes/munnimok/commit/df68b2a59de24269136957a01e5c57062434d1d8))
+
 ## [5.39.0](https://github.com/okkes/munnimok/compare/v5.38.0...v5.39.0) (2026-12-13)
 
 
