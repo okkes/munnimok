@@ -96,6 +96,12 @@ async function attachFitting(repo: Repo, spaceId: string, tx: SpaceTx, receiptId
   return true;
 }
 
+/** the receipt a row is given: the one the matcher asks about, else the one that fits it */
+const giveReceipt = async (store: StorageBackend, repo: Repo, spaceId: string, tx: SpaceTx, suggestion: ReviewSuggestion, receipts: AttachableReceipts | null): Promise<boolean> =>
+  (await takeProposed(store, repo, spaceId, tx, suggestion.proposalId)) || attachFitting(repo, spaceId, tx, suggestion.receiptId, receipts);
+
+const within = (reach: Reach, txId: string): boolean => reach === 'all' || reach.has(txId);
+
 /** writes the space's prepared suggestions into the rows that arrived since this device first looked; says how many
  *  writes it made. `views` are the rows the suggestions were prepared on (the pass's own read); `today` dates a first
  *  look; `reach` names the rows that may be written now, the others keep their turn */
@@ -118,7 +124,7 @@ export async function autoFillSpace(
   const receipts = arrived.some((tx) => suggestionFor(suggestions, tx)?.receiptId) ? await attachableReceiptsOf(store, spaceId) : null;
   let written = 0;
   for (const tx of arrived) {
-    const suggestion = reach === 'all' || reach.has(tx.id) ? suggestionFor(suggestions, tx) : undefined;
+    const suggestion = within(reach, tx.id) ? suggestionFor(suggestions, tx) : undefined;
     // out of reach, or not suggested on the row as it stands: the next pass speaks for it, and the last answer is kept
     if (!suggestion) {
       if (seen[tx.id]) next[tx.id] = seen[tx.id];
@@ -126,7 +132,7 @@ export async function autoFillSpace(
     }
     const filled = await fillRow(repo, tx, suggestion, seen[tx.id]);
     if (filled.answer) next[tx.id] = filled.answer;
-    const attached = (await takeProposed(store, repo, spaceId, tx, suggestion.proposalId)) || (await attachFitting(repo, spaceId, tx, suggestion.receiptId, receipts));
+    const attached = await giveReceipt(store, repo, spaceId, tx, suggestion, receipts);
     if (filled.wrote) await keepPicks(store, repo, spaceId, tx, suggestion.filing);
     written += Number(filled.wrote) + Number(attached);
   }
