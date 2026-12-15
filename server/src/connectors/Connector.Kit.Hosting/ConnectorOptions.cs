@@ -176,6 +176,10 @@ public sealed class ConnectorTimeouts
     /// <summary>Grace after a challenge expires before its image bytes are purged.</summary>
     public int ChallengeGraceSeconds { get; set; } = 300;
 
+    /// an agent stops waiting at the moment its question expires and then still photographs and describes the page; its
+    /// report says what went wrong, "nobody answered" does not, so the job stays open this long for it
+    public int ChallengeReportSeconds { get; set; } = 60;
+
     /// seconds, not the agent's thirty: this leg is on a phone, and a long hang gets killed by mobile network or screen lock
     public int LiveFramePollSeconds { get; set; } = 5;
 
