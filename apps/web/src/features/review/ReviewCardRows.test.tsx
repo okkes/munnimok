@@ -9,6 +9,8 @@ import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { saveEvent } from '@/application/eventStore';
+import { receiptLinkId } from '@/domain/feedIds';
+import { lineMark } from '@/domain/receiptLineCats';
 
 describe('the review card: prepared suggestions and every row standing', () => {
   beforeEach(() => {
@@ -24,6 +26,17 @@ describe('the review card: prepared suggestions and every row standing', () => {
     await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
     const db = new MunniDB('munni_demo');
     await write(new Repo(new DexieBackend(db), new HlcClock('cardrows'), { trackOutbox: false }));
+    db.close();
+  }
+
+  /** the fill looked at the space once: what waited then is the review's, what lands now is filled. It looked two years
+   *  ago, so a payment of January is no history to it */
+  async function lookedBefore() {
+    const db = new MunniDB('munni_demo');
+    const key = `autoFillWaiting:${DEMO_SPACE_ID}`;
+    await waitFor(async () => expect(await db.meta.get(key)).toBeTruthy(), { timeout: 8000 });
+    const looked = (await db.meta.get(key))!.value as { ids: string[]; since: string };
+    await db.meta.put({ key, value: { ...looked, since: '2025-01-01' } });
     db.close();
   }
 
@@ -181,14 +194,7 @@ describe('the review card: prepared suggestions and every row standing', () => {
 
   it('#565: a payment munni linked to its loan when it landed has moved the loan — the card says what went beyond', async () => {
     await land(async (repo) => {
-      // the fill looked at the space once: what waited then is the review's, what lands now is filled
-      const db = new MunniDB('munni_demo');
-      const key = `autoFillWaiting:${DEMO_SPACE_ID}`;
-      await waitFor(async () => expect(await db.meta.get(key)).toBeTruthy(), { timeout: 8000 });
-      // this device has looked for a year already: the test's January payment is no history to it
-      const looked = (await db.meta.get(key))!.value as { ids: string[]; since: string };
-      await db.meta.put({ key, value: { ...looked, since: '2025-01-01' } });
-      db.close();
+      await lookedBefore();
       // its plan is €600 a month, so a €600 payment is this loan's
       await repo.upsert('account', DEMO_SPACE_ID, 'loan-a', { type: 'loan', source: 'manual', currency: 'EUR', name: 'ING Loan 1', balanceCents: -43792, balanceAsOf: '2025-12-01', paymentCents: 60000, paymentEvery: 'month' });
       await repo.upsert('transaction', DEMO_SPACE_ID, 'repay-big', { ...flagged, date: '2026-01-01', amountCents: -60000, merchant: 'ING BANK NV', catId: 'loanRepayment' });
@@ -218,6 +224,31 @@ describe('the review card: prepared suggestions and every row standing', () => {
     await screen.findByTestId('counter-plan-fits-loan-b');
     const rows = screen.getByTestId('counter-accounts').querySelectorAll('[data-testid^="counter-pick-"]');
     expect(rows[0].getAttribute('data-testid')).toBe('counter-pick-loan-b');
+  }, 30_000);
+
+  it('#767: what the receipt’s lines say stands on the transaction itself, not only on the card — also when the answers land last', async () => {
+    const items = [{ name: 'Socks', totalCents: 800 }, { name: 'Laces', totalCents: 800 }];
+    await land(async (repo) => {
+      await lookedBefore();
+      await repo.upsert('receipt', DEMO_SPACE_ID, 'rcp-shoes', { source: 'photo', date: '2026-01-01', totalCents: 1600, merchant: 'Schoenhoek', items });
+      await repo.upsert('transaction', DEMO_SPACE_ID, 'shoes', { ...flagged, date: '2026-01-01', amountCents: -1600, merchant: 'Schoenhoek', catId: 'uncategorized' });
+      await repo.upsert('receiptLink', DEMO_SPACE_ID, receiptLinkId(DEMO_SPACE_ID, 'rcp-shoes'), { receiptId: 'rcp-shoes', feedSpaceId: DEMO_SPACE_ID, txId: 'shoes', auto: 0 });
+    });
+    await prepared('shoes');
+    cleanup();
+    renderApp('/transactions/shoes');
+    await waitFor(() => expect(screen.getByTestId('tx-detail-category-row').textContent).toContain('Uncategorized'), { timeout: 8000 });
+
+    const db = new MunniDB('munni_demo');
+    const answer = (line: number) => ({ of: lineMark(items[line]), s: 'cat' as const, k: 'clothing', v: 'c1' });
+    await new Repo(new DexieBackend(db), new HlcClock('answers'), { trackOutbox: false }).upsert('receipt', DEMO_SPACE_ID, 'rcp-shoes', { lineCats: { 0: answer(0), 1: answer(1) } });
+    await waitFor(() => expect(screen.getByTestId('tx-detail-category-row').textContent).toContain('Clothing'), { timeout: 8000 });
+    expect(screen.getByTestId('tx-detail-category-row').textContent).toContain('Unreviewed');
+    expect(await db.transactions.get('shoes')).toMatchObject({ catId: 'clothing', needsReview: 1 });
+    db.close();
+
+    await openReview('Schoenhoek');
+    await waitFor(() => expect(screen.getByTestId('review-category-chip').textContent).toContain('Clothing'));
   }, 30_000);
 
   it('#339: with a counterparty standing the picker offers only what that account can mean — no lens, no counter chips, no create door, until it is removed', async () => {

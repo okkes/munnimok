@@ -7,11 +7,13 @@ import { Repo } from '@/db/repo';
 import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import { HlcClock } from '@/sync/hlc';
 import { readMark, stillOwnFill, writeMark } from '@/domain/autoFill';
-import { mirrorTxId } from '@/domain/feedIds';
+import { mirrorTxId, receiptLinkId } from '@/domain/feedIds';
 import { merchantKey } from '@/domain/merchantKey';
+import { lineMark } from '@/domain/receiptLineCats';
+import type { LineCat, ReceiptItem } from '@/db/types';
 import { RATES_META_KEY } from '@/lib/rates';
 import { autoFillSpace, autoFillSpaces } from './autoFill';
-import { prepareReviewSuggestions } from './reviewSuggestions';
+import { prepareReviewSuggestions, spacesWithNewReceipts } from './reviewSuggestions';
 
 const SPACE = 's1';
 /** the day of the device's first look: rows land dated the day before */
@@ -189,6 +191,110 @@ describe('#565: a transaction is filled with what munni works out the moment it 
     await land('card3', { amountCents: -2550 });
     await pass();
     expect((await store.bySpace('receiptLink', SPACE)).filter((l) => l.deleted === 0 && l.receiptId === 'rcp-gbp2')).toEqual([]);
+  });
+
+  describe('#767: filed by the lines of its receipt', () => {
+    const SOCKS: ReceiptItem[] = [{ name: 'Socks', totalCents: 800 }, { name: 'Laces', totalCents: 800 }];
+    /** what the reader says a line is, by the line's place */
+    const said = (items: readonly ReceiptItem[], keys: Record<number, string>): Record<string, LineCat> =>
+      Object.fromEntries(Object.entries(keys).map(([line, k]) => [line, { of: lineMark(items[Number(line)]), s: 'cat', k, v: 'c1' }]));
+    const receipt = { source: 'photo', date: '2026-11-20', totalCents: 1600, merchant: 'Shoe Corner', items: SOCKS };
+    const shoes = { merchant: 'Shoe Corner', amountCents: -1600 };
+
+    it('a receipt munni puts on the row files it by its lines, and the picks stay with the receipt; the row still waits', async () => {
+      const { seed, store, land, pass, row } = await fixture();
+      await seed.upsert('receipt', SPACE, 'r1', { ...receipt, lineCats: said(SOCKS, { 0: 'clothing', 1: 'clothing' }) } as never);
+      await land('p1', shoes);
+      await pass();
+      const filled = await row('p1');
+      expect(filled).toMatchObject({ catId: 'clothing', needsReview: 1 });
+      expect(readMark(filled.autoFill)?.parts).toEqual(['c']);
+      const link = await store.get('receiptLink', receiptLinkId(SPACE, 'r1'));
+      expect(link?.txId).toBe('p1');
+      expect(link?.picks?.p1).toEqual([{ line: 0, catId: 'clothing', amountCents: 800 }, { line: 1, catId: 'clothing', amountCents: 800 }]);
+      expect(await pass()).toBe(0);
+    });
+
+    it('answers that land after the receipt was attached ask for a pass by themselves; a better reading is followed, a person’s choice is not', async () => {
+      const { seed, repo, store, land, pass, row } = await fixture();
+      await seed.upsert('receipt', SPACE, 'r1', receipt as never);
+      await land('p1', shoes);
+      // the first pass puts the receipt on the row, the next one knows it has it
+      await pass();
+      expect(await spacesWithNewReceipts(store)).toEqual([SPACE]);
+      await pass();
+      expect((await row('p1')).catId ?? null).toBeNull();
+      expect(await spacesWithNewReceipts(store)).toEqual([]);
+
+      await seed.upsert('receipt', SPACE, 'r1', { lineCats: said(SOCKS, { 0: 'clothing', 1: 'restaurants' }) });
+      expect(await spacesWithNewReceipts(store)).toEqual([SPACE]);
+      await pass();
+      expect((await row('p1')).cats).toMatchObject([{ catId: 'clothing', amountCents: 800 }, { catId: 'restaurants', amountCents: 800 }]);
+      expect(await spacesWithNewReceipts(store)).toEqual([]);
+
+      await seed.upsert('receipt', SPACE, 'r1', { lineCats: said(SOCKS, { 0: 'clothing', 1: 'clothing' }) });
+      await pass();
+      expect(await row('p1')).toMatchObject({ catId: 'clothing', needsReview: 1 });
+      expect((await row('p1')).cats ?? null).toBeNull();
+
+      await writeTxTransform(repo, await row('p1'), { catId: 'sports' });
+      await seed.upsert('receipt', SPACE, 'r1', { lineCats: said(SOCKS, { 0: 'restaurants', 1: 'restaurants' }) });
+      await pass();
+      expect((await row('p1')).catId).toBe('sports');
+    });
+
+    it('a receipt the matcher asks about is taken by the row it is for, and files it', async () => {
+      const { seed, store, land, pass, row } = await fixture();
+      await land('p1', shoes);
+      await seed.upsert('receipt', SPACE, 'r1', { ...receipt, lineCats: said(SOCKS, { 0: 'clothing', 1: 'clothing' }) } as never);
+      const linkId = receiptLinkId(SPACE, 'r1');
+      // a scan read after it was taken, or a shop's sync: the question lands when the row was looked at already
+      await seed.upsert('receipt', SPACE, 'r1', { date: '2026-11-19', totalCents: 0 });
+      await pass();
+      expect(await spacesWithNewReceipts(store)).toEqual([]);
+      await seed.upsert('receipt', SPACE, 'r1', { totalCents: 1600 });
+      await seed.upsert('receiptLink', SPACE, linkId, { receiptId: 'r1', feedSpaceId: SPACE, proposedTxId: 'p1', auto: 0 });
+      expect(await spacesWithNewReceipts(store)).toEqual([SPACE]);
+      await pass();
+      expect(await store.get('receiptLink', linkId)).toMatchObject({ txId: 'p1', proposedTxId: null });
+      expect(await row('p1')).toMatchObject({ catId: 'clothing', needsReview: 1 });
+    });
+
+    it('a recurring cost keeps its own category, whatever the lines say', async () => {
+      const { seed, land, pass, row } = await fixture();
+      await seed.upsert('recurring', SPACE, 'box', { name: 'Sock box', kind: 'subscription', amountCents: 1600, catId: 'sports', every: 'month', dueDay: 20, active: 1, merchantKey: merchantKey('Shoe Corner') });
+      await seed.upsert('receipt', SPACE, 'r1', { ...receipt, lineCats: said(SOCKS, { 0: 'clothing', 1: 'clothing' }) } as never);
+      await land('p1', shoes);
+      await pass();
+      expect(await row('p1')).toMatchObject({ catId: 'sports', recurringId: 'box' });
+    });
+
+    it('one receipt files one payment: the nearer of two that fit it, and neither of two as near', async () => {
+      const { seed, store, land, pass, row } = await fixture();
+      await seed.upsert('receipt', SPACE, 'r1', { ...receipt, lineCats: said(SOCKS, { 0: 'clothing', 1: 'clothing' }) } as never);
+      await land('near', shoes);
+      await land('far', { ...shoes, date: '2026-11-17' });
+      await pass();
+      expect((await store.get('receiptLink', receiptLinkId(SPACE, 'r1')))?.txId).toBe('near');
+      expect((await row('near')).catId).toBe('clothing');
+      expect((await row('far')).catId ?? null).toBeNull();
+
+      await seed.upsert('receipt', SPACE, 'r2', { ...receipt, totalCents: 900, items: [{ name: 'Hat', totalCents: 900 }] } as never);
+      await land('twin1', { ...shoes, amountCents: -900 });
+      await land('twin2', { ...shoes, amountCents: -900 });
+      await pass();
+      expect(await store.get('receiptLink', receiptLinkId(SPACE, 'r2'))).toBeUndefined();
+    });
+
+    it('#712: a receipt in pounds the row holds files it through its day’s rate, the lines in the payment’s money', async () => {
+      const { seed, store, land, pass, row } = await fixture();
+      await store.metaPut(RATES_META_KEY, { days: { '2026-11-19': { date: '2026-11-19', rates: { EUR: 1, GBP: 0.8 } } } });
+      await land('card', { ...shoes, amountCents: -2000 });
+      await seed.upsert('receipt', SPACE, 'r1', { ...receipt, date: '2026-11-19', currency: 'GBP', lineCats: said(SOCKS, { 0: 'clothing', 1: 'restaurants' }) } as never);
+      await seed.upsert('receiptLink', SPACE, receiptLinkId(SPACE, 'r1'), { receiptId: 'r1', feedSpaceId: SPACE, txId: 'card', auto: 0 });
+      await pass();
+      expect((await row('card')).cats).toMatchObject([{ catId: 'clothing', amountCents: 1000 }, { catId: 'restaurants', amountCents: 1000 }]);
+    });
   });
 
   it('a reserved charge is filled too, out of the review as it is; a space this identity only reads is left to its writers', async () => {
