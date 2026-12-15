@@ -395,22 +395,26 @@ public sealed class BrowserLease : IChallengeSurface
 
     // no authenticator in a pooled agent (a container): leaving WebAuthn makes the page wait for a passkey
     // Amazon's sign-in (mediation required, 15 min) hung every live login; not for a BYO agent, whose authenticator is real
+    // an init script is run as it stands: it has to call its own function, or the page never hears a refusal
     private static Task<IAsyncDisposable> RefuseWebAuthnAsync(IBrowserContext context) =>
-        context.AddInitScriptAsync(@"
-() => {
-  try {
-    delete window.PublicKeyCredential;
-    if (navigator.credentials) {
-      const refuse = () => Promise.reject(
-        new DOMException('this browser has no authenticator', 'NotAllowedError'));
-      Object.defineProperty(navigator, 'credentials', {
-        configurable: true,
-        get: () => ({ get: refuse, create: refuse, preventSilentAccess: () => Promise.resolve() }),
-      });
-    }
-  } catch (e) {
-  }
-}");
+        context.AddInitScriptAsync("""
+            (() => {
+              try {
+                delete window.PublicKeyCredential;
+                const container = window.CredentialsContainer?.prototype;
+                if (!container) return;
+                for (const call of ['get', 'create']) {
+                  const own = container[call];
+                  container[call] = function (options) {
+                    return options?.publicKey
+                      ? Promise.reject(new DOMException('this browser has no authenticator', 'NotAllowedError'))
+                      : own.call(this, options);
+                  };
+                }
+              } catch (e) {
+              }
+            })();
+            """);
 
     private async Task<IBrowserContext> LaunchEphemeralAsync(IPlaywright playwright)
     {
