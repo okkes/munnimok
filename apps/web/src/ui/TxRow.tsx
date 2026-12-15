@@ -154,20 +154,23 @@ export function TxRow({
         <span className="block text-[14px] font-medium wrap-anywhere text-ink" data-testid={`txrow-title-${tx.id}`}>
           <Highlight text={txTitle(tx)} query={highlight} />
         </span>
-        <span className="block truncate text-xs text-ink-3">
-          {showDate && (
-            <span className="text-ink-4">
-              {new Date(tx.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' })}
-              {!hideCategory && ' · '}
-            </span>
-          )}
-          {transferNote ? (
-            <span data-testid={`tx-row-pair-${tx.id}`}>
-              <Icon name="swap-horizontal" size={11} /> {transferNote}
-            </span>
-          ) : (
-            !hideCategory && categoryLabel
-          )}
+        {/* #767: in a narrow row the category gives way, never the marks: "Unreviewed" is what asks for the person */}
+        <span className="flex min-w-0 items-center overflow-hidden text-xs text-ink-3">
+          <span className="min-w-0 truncate">
+            {showDate && (
+              <span className="text-ink-4">
+                {new Date(tx.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' })}
+                {!hideCategory && ' · '}
+              </span>
+            )}
+            {transferNote ? (
+              <span data-testid={`tx-row-pair-${tx.id}`}>
+                <Icon name="swap-horizontal" size={11} /> {transferNote}
+              </span>
+            ) : (
+              !hideCategory && categoryLabel
+            )}
+          </span>
           {linkedNote && (
             <Pill tone="accent" className="ml-1.5" testId={`tx-row-linked-${tx.id}`}>
               <Icon name="link-variant" size={10} /> {linkedNote}
