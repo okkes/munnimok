@@ -12,6 +12,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '5.41.0',
+    date: '2026-12-15',
+    items: [
+      {
+        en: 'Amazon: a sign-in that does not get through in the streamed page now leaves a precise record of what the page did with your clicks and typing, so the cause can be found. Nothing else changes: the Amazon connection itself is not repaired yet.',
+        nl: 'Amazon: een aanmelding die in de gestreamde pagina niet doorkomt, legt nu precies vast wat de pagina met je klikken en typen deed, zodat de oorzaak te vinden is. Verder verandert er niets: de Amazon-koppeling zelf is nog niet hersteld.',
+        tr: 'Amazon: aktarılan sayfada tamamlanamayan bir giriş artık sayfanın tıklamalarınla ve yazdıklarınla ne yaptığını ayrıntılı olarak kaydediyor; böylece neden bulunabilir. Başka bir şey değişmiyor: Amazon bağlantısının kendisi henüz onarılmadı.',
+      },
+    ],
+  },
+  {
     version: '5.40.0',
     date: '2026-12-14',
     items: [

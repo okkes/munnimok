@@ -56,6 +56,27 @@ public class LiveViewMeterTests
         Assert.False(meter.Close().HasSamples);
     }
 
+    /// #734: the run's note is of the whole view, so a closed window must not take its pictures out of the count
+    [Fact]
+    public void The_whole_views_pictures_are_counted_across_its_windows()
+    {
+        var meter = new LiveViewMeter(TimeProvider.System, TimeSpan.Zero);
+
+        meter.Posted(TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(5), bytes: 1000);
+        meter.Suppressed(TimeSpan.FromMilliseconds(50));
+        meter.Close();
+        meter.Posted(TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(5), bytes: 1000);
+        meter.Missed(4);
+        meter.Superseded(3);
+        meter.Failed(TimeSpan.FromMilliseconds(50));
+        meter.Close();
+
+        Assert.Equal(
+            "2 picture(s) sent, 1 unchanged and not sent, 4 withheld while a page loaded, "
+            + "3 replaced by a newer one before leaving, 1 the control plane did not take",
+            meter.Pictures());
+    }
+
     [Fact]
     public void An_empty_window_reports_that_it_is_empty()
     {

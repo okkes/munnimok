@@ -37,6 +37,12 @@ public sealed partial record PageTraffic
     /// <summary>The first few failed sub-requests: kind, site, path and the browser's reason.</summary>
     public IReadOnlyList<string> Failures { get; init; } = [];
 
+    /// <summary>How many of the other requests were of each kind, most first: a press that only loaded pictures asked the shop nothing.</summary>
+    public IReadOnlyList<string> Kinds { get; init; } = [];
+
+    /// <summary>The first few requests a script made itself: kind, method, site, path and how they were answered.</summary>
+    public IReadOnlyList<string> Calls { get; init; } = [];
+
     /// <summary>Site and path of each frame inside the page: a challenge is usually one.</summary>
     public IReadOnlyList<string> Frames { get; init; } = [];
 
@@ -71,6 +77,8 @@ public sealed partial record PageTraffic
 
         text.Append(Invariant($"; {Others} other request(s), {OthersUnanswered} unanswered, {OthersFailed} failed"));
         if (Failures.Count > 0) text.Append(" (").Append(string.Join(", ", Failures)).Append(')');
+        if (Kinds.Count > 0) text.Append("; kinds: ").Append(string.Join(", ", Kinds));
+        if (Calls.Count > 0) text.Append("; scripts asked: ").Append(string.Join(", ", Calls));
 
         text.Append("; frames: ").Append(Frames.Count == 0 ? "none" : string.Join(", ", Frames));
 
@@ -122,12 +130,16 @@ internal sealed class PageTrafficWatch
 
     private const int ErrorsKept = 3;
 
+    private const int CallsKept = 8;
+
     private readonly IPage _page;
     private readonly Lock _gate = new();
     private readonly List<Entry> _documents = [];
     private readonly HashSet<IRequest> _open = [];
     private readonly List<string> _failures = [];
     private readonly List<string> _errors = [];
+    private readonly List<CallEntry> _calls = [];
+    private readonly Dictionary<string, int> _kinds = new(StringComparer.Ordinal);
     private int _others;
     private int _othersFailed;
     private int _scriptErrors;
@@ -143,6 +155,8 @@ internal sealed class PageTrafficWatch
             _open.Clear();
             _failures.Clear();
             _errors.Clear();
+            _calls.Clear();
+            _kinds.Clear();
             _others = 0;
             _othersFailed = 0;
             _scriptErrors = 0;
@@ -173,6 +187,8 @@ internal sealed class PageTrafficWatch
                 OthersUnanswered = _open.Count,
                 OthersFailed = _othersFailed,
                 Failures = [.. _failures],
+                Kinds = [.. _kinds.OrderByDescending(kind => kind.Value).ThenBy(kind => kind.Key, StringComparer.Ordinal).Select(kind => $"{kind.Value} {kind.Key}")],
+                Calls = [.. _calls.Select(call => call.Describe())],
                 Frames = frames,
                 ScriptErrors = _scriptErrors,
                 FirstErrors = [.. _errors],
@@ -196,6 +212,7 @@ internal sealed class PageTrafficWatch
     private void OnRequest(object? sender, IRequest request)
     {
         var document = IsDocument(request);
+        var kind = request.ResourceType;
 
         lock (_gate)
         {
@@ -203,6 +220,14 @@ internal sealed class PageTrafficWatch
             {
                 _others++;
                 _open.Add(request);
+                _kinds[kind] = _kinds.GetValueOrDefault(kind) + 1;
+
+                // what a script asks the shop is where a press that moved no document went
+                if (kind is "xhr" or "fetch" && _calls.Count < CallsKept)
+                {
+                    _calls.Add(new CallEntry(request, $"{kind} {request.Method} {PageTraffic.SiteAndPath(request.Url)}"));
+                }
+
                 return;
             }
 
@@ -214,6 +239,12 @@ internal sealed class PageTrafficWatch
     {
         lock (_gate)
         {
+            if (_calls.FirstOrDefault(call => ReferenceEquals(call.Request, response.Request)) is { } asked)
+            {
+                asked.Status = response.Status;
+                return;
+            }
+
             if (_documents.FirstOrDefault(entry => ReferenceEquals(entry.Request, response.Request)) is not { } entry) return;
 
             entry.Status = response.Status;
@@ -240,6 +271,8 @@ internal sealed class PageTrafficWatch
             }
 
             if (!_open.Remove(request)) return;
+
+            if (_calls.FirstOrDefault(call => ReferenceEquals(call.Request, request)) is { } asked) asked.Failed = true;
 
             _othersFailed++;
             if (_failures.Count < FailuresKept) _failures.Add($"{request.ResourceType} {PageTraffic.SiteAndPath(request.Url)} {reason}");
@@ -273,6 +306,22 @@ internal sealed class PageTrafficWatch
         {
             return false;
         }
+    }
+
+    private sealed class CallEntry(IRequest request, string face)
+    {
+        public IRequest Request { get; } = request;
+
+        public int? Status { get; set; }
+
+        public bool Failed { get; set; }
+
+        public string Describe() => (Failed, Status) switch
+        {
+            (true, _) => $"{face} failed",
+            (false, { } status) => string.Create(CultureInfo.InvariantCulture, $"{face} answered {status}"),
+            _ => $"{face} unanswered",
+        };
     }
 
     private sealed class Entry(IRequest request, long started)

@@ -71,6 +71,8 @@ internal sealed class LiveViewMeter(TimeProvider time, TimeSpan interval)
     private int _totalPosted;
     private int _totalSuppressed;
     private int _totalSuperseded;
+    private int _totalMissed;
+    private int _totalFailed;
     private long _totalBytes;
 
     public void Posted(TimeSpan age, TimeSpan post, int bytes)
@@ -93,6 +95,7 @@ internal sealed class LiveViewMeter(TimeProvider time, TimeSpan interval)
     public void Missed(int count)
     {
         _missed += count;
+        _totalMissed += count;
     }
 
     public void Superseded(int count)
@@ -105,6 +108,7 @@ internal sealed class LiveViewMeter(TimeProvider time, TimeSpan interval)
     {
         _ages.Add(age.TotalMilliseconds);
         _failed++;
+        _totalFailed++;
     }
 
     // reading RESETS the window: a caller that reads without logging throws the numbers away, so the session logs on non-null
@@ -122,6 +126,12 @@ internal sealed class LiveViewMeter(TimeProvider time, TimeSpan interval)
         CultureInfo.InvariantCulture,
         $"{_totalPosted} frame(s) over {time.GetElapsedTime(_openedAt).TotalSeconds:0.0} s, " +
         $"{_totalSuperseded} superseded and {_totalSuppressed} unchanged and not sent, {_totalBytes / 1024} KB total");
+
+    // for the run's notes, where the person's side of a view that looked dead is read: counts only
+    public string Pictures() => string.Create(
+        CultureInfo.InvariantCulture,
+        $"{_totalPosted} picture(s) sent, {_totalSuppressed} unchanged and not sent, {_totalMissed} withheld while a page loaded, " +
+        $"{_totalSuperseded} replaced by a newer one before leaving, {_totalFailed} the control plane did not take");
 
     private LiveViewWindow Close(TimeSpan elapsed)
     {
