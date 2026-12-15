@@ -335,8 +335,16 @@ public sealed class AgentJobContext : IJobContext, IAsyncDisposable
         }
         finally
         {
-            // a person who saw nothing happen on the streamed page: this tells input that never came from a page that did not react
-            if (live is not null) Note($"live view: of the person's input the page was sent {live.InputSummary}");
+            if (live is not null)
+            {
+                // closed first: both counts are their loops' own and are read once the loops have finished
+                await live.DisposeAsync().ConfigureAwait(false);
+
+                // a person who saw nothing happen on the streamed page: input that never came, a page that did not react and
+                // a picture that never left are three faults with three owners
+                Note($"live view: of the person's input the page was sent {live.InputSummary}");
+                Note($"live view: the person was shown {live.PictureSummary}");
+            }
         }
     }
 

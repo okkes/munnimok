@@ -686,13 +686,61 @@ public sealed class AmazonLoginTests
         Assert.Equal(ErrorCode.ProviderChanged, error.Code);
         Assert.Equal(
             "amazon-nl: the sign-in press did not take: the password stayed in its field, "
-            + "and the person did not finish it in the live view; " + DrawnOnThePasswordStep + "; " + NothingLeftThePage,
+            + "and the person did not finish it in the live view; as the person left it: "
+            + DrawnOnThePasswordStep.Replace("(filled)", "(empty)", StringComparison.Ordinal) + "; "
+            + NothingLeftThePage.Replace("since the press", "since the hand-over", StringComparison.Ordinal),
             error.Detail);
 
         // the photograph of the failed page is only possible once the password left it
         Assert.Equal(string.Empty, page.ValueOf("#ap_password"));
         // the ask is ended, or the shutter and the browser would stay taken after the run failed
         Assert.True(Assert.Single(ctx.AskTokens).IsCancellationRequested);
+    }
+
+    /// #734: the person typed and pressed and the shop's page still moved nothing: the record has to tell that from a person
+    /// who never touched the page, and from input that never reached it
+    [Fact]
+    public async Task What_the_person_left_on_the_stalled_step_and_what_their_press_asked_the_shop_is_in_the_failure()
+    {
+        var page = ToPasswordStep();
+        using var ctx = new FakeJobContext
+        {
+            Inputs = new Dictionary<string, string>(StringComparer.Ordinal) { ["username"] = Address, ["password"] = Secret },
+            AnswersNothing = true,
+        };
+
+        var watchesBeforeTheirTurn = 0;
+        page.Later(() => ctx.Asked.Count > 0, shown =>
+            {
+                watchesBeforeTheirTurn = shown.Calls.Count(call => call == "watch");
+                shown.TypedByThePerson("#ap_password", "typed-by-the-person");
+            })
+            .Wire(() => ctx.Asked.Count == 0
+                ? new PageTraffic()
+                : new PageTraffic
+                {
+                    Others = 3,
+                    Kinds = ["2 image", "1 fetch"],
+                    Calls = ["fetch POST shop.test/ax/claim/validate answered 200"],
+                });
+
+        var (adapter, _, waiter) = Clocked();
+
+        var error = await Assert.ThrowsAsync<ConnectorException>(
+            () => adapter.LoginAsync(ctx, page, waiter, CancellationToken.None));
+
+        Assert.Equal(
+            "amazon-nl: the sign-in press did not take: the password stayed in its field, "
+            + "and the person did not finish it in the live view; as the person left it: " + DrawnOnThePasswordStep
+            + "; on the wire since the hand-over: no document was asked for; 3 other request(s), 0 unanswered, 0 failed; "
+            + "kinds: 2 image, 1 fetch; scripts asked: fetch POST shop.test/ax/claim/validate answered 200; "
+            + "frames: none; script errors: 0",
+            error.Detail);
+
+        // munni's press and the person's turn are two readings of the wire: the second starts at the hand-over
+        Assert.Equal(2, watchesBeforeTheirTurn);
+        Assert.DoesNotContain("typed-by-the-person", error.Detail, StringComparison.Ordinal);
+        Assert.Equal(string.Empty, page.ValueOf("#ap_password"));
     }
 
     [Fact]

@@ -289,7 +289,10 @@ public sealed class AmazonAdapter : IProviderAdapter
         var diagnosis = await DiagnosisAsync(page, ct).ConfigureAwait(false);
         ctx.Note($"{ProviderId}: {StalledPress}; {diagnosis}; the step went to the person in the live view");
 
-        await LiveAsync(ctx, page, watcher, ct, $"{StalledPress}, and the person did not finish it in the live view; {diagnosis}")
+        // from here the wire is the person's own turn: what THEIR press asked the shop is what the note above cannot say
+        page.WatchTraffic();
+
+        await LiveAsync(ctx, page, watcher, ct, $"{StalledPress}, and the person did not finish it in the live view")
             .ConfigureAwait(false);
     }
 
@@ -315,10 +318,10 @@ public sealed class AmazonAdapter : IProviderAdapter
             .ConfigureAwait(false);
 
     // operator-only (the error detail never reaches the person): the path without host or query, and structure without values
-    private static async Task<string> DiagnosisAsync(ILoginPage page, CancellationToken ct)
+    private static async Task<string> DiagnosisAsync(ILoginPage page, CancellationToken ct, string since = "the press")
     {
         var controls = await page.ControlsAsync(ct).ConfigureAwait(false);
-        var wire = page.Traffic is { } traffic ? $"; on the wire since the press: {traffic.Describe()}" : string.Empty;
+        var wire = page.Traffic is { } traffic ? $"; on the wire since {since}: {traffic.Describe()}" : string.Empty;
 
         return $"last path was '{PageControls.PathOf(page.Url)}'; drawn controls: {controls ?? "not readable"}{wire}";
     }
@@ -645,12 +648,17 @@ public sealed class AmazonAdapter : IProviderAdapter
                 if (asked.IsCompleted) break;
             }
 
+            // the page as its person left it, read before the password they typed leaves it: the runner photographs a
+            // failed page only when no secret field holds anything, and that photograph is the one look at their step
+            var left = await DiagnosisAsync(page, ct, unfinished is null ? "the press" : "the hand-over").ConfigureAwait(false);
+            await page.ClearSecretsAsync(ct).ConfigureAwait(false);
+
             // a wall the person did not pass is the shop refusing; a press of ours that did not take is ours to repair
             throw unfinished is null
                 ? ConnectorException.Blocked(
                     $"{ProviderId}: the streamed sign-in ended without reaching the order list; " +
-                    "the verification Amazon asked for was not completed")
-                : ConnectorException.ProviderChanged($"{ProviderId}: {unfinished}");
+                    $"the verification Amazon asked for was not completed; as the person left it: {left}")
+                : ConnectorException.ProviderChanged($"{ProviderId}: {unfinished}; as the person left it: {left}");
         }
         finally
         {

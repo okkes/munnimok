@@ -81,6 +81,8 @@ internal sealed class LiveViewSession : IAsyncDisposable
     private Task? _capture;
     private Task? _input;
     private int _stopped;
+    private int _disposed;
+    private volatile string? _stopReason;
 
     // width and height packed in one long so they never come from two frames.
     // zero until the first post, so input before any picture is refused
@@ -131,6 +133,9 @@ internal sealed class LiveViewSession : IAsyncDisposable
     // for the run's notes: a view whose person saw nothing happen is told apart from one whose input never came
     public string InputSummary => _ledger.Describe();
 
+    // the other half of that note: a picture that stood still because the page did is told apart from one that never left
+    public string PictureSummary => $"{_meter.Pictures()}; it ended because {_stopReason ?? "nothing had ended it yet"}";
+
     public void Start(CancellationToken ct)
     {
         if (_cts is not null) throw new InvalidOperationException("this live view has already been started");
@@ -154,6 +159,7 @@ internal sealed class LiveViewSession : IAsyncDisposable
     {
         if (Interlocked.Exchange(ref _stopped, 1) == 1) return;
 
+        _stopReason = reason;
         _logger.LogInformation("job {JobId}: live view stopped - {Reason}", _jobId, reason);
 
         try
@@ -169,6 +175,9 @@ internal sealed class LiveViewSession : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         Stop("the challenge is over");
+
+        // closed once for the run's notes and once more as its scope ends
+        if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
 
         _page.FrameNavigated -= OnFrameNavigated;
 
