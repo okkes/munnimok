@@ -62,7 +62,7 @@ function LinesSheet({
 export interface ReviewReceiptLines {
   /** the card filed by its receipt's lines: by hand while nothing staged since outranks it, else because the receipt says the card's own amount */
   filed: ReceiptFiled | null;
-  /** the door under the card's receipt row; nothing where the lines cannot file this card */
+  /** the door under the card's categories; nothing where the lines cannot file this card */
   door: ReactNode;
   sheet: ReactNode;
   /** after the confirm kept the picks: using a photo's lines says its reading is right */

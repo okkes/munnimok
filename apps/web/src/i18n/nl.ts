@@ -2563,7 +2563,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'tour.review.1t': 'Bevestigen, niet categoriseren',
   'tour.review.1b': 'munni voorspelt een categorie voor elke nieuwe transactie. Jij bevestigt alleen — en het leert van jou.',
   'tour.review.2t': 'De reviewkaart',
-  'tour.review.2b': 'Winkel, bedrag en de voorspelde categorie met de reden — plus eigen rijen voor de tegenpartij, splitsen, vaste lasten en events.',
+  'tour.review.2b': 'Winkel en bedrag bovenaan, daaronder de voorspelde categorie met de reden, dan wat je ermee kunt doen — splitsen, of de tegenpartij, terugkerende kosten, het evenement of het bonnetje koppelen — en onderaan je notitie.',
   'tour.review.3t': 'Eén tik leert munni bij',
   'tour.review.3b': 'Bevestigen bergt deze transactie op en maakt elke volgende voorspelling scherper — druk erop zodra de tour klaar is.',
   'tour.review.4t': 'Niet zeker? Sla over',

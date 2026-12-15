@@ -2561,7 +2561,7 @@ export const en = {
   'tour.review.1t': 'Confirm, don’t categorize',
   'tour.review.1b': 'munni predicts a category for every new transaction. You just confirm — and it learns from you.',
   'tour.review.2t': 'The review card',
-  'tour.review.2b': 'Merchant, amount and the predicted category with its reason — plus the card’s own rows for the counterparty, splitting, recurring costs and events.',
+  'tour.review.2b': 'Merchant and amount on top, the predicted category with its reason below them, then what you can do with it — split it, link its counterparty, recurring cost, event or receipt — and your note at the end.',
   'tour.review.3t': 'One tap teaches munni',
   'tour.review.3b': 'Confirm files this transaction and sharpens every future prediction — press it once the tour is done.',
   'tour.review.4t': 'Not sure? Skip it',

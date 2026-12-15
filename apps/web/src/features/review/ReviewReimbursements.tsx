@@ -88,7 +88,7 @@ export function ReviewReimbRow({
   onOpen: () => void;
   onUnstage: (key: string) => void;
   testIdPrefix: string;
-  /** a split part's card: its rows are ruled and sit closer to the edge */
+  /** a split part's card: its rows sit closer to the edge */
   inDeck?: boolean;
 }>) {
   const { t, lang } = useLang();
@@ -97,7 +97,7 @@ export function ReviewReimbRow({
   // nothing left to link: the row stands dimmed, as every row the filing cannot use
   const enabled = staged.length > 0 || openCents(card, partId, allTxs) > 0;
   return (
-    <div className={inDeck ? 'border-t border-line-2' : ''} data-testid={testIdPrefix}>
+    <div data-testid={testIdPrefix}>
       <button
         data-testid={`${testIdPrefix}-row`}
         onClick={onOpen}

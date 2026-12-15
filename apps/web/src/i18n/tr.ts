@@ -2563,7 +2563,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'tour.review.1t': 'Kategorileme yok, onaylama var',
   'tour.review.1b': 'munni her yeni işlem için bir kategori tahmin eder. Sen sadece onaylarsın — ve senden öğrenir.',
   'tour.review.2t': 'İnceleme kartı',
-  'tour.review.2b': 'Satıcı, tutar ve nedeniyle birlikte tahmin edilen kategori — artı kartın kendi satırları: karşı taraf, bölme, düzenli giderler ve etkinlikler.',
+  'tour.review.2b': 'Üstte satıcı ve tutar, altında nedeniyle birlikte tahmin edilen kategori, sonra yapabileceklerin — bölmek ya da karşı tarafı, düzenli ödemeyi, etkinliği veya fişi bağlamak — ve en altta notun.',
   'tour.review.3t': 'Tek dokunuş munni’ye öğretir',
   'tour.review.3b': 'Onaylamak bu işlemi yerine koyar ve sonraki her tahmini keskinleştirir — tur bitince bas.',
   'tour.review.4t': 'Emin değil misin? Atla',
