@@ -16,6 +16,16 @@ export const WHATS_NEW: WhatsNewEntry[] = [
     date: '2026-12-15',
     items: [
       {
+        en: 'The categories munni takes from a receipt now really stand on a new transaction, with the receipt attached. Before, only the review card showed them and the transaction itself still said “Uncategorized”. It still waits in the review for you to confirm or correct. Transactions that were already waiting get them when you confirm.',
+        nl: 'De categorieën die munni uit een bonnetje haalt, staan nu echt op een nieuwe transactie, met het bonnetje eraan. Eerst liet alleen de beoordelingskaart ze zien en stond de transactie zelf nog op “Niet gecategoriseerd”. Ze wacht nog steeds bij het beoordelen tot jij bevestigt of verbetert. Transacties die al stonden te wachten, krijgen ze zodra je bevestigt.',
+        tr: 'munni’nin bir fişten çıkardığı kategoriler artık yeni bir işlemin üzerinde gerçekten duruyor, fişi de bağlı olarak. Önceden bunları yalnızca inceleme kartı gösteriyordu, işlemin kendisi hâlâ “Kategorisiz” diyordu. İşlem, onaylaman ya da düzeltmen için incelemede beklemeye devam ediyor. Zaten bekleyen işlemler bunları onayladığında alır.',
+      },
+      {
+        en: '“Categorise by receipt” opens with munni’s suggestions already on the lines, so “Apply to transaction” works right away. Correct a line first if you want to.',
+        nl: '“Categoriseer per bonregel” opent met de suggesties van munni al op de regels, dus “Toepassen op transactie” werkt meteen. Verbeter eerst een regel als je dat wilt.',
+        tr: '“Fişe göre kategorile” artık munni’nin önerileri satırların üzerinde hazır açılıyor; “İşleme uygula” hemen çalışıyor. İstersen önce bir satırı düzelt.',
+      },
+      {
         en: 'The review card is calmer: it now stands in groups. On top what the payment is, then its categories — with “Categorise by receipt” right under them — then everything you can do with it, from splitting to the reimbursements, and your note at the end. The parts of a split payment stand in the same order.',
         nl: 'De beoordelingskaart is rustiger: hij staat nu in groepen. Bovenaan wat de betaling is, dan de categorieën — met “Categoriseer per bonregel” er direct onder — dan alles wat je ermee kunt doen, van splitsen tot de vergoedingen, en je notitie onderaan. De delen van een gesplitste betaling staan in dezelfde volgorde.',
         tr: 'İnceleme kartı artık daha sakin: gruplar hâlinde duruyor. Üstte ödemenin ne olduğu, sonra kategorileri — hemen altında “Fişe göre kategorile” —, sonra bölmekten geri ödemelere kadar onunla yapabileceğin her şey, en altta da notun. Bölünmüş bir ödemenin parçaları da aynı sırada.',
