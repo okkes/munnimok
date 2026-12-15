@@ -96,9 +96,20 @@ async function attachFitting(repo: Repo, spaceId: string, tx: SpaceTx, receiptId
   return true;
 }
 
-/** the receipt a row is given: the one the matcher asks about, else the one that fits it */
-const giveReceipt = async (store: StorageBackend, repo: Repo, spaceId: string, tx: SpaceTx, suggestion: ReviewSuggestion, receipts: AttachableReceipts | null): Promise<boolean> =>
-  (await takeProposed(store, repo, spaceId, tx, suggestion.proposalId)) || attachFitting(repo, spaceId, tx, suggestion.receiptId, receipts);
+interface FillRun {
+  store: StorageBackend;
+  repo: Repo;
+  spaceId: string;
+  receipts: AttachableReceipts | null;
+}
+
+/** one row: its opinion, its receipt — the one the matcher asks about, else the one that fits — and what that was filed under */
+async function settleRow({ store, repo, spaceId, receipts }: FillRun, tx: SpaceTx, suggestion: ReviewSuggestion, seen: string | undefined): Promise<{ writes: number; answer?: string }> {
+  const { wrote, answer } = await fillRow(repo, tx, suggestion, seen);
+  const attached = (await takeProposed(store, repo, spaceId, tx, suggestion.proposalId)) || (await attachFitting(repo, spaceId, tx, suggestion.receiptId, receipts));
+  if (wrote) await keepPicks(store, repo, spaceId, tx, suggestion.filing);
+  return { writes: Number(wrote) + Number(attached), answer };
+}
 
 const within = (reach: Reach, txId: string): boolean => reach === 'all' || reach.has(txId);
 
@@ -130,11 +141,9 @@ export async function autoFillSpace(
       if (seen[tx.id]) next[tx.id] = seen[tx.id];
       continue;
     }
-    const filled = await fillRow(repo, tx, suggestion, seen[tx.id]);
-    if (filled.answer) next[tx.id] = filled.answer;
-    const attached = await giveReceipt(store, repo, spaceId, tx, suggestion, receipts);
-    if (filled.wrote) await keepPicks(store, repo, spaceId, tx, suggestion.filing);
-    written += Number(filled.wrote) + Number(attached);
+    const { writes, answer } = await settleRow({ store, repo, spaceId, receipts }, tx, suggestion, seen[tx.id]);
+    if (answer) next[tx.id] = answer;
+    written += writes;
   }
   if (!sameSeen(seen, next)) await store.metaPut(seenKey(spaceId), next);
   return written;
