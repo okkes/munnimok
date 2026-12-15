@@ -12,6 +12,22 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '5.42.0',
+    date: '2026-12-15',
+    items: [
+      {
+        en: 'The review card is calmer: it now stands in groups. On top what the payment is, then its categories — with “Categorise by receipt” right under them — then everything you can do with it, from splitting to the reimbursements, and your note at the end. The parts of a split payment stand in the same order.',
+        nl: 'De beoordelingskaart is rustiger: hij staat nu in groepen. Bovenaan wat de betaling is, dan de categorieën — met “Categoriseer per bonregel” er direct onder — dan alles wat je ermee kunt doen, van splitsen tot de vergoedingen, en je notitie onderaan. De delen van een gesplitste betaling staan in dezelfde volgorde.',
+        tr: 'İnceleme kartı artık daha sakin: gruplar hâlinde duruyor. Üstte ödemenin ne olduğu, sonra kategorileri — hemen altında “Fişe göre kategorile” —, sonra bölmekten geri ödemelere kadar onunla yapabileceğin her şey, en altta da notun. Bölünmüş bir ödemenin parçaları da aynı sırada.',
+      },
+      {
+        en: 'Amazon: munni’s own browser let sign-in pages believe it could use a passkey, which it cannot. Such a page could then keep waiting for one and take none of your clicks and typing. It now says so right away. Whether Amazon lets the sign-in through shows at your next try.',
+        nl: 'Amazon: munni’s eigen browser liet aanmeldpagina’s denken dat hij een passkey kon gebruiken, en dat kan hij niet. Zo’n pagina kon daar dan op blijven wachten en geen van je klikken en letters aannemen. Hij zegt het nu meteen. Of Amazon de aanmelding doorlaat, blijkt bij je volgende poging.',
+        tr: 'Amazon: munni’nin kendi tarayıcısı, giriş sayfalarına geçiş anahtarı kullanabildiğini düşündürüyordu; oysa kullanamaz. Böyle bir sayfa bunu beklemeye devam edip tıklamalarını ve yazdıklarını hiç almayabiliyordu. Artık bunu hemen söylüyor. Amazon’un girişi geçirip geçirmediği bir sonraki denemende belli olur.',
+      },
+    ],
+  },
+  {
     version: '5.41.0',
     date: '2026-12-15',
     items: [
