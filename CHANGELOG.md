@@ -1,5 +1,18 @@
 # Changelog
 
+## [5.41.0](https://github.com/okkes/munnimok/compare/v5.40.0...v5.41.0) (2026-12-15)
+
+
+### ✨ Features
+
+* **connectors:** a closed live view notes the pictures its person was shown ([8b2a9a3](https://github.com/okkes/munnimok/commit/8b2a9a38eea982d32ac547f9ad5662eaa6d0d32d)), refs [#734](https://github.com/okkes/munnimok/issues/734)
+* **connectors:** the wire record names request kinds and what a script asked ([cce8c02](https://github.com/okkes/munnimok/commit/cce8c02c8545c7c354711bd39dae0d350eaa1b6b)), refs [#734](https://github.com/okkes/munnimok/issues/734)
+
+
+### 🐞 Bug Fixes
+
+* **connectors:** an Amazon sign-in nobody finished says how the person left the page ([8f30bb0](https://github.com/okkes/munnimok/commit/8f30bb003eb49d021c0dcf4c977a34d608e1adf0)), refs [#734](https://github.com/okkes/munnimok/issues/734)
+
 ## [5.40.0](https://github.com/okkes/munnimok/compare/v5.39.1...v5.40.0) (2026-12-14)
 
 
