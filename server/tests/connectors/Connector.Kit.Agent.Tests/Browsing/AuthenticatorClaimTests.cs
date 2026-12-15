@@ -72,7 +72,7 @@ public sealed class AuthenticatorClaimTests
         await page.FillAsync("#password", "made-up");
         await page.ClickAsync("#go");
 
-        await page.WaitForSelectorAsync("#signed-in", new() { Timeout = 10_000 });
+        Assert.NotNull(await page.WaitForSelectorAsync("#signed-in", new() { Timeout = 10_000 }));
     }
 
     [Theory]
