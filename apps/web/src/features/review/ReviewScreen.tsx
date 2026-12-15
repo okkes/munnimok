@@ -82,7 +82,7 @@ import type { ReceiptStage } from './reviewReceipt';
 import { keepFiledPicks, useReceiptFiled } from './useReceiptFiled';
 
 // the height of a full card: a title, two description lines, every row, the notes and the bulk strip under it
-const CARD_ROOM_MD = 'md:min-h-[540px]';
+const CARD_ROOM_MD = 'md:min-h-[594px]';
 
 const REASON_KEYS = {
   history: 'review.reasonHistory',
@@ -466,7 +466,7 @@ function ReviewReceiptRow({
   onAsk: () => void;
   testIdPrefix?: string;
   label?: string;
-  /** a split part's card: its rows are ruled and sit closer to the edge */
+  /** a split part's card: its rows sit closer to the edge */
   inDeck?: boolean;
 }>) {
   const { t } = useLang();
@@ -474,7 +474,7 @@ function ReviewReceiptRow({
   const edge = inDeck ? 'pl-3' : 'pl-4';
   const end = inDeck ? 'pr-3' : 'pr-4';
   return (
-    <div className={`flex items-center${inDeck ? ' border-t border-line-2' : ''}`}>
+    <div className="flex items-center">
       <button
         data-testid={`${testIdPrefix}-row`}
         onClick={onAsk}
@@ -649,6 +649,15 @@ function loanOverNote(
   return t('tx.loanWouldOverpay', { amount: fmtCents(over, tx.currency, lang), name: loan.name, owed: fmtCents(loanOwedOf(loan, rows), tx.currency, lang) });
 }
 
+/** rows that belong together, ruled off from what stands above them; a group without rows leaves no rule behind */
+function RowGroup({ testId, children }: Readonly<{ testId: string; children: ReactNode }>) {
+  return (
+    <div className="border-t border-line py-1 empty:hidden" data-testid={testId}>
+      {children}
+    </div>
+  );
+}
+
 /** the settled Reimbursed slice is not a part and keeps its own row either way */
 function CardCategoryRows({
   draft,
@@ -656,25 +665,15 @@ function CardCategoryRows({
   fallbackColor,
   currency,
   onOpenCategories,
-  onEditCounter,
-  counterRequired,
-  counterNote,
-  counterTx,
 }: Readonly<{
   draft: ReviewDraft | null;
   fallbackCat: ReturnType<ReturnType<typeof useCategories>['byId']>;
   fallbackColor: string | undefined;
   currency: string;
   onOpenCategories: () => void;
-  onEditCounter?: () => void;
-  counterRequired?: boolean;
-  /** a warning about the counterparty picked, under its row */
-  counterNote?: string;
-  counterTx?: { face: string; onEdit?: () => void };
 }>) {
   const { t, lang } = useLang();
   const cats = useCategories();
-  const accounts = useSpaceAccounts();
   const slices = draft?.splits ?? [];
   const parts = slices.filter((s) => s.catId !== REIMBURSED_ID);
   const spreadEntries = (draft?.cats ?? []).filter((e) => e.catId !== REIMBURSED_ID);
@@ -732,47 +731,63 @@ function CardCategoryRows({
           <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />
         </button>
       )}
-      {/* the row stands on every card; an ordinary filing has no counterparty, so it is disabled (#565) */}
-      {!multi && (
-        <>
-          <button
-            data-testid="review-counter-row"
-            onClick={onEditCounter}
-            disabled={!onEditCounter}
-            aria-disabled={!onEditCounter}
-            className={'m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-4 py-2.5 text-left text-[14px] text-ink' + counterRowRing(counterRequired) + rowOff(!!onEditCounter)}
-          >
-            <Icon name="bank-transfer" size={18} color={counterRequired ? 'var(--m-negative)' : 'var(--m-ink-3)'} />
-            <span className={`min-w-0 flex-1 truncate ${counterValueTone(counterRequired, draft?.linkedAccountId)}`}>
-              {(accounts ?? []).find((a) => a.id === draft?.linkedAccountId)?.name ?? t('tx.counterNone')}
-            </span>
-            <span className="text-[11px] text-ink-4">{t('tx.counterAccount')}</span>
-            {onEditCounter && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
-          </button>
-          <FormBlockerNote show={!!counterRequired} text={t('review.counterRequired')} testId="review-counter-required" className="px-4 pb-2" />
-          {counterNote && (
-            <p className="flex items-start gap-1.5 px-4 pb-2 text-[11px] leading-snug font-medium text-warning" data-testid="review-loan-over">
-              <Icon name="alert-outline" size={14} />
-              <span>{counterNote}</span>
-            </p>
-          )}
-        </>
-      )}
-      {!multi && (
-        <button
-          data-testid="review-countertx-row"
-          onClick={counterTx?.onEdit}
-          disabled={!counterTx?.onEdit}
-          aria-disabled={!counterTx?.onEdit}
-          className={`m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-4 py-2.5 text-left text-[14px] text-ink${rowOff(!!counterTx)}`}
-        >
-          <Icon name="swap-horizontal" size={18} color="var(--m-ink-3)" />
-          <span className={`min-w-0 flex-1 truncate ${counterTx ? '' : 'text-ink-4'}`}>{counterTx?.face ?? t('review.counterTxNone')}</span>
-          <span className="text-[11px] text-ink-4">{t('tx.counterTxRow')}</span>
-          {counterTx?.onEdit && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
-        </button>
-      )}
       {settled.map((slice) => catRow(slice.catId, slice.amountCents, `settled-${slice.catId}`))}
+    </>
+  );
+}
+
+/** who the money went to or came from; a row stands on every card, disabled where the filing has no counterparty (#565) */
+function CardCounterRows({
+  linkedAccountId,
+  onEdit,
+  required,
+  note,
+  counterTx,
+}: Readonly<{
+  linkedAccountId: string | undefined;
+  onEdit?: () => void;
+  required?: boolean;
+  /** a warning about the counterparty picked, under its row */
+  note?: string;
+  counterTx?: { face: string; onEdit?: () => void };
+}>) {
+  const { t } = useLang();
+  const accounts = useSpaceAccounts();
+  return (
+    <>
+      <button
+        data-testid="review-counter-row"
+        onClick={onEdit}
+        disabled={!onEdit}
+        aria-disabled={!onEdit}
+        className={'m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-4 py-2.5 text-left text-[14px] text-ink' + counterRowRing(required) + rowOff(!!onEdit)}
+      >
+        <Icon name="bank-transfer" size={18} color={required ? 'var(--m-negative)' : 'var(--m-ink-3)'} />
+        <span className={`min-w-0 flex-1 truncate ${counterValueTone(required, linkedAccountId)}`}>
+          {(accounts ?? []).find((a) => a.id === linkedAccountId)?.name ?? t('tx.counterNone')}
+        </span>
+        <span className="text-[11px] text-ink-4">{t('tx.counterAccount')}</span>
+        {onEdit && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
+      </button>
+      <FormBlockerNote show={!!required} text={t('review.counterRequired')} testId="review-counter-required" className="px-4 pb-2" />
+      {note && (
+        <p className="flex items-start gap-1.5 px-4 pb-2 text-[11px] leading-snug font-medium text-warning" data-testid="review-loan-over">
+          <Icon name="alert-outline" size={14} />
+          <span>{note}</span>
+        </p>
+      )}
+      <button
+        data-testid="review-countertx-row"
+        onClick={counterTx?.onEdit}
+        disabled={!counterTx?.onEdit}
+        aria-disabled={!counterTx?.onEdit}
+        className={`m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-4 py-2.5 text-left text-[14px] text-ink${rowOff(!!counterTx)}`}
+      >
+        <Icon name="swap-horizontal" size={18} color="var(--m-ink-3)" />
+        <span className={`min-w-0 flex-1 truncate ${counterTx ? '' : 'text-ink-4'}`}>{counterTx?.face ?? t('review.counterTxNone')}</span>
+        <span className="text-[11px] text-ink-4">{t('tx.counterTxRow')}</span>
+        {counterTx?.onEdit && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
+      </button>
     </>
   );
 }
@@ -966,91 +981,97 @@ export function ReviewPartDeck({
               {activeFace.struck !== undefined && <StruckGross text={fmtCents(activeFace.struck, tx.currency, lang)} />}
             </span>
           </div>
-          {(activeRealCats.length ? activeRealCats : [null]).map((entry, entryIdx) => {
-            const rowCat = cats.byId(entry?.catId ?? active.catId);
-            const rowColor = rowCat.color ?? cats.byId(rowCat.parentId ?? '').color;
-            return (
-              <button
-                key={entry ? `${entry.catId}-${entryIdx}` : 'single'}
-                data-testid={entryIdx === 0 ? `deck-cat-${openIdx}` : `deck-cat-${openIdx}-${entryIdx}`}
-                onClick={() => setSpreadFor(openIdx)}
-                className="m-tap flex w-full items-center gap-2.5 border-t border-line-2 bg-transparent px-3 py-2.5 text-left text-[14px] font-medium text-ink"
-              >
-                <Icon name={rowCat.icon} size={18} color={rowColor ?? 'var(--m-ink-3)'} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate">
-                    <CatSaid said={catParts(rowCat, cats, t)} />
+          <RowGroup testId={`deck-group-cats-${openIdx}`}>
+            {(activeRealCats.length ? activeRealCats : [null]).map((entry, entryIdx) => {
+              const rowCat = cats.byId(entry?.catId ?? active.catId);
+              const rowColor = rowCat.color ?? cats.byId(rowCat.parentId ?? '').color;
+              return (
+                <button
+                  key={entry ? `${entry.catId}-${entryIdx}` : 'single'}
+                  data-testid={entryIdx === 0 ? `deck-cat-${openIdx}` : `deck-cat-${openIdx}-${entryIdx}`}
+                  onClick={() => setSpreadFor(openIdx)}
+                  className="m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-3 py-2.5 text-left text-[14px] font-medium text-ink"
+                >
+                  <Icon name={rowCat.icon} size={18} color={rowColor ?? 'var(--m-ink-3)'} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">
+                      <CatSaid said={catParts(rowCat, cats, t)} />
+                    </span>
                   </span>
-                </span>
-                <span className="m-num text-[12px] font-normal text-ink-2">
-                  {fmtCents(entry ? entry.amountCents : partNetCents(active), tx.currency, lang)}
-                </span>
-                <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />
-              </button>
-            );
-          })}
-          <button
-            data-testid={`deck-counter-${openIdx}`}
-            onClick={() => setCounterForIdx(openIdx)}
-            disabled={!partGates.counter}
-            aria-disabled={!partGates.counter}
-            className={`m-tap flex w-full items-center gap-2.5 border-t border-line-2 bg-transparent px-3 py-2.5 text-left text-[14px] text-ink${rowOff(partGates.counter)}`}
-          >
-            <Icon name="bank-transfer" size={18} color="var(--m-ink-3)" />
-            <span className={`min-w-0 flex-1 truncate ${active.linkedAccountId ? '' : 'text-ink-4'}`}>
-              {partCounterAcct?.name ?? t('tx.counterNone')}
-            </span>
-            <span className="text-[11px] text-ink-4">{t('tx.counterAccount')}</span>
-            {partGates.counter && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
-          </button>
-          <button
-            data-testid={`deck-countertx-${openIdx}`}
-            onClick={() => setCounterTxForIdx(openIdx)}
-            disabled={!partCounterTxFace}
-            aria-disabled={!partCounterTxFace}
-            className={`m-tap flex w-full items-center gap-2.5 border-t border-line-2 bg-transparent px-3 py-2.5 text-left text-[14px] text-ink${rowOff(!!partCounterTxFace)}`}
-          >
-            <Icon name="swap-horizontal" size={18} color="var(--m-ink-3)" />
-            <span className={`min-w-0 flex-1 truncate ${partCounterTxFace ? '' : 'text-ink-4'}`}>{partCounterTxFace ?? t('review.counterTxNone')}</span>
-            <span className="text-[11px] text-ink-4">{t('tx.counterTxRow')}</span>
-            {partCounterTxFace && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
-          </button>
-          <button
-            data-testid={`deck-rec-${openIdx}`}
-            onClick={() => setRecFor(openIdx)}
-            disabled={!partGates.recurring}
-            aria-disabled={!partGates.recurring}
-            className={`m-tap flex w-full items-center gap-2.5 border-t border-line-2 bg-transparent px-3 py-2.5 text-left text-[14px] text-ink${rowOff(partGates.recurring)}`}
-          >
-            <Icon name="autorenew" size={18} color="var(--m-ink-3)" />
-            <span className="min-w-0 flex-1 truncate">{partGates.recurring ? activeRecFace : t('recurring.linkNone')}</span>
-            <span className="text-[11px] text-ink-4">{t('recurring.linkTitle')}</span>
-            {partGates.recurring && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
-          </button>
-          <button
-            data-testid={`deck-event-${openIdx}`}
-            onClick={() => setEventFor(openIdx)}
-            disabled={!partGates.event}
-            aria-disabled={!partGates.event}
-            className={`m-tap flex w-full items-center gap-2.5 border-t border-line-2 bg-transparent px-3 py-2.5 text-left text-[14px] text-ink${rowOff(partGates.event)}`}
-          >
-            <Icon name="party-popper" size={18} color="var(--m-ink-3)" />
-            <span className="min-w-0 flex-1 truncate">{partGates.event ? activeEventFace : t('events.linkNone')}</span>
-            <span className="text-[11px] text-ink-4">{t('events.linkTitle')}</span>
-            {partGates.event && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
-          </button>
-          {renderPartRows?.(active, openIdx)}
-          <CardNotesRow
-            testId={`deck-notes-${openIdx}`}
-            className="border-t border-line-2 px-3"
-            value={active.notes ?? ''}
-            onChange={(value) => patchPart(openIdx, { notes: value || undefined })}
-            // a whitespace-only note settles back to none on blur, as the part's own page does
-            onBlur={(value) => {
-              const trimmed = value.trim();
-              if (trimmed !== value) patchPart(openIdx, { notes: trimmed || undefined });
-            }}
-          />
+                  <span className="m-num text-[12px] font-normal text-ink-2">
+                    {fmtCents(entry ? entry.amountCents : partNetCents(active), tx.currency, lang)}
+                  </span>
+                  <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />
+                </button>
+              );
+            })}
+          </RowGroup>
+          <RowGroup testId={`deck-group-actions-${openIdx}`}>
+            <button
+              data-testid={`deck-counter-${openIdx}`}
+              onClick={() => setCounterForIdx(openIdx)}
+              disabled={!partGates.counter}
+              aria-disabled={!partGates.counter}
+              className={`m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-3 py-2.5 text-left text-[14px] text-ink${rowOff(partGates.counter)}`}
+            >
+              <Icon name="bank-transfer" size={18} color="var(--m-ink-3)" />
+              <span className={`min-w-0 flex-1 truncate ${active.linkedAccountId ? '' : 'text-ink-4'}`}>
+                {partCounterAcct?.name ?? t('tx.counterNone')}
+              </span>
+              <span className="text-[11px] text-ink-4">{t('tx.counterAccount')}</span>
+              {partGates.counter && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
+            </button>
+            <button
+              data-testid={`deck-countertx-${openIdx}`}
+              onClick={() => setCounterTxForIdx(openIdx)}
+              disabled={!partCounterTxFace}
+              aria-disabled={!partCounterTxFace}
+              className={`m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-3 py-2.5 text-left text-[14px] text-ink${rowOff(!!partCounterTxFace)}`}
+            >
+              <Icon name="swap-horizontal" size={18} color="var(--m-ink-3)" />
+              <span className={`min-w-0 flex-1 truncate ${partCounterTxFace ? '' : 'text-ink-4'}`}>{partCounterTxFace ?? t('review.counterTxNone')}</span>
+              <span className="text-[11px] text-ink-4">{t('tx.counterTxRow')}</span>
+              {partCounterTxFace && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
+            </button>
+            <button
+              data-testid={`deck-rec-${openIdx}`}
+              onClick={() => setRecFor(openIdx)}
+              disabled={!partGates.recurring}
+              aria-disabled={!partGates.recurring}
+              className={`m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-3 py-2.5 text-left text-[14px] text-ink${rowOff(partGates.recurring)}`}
+            >
+              <Icon name="autorenew" size={18} color="var(--m-ink-3)" />
+              <span className="min-w-0 flex-1 truncate">{partGates.recurring ? activeRecFace : t('recurring.linkNone')}</span>
+              <span className="text-[11px] text-ink-4">{t('recurring.linkTitle')}</span>
+              {partGates.recurring && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
+            </button>
+            <button
+              data-testid={`deck-event-${openIdx}`}
+              onClick={() => setEventFor(openIdx)}
+              disabled={!partGates.event}
+              aria-disabled={!partGates.event}
+              className={`m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-3 py-2.5 text-left text-[14px] text-ink${rowOff(partGates.event)}`}
+            >
+              <Icon name="party-popper" size={18} color="var(--m-ink-3)" />
+              <span className="min-w-0 flex-1 truncate">{partGates.event ? activeEventFace : t('events.linkNone')}</span>
+              <span className="text-[11px] text-ink-4">{t('events.linkTitle')}</span>
+              {partGates.event && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
+            </button>
+            {renderPartRows?.(active, openIdx)}
+          </RowGroup>
+          <RowGroup testId={`deck-group-note-${openIdx}`}>
+            <CardNotesRow
+              testId={`deck-notes-${openIdx}`}
+              className="px-3"
+              value={active.notes ?? ''}
+              onChange={(value) => patchPart(openIdx, { notes: value || undefined })}
+              // a whitespace-only note settles back to none on blur, as the part's own page does
+              onBlur={(value) => {
+                const trimmed = value.trim();
+                if (trimmed !== value) patchPart(openIdx, { notes: trimmed || undefined });
+              }}
+            />
+          </RowGroup>
         </div>
       </div>
 
@@ -2354,107 +2375,100 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
               </button>
             )}
           </div>
-          <div className="mx-4 h-px bg-line-2" />
-
           {/* multi-part: these rows vanish, each part carries its own story (#126); inert where the space is read-only (#505) */}
           <div data-testid="review-cats" inert={readOnlyRegion}>
-            {!multiPart && (
-              <button
-                data-testid="review-split-row"
-                onClick={requestSplit}
-                className="m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-4 py-2.5 text-left text-[14px] text-ink"
-              >
-                <Icon name="call-split" size={18} color="var(--m-ink-3)" />
-                <span className="min-w-0 flex-1 truncate">{t('split.title')}</span>
-                <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />
-              </button>
-            )}
-
-            <CardCategoryRows
-              draft={draft}
-              fallbackCat={cat}
-              fallbackColor={parentColor}
-              currency={tx.currency}
-              onOpenCategories={() => setCatsOpen(true)}
-              onEditCounter={counterRowDoors.onEdit}
-              counterRequired={counterRequired}
-              counterNote={loanOverNote(t, lang, counterAcct, tx, draft, loanRows)}
-              counterTx={counterTxRow}
-            />
-            <FormBlockerNote show={catRequired && !catChosen} text={t('review.catRequired')} testId="review-cat-required" className="px-4 pb-2" />
+            <RowGroup testId="review-group-cats">
+              <CardCategoryRows
+                draft={draft}
+                fallbackCat={cat}
+                fallbackColor={parentColor}
+                currency={tx.currency}
+                onOpenCategories={() => setCatsOpen(true)}
+              />
+              <FormBlockerNote show={catRequired && !catChosen} text={t('review.catRequired')} testId="review-cat-required" className="px-4 pb-2" />
+              {/* a recurring cost owns the card's one category: its lines cannot spread it */}
+              {!multiPart && !recurringAllowedCats && lines.door}
+              {/* no "between your own accounts" chip: the category row names the link, detaching lives in the ask (#219, #218) */}
+              {settleMatch && (
+                <div className="px-4 pt-1 pb-2">
+                  <Chip
+                    testId="review-settle-match"
+                    selected={draft.txType === 'transfer'}
+                    onClick={() => setStagedDraft(stageAsSettlement(draft, cats))}
+                  >
+                    <Icon name="handshake-outline" size={13} />
+                    {t('review.settleMatch', {
+                      name: settleMatch.fromName ?? t('review.settleSomeone'),
+                      split: settleMatch.splitName,
+                    })}
+                  </Chip>
+                </div>
+              )}
+            </RowGroup>
 
             {/* rows stand on every card, disabled where the filing cannot use them (#565); recurring is open pre-category (#525) */}
-            {!multiPart && (
-              <DebtOrRecurringRow
-                enabled={gates.recurring}
-                recMatch={recMatch}
-                linkRecurring={linkRecurring}
-                manualRec={manualRec}
-                amountCents={tx.amountCents}
-                currency={tx.currency}
-                onEdit={() => setRecPickOpen(true)}
-              />
-            )}
+            <RowGroup testId="review-group-actions">
+              {!multiPart && (
+                <>
+                  <button
+                    data-testid="review-split-row"
+                    onClick={requestSplit}
+                    className="m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-4 py-2.5 text-left text-[14px] text-ink"
+                  >
+                    <Icon name="call-split" size={18} color="var(--m-ink-3)" />
+                    <span className="min-w-0 flex-1 truncate">{t('split.title')}</span>
+                    <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />
+                  </button>
+                  <CardCounterRows
+                    linkedAccountId={draft.linkedAccountId}
+                    onEdit={counterRowDoors.onEdit}
+                    required={counterRequired}
+                    note={loanOverNote(t, lang, counterAcct, tx, draft, loanRows)}
+                    counterTx={counterTxRow}
+                  />
+                  <DebtOrRecurringRow
+                    enabled={gates.recurring}
+                    recMatch={recMatch}
+                    linkRecurring={linkRecurring}
+                    manualRec={manualRec}
+                    amountCents={tx.amountCents}
+                    currency={tx.currency}
+                    onEdit={() => setRecPickOpen(true)}
+                  />
+                  <button
+                    data-testid="review-event-row"
+                    onClick={() => setEventPickOpen(true)}
+                    disabled={!gates.event}
+                    aria-disabled={!gates.event}
+                    className={`m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-4 py-2.5 text-left text-[14px] text-ink${rowOff(gates.event)}`}
+                  >
+                    <Icon name="party-popper" size={18} color="var(--m-ink-3)" />
+                    <span className="min-w-0 flex-1 truncate">{(gates.event ? pickedEvent?.name : undefined) ?? t('events.linkNone')}</span>
+                    <span className="text-[11px] text-ink-4">{t('events.linkTitle')}</span>
+                    {gates.event && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
+                  </button>
+                  <ReviewReceiptRow row={receiptRow} onLook={lookAtReceipt} onAsk={() => setReceiptPickOpen(true)} />
+                  {reimbs.card && (
+                    <ReviewReimbRow
+                      card={reimbs.card}
+                      staged={reimbs.stagedFor()}
+                      allTxs={allTxs ?? []}
+                      onOpen={() => reimbs.open()}
+                      onUnstage={(key) => reimbs.unstage(undefined, key)}
+                      testIdPrefix="review-reimb"
+                    />
+                  )}
+                </>
+              )}
+              <EntryReviewRow tx={tx} />
+            </RowGroup>
 
-            {!multiPart && (
-              <button
-                data-testid="review-event-row"
-                onClick={() => setEventPickOpen(true)}
-                disabled={!gates.event}
-                aria-disabled={!gates.event}
-                className={`m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-4 py-2.5 text-left text-[14px] text-ink${rowOff(gates.event)}`}
-              >
-                <Icon name="party-popper" size={18} color="var(--m-ink-3)" />
-                <span className="min-w-0 flex-1 truncate">{(gates.event ? pickedEvent?.name : undefined) ?? t('events.linkNone')}</span>
-                <span className="text-[11px] text-ink-4">{t('events.linkTitle')}</span>
-                {gates.event && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
-              </button>
-            )}
-
-            {!multiPart && reimbs.card && (
-              <ReviewReimbRow
-                card={reimbs.card}
-                staged={reimbs.stagedFor()}
-                allTxs={allTxs ?? []}
-                onOpen={() => reimbs.open()}
-                onUnstage={(key) => reimbs.unstage(undefined, key)}
-                testIdPrefix="review-reimb"
-              />
-            )}
-
-            {!multiPart && (
-              <ReviewReceiptRow
-                row={receiptRow}
-                onLook={lookAtReceipt}
-                onAsk={() => setReceiptPickOpen(true)}
-              />
-            )}
-            {/* a recurring cost owns the card's one category: its lines cannot spread it */}
-            {!multiPart && !recurringAllowedCats && lines.door}
-            <EntryReviewRow tx={tx} />
-
-            {!multiPart && (
-              <CardNotesRow testId="review-notes" className="px-4" value={noteDraft ?? tx.notes ?? ''} onChange={setNoteDraft} />
-            )}
-
+            <RowGroup testId="review-group-note">
+              {!multiPart && (
+                <CardNotesRow testId="review-notes" className="px-4" value={noteDraft ?? tx.notes ?? ''} onChange={setNoteDraft} />
+              )}
+            </RowGroup>
           </div>
-
-          {/* no "between your own accounts" chip: the category row names the link, detaching lives in the ask (#219, #218) */}
-          {settleMatch && (
-            <div className="px-4 pb-3" inert={readOnlyRegion}>
-              <Chip
-                testId="review-settle-match"
-                selected={draft.txType === 'transfer'}
-                onClick={() => setStagedDraft(stageAsSettlement(draft, cats))}
-              >
-                <Icon name="handshake-outline" size={13} />
-                {t('review.settleMatch', {
-                  name: settleMatch.fromName ?? t('review.settleSomeone'),
-                  split: settleMatch.splitName,
-                })}
-              </Chip>
-            </div>
-          )}
         </div>
 
         <div inert={readOnlyRegion}>
@@ -2474,6 +2488,15 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
           netOf={reimbs.partNetCents}
           renderPartRows={(part, index) => (
             <>
+              {/* a receipt proves the whole payment: every part shows the one receipt, and a pick on any part is the payment's */}
+              <ReviewReceiptRow
+                row={receiptRow}
+                onLook={lookAtReceipt}
+                onAsk={() => setReceiptPickOpen(true)}
+                testIdPrefix={`deck-receipt-${index}`}
+                label={t('split.receiptAllParts')}
+                inDeck
+              />
               {/* a part links its own reimbursements; a part stored without an id has nothing a link could name */}
               {part.id && reimbs.card && (
                 <ReviewReimbRow
@@ -2487,15 +2510,6 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
                   inDeck
                 />
               )}
-              {/* a receipt proves the whole payment: every part shows the one receipt, and a pick on any part is the payment's */}
-              <ReviewReceiptRow
-                row={receiptRow}
-                onLook={lookAtReceipt}
-                onAsk={() => setReceiptPickOpen(true)}
-                testIdPrefix={`deck-receipt-${index}`}
-                label={t('split.receiptAllParts')}
-                inDeck
-              />
             </>
           )}
         />

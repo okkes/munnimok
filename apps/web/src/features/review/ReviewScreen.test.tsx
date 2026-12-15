@@ -1695,6 +1695,12 @@ describe('ReviewScreen (own-account transfers)', () => {
 });
 
 describe('the receipt on the review card (user 2026-10-06)', () => {
+  /** a card's groups and their rows, top to bottom */
+  const rowsIn = (testId: string) =>
+    [...screen.getByTestId(testId).querySelectorAll<HTMLElement>('[data-testid*="-group-"], button[data-testid], textarea[data-testid]')]
+      .map((el) => el.dataset.testid)
+      .filter((id) => !id?.endsWith('-look'));
+
   const AMAZON = 'rcp2:amazon-nl:demo_conn_amz:a1';
   const COOLBLUE = 'rcp2:coolblue:demo_conn_cb:c1';
   // each shop's receipts live in that connection's own feed
@@ -1873,11 +1879,15 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('suggested'), { timeout: 5000 });
     expect(screen.getByTestId('review-cats').textContent).not.toMatch(/Coffee/);
 
-    // #718: a row of the card's own, right under the Receipt row, naming how many lines the receipt has
+    // #718: a row of the card's own, right under its categories, naming how many lines the receipt has
     const door = await screen.findByTestId('review-receipt-categorise');
     expect(door.textContent).toContain('Categorise by receipt');
     expect(screen.getByTestId('review-receipt-categorise-lines').textContent).toBe('2 lines');
-    expect(screen.getByTestId('review-receipt-row').closest('div')?.nextElementSibling).toBe(door);
+    expect(rowsIn('review-cats')).toEqual([
+      'review-group-cats', 'review-category-chip', 'review-receipt-categorise',
+      'review-group-actions', 'review-split-row', 'review-counter-row', 'review-countertx-row', 'review-recurring-row', 'review-event-row', 'review-receipt-row', 'review-reimb-row',
+      'review-group-note', 'review-notes',
+    ]);
     fireEvent.click(door);
     await screen.findByTestId('receiptcats-sheet');
     fireEvent.click(screen.getByTestId('receiptcats-tick-0'));
@@ -2010,6 +2020,12 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     await screen.findByTestId('review-part-deck');
     expect(screen.queryByTestId('review-receipt-row')).toBeNull();
     const part0Receipt = await screen.findByTestId('deck-receipt-0-row');
+    // #718: a part stands in the card's order
+    expect(rowsIn('deck-part-0')).toEqual([
+      'deck-group-cats-0', 'deck-cat-0',
+      'deck-group-actions-0', 'deck-counter-0', 'deck-countertx-0', 'deck-rec-0', 'deck-event-0', 'deck-receipt-0-row', 'deck-reimb-0-row',
+      'deck-group-note-0', 'deck-notes-0',
+    ]);
     expect(part0Receipt.textContent).toContain('Amazon.nl');
     expect(part0Receipt.textContent).toContain('all parts');
     fireEvent.change(screen.getByTestId('deck-notes-0'), { target: { value: 'Desk cable' } });
