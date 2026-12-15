@@ -311,7 +311,8 @@ describe('Receipts (demo identity)', () => {
       expect(lines.textContent).toContain('Chocolade');
       expect(screen.getByTestId('receipt-card-item-cat-1').textContent).toBe('Eating out › Treats');
       fireEvent.click(screen.getByTestId('receipt-categorise'));
-      fireEvent.click(await screen.findByTestId('receiptcats-suggest-all'));
+      // #768: the suggestion stands on its line already
+      expect((await screen.findByTestId('receiptcats-cat-1')).textContent).toBe('Eating out › Treats');
       fireEvent.click(screen.getByTestId('receiptcats-apply'));
       const after = await demoRepo();
       await waitFor(async () => {
