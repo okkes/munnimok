@@ -29,6 +29,17 @@ public sealed class PageControlsTests
             described);
     }
 
+    // #734: the one way on was a link drawn as a button, and the description named only the button beside it
+    [Fact]
+    public void A_link_drawn_as_a_button_says_where_it_leads_without_the_long_numbers_in_it()
+    {
+        var described = PageControls.Describe(Read("""
+            {"controls": [{"tag": "a", "type": null, "id": null, "form": null, "to": "/ax/claim/password/12345678"}]}
+            """));
+
+        Assert.Equal("a[to=/ax/claim/password/{n}]", described);
+    }
+
     // a page can put anything in an id; a token that is not a plain identifier is withheld whole, not stripped
     [Fact]
     public void An_attribute_holding_an_address_or_words_is_withheld()

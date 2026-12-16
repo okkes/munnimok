@@ -18,14 +18,15 @@ public static partial class PageControls
     (cap) => {
       const drawn = el => !!(el.offsetParent || el.getClientRects().length);
       const attr = (el, a) => el.getAttribute(a) || null;
-      const all = [...document.querySelectorAll('input, button, select, textarea, [role=button]')]
+      const path = el => { try { return el.tagName === 'A' ? new URL(el.href).pathname : null; } catch (e) { return null; } };
+      const all = [...document.querySelectorAll('input, button, select, textarea, [role=button], a[class*=button i]')]
         .filter(el => drawn(el) && (attr(el, 'type') || '').toLowerCase() !== 'hidden');
       const controls = all.slice(0, cap).map(el => {
         const type = (attr(el, 'type') || '').toLowerCase();
         const form = el.form || el.closest('form');
         const control = {
           tag: el.tagName.toLowerCase(), type: type || null, id: el.id || null, name: attr(el, 'name'),
-          labelledBy: attr(el, 'aria-labelledby'), form: form ? (form.id || attr(form, 'name')) : null,
+          labelledBy: attr(el, 'aria-labelledby'), form: form ? (form.id || attr(form, 'name')) : null, to: path(el),
         };
         if (type === 'password') control.empty = el.value.length === 0;
         return control;
@@ -55,11 +56,11 @@ public static partial class PageControls
     /// <summary>The address's path, its long numbers masked: never the host, the query string or the fragment.</summary>
     public static string PathOf(string? url)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var address)) return "(no address)";
-
-        var segments = address.AbsolutePath.Split('/').Select(segment => segment.Length == 0 ? segment : Token(segment));
-        return string.Join('/', segments);
+        return Uri.TryCreate(url, UriKind.Absolute, out var address) ? Masked(address.AbsolutePath) : "(no address)";
     }
+
+    private static string Masked(string path) =>
+        string.Join('/', path.Split('/').Select(segment => segment.Length == 0 ? segment : Token(segment)));
 
     private static string One(JsonElement control)
     {
@@ -69,6 +70,7 @@ public static partial class PageControls
         if (Token(control.Text("id")) is { } id) text.Append('#').Append(id);
         if (Token(control.Text("name")) is { } name) text.Append("[name=").Append(name).Append(']');
         if (Token(control.Text("labelledBy")) is { } labelledBy) text.Append("[aria-labelledby=").Append(labelledBy).Append(']');
+        if (control.Text("to") is { Length: > 0 } to) text.Append("[to=").Append(Masked(to)).Append(']');
         if (Token(control.Text("form")) is { } form) text.Append(" in form ").Append(form);
 
         if (control.Has("empty", out var empty)) text.Append(empty.ValueKind == JsonValueKind.True ? " (empty)" : " (filled)");

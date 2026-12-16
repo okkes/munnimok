@@ -55,6 +55,14 @@ public sealed class ControlSearchTests
     }
 
     [Fact]
+    public void A_control_whose_label_did_not_pass_the_searchs_words_is_never_taken()
+    {
+        var pick = ControlPick.Choose(Submit, [Found(0, 0) with { Says = false }, Found(1, 1)]);
+
+        Assert.Equal(1, pick?.Nth);
+    }
+
+    [Fact]
     public void Nothing_that_qualifies_is_no_pick_rather_than_a_guess()
     {
         Assert.Null(ControlPick.Choose(Submit, [Found(0, 0, drawn: false), Found(1, 0, names: ["passkey"])]));
@@ -66,7 +74,7 @@ public sealed class ControlSearchTests
     {
         var answer = JsonDocument.Parse("""
             [
-              {"selector": 1, "nth": 0, "drawn": true, "inForm": true, "names": ["a-autoid-0-announce", "passkey-wrapper"]},
+              {"selector": 1, "nth": 0, "drawn": true, "inForm": true, "says": true, "names": ["a-autoid-0-announce", "passkey-wrapper"]},
               {"selector": 0, "drawn": true},
               null,
               {"selector": 0, "nth": 3, "drawn": false, "inForm": false, "names": [null, ""]}
@@ -79,8 +87,8 @@ public sealed class ControlSearchTests
 
         string[] names = ["a-autoid-0-announce", "passkey-wrapper"];
         Assert.Equal(names, facts[0].Names);
-        Assert.True(facts[0].Drawn && facts[0].InForm);
-        Assert.False(facts[1].Drawn || facts[1].InForm);
+        Assert.True(facts[0].Drawn && facts[0].InForm && facts[0].Says);
+        Assert.False(facts[1].Drawn || facts[1].InForm || facts[1].Says);
         Assert.Empty(facts[1].Names);
 
         Assert.Empty(ControlPick.Read(JsonDocument.Parse("{}").RootElement));
@@ -98,14 +106,22 @@ public sealed class ControlSearchTests
     [Fact]
     public void The_scripts_read_no_text_and_hand_back_no_value()
     {
-        foreach (var script in new[] { ControlPick.FactsScript, ControlPick.FieldScript, PageControls.Script })
+        foreach (var script in new[] { ControlPick.FieldScript, PageControls.Script })
         {
             Assert.DoesNotContain("textContent", script, StringComparison.Ordinal);
             Assert.DoesNotContain("innerText", script, StringComparison.Ordinal);
             Assert.DoesNotContain("innerHTML", script, StringComparison.Ordinal);
         }
 
-        Assert.DoesNotContain(".value", ControlPick.FactsScript, StringComparison.Ordinal);
+        // a label is read to be compared in the page: what goes out is whether it passed, and of the inputs only a button's caption is read
+        Assert.Contains(
+            "facts.push({ selector: i, nth: n, drawn: drawn(el), inForm: inForm(el), says: true, names: names(el) })",
+            ControlPick.FactsScript, StringComparison.Ordinal);
+        Assert.Single(ControlPick.FactsScript.Split("facts.push").Skip(1));
+        Assert.Equal(
+            "['submit', 'button'].includes(el.type) ? el.value : ''",
+            ControlPick.FactsScript[ControlPick.FactsScript.IndexOf("['submit'", StringComparison.Ordinal)..][..54]);
+        Assert.Single(ControlPick.FactsScript.Split(".value").Skip(1));
         Assert.Contains("return el.value ? 'filled' : 'empty'", ControlPick.FieldScript, StringComparison.Ordinal);
         Assert.Contains("control.empty = el.value.length === 0", PageControls.Script, StringComparison.Ordinal);
     }

@@ -303,6 +303,44 @@ internal static class AmazonSignInPages
         </body></html>
         """;
 
+    public const string ChoiceUrl = "https://www.amazon.nl/ax/claim/auth?arb=made-up-arb";
+
+    /// what an account with a passkey gets between its address and its password (seen 2026-12-15: one submit, the passkey's,
+    /// in this form; the other ways are links drawn as buttons). What the links are called in the markup was not seen
+    public const string ChoiceStep = """
+        <!doctype html>
+        <html><body><div id="unified-passkey-container">
+        <h1>Gebruik je wachtwoord</h1>
+        <div>shopper@example.test <a href="/ax/claim/change">Wijzigen</a></div>
+        <form id="unified-passkey-form" method="post" action="/ax/claim/webauthn">
+          <span class="a-button a-button-primary"><span class="a-button-inner">
+            <input class="a-button-input" type="submit" aria-labelledby="a-autoid-0-announce">
+            <span id="a-autoid-0-announce" class="a-button-text">Meld je aan met een toegangssleutel</span>
+          </span></span>
+        </form>
+        <span class="a-button"><span class="a-button-inner">
+          <a id="made-up-forgot" class="a-button-text" href="/ap/forgotpassword">Wachtwoord vergeten?</a>
+        </span></span>
+        <span class="a-button"><span class="a-button-inner">
+          <a id="made-up-password" class="a-button-text" href="/ax/claim/password?arb=made-up-arb">Voer je wachtwoord in</a>
+        </span></span>
+        <span class="a-button"><span class="a-button-inner">
+          <a id="made-up-code" class="a-button-text" href="/ax/claim/otp?arb=made-up-arb">Code verzenden</a>
+        </span></span>
+        </div></body></html>
+        """;
+
+    /// a step that offers no way munni knows: only the passkey and a code by text
+    public const string UnknownStep = """
+        <!doctype html>
+        <html><body>
+        <form id="unified-passkey-form" method="post" action="/ax/claim/webauthn">
+          <input class="a-button-input" type="submit" aria-labelledby="a-autoid-0-announce">
+        </form>
+        <a class="a-button-text" href="/ax/claim/otp/12345678?arb=made-up-arb">Code verzenden</a>
+        </body></html>
+        """;
+
     /// no #signInSubmit, and the first submit in the document is the passkey button: both are named, the passkey for what it is
     public const string PasswordStep = """
         <!doctype html>
@@ -547,6 +585,7 @@ internal sealed class AmazonHtmlPage : ILoginPage
             ["name"] = node.Attribute("name"),
             ["labelledBy"] = node.Attribute("aria-labelledby"),
             ["form"] = form?.Attribute("id") ?? form?.Attribute("name"),
+            ["to"] = node.Name == "a" ? node.Attribute("href")?.Split('?')[0] : null,
         };
 
         if (type == "password") control["empty"] = !(_values.TryGetValue(node, out var value) && value.Length > 0);
@@ -568,15 +607,30 @@ internal sealed class AmazonHtmlPage : ILoginPage
         var form = search.InFormOf is { } field ? FormOfField(field) : null;
 
         return [.. search.Selectors.SelectMany((selector, index) => HtmlQuery.All(_document, selector)
+            .Select((node, nth) => (Node: node, Nth: nth))
+            .Where(found => Says(search, found.Node))
             .Take(ControlPick.PerSelector)
-            .Select((node, nth) => new ControlFacts
+            .Select(found => new ControlFacts
             {
                 Selector = index,
-                Nth = nth,
-                Drawn = IsDrawn(node),
-                InForm = search.InFormOf is null || (form is not null && ReferenceEquals(FormOf(node), form)),
-                Names = NamesOf(node),
+                Nth = found.Nth,
+                Drawn = IsDrawn(found.Node),
+                InForm = search.InFormOf is null || (form is not null && ReferenceEquals(FormOf(found.Node), form)),
+                Names = NamesOf(found.Node),
             }))];
+    }
+
+    private bool Says(ControlSearch search, HtmlNode node)
+    {
+        if (search.Says.Count == 0) return true;
+
+        var labelled = node.Attribute("aria-labelledby") is { } id
+            ? _document.Elements().FirstOrDefault(n => n.Attribute("id") == id)
+            : null;
+        var label = $"{node.Text()} {labelled?.Text()}";
+
+        return search.Says.Any(word => label.Contains(word, StringComparison.OrdinalIgnoreCase))
+            && !search.NeverSays.Any(word => label.Contains(word, StringComparison.OrdinalIgnoreCase));
     }
 
     private void Tick()
@@ -646,7 +700,8 @@ internal sealed class AmazonHtmlPage : ILoginPage
     }
 
     private static bool IsControl(HtmlNode node) =>
-        node.Name is "input" or "button" or "select" or "textarea" || node.Attribute("role") == "button";
+        node.Name is "input" or "button" or "select" or "textarea" || node.Attribute("role") == "button"
+        || (node.Name == "a" && (node.Attribute("class") ?? string.Empty).Contains("button", StringComparison.OrdinalIgnoreCase));
 
     private static bool IsPassword(HtmlNode node) =>
         node.Name == "input" && string.Equals(node.Attribute("type"), "password", StringComparison.OrdinalIgnoreCase);

@@ -348,6 +348,29 @@ public sealed record AmazonOptions
     // and pressing it from an unwatched browser is never what the person asked for
     public IReadOnlyList<string> AvoidControlWords { get; init; } = ["passkey", "webauthn"];
 
+    // an account that holds a passkey is asked HOW it signs in before it is asked for a password (CONFIRMED 2026-12-15): a
+    // passkey, the password, a code by text. The password's way is a link drawn as a button, and nothing in the markup names it
+    public IReadOnlyList<string> PasswordChoiceSelectors { get; init; } =
+    [
+        ".a-button a",
+        "a[class*='button' i]",
+        "button",
+        "input[type='submit']",
+        "[role='button']",
+        "a",
+    ];
+
+    // the storefront's languages; the label is compared in the page
+    public IReadOnlyList<string> PasswordChoiceWords { get; init; } = ["wachtwoord", "password", "passwort"];
+
+    // the same word on a control that starts something else: a reset, a change, a passkey in the password's place
+    public IReadOnlyList<string> PasswordChoiceNeverWords { get; init; } =
+    [
+        "vergeten", "herstel", "wijzig", "opnieuw", "zonder", "toegangssleutel",
+        "forgot", "reset", "change", "without", "passkey",
+        "vergessen", "zurücksetzen", "ändern", "ohne",
+    ];
+
     // the offer to create an account (CONFIRMED): the shop's statement that the address has none.
     // Nothing on it is ever clicked, as its one button starts a registration
     public IReadOnlyList<string> NoAccountUrlMarkers { get; init; } = ["/ax/claim/intent"];
