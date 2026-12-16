@@ -13,12 +13,22 @@ export interface WhatsNewEntry {
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
     version: '5.42.0',
-    date: '2026-12-15',
+    date: '2026-12-16',
     items: [
       {
-        en: 'The categories munni takes from a receipt now really stand on a new transaction, with the receipt attached. Before, only the review card showed them and the transaction itself still said “Uncategorized”. It still waits in the review for you to confirm or correct. Transactions that were already waiting get them when you confirm.',
-        nl: 'De categorieën die munni uit een bonnetje haalt, staan nu echt op een nieuwe transactie, met het bonnetje eraan. Eerst liet alleen de beoordelingskaart ze zien en stond de transactie zelf nog op “Niet gecategoriseerd”. Ze wacht nog steeds bij het beoordelen tot jij bevestigt of verbetert. Transacties die al stonden te wachten, krijgen ze zodra je bevestigt.',
-        tr: 'munni’nin bir fişten çıkardığı kategoriler artık yeni bir işlemin üzerinde gerçekten duruyor, fişi de bağlı olarak. Önceden bunları yalnızca inceleme kartı gösteriyordu, işlemin kendisi hâlâ “Kategorisiz” diyordu. İşlem, onaylaman ya da düzeltmen için incelemede beklemeye devam ediyor. Zaten bekleyen işlemler bunları onayladığında alır.',
+        en: 'On an iPhone with iOS 27 the munni app closed at once, every time you opened it. This version opens again: update the app to get it.',
+        nl: 'Op een iPhone met iOS 27 sloot de munni-app meteen af, elke keer dat je hem opende. Deze versie opent weer: werk de app bij om die te krijgen.',
+        tr: 'iOS 27 yüklü bir iPhone’da munni uygulaması her açılışta hemen kapanıyordu. Bu sürüm yeniden açılıyor: almak için uygulamayı güncelle.',
+      },
+      {
+        en: 'The categories munni takes from a receipt now really stand on a new transaction, with the receipt attached. Before, only the review card showed them and the transaction itself still said “Uncategorized”. It still waits in the review for you to confirm or correct.',
+        nl: 'De categorieën die munni uit een bonnetje haalt, staan nu echt op een nieuwe transactie, met het bonnetje eraan. Eerst liet alleen de beoordelingskaart ze zien en stond de transactie zelf nog op “Niet gecategoriseerd”. Ze wacht nog steeds bij het beoordelen tot jij bevestigt of verbetert.',
+        tr: 'munni’nin bir fişten çıkardığı kategoriler artık yeni bir işlemin üzerinde gerçekten duruyor, fişi de bağlı olarak. Önceden bunları yalnızca inceleme kartı gösteriyordu, işlemin kendisi hâlâ “Kategorisiz” diyordu. İşlem, onaylaman ya da düzeltmen için incelemede beklemeye devam ediyor.',
+      },
+      {
+        en: 'Everything that was still waiting in your review is now filled in as well, however old: category, recurring cost, event, the account on the other side, the receipt that fits — and the title you gave that shop before. Your budgets and balances can shift because of it. You still confirm or correct each one, and what you changed yourself stays as it is.',
+        nl: 'Alles wat nog op je beoordeling stond te wachten is nu ook ingevuld, hoe oud ook: categorie, vaste last, evenement, de rekening aan de andere kant, het bonnetje dat past — en de titel die je die winkel eerder gaf. Je budgetten en saldi kunnen daardoor verschuiven. Je bevestigt of verbetert ze nog steeds één voor één, en wat je zelf hebt gewijzigd blijft zoals het is.',
+        tr: 'İncelemende hâlâ bekleyen her şey, ne kadar eski olursa olsun, artık dolduruluyor: kategori, düzenli gider, etkinlik, karşı hesap, uyan fiş — ve o mağazaya daha önce verdiğin başlık. Bu yüzden bütçelerin ve bakiyelerin değişebilir. Her birini yine sen onaylıyor ya da düzeltiyorsun; kendi değiştirdiklerin olduğu gibi kalıyor.',
       },
       {
         en: '“Categorise by receipt” opens with munni’s suggestions already on the lines, so “Apply to transaction” works right away. Correct a line first if you want to.',
@@ -36,9 +46,9 @@ export const WHATS_NEW: WhatsNewEntry[] = [
         tr: 'İnceleme kartı artık daha sakin: gruplar hâlinde duruyor. Üstte ödemenin ne olduğu, sonra kategorileri — hemen altında “Fişe göre kategorile” —, sonra bölmekten geri ödemelere kadar onunla yapabileceğin her şey, en altta da notun. Bölünmüş bir ödemenin parçaları da aynı sırada.',
       },
       {
-        en: 'Amazon: munni’s own browser let sign-in pages believe it could use a passkey, which it cannot. Such a page could then keep waiting for one and take none of your clicks and typing. It now says so right away. Whether Amazon lets the sign-in through shows at your next try.',
-        nl: 'Amazon: munni’s eigen browser liet aanmeldpagina’s denken dat hij een passkey kon gebruiken, en dat kan hij niet. Zo’n pagina kon daar dan op blijven wachten en geen van je klikken en letters aannemen. Hij zegt het nu meteen. Of Amazon de aanmelding doorlaat, blijkt bij je volgende poging.',
-        tr: 'Amazon: munni’nin kendi tarayıcısı, giriş sayfalarına geçiş anahtarı kullanabildiğini düşündürüyordu; oysa kullanamaz. Böyle bir sayfa bunu beklemeye devam edip tıklamalarını ve yazdıklarını hiç almayabiliyordu. Artık bunu hemen söylüyor. Amazon’un girişi geçirip geçirmediği bir sonraki denemende belli olur.',
+        en: 'Amazon: if your account has a passkey, Amazon first asks how you want to sign in. munni cannot use a passkey and now picks your password there. If Amazon asks something munni does not know, you see that page and can finish it yourself. Whether Amazon lets the sign-in through shows at your next try.',
+        nl: 'Amazon: heeft je account een passkey, dan vraagt Amazon eerst hoe je je wilt aanmelden. munni kan geen passkey gebruiken en kiest daar nu je wachtwoord. Vraagt Amazon iets wat munni niet kent, dan zie je die pagina en kun je het zelf afmaken. Of Amazon de aanmelding doorlaat, blijkt bij je volgende poging.',
+        tr: 'Amazon: hesabında geçiş anahtarı varsa Amazon önce nasıl giriş yapmak istediğini soruyor. munni geçiş anahtarı kullanamaz ve orada artık şifreni seçiyor. Amazon munni’nin tanımadığı bir şey sorarsa o sayfayı görür ve kendin tamamlayabilirsin. Amazon’un girişi geçirip geçirmediği bir sonraki denemende belli olur.',
       },
     ],
   },
