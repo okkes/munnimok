@@ -35,6 +35,7 @@ import type { SpaceViews } from './prediction';
 import { isLinkedTo, linkedReceipts, linkedTxIds } from './receiptLinks';
 import { createMatchScheduler, receiptConverter } from './receiptMatching';
 import type { MatchScheduler } from './receiptMatching';
+import { buildTitleMemory, rememberedTitle } from './titleMemory';
 import { wholeRounds } from './wholeRounds';
 
 // #565: every row waiting in the review — and every reserved charge — gets its whole suggestion when it lands, so
@@ -43,6 +44,8 @@ import { wholeRounds } from './wholeRounds';
 export interface ReviewSuggestion {
   basis: string;
   draft: ReviewDraft;
+  /** what the person renamed this merchant to before; absent on a row that has a title, or whose title was taken off */
+  title?: string;
   predictedCatId?: string;
   source?: 'history' | 'history-amount' | 'keyword';
   evidence?: number;
@@ -61,7 +64,7 @@ export interface ReviewSuggestion {
 export type ReviewSuggestions = Record<string, ReviewSuggestion>;
 
 /** bumped whenever the stored shape or the rules change — an older map is simply prepared again */
-const VERSION = 8;
+const VERSION = 9;
 const keyFor = (spaceId: string) => `reviewSuggest:${spaceId}`;
 const FINGERPRINT_KEY = 'reviewSuggest:fingerprint';
 const receiptsKey = (spaceId: string) => `reviewSuggestReceipts:${spaceId}`;
@@ -98,7 +101,8 @@ export async function prepareSpaceSuggestions(store: StorageBackend, spaceId: st
 }
 
 async function prepareSpace(store: StorageBackend, spaceId: string, views: SpaceViews): Promise<{ byTx: ReviewSuggestions; receipts: SeenReceipts }> {
-  const queue = (await views(spaceId)).filter(queued);
+  const all = await views(spaceId);
+  const queue = all.filter(queued);
   if (queue.length === 0) return { byTx: {}, receipts: {} };
   const [accounts, allAccounts, spaces, categories, doc, recurrings, events, memory, receipts, links, rederive] = await Promise.all([
     visibleAccounts(store, spaceId),
@@ -119,13 +123,13 @@ async function prepareSpace(store: StorageBackend, spaceId: string, views: Space
   const liveRecurrings = recurrings.filter((r) => r.deleted === 0 && r.active === 1 && !!r.merchantKey);
   const liveEvents = new Set(events.filter((e) => e.deleted === 0 && e.archived !== 1).map((e) => e.id));
   const tied = await tiedReceipts(store, links, queue.map((tx) => tx.id));
-  const foreign = await foreignMoney(store, receipts, queue, await views(spaceId), queue.flatMap((tx) => rateDaysOf(tied.get(tx.id)?.receipt, tx.currency)));
+  const foreign = await foreignMoney(store, receipts, queue, all, queue.flatMap((tx) => rateDaysOf(tied.get(tx.id)?.receipt, tx.currency)));
   for (const [txId, receipt] of fittingReceipts(queue.filter((tx) => !tied.has(tx.id)), receipts, foreign)) {
     tied.set(txId, { receipt, linkId: receiptLinkId(spaceId, receipt.id), how: 'fits' });
   }
 
   const known = (catId: string) => catId !== UNCATEGORIZED_ID && cats.byId(catId).id === catId;
-  const ctx: RowContext = { memory, cats, known, accounts, allAccounts, typeOf, liveRecurrings, liveEvents, tied, rederive, foreign };
+  const ctx: RowContext = { memory, titles: buildTitleMemory(all), cats, known, accounts, allAccounts, typeOf, liveRecurrings, liveEvents, tied, rederive, foreign };
   return {
     byTx: Object.fromEntries(queue.map((tx) => [tx.id, suggestRow(tx, ctx)])),
     receipts: Object.fromEntries(queue.map((tx) => [tx.id, receiptStamp(tied.get(tx.id))])),
@@ -191,6 +195,7 @@ async function foreignMoney(
 
 interface RowContext {
   memory: Awaited<ReturnType<typeof buildSpaceMerchantMemory>>;
+  titles: ReadonlyMap<string, string>;
   cats: DraftCatalog;
   /** a category this space's catalogue holds */
   known: (catId: string) => boolean;
@@ -239,10 +244,11 @@ function fillOf(tx: SpaceTx, draft: ReviewDraft, counterType: AccountType | unde
 function suggestRow(row: SpaceTx, ctx: RowContext): ReviewSuggestion {
   const tx = beforeOwnFill(row, ctx);
   const sourceType = ctx.typeOf.get(tx.accountId);
+  const title = rememberedTitle(ctx.titles, tx);
   const prediction = predictTx({
     memory: ctx.memory,
     merchant: tx.merchant,
-    titleOverride: tx.titleOverride,
+    titleOverride: tx.titleOverride || title,
     description: tx.description,
     amountCents: tx.amountCents,
     sourceAccountType: sourceType,
@@ -272,6 +278,7 @@ function suggestRow(row: SpaceTx, ctx: RowContext): ReviewSuggestion {
     // of the row as it is stored: that is what the card is asked for
     basis: storyBasis(row),
     draft,
+    title,
     predictedCatId: prediction?.catId,
     source: prediction?.source,
     evidence: prediction?.evidence,

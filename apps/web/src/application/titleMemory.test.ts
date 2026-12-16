@@ -30,9 +30,13 @@ describe('title memory', () => {
     await repo.upsert('transaction', 's1', 'tx-2', { ...base, date: '2026-07-02', merchant: 'ODIDO NETHERLANDS B.V.' });
     await repo.upsert('transaction', 's1', 'tx-3', { ...base, date: '2026-07-03', merchant: 'LA FLOBETTE' });
 
+    // taken off again by the person: an empty title is their choice
+    await repo.upsert('transaction', 's1', 'tx-4', { ...base, date: '2026-07-04', merchant: 'ODIDO NETHERLANDS B.V.', titleOverride: '' });
+
     expect(await applyTitleMemory(new DexieBackend(db), repo, 's1')).toBe(1);
     expect((await db.transactions.get('tx-2'))?.titleOverride).toBe('Odido');
     expect((await db.transactions.get('tx-3'))?.titleOverride).toBeUndefined();
+    expect((await db.transactions.get('tx-4'))?.titleOverride).toBe('');
     expect(await applyTitleMemory(new DexieBackend(db), repo, 's1')).toBe(0);
     db.close();
   });

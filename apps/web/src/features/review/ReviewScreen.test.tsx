@@ -2085,12 +2085,14 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     await seedShopsAndCard();
     const seed = new MunniDB('munni_demo');
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revwalk'), { trackOutbox: false });
-    // a newer payment of the same shop, with a receipt of that shop that fits it to the cent (#650: another shop's would not be asked about)
+    const { receiptLinkId } = await import('@/domain/feedIds');
+    // a newer payment of the same shop, with a receipt of that shop munni only asks about: one it is sure of would be on the payment already
     const SECOND = 'rcp2:amazon-nl:demo_conn_amz:a2';
     await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'ra2', {
       accountId: 'demo_main', date: '2026-01-11', amountCents: -5798, currency: 'EUR', merchant: 'Amzn Mktp NL', catId: 'groceries', needsReview: 1,
     });
-    await seedRepo.upsert('receipt', AMZ_FEED, SECOND, { source: 'amazon-nl', instanceId: 'demo_conn_amz', date: '2026-01-11', totalCents: 5798, merchant: 'Amazon.nl' });
+    await seedRepo.upsert('receipt', AMZ_FEED, SECOND, { source: 'amazon-nl', instanceId: 'demo_conn_amz', date: '2026-01-11', totalCents: 6100, merchant: 'Amazon.nl' });
+    await seedRepo.upsert('receiptLink', DEMO_SPACE_ID, receiptLinkId(DEMO_SPACE_ID, SECOND), { receiptId: SECOND, feedSpaceId: AMZ_FEED, proposedTxId: 'ra2', auto: 1 });
     seed.close();
     renderApp('/review');
     await screen.findByTestId('review-card');
@@ -2103,8 +2105,7 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     expect(context.textContent).toContain('1/1');
     expect(screen.getByTestId('review-card').getAttribute('data-held')).toBe('1');
     // the receipts on offer are read apart from the queue's header: they may land a moment after it
-    fireEvent.click(await screen.findByTestId(`receipt-queue-pick-${SECOND}`, {}, { timeout: 5000 }));
-    fireEvent.click(await screen.findByTestId('receipt-queue-peek-attach'));
+    fireEvent.click(await screen.findByTestId('receipt-queue-accept', {}, { timeout: 5000 }));
     await waitFor(() => expect(screen.queryByTestId('receipt-queue-context')).toBeNull(), { timeout: 5000 });
     const db = new MunniDB('munni_demo');
     await waitFor(async () => {
