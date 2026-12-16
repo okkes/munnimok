@@ -8,6 +8,7 @@
   "labels": ["dependencies"],
   "prConcurrentLimit": 5,
   "semanticCommits": "enabled",
+  "ignoreUnstable": true,
   "lockFileMaintenance": { "enabled": true, "schedule": ["before 6am on the first day of the month"] },
   "packageRules": [
     {
@@ -34,6 +35,11 @@
       "description": "majors stay individual PRs — release-notes check for required code changes is part of the merge procedure",
       "matchUpdateTypes": ["major"],
       "dependencyDashboardApproval": true
+    },
+    {
+      "description": "stable lines only (user, 2026-12-16): no beta, preview, release candidate or early-access version, `ignoreUnstable` above. The one exception is a security fix that leaves no stable way: where a vulnerable version must be left and what depends on the new one has only a preview for it, that preview is taken by hand, with the reason in its commit, and left again as soon as its stable version is out. nginx marks its development line by an odd minor only, which no version scheme reads as unstable: 1.30 is stable, 1.31 is not",
+      "matchPackageNames": ["nginx"],
+      "allowedVersions": "/^\\d+\\.\\d*[02468](\\.\\d+)?(-.+)?$/"
     },
     {
       "description": "#562: the connector agents' browser is ONE version in two places — the Playwright image the agent runs on and the Microsoft.Playwright package that drives its bundled Chromium. A drift between them fails every agent at launch, so they move together in one PR, raised as soon as Playwright releases: that Chromium is what a bank judges outdated (docs/connectors/deploy.md, 'Keeping the agents' browsers current'). The ONE group that merges itself into dev once its checks are green (user ruling on #562): the image build and the NAS deploy that follow renew every pooled agent without anybody's hand",
