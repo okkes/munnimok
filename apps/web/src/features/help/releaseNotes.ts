@@ -26,6 +26,11 @@ export const WHATS_NEW: WhatsNewEntry[] = [
         tr: '“Fişe göre kategorile” artık munni’nin önerileri satırların üzerinde hazır açılıyor; “İşleme uygula” hemen çalışıyor. İstersen önce bir satırı düzelt.',
       },
       {
+        en: 'On a phone, the picture of a receipt now also enlarges when you open the receipt from the review. It opened behind the receipt before, so the screen seemed stuck.',
+        nl: 'Op een telefoon kun je de foto van een bonnetje nu ook vergroten als je het bonnetje vanuit de beoordeling opent. Eerst ging de vergroting achter het bonnetje open, waardoor het scherm leek vast te zitten.',
+        tr: 'Telefonda bir fişin fotoğrafı artık fişi incelemeden açtığında da büyütülebiliyor. Önceden büyütülmüş hâli fişin arkasında açılıyordu ve ekran takılmış gibi görünüyordu.',
+      },
+      {
         en: 'The review card is calmer: it now stands in groups. On top what the payment is, then its categories — with “Categorise by receipt” right under them — then everything you can do with it, from splitting to the reimbursements, and your note at the end. The parts of a split payment stand in the same order.',
         nl: 'De beoordelingskaart is rustiger: hij staat nu in groepen. Bovenaan wat de betaling is, dan de categorieën — met “Categoriseer per bonregel” er direct onder — dan alles wat je ermee kunt doen, van splitsen tot de vergoedingen, en je notitie onderaan. De delen van een gesplitste betaling staan in dezelfde volgorde.',
         tr: 'İnceleme kartı artık daha sakin: gruplar hâlinde duruyor. Üstte ödemenin ne olduğu, sonra kategorileri — hemen altında “Fişe göre kategorile” —, sonra bölmekten geri ödemelere kadar onunla yapabileceğin her şey, en altta da notun. Bölünmüş bir ödemenin parçaları da aynı sırada.',

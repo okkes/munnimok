@@ -212,7 +212,12 @@ function registerCoveredEl(id: number, el: HTMLElement | null) {
   }
 }
 
-function useSheetStack(open: boolean): { id: number; isLocked: boolean; depth: number } {
+// #769: every sheet's layer is on the page from its mount, and a nested one that mounts in its parent's commit lands
+// before it: at one shared height it opened behind the parent. Ranked by the stack that outlives the exit, so a closing
+// sheet slides out over its parent
+const SHEET_Z = 50;
+
+function useSheetStack(open: boolean): { id: number; isLocked: boolean; depth: number; zIndex: number } {
   const idRef = useRef(-1);
   if (idRef.current === -1) idRef.current = nextSheetId++;
   useEffect(() => {
@@ -223,11 +228,13 @@ function useSheetStack(open: boolean): { id: number; isLocked: boolean; depth: n
   }, [open]);
   const top = useSyncExternalStore(subscribeStack, topOfStack);
   useSyncExternalStore(subscribeStack, visualOf); // re-render on visual changes
+  const rank = useSyncExternalStore(subscribeStack, () => sheetStack.indexOf(idRef.current));
   const visualIndex = visualStack.indexOf(idRef.current);
   return {
     id: idRef.current,
     isLocked: open && top !== idRef.current,
     depth: Math.max(0, visualIndex),
+    zIndex: SHEET_Z + Math.max(0, rank),
   };
 }
 
@@ -364,6 +371,7 @@ export function gestureBelongsToContent(target: HTMLElement, stopAt: HTMLElement
 
 interface DesktopDialogProps {
   id: number;
+  zIndex: number;
   open: boolean;
   isLocked: boolean;
   fixedHeight: number | undefined;
@@ -379,7 +387,7 @@ interface DesktopDialogProps {
   onDismiss: () => void;
 }
 
-function DesktopDialog({ id, open, isLocked, fixedHeight, title, children, footer, wide, fitWindow, steady, full, onDismiss }: Readonly<DesktopDialogProps>) {
+function DesktopDialog({ id, zIndex, open, isLocked, fixedHeight, title, children, footer, wide, fitWindow, steady, full, onDismiss }: Readonly<DesktopDialogProps>) {
   const [phase, setPhase] = useState<'closed' | 'hidden' | 'open'>('closed');
   const [origin, setOrigin] = useState<Point | null>(null);
   // the origin is taken in the render that opens the dialog: taken an effect later, the first frame stood on the
@@ -427,7 +435,7 @@ function DesktopDialog({ id, open, isLocked, fixedHeight, title, children, foote
   // portaled to body: inside the master-detail pane its slide transform made `fixed` pane-relative
   // (half-grayed app, wrong grow origin)
   return createPortal(
-    <div ref={layerRef} className="fixed inset-0 z-50 flex items-center justify-center p-6">
+    <div ref={layerRef} className="fixed inset-0 flex items-center justify-center p-6" style={{ zIndex }}>
       <button
         aria-label="close"
         tabIndex={-1}
@@ -485,7 +493,7 @@ export function Sheet({ open, onOpenChange, title, children, size, height, foote
   const full = size === 'full';
   const fillsPhone = full || size === 'long';
   const requested = height ?? (size && size !== 'full' ? SIZE_PX[size] : undefined);
-  const { id, isLocked, depth } = useSheetStack(open);
+  const { id, isLocked, depth, zIndex } = useSheetStack(open);
   // user dismissals route through here: the Mina tutorial owns the flow while it runs, and unsaved edits get a "discard?" ask
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [busyFlash, setBusyFlash] = useState(false);
@@ -638,7 +646,7 @@ export function Sheet({ open, onOpenChange, title, children, size, height, foote
   if (panel) {
     return (
       <>
-        <DesktopDialog id={id} open={open} isLocked={isLocked} fixedHeight={fixedHeight} title={title} footer={footer} wide={wide} fitWindow={fitWindow} steady={steady} full={full} onDismiss={requestDismiss}>
+        <DesktopDialog id={id} zIndex={zIndex} open={open} isLocked={isLocked} fixedHeight={fixedHeight} title={title} footer={footer} wide={wide} fitWindow={fitWindow} steady={steady} full={full} onDismiss={requestDismiss}>
           {busyBanner}
           {children}
         </DesktopDialog>
@@ -693,8 +701,8 @@ export function Sheet({ open, onOpenChange, title, children, size, height, foote
       disableDrag={!!dragLock}
       prefersReducedMotion={IS_TEST}
       unstyled
-      // z-50 like the old drawer: the Mina tutorial overlay must still sit above sheets (the lib's default is 9999)
-      style={{ zIndex: 50 }}
+      // the Mina tutorial overlay must still sit above sheets (the lib's default is 9999)
+      style={{ zIndex }}
     >
       <ModalSheet.Backdrop
         className="bg-black/40"

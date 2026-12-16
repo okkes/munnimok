@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { LangProvider } from '@/i18n';
 // harness registers RTL cleanup between tests
@@ -80,5 +81,35 @@ describe('#683: a long form stands close to the top edge on a phone', () => {
     } finally {
       window.matchMedia = original;
     }
+  });
+});
+
+describe('#769: a sheet opened from inside another stands over it', () => {
+  function Nested() {
+    const [open, setOpen] = useState(false);
+    return (
+      <Sheet open onOpenChange={() => undefined} title="outer">
+        <button data-testid="deeper" onClick={() => setOpen(!open)}>
+          deeper
+        </button>
+        <Sheet open={open} onOpenChange={setOpen} title="inner">
+          <div data-testid="inner" />
+        </Sheet>
+      </Sheet>
+    );
+  }
+  const layer = (testId: string): HTMLElement => screen.getByTestId(testId).closest<HTMLElement>('.react-modal-sheet-root')!;
+
+  it('by its own height, as the page may hold the inner layer before the outer one; it keeps that place while it slides out', () => {
+    render(
+      <LangProvider>
+        <Nested />
+      </LangProvider>,
+    );
+    fireEvent.click(screen.getByTestId('deeper'));
+    const [inner, outer] = [layer('inner'), layer('deeper')];
+    expect(Number(inner.style.zIndex)).toBeGreaterThan(Number(outer.style.zIndex));
+    fireEvent.click(screen.getByTestId('deeper'));
+    expect(Number(inner.style.zIndex)).toBeGreaterThan(Number(outer.style.zIndex));
   });
 });

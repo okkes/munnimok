@@ -64,7 +64,7 @@ export function BlockListEditor({
           <div
             ref={setGhostRef}
             data-testid={`${testPrefix}-ghost`}
-            className="pointer-events-none fixed z-50 flex items-center gap-2.5 rounded-input border border-accent bg-surface px-3 shadow-2xl"
+            className="pointer-events-none fixed z-[59] flex items-center gap-2.5 rounded-input border border-accent bg-surface px-3 shadow-2xl"
             style={{ left: ghostRect.left, width: ghostRect.width, height: ghostRect.height }}
           >
             <Icon name={rows[drag.from].icon} size={19} color="var(--m-accent-deep)" />
