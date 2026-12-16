@@ -1,5 +1,30 @@
 # Changelog
 
+## [5.42.0](https://github.com/okkes/munnimok/compare/v5.41.0...v5.42.0) (2026-12-16)
+
+
+### ✨ Features
+
+* **web:** everything that waits in the review is filled in, the remembered title included ([#767](https://github.com/okkes/munnimok/issues/767)) ([9450559](https://github.com/okkes/munnimok/commit/945055988ec8bf614a65d24226816a70f94d0d2d))
+* **web:** the review card stands in groups, and its receipt files right under the categories ([#718](https://github.com/okkes/munnimok/issues/718)) ([34a44c8](https://github.com/okkes/munnimok/commit/34a44c87576f8261360feb4395b46207b1992213))
+
+
+### 🐞 Bug Fixes
+
+* **connectors:** an agent's report on an unanswered question is no longer refused ([#734](https://github.com/okkes/munnimok/issues/734)) ([4357c2d](https://github.com/okkes/munnimok/commit/4357c2d3f8f9eda53d8b5a5878c24e0b70f975e7))
+* **connectors:** the agent's browser really says it has no passkeys ([#734](https://github.com/okkes/munnimok/issues/734)) ([54b7f95](https://github.com/okkes/munnimok/commit/54b7f95ace6453e4d7dffb03e8edecef598b323c))
+* **connectors:** the Amazon sign-in picks the password where the shop asks how to sign in ([#734](https://github.com/okkes/munnimok/issues/734)) ([de03cef](https://github.com/okkes/munnimok/commit/de03cef8ab47dbfc509580e86e49e4a0f9308652))
+* **native:** the iPhone app starts on iOS 27 again ([#770](https://github.com/okkes/munnimok/issues/770)) ([775998e](https://github.com/okkes/munnimok/commit/775998e650b9b604951479d2531ced6db9ab6d3b))
+* **web:** a narrow list row keeps its Unreviewed mark ([#767](https://github.com/okkes/munnimok/issues/767)) ([7a5ffcf](https://github.com/okkes/munnimok/commit/7a5ffcfdf226f70e82775ec6bee42cf6ce31a7f7))
+* **web:** the categorise sheet opens with munni's suggestions on the lines ([#768](https://github.com/okkes/munnimok/issues/768)) ([c2cf39f](https://github.com/okkes/munnimok/commit/c2cf39fe57acfaf3c7ae9854b900d869d016bc09))
+* **web:** the enlarged receipt picture opens over the look it was opened from ([#769](https://github.com/okkes/munnimok/issues/769)) ([48299f5](https://github.com/okkes/munnimok/commit/48299f5f60155822d41df5a548c781ba25664c10))
+* **web:** what a receipt's lines say is written into the transaction that arrives ([#767](https://github.com/okkes/munnimok/issues/767)) ([084aae7](https://github.com/okkes/munnimok/commit/084aae79afa8c316612d6b330d29a359d87aa141))
+
+
+### 🛠️ Build System
+
+* **deps:** only stable versions, nginx included ([3bad0e4](https://github.com/okkes/munnimok/commit/3bad0e468a0bc6f91db8fe0af574a44a9b1f1b11))
+
 ## [5.41.0](https://github.com/okkes/munnimok/compare/v5.40.0...v5.41.0) (2026-12-15)
 
 
