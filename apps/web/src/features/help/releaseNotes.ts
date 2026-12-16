@@ -12,6 +12,47 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '5.42.0',
+    date: '2026-12-16',
+    items: [
+      {
+        en: 'On an iPhone with iOS 27 the munni app closed at once, every time you opened it. This version opens again: update the app to get it.',
+        nl: 'Op een iPhone met iOS 27 sloot de munni-app meteen af, elke keer dat je hem opende. Deze versie opent weer: werk de app bij om die te krijgen.',
+        tr: 'iOS 27 yüklü bir iPhone’da munni uygulaması her açılışta hemen kapanıyordu. Bu sürüm yeniden açılıyor: almak için uygulamayı güncelle.',
+      },
+      {
+        en: 'The categories munni takes from a receipt now really stand on a new transaction, with the receipt attached. Before, only the review card showed them and the transaction itself still said “Uncategorized”. It still waits in the review for you to confirm or correct.',
+        nl: 'De categorieën die munni uit een bonnetje haalt, staan nu echt op een nieuwe transactie, met het bonnetje eraan. Eerst liet alleen de beoordelingskaart ze zien en stond de transactie zelf nog op “Niet gecategoriseerd”. Ze wacht nog steeds bij het beoordelen tot jij bevestigt of verbetert.',
+        tr: 'munni’nin bir fişten çıkardığı kategoriler artık yeni bir işlemin üzerinde gerçekten duruyor, fişi de bağlı olarak. Önceden bunları yalnızca inceleme kartı gösteriyordu, işlemin kendisi hâlâ “Kategorisiz” diyordu. İşlem, onaylaman ya da düzeltmen için incelemede beklemeye devam ediyor.',
+      },
+      {
+        en: 'Everything that was still waiting in your review is now filled in as well, however old: category, recurring cost, event, the account on the other side, the receipt that fits — and the title you gave that shop before. Your budgets and balances can shift because of it. You still confirm or correct each one, and what you changed yourself stays as it is.',
+        nl: 'Alles wat nog op je beoordeling stond te wachten is nu ook ingevuld, hoe oud ook: categorie, vaste last, evenement, de rekening aan de andere kant, het bonnetje dat past — en de titel die je die winkel eerder gaf. Je budgetten en saldi kunnen daardoor verschuiven. Je bevestigt of verbetert ze nog steeds één voor één, en wat je zelf hebt gewijzigd blijft zoals het is.',
+        tr: 'İncelemende hâlâ bekleyen her şey, ne kadar eski olursa olsun, artık dolduruluyor: kategori, düzenli gider, etkinlik, karşı hesap, uyan fiş — ve o mağazaya daha önce verdiğin başlık. Bu yüzden bütçelerin ve bakiyelerin değişebilir. Her birini yine sen onaylıyor ya da düzeltiyorsun; kendi değiştirdiklerin olduğu gibi kalıyor.',
+      },
+      {
+        en: '“Categorise by receipt” opens with munni’s suggestions already on the lines, so “Apply to transaction” works right away. Correct a line first if you want to.',
+        nl: '“Categoriseer per bonregel” opent met de suggesties van munni al op de regels, dus “Toepassen op transactie” werkt meteen. Verbeter eerst een regel als je dat wilt.',
+        tr: '“Fişe göre kategorile” artık munni’nin önerileri satırların üzerinde hazır açılıyor; “İşleme uygula” hemen çalışıyor. İstersen önce bir satırı düzelt.',
+      },
+      {
+        en: 'On a phone, the picture of a receipt now also enlarges when you open the receipt from the review. It opened behind the receipt before, so the screen seemed stuck.',
+        nl: 'Op een telefoon kun je de foto van een bonnetje nu ook vergroten als je het bonnetje vanuit de beoordeling opent. Eerst ging de vergroting achter het bonnetje open, waardoor het scherm leek vast te zitten.',
+        tr: 'Telefonda bir fişin fotoğrafı artık fişi incelemeden açtığında da büyütülebiliyor. Önceden büyütülmüş hâli fişin arkasında açılıyordu ve ekran takılmış gibi görünüyordu.',
+      },
+      {
+        en: 'The review card is calmer: it now stands in groups. On top what the payment is, then its categories — with “Categorise by receipt” right under them — then everything you can do with it, from splitting to the reimbursements, and your note at the end. The parts of a split payment stand in the same order.',
+        nl: 'De beoordelingskaart is rustiger: hij staat nu in groepen. Bovenaan wat de betaling is, dan de categorieën — met “Categoriseer per bonregel” er direct onder — dan alles wat je ermee kunt doen, van splitsen tot de vergoedingen, en je notitie onderaan. De delen van een gesplitste betaling staan in dezelfde volgorde.',
+        tr: 'İnceleme kartı artık daha sakin: gruplar hâlinde duruyor. Üstte ödemenin ne olduğu, sonra kategorileri — hemen altında “Fişe göre kategorile” —, sonra bölmekten geri ödemelere kadar onunla yapabileceğin her şey, en altta da notun. Bölünmüş bir ödemenin parçaları da aynı sırada.',
+      },
+      {
+        en: 'Amazon: if your account has a passkey, Amazon first asks how you want to sign in. munni cannot use a passkey and now picks your password there. If Amazon asks something munni does not know, you see that page and can finish it yourself. Whether Amazon lets the sign-in through shows at your next try.',
+        nl: 'Amazon: heeft je account een passkey, dan vraagt Amazon eerst hoe je je wilt aanmelden. munni kan geen passkey gebruiken en kiest daar nu je wachtwoord. Vraagt Amazon iets wat munni niet kent, dan zie je die pagina en kun je het zelf afmaken. Of Amazon de aanmelding doorlaat, blijkt bij je volgende poging.',
+        tr: 'Amazon: hesabında geçiş anahtarı varsa Amazon önce nasıl giriş yapmak istediğini soruyor. munni geçiş anahtarı kullanamaz ve orada artık şifreni seçiyor. Amazon munni’nin tanımadığı bir şey sorarsa o sayfayı görür ve kendin tamamlayabilirsin. Amazon’un girişi geçirip geçirmediği bir sonraki denemende belli olur.',
+      },
+    ],
+  },
+  {
     version: '5.41.0',
     date: '2026-12-15',
     items: [

@@ -1695,6 +1695,12 @@ describe('ReviewScreen (own-account transfers)', () => {
 });
 
 describe('the receipt on the review card (user 2026-10-06)', () => {
+  /** a card's groups and their rows, top to bottom */
+  const rowsIn = (testId: string) =>
+    [...screen.getByTestId(testId).querySelectorAll<HTMLElement>('[data-testid*="-group-"], button[data-testid], textarea[data-testid]')]
+      .map((el) => el.dataset.testid)
+      .filter((id) => !id?.endsWith('-look'));
+
   const AMAZON = 'rcp2:amazon-nl:demo_conn_amz:a1';
   const COOLBLUE = 'rcp2:coolblue:demo_conn_cb:c1';
   // each shop's receipts live in that connection's own feed
@@ -1873,11 +1879,15 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('suggested'), { timeout: 5000 });
     expect(screen.getByTestId('review-cats').textContent).not.toMatch(/Coffee/);
 
-    // #718: a row of the card's own, right under the Receipt row, naming how many lines the receipt has
+    // #718: a row of the card's own, right under its categories, naming how many lines the receipt has
     const door = await screen.findByTestId('review-receipt-categorise');
     expect(door.textContent).toContain('Categorise by receipt');
     expect(screen.getByTestId('review-receipt-categorise-lines').textContent).toBe('2 lines');
-    expect(screen.getByTestId('review-receipt-row').closest('div')?.nextElementSibling).toBe(door);
+    expect(rowsIn('review-cats')).toEqual([
+      'review-group-cats', 'review-category-chip', 'review-receipt-categorise',
+      'review-group-actions', 'review-split-row', 'review-counter-row', 'review-countertx-row', 'review-recurring-row', 'review-event-row', 'review-receipt-row', 'review-reimb-row',
+      'review-group-note', 'review-notes',
+    ]);
     fireEvent.click(door);
     await screen.findByTestId('receiptcats-sheet');
     fireEvent.click(screen.getByTestId('receiptcats-tick-0'));
@@ -2010,6 +2020,12 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     await screen.findByTestId('review-part-deck');
     expect(screen.queryByTestId('review-receipt-row')).toBeNull();
     const part0Receipt = await screen.findByTestId('deck-receipt-0-row');
+    // #718: a part stands in the card's order
+    expect(rowsIn('deck-part-0')).toEqual([
+      'deck-group-cats-0', 'deck-cat-0',
+      'deck-group-actions-0', 'deck-counter-0', 'deck-countertx-0', 'deck-rec-0', 'deck-event-0', 'deck-receipt-0-row', 'deck-reimb-0-row',
+      'deck-group-note-0', 'deck-notes-0',
+    ]);
     expect(part0Receipt.textContent).toContain('Amazon.nl');
     expect(part0Receipt.textContent).toContain('all parts');
     fireEvent.change(screen.getByTestId('deck-notes-0'), { target: { value: 'Desk cable' } });
@@ -2069,12 +2085,14 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     await seedShopsAndCard();
     const seed = new MunniDB('munni_demo');
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revwalk'), { trackOutbox: false });
-    // a newer payment of the same shop, with a receipt of that shop that fits it to the cent (#650: another shop's would not be asked about)
+    const { receiptLinkId } = await import('@/domain/feedIds');
+    // a newer payment of the same shop, with a receipt of that shop munni only asks about: one it is sure of would be on the payment already
     const SECOND = 'rcp2:amazon-nl:demo_conn_amz:a2';
     await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'ra2', {
       accountId: 'demo_main', date: '2026-01-11', amountCents: -5798, currency: 'EUR', merchant: 'Amzn Mktp NL', catId: 'groceries', needsReview: 1,
     });
-    await seedRepo.upsert('receipt', AMZ_FEED, SECOND, { source: 'amazon-nl', instanceId: 'demo_conn_amz', date: '2026-01-11', totalCents: 5798, merchant: 'Amazon.nl' });
+    await seedRepo.upsert('receipt', AMZ_FEED, SECOND, { source: 'amazon-nl', instanceId: 'demo_conn_amz', date: '2026-01-11', totalCents: 6100, merchant: 'Amazon.nl' });
+    await seedRepo.upsert('receiptLink', DEMO_SPACE_ID, receiptLinkId(DEMO_SPACE_ID, SECOND), { receiptId: SECOND, feedSpaceId: AMZ_FEED, proposedTxId: 'ra2', auto: 1 });
     seed.close();
     renderApp('/review');
     await screen.findByTestId('review-card');
@@ -2087,8 +2105,7 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     expect(context.textContent).toContain('1/1');
     expect(screen.getByTestId('review-card').getAttribute('data-held')).toBe('1');
     // the receipts on offer are read apart from the queue's header: they may land a moment after it
-    fireEvent.click(await screen.findByTestId(`receipt-queue-pick-${SECOND}`, {}, { timeout: 5000 }));
-    fireEvent.click(await screen.findByTestId('receipt-queue-peek-attach'));
+    fireEvent.click(await screen.findByTestId('receipt-queue-accept', {}, { timeout: 5000 }));
     await waitFor(() => expect(screen.queryByTestId('receipt-queue-context')).toBeNull(), { timeout: 5000 });
     const db = new MunniDB('munni_demo');
     await waitFor(async () => {

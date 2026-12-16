@@ -898,6 +898,71 @@ public sealed class AmazonLoginTests
         Assert.Single(page.Pressed);
     }
 
+    /// #734: the page between address and password stood unanswered until the step gave up, the password one press away
+    [Fact]
+    public async Task Asked_how_to_sign_in_munni_chooses_the_password_and_neither_the_passkey_nor_a_code_nor_a_reset()
+    {
+        var page = AddressStep()
+            .OnPress(ContinuePress, p => p.Open(AmazonSignInPages.ChoiceUrl, AmazonSignInPages.ChoiceStep))
+            .OnPress("#made-up-password", p => p.Open(AmazonSignInPages.ClaimUrl, AmazonSignInPages.PasswordStep))
+            .OnPress(SignInPress, p => p.SignIn());
+        using var ctx = Shopper();
+        var (adapter, _, waiter) = Clocked();
+
+        await adapter.LoginAsync(ctx, page, waiter, CancellationToken.None);
+
+        string[] pressed =
+        [
+            "click input[aria-labelledby=continue-announce]",
+            "click a#made-up-password",
+            "click input[aria-labelledby=auth-signin-button-announce]",
+        ];
+        Assert.Equal(pressed, page.Pressed);
+        Assert.Empty(ctx.Asked);
+    }
+
+    [Fact]
+    public async Task A_choice_that_leads_nowhere_is_pressed_once_and_then_handed_to_the_person()
+    {
+        var page = AddressStep()
+            .OnPress(ContinuePress, p => p.Open(AmazonSignInPages.ChoiceUrl, AmazonSignInPages.ChoiceStep));
+        using var ctx = Shopper(_ =>
+        {
+            page.SignIn();
+            return string.Empty;
+        });
+        var (adapter, clock, waiter) = Clocked();
+
+        await adapter.LoginAsync(ctx, page, waiter, CancellationToken.None);
+
+        Assert.Single(page.Pressed, p => p == "click a#made-up-password");
+        Assert.Equal(ChallengeType.LiveView, Assert.Single(ctx.Asked).Type);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(60), $"took {clock.Elapsed}");
+    }
+
+    [Fact]
+    public async Task A_step_nobody_has_seen_goes_to_the_person_and_the_run_says_what_it_drew()
+    {
+        var page = AddressStep()
+            .OnPress(ContinuePress, p => p.Open(AmazonSignInPages.ChoiceUrl, AmazonSignInPages.UnknownStep));
+        using var ctx = Shopper(_ =>
+        {
+            page.SignIn();
+            return string.Empty;
+        });
+        var (adapter, _, waiter) = Clocked();
+
+        await adapter.LoginAsync(ctx, page, waiter, CancellationToken.None);
+
+        Assert.Equal(ChallengeType.LiveView, Assert.Single(ctx.Asked).Type);
+        Assert.Equal(
+            "amazon-nl: the address step led to no password field; last path was '/ax/claim/auth'; drawn controls: "
+            + "input[type=submit][aria-labelledby=a-autoid-0-announce] in form unified-passkey-form, "
+            + "a[to=/ax/claim/otp/{n}]; the step went to the person in the live view",
+            Assert.Single(ctx.Notes));
+        Assert.Single(page.Pressed);
+    }
+
     [Fact]
     public async Task A_puzzle_after_the_address_step_goes_to_the_person_through_the_live_view()
     {

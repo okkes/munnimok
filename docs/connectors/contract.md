@@ -129,7 +129,10 @@ A challenge is the provider asking the human something. `type`:
 | `live_view` | drives the provider's own page through a relayed picture | the frame and input routes |
 
 Every challenge carries `expires_at`; the agent waits for the answer up to
-it, and a challenge nobody answered fails the job `mfa_timeout`.
+it. A challenge nobody answered fails the job with the reason its agent
+reports, for which an agent still at work has a minute
+(`Timeouts:ChallengeReportSeconds`); without a report the job fails
+`challenge_expired`.
 
 ## Records
 

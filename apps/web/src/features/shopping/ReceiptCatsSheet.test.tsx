@@ -225,8 +225,31 @@ describe('categorise by receipt', () => {
     expect(onApply.mock.calls[0][0].map((pick) => pick.amountCents)).toEqual([682, 568, 1023, 227]);
   });
 
-  it('a suggestion is one tap, all of them one more; a filed line takes another category through Change category; every open line can be selected at once', async () => {
-    const onApply = open({ suggestions: new Map([[0, 'groceries'], [2, 'sweets']]) });
+  it('#768: it opens with munni’s suggestions standing on the lines, ready to apply; checking them and leaving asks nothing', async () => {
+    const onOpenChange = vi.fn<(open: boolean) => void>();
+    const onApply = open({ suggestions: new Map([[0, 'groceries'], [2, 'sweets']]), onOpenChange });
+    await screen.findByTestId('receiptcats-sheet');
+    expect(text('receiptcats-cat-0')).toBe('Groceries');
+    expect(text('receiptcats-cat-2')).toBe('Eating out › Treats');
+    // a line the reader could not name stays open
+    expect(screen.getByTestId('receiptcats-nocat-1')).toBeTruthy();
+    expect(text('receiptcats-placed')).toBe('€68.18');
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(screen.queryByTestId('sheet-discard')).toBeNull();
+
+    const apply = screen.getByTestId('receiptcats-apply') as HTMLButtonElement;
+    expect(apply.disabled).toBe(false);
+    fireEvent.click(apply);
+    expect(onApply).toHaveBeenCalledWith([
+      { line: 0, catId: 'groceries', amountCents: 2727 },
+      { line: 2, catId: 'sweets', amountCents: 4091 },
+    ]);
+  });
+
+  it('what was filed before stands as it was filed: the lines it left open only offer their suggestion, one tap each or all at once', async () => {
+    const onApply = open({ initial: [{ line: 1, catId: 'coffee', amountCents: 2273 }], suggestions: new Map([[0, 'groceries'], [2, 'sweets']]) });
     await screen.findByTestId('receiptcats-sheet');
     expect(text('receiptcats-suggest-0')).toBe('Suggested: Groceries');
     expect(text('receiptcats-suggest-all')).toBe('Use the suggestions (2)');
@@ -243,10 +266,10 @@ describe('categorise by receipt', () => {
     expect(screen.queryByTestId('receiptcats-suggest-all')).toBeNull();
 
     fireEvent.click(screen.getByTestId('receiptcats-select-open'));
-    expect(text('receiptcats-count')).toBe('2 of 4 selected');
+    expect(text('receiptcats-count')).toBe('1 of 4 selected');
     fireEvent.click(screen.getByTestId('receiptcats-tick-3'));
     fireEvent.click(screen.getByTestId('receiptcats-tick-0'));
-    expect(text('receiptcats-count')).toBe('2 of 4 selected');
+    expect(text('receiptcats-count')).toBe('1 of 4 selected');
     picker.next = 'coffee';
     fireEvent.click(screen.getByTestId('receiptcats-categorise'));
     fireEvent.click(screen.getByTestId('picker-pick'));

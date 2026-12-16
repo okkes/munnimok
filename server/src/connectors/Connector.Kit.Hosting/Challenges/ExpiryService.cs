@@ -130,10 +130,13 @@ public sealed class ExpiryService(
     private async Task FailJobsOnExpiredChallengesAsync(ConnectorDbContext db, JobOutcomeService outcomes, CancellationToken ct)
     {
         var now = time.GetUtcNow();
+        var reportedBy = now.AddSeconds(-_options.Timeouts.ChallengeReportSeconds);
 
         var stranded = await db.Jobs
             .Where(j => j.State == JobState.AwaitingInput
-                        && !db.Challenges.Any(c => c.JobId == j.Id && c.AnsweredAt == null && c.ExpiresAt > now))
+                        && !db.Challenges.Any(c => c.JobId == j.Id && c.AnsweredAt == null
+                                                   && (c.ExpiresAt > now
+                                                       || (c.ExpiresAt > reportedBy && j.LeaseExpiresAt > now))))
             // ordered so a batch cannot revisit the same rows forever
             .OrderBy(j => j.UpdatedAt)
             .ThenBy(j => j.Id)
