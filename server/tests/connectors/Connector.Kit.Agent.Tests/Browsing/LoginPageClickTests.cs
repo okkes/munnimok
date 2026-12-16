@@ -24,6 +24,30 @@ public sealed class LoginPageClickTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_control_only_its_label_names_is_found_among_many_by_what_it_says()
+    {
+        var page = await _browser!.NewPageAsync();
+        await page.RouteAsync("**/*", route => route.FulfillAsync(new RouteFulfillOptions
+        {
+            ContentType = "text/html",
+            Body = route.Request.Url.EndsWith("/password", StringComparison.Ordinal)
+                ? "<h1 id='landed'>password</h1>"
+                : "<nav>" + string.Concat(Enumerable.Repeat("<a href='/help'>Help</a> ", 30)) + "</nav>"
+                  + "<h1>Use your password</h1><input type='text' value='password'>"
+                  + "<input type='submit' aria-labelledby='key'><span id='key'>Sign in with a passkey, not a password</span>"
+                  + "<a href='/reset'>Forgot your password?</a><a href='/password' style='display:none'>Password</a>"
+                  + "<a href='/password'><span>Enter your</span> <b>PASSWORD</b></a>",
+        }));
+        await page.GotoAsync(Form);
+
+        var pressed = await new PlaywrightLoginPage(page, TestRig.Manifest).ClickControlAsync(
+            new ControlSearch(["input", "a"]) { Says = ["password"], NeverSays = ["passkey", "forgot"] }, 300, CancellationToken.None);
+
+        Assert.True(pressed);
+        Assert.NotNull(await page.WaitForSelectorAsync("#landed"));
+    }
+
+    [Fact]
     public async Task A_press_that_landed_counts_while_the_shop_still_takes_its_time_to_answer()
     {
         var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
