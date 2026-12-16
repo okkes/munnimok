@@ -256,7 +256,7 @@ public sealed class AmazonAdapter : IProviderAdapter
 
         if (settle.Stalled)
         {
-            await HandOverAsync(ctx, page, watcher, ct).ConfigureAwait(false);
+            await HandOverAsync(ctx, page, watcher, StalledPress, ct).ConfigureAwait(false);
             return;
         }
 
@@ -281,18 +281,19 @@ public sealed class AmazonAdapter : IProviderAdapter
         _ => string.Empty,
     };
 
-    /// munni's press moved nothing it can follow, a person's may: the step goes to its owner in the live view, as a puzzle
-    /// does. What was seen is written into the run first, so a sign-in the person finishes still tells the operator why
-    private async Task HandOverAsync(IJobContext ctx, ILoginPage page, IRedirectWaiter watcher, CancellationToken ct)
+    /// munni cannot go on by itself, a person may: the step goes to its owner in the live view, as a puzzle does.
+    /// What was seen is written into the run first, so a sign-in the person finishes still tells the operator why
+    private async Task HandOverAsync(
+        IJobContext ctx, ILoginPage page, IRedirectWaiter watcher, string stuck, CancellationToken ct)
     {
         // read before the live view empties the field: whether it still held the password is half the diagnosis
         var diagnosis = await DiagnosisAsync(page, ct).ConfigureAwait(false);
-        ctx.Note($"{ProviderId}: {StalledPress}; {diagnosis}; the step went to the person in the live view");
+        ctx.Note($"{ProviderId}: {stuck}; {diagnosis}; the step went to the person in the live view");
 
         // from here the wire is the person's own turn: what THEIR press asked the shop is what the note above cannot say
         page.WatchTraffic();
 
-        await LiveAsync(ctx, page, watcher, ct, $"{StalledPress}, and the person did not finish it in the live view")
+        await LiveAsync(ctx, page, watcher, ct, $"{stuck}, and the person did not finish it in the live view")
             .ConfigureAwait(false);
     }
 
@@ -355,6 +356,7 @@ public sealed class AmazonAdapter : IProviderAdapter
 
         var deadline = _time.GetUtcNow().AddMilliseconds(_options.SelectorTimeoutMs);
         var probe = TimeSpan.FromMilliseconds(_options.ProbeMs);
+        var chosen = false;
 
         while (true)
         {
@@ -367,6 +369,14 @@ public sealed class AmazonAdapter : IProviderAdapter
             }
 
             await ThrowIfClaimRefusedAsync(page, ct).ConfigureAwait(false);
+
+            // once: a choice that leads back to itself is for the person, not for a second press
+            if (!chosen && await ChoosePasswordAsync(page, ct).ConfigureAwait(false))
+            {
+                chosen = true;
+                deadline = _time.GetUtcNow().AddMilliseconds(_options.SelectorTimeoutMs);
+                continue;
+            }
 
             var overdue = _time.GetUtcNow() >= deadline;
             var faced = await FaceAddressWallAsync(ctx, page, watcher, overdue, ct).ConfigureAwait(false);
@@ -381,14 +391,25 @@ public sealed class AmazonAdapter : IProviderAdapter
 
             if (overdue)
             {
-                throw await MissingAsync(
-                    page, "password field, on either the first or the second screen", _options.PasswordSelectors, ct)
-                    .ConfigureAwait(false);
+                // a step nobody has seen yet: its owner can walk it, and the run's record says what it drew
+                await HandOverAsync(ctx, page, watcher, "the address step led to no password field", ct).ConfigureAwait(false);
+                return FirstStep.Landed;
             }
 
             _ = await watcher.WaitAsync(probe, ct).ConfigureAwait(false);
         }
     }
+
+    // by the label alone: the whole step is a passkey page, so a wrapper named for one rules nothing out here
+    private Task<bool> ChoosePasswordAsync(ILoginPage page, CancellationToken ct) =>
+        page.ClickControlAsync(
+            new ControlSearch(_options.PasswordChoiceSelectors)
+            {
+                Says = _options.PasswordChoiceWords,
+                NeverSays = _options.PasswordChoiceNeverWords,
+            },
+            _options.ProbeMs,
+            ct);
 
     /// null while no wall stands; Landed when the person finished the sign-in, Restart when an answered picture came down
     private async Task<SettleOutcome?> FaceAddressWallAsync(

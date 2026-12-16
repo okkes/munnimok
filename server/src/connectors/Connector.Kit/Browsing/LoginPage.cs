@@ -295,7 +295,11 @@ public sealed class PlaywrightLoginPage : ILoginPage
         {
             var answer = await _page.EvaluateAsync<JsonElement>(
                 ControlPick.FactsScript,
-                new object?[] { search.Selectors, search.InFormOf, ControlPick.WrapperDepth, ControlPick.PerSelector })
+                new object?[]
+                {
+                    search.Selectors, search.InFormOf, ControlPick.WrapperDepth, ControlPick.PerSelector,
+                    search.Says, search.NeverSays,
+                })
                 .ConfigureAwait(false);
 
             return ControlPick.Read(answer);

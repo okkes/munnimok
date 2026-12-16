@@ -46,7 +46,7 @@ jobs:
     needs: stacks
     if: ${{ needs.stacks.outputs.count != '0' }}
     # App Store Connect takes only builds made with the iOS 27 SDK from April 2027 (ITMS-90725), and GitHub keeps one
-    # Xcode major per image: Xcode 27 lives under this label, a preview until macOS 27 gets a label of its own
+    # Xcode major per image: Xcode 27 lives under this label
     runs-on: xcode-27
     strategy:
       fail-fast: false
@@ -153,13 +153,16 @@ jobs:
         env:
           ASC_KEY_B64: ${{ secrets.ASC_KEY_P8 }}
 
+      # #770: Apple signed and delivered a build that iOS 27 ended at every start; nothing between here and the phone runs it
       - name: Build (unsigned, simulator) as a smoke test
-        if: steps.asc.outputs.present == 'false'
         working-directory: apps/native/ios/App
         run: |
-          xcodebuild -workspace App.xcworkspace -scheme App \
+          xcodebuild -quiet -workspace App.xcworkspace -scheme App \
             -sdk iphonesimulator -configuration Debug \
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+
+      - name: The app starts on the newest iOS
+        run: bash .github/scripts/ios-starts.sh apps/native/ios/App/build/Build/Products/Debug-iphonesimulator/App.app
 
       - name: Upload simulator artifact
         if: steps.asc.outputs.present == 'false'

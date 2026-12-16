@@ -35,7 +35,7 @@ function SubjectList({ rows, onMove }: Readonly<{ rows: PlanSubjectRow[]; onMove
           <div
             ref={setGhostRef}
             data-testid="plan-reorder-ghost"
-            className="pointer-events-none fixed z-50 flex items-center gap-2.5 rounded-input border border-accent bg-surface px-3 shadow-2xl"
+            className="pointer-events-none fixed z-[59] flex items-center gap-2.5 rounded-input border border-accent bg-surface px-3 shadow-2xl"
             style={{ left: ghostRect.left, width: ghostRect.width, height: ghostRect.height }}
           >
             {face(rows[drag.from])}

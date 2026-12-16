@@ -10,6 +10,10 @@ server only ferries encrypted-or-envelope data between your devices.
   environments and the setup wizard
 - **Design decisions**: in the GitHub ticket that asked for each
   feature; `docs/` keeps the living documentation only.
+- **Dependencies**: stable versions only — no beta, preview or
+  early-access version, unless a security fix leaves no stable way.
+  Renovate raises the updates; the rule is written in
+  [renovate.json](renovate.json).
 
 ## How "use my store logins on my other devices" works (in human terms)
 

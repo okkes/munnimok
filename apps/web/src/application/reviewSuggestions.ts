@@ -8,20 +8,21 @@ import { opinionBeforeFill, stillOwnFill } from '@/domain/autoFill';
 import type { Opinion } from '@/domain/autoFill';
 import { buildCatalog, visibleCategoryRows } from '@/domain/catalog';
 import type { CatalogDoc } from '@/domain/catalogDoc';
-import { normalizeIban } from '@/domain/feedIds';
+import { normalizeIban, receiptLinkId } from '@/domain/feedIds';
 import { merchantKey } from '@/domain/merchantKey';
 import { isPaypalAccount, isPaypalFunding } from '@/domain/paypal';
 import { predictTx } from '@/domain/predictCategory';
 import { canBeRecurringCost, recurringAmountMatches } from '@/domain/recurring';
 import { storyBasis, suggestDraft } from '@/domain/reviewSuggest';
-import { expensesByCost, foreignReceiptDays } from '@/domain/storeReceipts';
-import { withCategory } from '@/domain/reviewDraft';
+import { receiptFiling } from '@/domain/receiptCats';
+import { compareFits, expensesByCost, foreignReceiptDays, rateDaysOf, receiptFit } from '@/domain/storeReceipts';
+import { withCategory, withCats } from '@/domain/reviewDraft';
 import type { DraftCatalog, ReviewDraft } from '@/domain/reviewDraft';
-import { EXPECTED_REIMBURSE_ID, specialCatType } from '@/domain/categories';
+import { EXPECTED_REIMBURSE_ID, UNCATEGORIZED_ID, specialCatType } from '@/domain/categories';
 import { CATALOG_BASELINE } from '@/generated/catalogBaseline';
 import { measure } from '@/lib/perf';
 import type { SyncEnvelope } from '@/sync/merge';
-import type { AccountRow, AccountType, RecurringRow } from '@/db/types';
+import type { AccountRow, AccountType, ReceiptLinkRow, ReceiptPick, ReceiptRow, RecurringRow } from '@/db/types';
 import { cardRowGates } from '@/features/review/cardRows';
 import { AUTO_DAYS, autoReceiptFor } from '@/features/review/reviewReceipt';
 import type { ForeignMoney } from '@/features/review/reviewReceipt';
@@ -31,8 +32,11 @@ import type { AttachableReceipts } from './connections';
 import { eventsOfSpace } from './eventStore';
 import { buildSpaceMerchantMemory, memoViews } from './prediction';
 import type { SpaceViews } from './prediction';
+import { isLinkedTo, linkedReceipts, linkedTxIds } from './receiptLinks';
 import { createMatchScheduler, receiptConverter } from './receiptMatching';
 import type { MatchScheduler } from './receiptMatching';
+import { buildTitleMemory, rememberedTitle } from './titleMemory';
+import { wholeRounds } from './wholeRounds';
 
 // #565: every row waiting in the review — and every reserved charge — gets its whole suggestion when it lands, so
 // nothing is worked out as the card opens. The map lives on THIS device (learned across the person's spaces); what it
@@ -40,22 +44,30 @@ import type { MatchScheduler } from './receiptMatching';
 export interface ReviewSuggestion {
   basis: string;
   draft: ReviewDraft;
+  /** what the person renamed this merchant to before; absent on a row that has a title, or whose title was taken off */
+  title?: string;
   predictedCatId?: string;
   source?: 'history' | 'history-amount' | 'keyword';
   evidence?: number;
   eventId?: string;
   recurringId?: string;
   receiptId?: string;
-  /** what the row should hold: the draft's filing, and the recurring cost and event where that filing can carry them */
+  /** the link by which the matcher asks whether a receipt is this row's */
+  proposalId?: string;
+  /** what the row should hold: the draft's filing — by the lines of its receipt where those say it — and the recurring
+   *  cost and event where that filing can carry them */
   fill?: Opinion;
+  /** the fill's categories come from the lines of a receipt: what each line was filed under stays with its link */
+  filing?: { linkId: string; picks: ReceiptPick[] };
 }
 
 export type ReviewSuggestions = Record<string, ReviewSuggestion>;
 
 /** bumped whenever the stored shape or the rules change — an older map is simply prepared again */
-const VERSION = 7;
+const VERSION = 9;
 const keyFor = (spaceId: string) => `reviewSuggest:${spaceId}`;
 const FINGERPRINT_KEY = 'reviewSuggest:fingerprint';
+const receiptsKey = (spaceId: string) => `reviewSuggestReceipts:${spaceId}`;
 
 interface StoredSuggestions {
   v: number;
@@ -75,9 +87,23 @@ function ownCounterFor(tx: SpaceTx, accounts: readonly AccountRow[]): AccountRow
   return tx.amountCents < 0 && isPaypalFunding(tx) ? accounts.find((a) => a.deleted === 0 && isPaypalAccount(a)) : undefined;
 }
 
+/** by waiting row: the receipt it had when the space was prepared and what that receipt said then; '' = none */
+type SeenReceipts = Record<string, string>;
+
+const ANSWER_FIELDS = ['items', 'lineCats', 'totalCents', 'currency', 'date'] as const;
+
+/** moves when a row gets, loses or is asked about a receipt, when that is read, and when its lines get an answer */
+const receiptStamp = (tied: TiedReceipt | undefined): string =>
+  tied && tied.how !== 'fits' ? [tied.how, tied.receipt.id, ...ANSWER_FIELDS.map((field) => tied.receipt.fieldVersions[field] ?? '')].join('|') : '';
+
 export async function prepareSpaceSuggestions(store: StorageBackend, spaceId: string, views: SpaceViews = memoViews(store)): Promise<ReviewSuggestions> {
-  const queue = (await views(spaceId)).filter(queued);
-  if (queue.length === 0) return {};
+  return (await prepareSpace(store, spaceId, views)).byTx;
+}
+
+async function prepareSpace(store: StorageBackend, spaceId: string, views: SpaceViews): Promise<{ byTx: ReviewSuggestions; receipts: SeenReceipts }> {
+  const all = await views(spaceId);
+  const queue = all.filter(queued);
+  if (queue.length === 0) return { byTx: {}, receipts: {} };
   const [accounts, allAccounts, spaces, categories, doc, recurrings, events, memory, receipts, links, rederive] = await Promise.all([
     visibleAccounts(store, spaceId),
     store.allRows('account'),
@@ -91,24 +117,76 @@ export async function prepareSpaceSuggestions(store: StorageBackend, spaceId: st
     store.bySpace('receiptLink', spaceId),
     txRederiver(store, spaceId),
   ]);
-  // a row the matcher already asks about keeps its proposal; one that holds a receipt needs none
-  const proposed = new Set(links.filter((l) => l.deleted === 0 && !l.txId && !!l.proposedTxId).map((l) => l.proposedTxId));
   const visible = visibleCategoryRows(spaces, categories, spaceId);
   const cats = buildCatalog(visible.rows, visible.sharedScope, visible.hiddenMains, (doc?.value as CatalogDoc | undefined) ?? CATALOG_BASELINE);
   const typeOf = new Map(accounts.map((a) => [a.id, a.type]));
   const liveRecurrings = recurrings.filter((r) => r.deleted === 0 && r.active === 1 && !!r.merchantKey);
   const liveEvents = new Set(events.filter((e) => e.deleted === 0 && e.archived !== 1).map((e) => e.id));
-  const foreign = await foreignMoney(store, receipts, queue, await views(spaceId));
+  const tied = await tiedReceipts(store, links, queue.map((tx) => tx.id));
+  const foreign = await foreignMoney(store, receipts, queue, all, queue.flatMap((tx) => rateDaysOf(tied.get(tx.id)?.receipt, tx.currency)));
+  for (const [txId, receipt] of fittingReceipts(queue.filter((tx) => !tied.has(tx.id)), receipts, foreign)) {
+    tied.set(txId, { receipt, linkId: receiptLinkId(spaceId, receipt.id), how: 'fits' });
+  }
 
-  const ctx: RowContext = { memory, cats, accounts, allAccounts, typeOf, liveRecurrings, liveEvents, receipts, proposed, rederive, foreign };
-  return Object.fromEntries(queue.map((tx) => [tx.id, suggestRow(tx, ctx)]));
+  const known = (catId: string) => catId !== UNCATEGORIZED_ID && cats.byId(catId).id === catId;
+  const ctx: RowContext = { memory, titles: buildTitleMemory(all), cats, known, accounts, allAccounts, typeOf, liveRecurrings, liveEvents, tied, rederive, foreign };
+  return {
+    byTx: Object.fromEntries(queue.map((tx) => [tx.id, suggestRow(tx, ctx)])),
+    receipts: Object.fromEntries(queue.map((tx) => [tx.id, receiptStamp(tied.get(tx.id))])),
+  };
+}
+
+/** the receipt of a waiting row: the one it holds, the one the matcher asks about, or the one that fits it */
+interface TiedReceipt {
+  receipt: ReceiptRow;
+  linkId: string;
+  how: 'holds' | 'asked' | 'fits';
+}
+
+/** newest first, as the card and the payment's page pick among several */
+async function tiedReceipts(store: StorageBackend, links: readonly ReceiptLinkRow[], txIds: readonly string[]): Promise<Map<string, TiedReceipt>> {
+  const asked = new Set(txIds);
+  const joined = await linkedReceipts(store, links.filter((link) => [...linkedTxIds(link), link.proposedTxId].some((id) => !!id && asked.has(id))));
+  const tied = new Map<string, TiedReceipt>();
+  if (joined.length === 0) return tied;
+  for (const txId of txIds) {
+    const held = joined.find((link) => isLinkedTo(link, txId));
+    const link = held ?? joined.find((l) => !l.txId && l.proposedTxId === txId);
+    if (link) tied.set(txId, { receipt: link.receipt, linkId: link.id, how: held ? 'holds' : 'asked' });
+  }
+  return tied;
+}
+
+/** one receipt proves one payment: of two that could take it the nearer does, and two as near leave it to the person */
+function fittingReceipts(queue: readonly SpaceTx[], receipts: AttachableReceipts, foreign: ForeignMoney | undefined): Map<string, ReceiptRow> {
+  const takers = new Map<string, { receipt: ReceiptRow; txs: SpaceTx[] }>();
+  for (const tx of queue) {
+    const receipt = autoReceiptFor(tx, candidatesFor(tx, receipts, undefined, foreign?.convert), foreign);
+    if (!receipt) continue;
+    const wanted = takers.get(receipt.id) ?? { receipt, txs: [] };
+    wanted.txs.push(tx);
+    takers.set(receipt.id, wanted);
+  }
+  const fitting = new Map<string, ReceiptRow>();
+  for (const { receipt, txs } of takers.values()) {
+    const [best, second] = txs.map((tx) => ({ tx, fit: receiptFit(receipt, tx, foreign?.convert) })).sort((a, b) => compareFits(a.fit, b.fit));
+    if (!second || compareFits(best.fit, second.fit) !== 0) fitting.set(best.tx.id, receipt);
+  }
+  return fitting;
 }
 
 /** #712: the rates a receipt in another currency is told by, and the payments of the space it could fit as well;
- *  undefined while no open receipt is in another currency than a waiting payment near it */
-async function foreignMoney(store: StorageBackend, receipts: AttachableReceipts, queue: readonly SpaceTx[], all: readonly SpaceTx[]): Promise<ForeignMoney | undefined> {
+ *  undefined while no open receipt is in another currency than a waiting payment near it, and no waiting payment
+ *  holds one (`tiedDays`) */
+async function foreignMoney(
+  store: StorageBackend,
+  receipts: AttachableReceipts,
+  queue: readonly SpaceTx[],
+  all: readonly SpaceTx[],
+  tiedDays: readonly string[],
+): Promise<ForeignMoney | undefined> {
   const open = receipts.rows.filter((row) => !receipts.attachedTo.has(row.id));
-  const days = foreignReceiptDays(open, queue, AUTO_DAYS);
+  const days = [...new Set([...foreignReceiptDays(open, queue, AUTO_DAYS), ...tiedDays])];
   if (days.length === 0) return undefined;
   const convert = await receiptConverter(store, days);
   const near = expensesByCost(all.filter((tx) => !receipts.heldTxIds.has(tx.id)));
@@ -117,14 +195,16 @@ async function foreignMoney(store: StorageBackend, receipts: AttachableReceipts,
 
 interface RowContext {
   memory: Awaited<ReturnType<typeof buildSpaceMerchantMemory>>;
+  titles: ReadonlyMap<string, string>;
   cats: DraftCatalog;
+  /** a category this space's catalogue holds */
+  known: (catId: string) => boolean;
   accounts: Awaited<ReturnType<typeof visibleAccounts>>;
   allAccounts: readonly AccountRow[];
   typeOf: ReadonlyMap<string, AccountType>;
   liveRecurrings: readonly RecurringRow[];
   liveEvents: ReadonlySet<string>;
-  receipts: AttachableReceipts;
-  proposed: ReadonlySet<string | undefined>;
+  tied: ReadonlyMap<string, TiedReceipt>;
   rederive: (row: SpaceTx) => SpaceTx;
   foreign?: ForeignMoney;
 }
@@ -164,10 +244,11 @@ function fillOf(tx: SpaceTx, draft: ReviewDraft, counterType: AccountType | unde
 function suggestRow(row: SpaceTx, ctx: RowContext): ReviewSuggestion {
   const tx = beforeOwnFill(row, ctx);
   const sourceType = ctx.typeOf.get(tx.accountId);
+  const title = rememberedTitle(ctx.titles, tx);
   const prediction = predictTx({
     memory: ctx.memory,
     merchant: tx.merchant,
-    titleOverride: tx.titleOverride,
+    titleOverride: tx.titleOverride || title,
     description: tx.description,
     amountCents: tx.amountCents,
     sourceAccountType: sourceType,
@@ -188,20 +269,25 @@ function suggestRow(row: SpaceTx, ctx: RowContext): ReviewSuggestion {
     : ctx.liveRecurrings.find((r) => r.merchantKey === key && recurringAmountMatches(r, tx.amountCents));
   // the recurring cost owns its category (user rule 2026-07-28) — the card opens filed by it
   const draft = withRecurringCategory(composed, recurring, ctx.cats);
-  const needsReceipt = !ctx.receipts.heldTxIds.has(tx.id) && !ctx.proposed.has(tx.id);
-  const receipt = needsReceipt ? autoReceiptFor(tx, candidatesFor(tx, ctx.receipts, undefined, ctx.foreign?.convert), ctx.foreign) : null;
+  const tied = ctx.tied.get(tx.id);
+  // as on the card: the lines file what the draft leaves open, and a recurring cost with a category keeps its own
+  const filing =
+    recurring?.catId || !tied ? null : receiptFiling({ ...draft, amountCents: tx.amountCents, currency: tx.currency }, tied.receipt, ctx.known, ctx.foreign?.convert);
   const eventId = prediction?.eventId && ctx.liveEvents.has(prediction.eventId) ? prediction.eventId : undefined;
   return {
     // of the row as it is stored: that is what the card is asked for
     basis: storyBasis(row),
     draft,
+    title,
     predictedCatId: prediction?.catId,
     source: prediction?.source,
     evidence: prediction?.evidence,
     eventId,
     recurringId: recurring?.id,
-    receiptId: receipt?.id,
-    fill: fillOf(row, draft, counterType, recurring?.id, eventId),
+    receiptId: tied?.how === 'fits' ? tied.receipt.id : undefined,
+    proposalId: tied?.how === 'asked' ? tied.linkId : undefined,
+    fill: fillOf(row, filing ? withCats(draft, filing.cats) : draft, counterType, recurring?.id, eventId),
+    filing: filing && tied ? { linkId: tied.linkId, picks: filing.picks } : undefined,
   };
 }
 
@@ -228,8 +314,9 @@ export async function prepareReviewSuggestions(
     const stored = (await store.metaGet(keyFor(space.id)))?.value as StoredSuggestions | undefined;
     const current = !spaceIds && !always.includes(space.id) && stored?.v === VERSION && stored.inputs === inputs;
     if (current && (await views(space.id)).filter(queued).every((tx) => suggestionFor(stored.byTx, tx))) continue;
-    const byTx = await prepareSpaceSuggestions(store, space.id, views);
+    const { byTx, receipts } = await prepareSpace(store, space.id, views);
     await store.metaPut(keyFor(space.id), { v: VERSION, inputs, byTx } satisfies StoredSuggestions);
+    await store.metaPut(receiptsKey(space.id), receipts);
     preparedIds?.push(space.id);
     outcome.prepared += 1;
     outcome.rows += Object.keys(byTx).length;
@@ -330,6 +417,22 @@ export async function suggestionInputFingerprint(store: StorageBackend): Promise
   return `${inputs}#${rows}`;
 }
 
+// a receipt is read, matched or attached, and its lines answered, after both it and the payment landed: none of that moves
+// a count the fingerprint reads, so the few receipts the waiting rows hang on are looked at by themselves
+/** the spaces where a waiting row's receipt is not what it was when the space was prepared */
+export async function spacesWithNewReceipts(store: StorageBackend): Promise<string[]> {
+  const moved: string[] = [];
+  for (const space of await store.allRows('space')) {
+    if (space.deleted !== 0 || !space.kind) continue;
+    const seen = ((await store.metaGet(receiptsKey(space.id)))?.value as SeenReceipts | undefined) ?? {};
+    const txIds = Object.keys(seen);
+    if (txIds.length === 0) continue;
+    const tied = await tiedReceipts(store, await store.bySpace('receiptLink', space.id), txIds);
+    if (txIds.some((txId) => receiptStamp(tied.get(txId)) !== seen[txId])) moved.push(space.id);
+  }
+  return moved;
+}
+
 let installed: MatchScheduler | null = null;
 
 export function requestReviewSuggestions(spaceId?: string): void {
@@ -339,17 +442,24 @@ export function requestReviewSuggestions(spaceId?: string): void {
 export const SUGGEST_DEBOUNCE_MS = 250;
 
 /** the passes of one store; `afterAll` hears the fingerprint a pass over every space was prepared on; `apply` writes
- *  what a pass prepared into the rows (#565) — absent, the map is prepared and nothing is written */
+ *  what a pass prepared into the rows (#565) — absent, the map is prepared and nothing is written; `ready` holds a
+ *  pass back while rows are still coming in */
 export function createSuggestPasses(
   store: StorageBackend,
   afterAll: (fingerprint: string) => Promise<void>,
-  options: { delayMs?: number; idle?: (callback: () => void) => void; apply?: (spaceIds: readonly string[], views: SpaceViews) => Promise<unknown> } = {},
+  options: {
+    delayMs?: number;
+    idle?: (callback: () => void) => void;
+    ready?: () => Promise<void>;
+    apply?: (spaceIds: readonly string[], views: SpaceViews) => Promise<unknown>;
+  } = {},
 ): MatchScheduler {
   // an ask by name is remembered beside the scheduler, which folds it into a waiting pass over every space:
   // that pass skips a space whose inputs look current, and a Confirm changes none of them
   const named = new Set<string>();
   const scheduler = createMatchScheduler(
     async (spaceIds) => {
+      await options.ready?.();
       // read BEFORE the pass: rows landing during it are the next pass's business
       const fingerprint = await suggestionInputFingerprint(store);
       const always = [...named];
@@ -381,17 +491,24 @@ export function createSuggestPasses(
 // mounted for every identity (an import or typed row lands offline just the same); the first look compares against the
 // last pass's fingerprint, so an app open with nothing new prepares nothing
 export function useReviewSuggestionTriggers(): void {
-  const { store, repo } = useData();
+  const { store, repo, engine } = useData();
   useEffect(() => {
     let last: string | null = null;
-    const scheduler = createSuggestPasses(
+    const rounds = wholeRounds(store, engine, (spaceId) => scheduler.request(spaceId));
+    const scheduler: MatchScheduler = createSuggestPasses(
       store,
       async (fingerprint) => {
         last = fingerprint;
         await store.metaPut(FINGERPRINT_KEY, fingerprint);
       },
-      // a space this identity only reads is filled by its writers
-      { apply: async (spaceIds, views) => (await import('./autoFill')).autoFillSpaces(store, repo.upkeep(), spaceIds, views) },
+      {
+        ready: rounds.ended,
+        // a space this identity only reads is filled by its writers
+        apply: async (spaceIds, views) => {
+          const reach = await rounds.reach(spaceIds);
+          await (await import('./autoFill')).autoFillSpaces(store, repo.upkeep(), spaceIds, views, reach);
+        },
+      },
     );
     installed = scheduler;
     // test seam: a fill moves balances (a counter transaction it mints), so a test that reads one waits for the passes
@@ -406,13 +523,22 @@ export function useReviewSuggestionTriggers(): void {
       },
       () => undefined, // a closing database: nothing to prepare any more
     );
+    const stopReceipts = store.subscribe(
+      () => spacesWithNewReceipts(store),
+      (spaceIds) => {
+        for (const spaceId of spaceIds) scheduler.request(spaceId);
+      },
+      () => undefined,
+    );
     return () => {
       stop();
+      stopReceipts();
+      rounds.dispose();
       const finished = scheduler.settled();
       scheduler.dispose();
       if (installed === scheduler) installed = null;
       // test seam: a pass still running holds the database the next test deletes, so setup drains it first
       if (import.meta.env.VITEST) (globalThis as { __munniSuggestPass?: Promise<unknown> }).__munniSuggestPass = finished;
     };
-  }, [store, repo]);
+  }, [store, repo, engine]);
 }

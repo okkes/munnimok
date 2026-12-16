@@ -397,7 +397,8 @@ export function ReceiptCatsSheet({
 
   useEffect(() => {
     if (!open) return;
-    const seed = seedCats(lines, initial);
+    // #768: what munni suggests stands on the lines already: the person checks it and applies, or changes a line first
+    const seed = initial.length > 0 ? seedCats(lines, initial) : filedUnder(new Map(), suggestions.keys(), (index) => suggestions.get(index));
     setCats(seed);
     setSeeded(seed);
     setSelected(new Set());

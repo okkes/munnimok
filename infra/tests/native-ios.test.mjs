@@ -1,4 +1,4 @@
-// the iOS app's associated domain is an environment's own host: the build writes it, the repository names none
+// what the iOS shell's own files have to say for Apple and for iOS
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -14,4 +14,18 @@ test('the tracked entitlements hold one placeholder domain, and the build writes
   const yml = readFileSync(at('../../.github/workflows/native-ios.yml'), 'utf8');
   assert.match(yml, /Set :com\.apple\.developer\.associated-domains:0 applinks:\$HOST/);
   assert.match(yml, /Delete :com\.apple\.developer\.associated-domains/, 'a host without trusted https claims none');
+});
+
+test('#770: the app declares its scene, which iOS 27 asks of a build made with its SDK, and no build goes to Apple before it was started', () => {
+  const plist = readFileSync(at('../../apps/native/ios/App/App/Info.plist'), 'utf8');
+  const named = /<key>UISceneDelegateClassName<\/key>\s*<string>\$\(PRODUCT_MODULE_NAME\)\.(\w+)<\/string>/.exec(plist)?.[1];
+  assert.ok(named, 'without a scene in UIApplicationSceneManifest iOS 27 ends the app at its start');
+  const source = readFileSync(at(`../../apps/native/ios/App/App/${named}.swift`), 'utf8');
+  assert.match(source, new RegExp(`class ${named}: UIResponder, UIWindowSceneDelegate`));
+  const project = readFileSync(at('../../apps/native/ios/App/App.xcodeproj/project.pbxproj'), 'utf8');
+  assert.ok(project.includes(`${named}.swift in Sources`), 'a class that is not compiled is a scene without its delegate');
+
+  const yml = readFileSync(at('../../.github/workflows/native-ios.yml'), 'utf8');
+  const started = yml.indexOf('.github/scripts/ios-starts.sh');
+  assert.ok(started > 0 && started < yml.indexOf('- name: Archive '), 'the start check runs before the archive');
 });
