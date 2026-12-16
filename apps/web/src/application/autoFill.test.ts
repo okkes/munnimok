@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
@@ -16,14 +16,12 @@ import { autoFillSpace, autoFillSpaces } from './autoFill';
 import { prepareReviewSuggestions, spacesWithNewReceipts } from './reviewSuggestions';
 
 const SPACE = 's1';
-/** the day of the device's first look: rows land dated the day before */
-const TODAY = '2026-11-21';
 const stores: DexieBackend[] = [];
 afterEach(async () => {
   for (const store of stores.splice(0)) await store.destroy();
 });
 
-async function fixture(readOnly = false, looked = true) {
+async function fixture(readOnly = false) {
   const store = new DexieBackend(new MunniDB(`munni_fill_${Math.random().toString(36).slice(2)}`));
   stores.push(store);
   const seed = new Repo(store, new HlcClock('seed'), { trackOutbox: false });
@@ -38,11 +36,9 @@ async function fixture(readOnly = false, looked = true) {
   /** what the app does when rows land: prepare the suggestions, then write them */
   const pass = async () => {
     await prepareReviewSuggestions(store, [SPACE]);
-    return autoFillSpace(store, repo.upkeep(), SPACE, undefined, TODAY);
+    return autoFillSpace(store, repo.upkeep(), SPACE);
   };
   const row = async (id: string) => (await visibleTransactions(store, SPACE)).find((tx) => tx.id === id)!;
-  // the device's first look at the space: from here on, what lands is new
-  if (looked) await pass();
   return { store, seed, repo, land, pass, row };
 }
 
@@ -136,30 +132,68 @@ describe('#565: a transaction is filled with what munni works out the moment it 
     expect(await row('t8')).toMatchObject({ catId: 'household', recurringId: 'box' });
   });
 
-  it('what was already waiting when the fill first looked is left to the review; what arrives after it is filled', async () => {
-    const { land, pass, row } = await fixture(false, false);
-    await land('old1', {});
-    await land('old2', {});
+  it('#767: what already waited is filled like what arrives, however old — with its receipt and its recurring cost', async () => {
+    const { seed, store, land, pass, row } = await fixture();
+    await seed.upsert('recurring', SPACE, 'gym', { name: 'Gym', kind: 'subscription', amountCents: 2999, catId: 'sports', every: 'month', dueDay: 20, active: 1, merchantKey: merchantKey('Fit Club') });
+    await seed.upsert('receipt', SPACE, 'rcp-old', { source: 'photo', date: '2025-02-03', totalCents: 4711, merchant: 'Corner Market' } as never);
+    await land('old1', { date: '2025-02-03', amountCents: -4711 });
+    await land('old2', { date: '2025-03-20', merchant: 'Fit Club', amountCents: -2999 });
+    await pass();
+    expect(await row('old1')).toMatchObject({ catId: 'groceries', needsReview: 1 });
+    expect((await store.get('receiptLink', receiptLinkId(SPACE, 'rcp-old')))?.txId).toBe('old1');
+    expect(await row('old2')).toMatchObject({ catId: 'sports', recurringId: 'gym', needsReview: 1 });
     expect(await pass()).toBe(0);
-    expect((await row('old1')).catId ?? null).toBeNull();
-    // the backlog stays the review's on every later pass
-    await land('new1', {});
-    expect(await pass()).toBe(1);
-    expect((await row('new1')).catId).toBe('groceries');
-    expect((await row('old2')).catId ?? null).toBeNull();
-    expect((await row('old2')).autoFill ?? null).toBeNull();
   });
 
-  it('a new device looks first and receives the history after: what is dated before that look is history, the last days arrived', async () => {
-    const { land, pass, row } = await fixture();
-    await land('months-old', { date: '2026-08-03' });
-    await land('just-before', { date: '2026-11-13' });
-    await land('last-week', { date: '2026-11-14' });
-    expect(await pass()).toBe(1);
-    expect((await row('months-old')).catId ?? null).toBeNull();
-    expect((await row('just-before')).catId ?? null).toBeNull();
-    // a bank books a charge days after it was made: a week of grace
-    expect((await row('last-week')).catId).toBe('groceries');
+  it('#767: a title the person gave the merchant before is written too, filed or not; one they took off stays off', async () => {
+    const { seed, land, pass, row } = await fixture();
+    await seed.upsert('transaction', SPACE, 'named', { accountId: 'main', date: '2026-10-05', amountCents: -1500, currency: 'EUR', merchant: 'CRNR MRKT 0042', titleOverride: 'Corner shop', catId: 'groceries', needsReview: 0 });
+    await land('t1', { merchant: 'CRNR MRKT 0077' });
+    // in parts: the person's own division, so nothing but its title is munni's to write
+    await land('t2', { merchant: 'CRNR MRKT 0078', splits: [{ id: 'a', amountCents: 1300, catId: 'groceries' }, { id: 'b', amountCents: 1000, catId: 'household' }] });
+    await land('t3', { merchant: 'CRNR MRKT 0079', titleOverride: '' });
+    await land('t4', { merchant: 'CRNR MRKT 0080', titleOverride: 'Market with Sam' });
+    await pass();
+    expect(await row('t1')).toMatchObject({ titleOverride: 'Corner shop', catId: 'groceries', needsReview: 1 });
+    expect(await row('t2')).toMatchObject({ titleOverride: 'Corner shop', needsReview: 1 });
+    expect((await row('t2')).autoFill ?? null).toBeNull();
+    expect((await row('t3')).titleOverride).toBe('');
+    expect((await row('t4')).titleOverride).toBe('Market with Sam');
+    expect(await pass()).toBe(0);
+  });
+
+  it('#767: a long fill leaves a row the person confirmed or changed since it was read, on an own and on a bank account', async () => {
+    const { seed, store, repo, land, pass, row } = await fixture();
+    await seed.upsert('space', 'bank', 'bank', { name: 'Bank' } as never);
+    await seed.upsert('account', 'bank', 'iban', { name: 'Bank', type: 'checking', currency: 'EUR', balanceCents: 0, source: 'psd2' } as never);
+    await seed.upsert('accountLink', SPACE, 'link', { accountId: 'iban', feedSpaceId: 'bank' } as never);
+    const fromBank = (id: string) => seed.upsert('transaction', 'bank', id, { accountId: 'iban', date: '2026-11-20', amountCents: -2300, currency: 'EUR', merchant: 'Corner Market', needsReview: 1 } as never);
+    for (const id of ['own-left', 'own-done']) await land(id, {});
+    for (const id of ['bank-left', 'bank-done', 'bank-named']) await fromBank(id);
+    await prepareReviewSuggestions(store, [SPACE]);
+    const asRead = await visibleTransactions(store, SPACE);
+    for (const id of ['own-done', 'bank-done']) await writeTxTransform(repo, await row(id), { catId: 'restaurants', needsReview: 0 });
+    await writeTxTransform(repo, await row('bank-named'), { titleOverride: 'Lunch' });
+
+    await autoFillSpace(store, repo.upkeep(), SPACE, async () => asRead);
+    for (const id of ['own-left', 'bank-left']) expect(await row(id)).toMatchObject({ catId: 'groceries', needsReview: 1 });
+    for (const id of ['own-done', 'bank-done']) expect(await row(id)).toMatchObject({ catId: 'restaurants', needsReview: 0 });
+    expect((await row('bank-named')).catId ?? null).toBeNull();
+    // the next pass reads it as it is now, and knows what the two confirmed rows taught
+    await pass();
+    expect(await row('bank-named')).toMatchObject({ catId: 'restaurants', titleOverride: 'Lunch', needsReview: 1 });
+  });
+
+  it('#767: a first fill of many rows goes in portions, so the screens keep up with it', async () => {
+    const { store, repo, land, row } = await fixture();
+    const ids = Array.from({ length: 85 }, (_, i) => `many-${i}`);
+    for (const id of ids) await land(id, {});
+    await prepareReviewSuggestions(store, [SPACE]);
+    const upkeep = repo.upkeep();
+    const bursts = vi.spyOn(upkeep, 'batch');
+    expect(await autoFillSpace(store, upkeep, SPACE)).toBe(85);
+    expect(bursts).toHaveBeenCalledTimes(3);
+    expect((await row('many-84')).catId).toBe('groceries');
   });
 
   it('a row that arrives takes the receipt that fits it to the cent', async () => {

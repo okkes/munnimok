@@ -668,7 +668,7 @@ describe('Receipts (demo identity)', () => {
 
   it('a bulk recategorize walks the siblings’ receipts in turn (#495): a fit attached from its look, a proposal answered yes, one skipped — then the walk is done', async () => {
     await openFirstTx();
-    // no app, no pass: the rows below are set up as a backlog before anything looks at them
+    // no app, no pass while the rows are set up
     cleanup();
     await (globalThis as { __munniSuggestPass?: Promise<unknown> }).__munniSuggestPass;
     const { db, repo } = await demoRepo();
@@ -679,14 +679,14 @@ describe('Receipts (demo identity)', () => {
     await repo.upsert('transaction', 'demo_space', 'walk-a', { accountId: 'demo_main', date: '2026-03-02', amountCents: -1250, currency: 'EUR', merchant: 'AH Walkshop', catId: 'groceries', needsReview: 1 });
     const siblings = [['walk-b', 2380, FIT_B], ['walk-c', 3100, ASKED_C], ['walk-d', 4410, FIT_D]] as const;
     for (const [id, cents, receiptId] of siblings) {
-      await repo.upsert('transaction', 'demo_space', id, { accountId: 'demo_main', date: '2026-03-09', amountCents: -cents, currency: 'EUR', merchant: 'AH Walkshop', catId: 'groceries', needsReview: 1 });
+      await repo.upsert('transaction', 'demo_space', id, { accountId: 'demo_main', date: '2026-03-09', amountCents: -cents, currency: 'EUR', merchant: 'AH Walkshop', catId: 'groceries', needsReview: 0 });
       feed = await seedShopReceipt(repo, 'demo_conn_ah', 'ah', receiptId, { date: '2026-03-09', totalCents: cents, merchant: 'Albert Heijn' });
     }
-    await seedLink(repo, ASKED_C, feed, { proposedTxId: 'walk-c' });
-    // #565: what waited before the fill came is the review's — a fitting receipt is not attached by itself there, so
-    // the walk asks about each sibling as it always did (a transaction that ARRIVES takes its receipt at once)
-    const looked = (await db.meta.get('autoFillWaiting:demo_space'))?.value as { ids: string[]; since: string } | undefined;
-    await db.meta.put({ key: 'autoFillWaiting:demo_space', value: { ids: [...(looked?.ids ?? []), 'walk-a', 'walk-b', 'walk-c', 'walk-d'], since: looked?.since ?? '2026-01-01' } });
+    // reviewed before their receipts came: a waiting transaction would have taken its own, so only these are asked about
+    // munni asks about another receipt for the first one than the one that fits it: the person picks the fit instead
+    const ASKED_B = 'rcp2:ah:demo_conn_ah:wb2';
+    await seedShopReceipt(repo, 'demo_conn_ah', 'ah', ASKED_B, { date: '2026-03-09', totalCents: 2400, merchant: 'Albert Heijn' });
+    for (const [receiptId, txId] of [[ASKED_B, 'walk-b'], [ASKED_C, 'walk-c'], [FIT_D, 'walk-d']]) await seedLink(repo, receiptId, feed, { proposedTxId: txId });
     db.close();
     renderApp('/transactions/walk-a');
     fireEvent.click(await screen.findByTestId('tx-detail-category-row'));
@@ -699,9 +699,8 @@ describe('Receipts (demo identity)', () => {
     const context = await screen.findByTestId('receipt-queue-context', {}, { timeout: 5000 });
     expect(context.textContent).toMatch(/walkshop/i);
     expect(context.textContent).toContain('1/3');
-    const fit = await screen.findByTestId(`receipt-queue-pick-${FIT_B}`, {}, { timeout: 5000 });
-    await waitFor(() => expect(fit.getAttribute('aria-pressed')).toBe('true'));
-    fireEvent.click(fit);
+    await screen.findByTestId('receipt-queue-accept', {}, { timeout: 5000 });
+    fireEvent.click(await screen.findByTestId(`receipt-queue-pick-${FIT_B}`, {}, { timeout: 5000 }));
     fireEvent.click(await screen.findByTestId('receipt-queue-peek-attach'));
     await waitFor(() => expect(screen.getByTestId('receipt-queue-context').textContent).toContain('2/3'), { timeout: 5000 });
     fireEvent.click(await screen.findByTestId('receipt-queue-accept', {}, { timeout: 5000 }));
@@ -713,7 +712,7 @@ describe('Receipts (demo identity)', () => {
       const links = await check.receiptLinks.toArray();
       expect(links.find((l) => l.receiptId === FIT_B)?.txId).toBe('walk-b');
       expect(links.find((l) => l.receiptId === ASKED_C)?.txId).toBe('walk-c');
-      expect(links.some((l) => l.receiptId === FIT_D)).toBe(false);
+      expect(links.find((l) => l.receiptId === FIT_D)?.txId ?? null).toBeNull();
     }, { timeout: 5000 });
     check.close();
   }, 30_000);

@@ -29,17 +29,6 @@ describe('the review card: prepared suggestions and every row standing', () => {
     db.close();
   }
 
-  /** the fill looked at the space once: what waited then is the review's, what lands now is filled. It looked two years
-   *  ago, so a payment of January is no history to it */
-  async function lookedBefore() {
-    const db = new MunniDB('munni_demo');
-    const key = `autoFillWaiting:${DEMO_SPACE_ID}`;
-    await waitFor(async () => expect(await db.meta.get(key)).toBeTruthy(), { timeout: 8000 });
-    const looked = (await db.meta.get(key))!.value as { ids: string[]; since: string };
-    await db.meta.put({ key, value: { ...looked, since: '2025-01-01' } });
-    db.close();
-  }
-
   /** the suggestion pass runs as rows land, never when the card opens */
   async function prepared(txId: string) {
     const db = new MunniDB('munni_demo');
@@ -194,7 +183,6 @@ describe('the review card: prepared suggestions and every row standing', () => {
 
   it('#565: a payment munni linked to its loan when it landed has moved the loan — the card says what went beyond', async () => {
     await land(async (repo) => {
-      await lookedBefore();
       // its plan is €600 a month, so a €600 payment is this loan's
       await repo.upsert('account', DEMO_SPACE_ID, 'loan-a', { type: 'loan', source: 'manual', currency: 'EUR', name: 'ING Loan 1', balanceCents: -43792, balanceAsOf: '2025-12-01', paymentCents: 60000, paymentEvery: 'month' });
       await repo.upsert('transaction', DEMO_SPACE_ID, 'repay-big', { ...flagged, date: '2026-01-01', amountCents: -60000, merchant: 'ING BANK NV', catId: 'loanRepayment' });
@@ -229,7 +217,6 @@ describe('the review card: prepared suggestions and every row standing', () => {
   it('#767: what the receipt’s lines say stands on the transaction itself, not only on the card — also when the answers land last', async () => {
     const items = [{ name: 'Socks', totalCents: 800 }, { name: 'Laces', totalCents: 800 }];
     await land(async (repo) => {
-      await lookedBefore();
       await repo.upsert('receipt', DEMO_SPACE_ID, 'rcp-shoes', { source: 'photo', date: '2026-01-01', totalCents: 1600, merchant: 'Schoenhoek', items });
       await repo.upsert('transaction', DEMO_SPACE_ID, 'shoes', { ...flagged, date: '2026-01-01', amountCents: -1600, merchant: 'Schoenhoek', catId: 'uncategorized' });
       await repo.upsert('receiptLink', DEMO_SPACE_ID, receiptLinkId(DEMO_SPACE_ID, 'rcp-shoes'), { receiptId: 'rcp-shoes', feedSpaceId: DEMO_SPACE_ID, txId: 'shoes', auto: 0 });
