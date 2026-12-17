@@ -371,7 +371,10 @@ describe('AdminApp (OIDC token mode)', () => {
     fireEvent.click(await screen.findByTestId('nav-catalog'));
     await screen.findByTestId('catalog-cat-groceries');
 
-    expect(screen.getByTestId('catalog-row-transport')).toBeTruthy();
+    // #777: the app's own names, never the id a category was born with
+    expect(screen.getByTestId('catalog-row-consumption').textContent).toContain('Eating out');
+    expect(screen.getByTestId('catalog-row-transportCar').textContent).toContain('Car Payment');
+    expect(screen.getByTestId('catalog-row-expense').textContent).toContain('not offered in the app');
     fireEvent.change(screen.getByTestId('catalog-search'), { target: { value: 'transport' } });
     expect(screen.queryByTestId('catalog-row-housing')).toBeNull();
     expect(screen.getByTestId('catalog-row-transport')).toBeTruthy();
@@ -392,6 +395,7 @@ describe('AdminApp (OIDC token mode)', () => {
     fireEvent.click(screen.getByTestId('catalog-editor-cancel'));
     fireEvent.click(screen.getByTestId('catalog-prefill-transport'));
     expect((screen.getByTestId('catalog-new-id') as HTMLInputElement).value).toBe('transport');
+    expect((screen.getByTestId('catalog-new-en') as HTMLInputElement).value).toBe('Transportation');
   });
 
   it('catalog: adding entries and publishing PUTs the document', async () => {

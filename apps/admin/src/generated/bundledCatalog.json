@@ -16,7 +16,12 @@
     "debtPayment",
     "adjustment"
    ],
-   "direction": "both"
+   "direction": "both",
+   "names": {
+    "en": "General",
+    "nl": "Algemeen",
+    "tr": "Genel"
+   }
   },
   {
    "id": "uncategorized",
@@ -34,7 +39,12 @@
     "debtPayment",
     "adjustment"
    ],
-   "direction": "both"
+   "direction": "both",
+   "names": {
+    "en": "Uncategorized",
+    "nl": "Niet gecategoriseerd",
+    "tr": "Kategorisiz"
+   }
   },
   {
    "id": "reimbursement",
@@ -46,7 +56,12 @@
     "expense",
     "income"
    ],
-   "direction": "both"
+   "direction": "both",
+   "names": {
+    "en": "Reimbursement",
+    "nl": "Vergoeding",
+    "tr": "Geri ödeme"
+   }
   },
   {
    "id": "reimbursed",
@@ -57,7 +72,12 @@
     "expense",
     "income"
    ],
-   "direction": "both"
+   "direction": "both",
+   "names": {
+    "en": "Reimbursed",
+    "nl": "Vergoed",
+    "tr": "Geri ödendi"
+   }
   },
   {
    "id": "reimburse",
@@ -68,7 +88,12 @@
    "txTypes": [
     "income"
    ],
-   "direction": "credit"
+   "direction": "credit",
+   "names": {
+    "en": "Received reimbursement",
+    "nl": "Ontvangen vergoeding",
+    "tr": "Alınan geri ödeme"
+   }
   },
   {
    "id": "income",
@@ -80,7 +105,12 @@
    "txTypes": [
     "income"
    ],
-   "direction": "credit"
+   "direction": "credit",
+   "names": {
+    "en": "Income",
+    "nl": "Inkomsten",
+    "tr": "Gelir"
+   }
   },
   {
    "id": "salary",
@@ -91,7 +121,12 @@
    "txTypes": [
     "income"
    ],
-   "direction": "credit"
+   "direction": "credit",
+   "names": {
+    "en": "Salary",
+    "nl": "Salaris",
+    "tr": "Maaş"
+   }
   },
   {
    "id": "freelance",
@@ -102,7 +137,12 @@
    "txTypes": [
     "income"
    ],
-   "direction": "credit"
+   "direction": "credit",
+   "names": {
+    "en": "Freelance Work",
+    "nl": "Freelancewerk",
+    "tr": "Serbest çalışma"
+   }
   },
   {
    "id": "rental",
@@ -113,7 +153,12 @@
    "txTypes": [
     "income"
    ],
-   "direction": "credit"
+   "direction": "credit",
+   "names": {
+    "en": "Rental Income",
+    "nl": "Huurinkomsten",
+    "tr": "Kira geliri"
+   }
   },
   {
    "id": "investIncome",
@@ -124,7 +169,12 @@
    "txTypes": [
     "income"
    ],
-   "direction": "credit"
+   "direction": "credit",
+   "names": {
+    "en": "Investment Income",
+    "nl": "Investeringsinkomsten",
+    "tr": "Yatırım geliri"
+   }
   },
   {
    "id": "giftReceived",
@@ -135,7 +185,12 @@
    "txTypes": [
     "income"
    ],
-   "direction": "credit"
+   "direction": "credit",
+   "names": {
+    "en": "Gift",
+    "nl": "Cadeau",
+    "tr": "Hediye"
+   }
   },
   {
    "id": "incomeOther",
@@ -146,7 +201,12 @@
    "txTypes": [
     "income"
    ],
-   "direction": "credit"
+   "direction": "credit",
+   "names": {
+    "en": "Other",
+    "nl": "Overig",
+    "tr": "Diğer"
+   }
   },
   {
    "id": "saving",
@@ -157,7 +217,12 @@
    "txTypes": [
     "saving"
    ],
-   "direction": "both"
+   "direction": "both",
+   "names": {
+    "en": "Saving",
+    "nl": "Sparen",
+    "tr": "Tasarruf"
+   }
   },
   {
    "id": "savingWithdraw",
@@ -167,7 +232,12 @@
    "txTypes": [
     "saving"
    ],
-   "direction": "both"
+   "direction": "both",
+   "names": {
+    "en": "Taken out",
+    "nl": "Opgenomen",
+    "tr": "Geri çekilen"
+   }
   },
   {
    "id": "savingDeposit",
@@ -177,7 +247,12 @@
    "txTypes": [
     "saving"
    ],
-   "direction": "both"
+   "direction": "both",
+   "names": {
+    "en": "Set aside",
+    "nl": "Opzijgezet",
+    "tr": "Kenara konan"
+   }
   },
   {
    "id": "savingInterest",
@@ -188,7 +263,12 @@
    "txTypes": [
     "saving"
    ],
-   "direction": "credit"
+   "direction": "credit",
+   "names": {
+    "en": "Interest earned",
+    "nl": "Ontvangen rente",
+    "tr": "Faiz geliri"
+   }
   },
   {
    "id": "savingFees",
@@ -198,7 +278,12 @@
    "txTypes": [
     "saving"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Fees",
+    "nl": "Kosten",
+    "tr": "Masraflar"
+   }
   },
   {
    "id": "expense",
@@ -209,7 +294,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Expense",
+    "nl": "Uitgave",
+    "tr": "Gider"
+   }
   },
   {
    "id": "housing",
@@ -220,7 +310,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Housing",
+    "nl": "Wonen",
+    "tr": "Konut"
+   }
   },
   {
    "id": "housingRent",
@@ -230,7 +325,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Rent & Mortgage",
+    "nl": "Huur & hypotheek",
+    "tr": "Kira & ipotek"
+   }
   },
   {
    "id": "housingUtility",
@@ -240,7 +340,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Utility",
+    "nl": "Nutsvoorzieningen",
+    "tr": "Faturalar"
+   }
   },
   {
    "id": "housingMaintenance",
@@ -250,7 +355,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Maintenance",
+    "nl": "Onderhoud",
+    "tr": "Bakım"
+   }
   },
   {
    "id": "housingStorage",
@@ -260,7 +370,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Storage Area",
+    "nl": "Opslagruimte",
+    "tr": "Depolama alanı"
+   }
   },
   {
    "id": "telecom",
@@ -270,7 +385,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Telecom & internet",
+    "nl": "Telecom & internet",
+    "tr": "Telekom & internet"
+   }
   },
   {
    "id": "housingOther",
@@ -280,7 +400,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Other",
+    "nl": "Overig",
+    "tr": "Diğer"
+   }
   },
   {
    "id": "transport",
@@ -291,7 +416,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Transportation",
+    "nl": "Vervoer",
+    "tr": "Ulaşım"
+   }
   },
   {
    "id": "transportCar",
@@ -301,7 +431,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Car Payment",
+    "nl": "Auto",
+    "tr": "Araç"
+   }
   },
   {
    "id": "transportFuel",
@@ -311,7 +446,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Gas & Fuel",
+    "nl": "Brandstof",
+    "tr": "Yakıt"
+   }
   },
   {
    "id": "transportPublic",
@@ -321,7 +461,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Public Transport",
+    "nl": "Openbaar vervoer",
+    "tr": "Toplu taşıma"
+   }
   },
   {
    "id": "parking",
@@ -331,7 +476,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Parking & tolls",
+    "nl": "Parkeren & tol",
+    "tr": "Otopark & geçiş ücreti"
+   }
   },
   {
    "id": "bikes",
@@ -341,7 +491,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Bike & maintenance",
+    "nl": "Fiets & onderhoud",
+    "tr": "Bisiklet & bakım"
+   }
   },
   {
    "id": "transportOther",
@@ -351,7 +506,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Other",
+    "nl": "Overig",
+    "tr": "Diğer"
+   }
   },
   {
    "id": "grocery",
@@ -362,7 +522,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Groceries",
+    "nl": "Boodschappen",
+    "tr": "Market"
+   }
   },
   {
    "id": "groceryAlcohol",
@@ -372,7 +537,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Alcoholic Drinks",
+    "nl": "Alcoholische dranken",
+    "tr": "Alkollü içecekler"
+   }
   },
   {
    "id": "groceryBread",
@@ -382,7 +552,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Bread & Grains",
+    "nl": "Brood & Granen",
+    "tr": "Ekmek & Tahıllar"
+   }
   },
   {
    "id": "groceryBreakfast",
@@ -392,7 +567,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Breakfast & Spreads",
+    "nl": "Ontbijt & Beleg",
+    "tr": "Kahvaltılık & Sürülebilir"
+   }
   },
   {
    "id": "groceryCooking",
@@ -402,7 +582,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Cooking Ingredients",
+    "nl": "Kookingrediënten",
+    "tr": "Yemeklik malzemeler"
+   }
   },
   {
    "id": "groceryCoffee",
@@ -412,7 +597,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Coffee",
+    "nl": "Koffie",
+    "tr": "Kahve"
+   }
   },
   {
    "id": "groceryDairy",
@@ -422,7 +612,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Dairy & Eggs",
+    "nl": "Zuivel & Eieren",
+    "tr": "Süt ürünleri & Yumurta"
+   }
   },
   {
    "id": "groceryDrinks",
@@ -432,7 +627,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Drinks",
+    "nl": "Dranken",
+    "tr": "İçecekler"
+   }
   },
   {
    "id": "groceryFish",
@@ -442,7 +642,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Fish & Seafood",
+    "nl": "Vis & Zeevruchten",
+    "tr": "Balık & Deniz ürünleri"
+   }
   },
   {
    "id": "groceryFruit",
@@ -452,7 +657,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Fruit",
+    "nl": "Fruit",
+    "tr": "Meyve"
+   }
   },
   {
    "id": "groceryHousehold",
@@ -462,7 +672,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Household & Cleaning",
+    "nl": "Huishouden & Schoonmaak",
+    "tr": "Ev & Temizlik"
+   }
   },
   {
    "id": "groceryMealKits",
@@ -472,7 +687,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Meal Kits",
+    "nl": "Maaltijdboxen",
+    "tr": "Yemek kutuları"
+   }
   },
   {
    "id": "groceryMeat",
@@ -482,7 +702,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Meat",
+    "nl": "Vlees",
+    "tr": "Et"
+   }
   },
   {
    "id": "groceryReadyMeals",
@@ -492,7 +717,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Ready-to-Eat Meals",
+    "nl": "Kant-en-klaarmaaltijden",
+    "tr": "Hazır yemekler"
+   }
   },
   {
    "id": "grocerySnacks",
@@ -502,7 +732,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Snacks",
+    "nl": "Snacks",
+    "tr": "Atıştırmalıklar"
+   }
   },
   {
    "id": "groceryToiletries",
@@ -512,7 +747,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Toiletries",
+    "nl": "Toiletartikelen",
+    "tr": "Kişisel bakım ürünleri"
+   }
   },
   {
    "id": "tobacco",
@@ -522,7 +762,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Tobacco",
+    "nl": "Tabak",
+    "tr": "Tütün"
+   }
   },
   {
    "id": "groceryVegetables",
@@ -532,7 +777,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Vegetables",
+    "nl": "Groenten",
+    "tr": "Sebze"
+   }
   },
   {
    "id": "groceries",
@@ -543,7 +793,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Other",
+    "nl": "Overig",
+    "tr": "Diğer"
+   }
   },
   {
    "id": "consumption",
@@ -554,7 +809,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Eating out",
+    "nl": "Horeca",
+    "tr": "Dışarıda yeme içme"
+   }
   },
   {
    "id": "breakfast",
@@ -564,7 +824,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Breakfast & Brunch",
+    "nl": "Ontbijt & Brunch",
+    "tr": "Kahvaltı & Brunch"
+   }
   },
   {
    "id": "sweets",
@@ -574,7 +839,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Treats",
+    "nl": "Traktaties",
+    "tr": "Tatlılar"
+   }
   },
   {
    "id": "restaurants",
@@ -584,7 +854,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Dining out",
+    "nl": "Uit eten",
+    "tr": "Restoran"
+   }
   },
   {
    "id": "takeout",
@@ -594,7 +869,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Takeaway & Delivery",
+    "nl": "Afhaal & Bezorging",
+    "tr": "Paket & Teslimat"
+   }
   },
   {
    "id": "lunchWork",
@@ -604,7 +884,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Work Dining",
+    "nl": "Eten op het werk",
+    "tr": "İş yemeği"
+   }
   },
   {
    "id": "coffee",
@@ -614,7 +899,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Coffee & Cafés",
+    "nl": "Koffie & Cafés",
+    "tr": "Kahve & Kafeler"
+   }
   },
   {
    "id": "alcohol",
@@ -624,7 +914,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Bars & Nightlife",
+    "nl": "Bars & Uitgaan",
+    "tr": "Barlar & Gece hayatı"
+   }
   },
   {
    "id": "tips",
@@ -634,7 +929,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Tips & Service Charge",
+    "nl": "Fooi & Servicekosten",
+    "tr": "Bahşiş & Servis ücreti"
+   }
   },
   {
    "id": "consumptionOther",
@@ -644,7 +944,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Other",
+    "nl": "Overig",
+    "tr": "Diğer"
+   }
   },
   {
    "id": "personalCare",
@@ -655,7 +960,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Personal Care",
+    "nl": "Persoonlijke verzorging",
+    "tr": "Kişisel bakım"
+   }
   },
   {
    "id": "haircut",
@@ -665,7 +975,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Haircut",
+    "nl": "Kapper",
+    "tr": "Kuaför"
+   }
   },
   {
    "id": "toiletry",
@@ -675,7 +990,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Toiletry",
+    "nl": "Toiletartikelen",
+    "tr": "Kişisel bakım ürünleri"
+   }
   },
   {
    "id": "beautyProduct",
@@ -685,7 +1005,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Health & Beauty",
+    "nl": "Gezondheid & Schoonheid",
+    "tr": "Güzellik & Sağlık"
+   }
   },
   {
    "id": "personalCareOther",
@@ -695,7 +1020,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Other",
+    "nl": "Overig",
+    "tr": "Diğer"
+   }
   },
   {
    "id": "entertainment",
@@ -706,7 +1036,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Entertainment",
+    "nl": "Entertainment",
+    "tr": "Eğlence"
+   }
   },
   {
    "id": "movie",
@@ -716,7 +1051,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Movie",
+    "nl": "Film",
+    "tr": "Film"
+   }
   },
   {
    "id": "concerts",
@@ -726,7 +1066,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Concerts & Shows",
+    "nl": "Concerten & Shows",
+    "tr": "Konser & Gösteriler"
+   }
   },
   {
    "id": "sportingEvent",
@@ -736,7 +1081,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Sporting Event",
+    "nl": "Sportevenement",
+    "tr": "Spor etkinliği"
+   }
   },
   {
    "id": "gambling",
@@ -746,7 +1096,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Gambling",
+    "nl": "Gokken",
+    "tr": "Kumar"
+   }
   },
   {
    "id": "hobby",
@@ -756,7 +1111,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Hobby",
+    "nl": "Hobby",
+    "tr": "Hobi"
+   }
   },
   {
    "id": "videoGame",
@@ -766,7 +1126,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Video Game",
+    "nl": "Videospel",
+    "tr": "Video oyunu"
+   }
   },
   {
    "id": "dating",
@@ -776,7 +1141,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Dating",
+    "nl": "Dating",
+    "tr": "Flört & buluşma"
+   }
   },
   {
    "id": "subs",
@@ -786,7 +1156,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Streaming",
+    "nl": "Streaming",
+    "tr": "Yayın (streaming)"
+   }
   },
   {
    "id": "outdoor",
@@ -796,7 +1171,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Outdoor & nature",
+    "nl": "Buiten & natuur",
+    "tr": "Doğa & açık hava"
+   }
   },
   {
    "id": "activities",
@@ -806,7 +1186,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Activity",
+    "nl": "Activiteit",
+    "tr": "Aktivite"
+   }
   },
   {
    "id": "entertainmentOther",
@@ -816,7 +1201,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Other",
+    "nl": "Overig",
+    "tr": "Diğer"
+   }
   },
   {
    "id": "sport",
@@ -827,7 +1217,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Sport",
+    "nl": "Sport",
+    "tr": "Spor"
+   }
   },
   {
    "id": "gym",
@@ -837,7 +1232,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Gym Membership",
+    "nl": "Sportschool",
+    "tr": "Spor salonu"
+   }
   },
   {
    "id": "sportsEquipment",
@@ -847,7 +1247,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Sports Equipment",
+    "nl": "Sportuitrusting",
+    "tr": "Spor ekipmanı"
+   }
   },
   {
    "id": "sportOther",
@@ -857,7 +1262,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Other",
+    "nl": "Overig",
+    "tr": "Diğer"
+   }
   },
   {
    "id": "shopping",
@@ -868,7 +1278,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Shopping",
+    "nl": "Winkelen",
+    "tr": "Alışveriş"
+   }
   },
   {
    "id": "clothing",
@@ -878,7 +1293,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Clothing",
+    "nl": "Kleding",
+    "tr": "Giyim"
+   }
   },
   {
    "id": "electronics",
@@ -888,7 +1308,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Electronic",
+    "nl": "Elektronica",
+    "tr": "Elektronik"
+   }
   },
   {
    "id": "homeGoods",
@@ -898,7 +1323,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Home Goods",
+    "nl": "Huishoudartikelen",
+    "tr": "Ev eşyaları"
+   }
   },
   {
    "id": "gift",
@@ -908,7 +1338,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Gift",
+    "nl": "Cadeau",
+    "tr": "Hediye"
+   }
   },
   {
    "id": "intimateUtility",
@@ -918,7 +1353,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Adult & intimate",
+    "nl": "Intiem & persoonlijk",
+    "tr": "Yetişkin & mahrem"
+   }
   },
   {
    "id": "festivity",
@@ -928,7 +1368,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Festivity",
+    "nl": "Feestdagen",
+    "tr": "Kutlama"
+   }
   },
   {
    "id": "houseGarden",
@@ -938,7 +1383,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "House & Garden",
+    "nl": "Huis & Tuin",
+    "tr": "Ev & Bahçe"
+   }
   },
   {
    "id": "homeAutomation",
@@ -948,7 +1398,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Home Automation",
+    "nl": "Domotica",
+    "tr": "Ev otomasyonu"
+   }
   },
   {
    "id": "shoppingOther",
@@ -958,7 +1413,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Other",
+    "nl": "Overig",
+    "tr": "Diğer"
+   }
   },
   {
    "id": "holiday",
@@ -969,7 +1429,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Holiday",
+    "nl": "Vakantie",
+    "tr": "Tatil"
+   }
   },
   {
    "id": "flight",
@@ -979,7 +1444,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Flight",
+    "nl": "Vluchten",
+    "tr": "Uçuş"
+   }
   },
   {
    "id": "hotel",
@@ -989,7 +1459,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Hotel & Airbnb",
+    "nl": "Hotel & Airbnb",
+    "tr": "Otel & Airbnb"
+   }
   },
   {
    "id": "carRental",
@@ -999,7 +1474,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Car Rental",
+    "nl": "Huurauto",
+    "tr": "Araç kiralama"
+   }
   },
   {
    "id": "activity",
@@ -1009,7 +1489,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Activity",
+    "nl": "Activiteit",
+    "tr": "Aktivite"
+   }
   },
   {
    "id": "holidayOther",
@@ -1019,7 +1504,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Other",
+    "nl": "Overig",
+    "tr": "Diğer"
+   }
   },
   {
    "id": "education",
@@ -1030,7 +1520,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Education",
+    "nl": "Onderwijs",
+    "tr": "Eğitim"
+   }
   },
   {
    "id": "tuition",
@@ -1040,7 +1535,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Tuition",
+    "nl": "Collegegeld",
+    "tr": "Öğrenim ücreti"
+   }
   },
   {
    "id": "course",
@@ -1050,7 +1550,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Course",
+    "nl": "Cursus",
+    "tr": "Kurs"
+   }
   },
   {
    "id": "book",
@@ -1060,7 +1565,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Book",
+    "nl": "Boek",
+    "tr": "Kitap"
+   }
   },
   {
    "id": "schoolSupply",
@@ -1070,7 +1580,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "School Supply",
+    "nl": "Schoolbenodigdheden",
+    "tr": "Okul malzemesi"
+   }
   },
   {
    "id": "certificate",
@@ -1080,7 +1595,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Certificate",
+    "nl": "Certificaat",
+    "tr": "Sertifika"
+   }
   },
   {
    "id": "newspaper",
@@ -1090,7 +1610,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "News & magazines",
+    "nl": "Nieuws & tijdschriften",
+    "tr": "Haber & dergi"
+   }
   },
   {
    "id": "software",
@@ -1100,7 +1625,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Apps & software",
+    "nl": "Apps & software",
+    "tr": "Uygulama & yazılım"
+   }
   },
   {
    "id": "educationOther",
@@ -1110,7 +1640,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Other",
+    "nl": "Overig",
+    "tr": "Diğer"
+   }
   },
   {
    "id": "healthcare",
@@ -1121,7 +1656,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Healthcare",
+    "nl": "Gezondheidszorg",
+    "tr": "Sağlık"
+   }
   },
   {
    "id": "doctorVisit",
@@ -1131,7 +1671,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Doctor Visit",
+    "nl": "Doktersbezoek",
+    "tr": "Doktor ziyareti"
+   }
   },
   {
    "id": "dental",
@@ -1141,7 +1686,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Dental Work",
+    "nl": "Tandheelkunde",
+    "tr": "Diş bakımı"
+   }
   },
   {
    "id": "prescription",
@@ -1151,7 +1701,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Prescription",
+    "nl": "Recept",
+    "tr": "Reçete"
+   }
   },
   {
    "id": "healthInsurance",
@@ -1161,7 +1716,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Health Insurance",
+    "nl": "Zorgverzekering",
+    "tr": "Sağlık sigortası"
+   }
   },
   {
    "id": "healthUtility",
@@ -1171,7 +1731,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Health Utility",
+    "nl": "Gezondheidsmiddelen",
+    "tr": "Sağlık malzemeleri"
+   }
   },
   {
    "id": "mentalCare",
@@ -1181,7 +1746,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Mental Care",
+    "nl": "Geestelijke gezondheidszorg",
+    "tr": "Ruh sağlığı"
+   }
   },
   {
    "id": "healthcareOther",
@@ -1191,7 +1761,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Other",
+    "nl": "Overig",
+    "tr": "Diğer"
+   }
   },
   {
    "id": "pet",
@@ -1202,7 +1777,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Pet",
+    "nl": "Huisdier",
+    "tr": "Evcil hayvan"
+   }
   },
   {
    "id": "petFood",
@@ -1212,7 +1792,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Pet Food",
+    "nl": "Diervoeding",
+    "tr": "Evcil hayvan yemi"
+   }
   },
   {
    "id": "petSupply",
@@ -1222,7 +1807,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Pet Supply",
+    "nl": "Dierbenodigdheden",
+    "tr": "Evcil hayvan malzemeleri"
+   }
   },
   {
    "id": "petInsurance",
@@ -1232,7 +1822,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Pet Insurance",
+    "nl": "Dierenverzekering",
+    "tr": "Evcil hayvan sigortası"
+   }
   },
   {
    "id": "petOther",
@@ -1242,7 +1837,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Other",
+    "nl": "Overig",
+    "tr": "Diğer"
+   }
   },
   {
    "id": "extra",
@@ -1253,7 +1853,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Extra",
+    "nl": "Extra",
+    "tr": "Ekstra"
+   }
   },
   {
    "id": "expenseReimburse",
@@ -1263,7 +1868,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Expected reimbursement",
+    "nl": "Verwachte vergoeding",
+    "tr": "Beklenen geri ödeme"
+   }
   },
   {
    "id": "birthday",
@@ -1273,7 +1883,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Birthday",
+    "nl": "Verjaardag",
+    "tr": "Doğum günü"
+   }
   },
   {
    "id": "funeralInsurance",
@@ -1283,7 +1898,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Funeral Insurance",
+    "nl": "Uitvaartverzekering",
+    "tr": "Cenaze sigortası"
+   }
   },
   {
    "id": "charity",
@@ -1293,7 +1913,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Charity",
+    "nl": "Goed doel",
+    "tr": "Hayır kurumu"
+   }
   },
   {
    "id": "taxes",
@@ -1303,7 +1928,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Taxes",
+    "nl": "Belastingen",
+    "tr": "Vergiler"
+   }
   },
   {
    "id": "fee",
@@ -1313,7 +1943,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Fee",
+    "nl": "Kosten",
+    "tr": "Ücret"
+   }
   },
   {
    "id": "interest",
@@ -1323,7 +1958,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Interest",
+    "nl": "Rente",
+    "tr": "Faiz"
+   }
   },
   {
    "id": "workExpense",
@@ -1333,7 +1973,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Work Expense",
+    "nl": "Zakelijke kosten",
+    "tr": "İş gideri"
+   }
   },
   {
    "id": "familyCare",
@@ -1343,7 +1988,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Family Care",
+    "nl": "Gezinszorg",
+    "tr": "Aile bakımı"
+   }
   },
   {
    "id": "childCare",
@@ -1353,7 +2003,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Child Care",
+    "nl": "Kinderopvang",
+    "tr": "Çocuk bakımı"
+   }
   },
   {
    "id": "kidsActivities",
@@ -1363,7 +2018,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Kids & clubs",
+    "nl": "Kinderen & clubs",
+    "tr": "Çocuklar & kulüpler"
+   }
   },
   {
    "id": "insurance",
@@ -1373,7 +2033,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Liability & legal insurance",
+    "nl": "Aansprakelijkheid & rechtsbijstand",
+    "tr": "Sorumluluk & hukuk sigortası"
+   }
   },
   {
    "id": "fines",
@@ -1383,7 +2048,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Fines",
+    "nl": "Boetes",
+    "tr": "Para cezaları"
+   }
   },
   {
    "id": "secret",
@@ -1393,7 +2063,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Secret",
+    "nl": "Geheim",
+    "tr": "Gizli"
+   }
   },
   {
    "id": "extraOther",
@@ -1403,7 +2078,12 @@
    "txTypes": [
     "expense"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Other",
+    "nl": "Overig",
+    "tr": "Diğer"
+   }
   },
   {
    "id": "transfer",
@@ -1414,7 +2094,12 @@
    "txTypes": [
     "transfer"
    ],
-   "direction": "both"
+   "direction": "both",
+   "names": {
+    "en": "Transfer",
+    "nl": "Overboeking",
+    "tr": "Transfer"
+   }
   },
   {
    "id": "transferOut",
@@ -1424,7 +2109,12 @@
    "txTypes": [
     "transfer"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Transfer Out",
+    "nl": "Overboeking uit",
+    "tr": "Transfer çıkış"
+   }
   },
   {
    "id": "transferIn",
@@ -1434,7 +2124,12 @@
    "txTypes": [
     "transfer"
    ],
-   "direction": "credit"
+   "direction": "credit",
+   "names": {
+    "en": "Transfer In",
+    "nl": "Overboeking in",
+    "tr": "Transfer giriş"
+   }
   },
   {
    "id": "cashWithdraw",
@@ -1444,7 +2139,12 @@
    "txTypes": [
     "transfer"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Cash Withdraw",
+    "nl": "Geldopname",
+    "tr": "Nakit çekme"
+   }
   },
   {
    "id": "cashDeposit",
@@ -1454,7 +2154,12 @@
    "txTypes": [
     "transfer"
    ],
-   "direction": "credit"
+   "direction": "credit",
+   "names": {
+    "en": "Cash Deposit",
+    "nl": "Contant storten",
+    "tr": "Nakit yatırma"
+   }
   },
   {
    "id": "debt",
@@ -1465,7 +2170,12 @@
    "txTypes": [
     "debtPayment"
    ],
-   "direction": "both"
+   "direction": "both",
+   "names": {
+    "en": "Debt Payment",
+    "nl": "Schuldbetaling",
+    "tr": "Borç ödemesi"
+   }
   },
   {
    "id": "loanRepayment",
@@ -1475,7 +2185,12 @@
    "txTypes": [
     "debtPayment"
    ],
-   "direction": "both"
+   "direction": "both",
+   "names": {
+    "en": "Repaid",
+    "nl": "Afgelost",
+    "tr": "Ödenen"
+   }
   },
   {
    "id": "debtBorrowed",
@@ -1485,7 +2200,12 @@
    "txTypes": [
     "debtPayment"
    ],
-   "direction": "both"
+   "direction": "both",
+   "names": {
+    "en": "Borrowed",
+    "nl": "Geleend",
+    "tr": "Borç alınan"
+   }
   },
   {
    "id": "debtInterest",
@@ -1495,7 +2215,12 @@
    "txTypes": [
     "debtPayment"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Interest charged",
+    "nl": "Berekende rente",
+    "tr": "Uygulanan faiz"
+   }
   },
   {
    "id": "debtFees",
@@ -1505,7 +2230,12 @@
    "txTypes": [
     "debtPayment"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Fees",
+    "nl": "Kosten",
+    "tr": "Masraflar"
+   }
   },
   {
    "id": "investment",
@@ -1516,7 +2246,12 @@
    "txTypes": [
     "investment"
    ],
-   "direction": "both"
+   "direction": "both",
+   "names": {
+    "en": "Investment",
+    "nl": "Investering",
+    "tr": "Yatırım"
+   }
   },
   {
    "id": "invest",
@@ -1526,7 +2261,12 @@
    "txTypes": [
     "investment"
    ],
-   "direction": "both"
+   "direction": "both",
+   "names": {
+    "en": "General",
+    "nl": "Algemeen",
+    "tr": "Genel"
+   }
   },
   {
    "id": "investBuy",
@@ -1536,7 +2276,12 @@
    "txTypes": [
     "investment"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Bought securities",
+    "nl": "Effecten gekocht",
+    "tr": "Menkul alındı"
+   }
   },
   {
    "id": "investSell",
@@ -1546,7 +2291,12 @@
    "txTypes": [
     "investment"
    ],
-   "direction": "credit"
+   "direction": "credit",
+   "names": {
+    "en": "Sold securities",
+    "nl": "Effecten verkocht",
+    "tr": "Menkul satıldı"
+   }
   },
   {
    "id": "investContribution",
@@ -1556,7 +2306,12 @@
    "txTypes": [
     "investment"
    ],
-   "direction": "both"
+   "direction": "both",
+   "names": {
+    "en": "Invested",
+    "nl": "Ingelegd",
+    "tr": "Yatırıldı"
+   }
   },
   {
    "id": "investWithdraw",
@@ -1566,7 +2321,12 @@
    "txTypes": [
     "investment"
    ],
-   "direction": "both"
+   "direction": "both",
+   "names": {
+    "en": "Withdrawn",
+    "nl": "Opgenomen",
+    "tr": "Geri çekilen"
+   }
   },
   {
    "id": "investDividend",
@@ -1577,7 +2337,12 @@
    "txTypes": [
     "investment"
    ],
-   "direction": "credit"
+   "direction": "credit",
+   "names": {
+    "en": "Dividends",
+    "nl": "Dividend",
+    "tr": "Temettü"
+   }
   },
   {
    "id": "investFees",
@@ -1587,7 +2352,12 @@
    "txTypes": [
     "investment"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "Fees",
+    "nl": "Kosten",
+    "tr": "Masraflar"
+   }
   },
   {
    "id": "adjustment",
@@ -1598,7 +2368,12 @@
    "txTypes": [
     "adjustment"
    ],
-   "direction": "both"
+   "direction": "both",
+   "names": {
+    "en": "Adjustment",
+    "nl": "Aanpassing",
+    "tr": "Düzeltme"
+   }
   },
   {
    "id": "balanceAdjustment",
@@ -1608,7 +2383,12 @@
    "txTypes": [
     "adjustment"
    ],
-   "direction": "both"
+   "direction": "both",
+   "names": {
+    "en": "Balance Adjustment",
+    "nl": "Saldocorrectie",
+    "tr": "Bakiye düzeltme"
+   }
   },
   {
    "id": "funding",
@@ -1621,7 +2401,12 @@
     "income",
     "funding"
    ],
-   "direction": "both"
+   "direction": "both",
+   "names": {
+    "en": "Funding",
+    "nl": "Financiering",
+    "tr": "Fonlama"
+   }
   },
   {
    "id": "fundingOut",
@@ -1632,7 +2417,12 @@
     "expense",
     "funding"
    ],
-   "direction": "debit"
+   "direction": "debit",
+   "names": {
+    "en": "To shared account",
+    "nl": "Naar gedeelde rekening",
+    "tr": "Ortak hesaba"
+   }
   },
   {
    "id": "fundingIn",
@@ -1643,7 +2433,12 @@
     "income",
     "funding"
    ],
-   "direction": "credit"
+   "direction": "credit",
+   "names": {
+    "en": "From shared account",
+    "nl": "Van gedeelde rekening",
+    "tr": "Ortak hesaptan"
+   }
   }
  ],
  "keywords": [
