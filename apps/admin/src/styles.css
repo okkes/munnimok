@@ -206,6 +206,9 @@ em { color: var(--warn); font-style: normal; font-size: 10.5px; font-weight: 700
   .sidebar-foot { margin: 0 0 0 auto; }
   .sidebar-foot input { min-width: 150px; }
   .content { padding: 18px 14px 72px; }
+  .sidebar, .sidebar nav, .card-head, .card-tools { flex-wrap: wrap; }
+  /* a table wider than the phone scrolls inside its own card */
+  .card { overflow-x: auto; }
 }
 
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
