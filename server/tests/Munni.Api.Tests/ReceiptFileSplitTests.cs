@@ -245,4 +245,49 @@ public class ReceiptFileIngestTests(Connectors.ConnectorApiFactory factory) : IC
         await ingest.IngestAsync(userId, "bol", "bol.com", "conn-1", "receipt", [Receipt("JVBERi0y")], ct);
         Assert.Equal([ReceiptFileSplit.FileEntity, "receipt", ReceiptFileSplit.FileEntity], factory.Read(db => db.SyncOps.Where(o => o.SpaceId == feedId).OrderBy(o => o.Seq).Select(o => o.Entity).ToList()));
     }
+
+    /// <summary>#734: a shop adds the invoice days after the order, and the content hash it is known by stays the same.</summary>
+    [Fact]
+    public async Task An_invoice_that_comes_after_its_receipt_is_named_by_it_and_one_that_stays_away_once_is_kept()
+    {
+        const string sub = "late-invoice";
+        using var client = factory.ClientFor(sub);
+        Assert.True((await client.GetAsync("/connectors")).IsSuccessStatusCode);
+        var userId = factory.Read(db => db.Users.Single(u => u.Sub == sub).Id);
+        using var scope = factory.Services.CreateScope();
+        var ingest = ActivatorUtilities.CreateInstance<ConnectorIngest>(scope.ServiceProvider);
+        var ct = CancellationToken.None;
+        static string Invoice(string name) => $$"""{"kind":"invoice","media_type":"application/pdf","filename":"{{name}}.pdf","size_bytes":5,"content_base64":"JVBERi0="}""";
+        async Task<int> FetchAsync(params string[] invoices)
+        {
+            var receipt = JsonNode.Parse($$$"""
+                {"id":"rcp_1","external_id":"o-1","content_hash":"sha256:same","purchased_at":"2026-12-02T10:00:00+01:00",
+                 "total":{"value":1598,"currency":"EUR"},"items":[{"name":"Kabel","total":{"value":1598,"currency":"EUR"}}],
+                 "documents":[{{{string.Join(',', invoices.Select(Invoice))}}}]}
+                """)!.AsObject();
+            return (await ingest.IngestAsync(userId, "bol", "bol.com", "conn-late", "receipt", [receipt], ct)).Counts.Receipts;
+        }
+        var feedId = ImportIds.PersonalFeedSpaceId(ImportIds.ReceiptFeedRef("conn-late"), sub);
+        List<string?> Named()
+        {
+            var row = JsonDocument.Parse(factory.Read(db => db.EntityRows.Single(r => r.SpaceId == feedId && r.Entity == "receipt").DataJson)).RootElement;
+            Assert.Equal("Kabel", row.GetProperty("items")[0].GetProperty("name").GetString());
+            return row.TryGetProperty("documents", out var documents) ? [.. documents.EnumerateArray().Select(d => d.GetProperty("filename").GetString())] : [];
+        }
+
+        Assert.Equal(1, await FetchAsync());
+        Assert.Empty(Named());
+
+        // no new receipt: the one the person has gets its invoice
+        Assert.Equal(0, await FetchAsync("factuur"));
+        Assert.Equal(["factuur.pdf"], Named());
+        await FetchAsync("factuur", "factuur-2");
+        Assert.Equal(["factuur.pdf", "factuur-2.pdf"], Named());
+
+        var ops = factory.Read(db => db.SyncOps.Count(o => o.SpaceId == feedId));
+        await FetchAsync("factuur");
+        await FetchAsync();
+        Assert.Equal(["factuur.pdf", "factuur-2.pdf"], Named());
+        Assert.Equal(ops, factory.Read(db => db.SyncOps.Count(o => o.SpaceId == feedId)));
+    }
 }

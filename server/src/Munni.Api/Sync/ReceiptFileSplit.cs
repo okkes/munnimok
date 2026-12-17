@@ -18,8 +18,8 @@ public static class ReceiptFileSplit
     public const string SettingKey = "repair:receipt-files:2026-11-17";
     public const string FileEntity = "receiptFile";
     private const string ImageField = "image";
-    private const string DocumentsField = "documents";
-    private const string DataUrlField = "dataUrl";
+    public const string DocumentsField = "documents";
+    public const string DataUrlField = "dataUrl";
     /// rows per save: each holds megabytes, and the whole table does not fit the memory a NAS gives the api
     private const int Batch = 20;
     private static readonly string[] Holders = ["receipt", "receiptLink"];
@@ -72,6 +72,23 @@ public static class ReceiptFileSplit
             ["ownerId"] = JsonSerializer.SerializeToElement(ownerId),
             [DataUrlField] = JsonSerializer.SerializeToElement(dataUrl),
         },
+        hlc);
+
+    /// <summary>How many documents a receipt names.</summary>
+    public static int DocumentsNamed(EntityRow receipt)
+    {
+        ArgumentNullException.ThrowIfNull(receipt);
+        using var data = JsonDocument.Parse(receipt.DataJson);
+        return data.RootElement.TryGetProperty(DocumentsField, out var named) && named.ValueKind == JsonValueKind.Array ? named.GetArrayLength() : 0;
+    }
+
+    /// <summary>The documents a receipt names, written alone: its lines and what a person did to it stay as they are.</summary>
+    public static SyncOpDto DocumentsOp(string spaceId, string receiptId, JsonElement documents, string hlc) => new(
+        ImportIds.OpId($"rdocs:{receiptId}:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(documents.GetRawText())), 0, 16).ToLowerInvariant()}"),
+        spaceId,
+        "receipt",
+        receiptId,
+        new Dictionary<string, JsonElement> { [DocumentsField] = documents },
         hlc);
 
     /// the stamp right behind another: it replaces exactly the value that stamp wrote and loses to every later write —
