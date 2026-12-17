@@ -2257,6 +2257,7 @@ export const en = {
   'acct.sectionBalance': 'Balance',
   'acct.sectionAbout': 'About',
   'acct.balanceAsOf': 'Balance as of {date}',
+  'acct.bankTerms': 'Your bank fills these in. What you change yourself stays; empty a field and the bank fills it in again.',
   'acct.importAttachTarget': 'Attaching happens in "{space}" — the space you’re in now.',
   'acct.adjustNote': 'Saving records the difference as an adjustment transaction ({delta}).',
   'review.addCategory': 'Add category',

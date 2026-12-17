@@ -195,7 +195,7 @@ public sealed class IngReaderTests
           "amount":{"currency":"EUR","value":"-10.00"},
           "type":{"id":"BA","description":"Betaalautomaat"},
           "subject":"WINKEL 0003",
-          "counterAccount":{"name":"WINKEL 0003","accountNumber":{"type":"BBAN","value":"0001029507"}},
+          "counterAccount":{"name":"WINKEL 0003","accountNumber":{"type":"BBAN","value":"0001234567"}},
           "subjectLines":[],
           "reservation":false
         }],"_links":[],"_messages":[]}
@@ -883,6 +883,64 @@ public sealed class IngReaderTests
         // the stated currency, uppercased to ISO-4217, not the euro every fixture happens to be in
         Assert.Equal("USD", account.Record.Currency);
         Assert.Equal("USD", account.Record.Balance!.Amount.Currency);
+    }
+
+    private const string NestedTerms =
+        """
+        {"additionalData":{"loanType":"PERSONAL","interest":{"nominalRate":"7.40"},
+          "remainingTerms":{"termUnit":"MONTHS","count":60},
+          "nextPayment":{"amount":{"currency":"EUR","value":"123.45"},"date":"2026-10-24"},
+          "totalDisbursementAmount":{"currency":"EUR","value":"5000.00"}}}
+        """;
+
+    private const string FlatTerms =
+        """
+        {"type":"LOAN","subType":"PL","interest":{"annualPercentageRate":7.4},
+          "nextPayment":{"amount":{"currency":"EUR","value":123.45},"date":"2026-10-23T22:00:00Z"},
+          "creditLimit":{"currency":"EUR","value":5000}}
+        """;
+
+    // ING's own loan page reads the terms in two places and as strings or numbers; the second date is midnight in Amsterdam
+    [Theory]
+    [InlineData(NestedTerms)]
+    [InlineData(FlatTerms)]
+    public void A_loans_terms_are_read_in_both_places_ING_states_them(string answer)
+    {
+        using var document = JsonDocument.Parse(answer);
+
+        var terms = IngLoan.Read(document.RootElement, "EUR");
+
+        Assert.NotNull(terms);
+        Assert.Equal(7.4m, terms.InterestRate);
+        Assert.Equal(Money.Eur(12_345), terms.MonthlyAmount);
+        Assert.Equal(new DateOnly(2026, 10, 24), terms.NextPaymentDue);
+        Assert.Equal(Money.Eur(500_000), terms.OriginalAmount);
+        Assert.Empty(IngLoan.Missing(terms));
+    }
+
+    // a revolving credit states its limit under the name an instalment loan states the amount lent under
+    [Fact]
+    public void A_credit_limit_is_not_read_as_the_amount_lent()
+    {
+        using var document = JsonDocument.Parse(
+            """{"subType":"DK","interest":{"nominalRate":0},"creditLimit":{"currency":"EUR","value":"2500.00"}}""");
+
+        var terms = IngLoan.Read(document.RootElement, "EUR");
+
+        Assert.NotNull(terms);
+        Assert.Null(terms.OriginalAmount);
+        Assert.Equal(0m, terms.InterestRate);
+        Assert.Equal("amount lent, monthly amount, payment date", IngLoan.Missing(terms));
+    }
+
+    [Theory]
+    [InlineData("""{"id":"x","type":"LOAN","status":"ACTIVE"}""")]
+    [InlineData("""{"interest":{"nominalRate":"variable"},"nextPayment":{"amount":{"value":"0.00"},"date":"soon"}}""")]
+    public void An_answer_without_terms_is_none_rather_than_an_empty_statement(string answer)
+    {
+        using var document = JsonDocument.Parse(answer);
+
+        Assert.Null(IngLoan.Read(document.RootElement, "EUR"));
     }
 
     // string or number, in one session: /accounts/current sends "-1730.01", savings 8.2; a string-only reader reports

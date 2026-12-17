@@ -241,6 +241,27 @@ public sealed class ContentHashTests
     }
 
     [Fact]
+    public void An_account_hash_moves_with_the_terms_of_its_loan()
+    {
+        var account = Make.Acc("NL91INGB0417164300", balance: 1_250_045);
+        var terms = new LoanTerms
+        {
+            InterestRate = 7.40m,
+            OriginalAmount = Money.Eur(500_000),
+            MonthlyAmount = Money.Eur(12_345),
+            NextPaymentDue = new DateOnly(2026, 10, 24),
+        };
+        var loan = account with { Loan = terms };
+
+        Assert.NotEqual(ContentHash.Of(account), ContentHash.Of(loan));
+        Assert.Equal(ContentHash.Of(loan), ContentHash.Of(account with { Loan = terms with { InterestRate = 7.4m } }));
+        Assert.NotEqual(ContentHash.Of(loan), ContentHash.Of(account with { Loan = terms with { InterestRate = 7.5m } }));
+        Assert.NotEqual(ContentHash.Of(loan), ContentHash.Of(account with { Loan = terms with { OriginalAmount = null } }));
+        Assert.NotEqual(ContentHash.Of(loan), ContentHash.Of(account with { Loan = terms with { MonthlyAmount = Money.Eur(12_346) } }));
+        Assert.NotEqual(ContentHash.Of(loan), ContentHash.Of(account with { Loan = terms with { NextPaymentDue = new DateOnly(2026, 11, 24) } }));
+    }
+
+    [Fact]
     public void Rejects_a_null_record_rather_than_hashing_nothing()
     {
         Assert.Throws<ArgumentNullException>(() => ContentHash.Of((Transaction)null!));
