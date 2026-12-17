@@ -13,5 +13,6 @@ public static class ControlEndpoints
 
         // the cockpit probes this first: 200 = admin, 403 = signed in without the scope
         group.MapGet("/ping", () => Results.Ok(new { admin = true }));
+        group.MapGet("/health", async (PlatformHealth health, CancellationToken ct) => Results.Ok(await health.AskAsync(ct)));
     }
 }

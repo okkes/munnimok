@@ -56,7 +56,7 @@ test('shared stack on lcl: glitchtip with its own database, vault, control, pgad
   assert.equal(envOf(block(compose, 'vaultwarden')).DOMAIN, 'https://localhost:8384');
   assert.deepEqual(portsOf(block(compose, 'family-tls')), ['8384:8384'], 'the family Caddy publishes the vault\'s https port; no 443 without LAN mode');
   const control = envOf(block(compose, 'control'));
-  assert.deepEqual(control, { MUNNI_API_URL: 'http://localhost:8382', MUNNI_LOGTO_ENDPOINT: 'http://localhost:3201', MUNNI_LOGTO_APP_ID: '${CONTROL_LOGTO_APP_ID}', MUNNI_LOGTO_RESOURCE: 'http://localhost:8382', MUNNI_LAB_URL: 'http://localhost:8388' }, 'the cockpit signs in through the control environment (prod, the lowest slot) and links to its lab, where a consent is revoked');
+  assert.deepEqual(control, { MUNNI_API_URL: 'http://localhost:8382', MUNNI_LOGTO_ENDPOINT: 'http://localhost:3201', MUNNI_LOGTO_APP_ID: '${CONTROL_LOGTO_APP_ID}', MUNNI_LOGTO_RESOURCE: 'http://localhost:8382' }, 'the cockpit signs in through the control environment (prod, the lowest slot)');
   assert.deepEqual(portsOf(block(compose, 'control')), ['8385:80']);
   assert.deepEqual(portsOf(block(compose, 'pgadmin')), ['8386:80']);
   assert.match(block(compose, 'pgadmin'), /pgadmin-servers\.json:\/pgadmin4\/servers\.json:ro/);
@@ -134,7 +134,7 @@ test('shared stack with no environment yet (mid create/delete): renders with the
   for (const e of envs) fx.removeEnv('lcl', e);
   try {
     const { compose, read } = render('munni-lcl-shared');
-    assert.deepEqual(envOf(block(compose, 'control')), { MUNNI_API_URL: '', MUNNI_LOGTO_ENDPOINT: '', MUNNI_LOGTO_APP_ID: '${CONTROL_LOGTO_APP_ID}', MUNNI_LOGTO_RESOURCE: '', MUNNI_LAB_URL: '' });
+    assert.deepEqual(envOf(block(compose, 'control')), { MUNNI_API_URL: '', MUNNI_LOGTO_ENDPOINT: '', MUNNI_LOGTO_APP_ID: '${CONTROL_LOGTO_APP_ID}', MUNNI_LOGTO_RESOURCE: '' });
     assert.deepEqual(Object.values(JSON.parse(read('pgadmin-servers.json')).Servers).map((s) => s.Host), ['glitchtip-db']);
   } finally {
     fx.writeEnv('lcl', { env: 'prod', slot: 0, channel: 'dev', features: { push: true, banking: ['gocardless'], signin: ['google'] } });
@@ -207,6 +207,51 @@ test('environment stack on nas: env-suffixed services with plain in-stack aliase
   assert.equal(envOf(block(staging.compose, 'api-staging')).Sentry__TracesSampleRate, '"1"');
   assert.deepEqual(corsOf(block(staging.compose, 'api-staging')), [`https://munni-staging-nas.${DOMAIN}`, `https://munni-staging-nas-admin.${DOMAIN}`, `https://munni-staging-nas-lab.${DOMAIN}`, 'https://localhost', 'capacitor://localhost']);
   assert.match(staging.env, /^TAG=dev$/m);
+});
+
+test('the cockpit\'s health page (#571): the api it signs in through, and only that one, is told every service of every environment and of the shared stack', () => {
+  const watchOf = (compose, svc) => {
+    const line = envOf(block(compose, svc)).Control__Watch;
+    return line === undefined ? undefined : JSON.parse(line.replace(/^'|'$/g, '').replaceAll("''", "'").replaceAll('$$', '$'));
+  };
+  const checks = (group) => Object.fromEntries(group.services.map((x) => [x.key, x.check]));
+  fx.writeEnv('nas', { env: 'staging', slot: 1, channel: 'dev', features: { android: true, connectors: true }, agents: { pooled: 2 } });
+  try {
+    const groups = watchOf(render('munni-nas-prod').compose, 'api-prod');
+    assert.deepEqual(groups.map((g) => [g.env, g.label, g.home]), [['prod', 'prod · nas', true], ['staging', 'staging · nas', false], [null, 'shared', false]]);
+    const [prod, staging, shared] = groups;
+    // asked where people go: a proxy rule or a certificate that broke is seen as well
+    assert.deepEqual(checks(staging), {
+      web: `https://munni-staging-nas.${DOMAIN}/version.json`,
+      admin: `https://munni-staging-nas-admin.${DOMAIN}/`,
+      api: `https://munni-staging-nas-api.${DOMAIN}/health/ready`,
+      lab: `https://munni-staging-nas-lab.${DOMAIN}/`,
+      connector: `https://munni-staging-nas-connector.${DOMAIN}/v1/health/ready`,
+      logto: `https://munni-staging-nas-logto.${DOMAIN}/oidc/.well-known/openid-configuration`,
+      logtoAdmin: `https://munni-staging-nas-logto-admin.${DOMAIN}/`,
+    });
+    assert.equal(staging.services.find((x) => x.key === 'connector').agents, 2, 'how many agents should be there: none online of none is no fault');
+    assert.equal(staging.services.find((x) => x.key === 'lab').url, `https://munni-staging-nas-lab.${DOMAIN}`, 'the address to open');
+    assert.equal(checks(prod).connector, undefined, 'an environment without connectors has no control plane to ask');
+    assert.deepEqual(checks(shared), { glitchtip: `https://glitchtip-nas.${DOMAIN}/api/0/`, vault: `https://vault-nas.${DOMAIN}/alive`, pgadmin: `https://pgadmin-nas.${DOMAIN}/misc/ping` }, 'the cockpit does not ask after itself');
+    assert.equal(watchOf(render('munni-nas-staging').compose, 'api-staging'), undefined);
+  } finally {
+    fx.writeEnv('nas', { env: 'staging', slot: 1, channel: 'dev', features: { android: true } });
+  }
+
+  // localhost inside a container is the container: in-network names on this computer, and the vault's own CA is not asked
+  const local = watchOf(render('munni-lcl-prod', { POSTGRES_PASSWORD: 'pg' }).compose, 'api-prod');
+  const dev = local.find((g) => g.env === 'dev');
+  assert.deepEqual(checks(dev), {
+    web: 'http://web-dev/version.json',
+    admin: 'http://admin-dev/',
+    lab: 'http://lab-dev/',
+    api: 'http://api-dev:8080/health/ready',
+    logto: 'http://logto-gate-dev:3301/oidc/.well-known/openid-configuration',
+    logtoAdmin: 'http://logto-gate-dev:3302/',
+  });
+  assert.equal(dev.services.find((x) => x.key === 'web').url, 'http://localhost:8480');
+  assert.deepEqual(checks(local.at(-1)), { glitchtip: 'http://glitchtip:8000/api/0/', vault: null, pgadmin: 'http://pgadmin/misc/ping' });
 });
 
 // both read the caller's address for their limits: one that believed any X-Forwarded-For would let a caller choose it

@@ -87,6 +87,23 @@ internal static class CatalogEndpoints
             Version = platform.ServiceVersion,
         }));
 
+        // readiness for the operator's cockpit, which holds no credential of any environment but its own: yes or no, no counts
+        root.MapGet("/v1/health/ready", async (FleetReadiness readiness, TimeProvider time, CancellationToken ct) =>
+        {
+            var fleet = await readiness.AskAsync(time.GetUtcNow(), ct);
+            return ConnectorResults.Json(
+                new ReadinessResponse
+                {
+                    Status = fleet is null ? "unready" : "ok",
+                    Version = platform.ServiceVersion,
+                    Database = fleet is not null,
+                    Fleet = fleet,
+                },
+                fleet is null ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status200OK);
+        })
+        .Produces<ReadinessResponse>(StatusCodes.Status200OK)
+        .Produces<ReadinessResponse>(StatusCodes.Status503ServiceUnavailable);
+
         api.MapGet("/status", async (
             IProviderRegistry registry,
             ProviderStatusService statuses,

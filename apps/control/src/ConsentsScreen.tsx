@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { consentState, groupBySource, sourceOf, UNATTRIBUTED } from './consents';
 import type { RemoteConsent } from './consents';
+import { labFor } from './platformHealth';
+import type { PlatformHealth } from './platformHealth';
 
 /** null = still loading; 'unreachable' = the party's inventory did not answer */
 type Inventory = RemoteConsent[] | 'unreachable' | null;
@@ -9,13 +11,13 @@ const day = (iso: string | null | undefined): string => (iso ? new Date(iso).toL
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 // #571: one aggregator account serves every environment, so its inventory is the one list across them; read-only:
-// revoking stays in an environment's lab, a person's connection in its admin portal
+// revoking stays in the lab of the environment a consent was started from, a person's connection in its admin portal
 export function ConsentsScreen({
   parties,
   call,
-  labUrl,
+  platform,
   focus,
-}: Readonly<{ parties: string[]; call: (path: string) => Promise<Response>; labUrl: string; focus: string | null }>) {
+}: Readonly<{ parties: string[]; call: (path: string) => Promise<Response>; platform: PlatformHealth | null; focus: string | null }>) {
   const [inventories, setInventories] = useState<Record<string, Inventory>>({});
   const focused = useRef<HTMLElement | null>(null);
   const scrolledTo = useRef<string | null>(null);
@@ -63,23 +65,16 @@ export function ConsentsScreen({
       {parties.length === 0 && (
         <section className="card" data-testid="consents-none">
           <p className="hint">
-            None of the designated environment&apos;s parties keeps an inventory — no open-banking aggregator with a list of its consents
-            runs there.
+            None of the parties of the environment this cockpit signs in through keeps an inventory — no open-banking aggregator with a
+            list of its consents runs there.
           </p>
         </section>
       )}
 
       {parties.map((id) => (
         <section className="card" key={id} data-testid={`consents-party-${id}`} ref={id === focus ? focused : undefined}>
-          <div className="card-head">
-            <h2>{id}</h2>
-            {labUrl && (
-              <a className="sub" href={`${labUrl}/#/providers/${encodeURIComponent(id)}`} target="_blank" rel="noreferrer" data-testid={`consents-lab-${id}`}>
-                revoke in the lab ↗
-              </a>
-            )}
-          </div>
-          <PartyInventory inventory={inventories[id] ?? null} />
+          <h2>{id}</h2>
+          <PartyInventory party={id} inventory={inventories[id] ?? null} platform={platform} />
         </section>
       ))}
 
@@ -112,7 +107,7 @@ function Tile({ label, value, warn = false }: Readonly<{ label: string; value: s
   );
 }
 
-function PartyInventory({ inventory }: Readonly<{ inventory: Inventory }>) {
+function PartyInventory({ party, inventory, platform }: Readonly<{ party: string; inventory: Inventory; platform: PlatformHealth | null }>) {
   if (inventory === null) return <p className="hint">loading…</p>;
   if (inventory === 'unreachable') {
     return (
@@ -133,17 +128,25 @@ function PartyInventory({ inventory }: Readonly<{ inventory: Inventory }>) {
     <>
       {groups.map(({ source, consents }) => {
         const leftovers = consents.filter((c) => consentState(c).leftover).length;
+        const lab = labFor(source.key, platform);
         return (
           <div className="consent-group" key={source.key} data-testid={`consents-group-${source.key}`}>
-            <h3>
-              {source.label}
-              {source.host && source.label !== source.host && <span className="cell-sub"> {source.host}</span>}
-              <span className="sub">
-                {' '}
-                · {plural(consents.length, 'consent')} · {plural(consents.reduce((sum, c) => sum + c.accountCount, 0), 'account')}
-                {leftovers > 0 ? ` · ${leftovers} leftover` : ''}
-              </span>
-            </h3>
+            <div className="card-head">
+              <h3>
+                {source.label}
+                {source.host && source.label !== source.host && <span className="cell-sub"> {source.host}</span>}
+                <span className="sub">
+                  {' '}
+                  · {plural(consents.length, 'consent')} · {plural(consents.reduce((sum, c) => sum + c.accountCount, 0), 'account')}
+                  {leftovers > 0 ? ` · ${leftovers} leftover` : ''}
+                </span>
+              </h3>
+              {lab && (
+                <a className="sub" href={`${lab.url}/#/providers/${encodeURIComponent(party)}`} target="_blank" rel="noreferrer" data-testid={`consents-lab-${source.key}`}>
+                  revoke in the lab of {lab.label} ↗
+                </a>
+              )}
+            </div>
             {source.key === UNATTRIBUTED && <p className="hint">No return address — made outside munni&apos;s connector platform, or by an older build.</p>}
             <table>
               <thead>

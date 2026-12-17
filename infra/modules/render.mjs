@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadStack, platformEnvStacks } from './stack.mjs';
+import { loadStack, platformEnvStacks, stackServices } from './stack.mjs';
 
 /** the docker network a platform's environment stacks share with its shared stack */
 export const sharedNet = (platform) => `munni-${platform}-shared-net`;
@@ -137,7 +137,6 @@ ${local ? `
       MUNNI_LOGTO_ENDPOINT: ${control?.urls.logto ?? ''}
       MUNNI_LOGTO_APP_ID: \${CONTROL_LOGTO_APP_ID}
       MUNNI_LOGTO_RESOURCE: ${control?.urls.api ?? ''}
-      MUNNI_LAB_URL: ${control?.urls.lab ?? ''}
     ports:
       - "${p.control}:80"
 
@@ -417,16 +416,70 @@ export function trustedProxies(s) {
 
 const trustedProxyLines = (s) => trustedProxies(s).map((p, i) => `\n      TrustedProxies__${i}: ${p}`).join('');
 
+/** the platform's shared stack when the control cockpit signs in through THIS environment, else null */
+function cockpitOf(s) {
+  try {
+    const shared = loadStack(s.sharedStack);
+    return shared.controlApi === s.stack ? shared : null;
+  } catch {
+    return null; // no shared stack yet
+  }
+}
+
+// the page that says a service does its work, where that is not its front page
+const READY_PATH = { web: '/version.json', api: '/health/ready', connector: '/v1/health/ready', logto: '/oidc/.well-known/openid-configuration', glitchtip: '/api/0/', vault: '/alive', pgadmin: '/misc/ping' };
+
+// hosted: asked at the address people use, so a broken proxy rule or certificate shows too. On this computer that address is
+// localhost, which is another place inside a container: there each service is asked in-network, and the vault (its own CA) not at all
+function readyUrl(s, key) {
+  const path = READY_PATH[key] ?? '/';
+  if (s.delivery !== 'docker') return `${s.urls[key]}${path}`;
+  const inNetwork = {
+    web: `web-${s.env}`,
+    admin: `admin-${s.env}`,
+    lab: `lab-${s.env}`,
+    api: `api-${s.env}:8080`,
+    connector: `connector-${s.env}:8080`,
+    logto: `logto-gate-${s.env}:${s.ports.logto}`,
+    logtoAdmin: `logto-gate-${s.env}:${s.ports.logtoAdmin}`,
+    glitchtip: 'glitchtip:8000',
+    pgadmin: 'pgadmin',
+  }[key];
+  return inNetwork ? `http://${inNetwork}${path}` : null;
+}
+
+/** what the cockpit's health page asks: every environment of the platform, then what they share (#571) */
+function watchList(s, shared) {
+  const watched = (stack) => stackServices(stack).filter(({ key }) => key !== 'control').map(({ key, name }) => ({
+    key,
+    name,
+    url: stack.urls[key],
+    check: readyUrl(stack, key),
+    ...(key === 'connector' ? { agents: stack.agents.pooled } : {}),
+  }));
+  return [
+    ...platformEnvStacks(s.platform).map((e) => ({ env: e.env, label: `${e.env} · ${e.platform}`, home: e.stack === s.stack, services: watched(e) })),
+    { env: null, label: 'shared', home: false, services: watched(shared) },
+  ];
+}
+
+function watchLine(s) {
+  const shared = cockpitOf(s);
+  if (!shared) return '';
+  const json = JSON.stringify(watchList(s, shared)).replaceAll("'", "''").replaceAll('$', '$$$$');
+  return `
+      # the control cockpit signs in here: its health page asks these, and nothing a caller names
+      Control__Watch: '${json}'`;
+}
+
 function corsOrigins(s) {
   const origins = [s.urls.web, s.urls.admin, s.urls.lab];
   if (s.delivery === 'docker' && s.lan) origins.push(`http://localhost:${s.ports.web}`, `http://localhost:${s.ports.admin}`, `http://localhost:${s.ports.lab}`);
-  try {
-    const shared = loadStack(s.sharedStack);
-    if (shared.controlApi === s.stack) {
-      origins.push(shared.urls.control);
-      if (shared.delivery === 'docker' && shared.lan) origins.push(`http://localhost:${shared.ports.control}`);
-    }
-  } catch { /* no shared stack yet */ }
+  const shared = cockpitOf(s);
+  if (shared) {
+    origins.push(shared.urls.control);
+    if (shared.delivery === 'docker' && shared.lan) origins.push(`http://localhost:${shared.ports.control}`);
+  }
   origins.push('https://localhost', 'capacitor://localhost');
   return [...new Set(origins)];
 }
@@ -550,7 +603,7 @@ services:
       # deploy may come before the Bootstrap that puts Logto's token customizer in place
       Auth__GrantClaim: required
       Web__Url: ${s.urls.web}
-${corsOrigins(s).map((o, i) => `      Cors__Origins__${i}: ${o}`).join('\n')}
+${corsOrigins(s).map((o, i) => `      Cors__Origins__${i}: ${o}`).join('\n')}${watchLine(s)}
       Push__VapidPublicKey: \${PUSH_VAPID_PUBLIC_KEY:-}
       Push__VapidPrivateKey: \${PUSH_VAPID_PRIVATE_KEY:-}
       Push__Subject: \${PUSH_VAPID_SUBJECT:-mailto:admin@localhost}
