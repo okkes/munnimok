@@ -4,6 +4,7 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readSessionIdentity } from '@/app/session';
 import { renderApp } from '@/test/harness';
+import { setSdkError, useSdkError } from '@/test/logtoSdk';
 import { markDeviceDisconnected, wasDeviceDisconnected } from './deviceDisconnected';
 
 // Local-first law also applies to demo/offline sign-in: zero network.
@@ -21,7 +22,7 @@ vi.mock('@/app/config', async (importOriginal) => {
     localCaUrl: () => mockCaUrl.value,
   };
 });
-// signIn rejections must SHOW on the login screen: an untrusted cert killed the discovery fetch and the button looked dead
+// a sign-in that cannot start must SHOW on the login screen: an untrusted cert killed the discovery fetch and the button looked dead
 const mockSignIn = vi.fn((_options?: unknown) => Promise.resolve());
 vi.mock('@logto/react', () => ({
   Prompt: { None: 'none', Consent: 'consent', Login: 'login' },
@@ -33,7 +34,7 @@ vi.mock('@logto/react', () => ({
     getIdTokenClaims: vi.fn(async () => undefined),
     isAuthenticated: false,
     isLoading: false,
-    error: undefined,
+    error: useSdkError(),
   }),
   useHandleSignInCallback: () => ({ error: undefined, isAuthenticated: false }),
 }));
@@ -46,12 +47,13 @@ describe('LoginScreen', () => {
     vi.stubGlobal('fetch', fetchSpy);
     fetchSpy.mockClear();
     mockSignIn.mockClear();
+    setSdkError(undefined);
   });
 
   it('a sign-in that cannot start names the failure instead of dying silently (iOS cert, 2026-09-08)', async () => {
     mockLogto.value = true;
     mockCaUrl.value = 'http://ca.192-168-2-2.sslip.io/root.crt';
-    mockSignIn.mockRejectedValueOnce(new TypeError('Load failed'));
+    mockSignIn.mockImplementationOnce(async () => setSdkError(new TypeError('Load failed')));
     try {
       renderApp('/login', { signedIn: false });
       fireEvent.click(await screen.findByTestId('login-signin-btn'));
