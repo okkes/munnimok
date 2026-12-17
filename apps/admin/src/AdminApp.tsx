@@ -85,10 +85,16 @@ const EMPTY_CATALOG: CatalogDoc = { version: 0, categories: [], keywords: [], st
 /** the connectable + coming-soon stores the matcher knows about */
 const STORE_IDS = ['ah', 'jumbo', 'bol', 'coolblue', 'mediamarkt', 'amazon'] as const;
 
+interface CategoryNames {
+  en: string;
+  nl: string;
+  tr: string;
+}
 interface BundledCategory {
   id: string;
   parentId?: string;
   nameKey: string;
+  names: CategoryNames;
   icon: string;
   isParent?: boolean;
   hidden?: boolean;
@@ -609,7 +615,10 @@ interface TreeRow {
   parentId?: string;
   icon?: string;
   txTypes: string[];
+  /** as the app calls it; an id outlives its first name (`consumption` is Eating out today) */
+  names: CategoryNames;
   bundled: boolean;
+  hidden?: boolean;
   overlay?: CatalogCategory;
 }
 
@@ -617,30 +626,31 @@ interface TreeRow {
 const isSyntheticTombstone = (c: CatalogCategory) =>
   !!c.deleted && c.names.en === c.id && c.names.nl === c.id && c.names.tr === c.id;
 
-function buildTree(categories: CatalogCategory[]): { mains: TreeRow[]; childrenOf: (id: string) => TreeRow[] } {
+function buildTree(categories: CatalogCategory[]): { mains: TreeRow[]; childrenOf: (id: string) => TreeRow[]; byId: ReadonlyMap<string, TreeRow> } {
   const rows = new Map<string, TreeRow>();
   for (const b of BUNDLED.categories) {
-    rows.set(b.id, { id: b.id, parentId: b.parentId, icon: b.icon, txTypes: b.txTypes, bundled: true });
+    rows.set(b.id, { id: b.id, parentId: b.parentId, icon: b.icon, txTypes: b.txTypes, names: b.names, bundled: true, hidden: b.hidden });
   }
   for (const o of categories) {
     const existing = rows.get(o.id);
-    if (existing) existing.overlay = o;
-    else rows.set(o.id, { id: o.id, parentId: o.parentId, icon: o.icon, txTypes: o.txTypes ?? [], bundled: false, overlay: o });
+    if (existing) {
+      existing.overlay = o;
+      if (!isSyntheticTombstone(o)) existing.names = o.names;
+    } else rows.set(o.id, { id: o.id, parentId: o.parentId, icon: o.icon, txTypes: o.txTypes ?? [], names: o.names, bundled: false, overlay: o });
   }
   const all = [...rows.values()];
   return {
     mains: all.filter((r) => !r.parentId),
     childrenOf: (id: string) => all.filter((r) => r.parentId === id),
+    byId: rows,
   };
 }
-
-const rowLabel = (row: TreeRow) =>
-  row.overlay && !isSyntheticTombstone(row.overlay) ? row.overlay.names.en : row.id;
 
 function rowBadge(row: TreeRow): { text: string; cls: string } | null {
   if (row.overlay?.deleted) return { text: 'retired', cls: 'chip danger-chip' };
   if (row.overlay && !row.bundled) return { text: 'new', cls: 'chip ok-chip' };
   if (row.overlay) return { text: 'renamed', cls: 'chip warn-chip' };
+  if (row.hidden) return { text: 'not offered in the app', cls: 'chip' };
   return null;
 }
 
@@ -677,14 +687,10 @@ function CatalogScreen({
   const tree = buildTree(categories);
   const matches = (row: TreeRow) => {
     const q = search.trim().toLowerCase();
-    return !q || row.id.toLowerCase().includes(q) || rowLabel(row).toLowerCase().includes(q);
+    return !q || [row.id, row.names.en, row.names.nl, row.names.tr].some((word) => word.toLowerCase().includes(q));
   };
 
-  const pretty = (id: string) => id.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
-  const catLabel = (id: string) => {
-    const overlay = categories.find((c) => c.id === id && !isSyntheticTombstone(c));
-    return overlay ? overlay.names.en : pretty(id);
-  };
+  const catLabel = (id: string) => tree.byId.get(id)?.names.en ?? id;
   const selectableCats = tree.mains
     .filter((m) => !m.overlay?.deleted)
     .flatMap((m) => [
@@ -760,7 +766,10 @@ function CatalogScreen({
         data-testid={row.overlay ? 'catalog-cat-' + row.id : 'catalog-row-' + row.id}
       >
         <span className="tree-label">
-          <span className="tree-name">{rowLabel(row)}</span>
+          <span className="tree-name">{row.names.en}</span>
+          <span className="sub">
+            {row.names.nl} · {row.names.tr}
+          </span>
           <code className="tree-id">{row.id}</code>
           {row.icon && <code className="tree-icon">{row.icon}</code>}
           {badge && <span className={badge.cls}>{badge.text}</span>}
@@ -785,9 +794,7 @@ function CatalogScreen({
                   parentId: row.parentId ?? '',
                   icon: row.overlay?.icon ?? row.icon ?? '',
                   txType: row.overlay?.txTypes?.[0] ?? row.txTypes[0] ?? 'expense',
-                  en: row.overlay && !isSyntheticTombstone(row.overlay) ? row.overlay.names.en : '',
-                  nl: row.overlay && !isSyntheticTombstone(row.overlay) ? row.overlay.names.nl : '',
-                  tr: row.overlay && !isSyntheticTombstone(row.overlay) ? row.overlay.names.tr : '',
+                  ...row.names,
                 })
               }
             >
@@ -925,14 +932,11 @@ function CatalogScreen({
         <div className="form-row">
           <select data-testid="catalog-kw-cat" value={keywordDraft.catId} onChange={(e) => setKeywordDraft({ ...keywordDraft, catId: e.target.value })}>
             <option value="">Category…</option>
-            {selectableCats.map(({ row, sub }) => {
-              const label = rowLabel(row) === row.id ? pretty(row.id) : rowLabel(row);
-              return (
-                <option key={row.id} value={row.id}>
-                  {sub ? `— ${label}` : label}
-                </option>
-              );
-            })}
+            {selectableCats.map(({ row, sub }) => (
+              <option key={row.id} value={row.id}>
+                {sub ? `— ${row.names.en}` : row.names.en}
+              </option>
+            ))}
           </select>
           <input data-testid="catalog-kw-words" placeholder="keywords, comma, separated" value={keywordDraft.words} onChange={(e) => setKeywordDraft({ ...keywordDraft, words: e.target.value })} />
           <button data-testid="catalog-add-keyword" className="btn" disabled={busy} onClick={addKeywordRule}>
