@@ -2,8 +2,10 @@
 import 'fake-indexeddb/auto';
 import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
+import { openBackup } from '@/application/backupFile';
+import * as platform from '@/lib/platform';
 import { hashPin, readLockConfig, writeLockConfig } from '@/features/lock/lock';
 import { resetApiCapabilitiesCache } from '@/lib/api';
 import { useSession } from '@/app/session';
@@ -233,6 +235,71 @@ describe('GlobalSettingsScreen (demo identity)', () => {
     expect(screen.getByTestId('settings-lock-state').textContent).toBe('OFF');
     expect(screen.queryByTestId('pin-challenge-sheet')).toBeNull();
   }, 15_000);
+});
+
+describe('the backup file (an offline profile)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const openSheet = async () => {
+    renderApp('/settings/global', { identity: await seedOfflineProfile(async (repo) => void (await repo.upsert('account', 's-offline', 'a1', { name: 'Jar', type: 'cash', balanceCents: 1 }))) });
+    const row = await screen.findByTestId('settings-backup-row');
+    expect(row.textContent).toContain('No backup file saved yet');
+    fireEvent.click(row);
+    await screen.findByTestId('backup-sheet');
+    return row;
+  };
+  const type = (id: string, value: string) => fireEvent.change(screen.getByTestId(id), { target: { value } });
+
+  it('is written behind a password typed twice, opens with it again, and the row says when', async () => {
+    const download = vi.spyOn(platform, 'downloadFile').mockImplementation(() => {});
+    const row = await openSheet();
+
+    type('backup-password', 'short');
+    fireEvent.click(screen.getByTestId('backup-run'));
+    expect((await screen.findByTestId('backup-blocker')).textContent).toContain('at least 8 characters');
+    type('backup-password', 'long enough');
+    type('backup-password2', 'long enougj');
+    await waitFor(() => expect(screen.getByTestId('backup-blocker').textContent).toContain('not the same'));
+    expect(download).not.toHaveBeenCalled();
+
+    type('backup-password2', 'long enough');
+    fireEvent.click(screen.getByTestId('backup-run'));
+    await screen.findByTestId('backup-saved', {}, { timeout: 8_000 });
+    const [name, file] = download.mock.calls[0];
+    expect(name).toMatch(/^munni-.+\.munni$/);
+    expect((await openBackup(file as File, 'long enough')).head.name).toBe('Offline tester');
+    await waitFor(() => expect(row.textContent).toContain('Last saved'));
+  }, 20_000);
+
+  it('in the app: closing the phone’s own save window keeps nothing and lets the person try again', async () => {
+    const drop = vi.fn(async () => {});
+    const deliver = vi.fn(async (): Promise<platform.NativeShare> => 'dismissed');
+    vi.spyOn(platform, 'nativeFile').mockReturnValue({ write: async () => {}, deliver, drop });
+    const row = await openSheet();
+    type('backup-password', 'long enough');
+    type('backup-password2', 'long enough');
+
+    fireEvent.click(screen.getByTestId('backup-run'));
+    await waitFor(() => expect(drop).toHaveBeenCalledTimes(1), { timeout: 8_000 });
+    await waitFor(() => expect((screen.getByTestId('backup-run') as HTMLButtonElement).disabled).toBe(false));
+    expect(row.textContent).toContain('No backup file saved yet');
+
+    deliver.mockResolvedValue('failed');
+    fireEvent.click(screen.getByTestId('backup-run'));
+    expect(await screen.findByTestId('backup-failed', {}, { timeout: 8_000 })).toBeTruthy();
+    expect(drop).toHaveBeenCalledTimes(2);
+    expect(row.textContent).toContain('No backup file saved yet');
+  }, 25_000);
+
+  it('a profile with a server behind it has no such row', async () => {
+    renderApp('/settings/global');
+    await screen.findByTestId('screen-settings-global');
+    expect(screen.queryByTestId('settings-backup-row')).toBeNull();
+  });
 });
 
 describe('Settings screens (user identity, scripted server)', () => {
