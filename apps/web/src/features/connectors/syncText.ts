@@ -98,6 +98,7 @@ export function logEntries(activity: SyncActivity, t: Translate, lang: Lang, nam
   if (activity.saving) say('saving', t('synclog.saving'));
   else if (waits === 'queued') say('queued', t('synclog.queued'));
   else if (waits === 'awaiting_input') say('asking', t('synclog.asking'));
-  entries[entries.length - 1].state = 'now';
+  const last = entries.at(-1);
+  if (last) last.state = 'now';
   return entries;
 }

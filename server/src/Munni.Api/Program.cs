@@ -298,14 +298,7 @@ app.MapGet("/health", async (AppDbContext db, ReaderCatalogSource readerCatalogs
         inviteOnly = app.Configuration.GetValue<bool>(AdminInvitationEndpoints.InviteOnlyKey),
     },
 })).AllowAnonymous();
-// readiness: does this API reach its database. Docker and the apps ask /health, which must not fail with it
-app.MapGet("/health/ready", async (DatabaseReadiness readiness, CancellationToken ct) =>
-{
-    var database = await readiness.AnswersAsync(ct);
-    return Results.Json(
-        new { status = database ? "ok" : "unready", build = Environment.GetEnvironmentVariable("BUILD_NUMBER") ?? "dev", database },
-        statusCode: database ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable);
-}).AllowAnonymous();
+app.MapReadiness();
 app.MapSync();
 app.MapDevices();
 app.MapInvitations();

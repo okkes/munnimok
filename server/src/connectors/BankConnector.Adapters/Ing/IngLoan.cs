@@ -80,12 +80,16 @@ internal static class IngLoan
 
     private static Money? Amount(JsonElement stated, string currency)
     {
-        var value = stated.Child("value");
-        var minor = value.Decimal() is { } number
-            ? MoneyParser.ToMinor(number, MoneyUnit.MajorDecimal)
-            : value.Text() is { } text ? MoneyParser.ToMinor(text, MoneyUnit.MajorString, "loan amount") : 0;
+        var minor = Minor(stated.Child("value"));
 
         return minor == 0 ? null : new Money(Math.Abs(minor), stated.Text("currency")?.ToUpperInvariant() ?? currency);
+    }
+
+    private static long Minor(JsonElement value)
+    {
+        if (value.Decimal() is { } number) return MoneyParser.ToMinor(number, MoneyUnit.MajorDecimal);
+
+        return value.Text() is { } text ? MoneyParser.ToMinor(text, MoneyUnit.MajorString, "loan amount") : 0;
     }
 
     private static DateOnly? Day(string? stated)

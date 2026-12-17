@@ -12,8 +12,8 @@ public sealed record InvitationRequest(string Token, string Email);
 /// <summary>Whether the link can still be used, and the providers this environment offers (Logto's connector targets).</summary>
 public sealed record InvitationLook(bool Open, IReadOnlyList<string> Ways);
 
-// #779: with sign-up closed Logto makes an account from the link itself only, and then asks for a username and a password;
-// Google or Apple match an account that exists already, by its address. So the account of somebody who picks a provider
+// #779: with sign-up closed Logto makes an account from the link itself only, and then asks for a username and a password,
+// while Google or Apple match an account that exists already, by its address. So the account of somebody who picks a provider
 // is made here first. The link stays good until the first sign-in: a person who took another Google account can try again
 public static class InvitationEndpoints
 {
