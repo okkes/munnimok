@@ -7,7 +7,7 @@ import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { logActivity } from '@/application/activity';
 import { useLoanStatuses } from '@/application/debts';
-import { loanOverpaidOf, overpaidByPayment } from '@/application/loanBalance';
+import { cameBackInFull, loanOverpaidOf, overpaidByPayment } from '@/application/loanBalance';
 import { useSpaceHistoryTransactions } from '@/application/transactions';
 import { localToday } from '@/application/recurring';
 import { estimatePaymentPlan, hasNoFixedPayment, paymentsPerYear, projectPayoff } from '@/domain/debts';
@@ -54,7 +54,7 @@ export function DebtDetailScreen() {
       .filter((tx) => {
         if (tx.deleted !== 0) return false;
         if (tx.accountId === account.id) return true;
-        if (tx.linkedAccountId === account.id) return !tx.transferPeerId;
+        if (tx.linkedAccountId === account.id) return !tx.transferPeerId && !cameBackInFull(tx);
         return !!account.merchantKey && tx.txType === 'debtPayment' && merchantKey(tx.merchant) === account.merchantKey;
       })
       .sort((a, b) => b.date.localeCompare(a.date))

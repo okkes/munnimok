@@ -1,12 +1,13 @@
 import { autoSubFor, stampMovementSub } from '@/domain/categories';
 import { mirrorTxId } from '@/domain/feedIds';
 import { accountStamp, movementCatFor } from '@/domain/txType';
+import { remainingCents } from '@/domain/reimbursement';
 import { isLiability } from '@/features/accounts/accountTypes';
 import { countsTowardLoan } from './loanBalance';
 import { asSpaceAccount } from '@/db/joined';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import type { AccountRow } from '@/db/types';
+import type { AccountRow, TransactionRow } from '@/db/types';
 
 // mint-on-link: linking a MANUAL account as counterparty mints the mirror row on it; its lifecycle carries the balance.
 // Bank-fed counterparts mint nothing: their real row arrives and the pair matcher links it. The mirror id is
@@ -33,6 +34,17 @@ async function mintableCounter(store: StorageBackend, accountId: string | undefi
 
 const balanceMoves = (account: AccountRow, source: MirrorSource): boolean =>
   !isLiability(account.type) || countsTowardLoan(account, source);
+
+/** #775: a loan payment that came back in full paid nothing off, so munni keeps no leg of its own for it. Savings and
+ *  the like keep theirs: whoever paid it back, the money still stands on that account */
+export async function loanLetsGo(
+  store: StorageBackend,
+  linkedAccountId: string | undefined,
+  tx: Pick<TransactionRow, 'amountCents' | 'reimbursements'>,
+): Promise<boolean> {
+  if (!linkedAccountId || tx.amountCents >= 0 || remainingCents(tx) > 0) return false;
+  return accountStamp((await store.get('account', linkedAccountId))?.type) === 'debtPayment';
+}
 
 async function planResizeStep(
   store: StorageBackend,

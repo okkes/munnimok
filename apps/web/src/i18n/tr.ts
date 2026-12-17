@@ -301,6 +301,8 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'tx.unpair': 'Eşleşmeyi kaldır',
   'tx.awaitingCounterpart': 'Karşı işlem bekleniyor',
   'tx.createCounterpart': '{name} hesabına eşleşen işlemi oluştur',
+  'tx.paidBackLetGo': 'Bu ödeme tamamen geri geldi, bu yüzden {name} artık bunu saymıyor.',
+  'tx.paidBackCounted': 'Bu ödeme tamamen geri geldi ama {name} bunu hâlâ sayıyor. Oradan kaldır',
   'tx.counterNoMatch': 'Bu alanda henüz başka hesap yok.',
   'tx.counterDetach': 'Karşı hesabı kaldır',
   'mina.start': 'Tura başla',

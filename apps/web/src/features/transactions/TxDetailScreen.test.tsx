@@ -2068,6 +2068,38 @@ describe('detail sections customize (user request)', () => {
     db.close();
   }, 20_000);
 
+  it('#775: a loan payment that came back in full says the loan still counts it, and takes it off in one tap', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(db), new HlcClock('paidback'), { trackOutbox: false });
+    await seedRepo.upsert('account', DEMO_SPACE_ID, 'ln775', {
+      name: 'Later betalen', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -6_000,
+    });
+    const row = { date: '2026-07-20', currency: 'EUR', needsReview: 0 as const };
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'in775', {
+      ...row, accountId: 'demo_main', amountCents: 4_000, merchant: 'Money back', catId: 'reimbursed',
+    });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'out775', {
+      ...row, accountId: 'demo_main', amountCents: -4_000, merchant: 'Later betalen', catId: 'loanRepayment',
+      linkedAccountId: 'ln775', transferPeerId: mirrorTxId('out775'), reimbursements: [{ txId: 'in775', amountCents: 4_000 }],
+    });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, mirrorTxId('out775'), {
+      ...row, accountId: 'ln775', amountCents: 4_000, merchant: 'Later betalen', catId: 'loanRepayment',
+      linkedAccountId: 'demo_main', transferPeerId: 'out775',
+    });
+    cleanup();
+    renderApp('/transactions/out775');
+    fireEvent.click(await screen.findByTestId('tx-detail-paid-back-counted'));
+    await screen.findByTestId('tx-detail-paid-back');
+    await waitFor(async () => {
+      expect((await db.transactions.get(mirrorTxId('out775')))?.deleted).toBe(1);
+      expect((await db.accounts.get('ln775'))?.balanceCents).toBe(-10_000);
+    }, { timeout: 5000 });
+    db.close();
+  }, 20_000);
+
   it('#237: unlinking the cash wallet asks, then resets the story and removes its leg', async () => {
     renderApp('/home');
     await screen.findByTestId('screen-home');

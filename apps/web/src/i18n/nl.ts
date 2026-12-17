@@ -301,6 +301,8 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'tx.unpair': 'Koppeling losmaken',
   'tx.awaitingCounterpart': 'Wacht op de tegenboeking',
   'tx.createCounterpart': 'Maak de tegenboeking aan op {name}',
+  'tx.paidBackLetGo': 'Deze betaling is helemaal terugbetaald, dus {name} telt die niet meer mee.',
+  'tx.paidBackCounted': 'Deze betaling is helemaal terugbetaald, maar {name} telt die nog mee. Haal die eraf',
   'tx.counterNoMatch': 'Nog geen andere rekeningen in deze ruimte.',
   'tx.counterDetach': 'Tegenrekening verwijderen',
   'mina.start': 'Start de rondleiding',
