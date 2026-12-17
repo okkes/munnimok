@@ -21,6 +21,7 @@ import { wheelToHorizontal } from '@/lib/wheelScroll';
 import { SHEET_OWNS_KEYBOARD, Sheet } from '@/ui/Sheet';
 import { Button } from '@/ui/Button';
 import { useEvicted } from './evicted';
+import { StoreNotices } from './StoreNotices';
 import { UnsavedNotice } from './UnsavedNotice';
 import { MinaTutorial } from '@/features/mina/MinaTutorial';
 import { Icon } from '@/ui/Icon';
@@ -287,6 +288,7 @@ export function AppLayout() {
             <MobileTabBar pathname={pathname} hidden={hideNav || keyboardOpen} />
             <EvictedNotice />
             <UnsavedNotice />
+            <StoreNotices />
             <RecurringReminders />
             <StoreKeepAlive />
             <AccountSettingsSync />

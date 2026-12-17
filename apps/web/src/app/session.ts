@@ -57,6 +57,12 @@ function userStoreKey(sub: string): string {
   return key;
 }
 
+/** from a screen that stands in place of the app: no route is left there to send the person on */
+export function signOutToLogin(): void {
+  useSession.getState().logout();
+  globalThis.location.assign('/#/login');
+}
+
 interface SessionState {
   identity: Identity | null;
   login: (identity: Identity) => void;

@@ -288,6 +288,48 @@ describe('§5 niceties seam', () => {
     expect(await shareNativeFile('x.csv', 'a;b')).toBe('failed');
   });
 
+  it('a file in pieces: the first one starts it anew, the phone’s own save window decides, and the app’s copy goes', async () => {
+    setCapacitor(undefined);
+    const { nativeFile } = await import('./platform');
+    expect(nativeFile('b.munni')).toBeNull();
+
+    const written: string[] = [];
+    const Filesystem = {
+      writeFile: vi.fn(async ({ data }: { data: string }) => {
+        written.splice(0, written.length, data);
+        return { uri: 'file:///cache/b.munni' };
+      }),
+      appendFile: vi.fn(async ({ data }: { data: string }) => void written.push(data)),
+      deleteFile: vi.fn(async () => {}),
+    };
+    const saveAs = vi.fn(async () => ({ saved: true }));
+    const share = vi.fn(async () => ({}));
+    setCapacitor({ isNativePlatform: () => true, Plugins: { Filesystem, StoreGuard: { saveAs }, Share: { share } } });
+    const file = nativeFile('b.munni')!;
+    expect(await file.deliver()).toBe('failed');
+    await file.write(new Uint8Array([1, 2]));
+    await file.write(new Uint8Array([3]));
+    expect(written.map((data) => atob(data))).toEqual(['\u0001\u0002', '\u0003']);
+
+    // Android: a place the person picks
+    expect(await file.deliver()).toBe('shared');
+    expect(saveAs).toHaveBeenCalledWith({ uri: 'file:///cache/b.munni', name: 'b.munni' });
+    expect(share).not.toHaveBeenCalled();
+    saveAs.mockResolvedValue({ saved: false });
+    expect(await file.deliver()).toBe('dismissed');
+    saveAs.mockRejectedValue(new Error('no space left'));
+    expect(await file.deliver()).toBe('failed');
+    await file.drop();
+    expect(Filesystem.deleteFile).toHaveBeenCalledWith({ path: 'b.munni', directory: 'CACHE' });
+
+    // iOS: its share sheet has "Save to Files"
+    setCapacitor({ isNativePlatform: () => true, Plugins: { Filesystem, Share: { share } } });
+    expect(await file.deliver()).toBe('shared');
+    expect(share).toHaveBeenCalledWith(expect.objectContaining({ files: ['file:///cache/b.munni'] }));
+    share.mockRejectedValue(new Error('Share canceled'));
+    expect(await file.deliver()).toBe('dismissed');
+  });
+
   it('notification taps hand the PARSED payload to the bridge', async () => {
     const listeners: Record<string, (data: never) => void> = {};
     setCapacitor({

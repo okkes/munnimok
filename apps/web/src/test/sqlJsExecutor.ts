@@ -1,6 +1,6 @@
 import initSqlJs from 'sql.js';
 import type { Database } from 'sql.js';
-import type { SqlExecutor } from '@/db/sqlBackend';
+import type { SqlExecutor } from '@/db/sqlDocuments';
 
 // the encrypted store's SQL, run by sql.js: on a phone the executor is SQLCipher
 
@@ -38,9 +38,6 @@ export function sqlJsExecutor(db: Database): SqlExecutor {
       }
     },
     async close() {
-      db.close();
-    },
-    async destroy() {
       db.close();
     },
   };

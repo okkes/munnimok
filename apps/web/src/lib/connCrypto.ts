@@ -2,22 +2,9 @@
 // the server stores public keys, wraps and ciphertext, none of which it can open; keys are JWK strings
 // on this device they get the store tokens' own protection level: the E2EE property protects the SERVER
 
-const subtle = globalThis.crypto.subtle;
+import { fromB64, toB64 } from './base64';
 
-const toB64 = (buf: ArrayBuffer | Uint8Array): string => {
-  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
-  let s = '';
-  for (const b of bytes) s += String.fromCodePoint(b);
-  return btoa(s);
-};
-// TS 5.7 types Uint8Array over ArrayBufferLike; WebCrypto wants a plain
-// ArrayBuffer-backed view — construct one explicitly
-const fromB64 = (b64: string): Uint8Array<ArrayBuffer> => {
-  const raw = atob(b64);
-  const bytes = new Uint8Array(new ArrayBuffer(raw.length));
-  for (let i = 0; i < raw.length; i++) bytes[i] = raw.codePointAt(i)!;
-  return bytes;
-};
+const subtle = globalThis.crypto.subtle;
 
 export interface DeviceKeys {
   publicJwk: string;

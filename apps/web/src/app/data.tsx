@@ -1,11 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Span } from '@sentry/react';
 import { LOCALES, useLang } from '@/i18n';
 import { Icon } from '@/ui/Icon';
-import { identityDbName } from '@/db/schema';
 import type { StorageBackend } from '@/db/backend';
-import { destroyStorage, dropFallbackCopy, openStorageBackend, storeStateText } from '@/db/openStore';
+import { destroyStorage, openStorageBackend, storeProven } from '@/db/openStore';
+import type { StoreUse } from '@/db/openStore';
+import { StoreTrouble } from '@/db/storeFaults';
 import { Repo } from '@/db/repo';
 import { setPredictionCountry } from '@/domain/predictCategory';
 import { forgetDeviceId, getClock, getDeviceId } from '@/db/device';
@@ -20,17 +21,22 @@ import { clearSwSession, jwtExpiryMs, mirrorSessionForSw } from '@/lib/swBridge'
 import { measure, tagSpacePeriod } from '@/lib/perf';
 import { loadCode } from '@/lib/codeLoad';
 import { reportError } from '@/lib/report';
-import { ensurePersistentStorage } from '@/lib/platform';
+import { bundledWebBuild, ensurePersistentStorage } from '@/lib/platform';
 import { disablePush } from '@/lib/push';
-import { authWaits, getAccessToken, oidcSignIn, waitForAuthReady } from './authToken';
-import { BOOT_STEPS, bootMovement, bootStepText, useBootStep } from './bootStep';
-import { LOGTO_WIPE_KEY, clearStaleLogtoState } from '@/lib/authState';
+import { getAccessToken, oidcSignIn, waitForAuthReady } from './authToken';
+import { BOOT_STEPS, bootMovement, useBootStep } from './bootStep';
+import type { BootStep, BootWork } from './bootStep';
+import { REHEAL_KEY, connectTuning, diagnoseText } from './diagnose';
+import { identityStore } from './identityStore';
+import { usePhoneFull } from './StoreNotices';
+import { StoreTroubleScreen } from './StoreTroubleScreen';
+import { clearStaleLogtoState } from '@/lib/authState';
 import { clearQueryCache } from '@/db/useQuery';
 import { forgetNavCache } from '@/features/navigation/navCache';
 import { adoptedStoreKeys } from '@/features/auth/offlineProfiles';
 import { markDeviceDisconnected } from '@/features/auth/deviceDisconnected';
 import { watchDeviceStanding } from './deviceStanding';
-import { identityKey, useSession } from './session';
+import { identityKey, signOutToLogin, useSession } from './session';
 import type { Identity } from './session';
 import { useEvicted } from './evicted';
 import { followTrigger } from '@/application/followTrigger';
@@ -338,10 +344,21 @@ export function DataProvider({ children }: { children: ReactNode }) {
   } | null>(null);
   const [failedAttempts, setFailedAttempts] = useState(0);
   const [connectError, setConnectError] = useState<string | null>(null);
+  // #739: a phone's database that would not open, and the start that comes after it
+  const [trouble, setTrouble] = useState<StoreTrouble | null>(null);
+  const [starts, setStarts] = useState(0);
+  const beforeStart = useRef<(() => Promise<void>) | undefined>(undefined);
+  const startAgain = useCallback((first?: () => Promise<void>) => {
+    beforeStart.current = first;
+    // a locked phone is asked every few seconds: its screen stays up until there is an answer
+    setTrouble((was) => (was?.reason === 'locked' ? was : null));
+    setStarts((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     if (!identity) {
       setState(null);
+      setTrouble(null);
       clearSwSession();
       return;
     }
@@ -368,17 +385,30 @@ export function DataProvider({ children }: { children: ReactNode }) {
     // boot span (docs/observability.md): store open to first screen; identity kind and space count ride along, never an id
     void measure('app.boot', async (boot) => {
       boot.setAttribute('boot.identity', identity.kind);
-      // the backend is chosen here: Dexie, or SQLCipher with the native dev flag (openStore.ts)
-      const dbName = identityDbName(identityKey(identity));
-      const onReturn = (done: number, total: number) => {
-        if (!cancelled) useBootStep.getState().set({ step: 'opening', moved: { done, total } });
+      const { name: dbName, use } = identityStore(identity);
+      const onWork = (work: BootWork) => {
+        if (cancelled) return;
+        // there is something to see for a while: the reason the last start gave makes way for it
+        setTrouble(null);
+        useBootStep.getState().set({ step: 'opening', work });
       };
-      const store = await measure('app.boot.open', () => openStorageBackend(dbName, { syncs: identity.kind === 'user', onReturn }), undefined, { parent: boot });
+      // the screens read a database that gives nothing more: they go, and the next open puts it right
+      const onDamage = () => {
+        if (cancelled) return;
+        setState(null);
+        startAgain();
+      };
+      const onFull = () => usePhoneFull.getState().set(true);
+      const first = beforeStart.current;
+      beforeStart.current = undefined;
+      await first?.();
+      const store = await measure('app.boot.open', () => openStorageBackend(dbName, { use, build: bundledWebBuild(), onWork, onDamage, onFull }), undefined, { parent: boot });
       if (cancelled) {
         store.close();
         boot.setAttribute('boot.cancelled', true);
         return;
       }
+      setTrouble(null);
       openedStore = store;
       liveStore = store;
       const syncing = identity.kind === 'user';
@@ -408,8 +438,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         syncEngine.onStatus((status) => {
           if (status === 'idle' && syncEngine.lastRoundOk()) {
             follow?.open();
-            // #739: a whole round ended on this store — only now is the copy it came from no longer needed
-            dropFallback(dbName);
+            // #739: a whole round ended on this store — only now is the one it took the place of no longer needed
+            proven(dbName, use);
           }
           onEngineStatus(status, store, upkeep);
         });
@@ -457,10 +487,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
       if (!spaceId && !(await minaOwnsFirstRun(store))) throw new Error('no space available after seed');
       if (!cancelled) setState({ store, repo, spaceId: spaceId ?? '', engine, access });
       // an identity that never syncs has no round to wait for: its store has proven itself by starting the app
-      if (!cancelled && !engine) dropFallback(dbName);
+      if (!cancelled && !engine) proven(dbName, use);
     }).catch((err) => {
       // StrictMode double-mount closes the first db mid-seed — expected
-      if (!cancelled) throw err;
+      if (cancelled) return;
+      if (!(err instanceof StoreTrouble)) throw err;
+      setTrouble(err);
     });
     return () => {
       cancelled = true;
@@ -471,7 +503,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       openedStore?.close();
       if (liveStore === openedStore) liveStore = null;
     };
-  }, [identity]);
+  }, [identity, starts, startAgain]);
 
   const setActiveSpace = useCallback(
     async (spaceId: string) => {
@@ -499,6 +531,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const value = useMemo(() => (state ? { ...state, setActiveSpace } : null), [state, setActiveSpace]);
 
   if (!identity) return null;
+  if (trouble && !value) return <StoreTroubleScreen trouble={trouble} identity={identity} again={startAgain} />;
   if (!value) return <ConnectingScreen failedAttempts={failedAttempts} errorDetail={connectError} />;
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }
@@ -529,11 +562,6 @@ async function mirrorSpaceLinks(store: StorageBackend, repo: Repo): Promise<void
 
 // the connecting screen names a broken API/proxy after repeated failed rounds
 // (a config error, not a loading state) and offers a way out
-const REHEAL_KEY = 'munni_auth_reheal';
-
-/** how long the connecting screen stays calm, and how long its diagnosis waits for the server (a test seam) */
-export const connectTuning = { patienceMs: 20_000, probeMs: 10_000 };
-
 const STEP_LABEL = {
   opening: 'sync.step.opening',
   signin: 'sync.step.signin',
@@ -548,6 +576,11 @@ const NOW_LABEL = {
   spaces: 'sync.now.spaces',
 } as const;
 
+function nowLabel(at: BootStep) {
+  if (at.step !== 'opening' || !at.work) return NOW_LABEL[at.step];
+  return at.work.work === 'move' ? 'sync.now.moving' : 'sync.now.repairing';
+}
+
 /** one plain line and how far it is; the steps stand beside a warning only, where they say what it waits for (#741) */
 function BootNow() {
   const { t, lang } = useLang();
@@ -555,10 +588,10 @@ function BootNow() {
   const counts: string[] = [];
   if (at.step === 'spaces' && at.total > 0) counts.push(t('sync.now.ofSpaces', { done: at.done, total: at.total }));
   if (at.step === 'spaces' && at.changes > 0) counts.push(t('sync.now.items', { count: at.changes.toLocaleString(LOCALES[lang]) }));
-  if (at.step === 'opening' && at.moved) counts.push(t('sync.step.count', { done: at.moved.done, total: at.moved.total }));
+  if (at.step === 'opening' && at.work && at.work.total > 0) counts.push(t('sync.step.count', { done: at.work.done, total: at.work.total }));
   return (
     <div className="max-w-[280px] text-center" data-testid="connect-now" data-step={at.step}>
-      <p className="text-[15px] font-medium text-ink-2">{t(NOW_LABEL[at.step])}</p>
+      <p className="text-[15px] font-medium text-ink-2">{t(nowLabel(at))}</p>
       {counts.length > 0 && <p className="m-num mt-1 text-[12px] text-ink-3">{counts.join(' · ')}</p>}
     </div>
   );
@@ -590,12 +623,11 @@ function BootSteps() {
 
 function ConnectingScreen({ failedAttempts = 0, errorDetail }: { failedAttempts?: number; errorDetail?: string | null }) {
   const { t } = useLang();
-  const logout = useSession((s) => s.logout);
   const identity = useSession((s) => s.identity);
   const signOut = () => {
     // this screen means the server is out of reach or refuses: only the device can let go of its notifications
     if (identity?.kind === 'user') void disablePush({ server: false }).catch(() => undefined);
-    logout();
+    signOutToLogin();
   };
   // self-heal (iOS 401): a signed-in user with 401s and no mintable token lost the client Logto keys
   // while the IdP cookie lives; a silent re-sign-in re-mints them. Capped per tab so a dead IdP session cannot loop
@@ -640,62 +672,7 @@ function ConnectingScreen({ failedAttempts = 0, errorDetail }: { failedAttempts?
   const exits = unreachable || waiting;
   // the stuck platform is iOS-only, where DevTools are out of reach: a built-in probe produces a copyable report
   const [report, setReport] = useState<string | null>(null);
-  const diagnose = async () => {
-    // key suffixes only, never values: tells "exchange never persisted" from "refresh gone" from "signInSession stranded"
-    const logtoSuffixes = (store: Storage) => {
-      const names = Object.keys(store)
-        .filter((k) => k.startsWith('logto:'))
-        .map((k) => k.split(':').pop() ?? '');
-      return names.join(',') || '-';
-    };
-    const lines = [
-      `build: v${__APP_VERSION__} (${String(__BUILD_NUMBER__)})`,
-      `ua: ${navigator.userAgent}`,
-      `standalone: ${window.matchMedia?.('(display-mode: standalone)')?.matches ?? false}`,
-      `online: ${navigator.onLine}`,
-      `sw: ${navigator.serviceWorker?.controller ? 'controlling' : 'none'}`,
-      `session: ${identity?.kind ?? 'absent'}`,
-      `logtoKeys: ${Object.keys(localStorage).filter((k) => k.startsWith('logto:')).length}`,
-      `logtoLs: ${logtoSuffixes(localStorage)}`,
-      `logtoSs: ${logtoSuffixes(sessionStorage)}`,
-      `lsKeys: ${Object.keys(localStorage).length} ssKeys: ${Object.keys(sessionStorage).length}`,
-      `lastLogtoWipe: ${localStorage.getItem(LOGTO_WIPE_KEY) ?? '-'}`,
-      `rehealAttempts: ${sessionStorage.getItem(REHEAL_KEY) ?? '0'}`,
-      `lastError: ${errorDetail ?? '-'}`,
-      `waitingAt: ${bootStepText(useBootStep.getState().at)}`,
-      `store: ${identity ? storeStateText(identityDbName(identityKey(identity))) : '-'}`,
-      `restore: ${authWaits().restore} tokenMint: ${authWaits().mint}`,
-    ];
-    try {
-      localStorage.setItem('munni_probe', '1');
-      const ok = localStorage.getItem('munni_probe') === '1';
-      localStorage.removeItem('munni_probe');
-      lines.push(`lsWrite: ${ok}`);
-    } catch (err) {
-      const detail = err instanceof Error ? err.name : String(err);
-      lines.push(`lsWrite threw: ${detail}`);
-    }
-    // the definitive probe: can the auth SDK mint a token at all? (iOS field report: logtoKeys 0, client auth storage evicted)
-    try {
-      const token = await getAccessToken();
-      const state = token ? `present (${token.length} chars)` : 'ABSENT';
-      lines.push(`accessToken: ${state}`);
-    } catch (err) {
-      const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-      lines.push(`accessToken threw: ${detail}`);
-    }
-    try {
-      const { apiFetch } = await import('@/lib/api');
-      // a server that never answers is a finding too: the report does not wait for it
-      const res = await Promise.race([apiFetch('/me'), new Promise<null>((resolve) => setTimeout(() => resolve(null), connectTuning.probeMs))]);
-      if (res) lines.push(`GET /me: ${res.status}`, `www-authenticate: ${res.headers.get('www-authenticate') ?? '-'}`);
-      else lines.push(`GET /me: no answer in ${connectTuning.probeMs / 1000} s`);
-    } catch (err) {
-      const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-      lines.push(`GET /me threw: ${detail}`);
-    }
-    setReport(lines.join('\n'));
-  };
+  const diagnose = async () => setReport(await diagnoseText(identity, errorDetail));
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 text-ink-3" data-testid="data-loading">
       {slow && (
@@ -767,9 +744,9 @@ export function SpaceLens({ spaceId, children }: Readonly<{ spaceId: string; chi
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }
 
-/** a fallback copy that will not go is reported and tried again after the next round: the app runs on either way */
-function dropFallback(dbName: string): void {
-  void dropFallbackCopy(dbName).catch((err: unknown) => reportError('store-return', err));
+/** what will not go is reported and tried again after the next round: the app runs on either way */
+function proven(dbName: string, use: StoreUse): void {
+  void storeProven(dbName, use).catch((err: unknown) => reportError('store-return', err));
 }
 
 // one module-level listener; the identity it wipes follows the active DataProvider
@@ -813,7 +790,7 @@ export async function destroyIdentityData(identity: Identity): Promise<void> {
   liveStore?.close();
   liveStore = null;
   clearQueryCache();
-  await destroyStorage(identityDbName(identityKey(identity)));
+  await destroyStorage(identityStore(identity).name);
   // the Logto client state of a dead account is dead too
   clearStaleLogtoState('identity wiped');
   // #298: the identity's lock config dies with it — a later signup on
