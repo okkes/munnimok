@@ -15,7 +15,12 @@ import { Sheet } from '@/ui/Sheet';
 import { callbackUri } from './logto';
 import { useStartSignIn } from './startSignIn';
 import { clearDeviceDisconnected, wasDeviceDisconnected } from './deviceDisconnected';
-import { addOfflineProfile, listOfflineProfiles } from './offlineProfiles';
+import { addFilledProfile, addOfflineProfile, listOfflineProfiles } from './offlineProfiles';
+import type { OfflineProfile } from './offlineProfiles';
+import type { OpenedBackup, Progress } from '@/application/backupFile';
+import { replaceStore } from '@/db/openStore';
+import { RestoreSheet } from '@/features/settings/RestoreSheet';
+import { bundledWebBuild } from '@/lib/platform';
 import { MINA_EXPR } from '@/features/mina/assets';
 
 // Mina's fullscreen heads-up before a SECOND offline profile: profiles are separate worlds, spaces inside one split
@@ -236,9 +241,16 @@ export function LoginScreen() {
   const [profilesAsk, setProfilesAsk] = useState(false);
   const profiles = listOfflineProfiles();
 
+  const [restoring, setRestoring] = useState(false);
+  // a step on top of the profiles closes alone
+  const onTop = useRef(false);
+  onTop.current = restoring || profilesAsk;
+
   useEffect(() => {
     if (!offlineView) return;
-    const onPop = () => setOfflineView((v) => (v === 'profiles' ? 'intro' : null));
+    const onPop = () => {
+      if (!onTop.current) setOfflineView((v) => (v === 'profiles' ? 'intro' : null));
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, [offlineView]);
@@ -259,9 +271,16 @@ export function LoginScreen() {
     void navigate({ to: '/home' });
   };
 
-  const enterOffline = (profileId: string) => {
+  const enterOffline = (profileId: string, replace = false) => {
     login({ kind: 'offline', profileId });
-    void navigate({ to: '/home' });
+    void navigate({ to: '/home', replace });
+  };
+
+  const restored = useRef<OfflineProfile | null>(null);
+  const restore = async (backup: OpenedBackup, onProgress: Progress) => {
+    restored.current = await addFilledProfile(backup.head.name, backup.head.picture, (name) =>
+      replaceStore(name, { use: 'own', build: bundledWebBuild() }, (store) => backup.fill(store, onProgress)),
+    );
   };
 
   const createOffline = () => {
@@ -408,7 +427,18 @@ export function LoginScreen() {
               {t(profiles.length ? 'offline.addAnother' : 'offline.addProfile')}
             </Button>
           </div>
+          <Button variant="ghost" className="mt-3 w-full" data-testid="offline-restore" onClick={() => setRestoring(true)}>
+            <Icon name="file-lock-outline" size={17} />
+            {t('backup.restoreFrom')}
+          </Button>
         </div>
+        <RestoreSheet
+          open={restoring}
+          onClose={() => setRestoring(false)}
+          restore={restore}
+          // the sheet's own step makes way for the app
+          onRestored={() => restored.current && enterOffline(restored.current.id, true)}
+        />
         {profilesAsk && <ProfilesInterstitial onContinue={confirmSecondProfile} onBack={() => setProfilesAsk(false)} />}
       </div>
     );
