@@ -19,9 +19,12 @@ beforeEach(async () => {
   }
 });
 
-/** DatabaseClosedError after unmount is teardown noise and swallowed; any other rejection is rethrown so vitest fails */
-const isTeardownNoise = (reason: unknown): boolean =>
-  (reason as { name?: string } | undefined)?.name === 'DatabaseClosedError';
+/** a write under way when the app unmounts finds its database closed: teardown noise, on either store (main.tsx leaves
+ *  both out of the crash reports); any other rejection is rethrown so vitest fails */
+const isTeardownNoise = (reason: unknown): boolean => {
+  const { name, message } = (reason ?? {}) as { name?: string; message?: string };
+  return name === 'DatabaseClosedError' || /No available connection for database munni_/.test(message ?? '');
+};
 
 // the app tsconfig has no node types — structural access is enough here
 const proc = (globalThis as { process?: { on(event: 'unhandledRejection', listener: (reason: unknown) => void): unknown } })

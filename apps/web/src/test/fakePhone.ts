@@ -130,7 +130,8 @@ export class FakePhone {
 
   private connection(name: string): Database {
     const db = this.open.get(name);
-    if (!db) throw new Error(`no connection to ${name}`);
+    // the plugin's own words: the crash reports leave them out by these (main.tsx)
+    if (!db) throw new Error(`No available connection for database ${name}`);
     return db;
   }
 
