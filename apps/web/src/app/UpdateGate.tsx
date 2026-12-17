@@ -50,7 +50,7 @@ export function UpdateGate() {
   if (busy) label = t('update.reloading');
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-bg px-6 text-center" data-testid="update-gate" role="alertdialog" aria-modal="true">
+    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-bg px-window text-center" data-testid="update-gate" role="alertdialog" aria-modal="true">
       <Icon name="cloud-alert-outline" size={44} color="var(--m-accent)" />
       <div className="m-h3 text-ink">{t('update.gateTitle')}</div>
       <p className="max-w-[320px] text-[13px] leading-relaxed text-ink-3" data-testid="update-gate-note">

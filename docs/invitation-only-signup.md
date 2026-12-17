@@ -17,8 +17,17 @@
 - **Admin portal:** an Invitations page — type an e-mail, copy the link, see the active ones, revoke. **Nobody mails the link:** the operator hands it over (WhatsApp, e-mail); there is no mailer in the platform.
 - **App:** `/invite` is a universal link and a public route; the page shows "Continue as <e-mail>" and sends `signIn({ extraParams: { one_time_token, login_hint } })` **on a tap only** (a mail gateway running JavaScript would burn the single-use token). Logto then asks the invitee for a username and a password on its own "complete profile" screens (the tenant is a username tenant), and from there on every configured method works: Google and Apple link on the matching e-mail, e-mail + password works at once. The login screen says "Sign-up is by invitation here" when the capability is on.
 
+## Choosing the way in (2026-12-17, #779)
+
+An invitee who wanted Google had to make a username and a password first: the one-time token is the only thing that registers somebody while registration is closed, and it asks what a username tenant asks. Now:
+
+- `/invite` asks `POST /invitations/look {token, email}` whether the link is still good and which providers the tenant has. The question spends nothing.
+- Picking a provider calls `POST /invitations/account`: with an open token the API makes the Logto user for that address (marked `customData.munniInvited`), and the app starts `directSignIn`. Automatic account linking joins the provider to it by the verified address; `socialSignIn.skipRequiredIdentifiers` (Bootstrap) keeps Logto from asking a username after it.
+- The token is **not** spent by that choice, so a person who took another account can try again or take the password way. The API ends it when it sees the person for the first time (`InvitationCloser`); a person who had a sign-in already ends it at once. Revoking the invitation removes an account that was made and never used.
+- Walked through on 2026-12-17 with Logto 1.47 and a made-up provider: matching address → straight into onboarding; another address → `access_denied user.identity_not_exist`, no account, back on the invitation.
+
 ## Caveats
 
-- Apple's "Hide My Email" relay address and a Google account on another address do not auto-link; the invitee signs in with the username + password Logto asked for, then links the social identity in the account center.
+- Apple's "Hide My Email" relay address and a Google account on another address do not match the invitation; the invitee shares the address with Apple, picks the right account, or takes the username and password.
 - Turning the flag off reopens registration but leaves the Management role in place.
 - On iOS the magic link must be tapped (a universal link from a tap, not a redirect).

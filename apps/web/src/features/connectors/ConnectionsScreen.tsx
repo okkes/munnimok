@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useReducer, useState } from 'react';
 import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
 import { LOCALES, useLang } from '@/i18n';
-import type { Lang, TranslationKey } from '@/i18n';
+import type { Lang } from '@/i18n';
 import type { ConnectorConnRow } from '@/db/types';
 import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
@@ -40,12 +40,15 @@ import { usePendingLogins } from './pendingLogins';
 import type { PendingLogin } from './pendingLogins';
 import { ConnectionSheet } from './ConnectionSheet';
 import { JoinAccountSheet } from './JoinAccountSheet';
-import { fmtDay, olderAfter, olderLine, rangeLine } from './ConnectionReceiptsScreen';
+import { rangeLine } from './ConnectionReceiptsScreen';
 import { RESULT_TTL_MS, resultStillFresh, useSyncActivity } from './syncActivity';
+import type { SyncActivity } from './syncActivity';
+import { SyncLog } from './SyncLog';
+import { busyLine, fmtDay, resultLine } from './syncText';
+import type { Translate } from './syncText';
 import { ReportAsk } from './ReportAsk';
 import { ConnectionSyncCard } from './ConnectionSyncCard';
 import { olderHistoryWaits } from './connectorSync';
-import type { SyncReport } from './connectorSync';
 import { kindIcon, partyLogo, partyName } from './logos';
 import { errorKey } from './manifestForm';
 import type { BindingView, JobView, ProviderKind, ProviderManifest } from './types';
@@ -89,44 +92,18 @@ function flashIntoView(elementId: string): boolean {
   return true;
 }
 
-type Translate = ReturnType<typeof useLang>['t'];
-
-function okLine(state: SyncReport, t: Translate, lang: Lang): string {
-  let text: string;
-  if (state.transactions > 0 || state.accounts > 0) {
-    text = t('conn.syncAddedTx', { n: state.transactions });
-    if (state.accounts > 0) text += ` · ${t('conn.syncAccounts', { n: state.accounts })}`;
-  } else {
-    text = state.added > 0 ? t('conn.syncAdded', { n: state.added }) : t('conn.syncNone');
-  }
-  if (state.linked > 0) text += ` · ${t('conn.syncLinked', { n: state.linked })}`;
-  if (state.proposed > 0) text += ` · ${t('conn.syncProposed', { n: state.proposed })}`;
-  return text + olderAfter(state, t, lang);
-}
-
-const REFUSAL_KEYS: Partial<Record<SyncReport['status'], TranslationKey>> = {
-  signin: 'conn.state.signIn',
-  blocked: 'conn.state.blocked',
-  wait: 'conn.state.wait',
-  asking: 'conn.state.asking',
-};
-
-function SyncResultLine({ id, state, found, older }: Readonly<{ id: string; state: 'busy' | SyncReport; found?: number | null; older?: string }>) {
+function SyncResultLine({ id, activity }: Readonly<{ id: string; activity: SyncActivity }>) {
   const { t, lang } = useLang();
-  if (state === 'busy') {
-    let busy = found == null ? t('conn.syncBusy') : t('conn.syncFound', { n: found });
-    if (older) busy = olderLine(older, t, lang);
+  if (activity.phase === 'fetching' || !activity.report) {
     return (
       <span className="block text-[11px] text-accent-deep" data-testid={`conn-syncing-${id}`}>
-        {busy}
+        {busyLine(activity, t, lang)}
       </span>
     );
   }
-  const ok = state.status === 'ok';
-  const text = ok ? okLine(state, t, lang) : t(REFUSAL_KEYS[state.status] ?? errorKey(state.error?.code));
   return (
-    <span className={`block text-[11px] ${ok ? 'text-accent-deep' : 'text-negative'}`} data-testid={`conn-result-${id}`}>
-      {text}
+    <span className={`block text-[11px] ${activity.report.status === 'ok' ? 'text-accent-deep' : 'text-negative'}`} data-testid={`conn-result-${id}`}>
+      {resultLine(activity.report, t, lang)}
     </span>
   );
 }
@@ -238,6 +215,7 @@ export function ConnectionHub({
   const identity = useSession((s) => s.identity);
   const mySub = identity?.kind === 'user' ? identity.sub : undefined;
   const activity = useSyncActivity((s) => s.activity);
+  const [stepsOf, setStepsOf] = useState<string | null>(null);
   const finishedSyncs = Object.values(activity).filter((a) => a.phase === 'done').length;
   const reachedBy = useRelayAccountLinks(finishedSyncs);
   const attention = useQuery(store, () => readFeedAttention(store), []);
@@ -383,8 +361,7 @@ export function ConnectionHub({
 
   const stateLine = (view: ConnectionView) => {
     const running = activity[view.meta.id];
-    if (running?.phase === 'fetching') return <SyncResultLine id={view.meta.id} state="busy" found={running.found} older={running.older} />;
-    if (resultStillFresh(running)) return <SyncResultLine id={view.meta.id} state={running.report} />;
+    if (running?.phase === 'fetching' || resultStillFresh(running)) return <SyncResultLine id={view.meta.id} activity={running} />;
     const inFlight = pendingLogins[view.meta.id];
     if (inFlight) {
       const line = pendingLine(inFlight, t);
@@ -616,6 +593,13 @@ export function ConnectionHub({
             <Icon name="dots-horizontal" size={18} />
           </button>
         </div>
+        <SyncLog
+          activity={activity[view.meta.id]}
+          name={view.meta.displayName}
+          open={stepsOf === view.meta.id}
+          onOpenChange={(open) => setStepsOf(open ? view.meta.id : null)}
+          className="mt-1.5 pl-9"
+        />
         {kind === 'store' ? usedIn(view) : accountsOf(view)}
         {olderWaiting(view)}
         {reportAsk(view)}

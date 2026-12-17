@@ -122,6 +122,7 @@ export async function settleQuestion(storage: StorageBackend, connectionId: stri
 const empty = (): SyncReport => ({ status: 'error', added: 0, accounts: 0, transactions: 0, linked: 0, proposed: 0 });
 
 async function landAndMatch(storage: StorageBackend, repo: Repo, engine: SyncEngine | null | undefined, connectionId: string): Promise<Pick<SyncReport, 'linked' | 'proposed'>> {
+  useSyncActivity.getState().saving(connectionId);
   await engine?.syncAll().catch(() => undefined);
   // a bank's or registry's rows reach a space through its accounts, so every space with a shop re-reads its
   // transactions against the shop's receipts: proposals stand before the review opens
@@ -512,6 +513,7 @@ async function run(storage: StorageBackend, repo: Repo, row: ConnectorConnRow, b
     }
     const backfill = await backfillAfter(before, landed, reached, row.id);
     const at = new Date().toISOString();
+    // already here, not only at the end: an app closed during the older passes must not ask these days again
     await patchRow(storage, row.id, { state: 'active', lastSyncAt: at, lastError: undefined, backfill });
     await noteFetched(storage, repo, row.id, at);
     const older = await fetchOlder(storage, row, backfill, options, { afterRegular: true });
@@ -519,6 +521,8 @@ async function run(storage: StorageBackend, repo: Repo, row: ConnectorConnRow, b
     if (older.ended) await sessionEnded(storage, row.id);
     const counts = [...carried, ...(landed.ingested ? [landed.ingested] : []), ...older.ingested];
     const matched = await landAndMatch(storage, repo, options.engine, row.id);
+    // the person reads this stamp: written when the regular pass landed, it said "synced" minutes before the sync was over
+    await patchRow(storage, row.id, { lastSyncAt: new Date().toISOString() });
     return {
       ...empty(),
       status: 'ok',
@@ -559,7 +563,7 @@ async function syncOnce(storage: StorageBackend, repo: Repo, connectionId: strin
   const followed: SyncOptions = {
     ...options,
     onProgress: (job) => {
-      if (typeof job.progress?.found === 'number') useSyncActivity.getState().found(connectionId, job.progress.found);
+      useSyncActivity.getState().seen(connectionId, job);
       options.onProgress?.(job);
     },
   };

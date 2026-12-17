@@ -3,7 +3,13 @@ import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readSessionIdentity } from '@/app/session';
+import { writeBackup } from '@/application/backupFile';
+import { DexieBackend } from '@/db/backend';
+import { Repo } from '@/db/repo';
+import { MunniDB } from '@/db/schema';
+import { HlcClock } from '@/sync/hlc';
 import { renderApp } from '@/test/harness';
+import { setSdkError, useSdkError } from '@/test/logtoSdk';
 import { markDeviceDisconnected, wasDeviceDisconnected } from './deviceDisconnected';
 
 // Local-first law also applies to demo/offline sign-in: zero network.
@@ -21,7 +27,7 @@ vi.mock('@/app/config', async (importOriginal) => {
     localCaUrl: () => mockCaUrl.value,
   };
 });
-// signIn rejections must SHOW on the login screen: an untrusted cert killed the discovery fetch and the button looked dead
+// a sign-in that cannot start must SHOW on the login screen: an untrusted cert killed the discovery fetch and the button looked dead
 const mockSignIn = vi.fn((_options?: unknown) => Promise.resolve());
 vi.mock('@logto/react', () => ({
   Prompt: { None: 'none', Consent: 'consent', Login: 'login' },
@@ -33,7 +39,7 @@ vi.mock('@logto/react', () => ({
     getIdTokenClaims: vi.fn(async () => undefined),
     isAuthenticated: false,
     isLoading: false,
-    error: undefined,
+    error: useSdkError(),
   }),
   useHandleSignInCallback: () => ({ error: undefined, isAuthenticated: false }),
 }));
@@ -46,12 +52,13 @@ describe('LoginScreen', () => {
     vi.stubGlobal('fetch', fetchSpy);
     fetchSpy.mockClear();
     mockSignIn.mockClear();
+    setSdkError(undefined);
   });
 
   it('a sign-in that cannot start names the failure instead of dying silently (iOS cert, 2026-09-08)', async () => {
     mockLogto.value = true;
     mockCaUrl.value = 'http://ca.192-168-2-2.sslip.io/root.crt';
-    mockSignIn.mockRejectedValueOnce(new TypeError('Load failed'));
+    mockSignIn.mockImplementationOnce(async () => setSdkError(new TypeError('Load failed')));
     try {
       renderApp('/login', { signedIn: false });
       fireEvent.click(await screen.findByTestId('login-signin-btn'));
@@ -218,7 +225,64 @@ describe('LoginScreen', () => {
     fireEvent.click(profileBtn.closest('button')!);
     expect(await screen.findByTestId('screen-home')).toBeTruthy();
     await waitFor(() => expect(readSessionIdentity()).toEqual(identity));
+    // left during Mina's welcome, before there was a space: she goes on, and the form that was filled in is not asked again
+    expect(await screen.findByTestId('mina-tutorial')).toBeTruthy();
+    expect(screen.queryByTestId('screen-onboarding')).toBeNull();
   });
+});
+
+describe('a profile out of a backup file', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    vi.stubGlobal('fetch', fetchSpy);
+    fetchSpy.mockClear();
+  });
+
+  const backupFile = async (): Promise<File> => {
+    const store = new DexieBackend(new MunniDB('munni_backup_source'));
+    await new Repo(store, new HlcClock('old-phone'), { trackOutbox: false }).upsert('space', 's1', 's1', { name: 'Home', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await store.metaPut('activeSpaceId', 's1');
+    const pieces: BlobPart[] = [];
+    await writeBackup(store, { name: 'Sam' }, 'long enough', 1, async (bytes) => void pieces.push(bytes as BlobPart), () => {});
+    await store.destroy();
+    return new File(pieces, 'munni.munni');
+  };
+  const openSheet = async () => {
+    renderApp('/login', { signedIn: false });
+    fireEvent.click(await screen.findByTestId('login-offline-btn'));
+    fireEvent.click(await screen.findByTestId('offline-continue'));
+    fireEvent.click(await screen.findByTestId('offline-restore'));
+    await screen.findByTestId('restore-sheet');
+  };
+
+  it('back closes the sheet alone, not the step behind it', async () => {
+    await openSheet();
+    fireEvent.popState(window);
+    expect(screen.getByTestId('screen-offline-profiles')).toBeTruthy();
+    fireEvent.popState(window);
+    expect(await screen.findByTestId('screen-offline-intro')).toBeTruthy();
+  });
+
+  it('a wrong password makes no profile; the right one brings it back without a network call', async () => {
+    const file = await backupFile();
+    await openSheet();
+    fireEvent.click(screen.getByTestId('restore-run'));
+    expect(await screen.findByTestId('restore-blocker')).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId('restore-file'), { target: { files: [file] } });
+    fireEvent.change(screen.getByTestId('restore-password'), { target: { value: 'not it at all' } });
+    fireEvent.click(screen.getByTestId('restore-run'));
+    expect((await screen.findByTestId('restore-fault', {}, { timeout: 8_000 })).textContent).toContain('does not open this file');
+    expect(localStorage.getItem('munni_offline_profiles')).toBeNull();
+
+    fireEvent.change(screen.getByTestId('restore-password'), { target: { value: 'long enough' } });
+    fireEvent.click(screen.getByTestId('restore-run'));
+    expect(await screen.findByTestId('screen-home', {}, { timeout: 12_000 })).toBeTruthy();
+    expect((JSON.parse(localStorage.getItem('munni_offline_profiles')!) as { name: string }[]).map((p) => p.name)).toEqual(['Sam']);
+    expect(readSessionIdentity()?.kind).toBe('offline');
+    expect(fetchSpy).not.toHaveBeenCalled();
+  }, 25_000);
 });
 
 describe('the account step (user 2026-10-07)', () => {

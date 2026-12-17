@@ -41,6 +41,8 @@ services:
       Connectors__SubjectSalt: localtest-subject-salt
       # the stand-in banks and shops are offered to people here; production keeps them for the lab
       Connectors__OfferFixtures: "true"
+      # the control cockpit's health page (#571); the apps run on the host's dev servers, which a container cannot ask
+      Control__Watch: '[{"env":"local","label":"local · this computer","home":true,"services":[{"key":"web","name":"munni app","url":"http://localhost:5173","check":null},{"key":"admin","name":"Admin portal","url":"http://localhost:5175","check":null},{"key":"lab","name":"Lab","url":"http://localhost:5177","check":null},{"key":"api","name":"API","url":"http://localhost:8180","check":"http://localhost:8080/health/ready"},{"key":"connector","name":"Connector control plane","url":"http://localhost:8187","check":"http://connector:8080/v1/health/ready","agents":0},{"key":"logto","name":"Logto","url":"http://localhost:3001","check":"http://logto:3001/oidc/.well-known/openid-configuration"},{"key":"logtoAdmin","name":"Logto console","url":"http://localhost:3002","check":"http://logto:3002/"}]},{"env":null,"label":"shared","home":false,"services":[{"key":"pgadmin","name":"pgAdmin","url":"http://localhost:8183","check":"http://pgadmin/misc/ping"}]}]'
     ports:
       - "8180:8080"
     volumes:

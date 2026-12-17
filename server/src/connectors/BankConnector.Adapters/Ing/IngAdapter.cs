@@ -223,6 +223,13 @@ public sealed class IngAdapter : IProviderAdapter
 
         var today = Today();
         var read = await AccountsAsync(ctx, portal, today, ct).ConfigureAwait(false);
+
+        // every sync starts with an accounts pass: reading the terms with each page of transactions would ask ING again for nothing
+        if (string.Equals(request.ResourceId, BankResources.Accounts, StringComparison.Ordinal))
+        {
+            read = read with { Found = await WithLoanTermsAsync(ctx, portal, read.Found, ct).ConfigureAwait(false) };
+        }
+
         var accounts = read.Found;
         var selected = BankAccountFilter.Select([.. accounts.Select(a => a.Record)], request);
 
@@ -291,6 +298,8 @@ public sealed class IngAdapter : IProviderAdapter
             var budget = Math.Max(1, (cap - rows.Count) / (plan.Count - i));
             var share = limits with { Cap = budget };
 
+            ctx.Fetching(account.Record, limits.Window.From, limits.Window.To);
+
             var walked = opening is { } call
                 ? await ObservedAsync(ctx, portal, call, account.Record, share, ct).ConfigureAwait(false)
                 : await OwnFeedAsync(ctx, portal, account, account.TransactionsPath!, observed, share, ct)
@@ -321,6 +330,7 @@ public sealed class IngAdapter : IProviderAdapter
                 rows.AddRange(walked.Rows);
             }
 
+            ctx.Fetched(account.Record, Math.Min(walked.Rows.Count, budget));
             ctx.Found(rows.Count);
         }
 
@@ -935,6 +945,82 @@ public sealed class IngAdapter : IProviderAdapter
         }
 
         return account;
+    }
+
+    /// never fatal: a loan without its terms is still a loan with a balance
+    private async Task<IReadOnlyList<IngAccount>> WithLoanTermsAsync(
+        IJobContext ctx, IIngPortal portal, IReadOnlyList<IngAccount> accounts, CancellationToken ct)
+    {
+        var filled = new List<IngAccount>(accounts.Count);
+
+        foreach (var account in accounts)
+        {
+            var terms = account.Loan is { } links
+                ? await LoanTermsAsync(ctx, portal, links, account.Record.Currency, ct).ConfigureAwait(false)
+                : null;
+
+            filled.Add(terms is null ? account : account with { Record = BankRecords.WithLoan(account.Record, terms) });
+        }
+
+        return filled;
+    }
+
+    private async Task<LoanTerms?> LoanTermsAsync(
+        IJobContext ctx, IIngPortal portal, IngLoanLinks links, string currency, CancellationToken ct)
+    {
+        const string What = "the loan's terms";
+
+        var path = links.Terms ?? links.Own;
+        var shape = "ING states no link to them";
+
+        try
+        {
+            // two answers at most: the agreement itself may state the terms, or only where they are
+            for (var asked = 0; path is not null && asked < 2; asked++)
+            {
+                using var answer = await LoanAnswerAsync(ctx, portal, path, What, ct).ConfigureAwait(false);
+
+                var terms = IngLoan.Read(answer.RootElement, currency);
+                var further = IngLoan.Links(answer.RootElement).Terms;
+
+                shape = $"the shape of {PageIngPortal.Endpoint(path)} is " +
+                    IngSchema.Describe(answer.RootElement, maxChars: 3_000);
+
+                if (terms is null && further is not null && !string.Equals(further, path, StringComparison.Ordinal))
+                {
+                    path = further;
+                    continue;
+                }
+
+                if (IngLoan.Missing(terms) is { Length: > 0 } missing)
+                {
+                    ctx.Note($"{ProviderId}: {What} come without: {missing}; {shape}");
+                }
+
+                return terms;
+            }
+
+            ctx.Note($"{ProviderId}: {What} could not be read: {shape}");
+        }
+        catch (Exception ex) when (ex is ConnectorException or JsonException)
+        {
+            ctx.Note($"{ProviderId}: {What} could not be read ({ex.Message}), so the loan is listed without them");
+        }
+
+        return null;
+    }
+
+    private async Task<JsonDocument> LoanAnswerAsync(
+        IJobContext ctx, IIngPortal portal, string path, string what, CancellationToken ct)
+    {
+        using (await ctx.Pacer.EnterAsync(ct).ConfigureAwait(false))
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(_options.PageGapMs), _time, ct).ConfigureAwait(false);
+
+            var call = await portal.ReadAsync(path, BorrowedHeaders(portal, []), ct).ConfigureAwait(false);
+
+            return JsonDocument.Parse(IngCalls.Body(call, what, ctx.Note));
+        }
     }
 
     /// current accounts REQUIRED, savings and cards BEST EFFORT: nobody has established whether ING calls the savings

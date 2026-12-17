@@ -19,6 +19,7 @@ import { Sheet } from '@/ui/Sheet';
 import { onSettingsArrived, settingChanged } from '@/lib/settingsBus';
 import { globalWeekStart, setGlobalWeekStart } from '@/lib/weekStart';
 import type { WeekStart } from '@/db/types';
+import { BackupRow } from './BackupSheet';
 import { ExportSheet } from './ExportSheet';
 import { HideSensitiveRow } from '@/features/privacy/HideSensitiveRow';
 import {
@@ -269,6 +270,7 @@ export function GlobalSettingsScreen() {
           )}
           {/* trust feature: munni reads your banks, so it also lets you leave */}
           <Row testId="settings-export-row" icon="download-outline" title={t('settings.exportData')} onClick={() => setExportOpen(true)} />
+          <BackupRow />
           <Row testId="settings-help-row" icon="school-outline" title={t('help.title')} onClick={() => void navigate({ to: '/help' })} />
           <Row
             testId="settings-lock-toggle"

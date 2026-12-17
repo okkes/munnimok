@@ -1,11 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ControlConfig } from './config';
 import { ConsentsScreen } from './ConsentsScreen';
-
-interface HealthInfo {
-  build?: string;
-  capabilities?: Record<string, unknown>;
-}
+import { HealthScreen } from './HealthScreen';
+import { homeOf, labs } from './platformHealth';
+import type { PlatformHealth } from './platformHealth';
 
 interface ConnectorProvider {
   providerId: string;
@@ -27,13 +25,17 @@ interface ConnectorStatus {
 /** null = not asked yet; 'absent' = the designated environment runs no connectors (404); 'unreachable' = its control plane did not answer */
 type ConnectorsView = ConnectorStatus | 'absent' | 'unreachable' | null;
 
-type Screen = 'overview' | 'connectors' | 'consents';
+type Screen = 'health' | 'connectors' | 'consents';
 
 const NAV: [Screen, string][] = [
-  ['overview', 'Overview'],
+  ['health', 'Health'],
   ['connectors', 'Connectors'],
   ['consents', 'Bank consents'],
 ];
+
+const HEALTH_EVERY_MS = 60_000;
+/** an API whose database hangs would hold the first question open, and the page blank */
+const PING_LIMIT_MS = 10_000;
 
 // the API refuses requests naming no device (X-Munni-Device); a stable id lets Logged-in devices disconnect it
 const DEVICE_KEY = 'munni_control_device';
@@ -80,7 +82,7 @@ export function ControlApp({ config, getToken, signOut }: Readonly<ControlAppPro
   // survives the full page reload a Logto re-auth causes
   const [screen, setScreen] = useState<Screen>(() => {
     const saved = sessionStorage.getItem('munni_control_screen');
-    return NAV.some(([id]) => id === saved) ? (saved as Screen) : 'overview';
+    return NAV.some(([id]) => id === saved) ? (saved as Screen) : 'health';
   });
   const [consentsFocus, setConsentsFocus] = useState<string | null>(null);
   const openScreen = (next: Screen, focus: string | null = null) => {
@@ -89,12 +91,17 @@ export function ControlApp({ config, getToken, signOut }: Readonly<ControlAppPro
     setScreen(next);
   };
   const [sub, setSub] = useState(() => localStorage.getItem('munni_control_sub') ?? '');
-  const [health, setHealth] = useState<HealthInfo | null>(null);
+  const [platform, setPlatform] = useState<PlatformHealth | null>(null);
+  const [platformFailed, setPlatformFailed] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const admitted = useRef(false);
   const [connectors, setConnectors] = useState<ConnectorsView>(null);
   // 'denied' = api said 403; 'unreachable' = no answer (network/CORS/5xx): a blocked request must not read as "not an admin"
   const [denied, setDenied] = useState(false);
   const [unreachable, setUnreachable] = useState(false);
-  // 'disconnected' = api said 410: this device was revoked from the account; the next load registers anew
+  // asking anything signed in needs the database; this one question does not
+  const [databaseDown, setDatabaseDown] = useState(false);
+  // 'disconnected' = api said 410 twice: this sign-in was ended from the account (Logged-in devices)
   const [disconnected, setDisconnected] = useState(false);
   const blocked = denied || unreachable || disconnected;
 
@@ -115,29 +122,56 @@ export function ControlApp({ config, getToken, signOut }: Readonly<ControlAppPro
     [config.apiUrl, getToken, sub],
   );
 
+  const askHealth = useCallback(async () => {
+    setAsking(true);
+    const res = await call('/control/health').catch(() => null);
+    const report = res?.ok ? ((await res.json().catch(() => null)) as PlatformHealth | null) : null;
+    if (report?.environments) setPlatform(report);
+    setPlatformFailed(!report?.environments);
+    setAsking(false);
+  }, [call]);
+
   const reload = useCallback(async () => {
-    const ping = await call('/control/ping').catch(() => null);
+    // a new sign-in from a browser that was disconnected still names the old device: it registers as a new one and asks
+    // once more. Refused again, it is the sign-in itself that ended
+    const knock = () => call('/control/ping', { signal: AbortSignal.timeout(PING_LIMIT_MS) }).catch(() => null);
+    let ping = await knock();
     if (ping?.status === 410) {
       forgetDevice();
-      setDisconnected(true);
-      return;
+      ping = await knock();
     }
+    setDisconnected(ping?.status === 410);
+    if (ping?.status === 410) return;
     setDenied(ping?.status === 403);
-    setUnreachable(!ping || (!ping.ok && ping.status !== 403));
+    const silent = !ping || (!ping.ok && ping.status !== 403);
+    setUnreachable(silent);
+    if (silent) {
+      const ready = await fetch(`${config.apiUrl}/health/ready`).catch(() => null);
+      const said = ready ? ((await ready.json().catch(() => null)) as { database?: boolean } | null) : null;
+      setDatabaseDown(said?.database === false);
+    }
+    admitted.current = Boolean(ping?.ok);
     if (!ping?.ok) return;
-    const [healthRes, connectorsRes] = await Promise.all([
-      fetch(`${config.apiUrl}/health`).catch(() => null),
-      call('/control/connectors/status').catch(() => null),
-    ]);
-    if (healthRes?.ok) setHealth((await healthRes.json()) as HealthInfo);
+    void askHealth();
+    const connectorsRes = await call('/control/connectors/status').catch(() => null);
     if (!connectorsRes || connectorsRes.status === 404) setConnectors('absent');
     else if (!connectorsRes.ok) setConnectors('unreachable');
     else setConnectors((await connectorsRes.json()) as ConnectorStatus);
-  }, [call, config.apiUrl]);
+  }, [call, askHealth, config.apiUrl]);
 
   useEffect(() => {
     if (getToken || sub) void reload();
   }, [reload, getToken, sub]);
+
+  useEffect(() => {
+    if (screen !== 'health') return;
+    const timer = setInterval(() => {
+      if (admitted.current && document.visibilityState === 'visible') void askHealth();
+    }, HEALTH_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [screen, askHealth]);
+
+  const home = homeOf(platform);
 
   return (
     <div className="shell">
@@ -189,14 +223,49 @@ export function ControlApp({ config, getToken, signOut }: Readonly<ControlAppPro
             )}
           </p>
         )}
-        {unreachable && <p className="denied">The control API did not answer — is the environment running (and this origin allowed)?</p>}
-        {disconnected && <p className="denied">This browser was disconnected from the account — reload to register it again.</p>}
-        {!blocked && screen === 'overview' && <OverviewScreen status={connectors} health={health} apiUrl={config.apiUrl} onOpen={openScreen} />}
-        {!blocked && screen === 'connectors' && <ConnectorsScreen status={connectors} onOpenConsents={(id) => openScreen('consents', id)} />}
+        {unreachable && (
+          <p className="denied" data-testid="control-unreachable">
+            {databaseDown
+              ? 'The environment this cockpit signs in through runs, but its database did not answer. Nothing can be read until it does.'
+              : 'The control API did not answer — is the environment running (and this origin allowed)?'}
+          </p>
+        )}
+        {disconnected && (
+          <p className="denied" data-testid="control-disconnected">
+            This browser was disconnected from the account. Sign out and in again to use it.
+            {signOut && (
+              <button className="btn" data-testid="control-disconnected-signout" style={{ marginLeft: 12 }} onClick={signOut}>
+                Sign out
+              </button>
+            )}
+          </p>
+        )}
+        {!blocked && screen === 'health' && <HealthScreen platform={platform} failed={platformFailed} asking={asking} onRefresh={() => void askHealth()} />}
+        {!blocked && screen === 'connectors' && (
+          <>
+            <h1>Connectors{home ? ` — ${home.label}` : ''}</h1>
+            <p className="muted" data-testid="control-connectors-where">
+              This page reads {home ? <b>{home.label}</b> : 'one environment'} alone: the environment this cockpit signs in through. Pausing,
+              resuming and retiring a party, and everything about another environment&apos;s parties, is in that environment&apos;s own lab
+              {labs(platform).map((lab) => (
+                <span key={lab.url}>
+                  {' · '}
+                  <a href={lab.url} target="_blank" rel="noreferrer">
+                    {lab.label} ↗
+                  </a>
+                </span>
+              ))}
+            </p>
+            <ConnectorsScreen status={connectors} onOpenConsents={(id) => openScreen('consents', id)} />
+          </>
+        )}
         {!blocked && screen === 'consents' && (isLive(connectors) ? (
-          <ConsentsScreen parties={connectors.providers.filter((p) => p.inventory).map((p) => p.providerId)} call={call} labUrl={config.labUrl} focus={consentsFocus} />
+          <ConsentsScreen parties={connectors.providers.filter((p) => p.inventory).map((p) => p.providerId)} call={call} platform={platform} focus={consentsFocus} />
         ) : (
-          <ConnectorsNote title="Bank consents" status={connectors} />
+          <>
+            <h1>Bank consents</h1>
+            <ConnectorsNote status={connectors} />
+          </>
         ))}
       </main>
     </div>
@@ -214,81 +283,15 @@ function Tile({ label, value, warn = false }: Readonly<{ label: string; value: s
 
 const isLive = (status: ConnectorsView): status is ConnectorStatus => status !== null && status !== 'absent' && status !== 'unreachable';
 
-function ConnectorsNote({ title, status }: Readonly<{ title: string; status: ConnectorsView }>) {
+function ConnectorsNote({ status }: Readonly<{ status: ConnectorsView }>) {
   const note = {
-    absent: 'The designated environment runs no connectors.',
-    unreachable: 'The designated environment’s control plane did not answer.',
+    absent: 'The environment this cockpit signs in through runs no connectors.',
+    unreachable: 'The control plane of the environment this cockpit signs in through did not answer.',
   };
   return (
-    <>
-      <h1>{title}</h1>
-      <section className="card" data-testid="control-connectors-note">
-        <p className="hint">{status === null || isLive(status) ? 'loading…' : note[status]}</p>
-      </section>
-    </>
-  );
-}
-
-const hostOf = (url: string): string => {
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
-  }
-};
-
-function OverviewScreen({ status, health, apiUrl, onOpen }: Readonly<{ status: ConnectorsView; health: HealthInfo | null; apiUrl: string; onOpen: (screen: Screen) => void }>) {
-  const caps = Object.entries(health?.capabilities ?? {}).filter(([, v]) => typeof v === 'boolean');
-  const live = isLive(status) ? status : null;
-  return (
-    <>
-      <h1>Overview</h1>
-      <section className="card about" data-testid="control-about">
-        <h2>What this cockpit is</h2>
-        <p>
-          munni control is the operator&apos;s view across environments, on the platform&apos;s shared stack beside GlitchTip, the vault
-          and pgAdmin. It signs in through one designated environment (<span className="cell-sub">{hostOf(apiUrl)}</span>) and only reads:
-          that environment&apos;s connector platform — which parties take work, their budgets, the agents online, the jobs in flight — and
-          the consents on munni&apos;s own accounts at the open-banking aggregators, which every environment shares.
-        </p>
-        <p>
-          Everything that changes something happens per environment: its lab (the parties&apos; kill switch, the agents, revoking a
-          consent, the test bench) and its admin portal (users, invitations, the people&apos;s bank connections).
-        </p>
-        <div className="chips">
-          <button type="button" data-testid="control-about-connectors" onClick={() => onOpen('connectors')}>
-            Connectors — the parties and their budget
-          </button>
-          <button type="button" data-testid="control-about-consents" onClick={() => onOpen('consents')}>
-            Bank consents — every environment&apos;s, in one list
-          </button>
-        </div>
-      </section>
-      <div className="tiles" data-testid="control-tiles">
-        <Tile label="Parties accepting work" value={live ? `${live.providers.filter((p) => p.acceptsWork).length} / ${live.providers.length}` : '—'} />
-        <Tile label="Agents online" value={live ? `${live.agents.online} / ${live.agents.total}` : '—'} warn={!!live && live.agents.online === 0 && live.agents.total > 0} />
-        <Tile
-          label="Jobs in flight · awaiting input"
-          value={live ? `${live.queue.queued + live.queue.running} · ${live.queue.awaitingInput}` : '—'}
-          warn={!!live && live.queue.awaitingInput > 0}
-        />
-      </div>
-
-      {health && (
-        <section className="card">
-          <h2>Environment health</h2>
-          <p className="hint">The designated environment&apos;s API serves /control.</p>
-          <div className="chips" data-testid="control-health">
-            <span className="chip on">build {health.build ?? '—'}</span>
-            {caps.map(([name, on]) => (
-              <span key={name} className={`chip ${on ? 'on' : ''}`}>
-                {name}
-              </span>
-            ))}
-          </div>
-        </section>
-      )}
-    </>
+    <section className="card" data-testid="control-connectors-note">
+      <p className="hint">{status === null || isLive(status) ? 'loading…' : note[status]}</p>
+    </section>
   );
 }
 
@@ -296,13 +299,9 @@ const STATE_CHIP: Record<string, string> = { healthy: 'ok-chip', degraded: 'warn
 
 /** read-only: pausing, resuming and revoking stay in the environment's own lab */
 function ConnectorsScreen({ status, onOpenConsents }: Readonly<{ status: ConnectorsView; onOpenConsents: (providerId: string) => void }>) {
-  if (!isLive(status)) return <ConnectorsNote title="Connectors" status={status} />;
+  if (!isLive(status)) return <ConnectorsNote status={status} />;
   return (
     <>
-      <h1>Connectors</h1>
-      <p className="muted">
-        The designated environment&apos;s control plane, read-only. Pause, resume and retire a party from that environment&apos;s lab.
-      </p>
       <div className="tiles" data-testid="control-connectors-tiles">
         <Tile label="Parties accepting work" value={`${status.providers.filter((p) => p.acceptsWork).length} / ${status.providers.length}`} />
         <Tile label="Agents online" value={`${status.agents.online} / ${status.agents.total}`} warn={status.agents.online === 0 && status.agents.total > 0} />

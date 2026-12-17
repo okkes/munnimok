@@ -3,13 +3,13 @@ import type { ReactNode } from 'react';
 import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
 import { useLang } from '@/i18n';
 import { useData } from '@/app/data';
-import { identityKey, useSession } from '@/app/session';
+import { identityStore } from '@/app/identityStore';
+import { useSession } from '@/app/session';
 import { logActivity } from '@/application/activity';
 import { checkAfresh, startAfresh } from '@/application/deviceAfresh';
 import type { AfreshCheck } from '@/application/deviceAfresh';
-import { storeStanding } from '@/db/openStore';
-import { identityDbName } from '@/db/schema';
-import { isNativeApp } from '@/lib/platform';
+import { phoneStoreNote } from '@/db/openStore';
+import { fmtTimeAgo } from '@/lib/text';
 import { reportError } from '@/lib/report';
 import { Button } from '@/ui/Button';
 import { useArmDelay } from '@/ui/DangerConfirmSheet';
@@ -22,10 +22,7 @@ export const afreshSeams = {
     globalThis.location.replace(`${globalThis.location.pathname}#/devices`);
     globalThis.location.reload();
   },
-  onPhone: (): boolean => isNativeApp(),
 };
-
-const STORE_LINE = { home: 'devices.storeHome', proving: 'devices.storeProving', away: 'devices.storeAway' } as const;
 
 type Phase = { at: 'checking' } | { at: 'checked'; check: AfreshCheck } | { at: 'working' } | { at: 'failed' };
 
@@ -88,7 +85,7 @@ function Checked({ check, onGo, onRetry }: Readonly<{ check: AfreshCheck; onGo: 
  * entry (?afresh=true), so back leaves it and the sync banner can lead straight to it.
  */
 export function DeviceAfresh({ deviceName }: Readonly<{ deviceName: string }>) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const { store, repo, spaceId, engine } = useData();
   const identity = useSession((s) => s.identity);
   const { afresh } = useSearch({ strict: false }) as { afresh?: boolean };
@@ -128,7 +125,7 @@ export function DeviceAfresh({ deviceName }: Readonly<{ deviceName: string }>) {
       await logActivity(store, repo, spaceId, 'deviceAfresh', deviceName);
       // the line leaves with one last round; on a device whose sync is broken it goes with the rest
       await engine.catchUp().catch(() => false);
-      await startAfresh(store, engine, identityDbName(identityKey(identity)));
+      await startAfresh(store, engine);
     } catch (err) {
       reportError('device-afresh', err);
       setPhase({ at: 'failed' });
@@ -139,8 +136,10 @@ export function DeviceAfresh({ deviceName }: Readonly<{ deviceName: string }>) {
 
   const close = () => router.history.back();
   const working = phase.at === 'working';
-  // only a phone has two stores: there the person can see which one holds their data, and that it finds its way back
-  const standing = afreshSeams.onPhone() ? storeStanding(identityDbName(identityKey(identity))) : null;
+  // a browser looks after its own database; munni checks a phone's, and puts it right (#739)
+  const note = phoneStoreNote(identityStore(identity).name);
+  const ago = (at: number) => fmtTimeAgo(new Date(at).toISOString(), lang);
+  const rebuiltAt = note?.repairs?.[0]?.at;
 
   return (
     <>
@@ -157,9 +156,10 @@ export function DeviceAfresh({ deviceName }: Readonly<{ deviceName: string }>) {
         </span>
         <Icon name="chevron-right" size={18} color="var(--m-ink-4)" />
       </button>
-      {standing && (
-        <p className="mt-2 px-1 text-[11px] leading-snug text-ink-4" data-testid="devices-store" data-standing={standing}>
-          {t(STORE_LINE[standing])}
+      {note && (
+        <p className="mt-2 px-1 text-[11px] leading-snug text-ink-4" data-testid="devices-store">
+          {note.checkedAt === undefined ? t('devices.store') : t('devices.storeChecked', { when: ago(note.checkedAt) })}
+          {rebuiltAt !== undefined && ` ${t('devices.storeRebuilt', { when: ago(rebuiltAt) })}`}
         </p>
       )}
 

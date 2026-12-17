@@ -316,6 +316,24 @@ public sealed class AsnAdapterTests
         Assert.Contains(
             ctx.Notes,
             n => n.Contains("the entries add up", StringComparison.Ordinal));
+
+        Assert.Equal([1], ctx.Counted);
+        Assert.Equal([JobLogKind.Fetching, JobLogKind.Fetched], ctx.Log.Select(line => line.Kind));
+        Assert.Null(ctx.Log[0].Account);
+        Assert.Equal(1, ctx.Log[1].Count);
+    }
+
+    // both resources read the one export: a list that counted the rows too showed every transaction twice
+    [Fact]
+    public async Task The_account_list_counts_no_transactions()
+    {
+        using var ctx = Context();
+
+        await new AsnAdapter(Options).FetchAsync(
+            ctx, Ready(), new ResourceRequest { ResourceId = BankResources.Accounts }, CancellationToken.None);
+
+        Assert.Empty(ctx.Counted);
+        Assert.Equal([JobLogKind.FindingAccounts], ctx.Log.Select(line => line.Kind));
     }
 
     // the reconciliation is why CAMT is worth driving; the refusal is the parser's (ProviderChanged), not a second

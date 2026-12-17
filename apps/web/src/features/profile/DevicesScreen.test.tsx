@@ -6,7 +6,7 @@ import { USER_TEST_DB, renderAppAsUser } from '@/test/harness';
 import { DexieBackend } from '@/db/backend';
 import { getDeviceId } from '@/db/device';
 import { MunniDB } from '@/db/schema';
-import { writeAway } from '@/db/storeHome';
+import { FakePhone } from '@/test/fakePhone';
 import { afreshSeams } from './DeviceAfresh';
 
 const otherDevice = {
@@ -406,24 +406,22 @@ describe('#739: start this device afresh', () => {
     expect((await inStore((db) => db.meta.get(`parkedOps_${SPACE}`)))?.value).toHaveLength(2);
   }, 20_000);
 
-  it('a phone says which of its two stores holds the data, and that it finds its way back; a browser has one store and says nothing', async () => {
+  it('#739: a phone says when its database was last found whole, and that it was rebuilt; a browser says nothing', async () => {
     const app = await onDevices();
     expect(screen.queryByTestId('devices-store')).toBeNull();
     app.unmount();
 
-    afreshSeams.onPhone = () => true;
-    await onDevices();
-    expect(screen.getByTestId('devices-store').getAttribute('data-standing')).toBe('home');
-    cleanup();
-
-    writeAway(USER_TEST_DB, { since: 1, tries: 1, nextTryAt: 2 });
-    await onDevices();
-    expect(screen.getByTestId('devices-store').textContent).toContain('spare store for now');
-    cleanup();
-
-    writeAway(USER_TEST_DB, { since: 1, tries: 1, nextTryAt: 0, movedAt: 3 });
-    await onDevices();
-    expect(screen.getByTestId('devices-store').getAttribute('data-standing')).toBe('proving');
+    const phone = await FakePhone.make();
+    phone.install();
+    try {
+      const day = 24 * 3_600_000;
+      localStorage.setItem(`munni_store:${USER_TEST_DB}`, JSON.stringify({ checkedAt: Date.now() - day, repairs: [{ at: Date.now() - 2 * day, reason: 'damaged', from: 'server', changes: 0 }] }));
+      await onDevices();
+      expect(screen.getByTestId('devices-store').textContent).toBe('munni’s data on this phone is in an encrypted database, last checked yesterday. It was damaged and rebuilt 2 days ago.');
+    } finally {
+      cleanup();
+      FakePhone.remove();
+    }
   }, 30_000);
 
   it('a device that cannot sync right now is not emptied: the sheet says why, checks again, and back leaves it', async () => {

@@ -20,6 +20,24 @@ namespace Connector.Kit.Hosting.Endpoints;
 /// its digest is the ETag so consumers revalidate instead of refetching
 internal static class CatalogEndpoints
 {
+    // readiness for the operator's cockpit, which holds no credential of any environment but its own: yes or no, no counts
+    private static void MapReadiness(IEndpointRouteBuilder root, ConnectorPlatformOptions platform) =>
+        root.MapGet("/v1/health/ready", async (FleetReadiness readiness, TimeProvider time, CancellationToken ct) =>
+        {
+            var fleet = await readiness.AskAsync(time.GetUtcNow(), ct);
+            return ConnectorResults.Json(
+                new ReadinessResponse
+                {
+                    Status = fleet is null ? "unready" : "ok",
+                    Version = platform.ServiceVersion,
+                    Database = fleet is not null,
+                    Fleet = fleet,
+                },
+                fleet is null ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status200OK);
+        })
+        .Produces<ReadinessResponse>(StatusCodes.Status200OK)
+        .Produces<ReadinessResponse>(StatusCodes.Status503ServiceUnavailable);
+
     public static void Map(
         IEndpointRouteBuilder api,
         IEndpointRouteBuilder admin,
@@ -86,6 +104,8 @@ internal static class CatalogEndpoints
             Status = "ok",
             Version = platform.ServiceVersion,
         }));
+
+        MapReadiness(root, platform);
 
         api.MapGet("/status", async (
             IProviderRegistry registry,

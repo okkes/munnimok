@@ -344,7 +344,7 @@ type TransformTx = Pick<SpaceTx, 'id' | 'spaceId' | 'feedSpaceId' | 'needsReview
   Partial<Pick<SpaceTx, 'amountCents' | 'date' | 'linkedAccountId' | 'transferPeerId' | 'loanCounted'>>;
 
 /** one merged view field: the overlay owns it on feed rows, the row itself on own rows */
-const mergedField = <K extends 'linkedAccountId' | 'transferPeerId' | 'loanCounted'>(
+const mergedField = <K extends 'linkedAccountId' | 'transferPeerId' | 'loanCounted' | 'reimbursements'>(
   feed: boolean,
   raw: TransactionRow,
   meta: TxMetaRow | undefined,
@@ -358,11 +358,24 @@ async function planLinkChange(
   tx: TransformTx,
   fields: TxTransformFields,
 ): Promise<{ sourceFields: object; execute: (repo: Repo) => Promise<void> } | null> {
-  const { planMirrorChange } = await import('@/application/mirrorMint');
+  const { loanLetsGo, planMirrorChange } = await import('@/application/mirrorMint');
+  const { mirrorTxId } = await import('@/domain/feedIds');
   const raw = await repo.store.get('transaction', tx.id);
   if (!raw) return null;
   const feed = !!tx.feedSpaceId;
   const meta = feed ? await repo.store.get('txMeta', txMetaId(tx.spaceId, tx.id)) : undefined;
+  const stored = { linked: mergedField(feed, raw, meta, 'linkedAccountId') ?? undefined, paidBack: mergedField(feed, raw, meta, 'reimbursements') ?? undefined };
+  const next = {
+    linked: Object.hasOwn(fields, 'linkedAccountId') ? (fields.linkedAccountId ?? undefined) : stored.linked,
+    paidBack: Object.hasOwn(fields, 'reimbursements') ? (fields.reimbursements ?? undefined) : stored.paidBack,
+  };
+  const letsGo = (side: typeof stored) => loanLetsGo(repo.store, side.linked, { amountCents: raw.amountCents, reimbursements: side.paidBack });
+  const peerId = mergedField(feed, raw, meta, 'transferPeerId') ?? undefined;
+  const [wasGone, goes] = [await letsGo(stored), await letsGo(next)];
+  const moved = stored.linked !== next.linked || wasGone !== goes;
+  if (!moved && !Object.hasOwn(fields, 'linkedAccountId')) return null;
+  // a leg the person asked for on a paid-back payment is still munni's own: whatever moves next retires it
+  const from = wasGone && peerId !== mirrorTxId(tx.id) ? undefined : stored.linked;
   const loanCounted = Object.hasOwn(fields, 'loanCounted') ? fields.loanCounted : mergedField(feed, raw, meta, 'loanCounted');
   return planMirrorChange(
     repo.store,
@@ -376,9 +389,9 @@ async function planLinkChange(
       merchant: raw.merchant,
       ...(loanCounted === 1 ? { loanCounted: 1 as const } : {}),
     },
-    mergedField(feed, raw, meta, 'linkedAccountId') ?? undefined,
-    fields.linkedAccountId ?? undefined,
-    mergedField(feed, raw, meta, 'transferPeerId') ?? undefined,
+    from,
+    moved && goes ? undefined : next.linked,
+    peerId,
     Object.hasOwn(fields, 'transferPeerId') ? (fields.transferPeerId ?? null) : undefined,
   ).catch(() => null);
 }
@@ -493,7 +506,8 @@ async function diffPartPlans(
 // single write path for transformation edits: feed rows get their overlay (deterministic id), own rows write in place
 // mirror minting lives here: every linkedAccountId writer mints or retires the manual counter leg once, per row and per part
 export async function writeTxTransform(repo: Repo, tx: TransformTx, fields: TxTransformFields): Promise<void> {
-  const plan = Object.hasOwn(fields, 'linkedAccountId') ? await planLinkChange(repo, tx, fields) : null;
+  const plan =
+    Object.hasOwn(fields, 'linkedAccountId') || Object.hasOwn(fields, 'reimbursements') ? await planLinkChange(repo, tx, fields) : null;
   const partPlan = Object.hasOwn(fields, 'splits') ? await planPartLinkChanges(repo, tx, fields) : null;
   // a pick-existing peer in `fields` outranks the plan's own idea
   let write: TxTransformFields =

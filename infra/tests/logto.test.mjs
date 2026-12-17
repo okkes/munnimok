@@ -270,38 +270,41 @@ test('ensureManagementAccess: the api\'s machine app is put behind Logto\'s buil
 const USERNAME_SIGN_UP = { identifiers: ['username'], password: true, verify: false };
 const USERNAME_METHOD = { identifier: 'username', password: true, verificationCode: false, isPasswordPrimary: true };
 
-test('applySignUpPolicy: invitation-only is ONE connector-free patch — sign-in only + social sign-in linking on the verified e-mail; the tenant\'s sign-up identifiers and sign-in methods are left exactly as they are (no e-mail connector today: Logto refuses an e-mail identifier or code method without one); the next run sends nothing', async () => {
+const WHOLE_SOCIAL = { automaticAccountLinking: true, skipRequiredIdentifiers: true };
+
+test('applySignUpPolicy: invitation-only is ONE connector-free patch — sign-in only + a social sign-in that joins the account of its verified e-mail and asks no username after it (#779); the tenant\'s sign-up identifiers and sign-in methods are left exactly as they are (no e-mail connector today: Logto refuses an e-mail identifier or code method without one); the next run sends nothing', async () => {
   const prod = loadStack('munni-nas-prod');
   const invited = { ...prod, features: { ...prod.features, inviteOnly: true } };
   const logto = fakeLogto();
-  assert.deepEqual(await applySignUpPolicy(invited, creds, { fetchImpl: logto.fetchImpl }), { inviteOnly: true, changed: true });
+  assert.deepEqual(await applySignUpPolicy(invited, creds, { fetchImpl: logto.fetchImpl }), { inviteOnly: true, changed: true, reopened: false });
   const patches = () => logto.calls.filter((c) => c.method === 'PATCH' && c.url.endsWith('/api/sign-in-exp'));
   assert.equal(patches().length, 1);
-  assert.deepEqual(patches()[0].body, { signInMode: 'SignIn', socialSignIn: { automaticAccountLinking: true } }, 'neither signUp nor signIn in the patch — enabled_connector_not_found otherwise');
+  assert.deepEqual(patches()[0].body, { signInMode: 'SignIn', socialSignIn: WHOLE_SOCIAL }, 'neither signUp nor signIn in the patch — enabled_connector_not_found otherwise');
   assert.equal(logto.state.signInExp.signInMode, 'SignIn');
   assert.deepEqual(logto.state.signInExp.signUp, USERNAME_SIGN_UP, 'a username tenant stays a username tenant — the invitee completes a username + password on Logto\'s own screens');
   assert.deepEqual(logto.state.signInExp.signIn.methods, [USERNAME_METHOD]);
-  assert.deepEqual(await applySignUpPolicy(invited, creds, { fetchImpl: logto.fetchImpl }), { inviteOnly: true, changed: false }, 'converged: nothing differs');
+  assert.deepEqual(await applySignUpPolicy(invited, creds, { fetchImpl: logto.fetchImpl }), { inviteOnly: true, changed: false, reopened: false }, 'converged: nothing differs');
   assert.equal(patches().length, 1, 'idempotent');
-  logto.state.signInExp = { ...logto.state.signInExp, socialSignIn: { automaticAccountLinking: false, other: 'kept' } };
-  assert.deepEqual(await applySignUpPolicy(invited, creds, { fetchImpl: logto.fetchImpl }), { inviteOnly: true, changed: true });
-  assert.deepEqual(patches()[1].body, { signInMode: 'SignIn', socialSignIn: { automaticAccountLinking: true, other: 'kept' } });
+  logto.state.signInExp = { ...logto.state.signInExp, socialSignIn: { automaticAccountLinking: true, other: 'kept' } };
+  assert.deepEqual(await applySignUpPolicy(invited, creds, { fetchImpl: logto.fetchImpl }), { inviteOnly: true, changed: true, reopened: false });
+  assert.deepEqual(patches()[1].body, { socialSignIn: { ...WHOLE_SOCIAL, other: 'kept' } });
   assert.deepEqual(logto.state.signInExp.signUp, USERNAME_SIGN_UP, 'still untouched');
 });
 
-test('applySignUpPolicy: with the flag off (the default) a sign-in-only tenant opens registration again with a mode-only patch — identifiers, methods and the social linking untouched; an open tenant is left alone', async () => {
+test('applySignUpPolicy: with the flag off (the default) a sign-in-only tenant opens registration again with a mode-only patch — identifiers, methods and the social sign-in untouched; an open tenant gets the same whole social sign-in, once', async () => {
   const prod = loadStack('munni-nas-prod');
   assert.equal(prod.features.inviteOnly, false, 'the default');
-  const logto = fakeLogto({ signInExp: { signInMode: 'SignIn', signUp: USERNAME_SIGN_UP, signIn: { methods: [USERNAME_METHOD] }, socialSignIn: { automaticAccountLinking: true } } });
-  assert.deepEqual(await applySignUpPolicy(prod, creds, { fetchImpl: logto.fetchImpl }), { inviteOnly: false, changed: true });
+  const logto = fakeLogto({ signInExp: { signInMode: 'SignIn', signUp: USERNAME_SIGN_UP, signIn: { methods: [USERNAME_METHOD] }, socialSignIn: WHOLE_SOCIAL } });
+  assert.deepEqual(await applySignUpPolicy(prod, creds, { fetchImpl: logto.fetchImpl }), { inviteOnly: false, changed: true, reopened: true });
   const patches = () => logto.calls.filter((c) => c.method === 'PATCH' && c.url.endsWith('/api/sign-in-exp'));
   assert.deepEqual(patches().map((c) => c.body), [{ signInMode: 'SignInAndRegister' }], 'the mode alone');
-  assert.deepEqual(logto.state.signInExp, { signInMode: 'SignInAndRegister', signUp: USERNAME_SIGN_UP, signIn: { methods: [USERNAME_METHOD] }, socialSignIn: { automaticAccountLinking: true } });
-  assert.deepEqual(await applySignUpPolicy(prod, creds, { fetchImpl: logto.fetchImpl }), { inviteOnly: false, changed: false });
+  assert.deepEqual(logto.state.signInExp, { signInMode: 'SignInAndRegister', signUp: USERNAME_SIGN_UP, signIn: { methods: [USERNAME_METHOD] }, socialSignIn: WHOLE_SOCIAL });
+  assert.deepEqual(await applySignUpPolicy(prod, creds, { fetchImpl: logto.fetchImpl }), { inviteOnly: false, changed: false, reopened: false });
   assert.equal(patches().length, 1);
   const open = fakeLogto();
-  assert.deepEqual(await applySignUpPolicy(prod, creds, { fetchImpl: open.fetchImpl }), { inviteOnly: false, changed: false });
-  assert.deepEqual(open.calls.map((c) => c.method), ['POST', 'GET'], 'the token, one look — nothing written');
+  assert.deepEqual(await applySignUpPolicy(prod, creds, { fetchImpl: open.fetchImpl }), { inviteOnly: false, changed: true, reopened: false });
+  assert.deepEqual(open.calls.filter((c) => c.method === 'PATCH').map((c) => c.body), [{ socialSignIn: WHOLE_SOCIAL }]);
+  assert.deepEqual(await applySignUpPolicy(prod, creds, { fetchImpl: open.fetchImpl }), { inviteOnly: false, changed: false, reopened: false });
 });
 
 test('applyTokenClaims: every person\'s access token names its grant and session (the api ties a device to its sign-in by them); put in place once, a customizer someone changed is put back, the next run sends nothing', async () => {

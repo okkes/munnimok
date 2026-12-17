@@ -1,6 +1,9 @@
 import { compareHlc } from '@/sync/hlc';
 import { LIVE_QUERY_QUIET_MS } from './backend';
 import type { StorageBackend, TableScope } from './backend';
+import { READ_CHUNK, WriteBatch, eachDocumentPage } from './sqlDocuments';
+import type { SqlExecutor, SqlParam } from './sqlDocuments';
+import { ENTITIES, entityTable } from './sqlSchema';
 import type {
   EntityName,
   EntityRowMap,
@@ -10,97 +13,14 @@ import type {
   ConnectorConnRow,
 } from './types';
 
-// StorageBackend over a SQL engine (SQLCipher on native shells, sql.js in the parity suite). One document table per entity
-// (id, spaceId, json) mirrors Dexie's row model, which makes parity testable; other filters run in JS
+// StorageBackend over a SQL engine (SQLCipher on native shells, sql.js in the parity suite); what the tables hold stands in
+// sqlSchema, and filters other than the space run in JS
 
-export type SqlParam = string | number | null;
-
-export interface SqlStatement {
-  sql: string;
-  params: SqlParam[];
-}
-
-/** ids per SELECT … IN (the oldest SQLite builds bind at most 999 values) and rows per batched write (one message to native code) */
-const READ_CHUNK = 500;
-const WRITE_CHUNK = 200;
-// rows per read (#594): native code returns a read as ONE object, held in an Android heap
-export const READ_PAGE = 2000;
-// characters one message to or from native code may carry (#594): rows are no measure, a receipt holds its invoice.
-// Android builds a read as one string, several times its size while it grows: 75 million characters ended the app
-export const NATIVE_CHARS = 4_000_000;
 /** ids per read: at some forty characters each, well inside one message */
 const ID_PAGE = 20_000;
-/** a row up to this size travels with its page, so a full page of them is one message's worth */
-const INLINE_CHARS = NATIVE_CHARS / READ_PAGE;
 
 /** rows as they stand last: one rewritten while it was read came by twice */
 const lastOf = <T>(rows: T[], key: (row: T) => string): T[] => [...new Map(rows.map((row) => [key(row), row])).values()];
-
-export interface SqlExecutor {
-  run(sql: string, params?: SqlParam[]): Promise<void>;
-  // many `run`s in ONE call: each call crosses into native code on a phone. Only statements that may run twice
-  // (INSERT OR REPLACE): an engine that refuses the batch replays them one by one
-  batch(statements: SqlStatement[]): Promise<void>;
-  query(sql: string, params?: SqlParam[]): Promise<Record<string, unknown>[]>;
-  transaction(fn: () => Promise<void>): Promise<void>;
-  close(): Promise<void>;
-  destroy(): Promise<void>;
-}
-
-export const ENTITIES: readonly EntityName[] = [
-  'space',
-  'account',
-  'category',
-  'transaction',
-  'txMeta',
-  'accountLink',
-  'recurring',
-  'recurringDismiss',
-  'budget',
-  'event',
-  'goal',
-  'goalContribution',
-  'receipt',
-  'receiptLink',
-  'receiptFile',
-  'storeConn',
-  'storeConnLink',
-  'holding',
-  'lot',
-  'insightDismiss',
-  'plan',
-  'planSubject',
-  'activity',
-  // #296: forgotten here while Dexie had it: on native, user login crashed (`unknown entity: txSeen`)
-  'txSeen',
-  'eventInfo',
-  'eventSpace',
-  'eventTx',
-  'eventFile',
-  'eventSplit',
-];
-
-const ENTITY_SET: ReadonlySet<EntityName> = new Set(ENTITIES);
-
-/** entity/table name allowlist keeps interpolated identifiers safe */
-const entityTable = (entity: EntityName): string => {
-  if (!ENTITY_SET.has(entity)) throw new Error(`unknown entity: ${entity}`);
-  return `e_${entity}`;
-};
-
-export async function initSqlSchema(sql: SqlExecutor): Promise<void> {
-  for (const entity of ENTITIES) {
-    const table = entityTable(entity);
-    await sql.run(`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY, spaceId TEXT, json TEXT NOT NULL)`);
-    await sql.run(`CREATE INDEX IF NOT EXISTS idx_${table}_space ON ${table} (spaceId)`);
-  }
-  await sql.run('CREATE TABLE IF NOT EXISTS outbox (opId TEXT PRIMARY KEY, spaceId TEXT, hlc TEXT, json TEXT NOT NULL)');
-  await sql.run('CREATE INDEX IF NOT EXISTS idx_outbox_space ON outbox (spaceId)');
-  await sql.run('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, json TEXT NOT NULL)');
-  await sql.run('CREATE TABLE IF NOT EXISTS connector_conn (id TEXT PRIMARY KEY, json TEXT NOT NULL)');
-  await sql.run('DROP TABLE IF EXISTS store_inst');
-  await sql.run('CREATE TABLE IF NOT EXISTS quote_cache (key TEXT PRIMARY KEY, json TEXT NOT NULL)');
-}
 
 const entityDep = (entity: EntityName): string => `e:${entity}`;
 const metaDep = (key: string): string => `m:${key}`;
@@ -116,6 +36,12 @@ const intersects = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean => 
   for (const dep of small) if (large.has(dep)) return true;
   return false;
 };
+
+export interface SqlBackendHooks {
+  /** after a write that stands: outside a transaction at once, inside one after its commit */
+  onWrite?: () => void;
+  onClose?: () => void;
+}
 
 interface LiveSub {
   queued: boolean;
@@ -137,7 +63,10 @@ export class SqlStorageBackend implements StorageBackend {
   private pumping = false;
   private closed = false;
 
-  constructor(private readonly sql: SqlExecutor) {}
+  constructor(
+    private readonly sql: SqlExecutor,
+    private readonly hooks: SqlBackendHooks = {},
+  ) {}
 
   async burst<T>(fn: () => Promise<T>): Promise<T> {
     this.burstDepth += 1;
@@ -164,6 +93,7 @@ export class SqlStorageBackend implements StorageBackend {
   }
 
   private announce(written: ReadonlySet<string>): void {
+    this.hooks.onWrite?.();
     this.lastWriteAt = performance.now();
     for (const sub of this.subs) sub.touched(written);
   }
@@ -200,74 +130,12 @@ export class SqlStorageBackend implements StorageBackend {
     }
   }
 
-  // what a table holds, parsed, in write order: a page carries its small rows, the large ones follow by size.
-  // A row rewritten mid-read moves to the end (REPLACE gives it a new place) and may come by twice
   private async documents<T>(table: string, condition = '', params: SqlParam[] = []): Promise<T[]> {
     const out: T[] = [];
-    let after = 0;
-    for (;;) {
-      const page = await this.sql.query(
-        `SELECT rowid AS place, length(json) AS size, CASE WHEN length(json) <= ${INLINE_CHARS} THEN json END AS json FROM ${table} WHERE rowid > ?${condition} ORDER BY rowid LIMIT ${READ_PAGE}`,
-        [after, ...params],
-      );
-      const large = page.filter((r) => r.json == null).map((r) => ({ place: Number(r.place), size: Number(r.size) }));
-      const fetched = await this.largeJson(table, large, condition, params);
-      for (const r of page) {
-        const json = (r.json as string | null) ?? fetched.get(Number(r.place));
-        if (json !== undefined) out.push(JSON.parse(json) as T);
-      }
-      // a large row that left its place meanwhile stands behind this page now, also behind a last one
-      const moved = fetched.size < large.length;
-      if (page.length < READ_PAGE && !moved) return out;
-      after = Number(page.at(-1)?.place);
-    }
-  }
-
-  private async largeJson(table: string, rows: { place: number; size: number }[], condition: string, params: SqlParam[]) {
-    const found = new Map<number, string>();
-    let places: number[] = [];
-    let chars = 0;
-    const fetch = async () => {
-      if (places.length === 0) return;
-      const got = await this.sql.query(
-        `SELECT rowid AS place, json FROM ${table} WHERE rowid IN (${places.map(() => '?').join(',')})${condition}`,
-        [...places, ...params],
-      );
-      for (const r of got) found.set(Number(r.place), r.json as string);
-      places = [];
-      chars = 0;
-    };
-    for (const { place, size } of rows) {
-      if (size > NATIVE_CHARS) {
-        const json = await this.slicedJson(table, place, condition, params);
-        if (json !== undefined) found.set(place, json);
-      } else {
-        if (chars + size > NATIVE_CHARS || places.length === READ_CHUNK) await fetch();
-        places.push(place);
-        chars += size;
-      }
-    }
-    await fetch();
-    return found;
-  }
-
-  /** a row larger than one message: SQLite cuts it, the pieces are joined here */
-  private async slicedJson(table: string, place: number, condition: string, params: SqlParam[]): Promise<string | undefined> {
-    let json = '';
-    let size = Number.POSITIVE_INFINITY;
-    for (let from = 1; from <= size; from += NATIVE_CHARS) {
-      const rows = await this.sql.query(
-        `SELECT length(json) AS size, substr(json, ?, ${NATIVE_CHARS}) AS part FROM ${table} WHERE rowid = ?${condition}`,
-        [from, place, ...params],
-      );
-      if (rows.length === 0) return undefined;
-      const now = Number(rows[0].size);
-      // another row took this place between two slices: the pieces are of two rows
-      if (from > 1 && now !== size) return this.slicedJson(table, place, condition, params);
-      size = now;
-      json += rows[0].part as string;
-    }
-    return json;
+    await eachDocumentPage(this.sql, { table, condition, params }, (rows) => {
+      for (const { json } of rows) if (json !== null) out.push(JSON.parse(json) as T);
+    });
+    return out;
   }
 
   private async rowsOf<E extends EntityName>(entity: E, condition = '', params: SqlParam[] = []) {
@@ -321,20 +189,9 @@ export class SqlStorageBackend implements StorageBackend {
   async putMany(entity: EntityName, rows: (Record<string, unknown> & { id: string })[]) {
     if (rows.length === 0) return;
     const sql = `INSERT OR REPLACE INTO ${entityTable(entity)} (id, spaceId, json) VALUES (?, ?, ?)`;
-    let batch: SqlStatement[] = [];
-    let chars = 0;
-    for (const row of rows) {
-      const json = JSON.stringify(row);
-      // a row larger than a message cannot be cut on the way in: it goes alone
-      if (batch.length === WRITE_CHUNK || (batch.length > 0 && chars + json.length > NATIVE_CHARS)) {
-        await this.sql.batch(batch);
-        batch = [];
-        chars = 0;
-      }
-      batch.push({ sql, params: [row.id, (row.spaceId as string) ?? null, json] });
-      chars += json.length;
-    }
-    await this.sql.batch(batch);
+    const batch = new WriteBatch(this.sql);
+    for (const row of rows) await batch.add(sql, [row.id, (row.spaceId as string) ?? null, JSON.stringify(row)]);
+    await batch.flush();
     this.emit(entityDep(entity));
   }
 
@@ -480,23 +337,15 @@ export class SqlStorageBackend implements StorageBackend {
     });
   }
 
-  /** nothing is left, the device's own tables included: the store takes a whole copy next (storeReturn) */
-  async emptyAll(): Promise<void> {
-    await this.transact([], async () => {
-      for (const table of [...ENTITIES.map(entityTable), 'outbox', 'meta', 'connector_conn', 'quote_cache']) {
-        await this.sql.run(`DELETE FROM ${table}`);
-      }
-    });
-  }
-
-  // one column of a table, paged like every read: a hundred thousand ids are more than one message from native code
+  // one column of a table, paged like every read: a hundred thousand ids are more than one message from native code. A
+  // row written while this runs takes a new place at the end, and would be listed twice
   private async column(table: string, name: string): Promise<string[]> {
-    const out: string[] = [];
+    const out = new Set<string>();
     let after = 0;
     for (;;) {
       const page = await this.sql.query(`SELECT rowid AS place, ${name} AS value FROM ${table} WHERE rowid > ? ORDER BY rowid LIMIT ${ID_PAGE}`, [after]);
-      for (const row of page) out.push(row.value as string);
-      if (page.length < ID_PAGE) return out;
+      for (const row of page) out.add(row.value as string);
+      if (page.length < ID_PAGE) return [...out];
       after = Number(page.at(-1)?.place);
     }
   }
@@ -590,11 +439,9 @@ export class SqlStorageBackend implements StorageBackend {
   }
 
   close() {
+    if (this.closed) return;
     this.closed = true;
+    this.hooks.onClose?.();
     void this.sql.close();
-  }
-
-  destroy() {
-    return this.sql.destroy();
   }
 }

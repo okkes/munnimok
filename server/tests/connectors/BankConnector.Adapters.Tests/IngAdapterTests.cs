@@ -126,6 +126,12 @@ public sealed class IngAdapterTests
                 if (path.StartsWith(prefix, StringComparison.Ordinal)) return Task.FromResult(answer);
             }
 
+            // the loan's own link, as the agreement list states it
+            if (string.Equals(path, "/agreements/x4", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new IngCall(200, path, LoanTermsAnswer));
+            }
+
             // every url asked for is one ING stated (cursor link, agreement self link); a composed request got 401
             if (!path.StartsWith("/v1/agreements/", StringComparison.Ordinal)
                 && !path.StartsWith("/nl/agreements/", StringComparison.Ordinal))
@@ -1017,6 +1023,95 @@ public sealed class IngAdapterTests
 
         Assert.Equal(2, feeds.Count);
         Assert.All(feeds, f => Assert.Equal(["accept", "authorization"], f.headers));
+    }
+
+    /// the person follows the run by these lines: every account by its last characters, over which days, and what it brought
+    [Fact]
+    public async Task The_run_tells_each_account_it_walks_and_what_it_brought()
+    {
+        using var ctx = new FakeJobContext();
+
+        var result = await Adapter().FetchAsync(
+            ctx, TransactionsFor("savings", "credit_card"), new ScriptedPortal(), CancellationToken.None);
+
+        Assert.Equal(
+            [JobLogKind.FindingAccounts, JobLogKind.Fetching, JobLogKind.Fetched, JobLogKind.Fetching, JobLogKind.Fetched],
+            ctx.Log.Select(line => line.Kind));
+
+        var savings = ctx.Log.Where(line => line.Account == "6543").ToList();
+        Assert.Equal([JobLogKind.Fetching, JobLogKind.Fetched], savings.Select(line => line.Kind));
+        Assert.NotNull(savings[0].From);
+        Assert.NotNull(savings[0].To);
+
+        Assert.Equal(result.Transactions.Count, ctx.Log.Sum(line => line.Count ?? 0));
+        Assert.Equal(result.Transactions.Count, ctx.Counted[^1]);
+        Assert.DoesNotContain(ctx.Log, line => line.Account is { Length: > 4 });
+    }
+
+    private static readonly ResourceRequest AccountsRequest = new() { ResourceId = BankResources.Accounts };
+
+    private const string LoanTermsAnswer =
+        """
+        {"loanType":"PERSONAL","interest":{"nominalRate":"7.40"},
+          "nextPayment":{"amount":{"currency":"EUR","value":"123.45"},"date":"2026-10-24"},
+          "totalDisbursementAmount":{"currency":"EUR","value":"15000.00"}}
+        """;
+
+    /// the list states neither the rate nor the instalment: the agreement says where they are, and that link is followed
+    [Fact]
+    public async Task A_loan_is_listed_with_the_terms_its_agreement_links_to()
+    {
+        using var ctx = new FakeJobContext();
+        var portal = new ScriptedPortal
+        {
+            Answers = new Dictionary<string, IngCall>(StringComparer.Ordinal)
+            {
+                ["/agreements/x4"] = new(200, "/agreements/x4",
+                    """{"type":"LOAN","_links":[{"rel":"details_v2","href":"/nl/agreements/x4/loandetails"}]}"""),
+                ["/nl/agreements/x4/loandetails"] = new(200, "/nl/agreements/x4/loandetails", LoanTermsAnswer),
+            },
+        };
+
+        var result = await Adapter().FetchAsync(ctx, AccountsRequest, portal, CancellationToken.None);
+
+        var loan = Assert.Single(result.Accounts, a => a.Loan is not null);
+
+        Assert.Equal(AccountType.Loan, loan.Type);
+        Assert.Equal(7.4m, loan.Loan!.InterestRate);
+        Assert.Equal(Money.Eur(12_345), loan.Loan.MonthlyAmount);
+        Assert.Equal(new DateOnly(2026, 10, 24), loan.Loan.NextPaymentDue);
+        Assert.Equal(Money.Eur(1_500_000), loan.Loan.OriginalAmount);
+        Assert.Equal(ContentHash.Of(loan), loan.ContentHash);
+
+        // ING's own headers of the list it continues: composed without them this family got 401
+        var asked = portal.Asked.IndexOf("/nl/agreements/x4/loandetails");
+        Assert.Equal(["accept", "x-request-id"], portal.AskedWith[asked]);
+        Assert.DoesNotContain(ctx.Notes, n => n.Contains("loan's terms", StringComparison.Ordinal));
+    }
+
+    /// the terms are extra: ING refusing them, or stating them under other names, costs the loan nothing but the terms
+    [Theory]
+    [InlineData(500, "oops", "could not be read")]
+    [InlineData(200, """{"type":"LOAN","rate":"7.40","_links":[]}""", "come without: interest, amount lent, monthly amount, payment date")]
+    public async Task A_loan_whose_terms_cannot_be_read_is_still_listed_and_the_run_says_why(int status, string body, string said)
+    {
+        using var ctx = new FakeJobContext();
+        var portal = new ScriptedPortal
+        {
+            Answers = new Dictionary<string, IngCall>(StringComparer.Ordinal)
+            {
+                ["/agreements/x4"] = new(status, "/agreements/x4", body),
+            },
+        };
+
+        var result = await Adapter().FetchAsync(ctx, AccountsRequest, portal, CancellationToken.None);
+
+        var loan = Assert.Single(result.Accounts, a => a.Type == AccountType.Loan);
+
+        Assert.Null(loan.Loan);
+        Assert.NotNull(loan.Balance);
+        var note = Assert.Single(ctx.Notes, n => n.Contains("loan's terms", StringComparison.Ordinal) && n.Contains(said, StringComparison.Ordinal));
+        Assert.DoesNotContain("7.40", note, StringComparison.Ordinal);
     }
 
     /// nothing readable is an error, not an empty list: an empty incomplete page reads as "you have no transactions"

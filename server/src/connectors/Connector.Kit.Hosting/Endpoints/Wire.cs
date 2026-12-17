@@ -177,6 +177,9 @@ public sealed record ProgressView
     /// Records gathered so far, as the agent reported page by page; null until it counted anything.
     public int? Found { get; init; }
 
+    /// What the run did so far, line by line and as typed as the steps; null until it said anything.
+    public IReadOnlyList<JobLogLine>? Log { get; init; }
+
     public static ProgressView From(JobRow job)
     {
         ArgumentNullException.ThrowIfNull(job);
@@ -185,6 +188,7 @@ public sealed record ProgressView
             Step = job.Step,
             StepsDone = ConnectorJson.DeserializeOr<IReadOnlyList<JobStep>>(job.StepsDoneJson, []),
             Found = job.Found,
+            Log = ConnectorJson.DeserializeOr<IReadOnlyList<JobLogLine>>(job.LogJson, []) is { Count: > 0 } log ? log : null,
         };
     }
 }
@@ -556,6 +560,18 @@ public sealed record HealthResponse
     public required string Status { get; init; }
 
     public required string Version { get; init; }
+}
+
+public sealed record ReadinessResponse
+{
+    public required string Status { get; init; }
+
+    public required string Version { get; init; }
+
+    public required bool Database { get; init; }
+
+    /// one of the environment's own pooled agents is online; null = the database did not answer
+    public bool? Fleet { get; init; }
 }
 
 public sealed record StatusResponse

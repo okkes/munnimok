@@ -2,10 +2,11 @@ import { isLiability } from '@/features/accounts/accountTypes';
 import { writeTxTransform } from '@/db/joined';
 import { loanOverpaidCents, loanRemainingCents, loanStandingCents, overpayingSteps } from '@/domain/debts';
 import type { LoanStep } from '@/domain/debts';
+import { remainingCents } from '@/domain/reimbursement';
 import { isMintedLeg, txMetaId } from '@/domain/feedIds';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import type { AccountRow } from '@/db/types';
+import type { AccountRow, TxReimbursement } from '@/db/types';
 
 // linking to a MANUAL loan moves its balance; bank-fed loans are the bank's, mirrored pairs carried it at creation
 // balanceAsOf = the date the balance was last known TRUE (creation, every manual edit)
@@ -31,15 +32,19 @@ interface LoanRow extends LinkableTx {
   id: string;
   accountId: string;
   linkedAccountId?: string;
+  reimbursements?: TxReimbursement[];
   deleted?: 0 | 1;
 }
+
+/** #775: a payment that came back in full paid nothing off */
+export const cameBackInFull = (tx: Pick<LoanRow, 'amountCents' | 'reimbursements'>): boolean => tx.amountCents < 0 && remainingCents(tx) === 0;
 
 /** how a row moved a loan's balance: a row on the loan's own ledger by its amount; a payment naming the loan from another
  *  account by its opposite — unless a mirror on the ledger carries it already, or it predates the balance date uncounted */
 export function loanStepOf(tx: LoanRow, loan: Pick<AccountRow, 'id' | 'balanceAsOf'>): LoanStep | null {
   if (tx.deleted === 1) return null;
   if (tx.accountId === loan.id) return { id: tx.id, date: tx.date, deltaCents: tx.amountCents };
-  if (tx.linkedAccountId !== loan.id || tx.transferPeerId || !countsTowardLoan(loan, tx)) return null;
+  if (tx.linkedAccountId !== loan.id || tx.transferPeerId || cameBackInFull(tx) || !countsTowardLoan(loan, tx)) return null;
   return { id: tx.id, date: tx.date, deltaCents: loanDelta(tx) };
 }
 

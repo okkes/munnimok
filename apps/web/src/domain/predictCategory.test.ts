@@ -45,7 +45,7 @@ describe('predictCategory', () => {
 
   it('history is learned per SIGN — credits confirmed as groceries never predict for a debit (user ss: +€2,000 predicted expense)', () => {
     const paid = (over: Partial<MemoryInput>): MemoryInput => ({
-      merchant: 'Mw C Sahin', catId: 'groceries', needsReview: 0, date: '2026-06-01', amountCents: -2_000_00, ...over,
+      merchant: 'Mw P Vries', catId: 'groceries', needsReview: 0, date: '2026-06-01', amountCents: -2_000_00, ...over,
     });
     // guards a corruption loop: POSITIVE rows were confirmed through the overlay (txMeta skips the sign invariant), memory
     // re-learned them and imports re-predicted the contradiction; memory keys its stats by sign
@@ -54,9 +54,9 @@ describe('predictCategory', () => {
       paid({ amountCents: 2_000_00 }),
       paid({ date: '2026-07-01', amountCents: 2_000_00 }),
     ]);
-    const credit = predictTx({ memory: layered(memory), merchant: 'Mw C Sahin', amountCents: 2_000_00 });
+    const credit = predictTx({ memory: layered(memory), merchant: 'Mw P Vries', amountCents: 2_000_00 });
     expect(credit?.source).toBe('history-amount');
-    const debit = predictTx({ memory: layered(memory), merchant: 'Mw C Sahin', amountCents: -2_000_00 });
+    const debit = predictTx({ memory: layered(memory), merchant: 'Mw P Vries', amountCents: -2_000_00 });
     expect(debit?.source ?? 'none').not.toMatch(/history/);
   });
 

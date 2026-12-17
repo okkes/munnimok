@@ -2,6 +2,7 @@
  *  the web bundle never imports @capacitor/core */
 
 import { publicOrigin } from '@/app/config';
+import { toB64 } from './base64';
 
 interface CapacitorPluginListener {
   addListener?: (event: string, cb: (data: never) => void) => unknown;
@@ -68,6 +69,13 @@ interface CapacitorGlobal {
         directory: string;
         encoding?: string;
       }) => Promise<{ uri: string }>;
+      /** without an encoding the data is base64, as writeFile's */
+      appendFile?: (options: { path: string; data: string; directory: string }) => Promise<void>;
+      deleteFile?: (options: { path: string; directory: string }) => Promise<void>;
+    };
+    /** Android only: its share sheet has no place to save a file in (StoreGuardPlugin.java) */
+    StoreGuard?: {
+      saveAs?: (options: { uri: string; name: string }) => Promise<{ saved: boolean }>;
     };
   };
 }
@@ -401,6 +409,57 @@ export async function shareNativeFile(fileName: string, content: string): Promis
     // the plugin rejects a closed sheet: the file went nowhere, and a download does nothing in a webview
     return 'dismissed';
   }
+}
+
+export interface NativeFile {
+  write: (bytes: Uint8Array) => Promise<void>;
+  /** asks the person where it goes */
+  deliver: () => Promise<NativeShare>;
+  /** the app's own copy goes */
+  drop: () => Promise<void>;
+}
+
+/** a file written piece by piece, so one of any size passes; null outside the shells, where a download does */
+export function nativeFile(name: string): NativeFile | null {
+  const files = capacitor()?.Plugins?.Filesystem;
+  if (!isNativeApp() || !files?.writeFile || !files.appendFile) return null;
+  const { writeFile, appendFile, deleteFile } = files;
+  const place = { path: name, directory: 'CACHE' };
+  let uri: string | null = null;
+  return {
+    write: async (bytes) => {
+      const data = toB64(bytes);
+      if (uri === null) ({ uri } = await writeFile({ ...place, data }));
+      else await appendFile({ ...place, data });
+    },
+    deliver: async () => {
+      const { Share, StoreGuard } = capacitor()?.Plugins ?? {};
+      if (uri === null) return 'failed';
+      try {
+        if (StoreGuard?.saveAs) return (await StoreGuard.saveAs({ uri, name })).saved ? 'shared' : 'dismissed';
+      } catch {
+        return 'failed';
+      }
+      if (!Share?.share) return 'failed';
+      return Share.share({ title: name, files: [uri] }).then(
+        () => 'shared' as const,
+        () => 'dismissed' as const,
+      );
+    },
+    drop: async () => {
+      await deleteFile?.(place).catch(() => undefined);
+    },
+  };
+}
+
+/** a browser's way to save a file; Safari still reads it a while after the click */
+export function downloadFile(name: string, file: Blob): void {
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 /** #506: the shells open it in the in-app browser (a `_blank` window renders blank in the webview), the web in a new tab */

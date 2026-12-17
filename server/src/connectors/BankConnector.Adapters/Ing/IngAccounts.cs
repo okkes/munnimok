@@ -6,12 +6,14 @@ namespace BankConnector.Adapters.Ing;
 
 // AgreementId ties a transactions page to its account: ING repeats it in each transaction's links, while the id
 // in the URL is encrypted per session. SelfPath: a card's balance is only on its self link, followed not composed
-// (ING refused composed addresses). TransactionsPath: the history route for savings, cards and loans
+// (ING refused composed addresses). TransactionsPath: the history route for savings, cards and loans. Loan: where ING's
+// own page reads a loan's terms, null on every other account
 internal readonly record struct IngAccount(
     Account Record,
     string? AgreementId,
     string? SelfPath = null,
-    string? TransactionsPath = null);
+    string? TransactionsPath = null,
+    IngLoanLinks? Loan = null);
 
 // display names must be language-independent: a name that changes with the holder's language changes the content hash
 // and republishes an unchanged account (savings productName is stable; credit-card creditCardProductName is translated)
@@ -96,11 +98,15 @@ internal static class IngAccounts
                 }),
                 Agreement(entry),
                 self,
-                history));
+                history,
+                LoanLinks(entry, type)));
         }
 
         return accounts;
     }
+
+    private static IngLoanLinks? LoanLinks(JsonElement entry, AccountType type) =>
+        type == AccountType.Loan ? IngLoan.Links(entry) : null;
 
     private const string OfferedStatus = "OFFER";
 
@@ -159,7 +165,7 @@ internal static class IngAccounts
     private static string Shape(JsonElement balance) => IngSchema.Describe(balance, maxChars: 120);
 
     /// first match wins: the card agreement stated self twice, pointing at the same resource
-    private static string? Link(JsonElement entry, string relation) =>
+    internal static string? Link(JsonElement entry, string relation) =>
         entry.Items("_links")
             .Where(link => string.Equals(link.Text("rel"), relation, StringComparison.OrdinalIgnoreCase))
             .Select(link => link.Text("href"))

@@ -10,6 +10,8 @@ import { keepBundle, readBundle } from '@/features/connectors/bundles';
 // device-local meta: connectionSyncDevice = keys; connectionSyncCsk = the unwrapped CSK, present = ENABLED
 const DEVICE_KEY = 'connectionSyncDevice';
 const CSK_KEY = 'connectionSyncCsk';
+/** this device's own keys: no file takes them along */
+export const CONNECTION_SECRETS: readonly string[] = [DEVICE_KEY, CSK_KEY];
 const BASE = '/me/connection-sync';
 
 interface DeviceRecord {

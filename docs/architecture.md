@@ -431,16 +431,47 @@ flowchart TB
 * **Encryption at rest**: on native shells the store runs on SQLCipher
   with a Keychain/Keystore-held passphrase. Browser storage relies on the
   OS user profile sandbox.
-* **Store recovery (#739)**: a phone whose encrypted store will not open
-  runs on IndexedDB instead, and goes back by itself. Where a database
-  lives is one `localStorage` key per database (`db/storeHome.ts`): it
-  outlives both stores, and one write moves a database from one to the
-  other. At a start the fallback copy is copied whole into the encrypted
-  store and read back (`db/storeReturn.ts`); it is deleted only after a
-  whole sync round ended on the encrypted store. A try that fails or is
-  cut short waits 10 minutes, 1 hour, 6 hours, then a day. "Start this
-  device afresh" (`application/deviceAfresh.ts`) empties the synced
-  tables, the outbox and the sync state in one transaction
+* **The phone's store (#739)**: one encrypted database per profile, and
+  no second kind to fall back on. Every way back is the same: a base,
+  and the changes since laid over it. For an account the base is the
+  server; for an offline profile it is a copy of the database on the
+  phone, taken before the database opens, once a day and whenever the
+  app's build changed, two kept (`db/phoneStore.ts`). The changes stand
+  in a small encrypted journal beside the database (`db/storeJournal.ts`):
+  triggers note what was touched, `db/storeTender.ts` carries it over,
+  checks the day's copy and looks for damage once a day. A rebuilt
+  database is made beside the old one and becomes the current one by its
+  name (`db/storeFiles.ts`), so a start cut short at any point finds
+  either the old or the new one whole; the old file goes when the new one
+  has proven itself — a whole sync round, or a copy of it found sound.
+* **What can go wrong with it** (`db/storeFaults.ts`): a locked phone is
+  waited for; a full one is named and nothing is changed; a key that is
+  gone or a damaged file is put right as above; anything else is tried
+  once more and then shown with its reason (`app/StoreTroubleScreen.tsx`:
+  Try again, Rebuild, a backup file, Diagnose). A new key is never made
+  in silence beside databases it cannot open. The key's real state, the
+  files and the engine's own words come from the shells' `StoreGuard`
+  plugin (`StoreGuardPlugin.swift`, `StoreGuardPlugin.java`); the
+  databases stay out of the phone's own backup, which would carry them
+  without their key.
+* **Phones that ran on IndexedDB** after an earlier build could not open
+  their encrypted database are moved at their first start
+  (`db/storeReturn.ts`, `db/storeLegacy.ts`): copied whole, read back,
+  and the copy in IndexedDB deleted once the new database has proven
+  itself. Until it has moved, that copy is the identity's base: the
+  person's own "Rebuild" moves what of it reads, and a key the phone
+  does not give is replaced when nobody else waits for it.
+* **Work that a start was cut short in** is counted or ended
+  (`db/storeNote.ts`): a move or a repair that ended the app three times
+  is asked about instead of begun again, and an erase that had begun is
+  ended by the next start, whichever identity starts.
+* **Backup file** (`application/backupFile.ts`, `lib/sealedFile.ts`): an
+  offline profile's whole content in one file, encrypted with a password
+  (PBKDF2-SHA256 with 600 000 rounds, AES-256-GCM in numbered pieces), so
+  it opens on another phone or in a browser. It leaves the device only
+  where the person puts it; the kept shop and bank sign-ins are not in it.
+* **Start this device afresh** (`application/deviceAfresh.ts`) empties the
+  synced tables, the outbox and the sync state in one transaction
   (`StorageBackend.emptySynced`) and lets the ordinary first sync fill
   the copy; what lives on the device alone stays.
 * **Device identity (#685)**: a device is one id (`db/device.ts`), the
@@ -591,7 +622,7 @@ Push). Tokens are stored per user and pruned on 404/410.
 | Transport | TLS everywhere (DSM reverse proxy, HSTS); native shells pin to https universal-link origins. |
 | Abuse limits | In the API, never at the proxy: a budget per signed-in person (sync, ordinary calls and vendor-backed calls each their own), per operator and per machine caller, and per client address only for callers nobody signed in — the address the environment's own proxy saw (`TrustedProxies`), a forwarded header from anyone else is ignored. A refusal is `429` with `Retry-After`; the app waits it out with its writes still queued. |
 | At rest (server) | PostgreSQL on the operator's NAS volume; deletion pipeline erases user data + revokes consents + deletes the IdP identity (prod). |
-| At rest (device) | Native: always the SQLCipher store, passphrase in Keychain/Keystore; app lock via OS biometrics. |
+| At rest (device) | Native: always the SQLCipher store, its copies and its journal with it, passphrase in Keychain/Keystore and out of the phone's backups; app lock via OS biometrics. A backup file of an offline profile is encrypted with the person's own password. |
 | AuthN | OIDC code+PKCE via Logto; refresh tokens rotate in the browsers, the phone app's never do (a fixed 90 days — docs/native-auth-popupless.md); audience-checked JWTs; single-flighted refresh to avoid rotation races. |
 | AuthZ | Space membership checks on every sync route; feed access derives from ownership/attachment with archive ceilings; admin = separate app + the access token's `admin` scope (a Logto role). |
 | Multi-user shared accounts | Each consent lives independently per user; one user's cleanup can never revoke another's access. |

@@ -36,7 +36,7 @@ export interface ScreenProps {
 }
 
 // 'denied' = api said 403; 'unreachable' = no answer (network/CORS/5xx): a blocked request must not read as "not an admin";
-// 'disconnected' = api said 410: this device was revoked from the account, the next load registers anew
+// 'disconnected' = api said 410 twice: this sign-in was ended from the account (Logged-in devices)
 type Gate = 'loading' | 'ok' | 'denied' | 'unreachable' | 'disconnected';
 
 const NAV: readonly (readonly [string, string])[] = [
@@ -61,9 +61,14 @@ export function LabApp({ config, getToken, signOut }: Readonly<LabAppProps>) {
   const route = useRoute();
 
   const probe = useCallback(async () => {
-    const ping = await call('/lab/ping').catch(() => null);
+    // a new sign-in from a browser that was disconnected still names the old device: it registers as a new one and asks
+    // once more. Refused again, it is the sign-in itself that ended
+    let ping = await call('/lab/ping').catch(() => null);
     if (ping?.status === 410) {
       forgetDevice();
+      ping = await call('/lab/ping').catch(() => null);
+    }
+    if (ping?.status === 410) {
       setGate('disconnected');
       return;
     }
@@ -143,7 +148,12 @@ export function LabApp({ config, getToken, signOut }: Readonly<LabAppProps>) {
         )}
         {gate === 'disconnected' && (
           <p className="denied" data-testid="lab-disconnected">
-            This browser was disconnected from the account — reload to register it again.
+            This browser was disconnected from the account. Sign out and in again to use it.
+            {signOut && (
+              <button className="btn" data-testid="lab-disconnected-signout" style={{ marginLeft: 12 }} onClick={signOut}>
+                Sign out
+              </button>
+            )}
           </p>
         )}
         {error && (

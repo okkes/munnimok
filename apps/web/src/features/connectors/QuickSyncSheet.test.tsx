@@ -118,6 +118,45 @@ describe('the quick sync on Home (#548)', () => {
     expect(await screen.findByTestId('connect-form', {}, { timeout: 5000 })).toBeTruthy();
   }, 20_000);
 
+  it('#730: a running sync tells no last-synced time, adds its runs up, and a tap on the row shows the steps', async () => {
+    await seed([{ id: 'c-ing', manifest: ING, device: {} }]);
+    const log = [{ kind: 'opening' }, { kind: 'fetching', account: '6789', from: '2026-09-01', to: '2026-12-17' }, { kind: 'fetched', account: '6789', count: 45 }];
+    const run = (id: string, state: string, found: number, lines: unknown[]) => ({ jobId: id, sessionId: 'ses-c-ing', state, resource: 'transactions', complete: true, progress: { step: 'downloading', stepsDone: [], found, log: lines } });
+    let finish = false;
+    const more = [{ kind: 'opening' }, { kind: 'fetching', account: '0042', from: '2026-09-01', to: '2026-12-17' }];
+    const second = () => (finish ? run('job_b', 'succeeded', 41, [...more, { kind: 'fetched', account: '0042', count: 41 }]) : run('job_b', 'running', 41, more));
+    const answer = (body: unknown, status: number) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+    renderAppAsUser('/', {
+      api: {
+        ...catalogue(ING),
+        [`POST /connectors/${ING.id}/sync`]: () => answer({ ...run('job_a', 'succeeded', 45, log), ingested: NO_INGEST }, 202),
+        [`POST /connectors/${ING.id}/jobs/job_a/collect`]: () => answer(second(), 202),
+        [`GET /connectors/${ING.id}/jobs/job_b`]: () => second(),
+        [`POST /connectors/${ING.id}/jobs/job_b/collect`]: () => ({ ...second(), ingested: { ...NO_INGEST, transactions: 86 } }),
+      },
+    });
+    fireEvent.click(await screen.findByTestId('home-quick-sync', {}, { timeout: 5000 }));
+    expect((await screen.findByTestId('quick-sync-last-c-ing', {}, { timeout: 5000 })).textContent).toBe('Synced 5 minutes ago');
+    fireEvent.click(screen.getByTestId('quick-sync-go-c-ing'));
+    await waitFor(() => expect(screen.getByTestId('quick-sync-state-c-ing').textContent).toBe('Fetching… 86 found so far'), { timeout: 5000 });
+    expect(screen.queryByTestId('quick-sync-last-c-ing')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('quick-sync-steps-c-ing'));
+    const steps = () => [...screen.getByTestId('sync-log-c-ing').querySelectorAll('li')].map((li) => li.textContent);
+    expect(steps()).toEqual([
+      'Connecting to ING thuis',
+      'Fetching …6789, from 1 Sept 2026 to 17 Dec 2026',
+      '…6789: 45 found',
+      'Fetching …0042, from 1 Sept 2026 to 17 Dec 2026',
+    ]);
+    finish = true;
+    await waitFor(() => expect(screen.getByTestId('quick-sync-state-c-ing').textContent).toContain('86 new transactions'), { timeout: 8000 });
+    await waitFor(() => expect(screen.getByTestId('quick-sync-last-c-ing').textContent).toBe('Synced this minute'));
+    expect(steps().at(-1)).toContain('86 new transactions');
+    fireEvent.click(screen.getByTestId('sync-log-toggle-c-ing'));
+    expect(screen.queryByTestId('sync-log-c-ing')).toBeNull();
+  }, 20_000);
+
   it('the last sync is the newest the app knows — the server’s stamp on the accounts a connection made on another device fetched', async () => {
     await seed([{ id: 'c-ing', manifest: ING, device: null }]);
     const { MunniDB } = await import('@/db/schema');
@@ -293,7 +332,7 @@ describe('the quick sync on Home (#548)', () => {
     fireEvent.click(await screen.findByTestId('home-quick-sync', {}, { timeout: 5000 }));
     fireEvent.click(await screen.findByTestId('quick-sync-go-c-ing', {}, { timeout: 5000 }));
     fireEvent.click(await screen.findByTestId('connect-saved-login-other', {}, { timeout: 5000 }));
-    expect(await screen.findByTestId('connect-field-username')).toBeTruthy();
+    expect(await screen.findByTestId('connect-field-username', {}, { timeout: 5000 })).toBeTruthy();
     expect(screen.queryByTestId('connect-saved-login')).toBeNull();
   }, 15_000);
 });

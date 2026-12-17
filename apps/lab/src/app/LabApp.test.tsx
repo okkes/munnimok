@@ -36,17 +36,26 @@ describe('LabApp (the shell)', () => {
     expect(calls).not.toContain('GET /lab/status');
   });
 
-  it('an unanswered ping shows the reachability note, NOT the denied one; a 410 forgets the device', async () => {
+  it('an unanswered ping shows the reachability note, NOT the denied one; a sign-in that was ended says so', async () => {
     scriptFetch({ ...HAPPY(), 'GET /lab/ping': () => ({ status: 502 }) });
     renderLab('#/');
     expect(await screen.findByTestId('lab-unreachable')).toBeTruthy();
     expect(screen.queryByTestId('lab-denied')).toBeNull();
     cleanup();
-    localStorage.setItem('munni_lab_device', 'dev-1');
     scriptFetch({ ...HAPPY(), 'GET /lab/ping': () => ({ status: 410 }) });
+    const signOut = vi.fn();
+    renderLab('#/', { getToken: async () => 'tok', signOut });
+    fireEvent.click(await screen.findByTestId('lab-disconnected-signout'));
+    expect(signOut).toHaveBeenCalledTimes(1);
+  });
+
+  it('#776: a browser signed in again after it was disconnected registers as a new device, without a reload', async () => {
+    localStorage.setItem('munni_lab_device', 'dev-revoked');
+    let pings = 0;
+    scriptFetch({ ...HAPPY(), 'GET /lab/ping': () => (++pings === 1 ? { status: 410 } : {}) });
     renderLab('#/');
-    expect(await screen.findByTestId('lab-disconnected')).toBeTruthy();
-    expect(localStorage.getItem('munni_lab_device')).toBeNull();
+    expect(await screen.findByTestId('dashboard-tiles')).toBeTruthy();
+    expect(localStorage.getItem('munni_lab_device')).not.toBe('dev-revoked');
   });
 
   it('the sidebar routes by hash and marks the active section; a Logto session offers Sign out', async () => {

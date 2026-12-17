@@ -239,7 +239,7 @@ async function applyLogto(values, write, fresh) {
     state.inviteOnly = policy.inviteOnly;
     console.log(policy.inviteOnly
       ? `  logto: invitation-only sign-up ${policy.changed ? 'applied' : 'in place'} — sign-in only; new accounts by the admin portal's invitation (e-mail), social sign-in links on the verified e-mail`
-      : `  logto: registration open${policy.changed ? ' again — sign-in only switched off' : ''}`);
+      : `  logto: registration open${policy.reopened ? ' again — sign-in only switched off' : ''}`);
   } catch (e) {
     state.inviteOnly = null;
     console.log(`  logto: sign-up policy not applied (${e.message}) — retried next run`);

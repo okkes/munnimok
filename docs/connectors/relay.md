@@ -262,13 +262,23 @@ carries its accounts too.
 | Record | Lands as | Where |
 | --- | --- | --- |
 | receipt | `receipt` row: `source` = provider, `date` (the merchant's day), `totalCents`, `currency`, `merchant`, `items` (with `kind` for a line that is not a product), `payment`, `storeRef`, `instanceId` = connection, `documents[]` (`mime`, `filename`, `sizeBytes`, `fileId`) when the manifest offers invoices — what an invoice holds is a `receiptFile` row (`ownerId`, `dataUrl`) written before the receipt that names it (#630) | the owner's store feed (`feed:STORES:{sub}`, registered like `POST /feeds`) |
-| account | `account` row: `source: connector`, `provider`, `iban`, `currency`, name and type seeded once, `balanceCents`/`balanceAsOf`, `lastSyncedAt` | the IBAN's feed (co-owned when someone else connected it first and this source is verified; else the person's own copy, below); a card or wallet without an IBAN in a personal `CONN:{provider}:{external id}` feed |
+| account | `account` row: `source: connector`, `provider`, `iban`, `currency`, name and type seeded once, `balanceCents`/`balanceAsOf`, `lastSyncedAt`; a loan's stated terms beside them (below) | the IBAN's feed (co-owned when someone else connected it first and this source is verified; else the person's own copy, below); a card or wallet without an IBAN in a personal `CONN:{provider}:{external id}` feed |
 | transaction | `transaction` row: `accountId`, `date`, `amountCents`, `currency`, `merchant`, `description`, `importRef`, `counterIban` | the account's feed; `ConnectorAccountRefs` remembers which feed and row each connector account id maps to, so a job collected later files its rows |
 | credit_registration | a liability `account`: type from the registry's kind (instalment → loan, revolving/deferred → credit, mortgage, lease → loan), `originalCents` = the registered amount, `balanceCents` the same while running and 0 (archived) when ended, `paymentCents`/`paymentEvery` when stated, `note` with the registry's own label and arrears code | the personal registry feed (`feed:REG:{sub}`) |
 | student_debt | a `loan` account named after the provider: `balanceCents` = the total, `balanceAsOf` = the day interest was calculated to (`as_of`), `originalCents` = what was owed when repayment began, `paymentCents`/`paymentEvery`/`paymentDay` from the instalment and its due day, `interestPctYear`, `note` with the registry's own phase and regime. The sync asks for the `ledger` include, where DUO states its instalment and its booked movements (#566); the movements themselves do not land as transactions | the personal registry feed |
 
 Attaching to a space stays the user's explicit step; ingest never writes a
 link and never an overlay.
+
+**A bank loan's terms (#780).** An `account` record may carry `loan`
+(`interest_rate`, `original_amount`, `monthly_amount`, `next_payment_due`).
+`BankLoanTerms` writes them to `interestPctYear`, `originalCents`,
+`paymentCents`/`paymentEvery` and `paymentDay`, and keeps what the bank stated
+last in the row's `bankTerms`. A field that is empty or still says that is the
+bank's and follows it; any other value was typed by a person and stays.
+"No fixed payment" (0) and a plan in another rhythm are left alone, and a due
+day that moves up to three days earlier (a weekend) is no new payment day. A
+record without `loan` changes nothing.
 
 Every account a page lands also records the fetching person's source for it
 in `AccountSources` (feed, account row, person, provider, connection): an
@@ -380,7 +390,9 @@ status tiles, every party with the kill switch (pause and resume in one tap,
 retire behind the party's id typed — it expires every live session), every
 user's agents with revoke, the hosted private agents (requests to approve or
 deny, slots with who holds them and a take-back), the canaries; the user
-diagnosis lists a user's bindings. The control cockpit renders `GET /control/connectors/status`
+diagnosis lists a user's bindings. The control cockpit's Health page asks the control plane's `GET /v1/health/ready`
+(no credential: the database answers yes or no, one of the environment's own
+pooled agents is online yes or no; `/v1/health` stays liveness alone). It renders `GET /control/connectors/status`
 read-only. Where an environment runs no connectors the routes are not mapped,
 the request lands on 404, and both consoles say so.
 

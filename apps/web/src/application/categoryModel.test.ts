@@ -146,7 +146,7 @@ describe('the cash wallet + the bare-row migration', () => {
     const { store, repo } = fresh();
     await repo.upsert('space', SPACE, SPACE, { name: 'Home', currency: 'EUR' });
     await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 100_000 });
-    await repo.upsert('account', SPACE, 'pp', { name: 'PayPal o.doker@live.nl', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', SPACE, 'pp', { name: 'PayPal v.oorbeeld@example.nl', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0 });
     await repo.upsert('account', SPACE, 'vak', { name: 'Vakantiepot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0 });
     await repo.upsert('transaction', SPACE, 'pp1', {
       accountId: 'main', date: '2026-07-14', amountCents: -799, currency: 'EUR',
@@ -179,7 +179,7 @@ describe('the cash wallet + the bare-row migration', () => {
     const { store, repo } = fresh();
     await repo.upsert('space', SPACE, SPACE, { name: 'Home', currency: 'EUR' });
     await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
-    await repo.upsert('account', SPACE, 'pp', { name: 'PayPal o.doker@live.nl', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', SPACE, 'pp', { name: 'PayPal v.oorbeeld@example.nl', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0 });
     await repo.upsert('transaction', SPACE, 'split1', {
       accountId: 'main', date: '2026-07-16', amountCents: -3000, currency: 'EUR',
       merchant: 'PayPal Europe S.a.r.l. et Cie S.C.A', catId: 'transferOut', needsReview: 0,
@@ -215,7 +215,7 @@ describe('the cash wallet + the bare-row migration', () => {
     const { store, repo } = fresh();
     await repo.upsert('space', SPACE, SPACE, { name: 'Home', kind: 'personal', currency: 'EUR' });
     await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
-    await repo.upsert('account', SPACE, 'pp', { name: 'PayPal o.doker@live.nl', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', SPACE, 'pp', { name: 'PayPal v.oorbeeld@example.nl', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0 });
     const bank = defaultAccountId(SPACE, 'transfer');
     await repo.upsert('account', SPACE, bank, { name: 'Default bank account', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, defaultFor: 'transfer' });
     await repo.upsert('transaction', SPACE, 'filed', {

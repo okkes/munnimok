@@ -66,11 +66,18 @@ public abstract class MockBankAdapter : IProviderAdapter
                 var selected = BankAccountFilter.Select(accounts, request);
                 var window = BankWindow.Resolve(request, manifest, today);
 
-                ctx.Progress(JobStep.Normalizing);
                 var (page, complete) = Newest(
                     ledger.ToTransactions(ctx.SessionId, selected, window),
                     RecordCap ?? manifest.Resource(BankResources.Transactions)?.MaxRecordsPerFetch ?? 200);
 
+                foreach (var account in selected)
+                {
+                    ctx.Fetching(account, window.From, window.To);
+                    ctx.Fetched(account, page.Count(t => string.Equals(t.AccountId, account.Id, StringComparison.Ordinal)));
+                }
+
+                ctx.Found(page.Count);
+                ctx.Progress(JobStep.Normalizing);
                 ctx.Progress(JobStep.Finalizing);
                 return BankEmission.Verified(manifest.Id, selected, page, complete, via: "fixture");
             }

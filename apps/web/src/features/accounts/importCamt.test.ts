@@ -193,7 +193,7 @@ describe('importCamtStatements', () => {
 
   it('#228 r3: a transfer prediction imports linked to the account the text NAMES — never the default', async () => {
     await teachTransfer();
-    await repo.upsert('account', 's1', 'pp', { name: 'PayPal o.doker@live.nl', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', 's1', 'pp', { name: 'PayPal v.oorbeeld@example.nl', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0 });
     await importCamtStatements(repo, new DexieBackend(db), 's1', [paypalStatement()]);
     const tx = (await db.transactions.toArray()).find((t) => t.importRef === 'PP-1')!;
     expect(tx).toMatchObject({ catId: 'transferOut', linkedAccountId: 'pp', needsReview: 1 });

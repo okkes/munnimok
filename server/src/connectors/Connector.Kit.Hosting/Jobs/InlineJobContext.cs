@@ -5,6 +5,7 @@ using Connector.Kit.Challenges;
 using Connector.Kit.Errors;
 using Connector.Kit.Hosting.Challenges;
 using Connector.Kit.Jobs;
+using Connector.Kit.Normalization;
 using Connector.Kit.Security;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -26,6 +27,7 @@ internal sealed class InlineJobContext : IJobContext, IAsyncDisposable
     private bool _credentialSubmitted;
     private int _found = -1;
     private JobStep _lastStep = JobStep.AgentAssigned;
+    private readonly JobLog _log = new();
 
     private readonly record struct ProgressTick(JobStep Step, int? Found);
 
@@ -106,7 +108,23 @@ internal sealed class InlineJobContext : IJobContext, IAsyncDisposable
 
     // Attended stays false on purpose: an inline run has no browser, so an interactive widget must fail with blocked_by_provider
 
-    public void Progress(JobStep step) => _progress.Writer.TryWrite(new ProgressTick(step, Counted()));
+    public void Progress(JobStep step)
+    {
+        _log.Step(step);
+        _progress.Writer.TryWrite(new ProgressTick(step, Counted()));
+    }
+
+    public void Fetching(Account? account, DateOnly from, DateOnly to)
+    {
+        _log.Fetching(account, from, to);
+        _progress.Writer.TryWrite(new ProgressTick(_lastStep, Counted()));
+    }
+
+    public void Fetched(Account? account, int records)
+    {
+        _log.Fetched(account, records);
+        _progress.Writer.TryWrite(new ProgressTick(_lastStep, Counted()));
+    }
 
     /// <summary>The count rides the next progress write under the last step reported.</summary>
     public void Found(int records)
@@ -135,6 +153,7 @@ internal sealed class InlineJobContext : IJobContext, IAsyncDisposable
             Step = JobStep.Authenticating,
             StepsDone = Snapshot(),
             CredentialSubmitted = true,
+            Log = _log.Lines,
         }, CancellationToken.None).GetAwaiter().GetResult();
     }
 
@@ -224,6 +243,7 @@ internal sealed class InlineJobContext : IJobContext, IAsyncDisposable
                     StepsDone = Snapshot(),
                     CredentialSubmitted = _credentialSubmitted,
                     Found = tick.Found,
+                    Log = _log.Lines,
                 }, ct).ConfigureAwait(false);
             }
             catch (ConnectorException ex)

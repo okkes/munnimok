@@ -104,11 +104,11 @@ describe('merchant memory', () => {
 
   it('user ss 2026-10-06: settlement never teaches — a credit a link filed as Reimbursed does not predict Reimbursed', () => {
     const memory = buildMerchantMemory([
-      confirmed({ merchant: 'Hr MFA Aarnoutse', catId: 'reimbursed', amountCents: 1391, date: '2026-08-16' }),
-      confirmed({ merchant: 'Hr MFA Aarnoutse', catId: 'reimbursed', amountCents: 2500, date: '2026-09-01' }),
+      confirmed({ merchant: 'Hr ABC Voorbeeld', catId: 'reimbursed', amountCents: 1391, date: '2026-08-16' }),
+      confirmed({ merchant: 'Hr ABC Voorbeeld', catId: 'reimbursed', amountCents: 2500, date: '2026-09-01' }),
     ]);
-    expect(predictFromMemory(memory, 'Hr MFA Aarnoutse', 1391)).toBeNull();
-    expect(predictTx({ memory: { own: memory, others: new Map() }, merchant: 'Hr MFA Aarnoutse', amountCents: 1391 })).toBeNull();
+    expect(predictFromMemory(memory, 'Hr ABC Voorbeeld', 1391)).toBeNull();
+    expect(predictTx({ memory: { own: memory, others: new Map() }, merchant: 'Hr ABC Voorbeeld', amountCents: 1391 })).toBeNull();
   });
 });
 

@@ -151,12 +151,12 @@ public class ConnectorAccountIdentityTests(ConnectorApiFactory factory) : IClass
             new ConnectorAccountRef { Id = "acc_ls_1", UserId = userId, Provider = "enablebanking", ExternalId = "x1", ConnectionId = "conn-ls-paypal", AccountRef = "CONN:enablebanking:h1", FeedSpaceId = "feed-paypal", AccountEntityId = "acct-paypal", Currency = "EUR" },
             // a second session of the same connection reaching the same account: listed once
             new ConnectorAccountRef { Id = "acc_ls_1b", UserId = userId, Provider = "enablebanking", ExternalId = "x1b", ConnectionId = "conn-ls-paypal", AccountRef = "CONN:enablebanking:h1", FeedSpaceId = "feed-paypal", AccountEntityId = "acct-paypal", Currency = "EUR" },
-            new ConnectorAccountRef { Id = "acc_ls_2", UserId = userId, Provider = "enablebanking", ExternalId = "x2", ConnectionId = "conn-ls-ing", AccountRef = "NL74INGB0001029507", FeedSpaceId = "feed-ing", AccountEntityId = "acct-ing", Currency = "EUR" },
+            new ConnectorAccountRef { Id = "acc_ls_2", UserId = userId, Provider = "enablebanking", ExternalId = "x2", ConnectionId = "conn-ls-ing", AccountRef = "NL20INGB0001234567", FeedSpaceId = "feed-ing", AccountEntityId = "acct-ing", Currency = "EUR" },
             // dropped by the person, and one without a connection: neither is fetched for them
             new ConnectorAccountRef { Id = "acc_ls_3", UserId = userId, Provider = "enablebanking", ExternalId = "x3", ConnectionId = "conn-ls-ing", AccountRef = "NL00INGB0000000003", FeedSpaceId = "feed-gone", AccountEntityId = "acct-gone", Currency = "EUR", Excluded = true },
             new ConnectorAccountRef { Id = "acc_ls_4", UserId = userId, Provider = "enablebanking", ExternalId = "x4", AccountRef = "NL00INGB0000000004", FeedSpaceId = "feed-none", AccountEntityId = "acct-none", Currency = "EUR" },
             // somebody else's connection to the same IBAN feed
-            new ConnectorAccountRef { Id = "acc_ls_5", UserId = otherId, Provider = "enablebanking", ExternalId = "x5", ConnectionId = "conn-ls-theirs", AccountRef = "NL74INGB0001029507", FeedSpaceId = "feed-ing", AccountEntityId = "acct-ing", Currency = "EUR" }));
+            new ConnectorAccountRef { Id = "acc_ls_5", UserId = otherId, Provider = "enablebanking", ExternalId = "x5", ConnectionId = "conn-ls-theirs", AccountRef = "NL20INGB0001234567", FeedSpaceId = "feed-ing", AccountEntityId = "acct-ing", Currency = "EUR" }));
 
         using var client = factory.ClientFor("accounts-owner");
         var rows = await client.GetFromJsonAsync<JsonArray>("/connectors/accounts");

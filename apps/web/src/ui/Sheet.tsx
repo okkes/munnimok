@@ -14,6 +14,7 @@ import { Button } from './Button';
 export type SheetSize = 'compact' | 'form' | 'tall' | 'long' | 'full';
 const SIZE_PX: Record<Exclude<SheetSize, 'full'>, number> = { compact: 320, form: 440, tall: 600, long: 600 };
 const FULL_HEIGHT = 'calc(100dvh - env(safe-area-inset-top, 0px) - 12px)';
+const BETWEEN_SAFE_SIDES = { left: 'var(--safe-left)', width: 'calc(100% - var(--safe-left) - var(--safe-right))' };
 const FULL_DIALOG = 'min(92dvh, 1000px)';
 const WINDOW_DIALOG = '94dvh';
 /** what a streamed page does not get of its dialog's height: the title, the view's own lines and typing bar, the paddings */
@@ -435,7 +436,7 @@ function DesktopDialog({ id, zIndex, open, isLocked, fixedHeight, title, childre
   // portaled to body: inside the master-detail pane its slide transform made `fixed` pane-relative
   // (half-grayed app, wrong grow origin)
   return createPortal(
-    <div ref={layerRef} className="fixed inset-0 flex items-center justify-center p-6" style={{ zIndex }}>
+    <div ref={layerRef} className="fixed inset-0 flex items-center justify-center py-6 px-window" style={{ zIndex }}>
       <button
         aria-label="close"
         tabIndex={-1}
@@ -714,7 +715,11 @@ export function Sheet({ open, onOpenChange, title, children, size, height, foote
           if (!isLocked) requestDismiss();
         }}
       />
-      <ModalSheet.Container className="inset-x-0 mx-auto w-full max-w-[560px] overflow-hidden rounded-t-[20px] bg-bg shadow-[0_-16px_48px_rgba(0,0,0,0.30)] outline-none">
+      <ModalSheet.Container
+        className="right-(--safe-right) mx-auto max-w-[560px] overflow-hidden rounded-t-[20px] bg-bg shadow-[0_-16px_48px_rgba(0,0,0,0.30)] outline-none"
+        // the library writes its own left and width onto the element: only a style of ours outranks them
+        style={BETWEEN_SAFE_SIDES}
+      >
         {/* WebKit: flex-1's basis 0% overrides height here and sheets open header-only; keep basis auto (flex-initial) */}
         <div
           ref={(el) => registerCoveredEl(id, el)}

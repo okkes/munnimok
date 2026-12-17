@@ -285,6 +285,16 @@ public sealed class ConnectionCipherRequestValidator : AbstractValidator<Connect
 
 /// invitation-only sign-up: one real address, no display-name form, no whitespace, 254 chars at most (RFC 5321 path limit);
 /// the handler trims and lower-cases it, Logto keys the magic link on the exact string
+public sealed class InvitationRequestValidator : AbstractValidator<Auth.InvitationRequest>
+{
+    public InvitationRequestValidator()
+    {
+        RuleFor(r => r.Token).NotEmpty().MaximumLength(256);
+        RuleFor(r => r.Email).NotEmpty().MaximumLength(254)
+            .Must(CreateInvitationRequestValidator.BeOneAddress).WithMessage("email must be a single valid address");
+    }
+}
+
 public sealed class CreateInvitationRequestValidator : AbstractValidator<Admin.CreateInvitationRequest>
 {
     public CreateInvitationRequestValidator()
@@ -294,7 +304,7 @@ public sealed class CreateInvitationRequestValidator : AbstractValidator<Admin.C
     }
 
     /// <summary>MailAddress parses display-name forms too ("Ann &lt;ann@x.y&gt;"): the parsed address has to be the whole trimmed input</summary>
-    private static bool BeOneAddress(string? email)
+    internal static bool BeOneAddress(string? email)
     {
         var address = email?.Trim();
         return address is { Length: > 0 }

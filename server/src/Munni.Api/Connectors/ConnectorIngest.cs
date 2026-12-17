@@ -164,9 +164,25 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         // points at nothing; counted by receipt: an invoice is part of the receipt it came with
         await ApplyAsync(feed, files, touched);
         var accepted = await ApplyAsync(feed, ops, touched);
+        await ApplyAsync(feed, await LaterInvoicesAsync(feed, ops, ct), touched);
         // what the product memory may learn from: lines as this fetch wrote them, and where it ran
         await Shopping.ReceiptProvenances.NoteAsync(db, feed.Id, ops, ranOn, ct);
         return new ConnectorIngestCounts(accepted, 0, 0, 0, dropped);
+    }
+
+    // a shop adds an invoice days after the order: the content hash leaves documents out, so a receipt that gained one is
+    // the op the feed already holds. Never fewer than the row names: a download that failed today is no invoice withdrawn
+    private async Task<List<SyncOpDto>> LaterInvoicesAsync(Space feed, List<SyncOpDto> receipts, CancellationToken ct)
+    {
+        var later = new List<SyncOpDto>();
+        foreach (var receipt in receipts)
+        {
+            if (!receipt.Fields.TryGetValue(ReceiptFileSplit.DocumentsField, out var fetched)) continue;
+            var row = await db.EntityRows.FindAsync([feed.Id, ReceiptEntity, receipt.EntityId], ct);
+            if (row is null || row.Deleted || ReceiptFileSplit.DocumentsNamed(row) >= fetched.GetArrayLength()) continue;
+            later.Add(ReceiptFileSplit.DocumentsOp(feed.Id, receipt.EntityId, fetched, ServerHlc.Now(_counter++)));
+        }
+        return later;
     }
 
     private SyncOpDto? ReceiptOp(string feedId, string provider, string connectionId, JsonObject receipt, List<SyncOpDto> files)
@@ -198,7 +214,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         if (receipt["reconciled"]?.GetValue<bool>() == false) fields["reconciled"] = Json(false);
 
         var documents = Documents(feedId, entityId, receipt["documents"] as JsonArray, files);
-        if (documents.Count > 0) fields["documents"] = Json(documents);
+        if (documents.Count > 0) fields[ReceiptFileSplit.DocumentsField] = Json(documents);
 
         return Op(feedId, ReceiptEntity, entityId, fields, Seed(entityId, receipt, fields));
     }
@@ -400,14 +416,17 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         };
         // provider and connectionId say who fetches it: only the primary writes this op, and the source view names it
         var existing = await db.EntityRows
-            .AnyAsync(r => r.SpaceId == reference.FeedSpaceId && r.Entity == AccountEntity && r.EntityId == reference.AccountEntityId, ct);
+            .Where(r => r.SpaceId == reference.FeedSpaceId && r.Entity == AccountEntity && r.EntityId == reference.AccountEntityId)
+            .Select(r => r.DataJson)
+            .FirstOrDefaultAsync(ct);
         fields[ProviderField] = Json(reference.Provider);
         if (reference.ConnectionId is { } connectionId) fields["connectionId"] = Json(connectionId);
         if (isIban) fields["iban"] = Json(reference.AccountRef);
         if (account.Text("masked_number") is { } masked) fields["maskedNumber"] = Json(masked);
         if (account.Text("institution") is { Length: > 0 } institution) fields["bankId"] = Json(institution);
 
-        AddIdentity(fields, reference, account, seedAsIban: existing ? null : isIban);
+        AddIdentity(fields, reference, account, seedAsIban: existing is null ? isIban : null);
+        if (account["loan"] is JsonObject loan) BankLoanTerms.Apply(fields, existing is null ? [] : JsonNode.Parse(existing)!.AsObject(), loan);
         if (account["balance"] is JsonObject balance && Money(balance[AmountField]) is { } money)
         {
             fields[BalanceField] = Json(money.Value);

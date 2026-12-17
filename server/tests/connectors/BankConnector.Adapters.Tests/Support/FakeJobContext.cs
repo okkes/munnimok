@@ -1,6 +1,7 @@
 using Connector.Kit.Adapters;
 using Connector.Kit.Challenges;
 using Connector.Kit.Jobs;
+using Connector.Kit.Normalization;
 using Connector.Kit.Security;
 using Microsoft.Playwright;
 
@@ -15,6 +16,7 @@ internal sealed class FakeJobContext : IJobContext, IDisposable
 
     private readonly List<JobStep> _steps = [];
     private readonly List<int> _counted = [];
+    private readonly JobLog _log = new();
     private readonly List<Challenge> _asked = [];
     private readonly List<string> _notes = [];
     private readonly Lazy<string> _workDirectory;
@@ -69,7 +71,18 @@ internal sealed class FakeJobContext : IJobContext, IDisposable
 
     public string WorkDirectory => _workDirectory.Value;
 
-    public void Progress(JobStep step) => _steps.Add(step);
+    public void Progress(JobStep step)
+    {
+        _steps.Add(step);
+        _log.Step(step);
+    }
+
+    // the platform's own log, so an adapter's test reads what the person will
+    public IReadOnlyList<JobLogLine> Log => _log.Lines;
+
+    public void Fetching(Account? account, DateOnly from, DateOnly to) => _log.Fetching(account, from, to);
+
+    public void Fetched(Account? account, int records) => _log.Fetched(account, records);
 
     public IReadOnlyList<int> Counted => _counted;
 

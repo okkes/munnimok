@@ -118,6 +118,9 @@ public sealed class JobRow
     /// <summary>Records the agent reported gathering so far; null until it counted anything.</summary>
     public int? Found { get; set; }
 
+    /// <summary>The run's lines for the person who waits on it, a JSON array; account numbers by their last characters only.</summary>
+    public string LogJson { get; set; } = "[]";
+
     public const string UserTrigger = "user";
 
     public const string ScheduleTrigger = "schedule";
