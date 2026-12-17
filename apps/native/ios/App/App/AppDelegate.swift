@@ -113,9 +113,10 @@ private class AuthSessionPresenter: NSObject, ASWebAuthenticationPresentationCon
     }
 }
 
-// Main.storyboard names this controller: that is how the in-app plugin gets registered on the bridge
+// Main.storyboard names this controller: that is how the in-app plugins get registered on the bridge
 class MunniViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         bridge?.registerPluginInstance(AuthSessionPlugin())
+        bridge?.registerPluginInstance(StoreGuardPlugin())
     }
 }
