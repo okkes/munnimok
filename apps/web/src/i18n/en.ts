@@ -299,6 +299,8 @@ export const en = {
   'tx.unpair': 'Unlink the pair',
   'tx.awaitingCounterpart': 'Awaiting counterpart',
   'tx.createCounterpart': 'Create the matching transaction on {name}',
+  'tx.paidBackLetGo': 'This payment came back in full, so {name} no longer counts it.',
+  'tx.paidBackCounted': 'This payment came back in full, but {name} still counts it. Take it off',
   'tx.counterNoMatch': 'No other accounts in this space yet.',
   'tx.counterDetach': 'Remove counterparty',
   'mina.start': 'Start the tour',

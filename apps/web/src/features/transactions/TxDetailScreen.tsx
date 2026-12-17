@@ -20,7 +20,7 @@ import type { TFunc } from '@/i18n';
 import { useData } from '@/app/data';
 import { logActivity } from '@/application/activity';
 import { settleSpaceReimbursements } from '@/application/catalogMaintenance';
-import { countPreAnchorTx, overpaidByPayment } from '@/application/loanBalance';
+import { cameBackInFull, countPreAnchorTx, overpaidByPayment } from '@/application/loanBalance';
 import { MoneyMovement } from './MoneyMovement';
 import { isLiability } from '@/features/accounts/accountTypes';
 import { catName, catParts, useCategories } from '@/features/categories/useCategories';
@@ -1640,6 +1640,7 @@ function DetailAccountBlock({
   onUnpair,
   onEditCounter,
   onPickCounterpart,
+  onDropLeg,
   readOnly,
 }: Readonly<{
   tx: SpaceTx;
@@ -1658,6 +1659,8 @@ function DetailAccountBlock({
   /** absent when the pair pointer resolves to nothing visible: no dead jump (#255) */
   onOpenPeer?: () => void;
   onUnpair?: () => void;
+  /** absent unless the other leg is munni's own */
+  onDropLeg?: () => void;
   /** absent = read-only here (containers and adjustments hide it) */
   onEditCounter?: () => void;
   onPickCounterpart?: () => void;
@@ -1683,6 +1686,8 @@ function DetailAccountBlock({
       writeTxTransform(repo, loanCount.source, { loanCounted: 1 }),
     ).finally(() => setLoanCountBusy(false));
   };
+  // #775: somebody else may have paid the loan for the person, so the leg can be put back, and an older one taken off
+  const paidBack = accountStamp(linkedAccount?.type) === 'debtPayment' && cameBackInFull(tx);
   // #696: with an account on the other side this is a movement, and it is drawn as one
   const movement = account && linkedAccount ? { own: account, other: linkedAccount } : null;
   return (
@@ -1785,6 +1790,15 @@ function DetailAccountBlock({
       {pairState === 'peered' && (
         <TransferPeerRow t={t} lang={lang} peer={peer} accountName={peerAccountName} onOpen={onOpenPeer} onUnpair={onUnpair} />
       )}
+      {pairState === 'peered' && paidBack && onDropLeg && (
+        <button
+          data-testid="tx-detail-paid-back-counted"
+          onClick={onDropLeg}
+          className="m-tap block w-full border-none bg-transparent px-4 pb-3 text-left text-[12px] leading-snug text-warning underline"
+        >
+          {t('tx.paidBackCounted', { name: linkedAccount?.name ?? '' })}
+        </button>
+      )}
       {pairState === 'awaiting' && (
         <div className="px-4 pb-3">
           <Pill testId="tx-detail-awaiting">{t('tx.awaitingCounterpart')}</Pill>
@@ -1799,6 +1813,11 @@ function DetailAccountBlock({
             </button>
           )}
         </div>
+      )}
+      {pairState === 'offerCreate' && paidBack && (
+        <p className="px-4 pb-2 text-[12px] leading-snug text-ink-3" data-testid="tx-detail-paid-back">
+          {t('tx.paidBackLetGo', { name: linkedAccount?.name ?? '' })}
+        </p>
       )}
       {pairState === 'offerCreate' && !readOnly && (
         <div className="px-4 pb-3">
@@ -2356,6 +2375,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
               : () => setCounterPickOpen(true)
           }
           onPickCounterpart={canEdit ? () => setMatchOpen(true) : undefined}
+          onDropLeg={canEdit && tx.transferPeerId === mirrorTxId(tx.id) ? () => void removeGeneratedLeg() : undefined}
           readOnly={!canEdit}
         />
 

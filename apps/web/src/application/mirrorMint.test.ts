@@ -7,7 +7,7 @@ import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
 import { writeTxTransform } from '@/db/joined';
 import { mirrorTxId, partMirrorSourceId } from '@/domain/feedIds';
-import { planMirrorChange } from './mirrorMint';
+import { mintMirrorForExistingLink, planMirrorChange } from './mirrorMint';
 
 describe('mirror mint lifecycle (typed-splits v2)', () => {
   const DB = 'munni_mirror_mint';
@@ -101,6 +101,50 @@ describe('mirror mint lifecycle (typed-splits v2)', () => {
     await writeTxTransform(repo, { ...src2, feedSpaceId: undefined }, { linkedAccountId: 'loan', loanCounted: 1 });
     expect((await db.accounts.get('loan'))?.balanceCents).toBe(-40_000);
     expect((await db.transactions.get('src2'))?.transferPeerId).toBe(mirrorTxId('src2'));
+  });
+
+  const own = async (id: string) => ({ ...(await db.transactions.get(id))!, feedSpaceId: undefined });
+  const owed = async () => (await db.accounts.get('loan'))?.balanceCents;
+  const back = (amountCents: number) => ({ reimbursements: [{ txId: 'credit', amountCents }] });
+
+  it('#775: a loan payment that came back in full loses its leg on the loan; the undone link brings it back', async () => {
+    await writeTxTransform(repo, await own('src'), { linkedAccountId: 'loan' });
+    expect(await owed()).toBe(-40_000);
+    await writeTxTransform(repo, await own('src'), back(4_000));
+    expect((await db.transactions.get(mirrorTxId('src')))?.deleted).toBe(0);
+    expect(await owed()).toBe(-40_000);
+
+    await writeTxTransform(repo, await own('src'), back(10_000));
+    expect((await db.transactions.get(mirrorTxId('src')))?.deleted).toBe(1);
+    expect(await owed()).toBe(-50_000);
+    expect(await own('src')).toMatchObject({ linkedAccountId: 'loan', transferPeerId: null });
+
+    await writeTxTransform(repo, await own('src'), { reimbursements: [] });
+    expect((await db.transactions.get(mirrorTxId('src')))?.deleted).toBe(0);
+    expect(await owed()).toBe(-40_000);
+    expect((await own('src')).transferPeerId).toBe(mirrorTxId('src'));
+  });
+
+  it('#775: linking a paid-back payment to a loan mints no leg; a leg asked for stays until something moves', async () => {
+    await writeTxTransform(repo, await own('src'), back(10_000));
+    await writeTxTransform(repo, await own('src'), { linkedAccountId: 'loan' });
+    expect(await db.transactions.get(mirrorTxId('src'))).toBeUndefined();
+    expect(await owed()).toBe(-50_000);
+
+    const mid = await mintMirrorForExistingLink(store, repo, sourceTx(), 'loan', undefined);
+    await writeTxTransform(repo, await own('src'), { transferPeerId: mid! });
+    await writeTxTransform(repo, await own('src'), { ...back(10_000), linkedAccountId: 'loan' });
+    expect(await owed()).toBe(-40_000);
+    await writeTxTransform(repo, await own('src'), { linkedAccountId: 'pot' });
+    expect(await owed()).toBe(-50_000);
+    expect((await db.accounts.get('pot'))?.balanceCents).toBe(10_000);
+  });
+
+  it('#775: money set aside stays on its account, whoever paid it back', async () => {
+    await writeTxTransform(repo, await own('src'), { linkedAccountId: 'pot' });
+    await writeTxTransform(repo, await own('src'), back(10_000));
+    expect((await db.transactions.get(mirrorTxId('src')))?.deleted).toBe(0);
+    expect((await db.accounts.get('pot'))?.balanceCents).toBe(10_000);
   });
 
   it('a PART with a counterparty mints its own leg; dropping the part retires it (typed-splits v2)', async () => {
