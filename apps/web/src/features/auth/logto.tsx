@@ -27,6 +27,7 @@ import {
 import { readSessionIdentity, useSession } from '@/app/session';
 import { takeAfterLogin } from '@/app/afterLogin';
 import { continueOptions, readLastAccount, readSignInWay, rememberLastAccount } from './lastAccount';
+import { forgetProviderTry, refusedTryPath } from './invitation';
 import { Logo } from '@/ui/Logo';
 
 // OIDC redirect URIs cannot contain fragments: the callback lands on a real path (/auth-callback) outside the hash router.
@@ -159,6 +160,7 @@ function useFinishSignIn(): (getToken?: () => Promise<string | null | undefined>
     // no readable identity: the caller shows retry instead of bouncing a session-less user into the app
     if (!claims?.sub) return false;
     login({ kind: 'user', sub: claims.sub });
+    forgetProviderTry();
     // #559: how this account gets back in — asked beside the display-name write below, never after it
     const way = readSignInWay(config.logto.endpoint, claims.username, getToken);
     // AWAITED with a cap: fire-and-forget raced the /#/home navigation, iOS WebKit cancels the in-flight fetch and the shared
@@ -264,7 +266,21 @@ function WebCallbackScreen() {
   return <CallbackShell failed={Boolean(error) || noClaims} detail={error ? `${error.name}: ${error.message}` : undefined} />;
 }
 
+/** #779: not a failure to report — the person took another account at the provider, and the invitation is still open */
+function BackToInvitation({ path }: Readonly<{ path: string }>) {
+  useEffect(() => {
+    forgetProviderTry();
+    sessionStorage.removeItem(NATIVE_CALLBACK_KEY);
+    clearStaleLogtoState('invitation-other-account');
+    window.location.replace(`${window.location.origin}${path}`);
+  }, [path]);
+  return <CallbackShell />;
+}
+
 export function CallbackScreen() {
   const nativeUrl = sessionStorage.getItem(NATIVE_CALLBACK_KEY);
+  // read once: the way back spends the record it is read from
+  const [refused] = useState(() => refusedTryPath(nativeUrl ?? window.location.href));
+  if (refused) return <BackToInvitation path={refused} />;
   return nativeUrl ? <NativeCallbackScreen url={nativeUrl} /> : <WebCallbackScreen />;
 }

@@ -217,20 +217,22 @@ export async function ensureManagementAccess(stack, creds, { fetchImpl = localAw
   return { role: role.name, roleId: role.id, appId: app.id, granted };
 }
 
+/** #779: Google or Apple is a whole sign-in by itself: it joins the account of its address, and no username is asked after it */
+const SOCIAL_SIGN_IN = { automaticAccountLinking: true, skipRequiredIdentifiers: true };
+
 // invite-only: sign-in only; the admin portal mints an invitation link (a Logto one-time token); off reopens registration
 // sign-up identifiers and sign-in methods stay EXACTLY as they are: no e-mail connector (enabled_connector_not_found)
 export async function applySignUpPolicy(stack, creds, { fetchImpl = localAwareFetch } = {}) {
   const call = await client(stack, creds, fetchImpl);
   const exp = (await call('/sign-in-exp')) ?? {};
   const inviteOnly = Boolean(stack.features?.inviteOnly);
-  if (!inviteOnly) {
-    if (exp.signInMode !== 'SignIn') return { inviteOnly, changed: false };
-    await call('/sign-in-exp', { method: 'PATCH', body: JSON.stringify({ signInMode: 'SignInAndRegister' }) });
-    return { inviteOnly, changed: true };
-  }
-  if (exp.signInMode === 'SignIn' && exp.socialSignIn?.automaticAccountLinking === true) return { inviteOnly, changed: false };
-  await call('/sign-in-exp', { method: 'PATCH', body: JSON.stringify({ signInMode: 'SignIn', socialSignIn: { ...(exp.socialSignIn ?? {}), automaticAccountLinking: true } }) });
-  return { inviteOnly, changed: true };
+  const patch = {};
+  if (inviteOnly !== (exp.signInMode === 'SignIn')) patch.signInMode = inviteOnly ? 'SignIn' : 'SignInAndRegister';
+  // written whole: Logto resets a field left out
+  if (Object.entries(SOCIAL_SIGN_IN).some(([key, value]) => exp.socialSignIn?.[key] !== value)) patch.socialSignIn = { ...(exp.socialSignIn ?? {}), ...SOCIAL_SIGN_IN };
+  const changed = Object.keys(patch).length > 0;
+  if (changed) await call('/sign-in-exp', { method: 'PATCH', body: JSON.stringify(patch) });
+  return { inviteOnly, changed, reopened: patch.signInMode === 'SignInAndRegister' };
 }
 
 /** the claims the api ties a device to its sign-in by (server DeviceGrants.cs): disconnecting a device ends that grant only */

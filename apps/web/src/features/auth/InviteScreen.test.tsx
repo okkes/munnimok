@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetApiCapabilitiesCache } from '@/lib/api';
 import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { reportError } from '@/lib/report';
 import { renderApp } from '@/test/harness';
+import { setSdkError, useSdkError } from '@/test/logtoSdk';
 
 // an invitation only means something with Logto configured; pinned regardless of the developer's .env.local
 const mockLogto = { value: true };
@@ -30,14 +31,21 @@ vi.mock('@logto/react', () => ({
     getIdTokenClaims: vi.fn(async () => undefined),
     isAuthenticated: false,
     isLoading: false,
-    error: undefined,
+    error: useSdkError(),
   }),
   useHandleSignInCallback: () => ({ error: undefined, isAuthenticated: false }),
 }));
 vi.mock('@/lib/report', () => ({ reportError: vi.fn(), reportWarning: vi.fn() }));
 
-// the invite screen is zero-network: the token reaches Logto through the SDK on the tap alone
-const fetchSpy = vi.fn(() => Promise.reject(new Error('network disabled in test')));
+/** the server's answers to the screen's two questions; none = nobody could say */
+let answers: { look?: { open: boolean; ways: string[] }; account?: number } = {};
+const fetchSpy = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+  const url = String(input);
+  if (url.endsWith('/invitations/look') && answers.look) return new Response(JSON.stringify(answers.look), { status: 200 });
+  if (url.endsWith('/invitations/account') && answers.account) return new Response(null, { status: answers.account });
+  throw new Error('network disabled in test');
+});
+const asked = (step: string) => fetchSpy.mock.calls.filter(([url]) => String(url).endsWith(`/invitations/${step}`));
 
 const INVITE = '/invite?token=ott-123&email=ada%40example.com';
 
@@ -46,6 +54,8 @@ describe('InviteScreen (the landing of Logto’s magic link)', () => {
     localStorage.clear();
     sessionStorage.clear();
     mockLogto.value = true;
+    answers = {};
+    setSdkError(undefined);
     mockSignIn.mockClear();
     vi.mocked(reportError).mockClear();
     vi.stubGlobal('fetch', fetchSpy);
@@ -56,25 +66,78 @@ describe('InviteScreen (the landing of Logto’s magic link)', () => {
     renderApp(INVITE, { signedIn: false });
     await screen.findByTestId('screen-invite');
     expect(screen.getByTestId('invite-body').textContent).toContain('ada@example.com');
+    const accept = await screen.findByTestId('invite-accept');
     // landing spends nothing: a mail gateway that runs JavaScript would burn the single-use token
     expect(mockSignIn).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByTestId('invite-accept'));
+    fireEvent.click(accept);
     await waitFor(() => expect(mockSignIn).toHaveBeenCalledTimes(1));
     const options = mockSignIn.mock.calls[0][0] as { redirectUri: string; extraParams: Record<string, string> };
     expect(options.extraParams).toEqual({ one_time_token: 'ott-123', login_hint: 'ada@example.com' });
     expect(options.redirectUri).toContain('/auth-callback');
     expect(screen.queryByTestId('invite-accept-error')).toBeNull();
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(asked('account')).toHaveLength(0);
+  });
+
+  it('offers every way at once; Google makes the account first and goes straight to Google (#779)', async () => {
+    answers = { look: { open: true, ways: ['google', 'apple', 'something-else'] }, account: 204 };
+    renderApp(INVITE, { signedIn: false });
+    const google = await screen.findByTestId('invite-with-google');
+    expect(screen.getByTestId('invite-with-apple')).toBeTruthy();
+    expect(screen.getByTestId('invite-accept')).toBeTruthy();
+    expect(screen.queryByTestId('invite-with-something-else')).toBeNull();
+    expect(asked('account')).toHaveLength(0);
+
+    fireEvent.click(google);
+    await waitFor(() => expect(mockSignIn).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(String(asked('account')[0][1]?.body))).toEqual({ token: 'ott-123', email: 'ada@example.com' });
+    const options = mockSignIn.mock.calls[0][0] as { directSignIn: unknown; prompt: string[]; extraParams?: unknown };
+    expect(options.directSignIn).toEqual({ method: 'social', target: 'google' });
+    expect(options.prompt).toContain('login');
+    expect(options.extraParams).toBeUndefined();
+  });
+
+  it('an account that could not be made is said, and nobody is sent to the provider', async () => {
+    answers = { look: { open: true, ways: ['google'] }, account: 503 };
+    renderApp(INVITE, { signedIn: false });
+    fireEvent.click(await screen.findByTestId('invite-with-google'));
+    expect(await screen.findByTestId('invite-accept-error')).toBeTruthy();
+    expect(mockSignIn).not.toHaveBeenCalled();
+    expect((screen.getByTestId('invite-with-google') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('a link that is used or too old says so, on arrival and on the tap, and leads to the login', async () => {
+    answers = { look: { open: true, ways: ['google'] }, account: 410 };
+    renderApp(INVITE, { signedIn: false });
+    fireEvent.click(await screen.findByTestId('invite-with-google'));
+    expect(await screen.findByTestId('invite-closed')).toBeTruthy();
+    cleanup();
+
+    answers = { look: { open: false, ways: [] } };
+    renderApp(INVITE, { signedIn: false });
+    expect(await screen.findByTestId('invite-closed')).toBeTruthy();
+    expect(screen.queryByTestId('invite-accept')).toBeNull();
+    fireEvent.click(screen.getByTestId('invite-not-now'));
+    expect(await screen.findByTestId('screen-login')).toBeTruthy();
+    expect(mockSignIn).not.toHaveBeenCalled();
+  });
+
+  it('back from a provider account with another address it says which address is meant', async () => {
+    answers = { look: { open: true, ways: ['google'] } };
+    renderApp(`${INVITE}&refused=google`, { signedIn: false });
+    const note = await screen.findByTestId('invite-refused');
+    expect(note.textContent).toContain('Google');
+    expect(note.textContent).toContain('ada@example.com');
+    expect(await screen.findByTestId('invite-with-google')).toBeTruthy();
   });
 
   it('a sign-in that cannot start is named on screen and reported (the login screen’s rule)', async () => {
-    mockSignIn.mockRejectedValueOnce(new TypeError('Load failed'));
+    mockSignIn.mockImplementationOnce(async () => setSdkError(new TypeError('Load failed')));
     renderApp(INVITE, { signedIn: false });
     fireEvent.click(await screen.findByTestId('invite-accept'));
     const err = await screen.findByTestId('invite-accept-error');
     expect(err.textContent).toContain('Load failed');
-    expect(reportError).toHaveBeenCalledWith('auth', expect.any(Error));
+    await waitFor(() => expect(reportError).toHaveBeenCalledWith('auth', expect.any(Error)));
   });
 
   it('an incomplete link gets the short refusal, no button, and the way to the login', async () => {
@@ -96,13 +159,13 @@ describe('InviteScreen (the landing of Logto’s magic link)', () => {
     expect(options.extraParams.one_time_token).toBe('123456');
   });
 
-  it('offline the button waits, with the login screen’s note', async () => {
+  it('offline nothing is offered or asked, with the login screen’s note', async () => {
     const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     try {
       renderApp(INVITE, { signedIn: false });
-      const accept = (await screen.findByTestId('invite-accept')) as HTMLButtonElement;
-      expect(accept.disabled).toBe(true);
-      expect(screen.getByTestId('invite-offline-note')).toBeTruthy();
+      expect(await screen.findByTestId('invite-offline-note')).toBeTruthy();
+      expect(screen.queryByTestId('invite-accept')).toBeNull();
+      expect(asked('look')).toHaveLength(0);
     } finally {
       onLine.mockRestore();
     }

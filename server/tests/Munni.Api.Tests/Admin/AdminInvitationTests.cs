@@ -302,7 +302,7 @@ public class AdminInvitationTests : IClassFixture<AdminInvitationFactory>
         Assert.Equal(HttpStatusCode.OK, (await admin.DeleteAsync($"{Route}/ott-1")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync(Route)).StatusCode);
         Assert.Equal(1, fresh.Logto.TokenMints);
-        var managementCalls = fresh.Logto.Requests.Where(r => r.Path.StartsWith("/api/", StringComparison.Ordinal)).ToList();
+        var managementCalls = fresh.Logto.Requests.Where(r => r.Path.StartsWith(TokensPath, StringComparison.Ordinal)).ToList();
         Assert.Equal(4, managementCalls.Count);
         Assert.All(managementCalls, r => Assert.Equal("tok-1", r.Bearer));
     }

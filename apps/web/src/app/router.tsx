@@ -116,9 +116,10 @@ const inviteRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/invite',
   component: InviteScreen,
-  validateSearch: (search: Record<string, unknown>): { token?: string; email?: string } => ({
+  validateSearch: (search: Record<string, unknown>): { token?: string; email?: string; refused?: string } => ({
     token: searchText(search.token),
     email: searchText(search.email),
+    refused: searchText(search.refused),
   }),
 });
 
