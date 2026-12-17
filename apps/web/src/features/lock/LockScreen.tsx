@@ -33,7 +33,7 @@ export function LockScreen() {
   const unlock = useLock((s) => s.unlock);
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden bg-bg" data-testid="lock-screen">
+    <div className="fixed inset-0 z-50 overflow-hidden bg-bg pr-(--safe-right) pl-(--safe-left)" data-testid="lock-screen">
       <Waves />
       <span aria-hidden="true" className="absolute top-[16%] left-[12%] text-[18px] text-[#C9BFA9]">✦</span>
       <span aria-hidden="true" className="absolute top-[9%] right-[14%] text-[12px] text-[#C9BFA9]">✦</span>

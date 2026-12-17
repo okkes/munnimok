@@ -479,7 +479,7 @@ export function MinaTutorial() {
 
   if (resumePending) {
     return createPortal(
-      <div className="fixed inset-0 z-[150] flex items-end justify-center bg-black/50 lg:items-center" data-testid="mina-resume-sheet">
+      <div className="fixed inset-0 z-[150] flex items-end justify-center bg-black/50 pr-(--safe-right) pl-(--safe-left) lg:items-center" data-testid="mina-resume-sheet">
         <div className="w-full max-w-[480px] rounded-t-[20px] bg-bg p-5 lg:rounded-[20px]">
           <div className="flex items-start gap-3">
             <img src={MINA_EXPR.smile} alt="Mina" className="h-16 w-auto max-w-[64px] shrink-0 rounded-lg object-contain" />
@@ -522,7 +522,7 @@ export function MinaTutorial() {
     <div data-testid="mina-tutorial" data-step={step.id}>
       {step.kind === 'fullscreen' && (
         <div
-          className="fixed inset-0 z-[130] flex flex-col items-center overflow-y-auto bg-bg"
+          className="fixed inset-0 z-[130] flex flex-col items-center overflow-y-auto bg-bg pr-(--safe-right) pl-(--safe-left)"
           data-testid="mina-fullscreen"
           // the art starts below the status bar: the notch cut Mina's head off on tall pictures
           style={{ paddingTop: 'max(env(safe-area-inset-top, 0px), 12px)' }}
@@ -575,14 +575,14 @@ export function MinaTutorial() {
             <button
               data-testid="mina-restore"
               onClick={() => setMinimized(false)}
-              className="m-mina-glow fixed bottom-24 left-4 z-[140] flex h-12 w-12 items-center justify-center overflow-hidden rounded-full border border-accent bg-surface"
+              className="m-mina-glow fixed bottom-24 left-[calc(16px+var(--safe-left))] z-[140] flex h-12 w-12 items-center justify-center overflow-hidden rounded-full border border-accent bg-surface"
             >
               <img src={MINA_EXPR[step.expr ?? 'smile']} alt="Mina" className="h-full w-full object-cover" />
             </button>
           ) : (
             <div
               data-testid="mina-bubble"
-              className={`fixed inset-x-4 z-[140] mx-auto max-w-[480px] rounded-card border border-line bg-surface p-4 shadow-2xl ${
+              className={`inset-x-window fixed z-[140] mx-auto max-w-[480px] rounded-card border border-line bg-surface p-4 shadow-2xl ${
                 bubbleSide === 'top' ? 'top-[max(16px,env(safe-area-inset-top))]' : 'bottom-24'
               }`}
             >
@@ -619,7 +619,7 @@ export function MinaTutorial() {
       {/* with a non-empty ledger the revert question rides along */}
       {skipOpen && (
         <div
-          className="fixed inset-0 z-[150] flex flex-col items-center justify-center overflow-y-auto bg-bg px-6"
+          className="fixed inset-0 z-[150] flex flex-col items-center justify-center overflow-y-auto bg-bg px-window"
           style={{ paddingTop: 'max(env(safe-area-inset-top, 0px), 12px)' }}
           data-testid="mina-skip-sheet"
         >

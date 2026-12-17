@@ -20,7 +20,7 @@ export function DebtHandoffInterstitial({ onContinue, onStay }: Readonly<{ onCon
   }, []);
   return createPortal(
     <div
-      className="fixed inset-0 z-[130] flex flex-col items-center justify-center overflow-y-auto bg-bg px-6"
+      className="fixed inset-0 z-[130] flex flex-col items-center justify-center overflow-y-auto bg-bg px-window"
       style={{ paddingTop: 'max(env(safe-area-inset-top, 0px), 12px)' }}
       data-testid="mina-debt-handoff"
     >
