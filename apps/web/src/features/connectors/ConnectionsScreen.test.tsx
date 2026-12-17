@@ -1217,8 +1217,8 @@ describe('Connections hub (signed-in user)', () => {
     const account = (id: string, name: string, extra: Record<string, unknown>) =>
       repo.upsert('account', 's-user', id, { name, type: 'checking', source: 'connector', provider: 'enablebanking', currency: 'EUR', balanceCents: 0, lastSyncedAt: new Date().toISOString(), ...extra });
     await account('acc-paypal', 'Okkes Doker', { connectionId: 'c-paypal' });
-    await account('acc-ing', 'Hr O Döker', { connectionId: 'c-paypal', iban: 'NL74INGB0001029507' });   // the row's stamp names whoever fetched it last
-    await account('acc-asn', 'O. Doker CJ E. Kaymazlar', { connectionId: 'c-partner', iban: 'NL43ASNB8852368507' });   // a co-owner's connection fetched it last
+    await account('acc-ing', 'Hr O Döker', { connectionId: 'c-paypal', iban: 'NL20INGB0001234567' });   // the row's stamp names whoever fetched it last
+    await account('acc-asn', 'O. Doker CJ E. Voorbeeld', { connectionId: 'c-partner', iban: 'NL51ASNB8812345678' });   // a co-owner's connection fetched it last
     await repo.upsert('transaction', 's-user', 'tx-paypal', { accountId: 'acc-paypal', date: '2026-10-01', amountCents: -500, currency: 'EUR', merchant: 'Shop' });
     await repo.upsert('transaction', 's-user', 'tx-ing', { accountId: 'acc-ing', date: '2024-10-13', amountCents: -500, currency: 'EUR', merchant: 'Shop' });
     db.close();

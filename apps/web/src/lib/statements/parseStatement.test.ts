@@ -5,15 +5,15 @@ import { detectStatementKind, parseStatement } from './parseStatement';
 
 // sanitized single-row samples of the three real ING export shapes
 const ING_CURRENT = `"Datum","Naam / Omschrijving","Rekening","Tegenrekening","Code","Af Bij","Bedrag (EUR)","Mutatiesoort","Mededelingen"
-"20260701","Mw A Voorbeeld","NL74INGB0001029507","NL17INGB0109277198","GT","Af","1,85","Online bankieren","Naam: Mw A Voorbeeld Omschrijving: Flowers IBAN: NL17INGB0109277198"
-"20260701","Rente ING Rood Staan","NL74INGB0001029507","","DV","Af","8,09","Diversen","Periode 01-06-2026"
-"20260630","Werkgever BV","NL74INGB0001029507","NL00WERK0000000001","GT","Bij","2.200,00","Online bankieren","SALARIS JUNI"
-"20260630","Albert Heijn","NL74INGB0001029507","","BA","Af","12,50","Betaalautomaat","AH 1350"
-"20260630","Albert Heijn","NL74INGB0001029507","","BA","Af","12,50","Betaalautomaat","AH 1350"`;
+"20260701","Mw A Voorbeeld","NL20INGB0001234567","NL36INGB0007654321","GT","Af","1,85","Online bankieren","Naam: Mw A Voorbeeld Omschrijving: Flowers IBAN: NL36INGB0007654321"
+"20260701","Rente ING Rood Staan","NL20INGB0001234567","","DV","Af","8,09","Diversen","Periode 01-06-2026"
+"20260630","Werkgever BV","NL20INGB0001234567","NL00WERK0000000001","GT","Bij","2.200,00","Online bankieren","SALARIS JUNI"
+"20260630","Albert Heijn","NL20INGB0001234567","","BA","Af","12,50","Betaalautomaat","AH 1350"
+"20260630","Albert Heijn","NL20INGB0001234567","","BA","Af","12,50","Betaalautomaat","AH 1350"`;
 
 const ING_SAVINGS = `"Datum";"Omschrijving";"Rekening";"Rekening naam";"Tegenrekening";"Af Bij";"Bedrag";"Valuta";"Mutatiesoort";"Mededelingen";"Saldo na mutatie"
-"2026-01-01";"Rente";"V 286-81505";"Oranje Spaarrekening";"";"Bij";"9,20";"EUR";"Rente";"";"1509,20"
-"2025-06-11";"Overboeking naar betaalrekening NL74INGB0001029507";"V 286-81505";"Oranje Spaarrekening";"NL74INGB0001029507";"Af";"1500,00";"EUR";"Opname";"";"0,00"`;
+"2026-01-01";"Rente";"V 123-45678";"Oranje Spaarrekening";"";"Bij";"9,20";"EUR";"Rente";"";"1509,20"
+"2025-06-11";"Overboeking naar betaalrekening NL20INGB0001234567";"V 123-45678";"Oranje Spaarrekening";"NL20INGB0001234567";"Af";"1500,00";"EUR";"Opname";"";"0,00"`;
 
 const ING_CREDIT = `"Datum";"Naam / Omschrijving";"Mutatiesoort";"Af Bij";"Bedrag (EUR)";"Mededelingen";"Kaartnummer"
 "2026-07-06";"IKEA s Gravenhage";"Betaling";"Af";"249,18";"Transactiedatum: 05-07-2026";"5248 **** **** 7201"
@@ -40,7 +40,7 @@ describe('csv primitives', () => {
 describe('parseStatement — ING current account', () => {
   it('detects the format and maps signs, ibans and descriptions', () => {
     const [stmt] = parseStatement(ING_CURRENT);
-    expect(stmt.iban).toBe('NL74INGB0001029507');
+    expect(stmt.iban).toBe('NL20INGB0001234567');
     expect(stmt.accountType).toBe('checking');
     expect(stmt.entries).toHaveLength(5);
 
@@ -69,25 +69,25 @@ describe('parseStatement — ING savings', () => {
     const [stmt] = parseStatement(ING_SAVINGS);
     expect(stmt.accountType).toBe('savings');
     expect(stmt.accountName).toBe('Oranje Spaarrekening');
-    expect(stmt.iban).toBe('V 286-81505');
+    expect(stmt.iban).toBe('V 123-45678');
     expect(stmt.closingBalanceCents).toBe(150_920);
     expect(stmt.balanceAsOf).toBe('2026-01-01');
     const withdrawal = stmt.entries.find((e) => e.amountCents < 0)!;
     expect(withdrawal.amountCents).toBe(-150_000);
-    expect(withdrawal.counterpartyIban).toBe('NL74INGB0001029507');
+    expect(withdrawal.counterpartyIban).toBe('NL20INGB0001234567');
   });
 });
 
 describe('parseStatement — ING current account with balance column', () => {
   // newer ING exports append "Saldo na mutatie" (and "Tag") to the current-account CSV
   const WITH_BALANCE = `"Datum","Naam / Omschrijving","Rekening","Tegenrekening","Code","Af Bij","Bedrag (EUR)","Mutatiesoort","Mededelingen","Saldo na mutatie","Tag"
-"20260702","Bakker","NL74INGB0001029507","","BA","Af","3,50","Betaalautomaat","BROOD","996,50",""
-"20260701","Werkgever BV","NL74INGB0001029507","NL00WERK0000000001","GT","Bij","1.000,00","Online bankieren","SALARIS","1.000,00",""`;
+"20260702","Bakker","NL20INGB0001234567","","BA","Af","3,50","Betaalautomaat","BROOD","996,50",""
+"20260701","Werkgever BV","NL20INGB0001234567","NL00WERK0000000001","GT","Bij","1.000,00","Online bankieren","SALARIS","1.000,00",""`;
 
   it('still routes to the current-account parser and picks the newest balance', () => {
     const [stmt] = parseStatement(WITH_BALANCE);
     expect(stmt.accountType).toBe('checking'); // NOT mis-detected as savings
-    expect(stmt.iban).toBe('NL74INGB0001029507');
+    expect(stmt.iban).toBe('NL20INGB0001234567');
     expect(stmt.closingBalanceCents).toBe(99_650);
     expect(stmt.balanceAsOf).toBe('2026-07-02');
   });
@@ -101,7 +101,7 @@ describe('parseStatement — ING current account with balance column', () => {
 
 describe('parseStatement — ING credit card', () => {
   it('keys the account on the masked card number; charges negative', () => {
-    const [stmt] = parseStatement(ING_CREDIT, 'Creditcard_210034322508_x.csv');
+    const [stmt] = parseStatement(ING_CREDIT, 'Creditcard_900012345678_x.csv');
     expect(stmt.accountType).toBe('credit');
     expect(stmt.iban).toBe('52487201');
     const charge = stmt.entries.find((e) => e.counterpartyName === 'IKEA s Gravenhage')!;
@@ -112,8 +112,8 @@ describe('parseStatement — ING credit card', () => {
 
   it('falls back to the file name when no row carries the card number', () => {
     const noCard = ING_CREDIT.split('\n').slice(0, 2).join('\n').replace('"5248 **** **** 7201"', '""');
-    const [stmt] = parseStatement(noCard, 'Creditcard_210034322508_01-05-2025.csv');
-    expect(stmt.iban).toBe('210034322508');
+    const [stmt] = parseStatement(noCard, 'Creditcard_900012345678_01-05-2025.csv');
+    expect(stmt.iban).toBe('900012345678');
   });
 });
 
@@ -128,7 +128,7 @@ describe('detectStatementKind (#226 r2)', () => {
   it('names every format family without parsing', () => {
     expect(detectStatementKind(ING_CURRENT)).toBe('ing');
     expect(detectStatementKind(ING_SAVINGS)).toBe('ing');
-    expect(detectStatementKind(ING_CREDIT, 'Creditcard_210034322508_x.csv')).toBe('ing');
+    expect(detectStatementKind(ING_CREDIT, 'Creditcard_900012345678_x.csv')).toBe('ing');
     expect(detectStatementKind('<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02"></Document>')).toBe('camt');
     expect(detectStatementKind('"Date","Time","TimeZone","Name","Type","Status","Currency","Gross","Fee","Net"')).toBe('paypal');
     expect(detectStatementKind('name,amount\nfoo,12')).toBe('unknown');
@@ -138,14 +138,14 @@ describe('detectStatementKind (#226 r2)', () => {
 describe('parseStatement — English variants + balance files (real 2026 exports)', () => {
   const enCurrent = [
     '"Date";"Name / Description";"Account";"Counterparty";"Code";"Debit/credit";"Amount (EUR)";"Transaction type";"Notifications";"Resulting balance";"Tag"',
-    '"20260722";"123 3D B.V.";"NL74INGB0001029507";"NL70RABO0115600000";"IW";"Debit";"9,75";"iDEAL | Wero";"Name: 123 3D B.V.";"-1922,25";""',
-    '"20260720";"OHRA";"NL74INGB0001029507";"NL98INGB0002712510";"VZ";"Credit";"3,40";"Batch payment";"Name: OHRA";"-1912,50";""',
+    '"20260722";"123 3D B.V.";"NL20INGB0001234567";"NL42RABO0300012345";"IW";"Debit";"9,75";"iDEAL | Wero";"Name: 123 3D B.V.";"-1922,25";""',
+    '"20260720";"OHRA";"NL20INGB0001234567";"NL39INGB0002223334";"VZ";"Credit";"3,40";"Batch payment";"Name: OHRA";"-1912,50";""',
   ].join(String.fromCharCode(10));
 
   it('parses the ENGLISH current-account export identically to the Dutch one', () => {
     const [stmt] = parseStatement(enCurrent);
     expect(stmt.accountType).toBe('checking');
-    expect(stmt.iban).toBe('NL74INGB0001029507');
+    expect(stmt.iban).toBe('NL20INGB0001234567');
     expect(stmt.entries).toHaveLength(2);
     expect(stmt.entries.find((e) => e.counterpartyName === '123 3D B.V.')!.amountCents).toBe(-975);
     expect(stmt.entries.find((e) => e.counterpartyName === 'OHRA')!.amountCents).toBe(340);
@@ -158,11 +158,11 @@ describe('parseStatement — English variants + balance files (real 2026 exports
     // language must skip everything
     const nl = [
       '"Datum";"Naam / Omschrijving";"Rekening";"Tegenrekening";"Code";"Af Bij";"Bedrag (EUR)";"Mutatiesoort";"Mededelingen";"Saldo na mutatie";"Tag"',
-      '"20260722";"123 3D B.V.";"NL74INGB0001029507";"NL70RABO0115600000";"IW";"Af";"9,75";"iDEAL | Wero";"Name: 123 3D B.V.";"-1922,25";""',
+      '"20260722";"123 3D B.V.";"NL20INGB0001234567";"NL42RABO0300012345";"IW";"Af";"9,75";"iDEAL | Wero";"Name: 123 3D B.V.";"-1922,25";""',
     ].join(String.fromCharCode(10));
     const en = [
       '"Date";"Name / Description";"Account";"Counterparty";"Code";"Debit/credit";"Amount (EUR)";"Transaction type";"Notifications";"Resulting balance";"Tag"',
-      '"20260722";"123 3D B.V.";"NL74INGB0001029507";"NL70RABO0115600000";"IW";"Debit";"9,75";"iDEAL | Wero";"Name: 123 3D B.V.";"-1922,25";""',
+      '"20260722";"123 3D B.V.";"NL20INGB0001234567";"NL42RABO0300012345";"IW";"Debit";"9,75";"iDEAL | Wero";"Name: 123 3D B.V.";"-1922,25";""',
     ].join(String.fromCharCode(10));
     expect(parseStatement(nl)[0].entries[0].ref).toBe(parseStatement(en)[0].entries[0].ref);
   });
@@ -172,7 +172,7 @@ describe('parseStatement — English variants + balance files (real 2026 exports
       '"Date";"Name / Description";"Transaction type";"Debit/credit";"Amount (EUR)";"Notifications";"Card number"',
       '"2026-07-22";"Albert Heijn 1842";"Debit";"Debit";"26.44";"Transaction date: 21/07/2026";"5248 **** **** 7201"',
     ].join(String.fromCharCode(10));
-    const [stmt] = parseStatement(en, 'CreditCard_210034322508_x.csv');
+    const [stmt] = parseStatement(en, 'CreditCard_900012345678_x.csv');
     expect(stmt.accountType).toBe('credit');
     expect(stmt.iban).toBe('52487201');
     expect(stmt.entries[0].amountCents).toBe(-2644);
@@ -181,8 +181,8 @@ describe('parseStatement — English variants + balance files (real 2026 exports
   it('balance-history exports (both kinds) import as zero-entry balance updates', () => {
     const current = [
       '"Date";"Account";"Currency";"Book balance";"Value balance"',
-      '"2026-07-22";"NL74INGB0001029507";"EUR";"-1922,25";"-1922,25"',
-      '"2026-07-21";"NL74INGB0001029507";"EUR";"-1912,50";"-1912,50"',
+      '"2026-07-22";"NL20INGB0001234567";"EUR";"-1922,25";"-1922,25"',
+      '"2026-07-21";"NL20INGB0001234567";"EUR";"-1912,50";"-1912,50"',
     ].join(String.fromCharCode(10));
     const [cur] = parseStatement(current);
     expect(cur.entries).toHaveLength(0);
@@ -192,7 +192,7 @@ describe('parseStatement — English variants + balance files (real 2026 exports
 
     const savings = [
       '"Datum";"Rekening";"Rekening naam";"Valuta";"Boeksaldo"',
-      '"2026-07-22";"V28681505";"Oranje Spaarrekening";"EUR";"9,20"',
+      '"2026-07-22";"V12345678";"Oranje Spaarrekening";"EUR";"9,20"',
     ].join(String.fromCharCode(10));
     const [sav] = parseStatement(savings);
     expect(sav.accountType).toBe('savings');

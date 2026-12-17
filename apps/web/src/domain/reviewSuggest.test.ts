@@ -12,7 +12,7 @@ const TYPES: Record<string, string[]> = {
 const catalog = { byId: (id: string | undefined) => ({ txTypes: (TYPES[id ?? ''] ?? []) as never }) };
 
 describe('resolveTransferPrediction', () => {
-  const paypal = { id: 'a-pp', name: 'PayPal o.doker@live.nl', type: 'checking' as const };
+  const paypal = { id: 'a-pp', name: 'PayPal v.oorbeeld@example.nl', type: 'checking' as const };
   const tx = {
     accountId: 'a-main', amountCents: -799,
     merchant: 'PayPal Europe S.a.r.l. et Cie S.C.A',
@@ -49,7 +49,7 @@ describe('#565 the loan a payment belongs to', () => {
     id, name: `ING Loan ${id}`, type: 'loan' as const, paymentCents, paymentEvery: 'month' as const, merchantKey: 'ing bank', ...over,
   });
   const loans = [loan('l1', 5520), loan('l2', 6324), loan('l3', 43792)];
-  const payment = { accountId: 'a-main', amountCents: -5520, merchant: 'ING BANK NV', description: 'Incasso Persoonlijke lening R14317394' };
+  const payment = { accountId: 'a-main', amountCents: -5520, merchant: 'ING BANK NV', description: 'Incasso Persoonlijke lening R10000001' };
 
   it('the loan whose payment plan the amount fits is the counterparty — the debt payment files with it', () => {
     const draft = suggestLoanCounter({ catId: 'groceries', txType: 'expense' }, payment, loans, catalog);

@@ -383,7 +383,7 @@ describe('Events (demo identity)', () => {
       catId: 'expenseReimburse', needsReview: 0, eventId: 'ev493', reimbursements: [{ txId: 'back493', amountCents: 10_100 }],
     });
     await repo.upsert('transaction', DEMO_SPACE_ID, 'back493', {
-      accountId: 'demo_main', date: isoDaysAgo(21), amountCents: 10_100, currency: 'EUR', merchant: 'O. Doker e/o E. Kaymazlar',
+      accountId: 'demo_main', date: isoDaysAgo(21), amountCents: 10_100, currency: 'EUR', merchant: 'O. Doker e/o E. Voorbeeld',
       catId: 'reimburse', needsReview: 0, eventId: 'ev493',
     });
     await repo.upsert('transaction', DEMO_SPACE_ID, 'fuel493', {

@@ -570,7 +570,7 @@ describe('ReviewScreen (demo identity)', () => {
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('r3-seed'), { trackOutbox: false });
     if (over.withPaypalAccount) {
       await seedRepo.upsert('account', DEMO_SPACE_ID, 'demo_pp', {
-        name: 'PayPal o.doker@live.nl', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0,
+        name: 'PayPal v.oorbeeld@example.nl', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0,
       });
     }
     // a server-style prediction: Transfer Out stamped, no counterparty; oldest date so the queue leads with it

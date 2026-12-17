@@ -19,7 +19,7 @@ describe('matchCounterAccount', () => {
   it('finds the PayPal account from the funding row (name token + brand signal)', () => {
     const accounts = [
       account({ id: 'a-bank', name: 'Bank · 9507', iban: 'NL02INGB0009999507' }),
-      account({ id: 'a-paypal', name: 'PayPal o.doker@live.nl' }),
+      account({ id: 'a-paypal', name: 'PayPal v.oorbeeld@example.nl' }),
     ];
     expect(matchCounterAccount(paypalRow, accounts, 'a-bank')?.id).toBe('a-paypal');
   });
@@ -43,7 +43,7 @@ describe('matchCounterAccount', () => {
     const tx: ClueTx = { merchant: 'Overboeking savings via live.nl', description: 'naar spaarrekening' };
     const accounts = [
       account({ id: 'a-save', name: 'Savings account' }),
-      account({ id: 'a-mail', name: 'Rekening o.doker@live.nl' }),
+      account({ id: 'a-mail', name: 'Rekening iemand@live.nl' }),
     ];
     expect(matchCounterAccount(tx, accounts)).toBeUndefined();
   });
@@ -80,7 +80,7 @@ describe('matchCounterAccount', () => {
 
   it('no clue at all → undefined (the caller stands down to uncategorized)', () => {
     const tx: ClueTx = { merchant: 'Albert Heijn 1403', description: 'Betaalautomaat' };
-    expect(matchCounterAccount(tx, [account({ id: 'a-paypal', name: 'PayPal o.doker@live.nl' })])).toBeUndefined();
+    expect(matchCounterAccount(tx, [account({ id: 'a-paypal', name: 'PayPal v.oorbeeld@example.nl' })])).toBeUndefined();
   });
 
   it('the user rename counts as a clue too', () => {
