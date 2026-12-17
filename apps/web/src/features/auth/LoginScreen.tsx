@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from '@tanstack/react-router';
-import { useLogto, Prompt } from '@logto/react';
+import { Prompt } from '@logto/react';
 import { LANG_NAMES, LANGS, useLang } from '@/i18n';
 import { localCaUrl, logtoConfigured } from '@/app/config';
 import { useSession } from '@/app/session';
@@ -13,6 +13,7 @@ import { Flag, langFlagCode } from '@/ui/Flag';
 import { Logo } from '@/ui/Logo';
 import { Sheet } from '@/ui/Sheet';
 import { callbackUri } from './logto';
+import { useStartSignIn } from './startSignIn';
 import { clearDeviceDisconnected, wasDeviceDisconnected } from './deviceDisconnected';
 import { addOfflineProfile, listOfflineProfiles } from './offlineProfiles';
 import { MINA_EXPR } from '@/features/mina/assets';
@@ -100,8 +101,7 @@ function signInText(t: ReturnType<typeof useLang>['t'], label: ContinueLabel | n
 
 function LogtoSignInButton({ onLine }: Readonly<{ onLine: boolean }>) {
   const { t } = useLang();
-  const { signIn } = useLogto();
-  const [failed, setFailed] = useState<string | null>(null);
+  const { start: signIn, failed } = useStartSignIn();
   const caUrl = localCaUrl();
   const inviteOnly = useInviteOnly();
   // #559: "Continue as" only where the way back in is known; otherwise the plain sign-in, never a name ending on an empty form
@@ -109,20 +109,8 @@ function LogtoSignInButton({ onLine }: Readonly<{ onLine: boolean }>) {
   const resume = continueOptions(last);
   const label = continueLabel(last);
   const providerIcon = label && last?.social ? PROVIDER_ICONS[last.social] : undefined;
-  const start = (fresh: boolean) => {
-    setFailed(null);
-    // a rejected signIn is named on screen AND reported: a native user has no devtools (discovery died on an untrusted cert)
-    const started = fresh
-      ? signIn({ redirectUri: callbackUri(), prompt: [Prompt.Login, Prompt.Consent] })
-      : signIn({ redirectUri: callbackUri(), ...resume });
-    started.catch((err: unknown) => {
-      const e = err instanceof Error ? err : new Error(String(err));
-      void import('@/lib/report')
-        .then(({ reportError }) => reportError('auth', e))
-        .catch(() => {});
-      setFailed(e.message || e.name);
-    });
-  };
+  const start = (fresh: boolean) =>
+    void signIn(fresh ? { redirectUri: callbackUri(), prompt: [Prompt.Login, Prompt.Consent] } : { redirectUri: callbackUri(), ...resume });
   return (
     <>
       <Button variant="primary" data-testid="login-signin-btn" disabled={!onLine} onClick={() => start(false)}>
