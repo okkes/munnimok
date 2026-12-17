@@ -82,14 +82,14 @@ describe('buildSpaceMerchantMemory (user-scoped cross-space learning)', () => {
     });
     await repo.upsert('transaction', 'sx', 'potrow', {
       accountId: 'pot', date: '2026-08-02', amountCents: 20000, currency: 'EUR',
-      merchant: 'Mw P Voorbeeld', catId: 'savingDeposit', needsReview: 0,
+      merchant: 'Mw E Voorbeeld', catId: 'savingDeposit', needsReview: 0,
     });
 
     const memory = await buildSpaceMerchantMemory(new DexieBackend(db), 'sx');
     // money back FROM the pot on the checking account: nothing in the memory says Set aside
     expect(predictFromMemory(memory.own, 'Oranje spaarrekening M10614086', 50000)).toBeNull();
-    expect(predictFromMemory(memory.own, 'Mw P Voorbeeld', 20000)).toBeNull();
-    expect(predictFromMemory(memory.own, 'Mw P Voorbeeld', 20000, 'saving')?.catId).toBe('savingDeposit');
+    expect(predictFromMemory(memory.own, 'Mw E Voorbeeld', 20000)).toBeNull();
+    expect(predictFromMemory(memory.own, 'Mw E Voorbeeld', 20000, 'saving')?.catId).toBe('savingDeposit');
     expect(predictFromMemory(memory.own, 'Oranje spaarrekening M10614086', -50000)?.catId).toBe('savingDeposit');
   });
 });

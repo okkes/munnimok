@@ -43,7 +43,7 @@ describe('matchCounterAccount', () => {
     const tx: ClueTx = { merchant: 'Overboeking savings via live.nl', description: 'naar spaarrekening' };
     const accounts = [
       account({ id: 'a-save', name: 'Savings account' }),
-      account({ id: 'a-mail', name: 'Rekening v.oorbeeld@example.nl' }),
+      account({ id: 'a-mail', name: 'Rekening iemand@live.nl' }),
     ];
     expect(matchCounterAccount(tx, accounts)).toBeUndefined();
   });
