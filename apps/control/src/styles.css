@@ -158,6 +158,8 @@ h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em; color: v
 }
 .chip.on { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
 .warn-chip { background: var(--warn-soft); color: var(--warn); border-color: transparent; margin-left: 6px; }
+.ok-chip { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.danger-chip { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
 .card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 h3 { font: 600 13.5px/1.3 system-ui, sans-serif; margin: 18px 0 6px; }
 .consent-group + .consent-group { border-top: 1px solid var(--line-2); margin-top: 8px; }
@@ -167,6 +169,28 @@ h3 { font: 600 13.5px/1.3 system-ui, sans-serif; margin: 18px 0 6px; }
 .consent-group th:nth-child(2) { width: 30%; }
 .consent-group th:nth-child(3) { width: 11%; }
 .consent-group .cell-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+a { color: var(--accent); }
+
+.health-summary p, .health-summary ul { margin: 0; font-size: 14px; line-height: 1.6; }
+.health-summary ul { padding-left: 18px; }
+.health-summary.has-trouble { background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
+.environments { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 20px; align-items: start; margin-bottom: 20px; }
+.environments .card { margin-bottom: 0; }
+.environment .card-head { margin-bottom: 10px; }
+.environment h3 { font: 700 18px/1.2 Georgia, 'Times New Roman', serif; margin: 0; }
+.services { list-style: none; margin: 0; padding: 0; }
+.services li { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--line-2); }
+.services a { font-weight: 600; text-decoration: none; }
+.services a:hover { text-decoration: underline; }
+.dot-state { flex: none; width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; background: var(--ink3); }
+.dot-state.up { background: #2f8f63; }
+.dot-state.degraded { background: var(--warn); }
+.dot-state.down { background: var(--danger); }
+.service-name { flex: 1; min-width: 0; }
+.service-state { color: var(--ink3); font-size: 12px; margin-top: 2px; }
+.service-state.degraded { color: var(--warn); font-weight: 600; }
+.service-state.down { color: var(--danger); font-weight: 600; }
+.service-facts { color: var(--ink3); font-size: 11.5px; text-align: right; overflow-wrap: anywhere; max-width: 45%; }
 .about p { margin: 0 0 10px; font-size: 13px; line-height: 1.55; color: var(--ink2); }
 .about p:last-child { margin-bottom: 0; }
 
@@ -204,6 +228,10 @@ td.warn { color: var(--warn); font-weight: 700; }
   .sidebar-foot { margin: 0 0 0 auto; }
   .sidebar-foot input { min-width: 150px; }
   .content { padding: 18px 14px 72px; }
+  .sidebar { flex-wrap: wrap; }
+  .sidebar nav button { padding-left: 9px; padding-right: 9px; }
+  /* a table wider than the phone scrolls inside its own card */
+  .card { overflow-x: auto; }
 }
 
 .center .hint { max-width: 400px; margin: 0; font-size: 13px; line-height: 1.5; color: var(--ink3); text-align: center; }

@@ -10,7 +10,7 @@ export function UpdateToast() {
   return (
     <div
       data-testid="pwa-update-toast"
-      className="fixed inset-x-4 bottom-[calc(env(safe-area-inset-bottom)+72px)] z-[60] mx-auto flex max-w-[480px] items-center gap-3 rounded-card border border-line bg-surface px-4 py-3 shadow-lg"
+      className="inset-x-window fixed bottom-[calc(env(safe-area-inset-bottom)+72px)] z-[60] mx-auto flex max-w-[480px] items-center gap-3 rounded-card border border-line bg-surface px-4 py-3 shadow-lg"
     >
       <Icon name="update" size={20} color="var(--m-accent)" />
       <span className="flex-1 text-[13px] text-ink">{t('pwa.updateAvailable')}</span>

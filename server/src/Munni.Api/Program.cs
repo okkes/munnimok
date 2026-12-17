@@ -59,7 +59,19 @@ builder.Services.AddSingleton<GrantClaimPolicy>();
 builder.Services.AddSingleton<GrantRevocationSignal>();
 builder.Services.AddSingleton<GrantRevoker>();
 builder.Services.AddHostedService<GrantRevocationService>();
+// an invitation's link ends with the first sign-in of the person it was for (#779)
+builder.Services.AddSingleton<FirstSignIns>();
+builder.Services.AddHostedService<InvitationCloser>();
 builder.Services.AddHttpClient("geo", client => client.Timeout = TimeSpan.FromSeconds(4));
+// the cockpit's health page; a redirect is read as it is, never followed
+builder.Services.AddSingleton<PlatformHealth>();
+builder.Services.AddSingleton<DatabaseReadiness>();
+builder.Services.AddHttpClient(PlatformHealth.ClientName, client =>
+    {
+        client.Timeout = TimeSpan.FromSeconds(6);
+        client.MaxResponseContentBufferSize = PlatformHealth.MaxAnswerBytes;
+    })
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
 
 var ocrEnabled = !string.IsNullOrEmpty(builder.Configuration["Ocr:BaseUrl"]);
 if (ocrEnabled)
@@ -224,6 +236,8 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     await Munni.Api.Events.EventScopeFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // the reader's answers leave a receipt's lines and its line names for one answer per line, once per database
     await ReceiptLineCatsFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
+    // #734: invoices that came after their receipt were filed, but the receipt never named them, once per database
+    await ReceiptInvoiceRepair.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
 }
 
 // the caller's address, from the environment's own proxy only (TrustedProxies), before anything reads it
@@ -284,8 +298,10 @@ app.MapGet("/health", async (AppDbContext db, ReaderCatalogSource readerCatalogs
         inviteOnly = app.Configuration.GetValue<bool>(AdminInvitationEndpoints.InviteOnlyKey),
     },
 })).AllowAnonymous();
+app.MapReadiness();
 app.MapSync();
 app.MapDevices();
+app.MapInvitations();
 app.MapSocial();
 app.MapSplits();
 app.MapPush();

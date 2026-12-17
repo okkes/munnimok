@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useQuery } from '@/db/useQuery';
 import { useData } from '@/app/data';
 import { useNavigate } from '@tanstack/react-router';
-import { LOCALES, useLang } from '@/i18n';
+import { useLang } from '@/i18n';
 import type { Lang } from '@/i18n';
 import { useSettingsArrivals } from '@/application/accountSettings';
 import { useConnectionOps, useGlobalReceipts, useScansSpaces, useStoreConnMetas } from '@/application/connections';
@@ -32,34 +32,17 @@ import { Sheet } from '@/ui/Sheet';
 import { useFeedSharing } from './FeedSharing';
 import { resultStillFresh, useSyncActivity } from './syncActivity';
 import type { SyncActivity } from './syncActivity';
-import type { SyncReport } from './connectorSync';
-
-type Translate = ReturnType<typeof useLang>['t'];
-
-export const fmtDay = (iso: string, lang: Lang) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
+import { busyLine, fmtDay, olderAfter } from './syncText';
+import type { Translate } from './syncText';
 
 export function rangeLine(range: FetchedRange | undefined, t: Translate, lang: Lang): string {
   if (!range || range.count === 0) return t('conn.rangeNone');
   return t('conn.range', { from: fmtDay(range.from, lang), to: fmtDay(range.to, lang), n: range.count });
 }
 
-/** #460: a sync gone on to older history, with the oldest day it reached so far */
-export const olderLine = (reached: string, t: Translate, lang: Lang): string => t('conn.syncOlder', { date: fmtDay(reached, lang) });
-
-/** what a finished sync says of the older history: it follows by itself, or it waits below a day */
-export function olderAfter(report: SyncReport, t: Translate, lang: Lang): string {
-  let text = report.partial ? ` · ${t('conn.syncPartial')}` : '';
-  if (report.olderPending) text += ` · ${t('conn.syncOlderLater')}`;
-  if (report.olderWaits) text += ` · ${t('conn.syncOlderWaits', { date: fmtDay(report.olderWaits, lang) })}`;
-  return text;
-}
-
 export function activityLine(activity: SyncActivity | undefined, t: Translate, lang: Lang): { text: string; busy: boolean } | null {
   if (!activity) return null;
-  if (activity.phase === 'fetching') {
-    if (activity.older) return { text: olderLine(activity.older, t, lang), busy: true };
-    return { text: activity.found === null ? t('receipts.fetching') : t('receipts.fetchingFound', { n: activity.found }), busy: true };
-  }
+  if (activity.phase === 'fetching') return { text: busyLine(activity, t, lang), busy: true };
   if (!resultStillFresh(activity)) return null;
   const report = activity.report;
   if (report.status !== 'ok') return null;

@@ -83,6 +83,16 @@ public static class BankRecords
         return account with { ContentHash = ContentHash.Of(account) };
     }
 
+    /// the same account with more of what the bank states: the hash covers the record's fields, so it is computed again
+    public static Account WithLoan(Account account, LoanTerms terms)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+
+        var stated = account with { Loan = terms };
+
+        return stated with { ContentHash = ContentHash.Of(stated) };
+    }
+
     public static Transaction NewTransaction(string sessionId, string accountId, TransactionDraft stated)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);

@@ -28,7 +28,7 @@ finally {
 }
 
 # 5174 is the origin the test API's CORS allows
-$serve = 'python3 /work/deploy/spa-serve.py 5174 dist >/dev/null 2>&1 &'
+$serve = 'node /work/deploy/spa-serve.mjs 5174 dist >/dev/null 2>&1 &'
 switch ($Mode) {
     'ci' {
         $run = "$serve npx playwright test"

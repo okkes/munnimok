@@ -5,14 +5,14 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setOidcSignIn } from '@/app/authToken';
 import { useBootStep } from '@/app/bootStep';
-import { connectTuning } from '@/app/data';
+import { connectTuning } from '@/app/diagnose';
 import { useSession } from '@/app/session';
 import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { HlcClock } from '@/sync/hlc';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
-import { dropFallbackCopy } from '@/db/openStore';
+import { storeProven } from '@/db/openStore';
 import { writeTxTransform } from '@/db/joined';
 import { defaultAccountId, retireDefaultAccounts } from '@/application/defaultAccounts';
 import { settlePristineLoans } from '@/application/loanBalance';
@@ -29,10 +29,10 @@ vi.mock('@/app/config', async (importOriginal) => ({
   logtoConfigured: false,
 }));
 
-// the real store, with an ear on the one call that lets go of a phone's fallback copy
+// the real store, with an ear on the one call that lets go of what a phone's database took the place of
 vi.mock('@/db/openStore', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/db/openStore')>();
-  return { ...real, dropFallbackCopy: vi.fn(real.dropFallbackCopy) };
+  return { ...real, storeProven: vi.fn(real.storeProven) };
 });
 
 /** a returning device renders from its database; a hanging server/OIDC endpoint must not hold it on the connecting screen */
@@ -95,6 +95,9 @@ describe('DataProvider startup (local-first)', () => {
       },
     });
 
+    // #741: one plain line while it goes; the steps come with the warning
+    const now = await screen.findByTestId('connect-now', {}, { timeout: 4000 });
+    await waitFor(() => expect(now.textContent).toBe('Connecting…'));
     const steps = await screen.findByTestId('connect-steps', {}, { timeout: 4000 });
     expect(steps.querySelector('[data-step="server"]')?.getAttribute('data-state')).toBe('now');
     expect(steps.querySelector('[data-step="signin"]')?.getAttribute('data-state')).toBe('done');
@@ -109,10 +112,11 @@ describe('DataProvider startup (local-first)', () => {
 
     // one large space keeps the space count at 0 a long while: the changes fetched so far show it moves (screen and report)
     act(() => useBootStep.getState().set({ step: 'spaces', done: 0, total: 24, changes: 12_000 }));
-    await waitFor(() => expect(steps.querySelector('[data-step="spaces"]')?.textContent).toContain('0 of 24 · 12000 changes'));
+    await waitFor(() => expect(now.textContent).toBe('Downloading your data…0 of 24 spaces · 12,000 items'));
     // #741: a start that moves is slow, not stuck — the warning and its exits leave, and return only once it stops moving
     await waitFor(() => expect(screen.queryByTestId('connect-waiting')).toBeNull());
     expect(screen.queryByTestId('connect-signout')).toBeNull();
+    expect(screen.queryByTestId('connect-steps')).toBeNull();
     expect(await screen.findByTestId('connect-waiting', {}, { timeout: 4000 })).toBeTruthy();
     fireEvent.click(screen.getByTestId('connect-diagnose'));
     await waitFor(() =>
@@ -120,20 +124,22 @@ describe('DataProvider startup (local-first)', () => {
     );
   }, 15_000);
 
-  it('#739: a start that moves a phone’s copy back says so under its first step, and the report names the store', async () => {
+  it('#739: a start that moves or rebuilds a phone’s database says so on its line, and the report names it', async () => {
     connectTuning.patienceMs = 400;
     const hang = () => new Promise<never>(() => undefined);
     renderAppAsUser('/', { api: { 'GET /health': hang, 'GET /me/spaces': hang, 'GET /me': hang } });
 
-    const steps = await screen.findByTestId('connect-steps', {}, { timeout: 4000 });
-    await waitFor(() => expect(steps.querySelector('[data-step="server"]')?.getAttribute('data-state')).toBe('now'));
-    act(() => useBootStep.getState().set({ step: 'opening', moved: { done: 120, total: 3400 } }));
-    await waitFor(() => expect(steps.querySelector('[data-step="opening"]')?.textContent).toContain('moving it back to its encrypted store, 120 of 3400'));
+    const now = await screen.findByTestId('connect-now', {}, { timeout: 4000 });
+    await waitFor(() => expect(now.dataset.step).toBe('server'));
+    act(() => useBootStep.getState().set({ step: 'opening', work: { work: 'repair', done: 0, total: 0 } }));
+    await waitFor(() => expect(now.textContent).toBe('Putting your data right…'));
+    act(() => useBootStep.getState().set({ step: 'opening', work: { work: 'move', done: 120, total: 3400 } }));
+    await waitFor(() => expect(now.textContent).toBe('Moving your data to munni’s encrypted database…120 of 3400'));
 
     fireEvent.click(await screen.findByTestId('connect-diagnose', {}, { timeout: 4000 }));
     const report = (await screen.findByTestId('connect-diagnose-report', {}, { timeout: 4000 })) as HTMLTextAreaElement;
-    expect(report.value).toContain('waitingAt: opening, moving 120/3400');
-    expect(report.value).toContain('store: dexie');
+    expect(report.value).toContain('waitingAt: opening, move 120/3400');
+    expect(report.value).toContain('store: browser');
   }, 15_000);
 
   it(
@@ -189,6 +195,7 @@ describe('DataProvider startup (local-first)', () => {
     async () => {
       const held = installSubscription();
       const refuse = () => Promise.reject(new Error('connection refused'));
+      const assign = vi.spyOn(globalThis.location, 'assign').mockImplementation(() => undefined);
       try {
         const { fetchMock } = renderAppAsUser('/', {
           api: { 'GET /health': refuse, 'GET /me/spaces': refuse, 'GET /me': refuse },
@@ -196,10 +203,12 @@ describe('DataProvider startup (local-first)', () => {
         fireEvent.click(await screen.findByTestId('connect-signout', {}, { timeout: 9000 }));
         await waitFor(() => expect(held.unsubscribe).toHaveBeenCalled());
         expect(useSession.getState().identity).toBeNull();
+        expect(assign).toHaveBeenCalledWith('/#/login');
         expect(askedToForget(fetchMock)).toBe(false);
         // a sign-out of one's own leaves the sign-in screen nothing to explain
         expect(wasDeviceDisconnected()).toBe(false);
       } finally {
+        assign.mockRestore();
         held.remove();
       }
     },
@@ -478,30 +487,30 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
     }
   }, 20_000);
 
-  it('#739: the copy a phone’s store was filled from is let go only after a whole round with the server', async () => {
+  it('#739: what a phone’s database took the place of goes only after a whole round with the server', async () => {
     const other = otherDevice();
     await seedSpace(other.repo);
     await shareCopy(other);
     const server = serverBehind([]);
-    vi.mocked(dropFallbackCopy).mockClear();
+    vi.mocked(storeProven).mockClear();
 
     renderAppAsUser('/', { api: server.api });
     await screen.findByTestId('screen-home', {}, { timeout: 5000 });
     await bootChain();
     try {
-      expect(dropFallbackCopy).not.toHaveBeenCalled();
+      expect(storeProven).not.toHaveBeenCalled();
       server.reach();
-      await waitFor(() => expect(dropFallbackCopy).toHaveBeenCalledWith(USER_TEST_DB), { timeout: 5000 });
+      await waitFor(() => expect(storeProven).toHaveBeenCalledWith(USER_TEST_DB, 'synced'), { timeout: 5000 });
     } finally {
       await other.store.destroy();
     }
   }, 20_000);
 
-  it('#739: an identity that never syncs lets go of that copy once the app has started on its store', async () => {
-    vi.mocked(dropFallbackCopy).mockClear();
+  it('#739: for an identity that never syncs, a start on the new one is enough', async () => {
+    vi.mocked(storeProven).mockClear();
     renderApp('/');
     await screen.findByTestId('screen-home', {}, { timeout: 5000 });
-    await waitFor(() => expect(dropFallbackCopy).toHaveBeenCalledWith(expect.stringMatching(/^munni_/)));
+    await waitFor(() => expect(storeProven).toHaveBeenCalledWith(expect.stringMatching(/^munni_/), 'demo'));
   }, 20_000);
 
   it('a device whose first round finished retires the defaults on the copy it pulled', async () => {

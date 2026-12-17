@@ -12,7 +12,9 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         // first, so that a failure while the app starts is noted too
         LastExit.watch(getApplicationContext());
+        StoreGuardPlugin.look(getApplicationContext());
         registerPlugin(ExitReasonsPlugin.class);
+        registerPlugin(StoreGuardPlugin.class);
         super.onCreate(savedInstanceState);
         if (getBridge() == null) return;
         getBridge().addWebViewListener(new WebViewListener() {

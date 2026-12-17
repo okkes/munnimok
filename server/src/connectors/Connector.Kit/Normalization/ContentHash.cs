@@ -122,13 +122,27 @@ public static class ContentHash
     public static string Of(Account account)
     {
         ArgumentNullException.ThrowIfNull(account);
-        return Compute(
+
+        var parts = new List<string>
+        {
             account.ExternalId,
             account.Type.ToString(),
             account.DisplayName,
             account.Iban ?? string.Empty,
             account.Currency,
-            account.Balance?.Amount.Value.ToString(CultureInfo.InvariantCulture) ?? string.Empty);
+            account.Balance?.Amount.Value.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+        };
+
+        // only when stated, so every other account keeps the hash it has
+        if (account.Loan is { } loan)
+        {
+            parts.Add(loan.InterestRate?.ToString("G29", CultureInfo.InvariantCulture) ?? string.Empty);
+            parts.Add(loan.OriginalAmount?.Value.ToString(CultureInfo.InvariantCulture) ?? string.Empty);
+            parts.Add(loan.MonthlyAmount?.Value.ToString(CultureInfo.InvariantCulture) ?? string.Empty);
+            parts.Add(loan.NextPaymentDue?.ToString("O", CultureInfo.InvariantCulture) ?? string.Empty);
+        }
+
+        return Compute([.. parts]);
     }
 
     // length-prefixed so ("ab","c") and ("a","bc") cannot collide

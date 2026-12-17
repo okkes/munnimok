@@ -1,31 +1,29 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { MunniDB } from '@/db/schema';
-import { readAway, writeAway } from '@/db/storeHome';
 import { HlcClock } from '@/sync/hlc';
-import { checkAfresh, isSyncState, startAfresh } from './deviceAfresh';
+import { isSyncState } from '@/sync/syncState';
+import { checkAfresh, startAfresh } from './deviceAfresh';
 
 const SPACE = 's1';
 
 describe('#739: start this device afresh', () => {
   const stores: DexieBackend[] = [];
-  beforeEach(() => localStorage.clear());
   afterEach(async () => {
     for (const s of stores.splice(0)) await s.destroy();
   });
 
   let seq = 0;
   async function device() {
-    const name = `munni_afresh_${++seq}`;
-    const store = new DexieBackend(new MunniDB(name));
+    const store = new DexieBackend(new MunniDB(`munni_afresh_${++seq}`));
     stores.push(store);
     const repo = new Repo(store, new HlcClock('afresh'), { trackOutbox: true });
     await repo.upsert('space', SPACE, SPACE, { name: 'Home', kind: 'personal', currency: 'EUR' });
     await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
-    return { name, store, repo };
+    return { store, repo };
   }
 
   const sent = async (store: DexieBackend) => store.outboxDelete((await store.outboxAll()).map((op) => op.opId));
@@ -68,14 +66,13 @@ describe('#739: start this device afresh', () => {
     expect(await checkAfresh(store, engine(false, true))).toEqual({ state: 'ready' });
   });
 
-  it('empties the copy with the sync stopped, keeps the device\'s own, and asks a phone on its fallback store to go back', async () => {
-    const { name, store } = await device();
+  it('empties the copy with the sync stopped, and keeps the device\'s own', async () => {
+    const { store } = await device();
     await store.metaPut(`syncCursor_${SPACE}`, 41);
     await store.metaPut('lastSyncAt', 1);
     await store.metaPut('activeSpaceId', SPACE);
     await store.metaPut(`parkedOps_${SPACE}`, [{ opId: 'p1' }]);
     await store.connectorConnPut({ id: 'conn-1', provider: 'shop', state: 'active', refreshedAt: '2026-01-01T00:00:00Z' });
-    writeAway(name, { since: 1, tries: 3, nextTryAt: 99 });
     const order: string[] = [];
     const empty = store.emptySynced.bind(store);
     vi.spyOn(store, 'emptySynced').mockImplementation(async (drops) => {
@@ -83,7 +80,7 @@ describe('#739: start this device afresh', () => {
       await empty(drops);
     });
 
-    await startAfresh(store, { halt: async () => void order.push('halt'), resume: vi.fn() }, name);
+    await startAfresh(store, { halt: async () => void order.push('halt'), resume: vi.fn() });
 
     expect(order).toEqual(['halt', 'empty']);
     expect(await store.allRows('space')).toEqual([]);
@@ -94,15 +91,14 @@ describe('#739: start this device afresh', () => {
     expect((await store.metaGet('activeSpaceId'))?.value).toBe(SPACE);
     expect((await store.metaGet(`parkedOps_${SPACE}`))?.value).toHaveLength(1);
     expect(await store.connectorConnAll()).toHaveLength(1);
-    expect(readAway(name)).toEqual({ since: 1, tries: 3, nextTryAt: 0 });
   });
 
   it('a copy that could not be emptied is as it was, and goes on syncing', async () => {
-    const { name, store } = await device();
+    const { store } = await device();
     vi.spyOn(store, 'emptySynced').mockRejectedValue(new Error('disk full'));
     const resume = vi.fn();
 
-    await expect(startAfresh(store, { halt: async () => undefined, resume }, name)).rejects.toThrow('disk full');
+    await expect(startAfresh(store, { halt: async () => undefined, resume })).rejects.toThrow('disk full');
 
     expect(resume).toHaveBeenCalledTimes(1);
     expect(await store.allRows('account')).toHaveLength(1);

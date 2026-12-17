@@ -2323,7 +2323,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
           TOP-anchored, since vertical centering floated the card mid-screen (#151) */}
       <div
         /* a held deck is inert: the queue sheet owns the screen (#268) */
-        className={`relative flex min-h-0 flex-1 flex-col md:mx-auto md:w-[520px] md:flex-none md:pb-10${heldDeck.inertCls}`}
+        className={`relative flex min-h-0 flex-1 flex-col md:mx-auto md:w-[520px] md:max-w-full md:flex-none md:pb-10${heldDeck.inertCls}`}
       >
         {walk.leavingHtml && (
           <div

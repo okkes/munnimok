@@ -53,6 +53,7 @@ describe('connector copy coverage (EN/NL/TR)', () => {
       .filter((a) => a !== 'none')
       .map((a) => `connect.action.${a}`),
     ...enumMembers(sources, 'ChallengeType').map((t) => `connect.challenge.${t}`),
+    ...enumMembers(sources, 'JobLogKind').map((k) => `synclog.${k}`),
   ];
   const keys = [...new Set([...literal, ...derived])].sort((a, b) => a.localeCompare(b));
 

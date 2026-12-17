@@ -29,6 +29,45 @@ vi.mock('@logto/react', () => ({
   },
 }));
 
+describe('an invitation whose provider account had another address (#779)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    mockError = null;
+    mockAuthed = false;
+    mockClaims = undefined;
+  });
+
+  it('goes back to the invitation, on the web and in the phone app, and only for that refusal', async () => {
+    const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => undefined);
+    const { CallbackScreen } = await import('./logto');
+    const { rememberProviderTry } = await import('./invitation');
+    const refusal = '?error=access_denied&error_description=user.identity_not_exist&state=s';
+    const back = /\/#\/invite\?token=ott-1&email=ada%40example\.com&refused=google$/;
+
+    for (const arrive of [
+      () => window.history.pushState({}, '', `/auth-callback${refusal}`),
+      () => sessionStorage.setItem('munni_native_callback', `munni://auth-callback${refusal}`),
+    ]) {
+      rememberProviderTry({ token: 'ott-1', email: 'ada@example.com' }, 'google');
+      arrive();
+      render(<CallbackScreen />);
+      await waitFor(() => expect(replace).toHaveBeenCalledWith(expect.stringMatching(back)));
+      expect(sessionStorage.getItem('munni_native_callback')).toBeNull();
+      cleanup();
+      replace.mockClear();
+      window.history.pushState({}, '', '/');
+    }
+
+    // spent: the next callback is an ordinary one
+    window.history.pushState({}, '', `/auth-callback${refusal}`);
+    render(<CallbackScreen />);
+    expect(replace).not.toHaveBeenCalled();
+    window.history.pushState({}, '', '/');
+    replace.mockRestore();
+  });
+});
+
 describe('WebCallbackScreen error handling', () => {
   beforeEach(() => {
     localStorage.clear();

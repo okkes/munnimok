@@ -26,6 +26,8 @@ export interface StorageBackend {
   countBySpace(entity: SpaceScopedEntity, spaceId: string): Promise<number>;
   /** the spaces that hold rows of an entity, read from the index alone: a table of pictures is never loaded for it */
   spaceIdsOf(entity: SpaceScopedEntity): Promise<string[]>;
+  /** every id of an entity, none of its rows */
+  idsOf(entity: EntityName): Promise<string[]>;
   /** raw row write: only Repo/applyOp's LWW merge calls it; loosely typed because merged rows are built field-by-field */
   put(entity: EntityName, row: Record<string, unknown> & { id: string }): Promise<void>;
   /** many-row get/put: a pulled page goes through these, since on a phone every call is a trip into native code (#594) */
@@ -70,8 +72,6 @@ export interface StorageBackend {
    */
   subscribe<T>(query: () => Promise<T>, onNext: (value: T) => void, onError?: (err: unknown) => void): () => void;
   close(): void;
-  /** wipe the identity's entire database (demo logout, account deletion) */
-  destroy(): Promise<void>;
 }
 
 // a commit burst re-ran every overlapping live query per commit (measured: 18 bulk writes -> 196 runs), drowning the thread
@@ -131,6 +131,10 @@ export class DexieBackend implements StorageBackend {
       }
     });
     return ids;
+  }
+
+  idsOf(entity: EntityName) {
+    return (this.db.tableFor(entity) as unknown as Table<unknown, string>).toCollection().primaryKeys();
   }
 
   async put(entity: EntityName, row: Record<string, unknown> & { id: string }) {

@@ -76,6 +76,7 @@ public static class UserResolution
                 try
                 {
                     await db.SaveChangesAsync();
+                    http.RequestServices.GetRequiredService<FirstSignIns>().Note(sub);
                 }
                 catch (DbUpdateException)
                 {

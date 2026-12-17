@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from '@tanstack/react-router';
-import { useLogto, Prompt } from '@logto/react';
+import { Prompt } from '@logto/react';
 import { LANG_NAMES, LANGS, useLang } from '@/i18n';
 import { localCaUrl, logtoConfigured } from '@/app/config';
 import { useSession } from '@/app/session';
@@ -13,8 +13,14 @@ import { Flag, langFlagCode } from '@/ui/Flag';
 import { Logo } from '@/ui/Logo';
 import { Sheet } from '@/ui/Sheet';
 import { callbackUri } from './logto';
+import { useStartSignIn } from './startSignIn';
 import { clearDeviceDisconnected, wasDeviceDisconnected } from './deviceDisconnected';
-import { addOfflineProfile, listOfflineProfiles } from './offlineProfiles';
+import { addFilledProfile, addOfflineProfile, listOfflineProfiles } from './offlineProfiles';
+import type { OfflineProfile } from './offlineProfiles';
+import type { OpenedBackup, Progress } from '@/application/backupFile';
+import { replaceStore } from '@/db/openStore';
+import { RestoreSheet } from '@/features/settings/RestoreSheet';
+import { bundledWebBuild } from '@/lib/platform';
 import { MINA_EXPR } from '@/features/mina/assets';
 
 // Mina's fullscreen heads-up before a SECOND offline profile: profiles are separate worlds, spaces inside one split
@@ -31,7 +37,7 @@ function ProfilesInterstitial({ onContinue, onBack }: Readonly<{ onContinue: () 
   }, []);
   return createPortal(
     <div
-      className="fixed inset-0 z-[130] flex flex-col items-center justify-center overflow-y-auto bg-bg px-6"
+      className="fixed inset-0 z-[130] flex flex-col items-center justify-center overflow-y-auto bg-bg px-window"
       style={{ paddingTop: 'max(env(safe-area-inset-top, 0px), 12px)' }}
       data-testid="mina-profiles-ask"
     >
@@ -100,8 +106,7 @@ function signInText(t: ReturnType<typeof useLang>['t'], label: ContinueLabel | n
 
 function LogtoSignInButton({ onLine }: Readonly<{ onLine: boolean }>) {
   const { t } = useLang();
-  const { signIn } = useLogto();
-  const [failed, setFailed] = useState<string | null>(null);
+  const { start: signIn, failed } = useStartSignIn();
   const caUrl = localCaUrl();
   const inviteOnly = useInviteOnly();
   // #559: "Continue as" only where the way back in is known; otherwise the plain sign-in, never a name ending on an empty form
@@ -109,20 +114,8 @@ function LogtoSignInButton({ onLine }: Readonly<{ onLine: boolean }>) {
   const resume = continueOptions(last);
   const label = continueLabel(last);
   const providerIcon = label && last?.social ? PROVIDER_ICONS[last.social] : undefined;
-  const start = (fresh: boolean) => {
-    setFailed(null);
-    // a rejected signIn is named on screen AND reported: a native user has no devtools (discovery died on an untrusted cert)
-    const started = fresh
-      ? signIn({ redirectUri: callbackUri(), prompt: [Prompt.Login, Prompt.Consent] })
-      : signIn({ redirectUri: callbackUri(), ...resume });
-    started.catch((err: unknown) => {
-      const e = err instanceof Error ? err : new Error(String(err));
-      void import('@/lib/report')
-        .then(({ reportError }) => reportError('auth', e))
-        .catch(() => {});
-      setFailed(e.message || e.name);
-    });
-  };
+  const start = (fresh: boolean) =>
+    void signIn(fresh ? { redirectUri: callbackUri(), prompt: [Prompt.Login, Prompt.Consent] } : { redirectUri: callbackUri(), ...resume });
   return (
     <>
       <Button variant="primary" data-testid="login-signin-btn" disabled={!onLine} onClick={() => start(false)}>
@@ -248,9 +241,16 @@ export function LoginScreen() {
   const [profilesAsk, setProfilesAsk] = useState(false);
   const profiles = listOfflineProfiles();
 
+  const [restoring, setRestoring] = useState(false);
+  // a step on top of the profiles closes alone
+  const onTop = useRef(false);
+  onTop.current = restoring || profilesAsk;
+
   useEffect(() => {
     if (!offlineView) return;
-    const onPop = () => setOfflineView((v) => (v === 'profiles' ? 'intro' : null));
+    const onPop = () => {
+      if (!onTop.current) setOfflineView((v) => (v === 'profiles' ? 'intro' : null));
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, [offlineView]);
@@ -271,9 +271,16 @@ export function LoginScreen() {
     void navigate({ to: '/home' });
   };
 
-  const enterOffline = (profileId: string) => {
+  const enterOffline = (profileId: string, replace = false) => {
     login({ kind: 'offline', profileId });
-    void navigate({ to: '/home' });
+    void navigate({ to: '/home', replace });
+  };
+
+  const restored = useRef<OfflineProfile | null>(null);
+  const restore = async (backup: OpenedBackup, onProgress: Progress) => {
+    restored.current = await addFilledProfile(backup.head.name, backup.head.picture, (name) =>
+      replaceStore(name, { use: 'own', build: bundledWebBuild() }, (store) => backup.fill(store, onProgress)),
+    );
   };
 
   const createOffline = () => {
@@ -420,7 +427,18 @@ export function LoginScreen() {
               {t(profiles.length ? 'offline.addAnother' : 'offline.addProfile')}
             </Button>
           </div>
+          <Button variant="ghost" className="mt-3 w-full" data-testid="offline-restore" onClick={() => setRestoring(true)}>
+            <Icon name="file-lock-outline" size={17} />
+            {t('backup.restoreFrom')}
+          </Button>
         </div>
+        <RestoreSheet
+          open={restoring}
+          onClose={() => setRestoring(false)}
+          restore={restore}
+          // the sheet's own step makes way for the app
+          onRestored={() => restored.current && enterOffline(restored.current.id, true)}
+        />
         {profilesAsk && <ProfilesInterstitial onContinue={confirmSecondProfile} onBack={() => setProfilesAsk(false)} />}
       </div>
     );

@@ -27,6 +27,24 @@ public class JobFoundTests
     }
 
     [Fact]
+    public async Task Every_post_carries_all_the_lines_so_far()
+    {
+        using var rig = new TestRig(new ScriptedAdapter((ctx, _) =>
+        {
+            ctx.Fetching(account: null, new DateOnly(2026, 9, 1), new DateOnly(2026, 9, 30));
+            ctx.Fetched(account: null, 12);
+            return Task.CompletedTask;
+        }));
+
+        await rig.RunAsync(TestRig.Login(budgetSeconds: 30)).WaitAsync(TimeSpan.FromSeconds(30));
+
+        var last = rig.Control.Progress[^1].Log;
+
+        Assert.Equal([JobLogKind.Opening, JobLogKind.Fetching, JobLogKind.Fetched], last.Select(line => line.Kind));
+        Assert.Equal(12, last[2].Count);
+    }
+
+    [Fact]
     public async Task An_adapter_that_never_counted_posts_no_count()
     {
         using var rig = new TestRig(new ScriptedAdapter((ctx, _) =>

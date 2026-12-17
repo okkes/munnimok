@@ -10,6 +10,7 @@ using Connector.Kit.Exploring;
 using Connector.Kit.Challenges;
 using Connector.Kit.Errors;
 using Connector.Kit.Jobs;
+using Connector.Kit.Normalization;
 using Connector.Kit.Manifests;
 using Connector.Kit.Security;
 using Connector.Kit.Tracing;
@@ -205,17 +206,34 @@ public sealed class AgentJobContext : IJobContext, IAsyncDisposable
 
     private readonly List<string> _notes = [];
 
+    private readonly JobLog _log = new();
+
     public void Progress(JobStep step)
     {
         _lastStep = step;
-        _steps.Writer.TryWrite(new ProgressTick(step, Counted()));
+        _log.Step(step);
+        Tick();
     }
+
+    public void Fetching(Account? account, DateOnly from, DateOnly to)
+    {
+        _log.Fetching(account, from, to);
+        Tick();
+    }
+
+    public void Fetched(Account? account, int records)
+    {
+        _log.Fetched(account, records);
+        Tick();
+    }
+
+    private void Tick() => _steps.Writer.TryWrite(new ProgressTick(_lastStep, Counted()));
 
     public void Found(int records)
     {
         var count = Math.Max(0, records);
         Volatile.Write(ref _found, count);
-        _steps.Writer.TryWrite(new ProgressTick(_lastStep, count));
+        Tick();
     }
 
     private int? Counted()
@@ -233,7 +251,7 @@ public sealed class AgentJobContext : IJobContext, IAsyncDisposable
         if (Interlocked.Exchange(ref _credentialSubmitted, 1) == 1) return;
 
         _logger.LogInformation("job {JobId}: a credential has been submitted upstream", JobId);
-        _steps.Writer.TryWrite(new ProgressTick(_lastStep, Counted()));
+        Tick();
     }
 
     public async Task<ChallengeAnswer> AskAsync(Challenge challenge, CancellationToken ct)
@@ -561,6 +579,7 @@ public sealed class AgentJobContext : IJobContext, IAsyncDisposable
                 StepsDone = [.. _reported],
                 CredentialSubmitted = Volatile.Read(ref _credentialSubmitted) == 1,
                 Found = tick.Found,
+                Log = _log.Lines,
             };
 
             if (!_reported.Contains(tick.Step)) _reported.Add(tick.Step);

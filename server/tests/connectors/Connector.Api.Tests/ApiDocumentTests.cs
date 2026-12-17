@@ -30,6 +30,8 @@ public sealed class ApiDocumentTests(ShopApiFactory factory)
 
     [Theory]
     [InlineData("/v1/health", "get", "200", "HealthResponse")]
+    [InlineData("/v1/health/ready", "get", "200", "ReadinessResponse")]
+    [InlineData("/v1/health/ready", "get", "503", "ReadinessResponse")]
     [InlineData("/v1/providers", "get", "200", "CatalogResponse")]
     [InlineData("/v1/status", "get", "200", "StatusResponse")]
     [InlineData("/v1/admin/providers/{id}/status", "post", "200", "ProviderStatus")]
@@ -344,7 +346,7 @@ public sealed class ApiDocumentTests(ShopApiFactory factory)
         Assert.Equal(BodylessOnPurpose, empty.ToHashSet(StringComparer.Ordinal));
 
         // the count makes a vanished route as loud as an undocumented one
-        Assert.Equal(66, operations);
+        Assert.Equal(67, operations);
     }
 
     [Theory]
@@ -362,7 +364,7 @@ public sealed class ApiDocumentTests(ShopApiFactory factory)
             // the /v1 group holds the exception filter, so its failure shape is a promise.
             // liveness is mapped on the root, outside both filters
             if (!path.Name.StartsWith("/v1/", StringComparison.Ordinal)) continue;
-            if (path.Name == "/v1/health") continue;
+            if (path.Name is "/v1/health" or "/v1/health/ready") continue;
 
             foreach (var operation in path.Value.EnumerateObject())
             {

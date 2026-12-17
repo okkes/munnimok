@@ -5,6 +5,8 @@ using Connector.Kit.Hosting.Agents;
 using Connector.Kit.Hosting.Data;
 using Connector.Kit.Manifests;
 using Connector.Api.Tests.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Connector.Api.Tests;
 
@@ -56,6 +58,51 @@ public sealed class AgentListingTests(ShopApiFactory factory)
         Assert.Equal("pooled", claims.GetProperty("class").GetString());
     }
 
+    /// the cockpit asks without a credential, so the answer is a yes or a no about the environment's own agents and nothing more
+    [Fact]
+    public async Task Readiness_says_whether_one_of_the_environments_own_agents_is_online()
+    {
+        // past every beat of the suite's other agents, and rolled back: no other test may be handed these
+        var now = new DateTimeOffset(2099, 1, 1, 12, 0, 0, TimeSpan.Zero);
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ConnectorDbContext>();
+        await using var undo = await db.Database.BeginTransactionAsync();
+
+        db.Agents.Add(Beating(AgentClass.Byo, now));
+        db.Agents.Add(Beating(AgentClass.Pooled, now.AddMinutes(-5)));
+        db.Agents.Add(Beating(AgentClass.Pooled, now, revoked: true));
+        await db.SaveChangesAsync();
+        Assert.False(await FleetReadiness.OnlineAsync(db, now));
+
+        db.Agents.Add(Beating(AgentClass.Pooled, now.AddSeconds(-20)));
+        await db.SaveChangesAsync();
+        Assert.True(await FleetReadiness.OnlineAsync(db, now));
+    }
+
+    [Fact]
+    public async Task Readiness_needs_no_credential_and_names_no_agent()
+    {
+        using var http = factory.CreateClient();
+
+        using var response = await http.GetAsync("/v1/health/ready");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var said = await response.JsonAsync();
+        Assert.True(said.GetProperty("database").GetBoolean());
+        Assert.Equal(["status", "version", "database", "fleet"], said.EnumerateObject().Select(p => p.Name));
+    }
+
+    [Fact]
+    public async Task Readiness_of_a_control_plane_whose_database_is_gone_is_no_answer_about_the_fleet()
+    {
+        await using var nowhere = new ServiceCollection()
+            .AddDbContext<ConnectorDbContext>(o => o.UseSqlite("Data Source=/no/such/folder/connector.db;Mode=ReadOnly"))
+            .BuildServiceProvider();
+        var readiness = new FleetReadiness(nowhere.GetRequiredService<IServiceScopeFactory>());
+
+        Assert.Null(await readiness.AskAsync(DateTimeOffset.UtcNow, CancellationToken.None));
+    }
+
     /// a heartbeat interval whose three beats exceed the 90s window refuses start-up: healthy agents would be judged
     /// offline and logins/fetches turned away with agent_unavailable
     [Fact]
@@ -101,6 +148,15 @@ public sealed class AgentListingTests(ShopApiFactory factory)
 
     private static JsonElement Row(JsonElement agents, string id) =>
         agents.EnumerateArray().Single(a => a.Text("id") == id);
+
+    private static AgentRow Beating(AgentClass kind, DateTimeOffset lastBeat, bool revoked = false)
+    {
+        var agent = Agent(lastBeat, revoked);
+        agent.Id = "agt_" + Guid.NewGuid().ToString("N");
+        agent.Class = kind;
+        agent.TokenHash = agent.Id;
+        return agent;
+    }
 
     private static AgentRow Agent(DateTimeOffset lastBeat, bool revoked = false) => new()
     {

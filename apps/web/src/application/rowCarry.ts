@@ -7,7 +7,7 @@ import { opinionBeforeFill } from '@/domain/autoFill';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
 import { mirrorTxId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
 import { scaleCatsTo } from '@/domain/txSlices';
-import { mintMirrorForExistingLink, removeMirrorForDeletedSource } from './mirrorMint';
+import { loanLetsGo, mintMirrorForExistingLink, removeMirrorForDeletedSource } from './mirrorMint';
 
 // the one routine that moves what a person did on a row to the row that takes its place (a booking, the bank's row, a
 // merge's twin) and puts it back: carry returns what it moved, and can keep that on the row it moved it to
@@ -150,7 +150,8 @@ export async function retireLegs(store: StorageBackend, repo: Repo, raw: Transac
 async function restoreLegs(store: StorageBackend, repo: Repo, spaceId: string, raw: TransactionRow, story: StoryState): Promise<void> {
   const held = await storyNow(store, spaceId, raw);
   if (!held) return;
-  if (story.linkedAccountId && held.linkedAccountId === story.linkedAccountId) {
+  const paidBack = await loanLetsGo(store, held.linkedAccountId ?? undefined, { amountCents: raw.amountCents, reimbursements: held.reimbursements ?? undefined });
+  if (story.linkedAccountId && held.linkedAccountId === story.linkedAccountId && !paidBack) {
     await mintMirrorForExistingLink(store, repo, mirrorSourceOf(raw), held.linkedAccountId, held.transferPeerId ?? undefined).catch(() => null);
   }
   const named = new Set(linkedParts(story.splits).map((part) => part.id));

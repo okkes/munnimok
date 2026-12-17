@@ -19,8 +19,9 @@ import type { FlowRequest } from './ConnectSteps';
 import { latestOf, personNeed, sessionOver } from './connectionRules';
 import type { PersonNeed } from './connectionRules';
 import { kindIcon, partyLogo, partyName } from './logos';
-import { errorKey } from './manifestForm';
 import { resultStillFresh, useSyncActivity } from './syncActivity';
+import { SyncLog } from './SyncLog';
+import { busyLine, resultLine } from './syncText';
 import type { JobView } from './types';
 import { CATALOGUE_META_KEY } from './catalogueCache';
 import type { Cached } from './catalogueCache';
@@ -97,6 +98,7 @@ export function QuickSyncSheet({ onClose }: Readonly<{ onClose: () => void }>) {
   const accounts = useConnectorAccounts();
   const ops = useConnectionOps();
   const activity = useSyncActivity((s) => s.activity);
+  const [stepsOf, setStepsOf] = useState<string | null>(null);
   const bindings = useRelayBindingsRead();
   const reachedBy = useRelayAccountLinks();
   const [flow, setFlow] = useState<FlowRequest | null>(null);
@@ -125,10 +127,8 @@ export function QuickSyncSheet({ onClose }: Readonly<{ onClose: () => void }>) {
 
   const line = (view: ConnectionView, need: PersonNeed | null): { text: string; warn: boolean } => {
     const running = activity[view.meta.id];
-    if (running?.phase === 'fetching') return { text: running.found == null ? t('conn.syncBusy') : t('conn.syncFound', { n: running.found }), warn: false };
-    if (resultStillFresh(running) && running.report.status !== 'ok') {
-      return { text: t((running.report.status === 'signin' ? 'conn.state.signIn' : errorKey(running.report.error?.code)) as TranslationKey), warn: true };
-    }
+    if (running?.phase === 'fetching') return { text: busyLine(running, t, lang), warn: false };
+    if (resultStillFresh(running)) return { text: resultLine(running.report, t, lang), warn: running.report.status !== 'ok' };
     if (!need) return { text: '', warn: false };
     return { text: t(NEED_KEYS[need], { party: catalogue.byId.get(view.meta.store)?.name ?? partyName(view.meta.store) }), warn: need !== 'every' };
   };
@@ -146,27 +146,49 @@ export function QuickSyncSheet({ onClose }: Readonly<{ onClose: () => void }>) {
     const logo = view.meta.icon ?? partyLogo(manifest?.logoRef);
     const need = needOf(view);
     const state = line(view, need);
-    const last = lastSynced(view);
     const busy = activity[view.meta.id]?.phase === 'fetching';
+    // the stamps move while a sync runs (the server's per account, this device's per pass): the time is told when it is over
+    const last = busy ? undefined : lastSynced(view);
+    const running = activity[view.meta.id];
+    const steps = stepsOf === view.meta.id;
+    const showSteps = (open: boolean) => setStepsOf(open ? view.meta.id : null);
+    const told = (
+      <>
+        <span className="block truncate text-[15px] text-ink">{view.meta.displayName}</span>
+        {state.text && (
+          <span className={`block text-[11px] ${state.warn ? 'text-warning' : 'text-ink-4'}`} data-testid={`quick-sync-state-${view.meta.id}`}>
+            {state.text}
+          </span>
+        )}
+        {last && (
+          <span className="block text-[11px] text-ink-4" data-testid={`quick-sync-last-${view.meta.id}`}>
+            {t('conn.state.synced', { when: fmtTimeAgo(last, lang) })}
+          </span>
+        )}
+      </>
+    );
     return (
-      <div key={view.meta.id} className="flex items-center gap-3 border-b border-line-2 px-4 py-3.5 last:border-0" data-testid={`quick-sync-${view.meta.id}`}>
-        {logo ? <Picture src={logo} className="h-6 w-6 rounded object-contain" /> : <Icon name={kindIcon(view.meta.kind ?? manifest?.kind)} size={20} color="var(--m-ink-3)" />}
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[15px] text-ink">{view.meta.displayName}</span>
-          {state.text && (
-            <span className={`block text-[11px] ${state.warn ? 'text-warning' : 'text-ink-4'}`} data-testid={`quick-sync-state-${view.meta.id}`}>
-              {state.text}
-            </span>
+      <div key={view.meta.id} className="border-b border-line-2 px-4 py-3.5 last:border-0" data-testid={`quick-sync-${view.meta.id}`}>
+        <div className="flex items-center gap-3">
+          {logo ? <Picture src={logo} className="h-6 w-6 rounded object-contain" /> : <Icon name={kindIcon(view.meta.kind ?? manifest?.kind)} size={20} color="var(--m-ink-3)" />}
+          {running ? (
+            <button
+              type="button"
+              aria-expanded={steps}
+              data-testid={`quick-sync-steps-${view.meta.id}`}
+              onClick={() => showSteps(!steps)}
+              className="m-tap min-w-0 flex-1 border-none bg-transparent p-0 text-left"
+            >
+              {told}
+            </button>
+          ) : (
+            <span className="min-w-0 flex-1">{told}</span>
           )}
-          {last && (
-            <span className="block text-[11px] text-ink-4" data-testid={`quick-sync-last-${view.meta.id}`}>
-              {t('conn.state.synced', { when: fmtTimeAgo(last, lang) })}
-            </span>
-          )}
-        </span>
-        <Button size="sm" variant="outline" disabled={busy || !manifest} data-testid={`quick-sync-go-${view.meta.id}`} onClick={() => void sync(view)}>
-          {t(need === 'renew' ? 'conn.signIn' : 'quicksync.sync')}
-        </Button>
+          <Button size="sm" variant="outline" disabled={busy || !manifest} data-testid={`quick-sync-go-${view.meta.id}`} onClick={() => void sync(view)}>
+            {t(need === 'renew' ? 'conn.signIn' : 'quicksync.sync')}
+          </Button>
+        </div>
+        <SyncLog activity={running} name={view.meta.displayName} open={steps} onOpenChange={showSteps} className="mt-1.5 pl-9" />
       </div>
     );
   };

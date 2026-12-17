@@ -4,9 +4,35 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ControlApp } from './ControlApp';
 import type { ControlConfig } from './config';
 
-const CONFIG: ControlConfig = { apiUrl: 'http://api.test', logtoEndpoint: '', logtoAppId: '', logtoResource: '', labUrl: '' };
+const CONFIG: ControlConfig = { apiUrl: 'http://api.test', logtoEndpoint: '', logtoAppId: '', logtoResource: '' };
 
-const HEALTH = { status: 'ok', build: '640', capabilities: { connectors: true, fcm: true, push: false } };
+const PLATFORM = {
+  checkedAt: '2026-12-17T10:00:00Z',
+  environments: [
+    {
+      env: 'prod',
+      label: 'prod · nas',
+      home: true,
+      services: [
+        { key: 'web', name: 'munni app', url: 'https://munni-prod-nas.example.com', state: 'up', reason: null, status: 200, ms: 41, version: null },
+        { key: 'api', name: 'API', url: 'https://munni-prod-nas-api.example.com', state: 'up', reason: null, status: 200, ms: 12, version: '4801' },
+        { key: 'lab', name: 'Lab', url: 'https://munni-prod-nas-lab.example.com', state: 'up', reason: null, status: 200, ms: 20, version: null },
+      ],
+    },
+    {
+      env: 'dev',
+      label: 'dev · nas',
+      home: false,
+      services: [
+        { key: 'web', name: 'munni app', url: 'https://munni-dev-nas.example.com', state: 'up', reason: null, status: 200, ms: 39, version: null },
+        { key: 'api', name: 'API', url: 'https://munni-dev-nas-api.example.com', state: 'down', reason: 'status', status: 502, ms: 8, version: null },
+        { key: 'lab', name: 'Lab', url: 'https://munni-dev-nas-lab.example.com', state: 'up', reason: null, status: 200, ms: 22, version: null },
+        { key: 'connector', name: 'Connector control plane', url: 'https://munni-dev-nas-connector.example.com', state: 'degraded', reason: 'agents-offline', status: 200, ms: 15, version: '4810' },
+      ],
+    },
+    { env: null, label: 'shared', home: false, services: [{ key: 'vault', name: 'Vault', url: 'https://localhost:8384', state: 'unchecked', reason: null, status: null, ms: null, version: null }] },
+  ],
+};
 
 type Handler = (init?: RequestInit) => { status?: number; body?: unknown };
 
@@ -39,7 +65,7 @@ const HAPPY_ROUTES = (): Record<string, Handler> => ({
       relay: { openStreams: 0 },
     },
   }),
-  'GET /health': () => ({ body: HEALTH }),
+  'GET /control/health': () => ({ body: PLATFORM }),
 });
 
 const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
@@ -64,15 +90,16 @@ const CONSENT_ROUTES = (): Record<string, Handler> => ({
         { id: 'req-prod-00001', status: 'LN', createdAt: daysAgo(40), institutionId: 'ING_NL', origin: 'https://munni-prod-nas.example.com', accountCount: 2 },
         { id: 'req-old-00004', status: 'EX', createdAt: daysAgo(200), institutionId: 'ING_NL', origin: 'https://munni-prod-nas.example.com', accountCount: 0 },
         { id: 'req-here-00002', status: 'LN', createdAt: daysAgo(10), institutionId: 'RABO_NL', origin: 'http://localhost:8480', accountCount: 1 },
+        { id: 'req-devv-00005', status: 'LN', createdAt: daysAgo(5), institutionId: 'RABO_NL', origin: 'https://munni-dev-nas.example.com', accountCount: 1 },
         { id: 'req-lost-00003', status: 'CR', createdAt: daysAgo(3), institutionId: 'ASN_NL', origin: null, accountCount: 0 },
       ],
     },
   }),
 });
 
-function renderControl(overrides: Partial<ControlConfig> = {}) {
+function renderControl() {
   localStorage.setItem('munni_control_sub', 'sub-alice');
-  render(<ControlApp config={{ ...CONFIG, ...overrides }} getToken={null} />);
+  render(<ControlApp config={CONFIG} getToken={null} />);
 }
 
 afterEach(() => {
@@ -91,7 +118,7 @@ describe('ControlApp (test-auth mode)', () => {
     render(<ControlApp config={CONFIG} getToken={null} />);
     fireEvent.change(screen.getByTestId('control-sub'), { target: { value: 'nobody' } });
     await screen.findByText(/no admin access/);
-    expect(screen.queryByTestId('control-tiles')).toBeNull();
+    expect(screen.queryByTestId('health-refresh')).toBeNull();
     expect(screen.queryByText(/did not answer/)).toBeNull();
   });
 
@@ -112,58 +139,98 @@ describe('ControlApp (test-auth mode)', () => {
     fireEvent.change(screen.getByTestId('control-sub'), { target: { value: 'anybody' } });
     await screen.findByText(/did not answer/);
     expect(screen.queryByText(/no admin access/)).toBeNull();
-    expect(screen.queryByTestId('control-tiles')).toBeNull();
+    expect(screen.queryByTestId('health-refresh')).toBeNull();
   });
 
-  it('a disconnected device (410) says so and forgets its id so the next load registers anew', async () => {
+  it('an environment whose database is gone says that, not "is it running?"', async () => {
+    scriptFetch({ 'GET /control/ping': () => ({ status: 500 }), 'GET /health/ready': () => ({ status: 503, body: { status: 'unready', database: false } }) });
+    renderControl();
+    expect((await screen.findByText(/its database did not answer/)).textContent).toContain('runs');
+  });
+
+  it('#776: a browser signed in again after it was disconnected registers as a new device, without a reload', async () => {
+    localStorage.setItem('munni_control_device', 'dev-revoked');
+    let pings = 0;
+    scriptFetch({ ...HAPPY_ROUTES(), 'GET /control/ping': () => (++pings === 1 ? { status: 410, body: { error: 'device-revoked' } } : {}) });
+    renderControl();
+    await screen.findByTestId('env-prod');
+    expect(screen.queryByTestId('control-disconnected')).toBeNull();
+    expect(localStorage.getItem('munni_control_device')).not.toBe('dev-revoked');
+  });
+
+  it('a sign-in that was ended (410 as a new device too) says so and offers Sign out', async () => {
     localStorage.setItem('munni_control_device', 'dev-revoked');
     scriptFetch({ 'GET /control/ping': () => ({ status: 410, body: { error: 'device-revoked' } }) });
-    render(<ControlApp config={CONFIG} getToken={null} />);
-    fireEvent.change(screen.getByTestId('control-sub'), { target: { value: 'anybody' } });
-    await screen.findByText(/disconnected from the account/);
+    const signOut = vi.fn();
+    render(<ControlApp config={CONFIG} getToken={async () => 'tok'} signOut={signOut} />);
+    fireEvent.click(await screen.findByTestId('control-disconnected-signout'));
+    expect(signOut).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/did not answer/)).toBeNull();
-    expect(screen.queryByTestId('control-tiles')).toBeNull();
-    expect(localStorage.getItem('munni_control_device')).toBeNull();
+    expect(screen.queryByTestId('health-refresh')).toBeNull();
   });
 
-  it('shows the cockpit nav and overview: the designated environment’s parties at a glance plus its health', async () => {
+  it('opens on the health of every environment, each with its own services, what does not work first (#571)', async () => {
     const calls = scriptFetch(HAPPY_ROUTES());
     renderControl();
-    await screen.findByTestId('nav-connectors');
-    expect(screen.getByTestId('nav-overview')).toBeTruthy();
-    expect(screen.queryByTestId('nav-users')).toBeNull();
-    expect(screen.queryByTestId('nav-catalog')).toBeNull();
-    expect(screen.queryByTestId('nav-connections')).toBeNull();
-    expect(screen.queryByTestId('nav-quota')).toBeNull();
 
-    const tiles = await screen.findByTestId('control-tiles');
-    await waitFor(() => expect(tiles.textContent).toContain('1 / 1Parties accepting work'));
-    expect(tiles.textContent).toContain('1 / 1Agents online');
-    expect(screen.getByTestId('control-health').textContent).toContain('build 640');
+    const prod = await screen.findByTestId('env-prod');
+    expect(prod.textContent).toContain('prod · nas');
+    expect(prod.textContent).toContain('signed in to this cockpit through this environment');
+    expect(screen.getByTestId('env-verdict-prod').textContent).toBe('all working');
+    expect(screen.getByTestId('service-prod-api').textContent).toContain('version 4801');
+
+    expect(screen.getByTestId('env-verdict-dev').textContent).toBe('1 of 4 down');
+    expect(screen.getByTestId('service-dev-api').textContent).toContain('answers with an error (502)');
+    expect(screen.getByTestId('service-dev-connector').textContent).toContain('no browser agent is online');
+    expect(screen.getByTestId('service-dev-lab').querySelector('a')!.getAttribute('href')).toBe('https://munni-dev-nas-lab.example.com');
+    expect(screen.getByTestId('env-shared').textContent).toContain('Shared by every environment');
+    expect(screen.getByTestId('service-shared-vault').textContent).toContain('not checked from here');
+
+    const summary = screen.getByTestId('health-summary').textContent;
+    expect(summary).toContain('dev · nas — API: answers with an error (502)');
+    expect(summary).toContain('dev · nas — Connector control plane');
+    expect(summary).not.toContain('prod');
 
     // the cockpit talks to /control/* only — never the per-env admin surface
-    expect(calls.some((c) => c.includes('/admin/'))).toBe(false);
+    expect(calls.every((c) => c.includes('/control/'))).toBe(true);
   });
 
-  it('the overview says what the cockpit is for — which environment it reads, that it never writes — and opens its two screens (#571)', async () => {
-    scriptFetch(CONSENT_ROUTES());
+  it('checks again on request; a check that gets no answer keeps the last one and says so', async () => {
+    let answers = true;
+    const fixed = { ...PLATFORM, environments: PLATFORM.environments.slice(0, 1) };
+    let body: unknown = PLATFORM;
+    scriptFetch({ ...HAPPY_ROUTES(), 'GET /control/health': () => (answers ? { body } : { status: 502 }) });
     renderControl();
-    const about = await screen.findByTestId('control-about');
-    expect(about.textContent).toContain('api.test');
-    expect(about.textContent).toContain('only reads');
-    expect(about.textContent).toContain('admin portal');
-    fireEvent.click(screen.getByTestId('control-about-consents'));
-    expect(await screen.findByTestId('consents-party-gocardless')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('nav-overview'));
-    fireEvent.click(await screen.findByTestId('control-about-connectors'));
-    expect(await screen.findByTestId('control-connectors')).toBeTruthy();
+    await screen.findByTestId('env-dev');
+
+    body = fixed;
+    fireEvent.click(screen.getByTestId('health-refresh'));
+    await waitFor(() => expect(screen.queryByTestId('env-dev')).toBeNull());
+    expect(screen.getByTestId('health-summary').textContent).toContain('Every service that can be checked works');
+
+    answers = false;
+    fireEvent.click(screen.getByTestId('health-refresh'));
+    expect((await screen.findByTestId('health-failed')).textContent).toContain('from the time above');
+    expect(screen.getByTestId('env-prod')).toBeTruthy();
   });
-  it('an environment without connectors shows empty tiles and no inventory, never a blank screen', async () => {
-    scriptFetch({ ...HAPPY_ROUTES(), 'GET /control/connectors/status': () => ({ status: 404 }) });
+
+  it('an API deployed without the list of environments says what to do', async () => {
+    scriptFetch({ ...HAPPY_ROUTES(), 'GET /control/health': () => ({ body: { checkedAt: '2026-12-17T10:00:00Z', environments: [] } }) });
     renderControl();
-    const tiles = await screen.findByTestId('control-tiles');
-    expect(tiles.textContent).toContain('—');
-    expect(screen.getByTestId('control-health').textContent).toContain('build 640');
+    expect((await screen.findByTestId('health-none')).textContent).toContain('Deploy its environment once more');
+    expect(screen.queryByTestId('health-summary')).toBeNull();
+  });
+
+  it('connectors: says which environment it reads and links every environment’s own lab (#571)', async () => {
+    scriptFetch(HAPPY_ROUTES());
+    renderControl();
+    fireEvent.click(await screen.findByTestId('nav-connectors'));
+    await screen.findByText('Connectors — prod · nas');
+    const links = [...screen.getByTestId('control-connectors-where').querySelectorAll('a')];
+    expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['prod · nas ↗', 'https://munni-prod-nas-lab.example.com'],
+      ['dev · nas ↗', 'https://munni-dev-nas-lab.example.com'],
+    ]);
   });
 
   it('connectors: the designated environment’s parties with their budget and the fleet, read-only; only an aggregator’s row opens its consents (#367 M6, #414, #561)', async () => {
@@ -196,7 +263,7 @@ describe('ControlApp (test-auth mode)', () => {
 
   it('bank consents: every environment’s consents at the aggregator in one list, by environment, leftovers marked — and where to remove one (#571)', async () => {
     scriptFetch(CONSENT_ROUTES());
-    renderControl({ labUrl: 'https://munni-prod-nas-lab.example.com' });
+    renderControl();
     fireEvent.click(await screen.findByTestId('nav-consents'));
     const prod = await screen.findByTestId('consents-group-https://munni-prod-nas.example.com');
     expect(prod.textContent).toContain('prod · nas');
@@ -211,12 +278,18 @@ describe('ControlApp (test-auth mode)', () => {
     expect(lost.textContent).toContain('never finished');
     expect(lost.textContent).toContain('No return address');
     const tiles = screen.getByTestId('consents-tiles');
-    expect(tiles.textContent).toContain('4Consents');
-    expect(tiles.textContent).toContain('2In force');
+    expect(tiles.textContent).toContain('5Consents');
+    expect(tiles.textContent).toContain('3In force');
     expect(tiles.textContent).toContain('2Leftovers');
-    expect(tiles.textContent).toContain('2Environments');
+    expect(tiles.textContent).toContain('3Environments');
     expect(screen.queryAllByRole('button', { name: /revoke/i })).toHaveLength(0);
-    expect(screen.getByTestId('consents-lab-gocardless').getAttribute('href')).toBe('https://munni-prod-nas-lab.example.com/#/providers/gocardless');
+    // each group goes to the lab of the environment it was started from; one of no environment of ours to the cockpit's own
+    const dev = await screen.findByTestId('consents-lab-https://munni-dev-nas.example.com');
+    expect(dev.getAttribute('href')).toBe('https://munni-dev-nas-lab.example.com/#/providers/gocardless');
+    expect(dev.textContent).toContain('dev · nas');
+    const prodLab = 'https://munni-prod-nas-lab.example.com/#/providers/gocardless';
+    expect(screen.getByTestId('consents-lab-https://munni-prod-nas.example.com').getAttribute('href')).toBe(prodLab);
+    expect(screen.getByTestId('consents-lab-unattributed').getAttribute('href')).toBe(prodLab);
     expect(screen.getByTestId('consents-enablebanking').textContent).toContain('admin portal');
   });
 
@@ -228,7 +301,6 @@ describe('ControlApp (test-auth mode)', () => {
     renderControl();
     fireEvent.click(await screen.findByTestId('nav-consents'));
     expect(await screen.findByTestId('consents-unreachable')).toBeTruthy();
-    expect(screen.queryByTestId('consents-lab-gocardless')).toBeNull(); // no lab address known: nothing to link
     cleanup();
 
     scriptFetch({ ...CONSENT_ROUTES(), 'GET /control/connectors/providers/gocardless/remote-consents': () => ({ body: { consents: [] } }) });

@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ControlConfig } from './config';
 
-const CONFIG: ControlConfig = { apiUrl: 'http://api.test', logtoEndpoint: 'https://idp.test', logtoAppId: 'app-control', logtoResource: 'https://api.test', labUrl: '' };
+const CONFIG: ControlConfig = { apiUrl: 'http://api.test', logtoEndpoint: 'https://idp.test', logtoAppId: 'app-control', logtoResource: 'https://api.test' };
 
 let mockError: Error | null = null;
 let mockLoading = false;

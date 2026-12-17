@@ -50,6 +50,27 @@ public sealed record Account : NormalizedRecord
     // the account's identity across consents and sessions (an aggregator identification hash); without it an IBAN-less
     // wallet looked new on every consent (#491)
     public string? Identity { get; init; }
+
+    /// <summary>What the lender states about a loan beside its balance; null on every other account.</summary>
+    public LoanTerms? Loan { get; init; }
+}
+
+// every field is the lender's own statement and stays null where it states none: nothing here is worked out from the rows
+public sealed record LoanTerms
+{
+    /// <summary>A percentage a year: <c>10.2</c> means 10.2%, never 0.102.</summary>
+    [JsonPropertyName("interest_rate")]
+    public decimal? InterestRate { get; init; }
+
+    /// <summary>What was lent at the start.</summary>
+    [JsonPropertyName("original_amount")]
+    public Money? OriginalAmount { get; init; }
+
+    [JsonPropertyName("monthly_amount")]
+    public Money? MonthlyAmount { get; init; }
+
+    [JsonPropertyName("next_payment_due")]
+    public DateOnly? NextPaymentDue { get; init; }
 }
 
 public sealed record Balance
