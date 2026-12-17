@@ -18,7 +18,8 @@ export function AppBar({ title, sub, leading, trailing, large, wrapTitle }: AppB
         <div className="flex min-h-10 items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             {leading}
-            <h1 className="m-h1 truncate">{title}</h1>
+            {/* truncate clips at the box and the line is tight: the padding gives a "g" its tail, the margin gives the room back */}
+            <h1 className="m-h1 -my-1 truncate py-1">{title}</h1>
           </div>
           <div className="flex shrink-0 items-center gap-1">{trailing}</div>
         </div>
