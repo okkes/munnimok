@@ -74,6 +74,14 @@ days when no `since` is named at all. The lag is 14 days at ING and the mocks
 (card payments that book late), 0 at ASN (CAMT statements are booked) and 6
 at the aggregators.
 
+**What ING states about a loan (#780).** The `accounts` pass opens each loan's
+terms after the list: the agreement's `details_v2` link, or the one the
+agreement itself states (`IngLoan`). It reads the interest rate, the amount
+lent, the next monthly amount and its date. The names come from the public
+code of ING's own loan page; whatever an answer leaves out is noted on the run
+with the answer's field names and no values. A loan whose terms cannot be read
+keeps its balance and rows.
+
 The two aggregators (#414) are the open-banking door: the person picks the
 bank from the party's own list (a `lookup` field the control plane serves
 from the aggregator, logos vendored), consents at the bank through a

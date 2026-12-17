@@ -130,6 +130,9 @@ export interface AccountRow extends SyncEnvelope {
   /** #190: due day of month 1..31, says which period a payment belongs to; weekly cadences carry none */
   paymentDay?: number;
   merchantKey?: string;
+  /** a bank loan: what the bank stated last (server-written). A term that still says this is the bank's to change, any
+   *  other one was typed by a person and stays */
+  bankTerms?: Partial<Pick<AccountRow, 'interestPctYear' | 'originalCents' | 'paymentCents' | 'paymentDay'>>;
   // debts-screen membership: absent = by type (loan/mortgage in, credit out unless it carries a debt story);
   // the explicit toggle wins
   trackAsDebt?: 0 | 1;

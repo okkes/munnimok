@@ -2259,6 +2259,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'acct.sectionBalance': 'Saldo',
   'acct.sectionAbout': 'Over deze rekening',
   'acct.balanceAsOf': 'Saldo per {date}',
+  'acct.bankTerms': 'Je bank vult dit in. Wat je zelf verandert, blijft staan; maak een veld leeg en de bank vult het weer in.',
   'acct.importAttachTarget': 'Koppelen gebeurt in "{space}" — de space waar je nu in zit.',
   'acct.adjustNote': 'Bij het opslaan wordt het verschil vastgelegd als een correctietransactie ({delta}).',
   'review.addCategory': 'Categorie toevoegen',

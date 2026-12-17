@@ -987,6 +987,26 @@ describe('AccountsScreen (demo identity)', () => {
     expect(screen.getByTestId('acctedit-source').textContent).not.toContain('GoCardless');
   }, 15_000);
 
+  it('#780: a bank loan shows the terms its bank filled in and says that a typed one stays', async () => {
+    renderApp('/accounts');
+    await openDemoCluster();
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('bank-loan'), { trackOutbox: false });
+    const terms = { interestPctYear: 7.4, originalCents: 500_000, paymentCents: 12_345, paymentDay: 24 };
+    const loan = { name: 'ING loan', type: 'loan' as const, source: 'connector' as const, currency: 'EUR', balanceCents: -450_000 };
+    await repo.upsert('account', 'demo_space', 'bank-loan', { ...loan, ...terms, paymentEvery: 'month', bankTerms: terms });
+    db.close();
+
+    fireEvent.click(await screen.findByTestId('account-row-bank-loan'));
+    expect((await screen.findByTestId('acctedit-bank-terms')).textContent).toContain('What you change yourself stays');
+    const shown = (id: string) => (screen.getByTestId(id) as HTMLInputElement).value;
+    expect([shown('acctedit-apr'), shown('acctedit-original'), shown('acctedit-payment'), shown('acctedit-payday')]).toEqual(['7.4', '5000.00', '123.45', '24']);
+  }, 15_000);
+
   it('#445: an account whose connection is gone says so and offers the way back to the party', async () => {
     renderApp('/accounts');
     await openDemoCluster();

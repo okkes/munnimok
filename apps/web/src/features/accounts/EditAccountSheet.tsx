@@ -333,6 +333,9 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
           {liability && (
             <>
               <div className="m-cap px-1 pt-1">{t('debts.loanDetails')}</div>
+              {account?.bankTerms && (
+                <p className="px-1 text-[11px] leading-snug text-ink-4" data-testid="acctedit-bank-terms">{t('acct.bankTerms')}</p>
+              )}
               {manual && (
                 <input
                   data-testid="acctedit-iban"

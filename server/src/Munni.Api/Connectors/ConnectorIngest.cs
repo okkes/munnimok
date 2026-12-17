@@ -416,14 +416,17 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         };
         // provider and connectionId say who fetches it: only the primary writes this op, and the source view names it
         var existing = await db.EntityRows
-            .AnyAsync(r => r.SpaceId == reference.FeedSpaceId && r.Entity == AccountEntity && r.EntityId == reference.AccountEntityId, ct);
+            .Where(r => r.SpaceId == reference.FeedSpaceId && r.Entity == AccountEntity && r.EntityId == reference.AccountEntityId)
+            .Select(r => r.DataJson)
+            .FirstOrDefaultAsync(ct);
         fields[ProviderField] = Json(reference.Provider);
         if (reference.ConnectionId is { } connectionId) fields["connectionId"] = Json(connectionId);
         if (isIban) fields["iban"] = Json(reference.AccountRef);
         if (account.Text("masked_number") is { } masked) fields["maskedNumber"] = Json(masked);
         if (account.Text("institution") is { Length: > 0 } institution) fields["bankId"] = Json(institution);
 
-        AddIdentity(fields, reference, account, seedAsIban: existing ? null : isIban);
+        AddIdentity(fields, reference, account, seedAsIban: existing is null ? isIban : null);
+        if (account["loan"] is JsonObject loan) BankLoanTerms.Apply(fields, existing is null ? [] : JsonNode.Parse(existing)!.AsObject(), loan);
         if (account["balance"] is JsonObject balance && Money(balance[AmountField]) is { } money)
         {
             fields[BalanceField] = Json(money.Value);
