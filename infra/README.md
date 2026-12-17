@@ -180,6 +180,11 @@ their Settings.
   `stackServices` in `modules/stack.mjs`), so a new host appears by itself; a
   dot says whether it answers (this computer: the helper's probe; the NAS:
   the outside-in probe). Filter shared/environments, or search.
+- **The control cockpit's Health page** (#571) shows the same services per
+  environment, asked by the API the cockpit signs in through. Its list is
+  written into that API's environment at deploy (`Control__Watch`,
+  `watchList` in `modules/render.mjs`): after adding or removing an
+  environment, deploy that one once more.
 - Every push to dev builds `dev` images and deploys the `dev`-channel
   environments; every release (master) builds `latest` and deploys the
   `latest`-channel ones.

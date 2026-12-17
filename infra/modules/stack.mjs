@@ -268,7 +268,7 @@ const SERVICE_INFO = {
   logtoAdmin: { name: 'Logto console', what: 'the sign-in admin console' },
   glitchtip: { name: 'GlitchTip', what: 'crash reports and performance of every environment' },
   vault: { name: 'Vault', what: 'every generated password (Vaultwarden)' },
-  control: { name: 'Control cockpit', what: 'the cross-environment view: parties, bank consents' },
+  control: { name: 'Control cockpit', what: 'every environment at a glance: the health of its services, parties, bank consents' },
   pgadmin: { name: 'pgAdmin', what: 'one console over every database of the platform' },
 };
 

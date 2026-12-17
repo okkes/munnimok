@@ -562,6 +562,18 @@ public sealed record HealthResponse
     public required string Version { get; init; }
 }
 
+public sealed record ReadinessResponse
+{
+    public required string Status { get; init; }
+
+    public required string Version { get; init; }
+
+    public required bool Database { get; init; }
+
+    /// one of the environment's own pooled agents is online; null = the database did not answer
+    public bool? Fleet { get; init; }
+}
+
 public sealed record StatusResponse
 {
     public required ServiceDescriptor Service { get; init; }

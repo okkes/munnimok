@@ -380,7 +380,9 @@ status tiles, every party with the kill switch (pause and resume in one tap,
 retire behind the party's id typed — it expires every live session), every
 user's agents with revoke, the hosted private agents (requests to approve or
 deny, slots with who holds them and a take-back), the canaries; the user
-diagnosis lists a user's bindings. The control cockpit renders `GET /control/connectors/status`
+diagnosis lists a user's bindings. The control cockpit's Health page asks the control plane's `GET /v1/health/ready`
+(no credential: the database answers yes or no, one of the environment's own
+pooled agents is online yes or no; `/v1/health` stays liveness alone). It renders `GET /control/connectors/status`
 read-only. Where an environment runs no connectors the routes are not mapped,
 the request lands on 404, and both consoles say so.
 

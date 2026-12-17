@@ -63,6 +63,15 @@ builder.Services.AddHostedService<GrantRevocationService>();
 builder.Services.AddSingleton<FirstSignIns>();
 builder.Services.AddHostedService<InvitationCloser>();
 builder.Services.AddHttpClient("geo", client => client.Timeout = TimeSpan.FromSeconds(4));
+// the cockpit's health page; a redirect is read as it is, never followed
+builder.Services.AddSingleton<PlatformHealth>();
+builder.Services.AddSingleton<DatabaseReadiness>();
+builder.Services.AddHttpClient(PlatformHealth.ClientName, client =>
+    {
+        client.Timeout = TimeSpan.FromSeconds(6);
+        client.MaxResponseContentBufferSize = PlatformHealth.MaxAnswerBytes;
+    })
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
 
 var ocrEnabled = !string.IsNullOrEmpty(builder.Configuration["Ocr:BaseUrl"]);
 if (ocrEnabled)
@@ -289,6 +298,14 @@ app.MapGet("/health", async (AppDbContext db, ReaderCatalogSource readerCatalogs
         inviteOnly = app.Configuration.GetValue<bool>(AdminInvitationEndpoints.InviteOnlyKey),
     },
 })).AllowAnonymous();
+// readiness: does this API reach its database. Docker and the apps ask /health, which must not fail with it
+app.MapGet("/health/ready", async (DatabaseReadiness readiness, CancellationToken ct) =>
+{
+    var database = await readiness.AnswersAsync(ct);
+    return Results.Json(
+        new { status = database ? "ok" : "unready", build = Environment.GetEnvironmentVariable("BUILD_NUMBER") ?? "dev", database },
+        statusCode: database ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable);
+}).AllowAnonymous();
 app.MapSync();
 app.MapDevices();
 app.MapInvitations();
