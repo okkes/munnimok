@@ -8,8 +8,10 @@ import type { StorageBackend } from './backend';
 import { visibleTransactions, writeTxTransform } from './joined';
 import { Repo } from './repo';
 import { MunniDB } from './schema';
-import { NATIVE_CHARS, READ_PAGE, SqlStorageBackend, initSqlSchema } from './sqlBackend';
-import type { SqlExecutor } from './sqlBackend';
+import { SqlStorageBackend } from './sqlBackend';
+import { NATIVE_CHARS, READ_PAGE } from './sqlDocuments';
+import type { SqlExecutor } from './sqlDocuments';
+import { initSqlSchema } from './sqlSchema';
 import { sqlJs, sqlJsExecutor } from '@/test/sqlJsExecutor';
 
 // parity: every scenario runs against BOTH backends and asserts the same results;
@@ -46,6 +48,12 @@ async function bothBackends(): Promise<Ctx[]> {
 }
 
 const SPACE = 's1';
+
+it('a row written while the ids are listed is listed once', async () => {
+  const page = Array.from({ length: 20_000 }, (_, n) => ({ place: n + 1, value: `a${n}` }));
+  const sql: Pick<SqlExecutor, 'query'> = { query: async (_statement, params) => (params?.[0] === 0 ? page : [{ place: 20_001, value: 'a7' }]) };
+  expect(await new SqlStorageBackend(sql as SqlExecutor).idsOf('account')).toHaveLength(20_000);
+});
 
 describe('SqlStorageBackend parity with DexieBackend', () => {
   it('repo upsert/merge/tombstone reads back identically', async () => {

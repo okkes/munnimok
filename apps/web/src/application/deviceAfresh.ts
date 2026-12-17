@@ -1,33 +1,10 @@
 import type { StorageBackend } from '@/db/backend';
-import { tryHomeAtNextStart } from '@/db/storeHome';
 import type { SyncEngine } from '@/sync/engine';
 import { parkedKey } from '@/sync/purge';
+import { isSyncState } from '@/sync/syncState';
 
 // "Start this device afresh": the device's copy of what the server holds is emptied in one step and fetched again by
 // the ordinary first sync. Nothing of the account or of another device is touched
-
-// what the server gives back, or the app works out again from what the server gives back. Every other key is the
-// device's own — its lock, the chosen space, what was seen or dismissed here, changes the server refused — and stays:
-// a key this list does not know is kept
-const SYNC_STATE = new Set([
-  'lastSyncAt',
-  'spaceRoles',
-  'feedReadableFrom',
-  'feedAttention',
-  'catalog',
-  'catalogEtag',
-  'connectorCatalogue',
-  'receiptMatchFingerprint',
-  'reservedCarryFingerprint',
-  'reviewSuggest:fingerprint',
-  'eventFollowPulled',
-  'replacedRowsPulled',
-  'eventFilesStripped',
-  'fxRates',
-]);
-const SYNC_STATE_PREFIXES = ['syncCursor_', 'syncSnapshot_', 'undoPending_', 'evictedSpace_'];
-
-export const isSyncState = (key: string): boolean => SYNC_STATE.has(key) || SYNC_STATE_PREFIXES.some((prefix) => key.startsWith(prefix));
 
 const PARKED_PREFIX = parkedKey('');
 
@@ -63,7 +40,7 @@ export async function checkAfresh(store: StorageBackend, engine: Pick<SyncEngine
  * Empties this device's copy; the caller starts the app again, and its first sync fills the copy. All or nothing:
  * when this throws, the copy is as it was.
  */
-export async function startAfresh(store: StorageBackend, engine: Pick<SyncEngine, 'halt' | 'resume'>, dbName: string): Promise<void> {
+export async function startAfresh(store: StorageBackend, engine: Pick<SyncEngine, 'halt' | 'resume'>): Promise<void> {
   // no round may lay rows into a copy that is being emptied
   await engine.halt();
   try {
@@ -71,11 +48,5 @@ export async function startAfresh(store: StorageBackend, engine: Pick<SyncEngine
   } catch (err) {
     engine.resume();
     throw err;
-  }
-  try {
-    // a phone on its fallback store goes back as soon as its fresh copy is confirmed, whatever its schedule said
-    tryHomeAtNextStart(dbName);
-  } catch {
-    // the copy is emptied: a schedule that could not be written only means the way back keeps its own time
   }
 }

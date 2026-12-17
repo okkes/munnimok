@@ -17,7 +17,6 @@ const makePlugin = (queryValues: Record<string, unknown>[]) => ({
   commitTransaction: vi.fn().mockResolvedValue(undefined),
   rollbackTransaction: vi.fn().mockResolvedValue(undefined),
   closeConnection: vi.fn().mockResolvedValue(undefined),
-  deleteDatabase: vi.fn().mockResolvedValue(undefined),
 });
 
 const setPlugin = (plugin: unknown) => {
@@ -42,13 +41,12 @@ describe('capacitorSql executor', () => {
     expect(await executor.query('SELECT json FROM meta')).toEqual([{ json: '{"a":1}' }]);
   });
 
-  it('passes Android/web results through untouched and mints the secret once', async () => {
+  it('passes Android/web results through untouched, and never makes a key: the guard does, with the files in view (#739)', async () => {
     const plugin = makePlugin([{ json: '{"b":2}' }]);
-    plugin.isSecretStored.mockResolvedValue({ result: false });
     setPlugin(plugin);
     const executor = await openEncryptedExecutor('munni-test');
     expect(await executor.query('SELECT json FROM meta')).toEqual([{ json: '{"b":2}' }]);
-    expect(plugin.setEncryptionSecret).toHaveBeenCalledTimes(1);
+    expect(plugin.setEncryptionSecret).not.toHaveBeenCalled();
 
     await executor.transaction(async () => undefined);
     expect(plugin.commitTransaction).toHaveBeenCalledTimes(1);
@@ -71,17 +69,25 @@ describe('capacitorSql executor', () => {
     expect(plugin.executeSet).toHaveBeenCalledTimes(1);
     expect(plugin.executeSet).toHaveBeenCalledWith({
       database: 'munni-test',
-      // a flat value list per statement; the plugin's own transaction stays off — BEGIN/COMMIT are the caller's
+      // a flat value list per statement
       set: [
         { statement: sql, values: ['t1', 's1', '{"id":"t1"}'] },
         { statement: sql, values: ['t2', null, '{"id":"t2"}'] },
       ],
-      transaction: false,
+      transaction: true,
     });
 
     // the plugin refuses an empty set
     await executor.batch([]);
     expect(plugin.executeSet).toHaveBeenCalledTimes(1);
+
+    // inside a transaction the commit is the caller's, and after it the batch has its own again
+    await executor.transaction(() => executor.batch([{ sql, params: ['t3', 's1', '{}'] }]));
+    expect(plugin.executeSet).toHaveBeenLastCalledWith(expect.objectContaining({ transaction: false }));
+    plugin.beginTransaction.mockRejectedValueOnce(new Error('BeginTransaction: not now'));
+    await expect(executor.transaction(async () => {})).rejects.toThrow('not now');
+    await executor.batch([{ sql, params: ['t4', 's1', '{}'] }]);
+    expect(plugin.executeSet).toHaveBeenLastCalledWith(expect.objectContaining({ transaction: true }));
   });
 
   it('a plugin that refuses the batch costs the speed, never the write: the statements go one by one, and it is said once', async () => {
@@ -105,66 +111,39 @@ describe('capacitorSql executor', () => {
     expect(reportError).toHaveBeenCalledTimes(1);
   });
 
-  // the native side as it behaves: one connection per name, a file once opened, and a delete only through a connection
-  const makeNative = () => {
-    const connections = new Set<string>();
-    const files = new Set<string>();
-    const need = (database: string) => {
-      if (!connections.has(database)) throw new Error(`Connection to ${database} not available`);
-    };
-    return {
-      connections,
-      files,
-      plugin: {
-        ...makePlugin([]),
-        createConnection: vi.fn(async ({ database }: { database: string }) => {
-          if (connections.has(database)) throw new Error(`Connection ${database} already exists`);
-          connections.add(database);
-        }),
-        open: vi.fn(async ({ database }: { database: string }) => {
-          need(database);
-          files.add(database);
-        }),
-        closeConnection: vi.fn(async ({ database }: { database: string }) => {
-          need(database);
-          connections.delete(database);
-        }),
-        deleteDatabase: vi.fn(async ({ database }: { database: string }) => {
-          need(database);
-          files.delete(database);
-        }),
-        isDatabase: vi.fn(async ({ database }: { database: string }) => ({ result: files.has(database) })),
-      },
-    };
-  };
-
-  it('#685: an erase is over when the file is gone — a close that arrives from elsewhere in the middle of it costs one more try', async () => {
-    const native = makeNative();
-    setPlugin(native.plugin);
+  it('a batch the database itself refuses is not sent again statement by statement (#739)', async () => {
+    const plugin = makePlugin([]);
+    plugin.executeSet.mockRejectedValue(new Error('ExecuteSet: database or disk is full'));
+    setPlugin(plugin);
     const executor = await openEncryptedExecutor('munni-test');
-    // what the app's own store does as its screen goes away: it closes by name, whoever holds the connection now
-    await native.plugin.closeConnection({ database: 'munni-test' });
-
-    await executor.destroy();
-
-    expect(native.files.has('munni-test')).toBe(false);
-    expect(native.connections.has('munni-test')).toBe(false);
-    expect(native.plugin.deleteDatabase).toHaveBeenCalledTimes(2);
+    await expect(executor.batch([{ sql: 'DELETE FROM meta', params: [] }])).rejects.toThrow('full');
+    expect(plugin.run).not.toHaveBeenCalled();
+    expect(reportError).not.toHaveBeenCalled();
   });
 
-  it('#685: an erase that worked asks once, and one that leaves the file behind says so instead of passing for done', async () => {
-    const native = makeNative();
-    setPlugin(native.plugin);
-    await (await openEncryptedExecutor('munni-test')).destroy();
-    expect(native.files.has('munni-test')).toBe(false);
-    expect(native.plugin.deleteDatabase).toHaveBeenCalledTimes(1);
+  it('a name has one connection: an open that fails leaves none behind, and a store that was overtaken does not close its successor (#739)', async () => {
+    const connections = new Set<string>();
+    const plugin = {
+      ...makePlugin([]),
+      createConnection: vi.fn(async ({ database }: { database: string }) => {
+        if (connections.has(database)) throw new Error(`Connection ${database} already exists`);
+        connections.add(database);
+      }),
+      closeConnection: vi.fn(async ({ database }: { database: string }) => {
+        if (!connections.delete(database)) throw new Error(`No available connection for ${database}`);
+      }),
+    };
+    setPlugin(plugin);
+    plugin.open.mockRejectedValueOnce(new Error('Open: Cannot open the DB'));
+    await expect(openEncryptedExecutor('munni-test')).rejects.toThrow('Cannot open');
+    expect([...connections]).toEqual([]);
 
-    const stuck = makeNative();
-    stuck.plugin.deleteDatabase.mockRejectedValue(new Error('deleteDB return false'));
-    setPlugin(stuck.plugin);
-    const executor = await openEncryptedExecutor('munni-test');
-    await expect(executor.destroy()).rejects.toThrow(/survived/);
-    expect(stuck.files.has('munni-test')).toBe(true);
+    const before = await openEncryptedExecutor('munni-test');
+    const now = await openEncryptedExecutor('munni-test');
+    await before.close();
+    expect([...connections]).toEqual(['munni-test']);
+    await now.close();
+    expect([...connections]).toEqual([]);
   });
 
   it('captures the cipher_version proof at open — an empty answer records null (E3a)', async () => {

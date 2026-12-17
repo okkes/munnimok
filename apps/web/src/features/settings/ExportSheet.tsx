@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
-import { shareNativeFile } from '@/lib/platform';
+import { downloadFile, shareNativeFile } from '@/lib/platform';
 import { visibleAccounts, visibleTransactions } from '@/db/joined';
 import { buildCatalog, visibleCategoryRows } from '@/domain/catalog';
 import { delimiterForLang, exportWindow, serializeCsv, toCsvRows } from '@/domain/exportCsv';
@@ -23,12 +23,7 @@ async function deliver(name: string, content: string, mime: string): Promise<'sa
   const native = await shareNativeFile(name, content);
   if (native === 'shared') return 'saved';
   if (native !== 'unavailable') return native;
-  const url = URL.createObjectURL(new Blob([content], { type: mime }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  a.click();
-  URL.revokeObjectURL(url);
+  downloadFile(name, new Blob([content], { type: mime }));
   return 'saved';
 }
 
