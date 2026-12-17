@@ -12,6 +12,47 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '5.43.0',
+    date: '2026-12-17',
+    items: [
+      {
+        en: 'A loan you fetch from ING now comes with its terms: the interest, the amount you borrowed, the payment per month and its day, as far as ING states them. They are filled in at your next sync. What you change yourself on the loan stays.',
+        nl: 'Een lening die je bij ING ophaalt, komt nu met de gegevens ervan: de rente, het bedrag dat je leende, het maandbedrag en de betaaldag, voor zover ING ze noemt. Ze worden ingevuld bij je volgende synchronisatie. Wat je zelf aan de lening wijzigt, blijft staan.',
+        tr: 'ING’den aldığın bir kredi artık koşullarıyla geliyor: faiz, borç aldığın tutar, aylık ödeme ve ödeme günü, ING bunları belirttiği kadarıyla. Bir sonraki senkronizasyonda doldurulurlar. Kredide kendi değiştirdiklerin olduğu gibi kalır.',
+      },
+      {
+        en: 'While your bank or shop syncs, you can see what happens: tap the row and the steps appear one by one, up to the number of payments each account brought. The count no longer falls halfway, and the time of the last sync changes only when everything is done.',
+        nl: 'Terwijl je bank of winkel synchroniseert, zie je wat er gebeurt: tik op de rij en de stappen verschijnen één voor één, tot en met het aantal betalingen dat elke rekening opleverde. De teller zakt niet meer halverwege, en het tijdstip van de laatste synchronisatie verandert pas als alles klaar is.',
+        tr: 'Bankan ya da mağazan senkronize edilirken neler olduğunu görebilirsin: satıra dokun, adımlar birer birer görünür; her hesabın kaç ödeme getirdiği de. Sayı artık yarı yolda düşmüyor ve son senkronizasyonun saati ancak her şey bitince değişiyor.',
+      },
+      {
+        en: 'Amazon: an invoice that the shop made days after your order is now added to the receipt you already have. Invoices that were fetched before but did not show are added too.',
+        nl: 'Amazon: een factuur die de winkel pas dagen na je bestelling maakte, komt nu bij het bonnetje dat je al hebt. Facturen die al waren opgehaald maar niet te zien waren, komen er ook bij.',
+        tr: 'Amazon: mağazanın siparişinden günler sonra hazırladığı fatura artık sende zaten olan fişe ekleniyor. Daha önce alınmış ama görünmeyen faturalar da ekleniyor.',
+      },
+      {
+        en: 'Did a payment on a loan come back to you in full? Link the money that came back, and the loan no longer counts that payment. For a payment you linked earlier, open it and tap “Take it off”.',
+        nl: 'Kreeg je een betaling op een lening helemaal terug? Koppel het geld dat terugkwam, en de lening telt die betaling niet meer mee. Een betaling die je eerder koppelde, open je en dan tik je op “Haal die eraf”.',
+        tr: 'Bir krediye yaptığın ödeme sana tamamen geri mi geldi? Geri gelen parayı bağla; kredi o ödemeyi artık saymaz. Daha önce bağladığın bir ödeme için onu aç ve “Oradan kaldır” yazısına dokun.',
+      },
+      {
+        en: 'Invited to munni? You now choose how to sign in right away: with Google or Apple, or with a username and password. Before, you had to make a password first.',
+        nl: 'Uitgenodigd voor munni? Je kiest nu meteen hoe je inlogt: met Google of Apple, of met een gebruikersnaam en wachtwoord. Eerst moest je altijd een wachtwoord maken.',
+        tr: 'munni’ye davet mi edildin? Artık nasıl giriş yapacağını hemen seçiyorsun: Google veya Apple ile ya da kullanıcı adı ve şifreyle. Önceden ilk olarak bir şifre oluşturman gerekiyordu.',
+      },
+      {
+        en: 'On an iPhone with an almost square screen, the clock and the battery stand in the top right corner. munni now keeps that side free, so nothing hides behind them and every button can be tapped.',
+        nl: 'Op een iPhone met een bijna vierkant scherm staan de klok en de batterij rechtsboven in de hoek. munni houdt die kant nu vrij, zodat er niets achter verdwijnt en je op elke knop kunt tikken.',
+        tr: 'Ekranı neredeyse kare olan bir iPhone’da saat ve pil sağ üst köşede duruyor. munni artık o tarafı boş bırakıyor; arkalarında hiçbir şey kalmıyor ve her düğmeye dokunabiliyorsun.',
+      },
+      {
+        en: 'Opening munni on a new device now says in one plain line what it does: “Downloading your data”, with how far it is. And a sign-in that cannot start says so, instead of a button that does nothing.',
+        nl: 'munni openen op een nieuw apparaat zegt nu in één gewone regel wat er gebeurt: “Je gegevens downloaden”, met hoe ver het is. En een aanmelding die niet kan starten, zegt dat, in plaats van een knop die niets doet.',
+        tr: 'munni’yi yeni bir cihazda açtığında ne yaptığını artık tek bir sade satırda söylüyor: “Verilerin indiriliyor”, ne kadar ilerlediğiyle birlikte. Başlatılamayan bir giriş de artık bunu söylüyor; hiçbir şey yapmayan bir düğme kalmıyor.',
+      },
+    ],
+  },
+  {
     version: '5.42.0',
     date: '2026-12-16',
     items: [
