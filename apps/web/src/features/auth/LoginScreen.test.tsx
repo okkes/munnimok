@@ -220,6 +220,9 @@ describe('LoginScreen', () => {
     fireEvent.click(profileBtn.closest('button')!);
     expect(await screen.findByTestId('screen-home')).toBeTruthy();
     await waitFor(() => expect(readSessionIdentity()).toEqual(identity));
+    // left during Mina's welcome, before there was a space: she goes on, and the form that was filled in is not asked again
+    expect(await screen.findByTestId('mina-tutorial')).toBeTruthy();
+    expect(screen.queryByTestId('screen-onboarding')).toBeNull();
   });
 });
 

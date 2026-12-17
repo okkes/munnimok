@@ -85,12 +85,12 @@ async function minaMarkerExists(store: StorageBackend): Promise<boolean> {
   return false;
 }
 
+const minaTourRuns = async (store: StorageBackend): Promise<boolean> =>
+  !!((await store.metaGet('minaTutorialState'))?.value as { active?: boolean } | undefined)?.active;
+
 /** zero spaces is legal only while the Mina tutorial owns the first-run; anything else is a hard bug */
-async function minaOwnsFirstRun(store: StorageBackend): Promise<boolean> {
-  if ((await store.metaGet('minaTutorialPending'))?.value) return true;
-  const state = (await store.metaGet('minaTutorialState'))?.value as { active?: boolean } | undefined;
-  return !!state?.active;
-}
+const minaOwnsFirstRun = async (store: StorageBackend): Promise<boolean> =>
+  !!(await store.metaGet('minaTutorialPending'))?.value || minaTourRuns(store);
 
 async function restoreAndSync(
   store: StorageBackend,
@@ -439,8 +439,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       void bootChain;
       // bank-connect completions attach server-side from an anonymous page: mirror any link no device saw being made
       if (identity.kind === 'user') void mirrorSpaceLinks(store, upkeep).catch(() => undefined);
-      if (identity.kind === 'offline' && (await liveSpaces(store)).length === 0) {
-        // fully local profile: the same Mina flow as online, no auto-created space
+      if (identity.kind === 'offline' && (await liveSpaces(store)).length === 0 && !(await minaTourRuns(store))) {
+        // fully local profile: the same Mina flow as online, no auto-created space. A tour that was left goes on by itself
         await store.metaPut('needsOnboarding', true);
         await store.metaPut('minaTutorialPending', true);
       }
