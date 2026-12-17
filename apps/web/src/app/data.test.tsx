@@ -95,6 +95,9 @@ describe('DataProvider startup (local-first)', () => {
       },
     });
 
+    // #741: one plain line while it goes; the steps come with the warning
+    const now = await screen.findByTestId('connect-now', {}, { timeout: 4000 });
+    await waitFor(() => expect(now.textContent).toBe('Connecting…'));
     const steps = await screen.findByTestId('connect-steps', {}, { timeout: 4000 });
     expect(steps.querySelector('[data-step="server"]')?.getAttribute('data-state')).toBe('now');
     expect(steps.querySelector('[data-step="signin"]')?.getAttribute('data-state')).toBe('done');
@@ -109,10 +112,11 @@ describe('DataProvider startup (local-first)', () => {
 
     // one large space keeps the space count at 0 a long while: the changes fetched so far show it moves (screen and report)
     act(() => useBootStep.getState().set({ step: 'spaces', done: 0, total: 24, changes: 12_000 }));
-    await waitFor(() => expect(steps.querySelector('[data-step="spaces"]')?.textContent).toContain('0 of 24 · 12000 changes'));
+    await waitFor(() => expect(now.textContent).toBe('Downloading your data…0 of 24 spaces · 12,000 items'));
     // #741: a start that moves is slow, not stuck — the warning and its exits leave, and return only once it stops moving
     await waitFor(() => expect(screen.queryByTestId('connect-waiting')).toBeNull());
     expect(screen.queryByTestId('connect-signout')).toBeNull();
+    expect(screen.queryByTestId('connect-steps')).toBeNull();
     expect(await screen.findByTestId('connect-waiting', {}, { timeout: 4000 })).toBeTruthy();
     fireEvent.click(screen.getByTestId('connect-diagnose'));
     await waitFor(() =>
@@ -120,15 +124,15 @@ describe('DataProvider startup (local-first)', () => {
     );
   }, 15_000);
 
-  it('#739: a start that moves a phone’s copy back says so under its first step, and the report names the store', async () => {
+  it('#739: a start that moves a phone’s copy back counts on its line, and the report names the store', async () => {
     connectTuning.patienceMs = 400;
     const hang = () => new Promise<never>(() => undefined);
     renderAppAsUser('/', { api: { 'GET /health': hang, 'GET /me/spaces': hang, 'GET /me': hang } });
 
-    const steps = await screen.findByTestId('connect-steps', {}, { timeout: 4000 });
-    await waitFor(() => expect(steps.querySelector('[data-step="server"]')?.getAttribute('data-state')).toBe('now'));
+    const now = await screen.findByTestId('connect-now', {}, { timeout: 4000 });
+    await waitFor(() => expect(now.dataset.step).toBe('server'));
     act(() => useBootStep.getState().set({ step: 'opening', moved: { done: 120, total: 3400 } }));
-    await waitFor(() => expect(steps.querySelector('[data-step="opening"]')?.textContent).toContain('moving it back to its encrypted store, 120 of 3400'));
+    await waitFor(() => expect(now.textContent).toBe('Opening your data…120 of 3400'));
 
     fireEvent.click(await screen.findByTestId('connect-diagnose', {}, { timeout: 4000 }));
     const report = (await screen.findByTestId('connect-diagnose-report', {}, { timeout: 4000 })) as HTMLTextAreaElement;

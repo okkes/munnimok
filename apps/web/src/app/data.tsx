@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Span } from '@sentry/react';
-import { useLang } from '@/i18n';
+import { LOCALES, useLang } from '@/i18n';
 import { Icon } from '@/ui/Icon';
 import { identityDbName } from '@/db/schema';
 import type { StorageBackend } from '@/db/backend';
@@ -541,6 +541,29 @@ const STEP_LABEL = {
   spaces: 'sync.step.spaces',
 } as const;
 
+const NOW_LABEL = {
+  opening: 'sync.now.opening',
+  signin: 'sync.now.signin',
+  server: 'sync.now.server',
+  spaces: 'sync.now.spaces',
+} as const;
+
+/** one plain line and how far it is; the steps stand beside a warning only, where they say what it waits for (#741) */
+function BootNow() {
+  const { t, lang } = useLang();
+  const at = useBootStep((s) => s.at);
+  const counts: string[] = [];
+  if (at.step === 'spaces' && at.total > 0) counts.push(t('sync.now.ofSpaces', { done: at.done, total: at.total }));
+  if (at.step === 'spaces' && at.changes > 0) counts.push(t('sync.now.items', { count: at.changes.toLocaleString(LOCALES[lang]) }));
+  if (at.step === 'opening' && at.moved) counts.push(t('sync.step.count', { done: at.moved.done, total: at.moved.total }));
+  return (
+    <div className="max-w-[280px] text-center" data-testid="connect-now" data-step={at.step}>
+      <p className="text-[15px] font-medium text-ink-2">{t(NOW_LABEL[at.step])}</p>
+      {counts.length > 0 && <p className="m-num mt-1 text-[12px] text-ink-3">{counts.join(' · ')}</p>}
+    </div>
+  );
+}
+
 function BootSteps() {
   const { t } = useLang();
   const at = useBootStep((s) => s.at);
@@ -557,9 +580,6 @@ function BootSteps() {
             <Icon name={icons[state]} size={15} color={state === 'done' ? 'var(--m-accent-deep)' : 'var(--m-ink-4)'} />
             <span className={state === 'now' ? 'font-semibold' : ''}>
               {t(STEP_LABEL[step])}
-              {step === 'opening' && at.step === 'opening' && at.moved && ` — ${t('sync.step.moving', { done: at.moved.done, total: at.moved.total })}`}
-              {step === 'spaces' && at.step === 'spaces' && at.total > 0 && ` — ${t('sync.step.count', { done: at.done, total: at.total })}`}
-              {step === 'spaces' && at.step === 'spaces' && at.changes > 0 && ` · ${t('sync.step.changes', { count: at.changes })}`}
             </span>
           </li>
         );
@@ -681,10 +701,14 @@ function ConnectingScreen({ failedAttempts = 0, errorDetail }: { failedAttempts?
       {slow && (
         <>
           <Icon name={unreachable ? 'cloud-alert' : 'cloud-sync-outline'} size={32} color="var(--m-ink-4)" />
-          <p className="max-w-[280px] text-center text-[13px]" data-testid={unreachable ? 'connect-error' : undefined}>
-            {unreachable ? t('sync.serverUnreachable') : t('sync.connecting')}
-          </p>
-          <BootSteps />
+          {unreachable ? (
+            <p className="max-w-[280px] text-center text-[13px]" data-testid="connect-error">
+              {t('sync.serverUnreachable')}
+            </p>
+          ) : (
+            <BootNow />
+          )}
+          {exits && <BootSteps />}
           {waiting && (
             <p className="max-w-[280px] text-center text-[12px] text-warning" data-testid="connect-waiting">
               {t('sync.stillWaiting')}
