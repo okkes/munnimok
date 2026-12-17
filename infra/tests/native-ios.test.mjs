@@ -29,3 +29,10 @@ test('#770: the app declares its scene, which iOS 27 asks of a build made with i
   const started = yml.indexOf('.github/scripts/ios-starts.sh');
   assert.ok(started > 0 && started < yml.indexOf('- name: Archive '), 'the start check runs before the archive');
 });
+
+test('the Xcode a build is made with is a released one: no beta and no release candidate while the image holds another', () => {
+  const yml = readFileSync(at('../../.github/workflows/native-ios.yml'), 'utf8');
+  const skipped = new RegExp(/echo "\$INSTALLED" \| grep -viE '([^']+)' \| sort -V \| tail -1/.exec(yml)[1], 'i');
+  const image = ['Xcode_27.1.app', 'Xcode_27.2.app', 'Xcode_27.3_Release_Candidate.app', 'Xcode_27.4_beta_2.app'];
+  assert.deepEqual(image.filter((name) => !skipped.test(name)), ['Xcode_27.1.app', 'Xcode_27.2.app']);
+});
