@@ -8,6 +8,10 @@ export interface ImageSearchDoc {
   remainingThisMonth: number | null;
   /** the month's searches are used up until then */
   pausedUntil: string | null;
+  /** the plan is paid from credit: the service counts no searches a month */
+  noMonthlyCount: boolean;
+  /** the last search was refused because the credit is used up */
+  creditRefused: boolean;
 }
 
 export const MAX_DAILY_SEARCHES = 10_000;
@@ -22,7 +26,9 @@ export function parseDailyLimit(text: string, max = MAX_DAILY_SEARCHES): number 
 }
 
 function monthLine(doc: ImageSearchDoc): string {
+  if (doc.creditRefused) return 'Brave refused the last search: the credit, or the spending limit set there, is used up. Top it up on the Brave dashboard; the next search tries again.';
   if (doc.pausedUntil) return `Paused until ${new Date(doc.pausedUntil).toLocaleString()} — this month's searches are used up. The app says so to everybody.`;
+  if (doc.noMonthlyCount) return 'Working. This Brave plan has no number of searches a month; it is paid from credit, and what is left stands on the Brave dashboard.';
   if (doc.remainingThisMonth === null) return 'No search since the API last started — the count shows after the next one.';
   return `${doc.remainingThisMonth.toLocaleString()} searches left this month, by the search service's own count.`;
 }
@@ -67,7 +73,7 @@ export function ImageSearchScreen({
         </p>
       )}
       {doc.enabled && (
-        <p className={doc.pausedUntil ? 'error' : 'hint'} data-testid="image-search-month">
+        <p className={doc.pausedUntil || doc.creditRefused ? 'error' : 'hint'} data-testid="image-search-month">
           {monthLine(doc)}
         </p>
       )}

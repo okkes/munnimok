@@ -706,10 +706,21 @@ describe('AdminApp (picture search, #521)', () => {
     expect(screen.getByTestId('image-search-month').textContent).toMatch(/^Paused until .*used up/);
     expect((screen.getByTestId('image-search-limit') as HTMLInputElement).value).toBe('5');
 
+    // #778: a plan paid from credit has no month to use up
+    for (const [creditRefused, line] of [[false, /^Working\. .*paid from credit/], [true, /^Brave refused the last search/]] as const) {
+      cleanup();
+      scriptFetch({
+        ...HAPPY_ROUTES(),
+        'GET /admin/image-search': () => ({ body: { enabled: true, dailyPerUser: null, remainingThisMonth: null, pausedUntil: null, noMonthlyCount: true, creditRefused } }),
+      });
+      await openPictureSearch();
+      expect(screen.getByTestId('image-search-month').textContent).toMatch(line);
+    }
+
     cleanup();
     scriptFetch({
       ...HAPPY_ROUTES(),
-      'GET /admin/image-search': () => ({ body: { enabled: false, dailyPerUser: null, remainingThisMonth: null, pausedUntil: null } }),
+      'GET /admin/image-search': () => ({ body: { enabled: false, dailyPerUser: null, remainingThisMonth: null, pausedUntil: null, noMonthlyCount: false, creditRefused: false } }),
     });
     await openPictureSearch();
     expect(screen.getByTestId('image-search-off').textContent).toContain('no Brave Search key');

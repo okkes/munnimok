@@ -18,6 +18,8 @@ internal sealed class FakeBraveHandler : HttpMessageHandler
     public string? LastQuery;
     /// <summary>What the next search answers: left this month, seconds until the month is back, and the status.</summary>
     public (int Left, int ResetSeconds, HttpStatusCode Status) Next = (1999, 1_000_000, HttpStatusCode.OK);
+    /// <summary>The plan's searches a month; 0 = paid from credit, nothing is counted.</summary>
+    public int MonthLimit = 2000;
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
@@ -44,6 +46,7 @@ internal sealed class FakeBraveHandler : HttpMessageHandler
             : """{"type":"ErrorResponse","error":{"id":"x","status":429,"code":"RATE_LIMITED"}}""";
         var response = new HttpResponseMessage(Next.Status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
         // one figure per window, the shortest first: the per-second window, then the month
+        response.Headers.Add("X-RateLimit-Limit", $"1, {MonthLimit}");
         response.Headers.Add("X-RateLimit-Remaining", $"0, {Next.Left}");
         response.Headers.Add("X-RateLimit-Reset", $"1, {Next.ResetSeconds}");
         return Task.FromResult(response);
@@ -185,6 +188,34 @@ public class ImageSearchEndpointsTests
         var status = await admin.GetFromJsonAsync<JsonElement>("/admin/image-search");
         Assert.Equal(1999, status.GetProperty("remainingThisMonth").GetInt32());
         Assert.Equal(JsonValueKind.Null, status.GetProperty("pausedUntil").ValueKind);
+    }
+
+    // #778: on a credit plan the service says "0 of 0 left this month", which is no limit at all
+    [Fact]
+    public async Task A_plan_paid_from_credit_is_never_paused_and_a_refusal_for_money_is_told_to_the_operator()
+    {
+        await using var factory = new ImageSearchApiFactory();
+        var client = ClientFor(factory, "searcher");
+        var admin = ClientFor(factory, "the-admin", "admin");
+        factory.Brave.MonthLimit = 0;
+        factory.Brave.Next = (0, 1_419_704, HttpStatusCode.OK);
+
+        Assert.Equal("ok", (await SearchAsync(client, "first")).GetProperty("state").GetString());
+        Assert.Equal("ok", (await SearchAsync(client, "second")).GetProperty("state").GetString());
+        Assert.Equal(2, factory.Brave.Searches);
+        var status = await admin.GetFromJsonAsync<JsonElement>("/admin/image-search");
+        Assert.True(status.GetProperty("noMonthlyCount").GetBoolean());
+        Assert.False(status.GetProperty("creditRefused").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, status.GetProperty("remainingThisMonth").ValueKind);
+        Assert.Equal(JsonValueKind.Null, status.GetProperty("pausedUntil").ValueKind);
+
+        factory.Brave.Next = (0, 1_419_704, HttpStatusCode.PaymentRequired);
+        Assert.Equal("unavailable", (await SearchAsync(client, "third")).GetProperty("state").GetString());
+        Assert.True((await admin.GetFromJsonAsync<JsonElement>("/admin/image-search")).GetProperty("creditRefused").GetBoolean());
+
+        factory.Brave.Next = (0, 1_419_704, HttpStatusCode.OK);
+        Assert.Equal("ok", (await SearchAsync(client, "third")).GetProperty("state").GetString());
+        Assert.False((await admin.GetFromJsonAsync<JsonElement>("/admin/image-search")).GetProperty("creditRefused").GetBoolean());
     }
 
     [Fact]

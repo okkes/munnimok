@@ -24,6 +24,8 @@ public sealed class ImageSearchState(TimeProvider time)
     private readonly ConcurrentDictionary<(Guid User, DateOnly Day), int> _used = new();
     private long _pausedUntilTicks;
     private int _remainingThisMonth = -1;
+    private volatile bool _noMonthlyCount;
+    private volatile bool _creditRefused;
 
     public DateTimeOffset Now => time.GetUtcNow();
 
@@ -39,7 +41,13 @@ public sealed class ImageSearchState(TimeProvider time)
         }
     }
 
-    /// <summary>What the search service last said is left this month; null before the first answer.</summary>
+    /// <summary>The plan is paid from credit: the service counts no searches a month, only money on its own dashboard.</summary>
+    public bool NoMonthlyCount => _noMonthlyCount;
+
+    /// <summary>The service refused the last search because the credit, or the spending limit set there, is used up.</summary>
+    public bool CreditRefused => _creditRefused;
+
+    /// <summary>What the search service last said is left this month; null before the first answer and on a plan without a count.</summary>
     public int? RemainingThisMonth
     {
         get
@@ -72,8 +80,16 @@ public sealed class ImageSearchState(TimeProvider time)
     }
 
     // the service sends one figure per window, shortest first: the last is the month; returns when it is back once none is left
-    public DateTimeOffset? Note(HttpResponseHeaders headers)
+    public DateTimeOffset? Note(HttpStatusCode status, HttpResponseHeaders headers)
     {
+        _creditRefused = status == HttpStatusCode.PaymentRequired;
+        // a month's limit of 0 is "no limit", and what is left of it then always reads 0
+        if (LastOf(headers, "X-RateLimit-Limit") is { } limit) _noMonthlyCount = limit == 0;
+        if (_noMonthlyCount)
+        {
+            Volatile.Write(ref _remainingThisMonth, -1);
+            return null;
+        }
         var left = LastOf(headers, "X-RateLimit-Remaining");
         var reset = LastOf(headers, "X-RateLimit-Reset");
         if (left is null) return null;
@@ -128,6 +144,8 @@ public static class ImageSearchEndpoints
                 dailyPerUser = await DailyLimitAsync(db, ct),
                 remainingThisMonth = state.RemainingThisMonth,
                 pausedUntil = state.PausedUntil,
+                noMonthlyCount = state.NoMonthlyCount,
+                creditRefused = state.CreditRefused,
             }));
         admin.MapPut("/image-search", SaveSettingsAsync);
 
@@ -192,11 +210,11 @@ public static class ImageSearchEndpoints
 
         using (response)
         {
-            var until = state.Note(response.Headers);
+            var until = state.Note(response.StatusCode, response.Headers);
             if (!response.IsSuccessStatusCode)
             {
                 state.Refund(user);
-                // a refusal with the month used up is the pause; any other one (a burst, a withdrawn key) has no date to give
+                // a refusal with the month used up is the pause; any other one (a burst, a withdrawn key, no credit left) has no date to give
                 return Results.Ok(response.StatusCode == HttpStatusCode.TooManyRequests && until is not null
                     ? new ImageSearchReply("paused", NoHits, until)
                     : new ImageSearchReply("unavailable", NoHits, null));
