@@ -106,7 +106,7 @@ public static class ReceiptInvoiceRepair
 
     private static int Bytes(int base64Length, string dataUrl)
     {
-        var padding = dataUrl.EndsWith("==", StringComparison.Ordinal) ? 2 : dataUrl.EndsWith('=') ? 1 : 0;
+        var padding = dataUrl.Length - dataUrl.TrimEnd('=').Length;
         return Math.Max(0, (base64Length / 4 * 3) - padding);
     }
 

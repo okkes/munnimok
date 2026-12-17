@@ -27,7 +27,7 @@ public sealed class FakeServices : HttpMessageHandler
 
 public class PlatformHealthFactory : ControlApiFactory
 {
-    public FakeServices Services { get; } = new();
+    public FakeServices Fakes { get; } = new();
 
     public string Watch { get; init; } = "";
 
@@ -36,7 +36,7 @@ public class PlatformHealthFactory : ControlApiFactory
         base.ConfigureWebHost(builder);
         builder.UseSetting(PlatformHealth.ConfigKey, Watch);
         builder.ConfigureTestServices(services =>
-            services.AddHttpClient(PlatformHealth.ClientName).ConfigurePrimaryHttpMessageHandler(() => Services));
+            services.AddHttpClient(PlatformHealth.ClientName).ConfigurePrimaryHttpMessageHandler(() => Fakes));
     }
 }
 
@@ -82,13 +82,13 @@ public class PlatformHealthTests
     public async Task Only_an_admin_reads_it_and_the_list_is_the_deployments_own()
     {
         await using var factory = new PlatformHealthFactory { Watch = Watching(("web", "http://web-dev/")) };
-        factory.Services.Answers["web-dev"] = () => Says(HttpStatusCode.OK, "<!doctype html>");
+        factory.Fakes.Answers["web-dev"] = () => Says(HttpStatusCode.OK, "<!doctype html>");
 
         Assert.Equal(HttpStatusCode.Forbidden, (await ClientOf(factory, scope: null).GetAsync("/control/health")).StatusCode);
-        Assert.Empty(factory.Services.Asked);
+        Assert.Empty(factory.Fakes.Asked);
 
         var report = await ClientOf(factory).GetFromJsonAsync<JsonElement>("/control/health?check=http://elsewhere.example/");
-        Assert.Equal(["http://web-dev/"], factory.Services.Asked);
+        Assert.Equal(["http://web-dev/"], factory.Fakes.Asked);
         var dev = Assert.Single(report.GetProperty("environments").EnumerateArray().ToList());
         Assert.Equal("dev", dev.GetProperty("env").GetString());
         Assert.Equal("dev · nas", dev.GetProperty("label").GetString());
@@ -106,17 +106,17 @@ public class PlatformHealthTests
                 ("bare", "http://bare/"), ("web", "http://web/"), ("api", "http://api/"), ("connector", "http://connector/"), ("logto", "http://logto/"), ("console", "http://console/"),
                 ("admin", "http://admin/"), ("lab", "http://lab/"), ("glitchtip", "http://glitchtip/"), ("pgadmin", "http://pgadmin/"), ("vault", null)),
         };
-        factory.Services.Answers["web"] = () => Says(HttpStatusCode.OK, """{"build":4801,"version":"5.42.0"}""");
-        factory.Services.Answers["api"] = () => Says(HttpStatusCode.ServiceUnavailable, """{"status":"unready","build":"latest","database":false}""");
-        factory.Services.Answers["connector"] = () => Says(HttpStatusCode.OK, """{"status":"ok","version":"4801","database":true,"fleet":false}""");
+        factory.Fakes.Answers["web"] = () => Says(HttpStatusCode.OK, """{"build":4801,"version":"5.42.0"}""");
+        factory.Fakes.Answers["api"] = () => Says(HttpStatusCode.ServiceUnavailable, """{"status":"unready","build":"latest","database":false}""");
+        factory.Fakes.Answers["connector"] = () => Says(HttpStatusCode.OK, """{"status":"ok","version":"4801","database":true,"fleet":false}""");
         // a control plane that was deployed without agents misses none
-        factory.Services.Answers["bare"] = () => Says(HttpStatusCode.OK, """{"status":"ok","version":"4801","database":true,"fleet":false}""");
-        factory.Services.Answers["logto"] = () => Says(HttpStatusCode.BadGateway, "<html>bad gateway</html>");
-        factory.Services.Answers["console"] = () => Says(HttpStatusCode.Found, "");
-        factory.Services.Answers["admin"] = () => throw new HttpRequestException(HttpRequestError.SecureConnectionError);
-        factory.Services.Answers["lab"] = () => throw new HttpRequestException(HttpRequestError.NameResolutionError);
-        factory.Services.Answers["glitchtip"] = () => throw new HttpRequestException(HttpRequestError.ConnectionError);
-        factory.Services.Answers["pgadmin"] = () => throw new TaskCanceledException("the limit passed");
+        factory.Fakes.Answers["bare"] = () => Says(HttpStatusCode.OK, """{"status":"ok","version":"4801","database":true,"fleet":false}""");
+        factory.Fakes.Answers["logto"] = () => Says(HttpStatusCode.BadGateway, "<html>bad gateway</html>");
+        factory.Fakes.Answers["console"] = () => Says(HttpStatusCode.Found, "");
+        factory.Fakes.Answers["admin"] = () => throw new HttpRequestException(HttpRequestError.SecureConnectionError);
+        factory.Fakes.Answers["lab"] = () => throw new HttpRequestException(HttpRequestError.NameResolutionError);
+        factory.Fakes.Answers["glitchtip"] = () => throw new HttpRequestException(HttpRequestError.ConnectionError);
+        factory.Fakes.Answers["pgadmin"] = () => throw new TaskCanceledException("the limit passed");
 
         var rows = await RowsAsync(factory);
 
@@ -138,8 +138,8 @@ public class PlatformHealthTests
     public async Task An_answer_that_is_json_but_no_report_of_itself_counts_by_its_status()
     {
         await using var factory = new PlatformHealthFactory { Watch = Watching(("glitchtip", "http://glitchtip/"), ("pgadmin", "http://pgadmin/")) };
-        factory.Services.Answers["glitchtip"] = () => Says(HttpStatusCode.OK, "[1]");
-        factory.Services.Answers["pgadmin"] = () => Says(HttpStatusCode.OK, """{"version":7,"database":"munni"}""");
+        factory.Fakes.Answers["glitchtip"] = () => Says(HttpStatusCode.OK, "[1]");
+        factory.Fakes.Answers["pgadmin"] = () => Says(HttpStatusCode.OK, """{"version":7,"database":"munni"}""");
 
         var rows = await RowsAsync(factory);
 

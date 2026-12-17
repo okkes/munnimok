@@ -72,6 +72,7 @@ function InviteWays({ invite, ways, onLine, onClosed }: Readonly<{ invite: Invit
     }
     setBusy(false);
   };
+  const caHint = caUrl ? ` — ${t('login.signInFailedCaHint')}` : '';
   return (
     <>
       {ways.length > 0 && <p className="text-center text-[15px] font-semibold text-ink">{t('invite.choose')}</p>}
@@ -92,7 +93,7 @@ function InviteWays({ invite, ways, onLine, onClosed }: Readonly<{ invite: Invit
       {(noAccount || failed !== null) && (
         <p className="text-center text-[12px] leading-relaxed text-ink-3" data-testid="invite-accept-error">
           <Icon name="alert-circle-outline" size={13} color="var(--m-warning)" />{' '}
-          {noAccount ? t('invite.accountFailed') : `${t('login.signInFailed')} ${failed}${caUrl ? ` — ${t('login.signInFailedCaHint')}` : ''}`}
+          {noAccount ? t('invite.accountFailed') : `${t('login.signInFailed')} ${failed}${caHint}`}
         </p>
       )}
     </>

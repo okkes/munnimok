@@ -34,7 +34,7 @@ public sealed class PlatformHealth(IHttpClientFactory clients, IConfiguration co
         return new PlatformHealthReport(time.GetUtcNow(), environments);
     }
 
-    private IReadOnlyList<WatchedEnvironment> Watched() =>
+    private List<WatchedEnvironment> Watched() =>
         configuration[ConfigKey] is { Length: > 0 } json ? JsonSerializer.Deserialize<List<WatchedEnvironment>>(json, Wire) ?? [] : [];
 
     private async Task<ServiceHealth> AskAsync(WatchedService service, CancellationToken ct)

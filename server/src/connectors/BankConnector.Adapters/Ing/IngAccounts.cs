@@ -99,11 +99,14 @@ internal static class IngAccounts
                 Agreement(entry),
                 self,
                 history,
-                type == AccountType.Loan ? IngLoan.Links(entry) : null));
+                LoanLinks(entry, type)));
         }
 
         return accounts;
     }
+
+    private static IngLoanLinks? LoanLinks(JsonElement entry, AccountType type) =>
+        type == AccountType.Loan ? IngLoan.Links(entry) : null;
 
     private const string OfferedStatus = "OFFER";
 
