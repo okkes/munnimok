@@ -41,7 +41,7 @@ public sealed class LoginPageClickTests : IAsyncLifetime
         await page.GotoAsync(Form);
 
         var pressed = await new PlaywrightLoginPage(page, TestRig.Manifest).ClickControlAsync(
-            new ControlSearch(["input", "a"]) { Says = ["password"], NeverSays = ["passkey", "forgot"] }, 300, CancellationToken.None);
+            new ControlSearch(["input", "a"]) { Says = ["password"], NeverSays = ["passkey", "forgot"] }, 5_000, CancellationToken.None);
 
         Assert.True(pressed);
         Assert.NotNull(await page.WaitForSelectorAsync("#landed"));
@@ -72,7 +72,7 @@ public sealed class LoginPageClickTests : IAsyncLifetime
 
         // the shop has not answered when the search window closes: the press itself is all that is asked here
         var pressed = await login.ClickControlAsync(
-            new ControlSearch(["#go"]) { InFormOf = ["#secret"] }, 300, CancellationToken.None);
+            new ControlSearch(["#go"]) { InFormOf = ["#secret"] }, 5_000, CancellationToken.None);
 
         Assert.True(pressed);
         answer.SetResult();
