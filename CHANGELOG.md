@@ -1,5 +1,33 @@
 # Changelog
 
+## [5.43.0](https://github.com/okkes/munnimok/compare/v5.42.0...v5.43.0) (2026-12-17)
+
+
+### ✨ Features
+
+* **auth:** an invited person chooses how to sign in at the first try ([#779](https://github.com/okkes/munnimok/issues/779)) ([2a70532](https://github.com/okkes/munnimok/commit/2a7053211ce24e6ec3b02f606a2a8612fa4f457b))
+* **connectors:** a running sync says what it does, with one count and one time ([#730](https://github.com/okkes/munnimok/issues/730)) ([c5720ee](https://github.com/okkes/munnimok/commit/c5720ee861504ae46266fda78747ec68513ea7ce))
+* **connectors:** an ING loan comes with its interest, amount lent, monthly payment and payment day ([#780](https://github.com/okkes/munnimok/issues/780)) ([8e1d7de](https://github.com/okkes/munnimok/commit/8e1d7defc4588050387d7fd7c0a6567fc3032a8f))
+* **control:** the health of every environment's services, and each one's own lab ([#571](https://github.com/okkes/munnimok/issues/571)) ([0f18db1](https://github.com/okkes/munnimok/commit/0f18db1631b2925eda47c940125ab8491815b392))
+* **native:** the shells say how the database key stands, and handle the database files ([#739](https://github.com/okkes/munnimok/issues/739)) ([b478bbd](https://github.com/okkes/munnimok/commit/b478bbdb8c020e802c5c7dd1789e7bdf0476e003))
+* **web:** a backup file for offline profiles ([#739](https://github.com/okkes/munnimok/issues/739)) ([468270f](https://github.com/okkes/munnimok/commit/468270ff999ab18c10c689133a4443f60895942a))
+* **web:** a phone has one encrypted database, with a way back for every fault ([#739](https://github.com/okkes/munnimok/issues/739)) ([eaca944](https://github.com/okkes/munnimok/commit/eaca944c520688cdc71dd593c2b82e3780d18fea))
+* **web:** the connecting screen says "Downloading your data" in one plain line ([#741](https://github.com/okkes/munnimok/issues/741)) ([26cb9c4](https://github.com/okkes/munnimok/commit/26cb9c435310590c0b252c92cfbe699a5e5846b2))
+
+
+### 🐞 Bug Fixes
+
+* **admin:** the Catalog shows the categories by the names the app uses ([#777](https://github.com/okkes/munnimok/issues/777)) ([706a836](https://github.com/okkes/munnimok/commit/706a836ecd942d40c3ff2df92cdad5233e44a637))
+* **admin:** the menu and the catalog fit a phone ([d4b64c6](https://github.com/okkes/munnimok/commit/d4b64c663a38bc1d9487bcecdd185eca9aad55d7))
+* **api:** an invoice that comes after its receipt is put on it ([#734](https://github.com/okkes/munnimok/issues/734)) ([7ff811c](https://github.com/okkes/munnimok/commit/7ff811ccc236612ed6d9ac3b8b0011f04b29555c))
+* **api:** picture search is no longer paused on a Brave plan paid from credit ([#778](https://github.com/okkes/munnimok/issues/778)) ([b19c0bb](https://github.com/okkes/munnimok/commit/b19c0bb02c6faed99298371ebd959aeedf926316))
+* **consoles:** a browser that was disconnected works again right after signing in ([#776](https://github.com/okkes/munnimok/issues/776)) ([e38c6cd](https://github.com/okkes/munnimok/commit/e38c6cd7cfb11966163b10b34fe60cd8aff3eda2))
+* **web:** a loan payment that came back in full no longer pays the loan off ([#775](https://github.com/okkes/munnimok/issues/775)) ([48551f9](https://github.com/okkes/munnimok/commit/48551f934e57523bb613fe43210dabe4793c1487))
+* **web:** a sign-in that cannot start says so on the login screen ([42a5f8a](https://github.com/okkes/munnimok/commit/42a5f8aefc7266a75784257793d9002992d212f2))
+* **web:** an offline profile closed during Mina's welcome is not asked for its form again ([4cd4920](https://github.com/okkes/munnimok/commit/4cd492096c361c8f415b24365bca287d6c59ab77))
+* **web:** the side a phone keeps for its clock and battery stays free ([#771](https://github.com/okkes/munnimok/issues/771)) ([cfb6d75](https://github.com/okkes/munnimok/commit/cfb6d75eb9b05860ce7127b01e97af4beac3b000))
+* **web:** the tail of a "g" in a screen's title is no longer cut off ([09863f2](https://github.com/okkes/munnimok/commit/09863f21c2705a9adfc3e86b4c3c1cd4efb51790))
+
 ## [5.42.0](https://github.com/okkes/munnimok/compare/v5.41.0...v5.42.0) (2026-12-16)
 
 
