@@ -50,6 +50,16 @@ export const WHATS_NEW: WhatsNewEntry[] = [
         nl: 'munni openen op een nieuw apparaat zegt nu in één gewone regel wat er gebeurt: “Je gegevens downloaden”, met hoe ver het is. En een aanmelding die niet kan starten, zegt dat, in plaats van een knop die niets doet.',
         tr: 'munni’yi yeni bir cihazda açtığında ne yaptığını artık tek bir sade satırda söylüyor: “Verilerin indiriliyor”, ne kadar ilerlediğiyle birlikte. Başlatılamayan bir giriş de artık bunu söylüyor; hiçbir şey yapmayan bir düğme kalmıyor.',
       },
+      {
+        en: 'Offline profile: you can now save everything in one file, locked with a password you choose, and open it on another phone or in a browser. You find it under Global settings → Backup file. munni sends that file nowhere: you decide where it goes.',
+        nl: 'Offlineprofiel: je kunt nu alles in één bestand bewaren, op slot met een wachtwoord dat je zelf kiest, en het openen op een andere telefoon of in een browser. Je vindt het bij Algemene instellingen → Back-upbestand. munni stuurt dat bestand nergens heen: jij bepaalt waar het komt.',
+        tr: 'Çevrimdışı profil: artık her şeyi kendi seçtiğin bir şifreyle kilitlenmiş tek bir dosyada saklayabilir, başka bir telefonda veya tarayıcıda açabilirsin. Genel ayarlar → Yedek dosyası bölümünde bulursun. munni bu dosyayı hiçbir yere göndermez: nereye gideceğine sen karar verirsin.',
+      },
+      {
+        en: 'In the phone app your data now always stands in its encrypted database. Should that database get damaged, munni puts it right by itself: from the server, or for an offline profile from the copy it keeps on your phone. If that is not possible, a screen says why and what you can do. You don’t have to install the app again.',
+        nl: 'In de telefoon-app staan je gegevens nu altijd in de versleutelde database. Raakt die database beschadigd, dan herstelt munni hem zelf: vanaf de server, of voor een offlineprofiel uit de kopie die munni op je telefoon bijhoudt. Lukt dat niet, dan zegt een scherm waarom en wat je kunt doen. Je hoeft de app niet opnieuw te installeren.',
+        tr: 'Telefon uygulamasında verilerin artık her zaman şifreli veritabanında duruyor. Bu veritabanı bozulursa munni onu kendisi düzeltir: sunucudan ya da çevrimdışı bir profilde telefonunda tuttuğu kopyadan. Bu mümkün değilse, bir ekran nedenini ve ne yapabileceğini söyler. Uygulamayı yeniden kurman gerekmez.',
+      },
     ],
   },
   {
