@@ -163,6 +163,16 @@ export interface ChallengeView {
   returnPattern?: string;
 }
 
+/** a run's line for the person who waits on it; its words are the app's own */
+export interface JobLogLine {
+  kind: 'opening' | 'signing_in' | 'searching' | 'finding_accounts' | 'fetching' | 'fetched' | 'logging_out';
+  /** the last characters of the account's number; absent for all accounts at once */
+  account?: string | null;
+  from?: string | null;
+  to?: string | null;
+  count?: number | null;
+}
+
 export interface ProgressView {
   step: JobStep;
   stepsDone: JobStep[];
@@ -170,6 +180,8 @@ export interface ProgressView {
   ahead?: number | null;
   /** records the run gathered so far, as the agent counted them page by page; absent until it counted anything */
   found?: number | null;
+  /** what the run did so far, line by line; absent until it said anything */
+  log?: JobLogLine[] | null;
 }
 
 export interface ErrorEnvelope {

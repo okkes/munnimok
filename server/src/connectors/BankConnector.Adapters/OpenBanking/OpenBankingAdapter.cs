@@ -151,7 +151,9 @@ public abstract class OpenBankingAdapter : IProviderAdapter, ILookupProvider
                 var complete = true;
                 foreach (var account in selected)
                 {
+                    ctx.Fetching(account, window.From, window.To);
                     var (rows, whole) = await RowsAsync(ctx, account, window, request.Until is not null, ct).ConfigureAwait(false);
+                    ctx.Fetched(account, rows.Count);
                     transactions.AddRange(rows);
                     complete &= whole;
                     ctx.Found(transactions.Count);

@@ -46,6 +46,47 @@ public sealed class FetchCountTests(ShopApiFactory factory)
     }
 
     [Fact]
+    public async Task The_lines_an_agent_reports_ride_the_jobs_view_and_outlive_a_report_without_them()
+    {
+        var subject = Flows.NewSubject("fetch-log");
+        var (_, jobId) = Seed(subject, JobState.Leased, "agent-telling");
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var queue = scope.ServiceProvider.GetRequiredService<ILeasedJobQueue>();
+            await queue.ProgressAsync(jobId, "agent-telling", new ProgressReport
+            {
+                Step = JobStep.Downloading,
+                Log =
+                [
+                    new JobLogLine { Kind = JobLogKind.Opening },
+                    new JobLogLine
+                    {
+                        Kind = JobLogKind.Fetching,
+                        Account = "6543",
+                        From = new DateOnly(2026, 9, 1),
+                        To = new DateOnly(2026, 9, 30),
+                    },
+                    new JobLogLine { Kind = JobLogKind.Fetched, Account = "6543", Count = 12 },
+                ],
+            }, CancellationToken.None);
+            // an agent of an older build sends no lines at all
+            await queue.ProgressAsync(jobId, "agent-telling",
+                new ProgressReport { Step = JobStep.Parsing }, CancellationToken.None);
+        }
+
+        using var http = factory.CreateAuthorizedClient().ActAs(subject);
+        using var view = await http.GetAsync($"/v1/{Provider}/jobs/{jobId}");
+
+        var log = (await view.JsonAsync()).GetProperty("progress").GetProperty("log").EnumerateArray().ToList();
+        Assert.Equal(["opening", "fetching", "fetched"], log.Select(line => line.Text("kind")));
+        Assert.Equal("6543", log[1].Text("account"));
+        Assert.Equal("2026-09-01", log[1].Text("from"));
+        Assert.Equal("2026-09-30", log[1].Text("to"));
+        Assert.Equal(12, log[2].GetProperty("count").GetInt32());
+    }
+
+    [Fact]
     public async Task A_job_that_never_counted_shows_no_count()
     {
         var subject = Flows.NewSubject("fetch-count-none");
@@ -57,6 +98,7 @@ public sealed class FetchCountTests(ShopApiFactory factory)
 
         var progress = (await view.JsonAsync()).GetProperty("progress");
         Assert.False(progress.TryGetProperty("found", out _), "a job that counted nothing carries no number");
+        Assert.False(progress.TryGetProperty("log", out _), "a job that said nothing carries no lines");
     }
 
     private (string SessionId, string JobId) Seed(string subject, JobState state, string? owner)

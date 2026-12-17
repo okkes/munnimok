@@ -61,6 +61,17 @@ public interface IJobContext
     {
     }
 
+    // the two lines a person follows a fetch by: which account over which days, and what it brought. null account: all at once
+    void Fetching(Account? account, DateOnly from, DateOnly to)
+    {
+        // no-op default: a courtesy like Found
+    }
+
+    void Fetched(Account? account, int records)
+    {
+        // no-op default: a courtesy like Found
+    }
+
     // a line for the operator's log, never a user; a string, not ILogger (this assembly is the dependency-free wire contract),
     // and not a JobStep (a closed translatable vocabulary). Never pass secret-tainted input, a credential or a challenge answer
     void Note(string message)
