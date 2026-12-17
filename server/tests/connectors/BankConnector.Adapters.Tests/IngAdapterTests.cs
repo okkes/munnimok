@@ -1019,6 +1019,29 @@ public sealed class IngAdapterTests
         Assert.All(feeds, f => Assert.Equal(["accept", "authorization"], f.headers));
     }
 
+    /// the person follows the run by these lines: every account by its last characters, over which days, and what it brought
+    [Fact]
+    public async Task The_run_tells_each_account_it_walks_and_what_it_brought()
+    {
+        using var ctx = new FakeJobContext();
+
+        var result = await Adapter().FetchAsync(
+            ctx, TransactionsFor("savings", "credit_card"), new ScriptedPortal(), CancellationToken.None);
+
+        Assert.Equal(
+            [JobLogKind.FindingAccounts, JobLogKind.Fetching, JobLogKind.Fetched, JobLogKind.Fetching, JobLogKind.Fetched],
+            ctx.Log.Select(line => line.Kind));
+
+        var savings = ctx.Log.Where(line => line.Account == "6543").ToList();
+        Assert.Equal([JobLogKind.Fetching, JobLogKind.Fetched], savings.Select(line => line.Kind));
+        Assert.NotNull(savings[0].From);
+        Assert.NotNull(savings[0].To);
+
+        Assert.Equal(result.Transactions.Count, ctx.Log.Sum(line => line.Count ?? 0));
+        Assert.Equal(result.Transactions.Count, ctx.Counted[^1]);
+        Assert.DoesNotContain(ctx.Log, line => line.Account is { Length: > 4 });
+    }
+
     /// nothing readable is an error, not an empty list: an empty incomplete page reads as "you have no transactions"
     [Fact]
     public async Task An_account_with_no_transactions_link_is_named_rather_than_returned_empty()

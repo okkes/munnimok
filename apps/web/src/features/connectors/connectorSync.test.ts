@@ -15,6 +15,7 @@ import { MAX_OLDER_PASSES, handOverCustody, nextBackfill, noteSignInFailure, set
 import { activityLine } from './ConnectionReceiptsScreen';
 import { publishConnectorFrame, resetConnectorFrames, subscribeConnectorFrames } from './events';
 import { useSyncActivity } from './syncActivity';
+import { logEntries } from './syncText';
 import type { BindingView, ErrorEnvelope, JobView } from './types';
 
 const SPACE = 's1';
@@ -537,7 +538,7 @@ describe('#460 — older history after a partial pass', () => {
 
   it('the receipts screen says how far back a running sync reached, and that older history follows', () => {
     const t = (key: string, vars?: Record<string, unknown>) => `${key}${vars ? JSON.stringify(vars) : ''}`;
-    const base = { connectionId: CONN, found: 5, startedAt: 0 };
+    const base = { connectionId: CONN, jobs: [], found: 5, startedAt: 0 };
     expect(activityLine({ ...base, phase: 'fetching', older: '2025-11-02' }, t as never, 'en')?.text).toContain('conn.syncOlder');
     const done = { ...base, phase: 'done' as const, finishedAt: Date.now(), report: { status: 'ok' as const, added: 3, accounts: 0, transactions: 0, linked: 0, proposed: 0, olderPending: true } };
     expect(activityLine(done, t as never, 'en')?.text).toContain('conn.syncOlderLater');
@@ -545,6 +546,79 @@ describe('#460 — older history after a partial pass', () => {
     const line = activityLine(waiting, t as never, 'en')?.text ?? '';
     expect(line).toContain('conn.syncOlderWaits');
     expect(line).not.toContain('conn.syncOlderLater');
+  });
+});
+
+describe('#730 — what a running sync tells', () => {
+  const t = ((key: string, vars?: Record<string, unknown>) => `${key}${vars ? JSON.stringify(vars) : ''}`) as never;
+  const told = () => logEntries(useSyncActivity.getState().activity[CONN], t, 'en', { party: 'ING', account: (tail) => `…${tail}` });
+  const keys = () => told().map((entry) => entry.text.replace(/\{.*/, ''));
+  const period = { from: '2026-09-01', to: '2026-12-17' };
+
+  it('the runs of one sync add up: the next account’s run starts its own count without taking the first one’s away', () => {
+    const { begin, seen } = useSyncActivity.getState();
+    begin(CONN);
+    const found = () => useSyncActivity.getState().activity[CONN].found;
+    expect(found()).toBeNull();
+    seen(CONN, job({ jobId: 'job_a', progress: { step: 'downloading', stepsDone: [], found: 45 } }));
+    seen(CONN, job({ jobId: 'job_b', progress: { step: 'opening_provider', stepsDone: [] } }));
+    expect(found()).toBe(45);
+    seen(CONN, job({ jobId: 'job_b', progress: { step: 'downloading', stepsDone: [], found: 41 } }));
+    expect(found()).toBe(86);
+    // a view that carries no count leaves the run's last one standing
+    seen(CONN, job({ jobId: 'job_b', state: 'succeeded' }));
+    expect(found()).toBe(86);
+  });
+
+  it('the steps read as one story: opening once, then each account with its days and what it brought', () => {
+    const { begin, seen, saving, end } = useSyncActivity.getState();
+    begin(CONN);
+    expect(told()).toEqual([expect.objectContaining({ text: 'synclog.opening{"party":"ING"}', state: 'now' })]);
+    seen(CONN, job({ jobId: 'job_a', state: 'queued', progress: { step: 'queued', stepsDone: [] } }));
+    expect(keys()).toEqual(['synclog.opening', 'synclog.queued']);
+    seen(CONN, job({ jobId: 'job_a', state: 'succeeded', progress: { step: 'finalizing', stepsDone: [], log: [{ kind: 'opening' }, { kind: 'finding_accounts' }] } }));
+    seen(CONN, job({ jobId: 'job_b', progress: { step: 'downloading', stepsDone: [], found: 45, log: [
+      { kind: 'opening' }, { kind: 'finding_accounts' },
+      { kind: 'fetching', account: '6543', ...period }, { kind: 'fetched', account: '6543', count: 45 },
+      { kind: 'fetching', account: '0042', ...period },
+    ] } }));
+    expect(keys()).toEqual(['synclog.opening', 'synclog.finding_accounts', 'synclog.fetching', 'synclog.fetched', 'synclog.fetching']);
+    expect(told()[2].text).toContain('…6543');
+    expect(told()[2].text).toMatch(/Sep.*Dec/);
+    expect(told().map((entry) => entry.state)).toEqual(['done', 'done', 'done', 'done', 'now']);
+    seen(CONN, job({ jobId: 'job_b', state: 'awaiting_input' }));
+    expect(keys().at(-1)).toBe('synclog.asking');
+    saving(CONN);
+    expect(keys().at(-1)).toBe('synclog.saving');
+    end(CONN, { status: 'ok', added: 0, accounts: 0, transactions: 45, linked: 0, proposed: 0 });
+    expect(told().at(-1)).toMatchObject({ text: 'conn.syncAddedTx{"n":45}', state: 'done' });
+    end(CONN, { status: 'signin', added: 0, accounts: 0, transactions: 0, linked: 0, proposed: 0 });
+    expect(told().at(-1)).toMatchObject({ text: 'conn.state.signIn', state: 'failed' });
+  });
+
+  it('a shop’s run counts pages rather than accounts, and an export covers all accounts at once', () => {
+    const { begin, seen } = useSyncActivity.getState();
+    begin(CONN);
+    seen(CONN, job({ jobId: 'job_s', progress: { step: 'downloading', stepsDone: [], found: 12, log: [{ kind: 'opening' }, { kind: 'searching' }] } }));
+    expect(keys()).toEqual(['synclog.opening', 'synclog.searching', 'synclog.fetchedAll']);
+    begin(CONN);
+    seen(CONN, job({ jobId: 'job_e', progress: { step: 'parsing', stepsDone: [], found: 3, log: [{ kind: 'fetching', ...period }, { kind: 'fetched', count: 3 }] } }));
+    expect(keys()).toEqual(['synclog.opening', 'synclog.fetchingAll', 'synclog.fetchedAll']);
+  });
+
+  it('the stamp the person reads moves when the whole sync is over, not when its first pass landed', async () => {
+    const stamps: (string | undefined)[] = [];
+    vi.spyOn(connectorApi, 'sync').mockImplementation(async () => {
+      stamps.push((await backend.connectorConnGet(CONN))?.lastSyncAt);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const partial = stamps.length === 1;
+      return { accepted: false, outcome: { sessionId: 'ses_1', state: 'active', ingested: { ...NO_INGEST, transactions: 2 }, complete: !partial, ...(partial ? { oldest: '2026-11-01' } : {}) } };
+    });
+    await syncConnection(backend, repo, CONN);
+    expect(stamps).toHaveLength(2);
+    const afterFirstPass = stamps[1]!;
+    const atTheEnd = (await backend.connectorConnGet(CONN))!.lastSyncAt!;
+    expect(Date.parse(atTheEnd)).toBeGreaterThan(Date.parse(afterFirstPass));
   });
 });
 

@@ -291,6 +291,8 @@ public sealed class IngAdapter : IProviderAdapter
             var budget = Math.Max(1, (cap - rows.Count) / (plan.Count - i));
             var share = limits with { Cap = budget };
 
+            ctx.Fetching(account.Record, limits.Window.From, limits.Window.To);
+
             var walked = opening is { } call
                 ? await ObservedAsync(ctx, portal, call, account.Record, share, ct).ConfigureAwait(false)
                 : await OwnFeedAsync(ctx, portal, account, account.TransactionsPath!, observed, share, ct)
@@ -321,6 +323,7 @@ public sealed class IngAdapter : IProviderAdapter
                 rows.AddRange(walked.Rows);
             }
 
+            ctx.Fetched(account.Record, Math.Min(walked.Rows.Count, budget));
             ctx.Found(rows.Count);
         }
 

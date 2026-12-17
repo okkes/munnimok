@@ -187,6 +187,10 @@ public sealed record ProgressReport
     // null leaves the last count standing rather than resetting it
     [JsonPropertyName("found")]
     public int? Found { get; init; }
+
+    // every line so far, not the new ones: a report that was lost is made good by the next
+    [JsonPropertyName("log")]
+    public IReadOnlyList<JobLogLine> Log { get; init; } = [];
 }
 
 public sealed record RaiseChallengeRequest

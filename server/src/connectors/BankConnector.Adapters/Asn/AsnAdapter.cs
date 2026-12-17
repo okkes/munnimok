@@ -168,6 +168,12 @@ internal sealed class AsnAdapter(AsnOptions? options = null, TimeProvider? time 
         IJobContext ctx, IAsnPortal portal, ResourceRequest request, CancellationToken ct)
     {
         var window = BankWindow.Resolve(request, Manifest, DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime));
+        var listing = string.Equals(request.ResourceId, BankResources.Accounts, StringComparison.Ordinal);
+
+        // the account list is read from the same export: its rows are counted by the pass that asks for them, not twice
+        if (listing) ctx.Progress(JobStep.SelectingAccounts);
+        else ctx.Fetching(account: null, window.From, window.To);
+
         var statements = await ExportAsync(ctx, portal, window, ct).ConfigureAwait(false);
 
         var reachable = statements.Select(s => s.Account).ToList();
@@ -175,7 +181,7 @@ internal sealed class AsnAdapter(AsnOptions? options = null, TimeProvider? time 
         // the caller's account filter: BankAccountFilter refuses an unreachable type, since an empty result reads "no transactions"
         var selected = BankAccountFilter.Select(reachable, request);
 
-        if (string.Equals(request.ResourceId, BankResources.Accounts, StringComparison.Ordinal))
+        if (listing)
         {
             return new FetchResult
             {
@@ -192,6 +198,13 @@ internal sealed class AsnAdapter(AsnOptions? options = null, TimeProvider? time 
             .Where(t => wanted.Contains(t.AccountId))
             .Where(t => window.Contains(t.BookedAt))
             .ToList();
+
+        foreach (var account in selected)
+        {
+            ctx.Fetched(account, rows.Count(t => string.Equals(t.AccountId, account.Id, StringComparison.Ordinal)));
+        }
+
+        ctx.Found(rows.Count);
 
         // no reconciliation here: Camt053Parser.VerifyAgainstBalances already checks each statement (ProviderChanged on mismatch)
         ctx.Note(
@@ -248,8 +261,6 @@ internal sealed class AsnAdapter(AsnOptions? options = null, TimeProvider? time 
             ProviderId = ProviderId,
             AccountType = AccountType.Current,
         });
-
-        ctx.Found(statements.Sum(statement => statement.Transactions.Count));
 
         // the count check catches a skipped confirm: each link only checks itself, and one account once came back as complete
         if (offered > 0 && statements.Count < offered)
