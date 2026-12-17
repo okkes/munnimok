@@ -25,6 +25,9 @@
     "patch-package": "^8.0.1"
   },
   "overrides": {
-    "tar": "^8.1.8"
+    "tar": "^8.1.8",
+    "workbox-build": {
+      "glob": "^14.0.8"
+    }
   }
 }
