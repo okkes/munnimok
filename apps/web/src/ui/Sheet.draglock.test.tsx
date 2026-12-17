@@ -45,6 +45,21 @@ describe('dragLock + the full height (user request 2026-10-01: taps on the strea
   });
 });
 
+describe('#771: the sides a phone keeps for itself', () => {
+  it('a window from the bottom stands between them: the library gives its container the whole width unless told otherwise', () => {
+    render(
+      <LangProvider>
+        <Sheet open onOpenChange={() => undefined} title="t" size="full">
+          <div />
+        </Sheet>
+      </LangProvider>,
+    );
+    const container = document.querySelector('.react-modal-sheet-container') as HTMLElement;
+    expect(container.style.left).toBe('var(--safe-left)');
+    expect(container.style.width).toContain('var(--safe-right)');
+  });
+});
+
 describe('#683: a long form stands close to the top edge on a phone', () => {
   const heightOf = (size: 'tall' | 'long'): string => {
     const view = render(
