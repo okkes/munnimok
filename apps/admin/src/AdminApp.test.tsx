@@ -143,15 +143,25 @@ describe('AdminApp (test-auth mode)', () => {
     expect(screen.queryByTestId('overview-tiles')).toBeNull();
   });
 
-  it('a disconnected device (410) says so and forgets its id so the next load registers anew', async () => {
+  it('#776: a browser signed in again after it was disconnected registers as a new device, without a reload', async () => {
+    localStorage.setItem('munni_admin_device', 'dev-revoked');
+    let pings = 0;
+    scriptFetch({ ...HAPPY_ROUTES(), 'GET /admin/ping': () => (++pings === 1 ? { status: 410, body: { error: 'device-revoked' } } : {}) });
+    renderAdmin();
+    await screen.findByTestId('overview-tiles');
+    expect(screen.queryByTestId('admin-disconnected')).toBeNull();
+    expect(localStorage.getItem('munni_admin_device')).not.toBe('dev-revoked');
+  });
+
+  it('a sign-in that was ended (410 as a new device too) says so and offers Sign out', async () => {
     localStorage.setItem('munni_admin_device', 'dev-revoked');
     scriptFetch({ 'GET /admin/ping': () => ({ status: 410, body: { error: 'device-revoked' } }) });
-    render(<AdminApp config={CONFIG} getToken={null} />);
-    fireEvent.change(screen.getByTestId('admin-sub'), { target: { value: 'anybody' } });
-    await screen.findByText(/disconnected from the account/);
+    const signOut = vi.fn();
+    render(<AdminApp config={CONFIG} getToken={async () => 'tok'} signOut={signOut} />);
+    fireEvent.click(await screen.findByTestId('admin-disconnected-signout'));
+    expect(signOut).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/did not answer/)).toBeNull();
     expect(screen.queryByTestId('overview-tiles')).toBeNull();
-    expect(localStorage.getItem('munni_admin_device')).toBeNull();
   });
 
   it('overview shows tiles and capability chips — the parties live under Connectors (#414)', async () => {

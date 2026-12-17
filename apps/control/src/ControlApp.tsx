@@ -94,7 +94,7 @@ export function ControlApp({ config, getToken, signOut }: Readonly<ControlAppPro
   // 'denied' = api said 403; 'unreachable' = no answer (network/CORS/5xx): a blocked request must not read as "not an admin"
   const [denied, setDenied] = useState(false);
   const [unreachable, setUnreachable] = useState(false);
-  // 'disconnected' = api said 410: this device was revoked from the account; the next load registers anew
+  // 'disconnected' = api said 410 twice: this sign-in was ended from the account (Logged-in devices)
   const [disconnected, setDisconnected] = useState(false);
   const blocked = denied || unreachable || disconnected;
 
@@ -116,12 +116,15 @@ export function ControlApp({ config, getToken, signOut }: Readonly<ControlAppPro
   );
 
   const reload = useCallback(async () => {
-    const ping = await call('/control/ping').catch(() => null);
+    // a new sign-in from a browser that was disconnected still names the old device: it registers as a new one and asks
+    // once more. Refused again, it is the sign-in itself that ended
+    let ping = await call('/control/ping').catch(() => null);
     if (ping?.status === 410) {
       forgetDevice();
-      setDisconnected(true);
-      return;
+      ping = await call('/control/ping').catch(() => null);
     }
+    setDisconnected(ping?.status === 410);
+    if (ping?.status === 410) return;
     setDenied(ping?.status === 403);
     setUnreachable(!ping || (!ping.ok && ping.status !== 403));
     if (!ping?.ok) return;
@@ -190,7 +193,16 @@ export function ControlApp({ config, getToken, signOut }: Readonly<ControlAppPro
           </p>
         )}
         {unreachable && <p className="denied">The control API did not answer — is the environment running (and this origin allowed)?</p>}
-        {disconnected && <p className="denied">This browser was disconnected from the account — reload to register it again.</p>}
+        {disconnected && (
+          <p className="denied" data-testid="control-disconnected">
+            This browser was disconnected from the account. Sign out and in again to use it.
+            {signOut && (
+              <button className="btn" data-testid="control-disconnected-signout" style={{ marginLeft: 12 }} onClick={signOut}>
+                Sign out
+              </button>
+            )}
+          </p>
+        )}
         {!blocked && screen === 'overview' && <OverviewScreen status={connectors} health={health} apiUrl={config.apiUrl} onOpen={openScreen} />}
         {!blocked && screen === 'connectors' && <ConnectorsScreen status={connectors} onOpenConsents={(id) => openScreen('consents', id)} />}
         {!blocked && screen === 'consents' && (isLive(connectors) ? (

@@ -115,15 +115,25 @@ describe('ControlApp (test-auth mode)', () => {
     expect(screen.queryByTestId('control-tiles')).toBeNull();
   });
 
-  it('a disconnected device (410) says so and forgets its id so the next load registers anew', async () => {
+  it('#776: a browser signed in again after it was disconnected registers as a new device, without a reload', async () => {
+    localStorage.setItem('munni_control_device', 'dev-revoked');
+    let pings = 0;
+    scriptFetch({ ...HAPPY_ROUTES(), 'GET /control/ping': () => (++pings === 1 ? { status: 410, body: { error: 'device-revoked' } } : {}) });
+    renderControl();
+    await screen.findByTestId('control-tiles');
+    expect(screen.queryByTestId('control-disconnected')).toBeNull();
+    expect(localStorage.getItem('munni_control_device')).not.toBe('dev-revoked');
+  });
+
+  it('a sign-in that was ended (410 as a new device too) says so and offers Sign out', async () => {
     localStorage.setItem('munni_control_device', 'dev-revoked');
     scriptFetch({ 'GET /control/ping': () => ({ status: 410, body: { error: 'device-revoked' } }) });
-    render(<ControlApp config={CONFIG} getToken={null} />);
-    fireEvent.change(screen.getByTestId('control-sub'), { target: { value: 'anybody' } });
-    await screen.findByText(/disconnected from the account/);
+    const signOut = vi.fn();
+    render(<ControlApp config={CONFIG} getToken={async () => 'tok'} signOut={signOut} />);
+    fireEvent.click(await screen.findByTestId('control-disconnected-signout'));
+    expect(signOut).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/did not answer/)).toBeNull();
     expect(screen.queryByTestId('control-tiles')).toBeNull();
-    expect(localStorage.getItem('munni_control_device')).toBeNull();
   });
 
   it('shows the cockpit nav and overview: the designated environment’s parties at a glance plus its health', async () => {

@@ -156,8 +156,7 @@ export function AdminApp({ config, getToken, signOut, session }: Readonly<AdminA
   // request read as "not an admin"
   const [denied, setDenied] = useState(false);
   const [unreachable, setUnreachable] = useState(false);
-  // 'disconnected' = the api said 410: this browser's device was revoked
-  // from the account (Logged-in devices) — the next load registers anew
+  // 'disconnected' = the api said 410 twice: this sign-in was ended from the account (Logged-in devices)
   const [disconnected, setDisconnected] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -185,12 +184,15 @@ export function AdminApp({ config, getToken, signOut, session }: Readonly<AdminA
   const reload = useCallback(async () => {
     // a dead refresh grant: no call would carry a bearer, so none goes out (no 401 hammering, no false "did not answer")
     if (sessionExpired) return;
-    const ping = await call('/admin/ping').catch(() => null);
+    // a new sign-in from a browser that was disconnected still names the old device: it registers as a new one and asks
+    // once more. Refused again, it is the sign-in itself that ended
+    let ping = await call('/admin/ping').catch(() => null);
     if (ping?.status === 410) {
       forgetDevice();
-      setDisconnected(true);
-      return;
+      ping = await call('/admin/ping').catch(() => null);
     }
+    setDisconnected(ping?.status === 410);
+    if (ping?.status === 410) return;
     setDenied(ping?.status === 403);
     setUnreachable(!ping || (!ping.ok && ping.status !== 403));
     if (!ping?.ok) return;
@@ -335,7 +337,16 @@ export function AdminApp({ config, getToken, signOut, session }: Readonly<AdminA
           </p>
         )}
         {unreachable && <p className="denied">The admin API did not answer — is the environment running (and this origin allowed)?</p>}
-        {disconnected && <p className="denied">This browser was disconnected from the account — reload to register it again.</p>}
+        {disconnected && (
+          <p className="denied" data-testid="admin-disconnected">
+            This browser was disconnected from the account. Sign out and in again to use it.
+            {signOut && (
+              <button className="btn" data-testid="admin-disconnected-signout" style={{ marginLeft: 12 }} onClick={signOut}>
+                Sign out
+              </button>
+            )}
+          </p>
+        )}
         {error && (
           <p className="error" data-testid="admin-error">
             {error}
