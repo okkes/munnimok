@@ -23,5 +23,5 @@ $img = "mcr.microsoft.com/playwright:v$ver-noble"
 Write-Host "-- running the webkit project in $img"
 docker run --rm -v "${root}:/work" -w /work/apps/web `
     -e PW_WEBKIT=1 -e PW_BASE_URL='http://localhost:4173' `
-    $img sh -c 'python3 -m http.server 4173 -d dist >/dev/null 2>&1 & npx playwright test --project=webkit'
+    $img sh -c 'node /work/deploy/spa-serve.mjs 4173 dist >/dev/null 2>&1 & npx playwright test --project=webkit'
 exit $LASTEXITCODE
