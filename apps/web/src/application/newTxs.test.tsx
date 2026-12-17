@@ -103,10 +103,10 @@ describe('useNewTransactions — the synced 24h clock (#148 r3)', () => {
       deleted: 0,
       fieldVersions: { labeledAt: hlc(now - 12 * HOUR) },
     } as never);
-    await seedTx(db, 'repay-src', now - HOUR, 'Mw C Sahin');
+    await seedTx(db, 'repay-src', now - HOUR, 'Mw P Vries');
     await db.transactions.update('repay-src', { transferPeerId: mirrorTxId('repay-src') } as never);
     // the minted leg on the loan: its id is the source's mirror, and it points back
-    await seedTx(db, mirrorTxId('repay-src'), now - HOUR, 'Mw C Sahin');
+    await seedTx(db, mirrorTxId('repay-src'), now - HOUR, 'Mw P Vries');
     await db.transactions.update(mirrorTxId('repay-src'), { accountId: 'loan1', amountCents: 1000, transferPeerId: 'repay-src' } as never);
 
     renderAppAsUser('/home', {
