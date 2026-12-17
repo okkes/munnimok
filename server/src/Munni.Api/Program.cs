@@ -59,6 +59,9 @@ builder.Services.AddSingleton<GrantClaimPolicy>();
 builder.Services.AddSingleton<GrantRevocationSignal>();
 builder.Services.AddSingleton<GrantRevoker>();
 builder.Services.AddHostedService<GrantRevocationService>();
+// an invitation's link ends with the first sign-in of the person it was for (#779)
+builder.Services.AddSingleton<FirstSignIns>();
+builder.Services.AddHostedService<InvitationCloser>();
 builder.Services.AddHttpClient("geo", client => client.Timeout = TimeSpan.FromSeconds(4));
 
 var ocrEnabled = !string.IsNullOrEmpty(builder.Configuration["Ocr:BaseUrl"]);
@@ -288,6 +291,7 @@ app.MapGet("/health", async (AppDbContext db, ReaderCatalogSource readerCatalogs
 })).AllowAnonymous();
 app.MapSync();
 app.MapDevices();
+app.MapInvitations();
 app.MapSocial();
 app.MapSplits();
 app.MapPush();

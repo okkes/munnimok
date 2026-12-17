@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 
-/** an invitation as the API lists it — the magic link signs the person up; after that any sign-in method works */
+/** an invitation as the API lists it: the magic link signs the person up */
 export interface Invitation {
   id: string;
   email: string;
@@ -135,7 +135,7 @@ export function InvitationsScreen({
               <LinkCopy key={minted.id} link={minted.link} linkTestId="invite-link" copyTestId="invite-copy" />
             </div>
             <p className="hint" style={{ margin: '10px 0 0' }}>
-              Send this link to the person yourself (WhatsApp, e-mail): it signs them up, then any sign-in method works.
+              Send this link to the person yourself (WhatsApp, e-mail): they choose Google, Apple or a username and password. Google and Apple work with the account of this address only.
             </p>
           </div>
         )}

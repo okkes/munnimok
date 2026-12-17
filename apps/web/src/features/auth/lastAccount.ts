@@ -89,7 +89,7 @@ export function continueOptions(
 // Google lists its accounts whatever munni asks: Logto's connector cannot hand it a name (#657). A button that named
 // the person promised what it could not keep, so for such a provider the button names the provider
 const ASKS_WHICH_ACCOUNT: ReadonlySet<string> = new Set(['google']);
-const PROVIDER_NAMES: Record<string, string> = { google: 'Google', apple: 'Apple' };
+export const PROVIDER_NAMES: Record<string, string> = { google: 'Google', apple: 'Apple' };
 
 export type ContinueLabel = { kind: 'name'; name: string } | { kind: 'provider'; provider: string };
 

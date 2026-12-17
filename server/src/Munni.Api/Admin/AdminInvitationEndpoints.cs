@@ -29,7 +29,7 @@ public static class AdminInvitationEndpoints
     /// <summary>two days: long enough for an e-mail opened tomorrow, short enough that a leaked link is not a standing door</summary>
     public static readonly TimeSpan Lifetime = TimeSpan.FromDays(2);
 
-    private const string TokensPath = "/api/one-time-tokens";
+    internal const string TokensPath = "/api/one-time-tokens";
     private const string StatusActive = "active";
     private const string StatusExpired = "expired";
     private const string StatusRevoked = "revoked";
@@ -80,11 +80,14 @@ public static class AdminInvitationEndpoints
             using var response = await session.Http.SendAsync(request, ct);
             if (response.StatusCode == HttpStatusCode.NotFound) return Results.NotFound();
             if (Refusal(http, logto, response) is { } refused) return refused;
+            // #779: the account an invitee's choice of Google or Apple made before anybody signed in to it
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+            if (Text(json.RootElement, "email") is { Length: > 0 } email) await InvitationEndpoints.RemoveUnusedAsync(session, email, ct);
             return Results.Ok(new { revoked = id });
         });
 
     /// <summary>No machine app or Logto out of reach: 503 logto-unavailable; a mint Logto refuses: 503 logto-refused.</summary>
-    private static async Task<IResult> WithLogtoAsync(HttpContext http, ILogtoManagement logto, Func<LogtoSession, CancellationToken, Task<IResult>> call)
+    internal static async Task<IResult> WithLogtoAsync(HttpContext http, ILogtoManagement logto, Func<LogtoSession, CancellationToken, Task<IResult>> call)
     {
         var ct = http.RequestAborted;
         try
@@ -94,6 +97,7 @@ public static class AdminInvitationEndpoints
         }
         catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
+            if (ex.StatusCode == HttpStatusCode.Unauthorized) logto.Forget();
             return Unavailable(ErrorRefused);
         }
         catch (Exception ex) when (ex is (HttpRequestException or TaskCanceledException) && !ct.IsCancellationRequested)
@@ -117,7 +121,7 @@ public static class AdminInvitationEndpoints
         return Results.Json(new { error = ErrorFailed, status = (int)response.StatusCode }, statusCode: StatusCodes.Status502BadGateway);
     }
 
-    private static AdminInvitationDto Read(JsonElement token, string webUrl, DateTimeOffset now)
+    internal static AdminInvitationDto Read(JsonElement token, string webUrl, DateTimeOffset now)
     {
         var email = Text(token, "email") ?? "";
         var expiresAt = Instant(token, "expiresAt");
