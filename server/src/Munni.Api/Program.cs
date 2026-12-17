@@ -224,6 +224,8 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     await Munni.Api.Events.EventScopeFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // the reader's answers leave a receipt's lines and its line names for one answer per line, once per database
     await ReceiptLineCatsFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
+    // #734: invoices that came after their receipt were filed, but the receipt never named them, once per database
+    await ReceiptInvoiceRepair.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
 }
 
 // the caller's address, from the environment's own proxy only (TrustedProxies), before anything reads it
