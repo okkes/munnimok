@@ -12,6 +12,47 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '5.44.0',
+    date: '2026-12-21',
+    items: [
+      {
+        en: 'Attaching a receipt to a payment has a new sheet. The search stays at the top and “Attach receipt” at the bottom while the list scrolls. Suggested matches stand together, “Jump to” brings you to the receipts around the payment’s day, and “New receipt” is beside the title. Tap a receipt to choose it; “View the receipt” shows it first.',
+        nl: 'Een bon aan een betaling koppelen heeft een nieuw venster. Zoeken blijft bovenaan staan en “Bon koppelen” onderaan, terwijl de lijst schuift. Voorgestelde bonnen staan bij elkaar, “Ga naar” brengt je naar de bonnen rond de dag van de betaling, en “Nieuwe bon” staat naast de titel. Tik op een bon om hem te kiezen; “Bon bekijken” laat hem eerst zien.',
+        tr: 'Bir ödemeye fiş eklemenin yeni bir penceresi var. Liste kayarken arama üstte, “Fişi ekle” altta kalır. Önerilen eşleşmeler bir arada durur, “tarihine git” seni ödemenin gününe yakın fişlere götürür ve “Yeni fiş” başlığın yanındadır. Seçmek için bir fişe dokun; “Fişi görüntüle” önce onu gösterir.',
+      },
+      {
+        en: 'In the review, the Receipt row is now one thing to tap: it shows the receipt, and “Change receipt” there lets you pick another. The separate eye is gone.',
+        nl: 'In de beoordeling is de rij Bon nu één ding om op te tikken: je ziet de bon, en met “Bon wijzigen” kies je daar een andere. Het losse oogje is weg.',
+        tr: 'İncelemede Fiş satırı artık tek bir dokunuş: fişi gösterir, oradaki “Fişi değiştir” ile başkasını seçersin. Ayrı göz simgesi kalktı.',
+      },
+      {
+        en: 'The steps of a sync now stay in a box of their own that scrolls, with the newest step in view; scroll up and it waits for you. The lines say what was found (“2 transactions found”), an account without a number is named by its kind, and the result counts only the transactions that are new to you.',
+        nl: 'De stappen van een synchronisatie staan nu in een eigen vak dat schuift, met de nieuwste stap in beeld; schuif je omhoog, dan wacht het op je. De regels zeggen wat er gevonden is (“2 transacties gevonden”), een rekening zonder nummer wordt bij haar soort genoemd, en het resultaat telt alleen de transacties die nieuw voor je zijn.',
+        tr: 'Bir senkronizasyonun adımları artık kendi kayan kutusunda duruyor; en yeni adım hep görünür, yukarı kaydırırsan seni bekler. Satırlar neyin bulunduğunu söyler (“2 işlem bulundu”), numarası olmayan bir hesap türüyle anılır ve sonuç yalnızca senin için yeni olan işlemleri sayar.',
+      },
+      {
+        en: 'A loan’s details — the original amount, the interest, the payment and its day — now also stand on the account’s own sheet, under All accounts and under This space’s accounts.',
+        nl: 'De gegevens van een lening — het oorspronkelijke bedrag, de rente, de aflossing en de dag ervan — staan nu ook in het venster van de rekening zelf, onder Alle rekeningen en onder Rekeningen van deze ruimte.',
+        tr: 'Bir kredinin ayrıntıları — başlangıç tutarı, faiz, ödeme ve günü — artık hesabın kendi penceresinde de yer alıyor: Tüm hesaplar altında ve Bu alanın hesapları altında.',
+      },
+      {
+        en: 'A payment you put under a recurring cost yourself no longer waits in the review.',
+        nl: 'Een betaling die je zelf onder een vaste last zet, wacht niet meer op je beoordeling.',
+        tr: 'Kendin bir düzenli gidere bağladığın ödeme artık incelemede beklemiyor.',
+      },
+      {
+        en: 'Trends with nothing spent yet: Home says so in one line, and the page no longer shows an empty ring.',
+        nl: 'Trends zonder uitgaven: Thuis zegt dat in één regel, en de pagina toont geen lege ring meer.',
+        tr: 'Henüz harcama olmayan Eğilimler: Ana sayfa bunu tek satırda söyler, sayfa da artık boş bir halka göstermez.',
+      },
+      {
+        en: 'An event that had gone missing on one of your devices comes back by itself: after this update each device reads its events once more.',
+        nl: 'Een evenement dat op een van je apparaten was verdwenen, komt vanzelf terug: na deze update leest elk apparaat zijn evenementen nog één keer in.',
+        tr: 'Cihazlarından birinde kaybolan bir etkinlik kendiliğinden geri gelir: bu güncellemeden sonra her cihaz etkinliklerini bir kez daha okur.',
+      },
+    ],
+  },
+  {
     version: '5.43.0',
     date: '2026-12-17',
     items: [
