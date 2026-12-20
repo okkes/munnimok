@@ -123,7 +123,8 @@ public class JobRunnerBudgetTests
         using var rig = new TestRig(ScriptedAdapter.AsksAHuman(TimeSpan.FromMinutes(5)));
 
         // the keepalive client's bound, since renews go out on it; on the long polls' client the stall would last ten seconds
-        rig.Control.KeepaliveTimeout = TimeSpan.FromMilliseconds(250);
+        // a second: under a quarter of one, a loaded machine gave up on every healthy renew too and none ever landed
+        rig.Control.KeepaliveTimeout = TimeSpan.FromSeconds(1);
         rig.Control.StallRenewals(1);
         var job = TestRig.Login(budgetSeconds: 1, leaseSeconds: 10);
 
@@ -156,7 +157,7 @@ public class JobRunnerBudgetTests
     }
 
     // polls on the wall clock (real timers); the renewal floor is 5s, so a fixed wait would cost every run or flake
-    // 45s: on a loaded runner a healthy renew can outrun the 250ms bound and count as given up, delaying the first landed one
+    // 45s: on a loaded runner a healthy renew can outrun the client's bound and count as given up, delaying the first landed one
     private static async Task UntilAsync(Func<bool> done, string what)
     {
         var deadline = DateTimeOffset.UtcNow.AddSeconds(45);
