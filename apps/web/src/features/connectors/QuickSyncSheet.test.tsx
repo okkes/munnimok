@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { USER_TEST_DB, renderAppAsUser } from '@/test/harness';
 import { NO_INGEST, catalogueOf, manifestOf } from '@/test/connectorFixtures';
 import { usePendingLogins } from './pendingLogins';
@@ -58,6 +58,9 @@ async function seed(rows: { id: string; manifest: ProviderManifest; device: Reco
   db.close();
 }
 
+/** the sync a sign-in leads to has ended: asked for where a test would otherwise end while it runs */
+const synced = (connectionId: string) => waitFor(() => expect(useSyncActivity.getState().activity[connectionId]?.phase).toBe('done'), { timeout: 8000 });
+
 describe('the quick sync on Home (#548)', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -66,6 +69,8 @@ describe('the quick sync on Home (#548)', () => {
     usePendingLogins.setState({ logins: {} });
     useSyncActivity.setState({ activity: {} });
   });
+  // the activity outlives the app a test rendered: a sync still running at a test's end reports into the next test and holds its row busy
+  afterEach(() => waitFor(() => expect(Object.values(useSyncActivity.getState().activity).every((sync) => sync.phase === 'done')).toBe(true), { timeout: 8000 }));
 
   it('lists only what needs the person, with what it needs — a kept sign-in that still works, a refresh token and an aggregator sync by themselves', async () => {
     await seed([
@@ -331,6 +336,7 @@ describe('the quick sync on Home (#548)', () => {
       db.close();
       expect(row?.credentialBundle).toBe('cb_v1.rotated');
     });
+    await synced('c-ing');
   }, 20_000);
 
   it('#460: older history still to fetch survives the sign-in a sync needs first — the sync after it goes on with it', async () => {
@@ -352,6 +358,7 @@ describe('the quick sync on Home (#548)', () => {
     await screen.findByTestId('connect-saved-login', {}, { timeout: 5000 });
     fireEvent.click(screen.getByTestId('connect-next'));
     await waitFor(() => expect(windows.map((w) => w.until)).toEqual([undefined, '2026-03-10']), { timeout: 5000 });
+    await synced('c-ing');
   }, 20_000);
 
   it('#543: "Use another login" brings the fields back', async () => {
@@ -359,9 +366,8 @@ describe('the quick sync on Home (#548)', () => {
     renderAppAsUser('/', { api: catalogue(ING) });
     fireEvent.click(await screen.findByTestId('home-quick-sync', {}, { timeout: 5000 }));
     fireEvent.click(await screen.findByTestId('quick-sync-go-c-ing', {}, { timeout: 5000 }));
-    // the sign-in sheet's code arrives apart from the list's: a busy machine needs longer for it
-    fireEvent.click(await screen.findByTestId('connect-saved-login-other', {}, { timeout: 10_000 }));
+    fireEvent.click(await screen.findByTestId('connect-saved-login-other', {}, { timeout: 5000 }));
     expect(await screen.findByTestId('connect-field-username', {}, { timeout: 5000 })).toBeTruthy();
     expect(screen.queryByTestId('connect-saved-login')).toBeNull();
-  }, 25_000);
+  }, 15_000);
 });
