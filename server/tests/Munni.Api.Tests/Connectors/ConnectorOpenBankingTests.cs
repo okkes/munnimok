@@ -315,6 +315,18 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
         var again = await ingest.IngestAsync(userId, Consent, "Mock", "conn-new", "transaction",
             [On("acc_pay", Tx("txn_p1", "REF-P1", "2026-09-28", -1250, "Albert Heijn", "Albert Heijn 1350 AMSTERDAM")), Interest()], ct);
         Assert.Empty(again.NewBySpace);
+        Assert.Equal((1, 3, 0), (first.Counts.Transactions, night.Counts.Transactions, again.Counts.Transactions));
+
+        // #783: a row fetched again with other words beside it is written, and is nothing new to the account
+        var reworded = await ingest.IngestAsync(userId, Consent, "Mock", "conn-new", "transaction",
+        [
+            On("acc_pay", Tx("txn_p1", "REF-P1", "2026-09-28", -1250, "Albert Heijn", "Albert Heijn 1350 AMSTERDAM PAS 012")),
+            On("acc_pay", Tx("txn_p4", "REF-P4", "2026-10-02", -450, "Bakker", "Bakker Bart")),
+        ], ct);
+        Assert.Equal(1, reworded.Counts.Transactions);
+        var feedId = factory.Read(db => db.ConnectorAccountRefs.Single(a => a.Id == "acc_pay").FeedSpaceId);
+        var rewordedId = ImportIds.TransactionId(ImportIds.Normalize(paying), "REF-P1");
+        Assert.Contains("PAS 012", factory.Read(db => db.EntityRows.Single(r => r.SpaceId == feedId && r.EntityId == rewordedId).DataJson));
     }
 
     [Fact]

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { USER_TEST_DB, renderAppAsUser } from '@/test/harness';
 import { NO_INGEST, catalogueOf, manifestOf } from '@/test/connectorFixtures';
@@ -123,7 +123,9 @@ describe('the quick sync on Home (#548)', () => {
     const log = [{ kind: 'opening' }, { kind: 'fetching', account: '6789', from: '2026-09-01', to: '2026-12-17' }, { kind: 'fetched', account: '6789', count: 45 }];
     const run = (id: string, state: string, found: number, lines: unknown[]) => ({ jobId: id, sessionId: 'ses-c-ing', state, resource: 'transactions', complete: true, progress: { step: 'downloading', stepsDone: [], found, log: lines } });
     let finish = false;
-    const more = [{ kind: 'opening' }, { kind: 'fetching', account: '0042', from: '2026-09-01', to: '2026-12-17' }];
+    // #783: a savings pot without a number is named by what it is, not as "all accounts"
+    const pot = { type: 'savings', from: '2026-09-01', to: '2026-12-17' };
+    const more = [{ kind: 'opening' }, { kind: 'fetching', ...pot }, { kind: 'fetched', type: 'savings', count: 0 }, { kind: 'fetching', account: '0042', from: '2026-09-01', to: '2026-12-17' }];
     const second = () => (finish ? run('job_b', 'succeeded', 41, [...more, { kind: 'fetched', account: '0042', count: 41 }]) : run('job_b', 'running', 41, more));
     const answer = (body: unknown, status: number) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
     renderAppAsUser('/', {
@@ -138,7 +140,7 @@ describe('the quick sync on Home (#548)', () => {
     fireEvent.click(await screen.findByTestId('home-quick-sync', {}, { timeout: 5000 }));
     expect((await screen.findByTestId('quick-sync-last-c-ing', {}, { timeout: 5000 })).textContent).toBe('Synced 5 minutes ago');
     fireEvent.click(screen.getByTestId('quick-sync-go-c-ing'));
-    await waitFor(() => expect(screen.getByTestId('quick-sync-state-c-ing').textContent).toBe('Fetching… 86 found so far'), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('quick-sync-state-c-ing').textContent).toBe('Fetching… 86 transactions found so far'), { timeout: 5000 });
     expect(screen.queryByTestId('quick-sync-last-c-ing')).toBeNull();
 
     fireEvent.click(screen.getByTestId('quick-sync-steps-c-ing'));
@@ -146,13 +148,39 @@ describe('the quick sync on Home (#548)', () => {
     expect(steps()).toEqual([
       'Connecting to ING thuis',
       'Fetching …6789, from 1 Sept 2026 to 17 Dec 2026',
-      '…6789: 45 found',
+      '…6789: 45 transactions found',
+      'Fetching a savings account, from 1 Sept 2026 to 17 Dec 2026',
+      'A savings account: 0 transactions found',
       'Fetching …0042, from 1 Sept 2026 to 17 Dec 2026',
     ]);
     finish = true;
     await waitFor(() => expect(screen.getByTestId('quick-sync-state-c-ing').textContent).toContain('86 new transactions'), { timeout: 8000 });
     await waitFor(() => expect(screen.getByTestId('quick-sync-last-c-ing').textContent).toBe('Synced this minute'));
     expect(steps().at(-1)).toContain('86 new transactions');
+
+    // #783: the list keeps its newest line in view, until the person scrolls up to read; back at the end it follows again
+    const list = screen.getByTestId('sync-log-c-ing');
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 400 });
+    Object.defineProperty(list, 'clientHeight', { configurable: true, value: 150 });
+    const said: unknown[] = [{ kind: 'opening' }];
+    const tell = (line: unknown) => {
+      said.push(line);
+      act(() => useSyncActivity.getState().seen('c-ing', run('job_c', 'running', 1, [...said]) as never));
+    };
+    act(() => useSyncActivity.getState().begin('c-ing'));
+    tell({ kind: 'finding_accounts' });
+    expect(list.scrollTop).toBe(400);
+    list.scrollTop = 40;
+    fireEvent.scroll(list);
+    tell({ kind: 'fetching', account: '6789', from: '2026-09-01', to: '2026-12-17' });
+    expect(steps()).toHaveLength(3);
+    expect(list.scrollTop).toBe(40);
+    list.scrollTop = 245;
+    fireEvent.scroll(list);
+    tell({ kind: 'fetched', account: '6789', count: 2 });
+    expect(list.scrollTop).toBe(400);
+    act(() => useSyncActivity.getState().end('c-ing', { status: 'ok', added: 0, accounts: 2, transactions: 0, linked: 0, proposed: 0 }));
+    expect(steps().at(-1)).toBe('No new transactions · 2 accounts updated');
     fireEvent.click(screen.getByTestId('sync-log-toggle-c-ing'));
     expect(screen.queryByTestId('sync-log-c-ing')).toBeNull();
   }, 20_000);

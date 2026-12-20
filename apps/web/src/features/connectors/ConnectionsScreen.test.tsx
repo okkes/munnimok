@@ -1094,7 +1094,7 @@ describe('Connections hub (signed-in user)', () => {
       () => {
         const result = screen.getByTestId(`conn-result-${id}`).textContent;
         expect(result).toContain('5 new transactions');
-        expect(result).toContain('1 accounts');
+        expect(result).toContain('1 account updated');
       },
       { timeout: 5000 },
     );

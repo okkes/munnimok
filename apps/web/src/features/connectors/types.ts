@@ -168,6 +168,8 @@ export interface JobLogLine {
   kind: 'opening' | 'signing_in' | 'searching' | 'finding_accounts' | 'fetching' | 'fetched' | 'logging_out';
   /** the last characters of the account's number; absent for all accounts at once */
   account?: string | null;
+  /** what kind of account it is, where it has no number to be named by */
+  type?: 'current' | 'savings' | 'credit_card' | 'loan' | 'unknown' | null;
   from?: string | null;
   to?: string | null;
   count?: number | null;

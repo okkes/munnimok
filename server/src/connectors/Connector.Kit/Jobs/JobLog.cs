@@ -26,6 +26,9 @@ public sealed record JobLogLine
     /// <summary>The last characters of the account's number, never the number; null for all accounts at once.</summary>
     public string? Account { get; init; }
 
+    /// <summary>What kind of account it is, where it has no number to be named by; null beside a number and for all at once.</summary>
+    public AccountType? Type { get; init; }
+
     public DateOnly? From { get; init; }
 
     public DateOnly? To { get; init; }
@@ -64,7 +67,7 @@ public sealed class JobLog
         lock (_gate)
         {
             _lines.RemoveAll(line => line.Kind == JobLogKind.Searching);
-            Add(new JobLogLine { Kind = JobLogKind.Fetching, Account = Tail(account), From = from, To = to });
+            Add(new JobLogLine { Kind = JobLogKind.Fetching, Account = Tail(account), Type = Unnumbered(account), From = from, To = to });
         }
     }
 
@@ -72,7 +75,7 @@ public sealed class JobLog
     {
         lock (_gate)
         {
-            Add(new JobLogLine { Kind = JobLogKind.Fetched, Account = Tail(account), Count = Math.Max(0, records) });
+            Add(new JobLogLine { Kind = JobLogKind.Fetched, Account = Tail(account), Type = Unnumbered(account), Count = Math.Max(0, records) });
         }
     }
 
@@ -103,6 +106,9 @@ public sealed class JobLog
     {
         if (_lines.Count < MaximumLines) _lines.Add(line);
     }
+
+    // a savings pot or a loan often has no number: unnamed, its line read as "all accounts", once per such account
+    private static AccountType? Unnumbered(Account? account) => account is not null && Tail(account) is null ? account.Type : null;
 
     private static string? Tail(Account? account)
     {
