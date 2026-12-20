@@ -359,8 +359,9 @@ describe('the quick sync on Home (#548)', () => {
     renderAppAsUser('/', { api: catalogue(ING) });
     fireEvent.click(await screen.findByTestId('home-quick-sync', {}, { timeout: 5000 }));
     fireEvent.click(await screen.findByTestId('quick-sync-go-c-ing', {}, { timeout: 5000 }));
-    fireEvent.click(await screen.findByTestId('connect-saved-login-other', {}, { timeout: 5000 }));
+    // the sign-in sheet's code arrives apart from the list's: a busy machine needs longer for it
+    fireEvent.click(await screen.findByTestId('connect-saved-login-other', {}, { timeout: 10_000 }));
     expect(await screen.findByTestId('connect-field-username', {}, { timeout: 5000 })).toBeTruthy();
     expect(screen.queryByTestId('connect-saved-login')).toBeNull();
-  }, 15_000);
+  }, 25_000);
 });

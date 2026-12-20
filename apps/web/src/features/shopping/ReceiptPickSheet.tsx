@@ -195,12 +195,13 @@ function ReceiptPickRow({
   const { t, lang } = useLang();
   const items = receipt.items?.length ? ` · ${itemCount(receipt.items.length, t)}` : '';
   const light = tinted ? 'bg-surface/70' : 'bg-accent-soft';
+  const glow = lit ? `${light} duration-0` : 'duration-[600ms]';
   return (
     <div
       data-testid={`${pickTestId}-row`}
       data-receipt={receipt.id}
       data-peeked={lit ? '1' : undefined}
-      className={`border-b transition-colors last:border-0 ${tinted ? 'border-accent/15' : 'border-line-2'} ${lit ? `${light} duration-0` : 'duration-[600ms]'}`}
+      className={`border-b transition-colors last:border-0 ${tinted ? 'border-accent/15' : 'border-line-2'} ${glow}`}
     >
       <button
         data-testid={pickTestId}

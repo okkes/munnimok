@@ -94,6 +94,21 @@ function lineText(line: JobLogLine, t: Translate, lang: Lang, names: Naming): st
   return t(`synclog.${line.kind}` as TranslationKey, { party: names.party });
 }
 
+/** a shop's run counts page by page instead of telling account by account */
+function foundLine(job: SyncActivity['jobs'][number], t: Translate, names: Naming): string | null {
+  if (job.found === null || job.lines.some((line) => line.kind === 'fetching' || line.kind === 'fetched')) return null;
+  const what = names.kind && FOUND[names.kind];
+  return what ? counted(t, what, job.found) : t('synclog.found', { n: job.found });
+}
+
+/** what a running sync waits for, as munni's own last step */
+function waitingStep(activity: SyncActivity, t: Translate): [key: string, text: string] | null {
+  if (activity.saving) return ['saving', t('synclog.saving')];
+  const waits = activity.jobs.at(-1)?.state;
+  if (waits === 'queued') return ['queued', t('synclog.queued')];
+  return waits === 'awaiting_input' ? ['asking', t('synclog.asking')] : null;
+}
+
 /** the steps of a sync, oldest first: what the party's runs said, between munni's own first and last step */
 export function logEntries(activity: SyncActivity, t: Translate, lang: Lang, names: Naming): LogEntry[] {
   const entries: LogEntry[] = [];
@@ -107,11 +122,8 @@ export function logEntries(activity: SyncActivity, t: Translate, lang: Lang, nam
       said.add(line.kind);
       say(`${job.jobId}-${i}`, lineText(line, t, lang, names));
     });
-    // a shop's run counts page by page instead of telling account by account
-    if (job.found !== null && !job.lines.some((line) => line.kind === 'fetching' || line.kind === 'fetched')) {
-      const what = names.kind && FOUND[names.kind];
-      say(`${job.jobId}-found`, what ? counted(t, what, job.found) : t('synclog.found', { n: job.found }));
-    }
+    const found = foundLine(job, t, names);
+    if (found) say(`${job.jobId}-found`, found);
   }
 
   if (activity.phase === 'done') {
@@ -119,10 +131,8 @@ export function logEntries(activity: SyncActivity, t: Translate, lang: Lang, nam
     if (report) say('result', resultLine(report, t, lang), report.status === 'ok' ? 'done' : 'failed');
     return entries;
   }
-  const waits = activity.jobs.at(-1)?.state;
-  if (activity.saving) say('saving', t('synclog.saving'));
-  else if (waits === 'queued') say('queued', t('synclog.queued'));
-  else if (waits === 'awaiting_input') say('asking', t('synclog.asking'));
+  const waiting = waitingStep(activity, t);
+  if (waiting) say(...waiting);
   const last = entries.at(-1);
   if (last) last.state = 'now';
   return entries;
