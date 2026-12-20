@@ -20,7 +20,8 @@ import { AddAccountChooser } from '@/features/accounts/AddAccountChooser';
 import { institutionLogoUrl } from '@/features/accounts/useInstitutionLogos';
 import { EditAccountSheet } from '@/features/accounts/EditAccountSheet';
 import { AccountTypeRow } from '@/features/accounts/AccountTypeRow';
-import { ACCOUNT_TYPES, groupByAccountType, typeDef } from '@/features/accounts/accountTypes';
+import { ACCOUNT_TYPES, groupByAccountType, isLiability, typeDef } from '@/features/accounts/accountTypes';
+import { LoanFactsCard } from '@/features/debts/LoanFactsCard';
 import { setAccountOpenHandoff, takeSpaceAttachIntent } from '@/features/accounts/openHandoff';
 import { mayDetach } from '@/sync/spaceAccess';
 import { useMyRole } from './SpaceSharing';
@@ -467,6 +468,8 @@ export function SpaceAccountsScreen() {
             )}
             {/* #212: the type is this space's own fact; changing re-reviews THIS space only (#284: readers don't) */}
             {info.link && info.account && !readOnly && <AccountTypeRow account={info.account} link={info.link} />}
+            {/* #780: only where this space reads the account as something owed */}
+            {info.account && isLiability(info.type) && <LoanFactsCard account={info.account} testId="space-account-loan" />}
             <div className="overflow-hidden rounded-card border border-line bg-surface">
               {infoFacts(t, lang, info, mySub, infoNewestTx).map(([label, value]) => (
                 <div key={label} className="flex items-center justify-between gap-3 border-b border-line-2 px-4 py-3 text-[13px] last:border-0">

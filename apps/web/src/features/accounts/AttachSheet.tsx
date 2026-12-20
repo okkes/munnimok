@@ -28,6 +28,7 @@ import { deleteFeedAccount, othersHoldFeed } from './feedGateway';
 import { AccountConnections } from './AccountConnections';
 import { connectorsAvailable } from '@/application/connections';
 import { SameAccountNote } from './SameAccountAsk';
+import { LoanFactsCard } from '@/features/debts/LoanFactsCard';
 
 interface ImportBatchView {
   id: string;
@@ -344,6 +345,7 @@ export function AttachSheet({
         <span className="text-ink-4">{t('acct.newestTx')}</span>
         <span className="font-mono text-ink-2">{newestTx ?? '—'}</span>
       </div>
+      <LoanFactsCard account={account} testId="attach-loan" className="mb-3" />
       {holds && canEdit && <SameAccountNote questions={sameQuestions} accountId={account.id} onLeave={() => onOpenChange(false)} />}
       <MergeRows account={account} holds={holds && canEdit} accounts={accounts} onLeave={() => onOpenChange(false)} />
       <p className="pb-2 text-[13px] text-ink-3">{t('acct.attachedSpaces')}</p>

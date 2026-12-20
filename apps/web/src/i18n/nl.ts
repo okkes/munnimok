@@ -2187,6 +2187,8 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'debts.remainingOf': 'van oorspronkelijk {amount}',
   'debts.apr': 'Rente % / jaar',
   'debts.aprShort': 'rente',
+  'debts.interest': 'Rente',
+  'debts.aprValue': '{pct}% / jaar',
   'debts.payment': 'Aflossingsbedrag',
   'debts.rhythm': 'Aflossing',
   'debts.everyFlexible': 'Flexibel',

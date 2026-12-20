@@ -20,7 +20,8 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { HeroCard, ProgressBar } from '@/ui/primitives';
 import { TxRow } from '@/ui/TxRow';
-import { LoanTile, paymentLabelKey } from './DebtsScreen';
+import { LoanTile } from './DebtsScreen';
+import { paymentLabelKey } from './loanFacts';
 import { LoanMatchSheet } from './LoanMatchSheet';
 import { OthersLoanNote, useLoanWritable } from './sharedLoan';
 

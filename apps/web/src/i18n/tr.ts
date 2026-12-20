@@ -2187,6 +2187,8 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'debts.remainingOf': 'başlangıçtaki {amount} borçtan',
   'debts.apr': 'Faiz % / yıl',
   'debts.aprShort': 'faiz',
+  'debts.interest': 'Faiz',
+  'debts.aprValue': 'yılda %{pct}',
   'debts.payment': 'Ödeme tutarı',
   'debts.rhythm': 'Geri ödeme',
   'debts.everyFlexible': 'Esnek',

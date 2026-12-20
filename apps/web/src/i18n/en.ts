@@ -2185,6 +2185,8 @@ export const en = {
   'debts.remainingOf': 'of {amount} originally',
   'debts.apr': 'Interest % / year',
   'debts.aprShort': 'interest',
+  'debts.interest': 'Interest',
+  'debts.aprValue': '{pct}% / year',
   'debts.payment': 'Payment amount',
   'debts.rhythm': 'Repayment',
   'debts.everyFlexible': 'Flexible',

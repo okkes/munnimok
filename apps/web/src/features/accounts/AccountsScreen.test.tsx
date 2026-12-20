@@ -1007,6 +1007,43 @@ describe('AccountsScreen (demo identity)', () => {
     expect([shown('acctedit-apr'), shown('acctedit-original'), shown('acctedit-payment'), shown('acctedit-payday')]).toEqual(['7.4', '5000.00', '123.45', '24']);
   }, 15_000);
 
+  it('#780: a fetched loan says its terms in its own sheet on All accounts; an account without any shows no such group', async () => {
+    const first = renderApp('/accounts');
+    await screen.findByTestId('accounts-space-head-demo_space');
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('feed-loan'), { trackOutbox: false });
+    const terms = { interestPctYear: 7.4, originalCents: 500_000, paymentCents: 12_345, paymentDay: 24 };
+    await repo.upsert('account', 'feed-9', 'feed-loan', {
+      name: 'Loan 12345', type: 'loan', partyType: 'loan', source: 'connector', provider: 'ing-nl', currency: 'EUR', balanceCents: -450_000, ...terms, paymentEvery: 'month', bankTerms: terms,
+    });
+    await repo.upsert('accountLink', 'demo_space', 'link-loan', { feedSpaceId: 'feed-9', accountId: 'feed-loan', type: 'loan' });
+    await repo.upsert('account', 'feed-9', 'feed-plain', { name: 'Everyday', type: 'checking', source: 'connector', provider: 'ing-nl', currency: 'EUR', balanceCents: 100 });
+    await repo.upsert('accountLink', 'demo_space', 'link-plain', { feedSpaceId: 'feed-9', accountId: 'feed-plain', type: 'checking' });
+    db.close();
+    first.unmount();
+
+    const second = renderApp('/accounts');
+    fireEvent.click(await screen.findByTestId('account-row-feed-loan'));
+    const said = (key: string) => screen.getByTestId(`attach-loan-${key}`).textContent;
+    await screen.findByTestId('attach-loan');
+    expect([said('original'), said('interest'), said('payment'), said('day')]).toEqual([
+      'Original amount€5,000.00',
+      'Interest7.4% / year',
+      'Payment amount€123.45 / month',
+      'Due day24',
+    ]);
+    second.unmount();
+
+    renderApp('/accounts');
+    fireEvent.click(await screen.findByTestId('account-row-feed-plain'));
+    await screen.findByTestId('attach-newest-tx');
+    expect(screen.queryByTestId('attach-loan')).toBeNull();
+  }, 20_000);
+
   it('#445: an account whose connection is gone says so and offers the way back to the party', async () => {
     renderApp('/accounts');
     await openDemoCluster();
