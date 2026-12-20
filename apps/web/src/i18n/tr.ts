@@ -1821,6 +1821,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'trends.recEmpty': 'Bu grafiğe uyan yinelenen gider yok.',
   'trends.allExpenses': 'Tüm harcamalar',
   'trends.avgLine': 'Ortalama {amount}',
+  'trends.noSpend': 'Bu dönemlerde henüz harcama yok.',
   'trends.avgShort': 'ort. {amount}',
   'trends.thisPeriod': 'Bu dönem {amount}',
   'trends.netThisPeriod': 'Bu dönem net: {amount}',

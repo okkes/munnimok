@@ -15,7 +15,7 @@ function barInteraction(onSelect: ((index: number) => void) | undefined, index: 
 const barPaint = (hollow: boolean, color: string) =>
   hollow ? { fill: 'transparent', stroke: color, strokeWidth: 1.5 } : { fill: color, stroke: 'none', strokeWidth: 0 };
 
-const suffixed = (testId: string | undefined, suffix: string): string | undefined => (testId ? `${testId}-${suffix}` : undefined);
+const suffixed = (testId: string | undefined, suffix: string | undefined): string | undefined => (testId && suffix ? `${testId}-${suffix}` : undefined);
 
 /** text wears ink, never the series colour; the selected bar's number reads stronger */
 function ValueLabel({ x, y, text, selected }: Readonly<{ x: number; y: number; text: string; selected: boolean }>) {
@@ -42,6 +42,8 @@ interface BarProps {
   /** the paired downward bar's height (cash-flow view), if any */
   down?: number;
   hollow: boolean;
+  /** a period with nothing in it draws a mark on the baseline, so a chart without a bar still reads as one */
+  mark: boolean;
   selected: boolean;
   color: string;
   negativeColor: string;
@@ -51,10 +53,12 @@ interface BarProps {
   testId?: string;
 }
 
-function Bar({ x, barW, zeroY, h, down, hollow, selected, color, negativeColor, valueLabel, label, labelY, testId }: Readonly<BarProps>) {
+function Bar({ x, barW, zeroY, h, down, hollow, mark, selected, color, negativeColor, valueLabel, label, labelY, testId }: Readonly<BarProps>) {
+  const flat = h === 0 && !down;
   return (
     <>
-      {selected && (
+      {/* a ring around nothing reads as a stray pill: a flat period says it is picked with its mark */}
+      {selected && !flat && (
         <rect
           x={x - 2.5}
           y={zeroY - h - 2.5}
@@ -67,7 +71,11 @@ function Bar({ x, barW, zeroY, h, down, hollow, selected, color, negativeColor, 
           data-testid={suffixed(testId, 'selected')}
         />
       )}
-      <rect x={x} y={zeroY - h} width={barW} height={h} rx={3} {...barPaint(hollow, color)} />
+      {flat && (mark || selected) ? (
+        <rect x={x} y={zeroY - 2} width={barW} height={2} rx={1} fill={selected ? 'var(--m-ink-2)' : 'var(--m-line)'} data-testid={suffixed(testId, selected ? 'selected' : undefined)} />
+      ) : (
+        <rect x={x} y={zeroY - h} width={barW} height={h} rx={3} {...barPaint(hollow, color)} />
+      )}
       {down !== undefined && <rect x={x} y={zeroY + 1} width={barW} height={down} rx={3} fill={negativeColor} opacity={0.85} />}
       {valueLabel && <ValueLabel x={x + barW / 2} y={zeroY - h - 4} text={valueLabel} selected={selected} />}
       {label && (
@@ -131,6 +139,7 @@ export function Bars({
   const upScale = (maxUp > 0 ? zeroY / maxUp : 0) * headroom;
   const downScale = maxDown > 0 ? (height - zeroY) / maxDown : 0;
   const barHeight = (value: number, scale: number) => Math.max(value > 0 ? 2 : 0, value * scale);
+  const empty = values.every((value) => value <= 0) && (negativeValues ?? []).every((value) => value <= 0);
 
   return (
     <svg
@@ -157,6 +166,7 @@ export function Bars({
               h={barHeight(value, upScale)}
               down={negativeValues ? barHeight(negativeValues[i], downScale) : undefined}
               hollow={hollowLast && i === n - 1}
+              mark={empty}
               selected={selectedIndex === i}
               color={color}
               negativeColor={negativeColor}

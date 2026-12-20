@@ -2,7 +2,11 @@
 import 'fake-indexeddb/auto';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { renderApp } from '@/test/harness';
+import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
+import { DexieBackend } from '@/db/backend';
+import { Repo } from '@/db/repo';
+import { MunniDB } from '@/db/schema';
+import { HlcClock } from '@/sync/hlc';
 
 // lean demo: checking €3,420.55 + savings €8,150.00
 describe('Home balance band (demo identity)', () => {
@@ -72,6 +76,20 @@ describe('Home balance band (demo identity)', () => {
     fireEvent.click(block);
     await screen.findByTestId('screen-trends');
   }, 15_000);
+
+  it('#785: with nothing spent in any period the Trends block says so in one line, without the row of bars', async () => {
+    const db = new MunniDB(USER_TEST_DB);
+    await db.meta.put({ key: 'activeSpaceId', value: 's-empty' });
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-empty'), { trackOutbox: false });
+    await repo.upsert('space', 's-empty', 's-empty', { name: 'Household', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    db.close();
+
+    renderAppAsUser('/home', { spaces: [{ id: 's-empty', name: 'Household', kind: 'shared', role: 'owner' }] });
+    const block = await screen.findByTestId('home-trends', {}, { timeout: 8000 });
+    expect(screen.getByTestId('home-trends-none').textContent).toBe('Nothing spent in these periods yet.');
+    expect(block.querySelectorAll('svg rect')).toHaveLength(0);
+    expect(block.textContent).not.toContain('avg');
+  }, 20_000);
 
   it('Explore is a first-class block: it appears in Customize Home like any other (#121 v2)', async () => {
     renderApp('/home/customize');

@@ -1819,6 +1819,7 @@ export const en = {
   'trends.recEmpty': 'No recurring cost fits this graph.',
   'trends.allExpenses': 'All expenses',
   'trends.avgLine': 'Average {amount}',
+  'trends.noSpend': 'Nothing spent in these periods yet.',
   'trends.avgShort': 'avg {amount}',
   'trends.thisPeriod': 'This period {amount}',
   'trends.netThisPeriod': 'Net this period: {amount}',

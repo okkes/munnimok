@@ -123,6 +123,7 @@ export function SpendingCard({
   const ids = useMemo(() => scopeIds(cats, graph.catIds), [cats, graph.catIds]);
   const values = useMemo(() => expenseSeries(txs, periods, ids, inSpace), [txs, periods, ids, inSpace]);
   const average = useMemo(() => finishedAverage(values), [values]);
+  const nothing = values.every((cents) => cents <= 0);
   const index = Math.min(selected, periods.length - 1);
   const period = periods[index];
   const isCurrent = index === periods.length - 1;
@@ -178,10 +179,17 @@ export function SpendingCard({
               ariaLabels={values.map((cents, i) => periodAria(i, cents))}
               color={graph.color}
               hollowLast
+              // a chart with no bar keeps a low strip: the full height would be a blank the size of a chart
+              height={nothing ? 36 : undefined}
               average={average}
               selectedIndex={index}
               onSelect={setSelected}
             />
+            {nothing && (
+              <p className="mt-1 text-center text-[12px] text-ink-4" data-testid={`trends-graph-empty-${graph.id}`}>
+                {t('trends.noSpend')}
+              </p>
+            )}
             <div className="mt-2 flex items-baseline justify-between gap-3 text-[11px] text-ink-4">
               <span>{t('trends.avgLine', { amount: fmt(average) })}</span>
               <span className="text-right" data-testid={currentTestId}>

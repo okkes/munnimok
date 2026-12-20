@@ -1821,6 +1821,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'trends.recEmpty': 'Geen terugkerende kosten passen bij deze grafiek.',
   'trends.allExpenses': 'Alle uitgaven',
   'trends.avgLine': 'Gemiddeld {amount}',
+  'trends.noSpend': 'Nog niets uitgegeven in deze periodes.',
   'trends.avgShort': 'gem. {amount}',
   'trends.thisPeriod': 'Deze periode {amount}',
   'trends.netThisPeriod': 'Netto deze periode: {amount}',
