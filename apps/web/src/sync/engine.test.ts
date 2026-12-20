@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { HlcClock, encodeHlc } from './hlc';
-import { SKIPPED_KINDS_KEY } from './skippedKinds';
+import { SCOPES_RETAKEN_KEY, SKIPPED_KINDS_KEY } from './skippedKinds';
 import { applyOp } from './merge';
 import type { Op, SyncEnvelope } from './merge';
 import type { PullResult, PushResult, SnapshotPage, SpaceHead, SyncBackend } from './backend';
@@ -1289,6 +1289,34 @@ describe('SyncEngine', () => {
       expect(await b.db.eventSpaces.count()).toBe(0);
       expect(useEvicted.getState().evicted).toBeNull();
       expect((await b.db.spaces.get('s1'))?.name).toBe('Home');
+    });
+
+    it('a device whose older build skipped part of a scope takes its events from their start, once', async () => {
+      let wa = 1_000_000;
+      const owner = device('retakeOwner', () => ++wa, server);
+      dbs.push(owner.db);
+      await space(owner.repo, 's1');
+      await eventIn(owner.repo, 's1');
+      await owner.engine.syncAll();
+      let wb = 2_000_000;
+      const b = device('retakeLate', () => ++wb, server);
+      dbs.push(b.db);
+      await b.engine.syncAll();
+      const linkId = eventSpaceId('trip', 's1');
+      // as that build left it: the link never laid down, the cursor past it, and no mark of this pass
+      await b.storeBackend.deleteRow('eventSpace', linkId);
+      await b.storeBackend.metaDelete(SCOPES_RETAKEN_KEY);
+      const head = (await b.storeBackend.metaGet(cursorKey(SCOPE)))?.value;
+
+      await b.engine.syncAll();
+      expect((await b.db.eventSpaces.get(linkId))?.linkedSpaceId).toBe('s1');
+      expect((await b.storeBackend.metaGet(cursorKey(SCOPE)))?.value).toBe(head);
+      expect((await b.storeBackend.metaGet(SCOPES_RETAKEN_KEY))?.value).toBe(1);
+
+      // once: a scope is not read whole again on every round
+      const pulls = server.pullCalls;
+      await b.engine.syncAll();
+      expect(server.pullCalls).toBe(pulls);
     });
 
     it('purging a scope clears all five of its tables and its history', async () => {

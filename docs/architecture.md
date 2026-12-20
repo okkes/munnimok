@@ -146,7 +146,9 @@ sequenceDiagram
   request that names none or one below the server's minimum — the app
   shows its update screen. Rows of a kind a build does not know are
   skipped; the device keeps which kinds it skipped where, and a build that
-  knows one pulls those spaces from their start once.
+  knows one pulls those spaces from their start once. A build older than
+  that record kept none, so every device also takes the scopes of its
+  events from their start one time (`retakeScopesOnce`).
 
 ## 4. Two people, one shared space
 

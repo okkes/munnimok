@@ -17,8 +17,9 @@ import { followFeedAttention } from './feedAttention';
 import { noteUnsavedUndone } from './spaceAccess';
 import type { SpaceAccess } from './spaceAccess';
 import { parkedKey, purgeSpaceData, undoKey } from './purge';
+import { isScopeShaped } from '@/domain/eventIds';
 import { heldScopeIds, scopesLast } from './scopes';
-import { reopenSkippedSpaces } from './skippedKinds';
+import { reopenSkippedSpaces, retakeScopesOnce } from './skippedKinds';
 
 /** answers that mean "not now", never "broken": the server's pause and the gateway's own errors */
 export const TRANSIENT_STATUSES: ReadonlySet<number> = new Set([429, 502, 503, 504]);
@@ -321,6 +322,7 @@ export class SyncEngine {
       const serverSpaces = heads.map((h) => h.spaceId);
       const headOf = new Map(heads.map((h) => [h.spaceId, h.latestSeq]));
       const spaceRows = new Set((await this.store.allRows('space')).map((s) => s.id));
+      await retakeScopesOnce(this.store, serverSpaces.filter((id) => isScopeShaped(id) && !spaceRows.has(id)));
       const spaceIds = scopesLast([...new Set([...spaces.map((s) => s.id), ...outboxSpaces, ...serverSpaces])], spaceRows);
       round.setAttribute('sync.spaces', spaceIds.length);
       const firstError = await this.syncEach(spaceIds, new Set(serverSpaces), headOf, round);
