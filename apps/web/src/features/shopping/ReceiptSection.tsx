@@ -28,7 +28,7 @@ import { ReceiptItems, filedLines } from './ReceiptItems';
 import { DuplicateNote, OfferedTwinNote, useDuplicateKeeper } from './ReceiptDuplicate';
 import { markFreshPhoto, receiptPhotoCleanup } from './receiptAi';
 import { ReceiptPickSheet, ReceiptProposalCard } from './ReceiptPickSheet';
-import { applyPick, attachedElsewhere, candidatesFor, describeTxFor, dropAttached, suggestionsFor } from './receiptPick';
+import { applyPick, attachedElsewhere, candidatesFor, describeTxFor, dropAttached, itemCount, suggestionsFor } from './receiptPick';
 import { useFileByReceipt } from './useFileByReceipt';
 
 // the ranking lives in receiptPick.ts so the review's helpers share it without importing this component
@@ -62,7 +62,7 @@ function AttachedReceiptCard({
   const { t, lang } = useLang();
   const photo = receipt.source === 'photo';
   const who = photo ? t('receipt.sourcePhoto') : (receipt.merchant ?? partyName(receipt.source));
-  const items = receipt.items?.length ? ` · ${receipt.items.length} ${t('receipt.items')}` : '';
+  const items = receipt.items?.length ? ` · ${itemCount(receipt.items.length, t)}` : '';
   const pictures = useReceiptFiles(receiptImageIds(receipt)) ?? NO_PICTURES;
   const picture = pictures[0];
   const own = receipt.currency ?? currency;
@@ -296,6 +296,8 @@ export function ReceiptSection({
         selectedId={receipt?.id ?? null}
         attachedId={receipt?.id ?? null}
         showNone={receipt !== null}
+        noneLabel={t('review.receiptNoneOption')}
+        jumpDate={tx.date}
         currency={tx.currency}
         attachedTo={elsewhere}
         describeTx={describeTx}

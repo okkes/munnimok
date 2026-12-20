@@ -54,8 +54,16 @@ async function openFirstTx(): Promise<string> {
   return row.getAttribute('data-testid')!.slice('tx-row-'.length);
 }
 
+/** #542: with receipts to pick from, the camera and the upload wait behind New receipt */
+async function openNewReceipt(prefix = 'receipt-pick'): Promise<void> {
+  await screen.findByTestId(`${prefix}-sheet`);
+  const door = screen.queryByTestId(`${prefix}-new`);
+  if (door?.getAttribute('aria-expanded') === 'false') fireEvent.click(door);
+}
+
 async function attachPhoto(): Promise<HTMLElement> {
   fireEvent.click(screen.getByTestId('receipt-empty'));
+  await openNewReceipt();
   const file = new File(['x'], 'bon.jpg', { type: 'image/jpeg' });
   fireEvent.change(await screen.findByTestId('receipt-file'), { target: { files: [file] } });
   fireEvent.click(await screen.findByTestId('receipt-shots-done'));
@@ -247,6 +255,7 @@ describe('Receipts (demo identity)', () => {
 
       receiptAi.setReceiptAutoRead(true);
       fireEvent.click(screen.getByTestId('receipt-change'));
+      await openNewReceipt();
       // #722: a long receipt in two parts, read once with both — other pictures than the first (#726: the same is kept once)
       vi.mocked(downscaleImage).mockImplementation(async (file) => stored((file as File).name));
       const file = new File(['y'], 'bon2.jpg', { type: 'image/jpeg' });
@@ -627,7 +636,7 @@ describe('Receipts (demo identity)', () => {
     }
   });
 
-  it('the review card takes pictures too (#542, #722): its receipt row is always there, the pictures kept attach at once and the row names it, eye and all', async () => {
+  it('the review card takes pictures too (#542, #722): its receipt row is always there, the pictures kept attach at once and the row names and shows it', async () => {
     await openFirstTx();
     const { db, repo } = await demoRepo();
     await repo.upsert('transaction', 'demo_space', 'rv-photo', { accountId: 'demo_main', date: '2020-01-02', amountCents: -1234, currency: 'EUR', merchant: 'Corner Bakery', catId: 'groceries', needsReview: 1 });
@@ -655,7 +664,9 @@ describe('Receipts (demo identity)', () => {
     expect(done.textContent).toBe('Keep receipt');
     fireEvent.click(done);
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('Corner Bakery'), { timeout: 5000 });
-    expect(screen.getByTestId('review-receipt-look')).toBeTruthy();
+    // #786: the row with a receipt on it shows that receipt, with the way to another one
+    fireEvent.click(screen.getByTestId('review-receipt-row'));
+    expect(await screen.findByTestId('review-receipt-look-change')).toBeTruthy();
     const { db: check } = await demoRepo();
     await waitFor(async () => {
       const link = (await check.receiptLinks.toArray()).find((l) => l.txId === 'rv-photo');
@@ -701,6 +712,7 @@ describe('Receipts (demo identity)', () => {
     expect(context.textContent).toContain('1/3');
     await screen.findByTestId('receipt-queue-accept', {}, { timeout: 5000 });
     fireEvent.click(await screen.findByTestId(`receipt-queue-pick-${FIT_B}`, {}, { timeout: 5000 }));
+    fireEvent.click(screen.getByTestId(`receipt-queue-pick-${FIT_B}-view`));
     fireEvent.click(await screen.findByTestId('receipt-queue-peek-attach'));
     await waitFor(() => expect(screen.getByTestId('receipt-queue-context').textContent).toContain('2/3'), { timeout: 5000 });
     fireEvent.click(await screen.findByTestId('receipt-queue-accept', {}, { timeout: 5000 }));
@@ -817,7 +829,7 @@ describe('Receipts (demo identity)', () => {
     db.close();
     const card = await screen.findByTestId(`receipt-proposal-${linkId}`, {}, { timeout: 5000 });
     expect(screen.getByTestId(`receipt-proposal-open-${linkId}`).textContent).toContain('Receipt to check');
-    expect(screen.getByTestId(`receipt-proposal-open-${linkId}`).textContent).toContain('1 items');
+    expect(screen.getByTestId(`receipt-proposal-open-${linkId}`).textContent).toContain('1 item');
     // the transaction row waits for the transactions' own live query (a separate subscription that may land a beat later under load)
     const txRow = await screen.findByTestId(`receipt-proposal-tx-${linkId}`, {}, { timeout: 5000 });
     expect(txRow.textContent).toContain('Albert Heijn 1842');
@@ -851,67 +863,123 @@ describe('Receipts (demo identity)', () => {
     await waitFor(() => expect(screen.getByTestId('receipt-candidate-count').textContent).toBe('2'), { timeout: 5000 });
   }
 
-  it('a row opens its receipt over the list without losing the flow (#496): the row is lit while the look is open, the search stays, Attach this one picks it', async () => {
+  it('the chosen row opens its receipt over the list without losing the flow (#496): the row is lit while the look is open, the search stays, Attach this one picks it', async () => {
     await openFirstTx();
     await seedTwoShopReceipts();
     fireEvent.click(screen.getByTestId('receipt-empty'));
     await screen.findByTestId('receipt-pick-sheet');
     fireEvent.change(screen.getByTestId('receipt-pick-search'), { target: { value: 'amazon' } });
-    fireEvent.click(screen.getByTestId(`receipt-pick-all-${AMAZON}`));
+    expect(screen.queryByTestId(`receipt-pick-${AMAZON}-view`)).toBeNull();
+    fireEvent.click(screen.getByTestId(`receipt-pick-${AMAZON}`));
+    fireEvent.click(screen.getByTestId(`receipt-pick-${AMAZON}-view`));
     await screen.findByTestId('receipt-pick-peek-items');
     expect(screen.getByTestId('receipt-pick-peek-head').textContent).toContain('Amazon.nl');
     expect(screen.getByTestId('receipt-pick-peek-items').textContent).toContain('USB-C kabel');
     expect(screen.getByTestId('receipt-pick-peek-view-total').textContent).toMatch(/€[1-9]/);
-    expect(screen.getByTestId(`receipt-pick-all-${AMAZON}-row`).getAttribute('data-peeked')).toBe('1');
+    expect(screen.getByTestId(`receipt-pick-${AMAZON}-row`).getAttribute('data-peeked')).toBe('1');
     fireEvent.keyDown(window, { key: 'Escape' });
-    await waitFor(() => expect(screen.getByTestId(`receipt-pick-all-${AMAZON}-row`).getAttribute('data-peeked')).toBeNull());
+    await waitFor(() => expect(screen.getByTestId(`receipt-pick-${AMAZON}-row`).getAttribute('data-peeked')).toBeNull());
     expect((screen.getByTestId('receipt-pick-search') as HTMLInputElement).value).toBe('amazon');
-    expect(screen.queryByTestId(`receipt-pick-all-${COOLBLUE}`)).toBeNull();
-    fireEvent.click(screen.getByTestId(`receipt-pick-all-${AMAZON}`));
+    expect(screen.queryByTestId(`receipt-pick-${COOLBLUE}`)).toBeNull();
+    fireEvent.click(screen.getByTestId(`receipt-pick-${AMAZON}-view`));
     fireEvent.click(await screen.findByTestId('receipt-pick-peek-attach'));
     const card = await screen.findByTestId('receipt-card', {}, { timeout: 5000 });
     expect(card.textContent).toContain('Amazon.nl');
   }, 20_000);
 
-  it('the attach sheet (#542): the search and the parties’ chips first, over the suggestions, the capture rungs and every receipt; a pick from the whole list attaches it', async () => {
+  it('the attach sheet (#542): the search and the parties’ chips stay on top, a new receipt opens over the suggestions, and the button at the foot attaches the chosen row', async () => {
     await openFirstTx();
     await seedTwoShopReceipts();
     fireEvent.click(screen.getByTestId('receipt-empty'));
     await screen.findByTestId('receipt-pick-sheet');
     expect(screen.queryByTestId('receipt-pick-none')).toBeNull();
-    const order = ['receipt-pick-search', 'receipt-pick-parties', 'receipt-pick-list', 'receipt-upload', 'receipt-pick-all-list'].map((id) => screen.getByTestId(id));
+    // the camera and the upload wait behind New receipt
+    expect(screen.queryByTestId('receipt-upload')).toBeNull();
+    fireEvent.click(screen.getByTestId('receipt-pick-new'));
+    const order = ['receipt-pick-search', 'receipt-pick-parties', 'receipt-upload', 'receipt-pick-list', 'receipt-pick-count', 'receipt-pick-confirm'].map((id) => screen.getByTestId(id));
     for (let i = 1; i < order.length; i++) expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(screen.getByTestId('receipt-pick-new'));
+    expect(screen.queryByTestId('receipt-upload')).toBeNull();
+    // both fit: each is a suggestion and none stands a second time below
     expect(screen.getByTestId('receipt-pick-list').textContent).toContain('Amazon.nl');
-    expect(screen.getByTestId('receipt-pick-all-list').textContent).toContain('Coolblue');
+    expect(screen.getByTestId('receipt-pick-list').textContent).toContain('Coolblue');
+    expect(screen.queryByTestId('receipt-pick-all-list')).toBeNull();
+    expect(screen.getByTestId('receipt-pick-count').textContent).toBe('2 in library');
+    expect((screen.getByTestId('receipt-pick-confirm') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByTestId('receipt-pick-party-coolblue'));
-    expect(screen.queryByTestId(`receipt-pick-all-${AMAZON}`)).toBeNull();
     expect(screen.queryByTestId(`receipt-pick-${AMAZON}`)).toBeNull();
     fireEvent.change(screen.getByTestId('receipt-pick-search'), { target: { value: '57,98' } });
-    fireEvent.click(screen.getByTestId(`receipt-pick-all-${COOLBLUE}`));
-    fireEvent.click(await screen.findByTestId('receipt-pick-peek-attach'));
+    fireEvent.click(screen.getByTestId(`receipt-pick-${COOLBLUE}`));
+    fireEvent.click(screen.getByTestId('receipt-pick-confirm'));
     const card = await screen.findByTestId('receipt-card', {}, { timeout: 5000 });
     expect(card.textContent).toContain('Coolblue');
     expect(card.textContent).toMatch(/€[1-9]/);
   }, 20_000);
+
+  it('a jump to the payment’s day (#542): a long library is laid out a hundred at a time, and one tap brings the list to the receipts of around then', async () => {
+    const txId = await openFirstTx();
+    const { db, repo } = await demoRepo();
+    const paid = (await repo.store.get('transaction', txId))!.date.slice(0, 10);
+    const day = (offset: number) => new Date(Date.parse(`${paid}T12:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
+    // amounts far from any payment's, so which three are suggested does not move the days around
+    for (let i = 1; i <= 110; i++) await seedShopReceipt(repo, 'demo_conn_amz', 'amazon-nl', `rcp2:amazon-nl:demo_conn_amz:n${i}`, { date: day(i), totalCents: 900_000 + i, merchant: `Later shop ${i}` });
+    for (let i = 0; i < 8; i++) await seedShopReceipt(repo, 'demo_conn_amz', 'amazon-nl', `rcp2:amazon-nl:demo_conn_amz:o${i}`, { date: day(-i), totalCents: 800_000 + i, merchant: `Earlier shop ${i}` });
+    db.close();
+    await waitFor(() => expect(screen.getByTestId('receipt-candidate-count').textContent).toBe('3'), { timeout: 8000 });
+    fireEvent.click(screen.getByTestId('receipt-empty'));
+    await screen.findByTestId('receipt-pick-sheet');
+    const list = () => screen.getByTestId('receipt-pick-all-list');
+    const shown = () => [...list().querySelectorAll('[data-testid$="-row"]')];
+    // the library is read apart from the suggestions: its last rows may land a moment after them
+    await waitFor(() => expect(screen.getByTestId('receipt-pick-count').textContent).toBe('118 in library'), { timeout: 8000 });
+    expect(shown()).toHaveLength(100);
+    expect(screen.queryByTestId('receipt-pick-newer')).toBeNull();
+    expect(screen.getByTestId('receipt-pick-older')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('receipt-pick-jump'));
+    const lit = await waitFor(() => {
+      const row = list().querySelector('[data-peeked="1"]');
+      expect(row).toBeTruthy();
+      return row!;
+    });
+    // the first receipt of that day or before it, with newer ones still above it
+    expect(lit.textContent).toContain('Earlier shop');
+    const at = shown().indexOf(lit);
+    expect(at).toBe(2);
+    expect(shown()[at - 1].textContent).toContain('Later shop');
+    expect(screen.queryByTestId('receipt-pick-older')).toBeNull();
+    const before = shown().length;
+    // the way back up comes a hundred at a time too
+    fireEvent.click(screen.getByTestId('receipt-pick-newer'));
+    expect(shown()).toHaveLength(before + 100);
+    fireEvent.click(screen.getByTestId('receipt-pick-newer'));
+    expect(shown()).toHaveLength(115);
+    expect(screen.queryByTestId('receipt-pick-newer')).toBeNull();
+    // a search starts from the top of what it finds
+    fireEvent.change(screen.getByTestId('receipt-pick-search'), { target: { value: 'Later shop 11' } });
+    expect(shown().length).toBeLessThan(5);
+    expect(screen.getByTestId('receipt-pick-count').textContent).toMatch(/of 118$/);
+  }, 40_000);
 
   it('Change (#496): the attached receipt leads with one more beside it and offers no second attach; a swap or No receipt lets it go for good — never suggested to this transaction again', async () => {
     const txId = await openFirstTx();
     await seedTwoShopReceipts();
     fireEvent.click(screen.getByTestId('receipt-empty'));
     fireEvent.click(await screen.findByTestId(`receipt-pick-${AMAZON}`));
-    fireEvent.click(await screen.findByTestId('receipt-pick-peek-attach'));
+    fireEvent.click(screen.getByTestId('receipt-pick-confirm'));
     await waitFor(() => expect(screen.getByTestId('receipt-card').textContent).toContain('Amazon.nl'), { timeout: 5000 });
 
     fireEvent.click(screen.getByTestId('receipt-change'));
     await waitFor(() => expect(screen.getByTestId(`receipt-pick-${AMAZON}`).getAttribute('aria-pressed')).toBe('true'));
     expect(screen.getByTestId('receipt-pick-list').querySelectorAll('[data-testid$="-row"]')).toHaveLength(2);
-    expect(screen.getByTestId('receipt-pick-none')).toBeTruthy();
-    fireEvent.click(screen.getByTestId(`receipt-pick-${AMAZON}`));
+    expect(screen.getByTestId('receipt-pick-none').textContent).toBe('No receipt');
+    expect((screen.getByTestId('receipt-pick-confirm') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId(`receipt-pick-${AMAZON}-view`));
     await waitFor(() => expect(screen.getByTestId('receipt-pick-peek-head').textContent).toContain('Amazon.nl'));
     expect(screen.queryByTestId('receipt-pick-peek-attach')).toBeNull();
     fireEvent.keyDown(window, { key: 'Escape' });
     fireEvent.click(screen.getByTestId(`receipt-pick-${COOLBLUE}`));
-    fireEvent.click(await screen.findByTestId('receipt-pick-peek-attach'));
+    fireEvent.click(screen.getByTestId('receipt-pick-confirm'));
     await waitFor(() => expect(screen.getByTestId('receipt-card').textContent).toContain('Coolblue'), { timeout: 5000 });
 
     const { db } = await demoRepo();
@@ -957,7 +1025,7 @@ describe('Receipts (demo identity)', () => {
     renderApp('/transactions/pay1');
     fireEvent.click(await screen.findByTestId('receipt-empty', {}, { timeout: 5000 }));
     fireEvent.click(await screen.findByTestId(`receipt-pick-${BOL}`));
-    fireEvent.click(await screen.findByTestId('receipt-pick-peek-attach'));
+    fireEvent.click(screen.getByTestId('receipt-pick-confirm'));
     await waitFor(() => expect(screen.getByTestId('receipt-card').textContent).toContain('bol.com'), { timeout: 5000 });
 
     cleanup();
@@ -970,7 +1038,7 @@ describe('Receipts (demo identity)', () => {
     expect(note.textContent).toContain('bol.com');
     expect(note.textContent).toMatch(/€[1-9]/);
     fireEvent.click(screen.getByTestId(`receipt-pick-all-${BOL}`));
-    fireEvent.click(await screen.findByTestId('receipt-pick-peek-attach'));
+    fireEvent.click(screen.getByTestId('receipt-pick-confirm'));
     await waitFor(() => expect(screen.getByTestId('receipt-card').textContent).toContain('bol.com'), { timeout: 5000 });
 
     const { db } = await demoRepo();
@@ -1543,6 +1611,7 @@ describe('Receipts (demo identity)', () => {
     const other = { id: 'dm6' };
     void router.navigate({ to: '/transactions/$txId', params: { txId: other.id } });
     fireEvent.click(await screen.findByTestId('receipt-empty'));
+    await openNewReceipt();
     fireEvent.change(await screen.findByTestId('receipt-file'), { target: { files: [new File(['x'], 'bon.jpg', { type: 'image/jpeg' })] } });
     fireEvent.click(await screen.findByTestId('receipt-shots-done'));
 
@@ -1832,7 +1901,7 @@ describe('A receipt’s lines', () => {
     cleanup();
     renderApp('/transactions/pay-lines');
     fireEvent.click(await screen.findByTestId('receipt-change', {}, { timeout: 5000 }));
-    fireEvent.click(await screen.findByTestId(`receipt-pick-${RCP}`));
+    fireEvent.click(await screen.findByTestId(`receipt-pick-${RCP}-view`));
     await waitFor(() => expect(screen.getByTestId('receipt-pick-peek-item-cat-0').textContent).toBe('Eating out › Treats'));
     expect(screen.getByTestId('receipt-pick-peek-item-cat-1').textContent).toBe('Groceries › Vegetables');
 

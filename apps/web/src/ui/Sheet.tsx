@@ -327,6 +327,10 @@ interface SheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title?: string;
+  /** #542: one small control beside the title; a tap on it never starts the sheet's drag */
+  titleAction?: ReactNode;
+  /** #542: stays above the scroll area (a search over a long list); pinned like the footer, never sticky */
+  header?: ReactNode;
   children: ReactNode;
   /** named height — use this for every new sheet */
   size?: SheetSize;
@@ -377,6 +381,8 @@ interface DesktopDialogProps {
   isLocked: boolean;
   fixedHeight: number | undefined;
   title?: string;
+  titleAction?: ReactNode;
+  header?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
@@ -388,7 +394,7 @@ interface DesktopDialogProps {
   onDismiss: () => void;
 }
 
-function DesktopDialog({ id, zIndex, open, isLocked, fixedHeight, title, children, footer, wide, fitWindow, steady, full, onDismiss }: Readonly<DesktopDialogProps>) {
+function DesktopDialog({ id, zIndex, open, isLocked, fixedHeight, title, titleAction, header, children, footer, wide, fitWindow, steady, full, onDismiss }: Readonly<DesktopDialogProps>) {
   const [phase, setPhase] = useState<'closed' | 'hidden' | 'open'>('closed');
   const [origin, setOrigin] = useState<Point | null>(null);
   // the origin is taken in the render that opens the dialog: taken an effect later, the first frame stood on the
@@ -475,7 +481,13 @@ function DesktopDialog({ id, zIndex, open, isLocked, fixedHeight, title, childre
             minHeight: fixedHeight === undefined ? undefined : Math.round(fixedHeight * 0.6),
           }}
         >
-          {title && <div className="m-h3 shrink-0 px-5 pt-5 pb-1 text-ink">{title}</div>}
+          {title && (
+            <div className="flex shrink-0 items-center gap-3 px-5 pt-5 pb-1">
+              <div className="m-h3 min-w-0 flex-1 text-ink">{title}</div>
+              {titleAction}
+            </div>
+          )}
+          {header && <div className="shrink-0 px-5 pt-2 pb-1">{header}</div>}
           {/* flex-auto, not flex-1: basis 0% collapses an auto-height body in WebKit, as on the mobile sheet on iOS */}
           {/* #290: the browser's native focus scroll reveals hidden fields here; scroll-padding gives them air */}
           <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-5 pt-2 pb-5 [scroll-padding-block:16px]">{children}</div>
@@ -489,7 +501,7 @@ function DesktopDialog({ id, zIndex, open, isLocked, fixedHeight, title, childre
 
 // the one shared bottom sheet; never build inline overlays
 // react-modal-sheet replaced vaul: its gesture capture cancelled inputs mid-typing
-export function Sheet({ open, onOpenChange, title, children, size, height, footer, dirty, busyNote, wide, fitWindow, steady, dragLock }: Readonly<SheetProps>) {
+export function Sheet({ open, onOpenChange, title, titleAction, header, children, size, height, footer, dirty, busyNote, wide, fitWindow, steady, dragLock }: Readonly<SheetProps>) {
   const { t } = useLang();
   const full = size === 'full';
   const fillsPhone = full || size === 'long';
@@ -647,7 +659,7 @@ export function Sheet({ open, onOpenChange, title, children, size, height, foote
   if (panel) {
     return (
       <>
-        <DesktopDialog id={id} zIndex={zIndex} open={open} isLocked={isLocked} fixedHeight={fixedHeight} title={title} footer={footer} wide={wide} fitWindow={fitWindow} steady={steady} full={full} onDismiss={requestDismiss}>
+        <DesktopDialog id={id} zIndex={zIndex} open={open} isLocked={isLocked} fixedHeight={fixedHeight} title={title} titleAction={titleAction} header={header} footer={footer} wide={wide} fitWindow={fitWindow} steady={steady} full={full} onDismiss={requestDismiss}>
           {busyBanner}
           {children}
         </DesktopDialog>
@@ -739,8 +751,14 @@ export function Sheet({ open, onOpenChange, title, children, size, height, foote
         >
           <ModalSheet.Header className="shrink-0 cursor-grab pt-2.5 pb-1">
             <div className="mx-auto h-1.5 w-10 rounded-full bg-line" />
-            {title && <div className="m-h3 px-5 pt-3 pb-1 text-ink">{title}</div>}
+            {title && (
+              <div className="flex items-center gap-3 px-5 pt-3 pb-1">
+                <div className="m-h3 min-w-0 flex-1 text-ink">{title}</div>
+                {titleAction && <div data-sheet-no-drag>{titleAction}</div>}
+              </div>
+            )}
           </ModalSheet.Header>
+          {header && <div className="shrink-0 px-5 pt-1 pb-2">{header}</div>}
           {/* bottom padding lives inside the scroller: the lib writes its keyboard inset onto the scroller's own style */}
           {/* flex-auto: same WebKit rule; swaps the lib's `height: 100%` (indefinite in a WebKit flex parent) for flex sizing */}
           <ModalSheet.Content

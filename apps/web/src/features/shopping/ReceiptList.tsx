@@ -7,7 +7,7 @@ import { Icon } from '@/ui/Icon';
 import { Chip } from '@/ui/primitives';
 import { SearchField } from '@/ui/SearchField';
 import type { ReceiptRow } from '@/db/types';
-import { receiptFilter, receiptParties } from './receiptPick';
+import { itemCount, receiptFilter, receiptParties } from './receiptPick';
 
 /** the source a photo carries; its chip reads "Scanned" */
 export const PHOTO_SOURCE = 'photo';
@@ -75,7 +75,7 @@ export function ReceiptList({
     const photo = receipt.source === PHOTO_SOURCE;
     const holders = txIds?.length ?? 0;
     const facts = [
-      receipt.items?.length ? `${receipt.items.length} ${t('receipt.items')}` : '',
+      receipt.items?.length ? itemCount(receipt.items.length, t) : '',
       receipt.documents?.length ? t('receipts.invoice') : '',
       photo && receipt.merchant ? t('receipts.scanned') : '',
     ].filter(Boolean);

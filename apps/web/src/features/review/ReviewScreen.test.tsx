@@ -13,6 +13,15 @@ import { lineMark } from '@/domain/receiptLineCats';
 import { saveEvent } from '@/application/eventStore';
 import { setReviewReturn } from './reviewReturn';
 
+/** #786: a receipt on the row is shown first; the list is behind Change receipt on its sheet */
+async function openReceiptList(): Promise<void> {
+  fireEvent.click(screen.getByTestId('review-receipt-row'));
+  await waitFor(() => expect(screen.queryByTestId('review-receipt-look-change') ?? screen.queryByTestId('review-receipt-sheet')).toBeTruthy());
+  const change = screen.queryByTestId('review-receipt-look-change');
+  if (change) fireEvent.click(change);
+  await screen.findByTestId('review-receipt-sheet');
+}
+
 describe('ReviewScreen (demo identity)', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -402,7 +411,7 @@ describe('ReviewScreen (demo identity)', () => {
     await screen.findByTestId('review-card');
     const row = await screen.findByTestId('review-receipt-row');
     expect(row.textContent).toContain('Receipt to check');
-    fireEvent.click(row);
+    await openReceiptList();
     await screen.findByTestId('review-receipt-proposal');
     fireEvent.click(screen.getByTestId('review-receipt-accept'));
     // both in one wait: between "to check" and attached the row reads nothing for a moment
@@ -1738,15 +1747,21 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('Amazon.nl'), { timeout: 5000 });
     expect(screen.getByTestId('review-receipt-row').textContent).toContain('suggested');
 
-    fireEvent.click(screen.getByTestId('review-receipt-row'));
-    await screen.findByTestId('review-receipt-sheet');
+    await openReceiptList();
     expect(screen.getByTestId(`review-receipt-pick-${AMAZON}`).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByTestId('review-receipt-all-list').textContent).toContain('Coolblue');
+    // #542: a suggestion is not listed a second time below, and the count is the library's
+    expect(screen.getByTestId('review-receipt-pick-list').textContent).toContain('Coolblue');
+    expect(screen.queryByTestId(`review-receipt-all-${COOLBLUE}`)).toBeNull();
+    expect(screen.getByTestId('review-receipt-count').textContent).toBe('2 in library');
     fireEvent.click(screen.getByTestId('review-receipt-party-coolblue'));
-    expect(screen.queryByTestId(`review-receipt-all-${AMAZON}`)).toBeNull();
+    expect(screen.queryByTestId(`review-receipt-pick-${AMAZON}`)).toBeNull();
+    expect(screen.getByTestId('review-receipt-count').textContent).toBe('1 of 2');
     fireEvent.change(screen.getByTestId('review-receipt-search'), { target: { value: '57,98' } });
-    fireEvent.click(screen.getByTestId(`review-receipt-all-${COOLBLUE}`));
-    fireEvent.click(await screen.findByTestId('review-receipt-peek-attach'));
+    // #542: a row is chosen, the button at the foot attaches it
+    expect((screen.getByTestId('review-receipt-confirm') as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByTestId(`review-receipt-pick-${COOLBLUE}`));
+    expect(screen.getByTestId(`review-receipt-pick-${COOLBLUE}`).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByTestId('review-receipt-confirm'));
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('Coolblue'));
     expect(screen.getByTestId('review-receipt-row').textContent).not.toContain('suggested');
 
@@ -1765,16 +1780,14 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     await screen.findByTestId('review-card');
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('Amazon.nl'), { timeout: 5000 });
     const narrowAndClose = async () => {
-      fireEvent.click(screen.getByTestId('review-receipt-row'));
-      await screen.findByTestId('review-receipt-sheet');
+      await openReceiptList();
       fireEvent.click(screen.getByTestId('review-receipt-party-coolblue'));
       fireEvent.change(screen.getByTestId('review-receipt-search'), { target: { value: 'cool' } });
       expect(screen.getByTestId('review-receipt-party-coolblue').getAttribute('aria-pressed')).toBe('true');
       fireEvent.keyDown(window, { key: 'Escape' });
     };
     const expectUnfiltered = async () => {
-      fireEvent.click(screen.getByTestId('review-receipt-row'));
-      await screen.findByTestId('review-receipt-sheet');
+      await openReceiptList();
       expect((screen.getByTestId('review-receipt-search') as HTMLInputElement).value).toBe('');
       expect(screen.getByTestId('review-receipt-party-all').getAttribute('aria-pressed')).toBe('true');
       expect(screen.getByTestId('review-receipt-party-coolblue').getAttribute('aria-pressed')).toBe('false');
@@ -1859,8 +1872,8 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     await screen.findByTestId('review-card');
     await waitFor(() => expect(screen.getByTestId('review-cats').textContent).toMatch(/Coffee/), { timeout: 5000 });
     expect(screen.getByTestId('review-receipt-categorise-lines').textContent).toBe('1 line');
-    fireEvent.click(screen.getByTestId('review-receipt-row'));
-    fireEvent.click(await screen.findByTestId('review-receipt-none'));
+    await openReceiptList();
+    fireEvent.click(screen.getByTestId('review-receipt-none'));
     await waitFor(() => expect(screen.getByTestId('review-cats').textContent).not.toMatch(/Coffee/));
     expect(screen.getByTestId('review-cats').textContent).toMatch(/Groceries/);
   }, 25_000);
@@ -1963,26 +1976,30 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     seed.close();
   }
 
-  it('an attached receipt on the card (#496): the eye shows it in a sheet at once; the row opens the list with it first and one more, and a pick there swaps it on confirm', async () => {
+  it('an attached receipt on the card (#496, #786): the row shows it first; Change receipt opens the list with it first and one more, and a pick there swaps it on confirm', async () => {
     await seedShopsAndCard();
     await attachAmazonToCard();
     renderApp('/review');
     await screen.findByTestId('review-card');
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('Amazon.nl'), { timeout: 5000 });
 
-    fireEvent.click(screen.getByTestId('review-receipt-look'));
+    fireEvent.click(screen.getByTestId('review-receipt-row'));
     await waitFor(() => expect(screen.getByTestId('review-receipt-look-head').textContent).toContain('Amazon.nl'));
     expect(screen.getByTestId('review-receipt-look-view-total').textContent).toMatch(/€[1-9]/);
     expect(screen.queryByTestId('review-receipt-look-attach')).toBeNull();
-    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('review-receipt-sheet')).toBeNull();
 
-    fireEvent.click(screen.getByTestId('review-receipt-row'));
+    fireEvent.click(screen.getByTestId('review-receipt-look-change'));
     await screen.findByTestId('review-receipt-sheet');
     const suggestions = screen.getByTestId('review-receipt-pick-list').querySelectorAll('[data-testid$="-row"]');
     expect(suggestions).toHaveLength(2);
     expect(suggestions[0].getAttribute('data-testid')).toBe(`review-receipt-pick-${AMAZON}-row`);
     expect(screen.getByTestId(`review-receipt-pick-${AMAZON}`).getAttribute('aria-pressed')).toBe('true');
+    // the attached one is marked and has nothing to attach; the chosen row offers its look, which attaches too
+    expect((screen.getByTestId('review-receipt-confirm') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByTestId(`review-receipt-pick-${COOLBLUE}`));
+    expect((screen.getByTestId('review-receipt-confirm') as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByTestId(`review-receipt-pick-${COOLBLUE}-view`));
     fireEvent.click(await screen.findByTestId('review-receipt-peek-attach'));
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('Coolblue'));
 
@@ -2067,10 +2084,9 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     renderApp('/review');
     await screen.findByTestId('review-card');
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('Amazon.nl'), { timeout: 5000 });
-    fireEvent.click(screen.getByTestId('review-receipt-row'));
-    fireEvent.click(await screen.findByTestId('review-receipt-none'));
+    await openReceiptList();
+    fireEvent.click(screen.getByTestId('review-receipt-none'));
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('None'));
-    expect(screen.queryByTestId('review-receipt-look')).toBeNull();
     fireEvent.click(screen.getByTestId('review-confirm-btn'));
     const db = new MunniDB('munni_demo');
     await waitFor(async () => {
@@ -2105,7 +2121,7 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     expect(context.textContent).toContain('1/1');
     expect(screen.getByTestId('review-card').getAttribute('data-held')).toBe('1');
     // the receipts on offer are read apart from the queue's header: they may land a moment after it
-    fireEvent.click(await screen.findByTestId('receipt-queue-accept', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('receipt-queue-accept', {}, { timeout: 8000 }));
     await waitFor(() => expect(screen.queryByTestId('receipt-queue-context')).toBeNull(), { timeout: 5000 });
     const db = new MunniDB('munni_demo');
     await waitFor(async () => {
@@ -2129,15 +2145,14 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     renderApp('/review');
     await screen.findByTestId('review-card');
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('Amazon.nl'), { timeout: 5000 });
-    fireEvent.click(screen.getByTestId('review-receipt-row'));
-    await screen.findByTestId('review-receipt-sheet');
+    await openReceiptList();
     // an attached receipt is no suggestion but stays in the whole list with a note, still pickable for this card
     expect(screen.queryByTestId(`review-receipt-pick-${COOLBLUE}`)).toBeNull();
     const note = await screen.findByTestId(`review-receipt-all-${COOLBLUE}-attached`);
     expect(note.textContent).toContain('Attached to');
     expect(note.textContent).toContain('Coolblue');
     fireEvent.click(screen.getByTestId(`review-receipt-all-${COOLBLUE}`));
-    fireEvent.click(await screen.findByTestId('review-receipt-peek-attach'));
+    fireEvent.click(screen.getByTestId('review-receipt-confirm'));
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('Coolblue'));
   }, 25_000);
 

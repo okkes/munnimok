@@ -116,6 +116,33 @@ describe('desktop dialog', () => {
       restore();
     }
   });
+
+  it('#542: a control beside the title and a band under it stand outside the scroller, so they stay while the content scrolls', () => {
+    localStorage.setItem('munni_lang', 'en');
+    const restore = stubDesktop();
+    try {
+      const dialog = dialogFor(
+        <Sheet
+          open
+          onOpenChange={() => undefined}
+          title="t"
+          size="full"
+          titleAction={<button data-testid="beside-title">new</button>}
+          header={<input data-testid="pinned-search" />}
+        >
+          <div data-testid="long-list" style={{ height: 2000 }} />
+        </Sheet>,
+      );
+      const scroller = dialog.querySelector('.overflow-y-auto')!;
+      expect(scroller.contains(screen.getByTestId('long-list'))).toBe(true);
+      for (const pinned of ['beside-title', 'pinned-search']) {
+        expect(dialog.contains(screen.getByTestId(pinned))).toBe(true);
+        expect(scroller.contains(screen.getByTestId(pinned))).toBe(false);
+      }
+    } finally {
+      restore();
+    }
+  });
 });
 
 describe('#658: the desktop dialog comes out of the control that opened it and goes back into it', () => {
