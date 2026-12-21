@@ -1,5 +1,21 @@
 # Changelog
 
+## [5.44.0](https://github.com/okkes/munnimok/compare/v5.43.0...v5.44.0) (2026-12-21)
+
+
+### ✨ Features
+
+* **web:** a loan's terms stand on the account's own sheet ([3c7602c](https://github.com/okkes/munnimok/commit/3c7602ce688d75eb365007cc7d70036826757a1c)), refs [#780](https://github.com/okkes/munnimok/issues/780)
+* **web:** the attach-receipt sheet is reorganised and a receipt row opens its receipt ([50a9bdd](https://github.com/okkes/munnimok/commit/50a9bdd4a3de95b80c94d35de038db8343261072))
+
+
+### 🐞 Bug Fixes
+
+* **connectors:** a sync's steps scroll in their own box and say what was found ([bb8c98d](https://github.com/okkes/munnimok/commit/bb8c98d80c5060685bf8a32789360f1fa34afc87)), refs [#783](https://github.com/okkes/munnimok/issues/783)
+* **web:** a device takes its events from their start once ([ec67c61](https://github.com/okkes/munnimok/commit/ec67c610f58793113d11d2787916d1d30b011d7a)), refs [#504](https://github.com/okkes/munnimok/issues/504)
+* **web:** a payment put under a recurring cost by hand is reviewed ([53d3fbc](https://github.com/okkes/munnimok/commit/53d3fbc34ee53e2c54c4f6379a86e7a671ecbf22)), refs [#784](https://github.com/okkes/munnimok/issues/784)
+* **web:** trends with nothing spent no longer leave a blank or a stray ring ([bb0ec5a](https://github.com/okkes/munnimok/commit/bb0ec5aa07990a4e69dd70416dcd26692c620d01)), refs [#785](https://github.com/okkes/munnimok/issues/785)
+
 ## [5.43.0](https://github.com/okkes/munnimok/compare/v5.42.0...v5.43.0) (2026-12-17)
 
 
