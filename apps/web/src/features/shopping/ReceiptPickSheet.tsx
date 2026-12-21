@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { LOCALES, useLang } from '@/i18n';
 import { linkAsEntry } from '@/application/receiptLinks';
@@ -14,7 +14,7 @@ import { Chip } from '@/ui/primitives';
 import { SearchField } from '@/ui/SearchField';
 import { Sheet } from '@/ui/Sheet';
 import { ReceiptPeekSheet } from './ReceiptPeekSheet';
-import { filterReceipts, receiptFilter, receiptParties } from './receiptPick';
+import { filterReceipts, itemCount, receiptFilter, receiptParties } from './receiptPick';
 
 /** the sheet only reports picks: the review stages one for its confirm, the detail and the bulk walk link or swap at once */
 export interface ReceiptPickSheetProps {
@@ -35,6 +35,10 @@ export interface ReceiptPickSheetProps {
   noneSelected?: boolean;
   /** the None option is on offer at all (the detail hides it until a receipt is attached) */
   showNone?: boolean;
+  /** what None says: going on without one in a review, taking the attached one off elsewhere */
+  noneLabel?: string;
+  /** #542: the payment's day — one tap brings the list to the receipts of around then */
+  jumpDate?: string;
   currency: string;
   // the OTHER transactions a receipt is attached to, by receipt id: the row says so and stays pickable
   // (several payments, one receipt)
@@ -43,7 +47,9 @@ export interface ReceiptPickSheetProps {
   onAccept: (link: LinkedReceipt) => void;
   onReject: (link: LinkedReceipt) => void;
   onPick: (row: ReceiptRow | null) => void;
+  /** which payment the sheet is for, where the screen behind does not say; stays above the list */
   context?: ReactNode;
+  /** the way to a new receipt (a photo, an upload); opens under "New receipt" */
   children?: ReactNode;
 }
 
@@ -133,7 +139,7 @@ export function ReceiptProposalCard({
   className?: string;
 }>) {
   const { t, lang } = useLang();
-  const items = link.items?.length ? ` · ${link.items.length} ${t('receipt.items')}` : '';
+  const items = link.items?.length ? ` · ${itemCount(link.items.length, t)}` : '';
   return (
     <div className={`overflow-hidden rounded-card border border-line bg-surface ${className}`} data-testid={ids.card}>
       <ProposalRow
@@ -166,39 +172,49 @@ export function ReceiptProposalCard({
 function ReceiptPickRow({
   receipt,
   selected,
-  peeked,
+  lit,
+  tinted = false,
   currency,
   note,
   pickTestId,
+  onSelect,
   onLook,
 }: Readonly<{
   receipt: ReceiptRow;
   selected: boolean;
-  /** lit while its peek sheet is open; the light fades out over 600 ms once that closes (user 2026-10-09) */
-  peeked: boolean;
+  /** lit while its look is open or the list just jumped to it; the light fades out over 600 ms after (user 2026-10-09) */
+  lit: boolean;
+  /** a suggestion: its group carries the tint, the row's own marks stand out against it */
+  tinted?: boolean;
   currency: string;
   note?: string;
   pickTestId: string;
+  onSelect: () => void;
   onLook: () => void;
 }>) {
   const { t, lang } = useLang();
-  const items = receipt.items?.length ? ` · ${receipt.items.length} ${t('receipt.items')}` : '';
+  const items = receipt.items?.length ? ` · ${itemCount(receipt.items.length, t)}` : '';
+  const light = tinted ? 'bg-surface/70' : 'bg-accent-soft';
+  const glow = lit ? `${light} duration-0` : 'duration-[600ms]';
   return (
     <div
       data-testid={`${pickTestId}-row`}
-      data-peeked={peeked ? '1' : undefined}
-      className={`flex items-center border-b border-line-2 transition-colors last:border-0 ${peeked ? 'bg-accent-soft duration-0' : 'duration-[600ms]'}`}
+      data-receipt={receipt.id}
+      data-peeked={lit ? '1' : undefined}
+      className={`border-b transition-colors last:border-0 ${tinted ? 'border-accent/15' : 'border-line-2'} ${glow}`}
     >
       <button
         data-testid={pickTestId}
         aria-pressed={selected}
-        onClick={onLook}
-        className="m-tap flex min-w-0 flex-1 items-center gap-3 border-none bg-transparent px-4 py-3 text-left"
+        onClick={onSelect}
+        className="m-tap flex w-full items-center gap-3 border-none bg-transparent px-3 py-3 text-left"
       >
-        <Icon name={selected ? 'check-circle' : sourceIcon(receipt)} size={16} color={selected ? 'var(--m-accent)' : 'var(--m-ink-3)'} />
+        <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${tinted ? 'bg-surface' : 'bg-bg-2'}`}>
+          <Icon name={sourceIcon(receipt)} size={18} color="var(--m-ink-3)" />
+        </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-medium text-ink">{receipt.merchant ?? partyName(receipt.source)}</span>
-          <span className="block text-[11px] text-ink-4">{`${fmtReceiptDay(receipt.date, lang)}${items}`}</span>
+          <span className="block truncate text-[14px] font-semibold text-ink">{receipt.merchant ?? partyName(receipt.source)}</span>
+          <span className="block text-[12px] text-ink-4">{`${fmtReceiptDay(receipt.date, lang)}${items}`}</span>
           {note && (
             <span className="mt-0.5 flex items-center gap-1 text-[11px] text-warning" data-testid={`${pickTestId}-attached`}>
               <Icon name="link-variant" size={11} />
@@ -206,27 +222,31 @@ function ReceiptPickRow({
             </span>
           )}
         </span>
-        <span className="m-num text-[13px] font-semibold text-ink">{fmtCents(receipt.totalCents, receipt.currency ?? currency, lang)}</span>
-        <Icon name="chevron-right" size={14} color="var(--m-ink-4)" />
+        <span className="m-num shrink-0 text-[14px] font-semibold text-ink">{fmtCents(receipt.totalCents, receipt.currency ?? currency, lang)}</span>
+        <Icon name={selected ? 'radiobox-marked' : 'radiobox-blank'} size={20} color={selected ? 'var(--m-accent)' : 'var(--m-ink-4)'} />
       </button>
+      {/* the look is offered on the chosen row only: one target a row, and the receipt is a tap away before it is attached */}
+      {selected && (
+        <button
+          data-testid={`${pickTestId}-view`}
+          onClick={onLook}
+          className="m-tap mb-2.5 ml-[60px] flex items-center gap-0.5 border-none bg-transparent p-0 text-[12px] font-semibold text-accent-deep"
+        >
+          {t('review.receiptView')}
+          <Icon name="chevron-right" size={14} color="var(--m-accent-deep)" />
+        </button>
+      )}
     </div>
   );
 }
 
-function ReceiptNoneOption({ testId, selected, onPick }: Readonly<{ testId: string; selected: boolean; onPick: () => void }>) {
-  const { t } = useLang();
-  return (
-    <button
-      data-testid={testId}
-      aria-pressed={selected}
-      onClick={onPick}
-      className="m-tap flex w-full items-center gap-3 rounded-card border border-dashed border-line bg-transparent px-4 py-2.5 text-left text-[13px] text-ink-2"
-    >
-      <Icon name={selected ? 'check-circle' : 'close-circle-outline'} size={16} color={selected ? 'var(--m-accent)' : 'var(--m-ink-4)'} />
-      {t('review.receiptNoneOption')}
-    </button>
-  );
-}
+/** how many of the other receipts are laid out at once; the list grows by as many either way */
+const WINDOW = 100;
+/** receipts shown above the one a jump lands on, so the person sees it is not the list's start */
+const JUMP_LEAD = 2;
+const FLASH_MS = 1600;
+
+const dayOf = (iso: string): string => iso.slice(0, 10);
 
 export function ReceiptPickSheet({
   open,
@@ -242,6 +262,8 @@ export function ReceiptPickSheet({
   attachedId = null,
   noneSelected = false,
   showNone = true,
+  noneLabel,
+  jumpDate,
   currency,
   attachedTo,
   describeTx,
@@ -251,54 +273,187 @@ export function ReceiptPickSheet({
   context,
   children,
 }: Readonly<ReceiptPickSheetProps>) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const [query, setQuery] = useState('');
   const [party, setParty] = useState<string | null>(null);
-  // #496: a row opens the receipt over the list; the receipt outlives the close flag so the peek never empties mid-slide
+  // #496: a look opens the receipt over the list; the receipt outlives the close flag so the peek never empties mid-slide
   const [peeked, setPeeked] = useState<ReceiptRow | null>(null);
   const [peekOpen, setPeekOpen] = useState(false);
+  const [chosenId, setChosenId] = useState<string | null>(selectedId);
+  const [adding, setAdding] = useState(false);
+  const [span, setSpan] = useState({ from: 0, count: WINDOW });
+  const [flashId, setFlashId] = useState<string | null>(null);
+  const others = useRef<HTMLDivElement>(null);
+  const fresh = useRef<HTMLDivElement>(null);
+  // the way to a new receipt opens at the top of a list that may be scrolled far down
+  useEffect(() => {
+    if (adding) fresh.current?.scrollIntoView?.({ block: 'start' });
+  }, [adding]);
+  // each opening starts from what the payment holds: a mark or a search left from the card before is not this one's (#733)
   useEffect(() => {
     if (!open) setPeekOpen(false);
+    else {
+      setChosenId(selectedId);
+      setAdding(false);
+      setFlashId(null);
+    }
+    // selectedId is read as it stands when the sheet opens; a host that stages a pick closes the sheet with it
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+  useEffect(() => setSpan({ from: 0, count: WINDOW }), [query, party]);
+  useEffect(() => {
+    if (!flashId) return undefined;
+    others.current?.querySelector(`[data-receipt="${CSS.escape(flashId)}"]`)?.scrollIntoView?.({ block: 'center' });
+    const fade = globalThis.setTimeout(() => setFlashId(null), FLASH_MS);
+    return () => globalThis.clearTimeout(fade);
+  }, [flashId]);
+
   const parties = useMemo(() => receiptParties(all), [all]);
-  const listed = useMemo(() => filterReceipts(all, query, party).slice(0, 100), [all, query, party]);
   const suggested = useMemo(() => candidates.filter(receiptFilter(query, party)), [candidates, query, party]);
+  // a suggestion is not listed a second time below: "other" is every receipt the group above does not hold
+  const rest = useMemo(() => {
+    const above = new Set(suggested.map((row) => row.id));
+    return filterReceipts(all, query, party).filter((row) => !above.has(row.id));
+  }, [all, query, party, suggested]);
+  const listed = rest.slice(span.from, span.from + span.count);
+  const chosen = useMemo(
+    () => (chosenId ? ([...candidates, ...all].find((row) => row.id === chosenId) ?? null) : null),
+    [chosenId, candidates, all],
+  );
+  const filtering = query.trim() !== '' || party !== null;
+  const nothingToPick = all.length === 0 && candidates.length === 0 && !proposal;
+
   const id = (suffix: string): string => `${testIdPrefix}-${suffix}`;
   const pickPrefix = pickTestIdPrefix ?? id('pick');
   const attachedNote = (receiptId: string): string | undefined => {
-    const others = attachedTo?.get(receiptId);
-    if (!others?.length) return undefined;
-    const face = others.length === 1 ? describeTx?.(others[0]) : undefined;
-    return face ? t('receipt.attachedTo', { tx: face }) : t('receipt.attachedToN', { n: others.length });
+    const elsewhere = attachedTo?.get(receiptId);
+    if (!elsewhere?.length) return undefined;
+    const face = elsewhere.length === 1 ? describeTx?.(elsewhere[0]) : undefined;
+    return face ? t('receipt.attachedTo', { tx: face }) : t('receipt.attachedToN', { n: elsewhere.length });
   };
   const look = (row: ReceiptRow) => {
     setPeeked(row);
     setPeekOpen(true);
   };
-  /** "Attach this one" in the peek: the pick lands like a tap on None does — the host closes the picker */
+  /** "Attach this one" in the look: the pick lands like the footer's button does — the host closes the picker */
   const attach = (row: ReceiptRow) => {
     setPeekOpen(false);
     onPick(row);
   };
-  // a receipt sits in the suggestions AND the full list: each list's rows carry their own prefix
-  const rows = (list: readonly ReceiptRow[], rowPrefix: string) =>
+  // the list runs newest first: the first receipt of that day or before is where the payment's own would stand
+  const jump = () => {
+    if (!jumpDate || rest.length === 0) return;
+    const found = rest.findIndex((row) => dayOf(row.date) <= dayOf(jumpDate));
+    const at = found === -1 ? rest.length - 1 : found;
+    setSpan({ from: Math.max(0, at - JUMP_LEAD), count: WINDOW });
+    setFlashId(rest[at].id);
+  };
+  const rows = (list: readonly ReceiptRow[], rowPrefix: string, tinted: boolean) =>
     list.map((r) => (
       <ReceiptPickRow
         key={r.id}
         receipt={r}
-        selected={selectedId === r.id}
-        peeked={peekOpen && peeked?.id === r.id}
+        selected={chosenId === r.id}
+        lit={(peekOpen && peeked?.id === r.id) || flashId === r.id}
+        tinted={tinted}
         currency={currency}
         note={attachedNote(r.id)}
         pickTestId={`${rowPrefix}-${r.id}`}
+        onSelect={() => setChosenId(r.id)}
         onLook={() => look(r)}
       />
     ));
+  const more = (testId: string, label: string, onMore: () => void) => (
+    <button data-testid={testId} onClick={onMore} className="m-tap w-full border-none bg-transparent py-2.5 text-center text-[12px] font-semibold text-accent-deep">
+      {label}
+    </button>
+  );
+
+  const header = (context || all.length > 0) && (
+    <div className="flex flex-col gap-2.5">
+      {context}
+      {/* nothing fetched yet (a photo-only person): no search over an empty list */}
+      {all.length > 0 && (
+        <>
+          <SearchField testId={id('search')} value={query} onChange={setQuery} placeholder={t('review.receiptSearch')} />
+          {(parties.length > 1 || jumpDate) && (
+            <div className="flex gap-2 overflow-x-auto pb-0.5" data-testid={id('parties')}>
+              {jumpDate && (
+                <Chip testId={id('jump')} selected={false} onClick={jump} className="shrink-0">
+                  <span className="flex items-center gap-1">
+                    <Icon name="calendar-arrow-right" size={14} />
+                    {t('receipt.jumpTo', { date: fmtReceiptDay(jumpDate, lang) })}
+                  </span>
+                </Chip>
+              )}
+              {parties.length > 1 && (
+                <>
+                  <Chip testId={id('party-all')} selected={party === null} onClick={() => setParty(null)} className="shrink-0">
+                    {t('review.receiptEvery')}
+                  </Chip>
+                  {parties.map((p) => (
+                    <Chip
+                      key={p.source}
+                      testId={id(`party-${p.source}`)}
+                      selected={party === p.source}
+                      onClick={() => setParty((v) => (v === p.source ? null : p.source))}
+                      className="shrink-0"
+                    >
+                      {p.label}
+                    </Chip>
+                  ))}
+                </>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+
+  const footer = (
+    <div className="flex items-center gap-3">
+      {showNone && (
+        <button
+          data-testid={id('none')}
+          aria-pressed={noneSelected}
+          onClick={() => onPick(null)}
+          className="m-tap flex min-w-0 items-center gap-1.5 border-none bg-transparent p-0 text-left text-[13px] font-semibold text-ink-3"
+        >
+          {noneSelected && <Icon name="check-circle" size={15} color="var(--m-accent)" />}
+          <span className="min-w-0">{noneLabel ?? t('receipt.without')}</span>
+        </button>
+      )}
+      <Button className="ml-auto shrink-0" data-testid={id('confirm')} disabled={!chosen || chosen.id === attachedId} onClick={() => chosen && onPick(chosen)}>
+        {t('receipt.attachPick')}
+      </Button>
+    </div>
+  );
+
   return (
     <>
-      <Sheet open={open} onOpenChange={onOpenChange} title={title} size="full">
+      <Sheet
+        open={open}
+        onOpenChange={onOpenChange}
+        title={title}
+        titleAction={
+          children && !nothingToPick ? (
+            <Button size="sm" variant="outline" data-testid={id('new')} aria-expanded={adding} onClick={() => setAdding((v) => !v)}>
+              <Icon name="plus" size={15} />
+              {t('receipt.new')}
+            </Button>
+          ) : undefined
+        }
+        header={header || undefined}
+        footer={footer}
+        size="full"
+      >
         <div className="flex flex-col gap-3 pt-1" data-testid={id('sheet')}>
-          {context}
+          {children && (adding || nothingToPick) && (
+            <div ref={fresh} className="flex flex-col gap-3" data-testid={id('new-panel')}>
+              {children}
+            </div>
+          )}
           {proposal && (
             <ReceiptProposalCard
               link={proposal}
@@ -310,46 +465,37 @@ export function ReceiptPickSheet({
               onOpenReceipt={() => look(linkAsEntry(proposal).data)}
             />
           )}
-          {showNone && <ReceiptNoneOption testId={id('none')} selected={noneSelected} onPick={() => onPick(null)} />}
-          {/* nothing fetched yet (a photo-only person): no search over an empty list */}
-          {all.length > 0 && (
-            <>
-              <SearchField testId={id('search')} value={query} onChange={setQuery} placeholder={t('review.receiptSearch')} />
-              {parties.length > 1 && (
-                <div className="flex flex-wrap gap-2" data-testid={id('parties')}>
-                  <Chip testId={id('party-all')} selected={party === null} onClick={() => setParty(null)}>
-                    {t('review.receiptEvery')}
-                  </Chip>
-                  {parties.map((p) => (
-                    <Chip key={p.source} testId={id(`party-${p.source}`)} selected={party === p.source} onClick={() => setParty((v) => (v === p.source ? null : p.source))}>
-                      {p.label}
-                    </Chip>
-                  ))}
-                </div>
-              )}
-            </>
-          )}
           {suggested.length > 0 && (
             <>
-              <div className="m-cap px-1">{proposal ? t('review.receiptPick') : t('receipt.suggested')}</div>
-              <div className="overflow-hidden rounded-card border border-line bg-surface" data-testid={`${pickPrefix}-list`}>
-                {rows(suggested, pickPrefix)}
+              <div className="flex items-center gap-1.5 px-1 text-[12px] font-semibold text-accent-deep">
+                <Icon name="creation-outline" size={15} color="var(--m-accent-deep)" />
+                {proposal ? t('review.receiptPick') : t('receipt.suggested')}
+              </div>
+              <div className="overflow-hidden rounded-card border border-accent/15 bg-accent-soft" data-testid={`${pickPrefix}-list`}>
+                {rows(suggested, pickPrefix, true)}
               </div>
             </>
           )}
-          {children}
           {all.length > 0 && (
             <>
-              <div className="m-cap px-1">
-                {t('review.receiptAll')} · {listed.length}
+              <div className="flex items-baseline justify-between gap-3 px-1 pt-1 text-[12px]">
+                <span className="font-semibold text-ink-3">{t(suggested.length > 0 ? 'receipt.others' : 'review.receiptAll')}</span>
+                <span className="text-ink-4" data-testid={id('count')}>
+                  {filtering ? t('receipt.countOf', { n: rest.length + suggested.length, total: all.length }) : t('receipt.inLibrary', { n: all.length })}
+                </span>
               </div>
               {listed.length > 0 ? (
-                <div className="overflow-hidden rounded-card border border-line bg-surface" data-testid={id('all-list')}>
-                  {rows(listed, id('all'))}
+                <div ref={others} data-testid={id('all-list')}>
+                  {span.from > 0 &&
+                    more(id('newer'), t('receipt.showNewer'), () =>
+                      setSpan((s) => ({ from: Math.max(0, s.from - WINDOW), count: s.count + Math.min(WINDOW, s.from) })),
+                    )}
+                  {rows(listed, id('all'), false)}
+                  {span.from + span.count < rest.length && more(id('older'), t('receipt.showOlder'), () => setSpan((s) => ({ ...s, count: s.count + WINDOW })))}
                 </div>
               ) : (
                 <p className="px-1 py-4 text-center text-[12px] text-ink-4" data-testid={id('all-empty')}>
-                  {t('review.receiptNoneFound')}
+                  {t(filtering || suggested.length === 0 ? 'review.receiptNoneFound' : 'receipt.noOthers')}
                 </p>
               )}
             </>

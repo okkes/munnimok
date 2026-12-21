@@ -551,8 +551,8 @@ describe('#460 — older history after a partial pass', () => {
 
 describe('#730 — what a running sync tells', () => {
   const t = ((key: string, vars?: Record<string, unknown>) => `${key}${vars ? JSON.stringify(vars) : ''}`) as never;
-  const told = () => logEntries(useSyncActivity.getState().activity[CONN], t, 'en', { party: 'ING', account: (tail) => `…${tail}` });
-  const keys = () => told().map((entry) => entry.text.replace(/\{.*/, ''));
+  const told = (kind?: 'bank' | 'store') => logEntries(useSyncActivity.getState().activity[CONN], t, 'en', { party: 'ING', kind, account: (tail) => `…${tail}` });
+  const keys = (kind?: 'bank' | 'store') => told(kind).map((entry) => entry.text.replace(/\{.*/, ''));
   const period = { from: '2026-09-01', to: '2026-12-17' };
 
   it('the runs of one sync add up: the next account’s run starts its own count without taking the first one’s away', () => {
@@ -600,7 +600,12 @@ describe('#730 — what a running sync tells', () => {
     const { begin, seen } = useSyncActivity.getState();
     begin(CONN);
     seen(CONN, job({ jobId: 'job_s', progress: { step: 'downloading', stepsDone: [], found: 12, log: [{ kind: 'opening' }, { kind: 'searching' }] } }));
-    expect(keys()).toEqual(['synclog.opening', 'synclog.searching', 'synclog.fetchedAll']);
+    // #783: what was found is said by what the party is; a registry's run keeps the bare word
+    expect(keys('store')).toEqual(['synclog.opening', 'synclog.searching', 'synclog.foundReceipts']);
+    expect(keys('bank').at(-1)).toBe('synclog.fetchedAll');
+    expect(keys().at(-1)).toBe('synclog.found');
+    seen(CONN, job({ jobId: 'job_s', progress: { step: 'downloading', stepsDone: [], found: 1 } }));
+    expect(keys('store').at(-1)).toBe('synclog.foundReceiptsOne');
     begin(CONN);
     seen(CONN, job({ jobId: 'job_e', progress: { step: 'parsing', stepsDone: [], found: 3, log: [{ kind: 'fetching', ...period }, { kind: 'fetched', count: 3 }] } }));
     expect(keys()).toEqual(['synclog.opening', 'synclog.fetchingAll', 'synclog.fetchedAll']);

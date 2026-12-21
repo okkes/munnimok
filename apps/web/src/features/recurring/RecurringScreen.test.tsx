@@ -22,7 +22,7 @@ const monthsAgo = (n: number, day = 7) => {
   return iso(new Date(now.getFullYear(), now.getMonth() - n, day));
 };
 
-async function seedNetflixPattern(db: MunniDB) {
+async function seedNetflixPattern(db: MunniDB, needsReview: 0 | 1 = 0) {
   const repo = new Repo(new DexieBackend(db), new HlcClock('seed-rec'), { trackOutbox: false });
   for (let i = 0; i < 4; i++) {
     await repo.upsert('transaction', DEMO_SPACE_ID, `nfx_${i}`, {
@@ -32,7 +32,7 @@ async function seedNetflixPattern(db: MunniDB) {
       currency: 'EUR',
       merchant: 'NETFLIX.COM',
       catId: 'subs',
-      needsReview: 0,
+      needsReview,
     });
   }
 }
@@ -343,11 +343,12 @@ describe('RecurringScreen (demo identity)', () => {
     db.close();
   }, 15_000);
 
-  it('accepting a suggestion prefills the sheet, links past payments, detail lists them', async () => {
+  it('accepting a suggestion prefills the sheet, links past payments as reviewed, detail lists them', async () => {
     const db = new MunniDB('munni_demo');
     const first = renderApp('/recurring');
     await screen.findByTestId('screen-recurring');
-    await seedNetflixPattern(db);
+    // still waiting in the review, already under the category the cost will have
+    await seedNetflixPattern(db, 1);
 
     fireEvent.click(await screen.findByTestId('recurring-suggestions-banner', {}, { timeout: 5000 }));
     await screen.findByTestId('screen-recurring-suggestions');
@@ -368,6 +369,8 @@ describe('RecurringScreen (demo identity)', () => {
       async () => {
         const linked = await db.transactions.filter((t) => !!t.recurringId).count();
         expect(linked).toBe(4);
+        // #784: picked for the cost by the person, so no longer waiting in the review
+        expect(await db.transactions.filter((t) => !!t.recurringId && t.needsReview === 0).count()).toBe(4);
       },
       { timeout: 5000 },
     );

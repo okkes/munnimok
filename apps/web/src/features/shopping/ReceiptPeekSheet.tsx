@@ -29,6 +29,7 @@ export function ReceiptPeekSheet({
   receipt,
   currency,
   onPick,
+  onChange,
   testIdPrefix = 'receipt-peek',
 }: Readonly<{
   open: boolean;
@@ -38,6 +39,8 @@ export function ReceiptPeekSheet({
   currency: string;
   /** "Attach this one": the receipt is picked and the host closes both sheets; absent = a look only */
   onPick?: (receipt: ReceiptRow) => void;
+  /** #786: the look comes first and the way to another receipt is on it */
+  onChange?: () => void;
   testIdPrefix?: string;
 }>) {
   const { t } = useLang();
@@ -52,10 +55,19 @@ export function ReceiptPeekSheet({
       size="full"
       wide
       footer={
-        onPick && receipt ? (
-          <Button className="w-full" data-testid={`${testIdPrefix}-attach`} onClick={() => onPick(receipt)}>
-            {t('receipt.peekAttach')}
-          </Button>
+        receipt && (onPick || onChange) ? (
+          <div className="flex gap-2">
+            {onChange && (
+              <Button className="flex-1" variant="outline" data-testid={`${testIdPrefix}-change`} onClick={onChange}>
+                {t('receipt.changeReceipt')}
+              </Button>
+            )}
+            {onPick && (
+              <Button className="flex-1" data-testid={`${testIdPrefix}-attach`} onClick={() => onPick(receipt)}>
+                {t('receipt.peekAttach')}
+              </Button>
+            )}
+          </div>
         ) : undefined
       }
     >

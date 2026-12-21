@@ -31,6 +31,20 @@ describe('Bars (user 2026-10-08: numbers on top, a pick with a ring)', () => {
     expect(onSelect).toHaveBeenCalledWith(0);
   });
 
+  it('#785: a picked period with nothing in it gets a mark on the baseline, no ring; a chart without a bar marks every period', () => {
+    render(<Bars testId="z" values={[1000, 0]} selectedIndex={1} />);
+    const picked = screen.getByTestId('z-bar-1').querySelectorAll('rect');
+    expect(picked).toHaveLength(1);
+    expect(picked[0].getAttribute('height')).toBe('2');
+    expect(picked[0].getAttribute('fill')).toBe('var(--m-ink-2)');
+
+    render(<Bars testId="e" values={[0, 0, 0]} selectedIndex={2} />);
+    const marks = [0, 1, 2].map((i) => screen.getByTestId(`e-bar-${i}`).querySelectorAll('rect'));
+    expect(marks.map((rects) => rects.length)).toEqual([1, 1, 1]);
+    expect(marks.map((rects) => rects[0].getAttribute('fill'))).toEqual(['var(--m-line)', 'var(--m-line)', 'var(--m-ink-2)']);
+    expect(marks.map((rects) => rects[0].getAttribute('height'))).toEqual(['2', '2', '2']);
+  });
+
   it('#375: the dashed reference line names itself at its right end — above it, or under it when it runs along the top', () => {
     render(<Bars testId="lim" values={[500, 1500]} average={1000} averageLabel="Budget €10.00" />);
     const line = screen.getByTestId('lim-average');

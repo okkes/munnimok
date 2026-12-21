@@ -644,4 +644,18 @@ describe('Trends in a space this member only reads (#505)', () => {
     await waitFor(() => expect(screen.queryByTestId('trends-graph-new')).toBeNull());
     expect(screen.queryByTestId('trends-graph-edit-all')).toBeNull();
   }, 20_000);
+
+  it('#785: a card with nothing spent in any period says so over a low strip of marks, the picked period’s darker', async () => {
+    const db = new MunniDB(USER_TEST_DB);
+    await db.meta.put({ key: 'activeSpaceId', value: SPACE });
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-empty'), { trackOutbox: false });
+    await repo.upsert('space', SPACE, SPACE, { name: 'Household', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    db.close();
+
+    renderAppAsUser('/trends', { spaces: [{ id: SPACE, name: 'Household', kind: 'shared', role: 'owner' }] });
+    expect((await screen.findByTestId('trends-graph-empty-all', {}, { timeout: 8000 })).textContent).toBe('Nothing spent in these periods yet.');
+    const chart = screen.getByTestId('trends-cat-chart');
+    expect(chart.getAttribute('viewBox')).toBe('0 0 320 52');
+    expect(screen.getByTestId('trends-cat-chart-selected').getAttribute('height')).toBe('2');
+  }, 20_000);
 });

@@ -61,6 +61,8 @@ jobs:
       cancel-in-progress: true
     environment: ${{ matrix.environment }}
     env:
+      # named only so GitHub masks it: the addresses below are variables, and this repository's logs are public
+      PLATFORM_DOMAIN: ${{ secrets.PLATFORM_DOMAIN }}
       MUNNI_APP_ID: ${{ matrix.androidPackage }}
       MUNNI_SCHEME: ${{ matrix.scheme }}
       MUNNI_LABEL: ${{ matrix.label }}

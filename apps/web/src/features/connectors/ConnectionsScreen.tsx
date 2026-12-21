@@ -92,12 +92,12 @@ function flashIntoView(elementId: string): boolean {
   return true;
 }
 
-function SyncResultLine({ id, activity }: Readonly<{ id: string; activity: SyncActivity }>) {
+function SyncResultLine({ id, activity, kind }: Readonly<{ id: string; activity: SyncActivity; kind: ProviderKind }>) {
   const { t, lang } = useLang();
   if (activity.phase === 'fetching' || !activity.report) {
     return (
       <span className="block text-[11px] text-accent-deep" data-testid={`conn-syncing-${id}`}>
-        {busyLine(activity, t, lang)}
+        {busyLine(activity, t, lang, kind)}
       </span>
     );
   }
@@ -361,7 +361,7 @@ export function ConnectionHub({
 
   const stateLine = (view: ConnectionView) => {
     const running = activity[view.meta.id];
-    if (running?.phase === 'fetching' || resultStillFresh(running)) return <SyncResultLine id={view.meta.id} activity={running} />;
+    if (running?.phase === 'fetching' || resultStillFresh(running)) return <SyncResultLine id={view.meta.id} activity={running} kind={kindOf(view)} />;
     const inFlight = pendingLogins[view.meta.id];
     if (inFlight) {
       const line = pendingLine(inFlight, t);
@@ -596,6 +596,7 @@ export function ConnectionHub({
         <SyncLog
           activity={activity[view.meta.id]}
           name={view.meta.displayName}
+          kind={kind}
           open={stepsOf === view.meta.id}
           onOpenChange={(open) => setStepsOf(open ? view.meta.id : null)}
           className="mt-1.5 pl-9"

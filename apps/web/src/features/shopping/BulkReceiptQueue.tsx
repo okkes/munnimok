@@ -104,8 +104,9 @@ function ReceiptQueueStep({
       onOpenChange={(next) => {
         if (!next) onStop();
       }}
-      title={t('receipt.title')}
+      title={t('receipt.attach')}
       testIdPrefix="receipt-queue"
+      jumpDate={tx.date}
       proposal={proposal}
       proposalTx={proposal ? tx : undefined}
       candidates={suggestionsFor(attached, candidates)}

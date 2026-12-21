@@ -104,6 +104,7 @@ export function QuickSyncSheet({ onClose }: Readonly<{ onClose: () => void }>) {
   const [flow, setFlow] = useState<FlowRequest | null>(null);
   const [ask, setAsk] = useState<JobAsk | null>(null);
   const needOf = (view: ConnectionView) => personNeed(view, catalogue.byId.get(view.meta.store), bindings?.get(view.meta.id));
+  const kindOf = (view: ConnectionView) => view.meta.kind ?? catalogue.byId.get(view.meta.store)?.kind;
   // a row being synced stays until its outcome was read, even when the sync took its need away
   const rows = (connections ?? []).filter((view) => needOf(view) !== null || activity[view.meta.id]?.phase === 'fetching' || resultStillFresh(activity[view.meta.id]));
 
@@ -127,7 +128,7 @@ export function QuickSyncSheet({ onClose }: Readonly<{ onClose: () => void }>) {
 
   const line = (view: ConnectionView, need: PersonNeed | null): { text: string; warn: boolean } => {
     const running = activity[view.meta.id];
-    if (running?.phase === 'fetching') return { text: busyLine(running, t, lang), warn: false };
+    if (running?.phase === 'fetching') return { text: busyLine(running, t, lang, kindOf(view)), warn: false };
     if (resultStillFresh(running)) return { text: resultLine(running.report, t, lang), warn: running.report.status !== 'ok' };
     if (!need) return { text: '', warn: false };
     return { text: t(NEED_KEYS[need], { party: catalogue.byId.get(view.meta.store)?.name ?? partyName(view.meta.store) }), warn: need !== 'every' };
@@ -188,7 +189,7 @@ export function QuickSyncSheet({ onClose }: Readonly<{ onClose: () => void }>) {
             {t(need === 'renew' ? 'conn.signIn' : 'quicksync.sync')}
           </Button>
         </div>
-        <SyncLog activity={running} name={view.meta.displayName} open={steps} onOpenChange={showSteps} className="mt-1.5 pl-9" />
+        <SyncLog activity={running} name={view.meta.displayName} kind={kindOf(view)} open={steps} onOpenChange={showSteps} className="mt-1.5 pl-9" />
       </div>
     );
   };

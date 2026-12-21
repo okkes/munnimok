@@ -471,35 +471,23 @@ function ReviewReceiptRow({
 }>) {
   const { t } = useLang();
   const { receipt } = row;
-  const edge = inDeck ? 'pl-3' : 'pl-4';
-  const end = inDeck ? 'pr-3' : 'pr-4';
+  const edge = inDeck ? 'px-3' : 'px-4';
+  // #786: one target: a receipt on the row is shown first, with the way to another one on its sheet; none opens the list
   return (
-    <div className="flex items-center">
-      <button
-        data-testid={`${testIdPrefix}-row`}
-        onClick={onAsk}
-        className={`m-tap flex min-w-0 flex-1 items-center gap-2.5 border-none bg-transparent py-2.5 ${edge} text-left text-[14px] text-ink ${receipt ? 'pr-1' : end}`}
-      >
-        <Icon name="receipt-text-outline" size={18} color={row.asks ? 'var(--m-accent-deep)' : 'var(--m-ink-3)'} />
-        <span className={`min-w-0 flex-1 truncate ${receipt || row.asks ? '' : 'text-ink-4'}`}>{row.face}</span>
-        <span className="text-[11px] text-ink-4">{label ?? t('receipt.title')}</span>
-        {!receipt && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
-      </button>
-      {receipt && (
-        <button
-          data-testid={`${testIdPrefix}-look`}
-          aria-label={t('review.receiptView')}
-          onClick={() => onLook(receipt)}
-          className="m-tap mr-2 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-none bg-transparent"
-        >
-          <Icon name="eye-outline" size={16} color="var(--m-ink-3)" />
-        </button>
-      )}
-    </div>
+    <button
+      data-testid={`${testIdPrefix}-row`}
+      onClick={() => (receipt ? onLook(receipt) : onAsk())}
+      className={`m-tap flex w-full items-center gap-2.5 border-none bg-transparent py-2.5 ${edge} text-left text-[14px] text-ink`}
+    >
+      <Icon name="receipt-text-outline" size={18} color={row.asks ? 'var(--m-accent-deep)' : 'var(--m-ink-3)'} />
+      <span className={`min-w-0 flex-1 truncate ${receipt || row.asks ? '' : 'text-ink-4'}`}>{row.face}</span>
+      <span className="text-[11px] text-ink-4">{label ?? t('receipt.title')}</span>
+      <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />
+    </button>
   );
 }
 
-/** #542: the row stands on every card so a photo can always be added; `receipt` is what the eye looks at (#496) */
+/** #542: the row stands on every card so a photo can always be added; `receipt` is what a tap on it shows (#786) */
 function receiptRowFor(
   state: {
     attached: ReceiptRow | null | undefined;
@@ -1927,7 +1915,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
     clearReceiptShots();
     setReceiptTwin(null);
   }, [receiptPickOpen, clearReceiptShots]);
-  // the eye's receipt is kept apart from the open flag: it outlives the close (#496)
+  // the receipt on show is kept apart from the open flag: it outlives the close (#496)
   const [receiptLook, setReceiptLook] = useState<ReceiptRow | null>(null);
   const [receiptLookOpen, setReceiptLookOpen] = useState(false);
   const [receiptBusy, setReceiptBusy] = useState(false);
@@ -2673,8 +2661,9 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
       <ReceiptPickSheet
         open={receiptPickOpen}
         onOpenChange={setReceiptPickOpen}
-        title={t('receipt.title')}
+        title={t('receipt.attach')}
         testIdPrefix="review-receipt"
+        jumpDate={tx.date}
         proposal={receiptProposal}
         candidates={suggestionsFor(attachedReceipt, receiptCandidates)}
         all={attachableReceipts?.rows ?? []}
@@ -2716,6 +2705,10 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
           onOpenChange={setReceiptLookOpen}
           receipt={receiptLook}
           currency={tx.currency}
+          onChange={() => {
+            setReceiptLookOpen(false);
+            setReceiptPickOpen(true);
+          }}
           testIdPrefix="review-receipt-look"
         />
       )}

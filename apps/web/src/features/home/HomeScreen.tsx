@@ -1171,13 +1171,25 @@ export function HomeScreen() {
           onClick={() => void navigate({ to: '/trends' })}
           className="m-tap flex w-full items-center gap-3 rounded-card border border-line bg-surface px-4 py-3 text-left"
         >
-          <span className="w-24 shrink-0">
-            <Bars values={spend} height={36} color="var(--m-accent)" hollowLast decorative />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="m-num block text-[15px] font-semibold text-ink">{t('trends.thisPeriod', { amount: fmt(current, currency) })}</span>
-            <span className="block text-[11px] text-ink-4">{t('trends.avgShort', { amount: fmt(average, currency) })}</span>
-          </span>
+          {/* a row of bars without a bar is a blank the width of a chart: nothing spent yet reads like the other empty rows */}
+          {spend.some((cents) => cents > 0) ? (
+            <>
+              <span className="w-24 shrink-0">
+                <Bars values={spend} height={36} color="var(--m-accent)" hollowLast decorative />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="m-num block text-[15px] font-semibold text-ink">{t('trends.thisPeriod', { amount: fmt(current, currency) })}</span>
+                <span className="block text-[11px] text-ink-4">{t('trends.avgShort', { amount: fmt(average, currency) })}</span>
+              </span>
+            </>
+          ) : (
+            <>
+              <Icon name="chart-bar" size={16} color="var(--m-ink-4)" />
+              <span className="min-w-0 flex-1 text-[13px] text-ink-3" data-testid="home-trends-none">
+                {t('trends.noSpend')}
+              </span>
+            </>
+          )}
           <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
         </button>
       </>

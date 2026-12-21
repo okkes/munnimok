@@ -17,7 +17,7 @@ import { monthAfter, simulateBaseline, toPlanDebts } from '@/domain/debtPlan';
 import { detectRecurring } from '@/domain/detectRecurring';
 import type { RecurringSuggestion } from '@/domain/detectRecurring';
 import { looksLikeDebtCreditor } from '@/domain/detectDebts';
-import type { AccountRow, RecurringEvery } from '@/db/types';
+import type { AccountRow } from '@/db/types';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { AddAccountChooser } from '@/features/accounts/AddAccountChooser';
 import { typeDef } from '@/features/accounts/accountTypes';
@@ -32,13 +32,9 @@ import { Collapse } from '@/ui/Collapse';
 import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
 import { ProgressBar, Tile } from '@/ui/primitives';
+import { paymentLabelKey } from './loanFacts';
 import { Sheet } from '@/ui/Sheet';
 import { TxRow } from '@/ui/TxRow';
-
-const PAYMENT_LABEL = { week: 'debts.perWeek', month: 'debts.perMonth', year: 'debts.perYear' } as const;
-
-export const paymentLabelKey = (every?: RecurringEvery): (typeof PAYMENT_LABEL)[keyof typeof PAYMENT_LABEL] =>
-  PAYMENT_LABEL[every ?? 'month'];
 
 export function LoanTile({ account, size }: Readonly<{ account: AccountRow; size?: 36 | 48 }>) {
   if (account.logo) {

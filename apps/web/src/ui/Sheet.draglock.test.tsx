@@ -45,6 +45,34 @@ describe('dragLock + the full height (user request 2026-10-01: taps on the strea
   });
 });
 
+describe('#542: what a sheet keeps in view above its content', () => {
+  it('a control beside the title and a band under it stand outside the scrolling content; the control is no handle to drag the sheet by', () => {
+    render(
+      <LangProvider>
+        <Sheet
+          open
+          onOpenChange={() => undefined}
+          title="t"
+          size="full"
+          titleAction={<button data-testid="beside-title">new</button>}
+          header={<input data-testid="pinned-search" />}
+        >
+          <div data-testid="long-list" />
+        </Sheet>
+      </LangProvider>,
+    );
+    const body = document.querySelector('[data-sheet-body]') as HTMLElement;
+    // the scroller is the nearest padded box around the content
+    const content = screen.getByTestId('long-list').closest('.px-5')!;
+    expect(body.contains(content)).toBe(true);
+    for (const pinned of ['beside-title', 'pinned-search']) {
+      expect(body.contains(screen.getByTestId(pinned))).toBe(true);
+      expect(content.contains(screen.getByTestId(pinned))).toBe(false);
+    }
+    expect(screen.getByTestId('beside-title').closest('[data-sheet-no-drag]')).toBeTruthy();
+  });
+});
+
 describe('#771: the sides a phone keeps for itself', () => {
   it('a window from the bottom stands between them: the library gives its container the whole width unless told otherwise', () => {
     render(

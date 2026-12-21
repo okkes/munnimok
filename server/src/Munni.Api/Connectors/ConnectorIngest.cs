@@ -484,12 +484,13 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         }
 
         // asked before the feeds are written: afterwards every row of the page is one the feed holds
-        var held = await HeldRowsAsync(batch.Shown, ct);
-        var written = 0;
+        var held = await HeldRowsAsync(batch.ByFeed, ct);
+        var added = 0;
         foreach (var (feedId, ops) in batch.ByFeed)
         {
             var feed = await db.Spaces.FindAsync([feedId], ct) ?? throw new InvalidOperationException($"feed {feedId} missing");
-            written += await ApplyAsync(feed, ops, touched);
+            await ApplyAsync(feed, ops, touched);
+            added += ops.Select(op => op.EntityId).Distinct(StringComparer.Ordinal).Count(id => !held.Contains((feedId, id)));
         }
         var standing = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (spaceId, metas) in batch.Overlays)
@@ -504,20 +505,23 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             fresh[spaceId] = fresh.GetValueOrDefault(spaceId) + 1;
         }
 
-        return new ConnectorIngestCounts(0, 0, written, 0, batch.Dropped);
+        // #783: what the person reads as "new" is a row their account did not hold; a row fetched again with another
+        // balance or text beside it is written too, and is nothing new
+        return new ConnectorIngestCounts(0, 0, added, 0, batch.Dropped);
     }
 
-    private async Task<HashSet<(string FeedId, string EntityId)>> HeldRowsAsync(IReadOnlyCollection<ShownRow> shown, CancellationToken ct)
+    private async Task<HashSet<(string FeedId, string EntityId)>> HeldRowsAsync(
+        IReadOnlyDictionary<string, List<SyncOpDto>> byFeed, CancellationToken ct)
     {
         var held = new HashSet<(string, string)>();
-        foreach (var feed in shown.GroupBy(s => s.FeedId, StringComparer.Ordinal))
+        foreach (var (feedId, ops) in byFeed)
         {
-            var ids = feed.Select(s => s.EntityId).Distinct(StringComparer.Ordinal).ToList();
+            var ids = ops.Select(op => op.EntityId).Distinct(StringComparer.Ordinal).ToList();
             var known = await db.EntityRows
-                .Where(r => r.SpaceId == feed.Key && r.Entity == TransactionEntity && ids.Contains(r.EntityId))
+                .Where(r => r.SpaceId == feedId && r.Entity == TransactionEntity && ids.Contains(r.EntityId))
                 .Select(r => r.EntityId)
                 .ToListAsync(ct);
-            foreach (var id in known) held.Add((feed.Key, id));
+            foreach (var id in known) held.Add((feedId, id));
         }
         return held;
     }

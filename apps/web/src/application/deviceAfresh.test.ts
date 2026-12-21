@@ -47,9 +47,10 @@ describe('#739: start this device afresh', () => {
   });
 
   it('counts what exists on this device alone: what still waits, and what the server refused', async () => {
-    const { store } = await device();
+    const { store, repo } = await device();
     await sent(store);
-    await new Repo(store, new HlcClock('afresh'), { trackOutbox: true }).upsert('account', SPACE, 'main', { name: 'Renamed' });
+    // the device's own clock: a second one starts over, and within one millisecond its change is the older one
+    await repo.upsert('account', SPACE, 'main', { name: 'Renamed' });
     await store.metaPut(`parkedOps_${SPACE}`, [{ opId: 'p1' }, { opId: 'p2' }]);
     expect(await checkAfresh(store, engine(true))).toEqual({ state: 'unsent', count: 3 });
   });

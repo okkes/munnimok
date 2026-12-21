@@ -742,6 +742,38 @@ describe('SpaceAccountsScreen — connecting and reconnecting from the space (#5
     for (const other of ['checking', 'savings', 'credit', 'mortgage']) expect((screen.getByTestId(`account-type-pick-${other}`) as HTMLButtonElement).disabled).toBe(true);
   }, 20_000);
 
+  it('#780: a loan says its terms in its sheet here too — not where this space reads the account as something that is not owed', async () => {
+    await seedRows();
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('lt'), { trackOutbox: false });
+    const terms = { interestPctYear: 7.4, originalCents: 500_000, paymentCents: 12_345, paymentDay: 24, paymentEvery: 'month' as const };
+    await repo.upsert('account', 'feed-1', 'feed-loan', { name: 'Loan 12345', type: 'loan', partyType: 'loan', source: 'connector', provider: 'ing-nl', currency: 'EUR', balanceCents: -450_000, ...terms });
+    await repo.upsert('accountLink', 's-user', 'link-loan', { feedSpaceId: 'feed-1', accountId: 'feed-loan', type: 'loan' });
+    await repo.upsert('account', 'feed-1', 'feed-odd', { name: 'Held as a bank account', type: 'loan', source: 'connector', currency: 'EUR', balanceCents: -100, ...terms });
+    await repo.upsert('accountLink', 's-user', 'link-odd', { feedSpaceId: 'feed-1', accountId: 'feed-odd', type: 'checking' });
+    db.close();
+    renderAppAsUser('/spaces/s-user/accounts', { spaces: [{ id: 's-user', name: 'Personal', kind: 'personal' }], api: apiWithCandidate('personal') });
+
+    fireEvent.click(await screen.findByTestId('space-account-link-loan', {}, { timeout: 5000 }));
+    const card = await screen.findByTestId('space-account-loan');
+    expect([...card.querySelectorAll('[data-testid^="space-account-loan-"]')].map((row) => row.textContent)).toEqual([
+      'Original amount€5,000.00',
+      'Interest7.4% / year',
+      'Payment amount€123.45 / month',
+      'Due day24',
+    ]);
+    cleanup();
+    renderAppAsUser('/spaces/s-user/accounts', { spaces: [{ id: 's-user', name: 'Personal', kind: 'personal' }], api: apiWithCandidate('personal') });
+
+    fireEvent.click(await screen.findByTestId('space-account-link-odd', {}, { timeout: 5000 }));
+    await screen.findByTestId('space-account-info');
+    expect(screen.queryByTestId('space-account-loan')).toBeNull();
+  }, 20_000);
+
   it('#527: the archived accounts fold away below the list — a quiet toggle shows them', async () => {
     await seedRows();
     const { MunniDB } = await import('@/db/schema');

@@ -42,7 +42,7 @@ export function rangeLine(range: FetchedRange | undefined, t: Translate, lang: L
 
 export function activityLine(activity: SyncActivity | undefined, t: Translate, lang: Lang): { text: string; busy: boolean } | null {
   if (!activity) return null;
-  if (activity.phase === 'fetching') return { text: busyLine(activity, t, lang), busy: true };
+  if (activity.phase === 'fetching') return { text: busyLine(activity, t, lang, 'store'), busy: true };
   if (!resultStillFresh(activity)) return null;
   const report = activity.report;
   if (report.status !== 'ok') return null;

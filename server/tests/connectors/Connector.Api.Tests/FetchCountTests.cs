@@ -68,6 +68,7 @@ public sealed class FetchCountTests(ShopApiFactory factory)
                         To = new DateOnly(2026, 9, 30),
                     },
                     new JobLogLine { Kind = JobLogKind.Fetched, Account = "6543", Count = 12 },
+                    new JobLogLine { Kind = JobLogKind.Fetched, Type = Kit.Normalization.AccountType.CreditCard, Count = 2 },
                 ],
             }, CancellationToken.None);
             // an agent of an older build sends no lines at all
@@ -79,7 +80,8 @@ public sealed class FetchCountTests(ShopApiFactory factory)
         using var view = await http.GetAsync($"/v1/{Provider}/jobs/{jobId}");
 
         var log = (await view.JsonAsync()).GetProperty("progress").GetProperty("log").EnumerateArray().ToList();
-        Assert.Equal(["opening", "fetching", "fetched"], log.Select(line => line.Text("kind")));
+        Assert.Equal(["opening", "fetching", "fetched", "fetched"], log.Select(line => line.Text("kind")));
+        Assert.Equal("credit_card", log[3].Text("type"));
         Assert.Equal("6543", log[1].Text("account"));
         Assert.Equal("2026-09-01", log[1].Text("from"));
         Assert.Equal("2026-09-30", log[1].Text("to"));

@@ -49,3 +49,21 @@ export async function reopenSkippedSpaces(store: StorageBackend): Promise<string
   });
   return reopened;
 }
+
+/** set once this device took its events' scopes from their start */
+export const SCOPES_RETAKEN_KEY = 'scopesRetaken';
+
+/** a build that kept no record of what it skipped left a scope's cursor past rows it never laid down: an event then
+ *  misses a space it is in, or itself. Every device takes the scopes the server names from their start, once */
+export async function retakeScopesOnce(store: StorageBackend, scopeIds: readonly string[]): Promise<number> {
+  if ((await store.metaGet(SCOPES_RETAKEN_KEY))?.value === 1) return 0;
+  // together: a mark set while a cursor stays would leave that scope as it is for good
+  await store.transact(['meta'], async () => {
+    for (const scopeId of scopeIds) {
+      await store.metaDelete(cursorKey(scopeId));
+      await store.metaDelete(snapshotKey(scopeId));
+    }
+    await store.metaPut(SCOPES_RETAKEN_KEY, 1);
+  });
+  return scopeIds.length;
+}

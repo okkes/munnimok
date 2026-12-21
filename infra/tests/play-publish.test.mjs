@@ -61,3 +61,11 @@ test('the workflows: the shell sync of both phone builds gets one more try after
     assert.match(yml, /npm run sync -w @munni\/native \|\| \{[^}]*sleep 30[^}]*npm run sync -w @munni\/native; \}/, name);
   }
 });
+
+test('the workflows: both phone builds name the platform address as a secret, so the public log masks it', () => {
+  for (const name of ['native-ios.yml', 'native-android.yml']) {
+    const yml = readFileSync(at(`../../.github/workflows/${name}`), 'utf8');
+    const build = yml.slice(yml.indexOf('needs: stacks'));
+    assert.match(build.slice(0, build.indexOf('    steps:')), /\n {4}env:\n(?: {6}.*\n)*? {6}PLATFORM_DOMAIN: \$\{\{ secrets\.PLATFORM_DOMAIN \}\}\n/, name);
+  }
+});

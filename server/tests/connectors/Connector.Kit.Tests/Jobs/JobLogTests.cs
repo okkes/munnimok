@@ -9,11 +9,11 @@ public sealed class JobLogTests
     private static readonly DateOnly From = new(2026, 9, 1);
     private static readonly DateOnly To = new(2026, 9, 30);
 
-    private static Account Account(string? iban = null, string? masked = null) => new()
+    private static Account Account(string? iban = null, string? masked = null, AccountType type = AccountType.Current) => new()
     {
         Id = "acc_1",
         ExternalId = "x1",
-        Type = AccountType.Current,
+        Type = type,
         DisplayName = "Everyday",
         Currency = "EUR",
         Iban = iban,
@@ -70,6 +70,20 @@ public sealed class JobLogTests
         Assert.All(log.Lines, line => Assert.Equal(expected, line.Account));
         Assert.Equal((From, To), (log.Lines[0].From!.Value, log.Lines[0].To!.Value));
         Assert.Equal(7, log.Lines[1].Count);
+    }
+
+    [Fact]
+    public void An_account_without_a_number_is_named_by_its_kind()
+    {
+        var log = new JobLog();
+
+        log.Fetching(Account(type: AccountType.Savings), From, To);
+        log.Fetched(Account(type: AccountType.Savings), 3);
+        log.Fetching(Account(iban: "NL02INGB0009876543", type: AccountType.Savings), From, To);
+        log.Fetching(account: null, From, To);
+
+        Assert.Equal([AccountType.Savings, AccountType.Savings, null, null], log.Lines.Select(line => line.Type));
+        Assert.Equal([null, null, "6543", null], log.Lines.Select(line => line.Account));
     }
 
     [Fact]

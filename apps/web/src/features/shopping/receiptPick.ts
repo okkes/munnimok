@@ -6,7 +6,7 @@ import type { SpaceTx } from '@/db/joined';
 import { compareFits, receiptFit } from '@/domain/storeReceipts';
 import type { ConvertOnDay } from '@/domain/storeReceipts';
 import { LOCALES } from '@/i18n';
-import type { Lang } from '@/i18n';
+import type { Lang, TFunc } from '@/i18n';
 import { partyName } from '@/features/connectors/logos';
 import { fmtCents } from '@/lib/money';
 import { txTitle } from '@/lib/text';
@@ -24,6 +24,9 @@ export function rankForTx(tx: ReceiptTx, receipts: readonly ReceiptRow[], conver
     .sort((a, b) => compareFits(a.fit, b.fit))
     .map(({ receipt }) => receipt);
 }
+
+/** "1 item", "4 items" — as a receipt's row says it */
+export const itemCount = (n: number, t: TFunc): string => `${n} ${t(n === 1 ? 'receipt.itemsOne' : 'receipt.items')}`;
 
 /** how many receipts a picker suggests when nothing is attached (#542: "3 or something") */
 export const SUGGESTION_LIMIT = 3;
