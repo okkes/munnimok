@@ -97,6 +97,10 @@ export async function refusalText(res) {
 
 const b64url = (s) => Buffer.from(s, 'utf8').toString('base64url');
 
+// Vaultwarden 1.38+ refuses a sign-in that names no client version
+// below 2026.10.1 on purpose: this client writes only the older key format, so the server keeps it out of an account moved to the newer one
+export const CLIENT_VERSION = '2026.6.0';
+
 export async function vaultLogin(base, email, hash, fetchImpl = insecureFetch) {
   const res = await fetchImpl(`${base}/identity/connect/token`, {
     method: 'POST',
@@ -105,6 +109,7 @@ export async function vaultLogin(base, email, hash, fetchImpl = insecureFetch) {
       // vaultwarden requires the email echoed on token requests
       'auth-email': b64url(email),
       'device-type': '9',
+      'bitwarden-client-version': CLIENT_VERSION,
     },
     body: new URLSearchParams({
       grant_type: 'password',
@@ -157,7 +162,8 @@ export const vaultImport = (base, token, payload, fetchImpl = insecureFetch) => 
 };
 
 export async function vaultSync(base, token, fetchImpl = insecureFetch) {
-  const res = await fetchImpl(`${base}/api/sync?excludeDomains=true`, { headers: { authorization: `Bearer ${token}` } });
+  // named here too: the server logs a fault for every read that leaves it out
+  const res = await fetchImpl(`${base}/api/sync?excludeDomains=true`, { headers: { authorization: `Bearer ${token}`, 'bitwarden-client-version': CLIENT_VERSION } });
   if (!res.ok) throw new Error(`vault sync ${res.status}`);
   return res.json();
 }

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   KDF_ITERATIONS, buildAccount, buildCipher, decString, encString,
-  masterKey, masterPasswordHash, splitSymKey, stretchKey, vaultLogin, vaultRegister,
+  masterKey, masterPasswordHash, splitSymKey, stretchKey, vaultLogin, vaultRegister, vaultSync,
 } from '../modules/vault.mjs';
 
 test('master key + hash: deterministic, email case/space-insensitive, right sizes', () => {
@@ -68,7 +68,7 @@ test('buildCipher: kind note is a secure note — type 2, the text in notes, no 
   assert.equal(decString(keys, note.notes).toString(), 'sign in with your own account');
 });
 
-test('vaultLogin sends the password grant with the auth-email header; bad creds → null', async () => {
+test('vaultLogin sends the password grant with the auth-email header and a client version; bad creds → null', async () => {
   const calls = [];
   const fetchImpl = async (url, init) => {
     calls.push({ url, init });
@@ -78,12 +78,20 @@ test('vaultLogin sends the password grant with the auth-email header; bad creds 
   assert.equal(token, 'tok-1');
   assert.equal(calls[0].url, 'http://localhost:8384/identity/connect/token');
   assert.equal(calls[0].init.headers['auth-email'], Buffer.from('admin@munni.dev').toString('base64url'));
+  assert.match(calls[0].init.headers['bitwarden-client-version'], /^\d+\.\d+\.\d+$/, 'a sign-in without a client version is refused by the server');
   const form = new URLSearchParams(calls[0].init.body);
   assert.equal(form.get('grant_type'), 'password');
   assert.equal(form.get('username'), 'admin@munni.dev');
   assert.equal(form.get('password'), 'HASH=');
   const denied = await vaultLogin('http://x', 'a@b.c', 'H', async () => ({ ok: false }));
   assert.equal(denied, null);
+});
+
+test('vaultSync names the client version as well', async () => {
+  const calls = [];
+  await vaultSync('http://vault.test', 'T', async (url, init) => { calls.push(init); return { ok: true, json: async () => ({}) }; });
+  assert.equal(calls[0].headers.authorization, 'Bearer T');
+  assert.match(calls[0].headers['bitwarden-client-version'], /^\d+\.\d+\.\d+$/);
 });
 
 test('vaultRegister: a token for the e-mail first, then the account with that token; a refused or tokenless first step ends there', async () => {
