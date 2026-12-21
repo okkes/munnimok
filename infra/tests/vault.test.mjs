@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   KDF_ITERATIONS, buildAccount, buildCipher, decString, encString,
-  masterKey, masterPasswordHash, splitSymKey, stretchKey, vaultLogin,
+  masterKey, masterPasswordHash, splitSymKey, stretchKey, vaultLogin, vaultRegister,
 } from '../modules/vault.mjs';
 
 test('master key + hash: deterministic, email case/space-insensitive, right sizes', () => {
@@ -86,6 +86,38 @@ test('vaultLogin sends the password grant with the auth-email header; bad creds 
   assert.equal(denied, null);
 });
 
+test('vaultRegister: a token for the e-mail first, then the account with that token; a refused or tokenless first step ends there', async () => {
+  const { register } = buildAccount('ops@munni.test', 'master-pw-123456');
+  const steps = (first) => {
+    const seen = [];
+    const fetchImpl = async (url, init) => {
+      seen.push({ url, body: JSON.parse(init.body) });
+      return url.endsWith('/send-verification-email') ? first : { ok: true, status: 200 };
+    };
+    return { seen, fetchImpl };
+  };
+
+  for (const answer of ['"tok.en"', 'tok.en']) {
+    const { seen, fetchImpl } = steps({ ok: true, status: 200, text: async () => answer });
+    const done = await vaultRegister('http://vault.test', register, fetchImpl);
+    assert.equal(done.ok, true);
+    assert.deepEqual(seen.map((x) => x.url), ['http://vault.test/identity/accounts/register/send-verification-email', 'http://vault.test/identity/accounts/register/finish']);
+    assert.deepEqual(seen[0].body, { email: 'ops@munni.test', name: 'munni operator' });
+    assert.equal(seen[1].body.emailVerificationToken, 'tok.en', 'the token arrives as JSON or as plain text');
+    assert.equal(seen[1].body.masterPasswordHash, register.masterPasswordHash);
+    assert.equal(seen[1].body.key, register.key);
+    assert.deepEqual(seen[1].body.keys, register.keys);
+  }
+
+  const closed = steps({ ok: false, status: 400 });
+  assert.deepEqual(await vaultRegister('http://vault.test', register, closed.fetchImpl), { ok: false, status: 400 });
+  assert.equal(closed.seen.length, 1, 'signups closed: no second step');
+
+  const mailed = steps({ ok: true, status: 204 });
+  assert.deepEqual(await vaultRegister('http://vault.test', register, mailed.fetchImpl), { ok: false, status: 204 });
+  assert.equal(mailed.seen.length, 1, 'a vault that mails a link gives no token to finish with');
+});
+
 import { randomBytes as rnd64 } from 'node:crypto';
 import { vaultReplaceFolder, userKeysOf } from '../modules/vault.mjs';
 
@@ -99,8 +131,9 @@ test('vaultReplaceFolder: an existing account is read with its REAL user key; th
   const seen = [];
   const vault = ({ accountExists, folderExists }) => async (url, init = {}) => {
     seen.push({ url, method: init.method ?? 'GET', body: init.body ? JSON.parse(String(init.body).startsWith('{') ? String(init.body) : '{}') : null });
-    if (url.endsWith('/identity/connect/token')) return { ok: accountExists || seen.some((x) => x.url.endsWith('/accounts/register')), status: 200, json: async () => ({ access_token: 'T' }) };
-    if (url.endsWith('/identity/accounts/register')) return { ok: true, status: 200, json: async () => ({}) };
+    if (url.endsWith('/identity/connect/token')) return { ok: accountExists || seen.some((x) => x.url.endsWith('/accounts/register/finish')), status: 200, json: async () => ({ access_token: 'T' }) };
+    if (url.endsWith('/identity/accounts/register/send-verification-email')) return { ok: true, status: 200, text: async () => '"T-reg"' };
+    if (url.endsWith('/identity/accounts/register/finish')) return { ok: true, status: 200, json: async () => ({}) };
     if (url.includes('/api/sync')) return { ok: true, status: 200, json: async () => ({ profile: { key: profileKey }, folders: [...(folderExists ? [{ id: 'f-munni', name: encString(keys, 'munni-iac-prod') }] : []), { id: 'f-mine', name: encString(keys, 'personal') }], ciphers: [
       { id: 'c-old', folderId: folderExists ? 'f-munni' : 'f-none', name: encString(keys, 'Logto console') },
       { id: 'c-mine', folderId: 'f-mine', name: encString(keys, 'my bank') },
@@ -126,7 +159,7 @@ test('vaultReplaceFolder: an existing account is read with its REAL user key; th
   const fresh = vault({ accountExists: false, folderExists: false });
   const r2 = await vaultReplaceFolder('http://vault.test', { email, password, folder: 'munni-iac-prod', items: [{ name: 'x', password: 'y' }] }, fresh);
   assert.equal(r2.registered, true);
-  assert.ok(seen.some((x) => x.url.endsWith('/identity/accounts/register')), 'registered first');
+  assert.equal(seen.find((x) => x.url.endsWith('/identity/accounts/register/finish'))?.body.emailVerificationToken, 'T-reg', 'registered first');
   assert.ok(seen.some((x) => x.url.endsWith('/api/folders') && x.method === 'POST'), 'the folder is created first');
   assert.equal(seen.find((x) => x.url.endsWith('/api/ciphers') && x.method === 'POST').body.folderId, 'f-new', 'then the item is filed in it');
 });

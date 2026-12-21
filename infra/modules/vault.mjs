@@ -121,12 +121,24 @@ export async function vaultLogin(base, email, hash, fetchImpl = insecureFetch) {
   return (await res.json()).access_token;
 }
 
-export const vaultRegister = (base, payload, fetchImpl = insecureFetch) =>
-  fetchImpl(`${base}/identity/accounts/register`, {
+/**
+ * A new account in the server's two steps: a registration token for the e-mail, then the account itself.
+ * A refused step is returned as it came, so a caller reads `.ok` and `.status` of whichever step stopped it.
+ */
+export async function vaultRegister(base, payload, fetchImpl = insecureFetch) {
+  const post = (step, body) => fetchImpl(`${base}/identity/accounts/register/${step}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(payload),
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify(body),
   });
+  const asked = await post('send-verification-email', { email: payload.email, name: payload.name });
+  if (!asked.ok) return asked;
+  // a vault that mails a link answers 204 without a token: nothing a setup run can finish by itself
+  const text = asked.status === 204 ? '' : String(await asked.text()).trim();
+  const token = text.startsWith('"') ? JSON.parse(text) : text;
+  if (!token) return { ok: false, status: asked.status };
+  return post('finish', { ...payload, emailVerificationToken: token });
+}
 
 export const vaultPurge = (base, token, hash, fetchImpl = insecureFetch) =>
   fetchImpl(`${base}/api/ciphers/purge`, {
