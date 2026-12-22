@@ -454,6 +454,49 @@ describe('TxDetailScreen (demo identity)', () => {
     db.close();
   }, 30_000);
 
+  it('a part and the existing row picked for it are paired together or not at all', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('screen-transactions', {}, { timeout: 10_000 });
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-partpick-half'), { trackOutbox: false });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'tx-ph', {
+      accountId: 'demo_main', date: '2020-03-05', amountCents: -6000, currency: 'EUR',
+      merchant: 'Split with pot', catId: 'telecom', needsReview: 0,
+      splits: [
+        { id: 'ph1', catId: 'telecom', amountCents: 4000 },
+        { id: 'ph2', catId: 'savingDeposit', txType: 'saving', amountCents: 2000, linkedAccountId: 'demo_save' },
+      ],
+    });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'pot-half', {
+      accountId: 'demo_save', date: '2020-03-05', amountCents: 2000, currency: 'EUR',
+      merchant: 'Pot arrival', catId: 'uncategorized', needsReview: 0,
+    });
+    await screen.findByTestId('tx-parts-tx-ph', {}, { timeout: 10_000 });
+    fireEvent.click(screen.getByTestId('tx-part-row-tx-ph-1'));
+    fireEvent.click(await screen.findByTestId('tx-part-countertx-edit', {}, { timeout: 10_000 }));
+    const pick = (await screen.findByTestId('counter-dup-pot-half', {}, { timeout: 10_000 })).querySelector('button')!;
+
+    const upsert = Repo.prototype.upsert;
+    let refused = 0;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      if (args[2] !== 'pot-half') return upsert.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof upsert);
+    try {
+      fireEvent.click(pick);
+      await waitFor(() => expect(refused).toBe(1), { timeout: 8000 });
+      // a write of its own takes its turn after the pairing's
+      await db.transaction('rw', db.transactions, async () => undefined);
+    } finally {
+      failing.mockRestore();
+    }
+    const stored = (await db.transactions.get('tx-ph'))?.splits?.find((sp) => sp.id === 'ph2');
+    expect(stored?.transferPeerId ?? null).toBeNull();
+    expect((await db.transactions.get('pot-half'))?.transferPeerId ?? null).toBeNull();
+    db.close();
+  }, 30_000);
+
   it('#255 r4: BOTH sides of a part pair travel on tap — no sheet, no dead jump, and the peer wears the PART\'s face', async () => {
     renderApp('/transactions');
     await screen.findByTestId('screen-transactions');

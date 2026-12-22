@@ -1162,11 +1162,12 @@ function PartDetailBody({
   };
 
   // no restriction on a split beyond the amounts; a deliberate edit here IS the review (#260)
-  const patchPart = (patch: Partial<TxSplit>): void => {
+  const partFields = (patch: Partial<TxSplit>): TxTransformFields => {
     const nextSplits = (tx.splits ?? []).map((s) => (s.id === part.id ? { ...s, ...patch } : s));
     const nonReimb = nextSplits.filter((s) => s.catId !== REIMBURSED_ID);
-    void transform(tx, { splits: nextSplits, catId: primaryCatId(nonReimb) ?? tx.catId, needsReview: 0 }, 'txCategory');
+    return { splits: nextSplits, catId: primaryCatId(nonReimb) ?? tx.catId, needsReview: 0 };
   };
+  const patchPart = (patch: Partial<TxSplit>): void => void transform(tx, partFields(patch), 'txCategory');
 
   // pick refiles the category by the account's kind (bijection re-pick rule); settled `reimbursed` bookkeeping survives (#228)
   const partCounter = accounts?.find((a) => a.id === part.linkedAccountId);
@@ -1176,19 +1177,26 @@ function PartDetailBody({
   const partRealCats = (part.cats ?? []).filter((c) => c.catId !== REIMBURSED_ID);
   const partSettledCats = (part.cats ?? []).filter((c) => c.catId === REIMBURSED_ID);
   const partSigned = sign * Math.abs(part.amountCents);
-  const pairPartPick = (pickedTxId: string): void => {
-    void pairWithExistingRow(store, repo, spaceId, { id: tx.id, accountId: tx.accountId, amountCents: partSigned }, pickedTxId, allTxs);
-  };
+  // the part and the row picked for it name each other in one set, or neither does
+  const patchPartPaired = (patch: Partial<TxSplit>, pickedTxId: string): void =>
+    void repo
+      .atomic(async (set) => {
+        await writeTxTransform(set, tx, partFields(patch));
+        await pairWithExistingRow(set.store, set, spaceId, { id: tx.id, accountId: tx.accountId, amountCents: partSigned }, pickedTxId, allTxs);
+      })
+      .then(() => void logActivity(store, repo, spaceId, 'txCategory', txTitle(tx)))
+      .catch((err: unknown) => reportError('tx-pair', err));
   const applyPartCounter = (picked: { id: string; type: AccountRow['type'] }, peer?: { txId: string }): void => {
     const derived = movementCatFor(picked.type, partSigned);
-    patchPart({
+    const patch: Partial<TxSplit> = {
       catId: derived,
       txType: specialCatType(derived),
       linkedAccountId: picked.id,
       transferPeerId: peer?.txId,
       cats: catsAroundSingle(part, derived),
-    });
-    if (peer) pairPartPick(peer.txId);
+    };
+    if (peer) patchPartPaired(patch, peer.txId);
+    else patchPart(patch);
   };
   const removePartCounter = (): void =>
     patchPart({
@@ -1457,10 +1465,7 @@ function PartDetailBody({
           anchor={{ id: tx.id, amountCents: partSigned, date: tx.date }}
           rows={allTxs ?? []}
           onWait={part.transferPeerId ? () => patchPart({ transferPeerId: undefined }) : undefined}
-          onPick={(pickedTxId) => {
-            patchPart({ transferPeerId: pickedTxId });
-            pairPartPick(pickedTxId);
-          }}
+          onPick={(pickedTxId) => patchPartPaired({ transferPeerId: pickedTxId }, pickedTxId)}
         />
       )}
       <CatsSheet
