@@ -222,13 +222,12 @@ td.warn { color: var(--warn); font-weight: 700; }
 
 @media (max-width: 768px) {
   .shell { flex-direction: column; }
-  .sidebar { width: 100%; height: auto; position: static; flex-direction: row; align-items: center; gap: 8px; padding: 10px 12px; }
+  .sidebar { width: 100%; height: auto; position: static; flex-direction: row; align-items: center; gap: 8px; padding: 10px 12px; flex-wrap: wrap; }
   .brand { padding: 0 8px 0 0; font-size: 16px; }
   .sidebar nav { flex-direction: row; }
   .sidebar-foot { margin: 0 0 0 auto; }
   .sidebar-foot input { min-width: 150px; }
   .content { padding: 18px 14px 72px; }
-  .sidebar { flex-wrap: wrap; }
   .sidebar nav button { padding-left: 9px; padding-right: 9px; }
   /* a table wider than the phone scrolls inside its own card */
   .card { overflow-x: auto; }
