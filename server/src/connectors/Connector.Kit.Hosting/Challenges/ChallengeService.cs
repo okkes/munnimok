@@ -89,7 +89,7 @@ public sealed class ChallengeService(
     public async Task<ChallengeRow?> FindAsync(string challengeId, string jobId, CancellationToken ct) =>
         await db.Challenges.FirstOrDefaultAsync(c => c.Id == challengeId && c.JobId == jobId, ct);
 
-    /// null includes an answered or expired challenge: the bytes are gone by then
+    /// null once the bytes are purged: at the answer, or a grace window after expiry, so an expired picture is still served until then
     public async Task<byte[]?> ImageAsync(string challengeId, string jobId, CancellationToken ct)
     {
         var row = await FindAsync(challengeId, jobId, ct);

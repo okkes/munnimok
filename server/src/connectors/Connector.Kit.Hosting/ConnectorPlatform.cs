@@ -185,8 +185,8 @@ public static class ConnectorPlatform
     private static ProducesResponseTypeMetadata Envelope(int status) =>
         new(status, typeof(ConnectorErrorEnvelope), ["application/json"]);
 
-    /// development only, absent in production rather than authenticated: production /v1/* needs a client certificate
-    /// and an M2M token no browser can present; in dev it opens no door that is not already open (localhost-only stack)
+    /// development only, absent in production rather than authenticated: production /v1/* needs an M2M token no browser
+    /// can present; in dev it opens no door that is not already open (localhost-only stack)
     public static WebApplication MapConnectorReference(this WebApplication app)
     {
         ArgumentNullException.ThrowIfNull(app);

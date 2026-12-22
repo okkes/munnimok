@@ -3,7 +3,8 @@ using Microsoft.Extensions.Options;
 namespace Connector.Kit.Hosting.Jobs;
 
 // politeness is a platform non-negotiable (the user's own data, human cadence), so it lives in the handler,
-// not in adapter discipline
+// not in adapter discipline. One gap for every inline request of this process, whatever the provider; a manifest's
+// MinRequestGapMs reaches agents only, so an inline provider may not need more than this gap
 public sealed class PolitenessHandler(IOptions<ConnectorOptions> options) : DelegatingHandler
 {
     private readonly SemaphoreSlim _gate = new(1, 1);

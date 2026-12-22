@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace Connector.Kit.Hosting;
 
-/// in Production the service refuses to start without real bundle keys, a client-certificate allowlist and a JWT authority
+/// in Production the service refuses to start without real bundle keys, a JWT authority and audience, an enrollment key and Postgres
 public sealed class ConnectorOptions
 {
     public const string SectionName = "Connector";

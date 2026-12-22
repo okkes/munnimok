@@ -128,7 +128,7 @@ public sealed class JobTraceService(
         return packed.ToArray();
     }
 
-    /// <summary>Unpacks up to <paramref name="max"/> bytes; past that the stream is a bomb and the result null.</summary>
+    /// <summary>Unpacks up to <paramref name="max"/> bytes; past that the stream is a bomb and <see cref="InvalidDataException"/> is thrown.</summary>
     public static byte[] Gunzip(byte[] packed, int max)
     {
         ArgumentNullException.ThrowIfNull(packed);
