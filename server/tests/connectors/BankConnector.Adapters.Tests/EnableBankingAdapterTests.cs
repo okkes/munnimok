@@ -145,6 +145,12 @@ public sealed class EnableBankingAdapterTests
         var noCode = await Assert.ThrowsAsync<ConnectorException>(() => Adapter().LoginAsync(Login(Wire(), _ => $"{ReturnUrl}?state=x"), CancellationToken.None));
         Assert.Equal(ErrorCode.InvalidRequest, noCode.Code);   // the state names another consent
 
+        // a code that comes back without the state naming this consent is never exchanged
+        var stateless = Wire();
+        var unnamed = await Assert.ThrowsAsync<ConnectorException>(() => Adapter().LoginAsync(Login(stateless, _ => $"{ReturnUrl}?code=abc123"), CancellationToken.None));
+        Assert.Equal(ErrorCode.InvalidRequest, unnamed.Code);
+        Assert.DoesNotContain(stateless.Requests, r => r.Path == "/sessions");
+
         var spent = Wire(req => req.Path == "/sessions" ? Stub.Status(HttpStatusCode.BadRequest, """{"error":"ALREADY_AUTHORIZED"}""") : null);
         var used = await Assert.ThrowsAsync<ConnectorException>(() => Adapter().LoginAsync(Login(spent), CancellationToken.None));
         Assert.Equal(ErrorCode.ChallengeExpired, used.Code);

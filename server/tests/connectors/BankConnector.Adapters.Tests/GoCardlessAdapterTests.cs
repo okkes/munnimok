@@ -197,6 +197,11 @@ public sealed class GoCardlessAdapterTests
             Login(Wire(), answer: _ => $"{ReturnUrl}?ref=gcr_somebody_else"), CancellationToken.None));
         Assert.Equal(ErrorCode.InvalidRequest, other.Code);
 
+        // a return that names no consent is not taken for this one
+        var unnamed = await Assert.ThrowsAsync<ConnectorException>(() => Adapter().LoginAsync(
+            Login(Wire(), answer: _ => $"{ReturnUrl}?lang=nl"), CancellationToken.None));
+        Assert.Equal(ErrorCode.InvalidRequest, unnamed.Code);
+
         var unfinished = await Assert.ThrowsAsync<ConnectorException>(() => Adapter().LoginAsync(
             Login(Wire(req => req.Path.EndsWith("/requisitions/req1/", StringComparison.Ordinal) && req.Method == HttpMethod.Get
                 ? Stub.Json("""{"id":"req1","status":"GA","accounts":[]}""") : null)), CancellationToken.None));
