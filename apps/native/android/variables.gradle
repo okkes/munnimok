@@ -2,6 +2,8 @@ ext {
     minSdkVersion = 24
     // Play policy: annual target-API requirement (Aug 31 2026 deadline)
     compileSdkVersion = 36
+    // the app compiles against 36.1 (newer androidx asks for it); the plugins read compileSdkVersion as a whole number
+    compileSdkMinorVersion = 1
     targetSdkVersion = 36
     androidxActivityVersion = '1.9.2'
     androidxAppCompatVersion = '1.8.0'
