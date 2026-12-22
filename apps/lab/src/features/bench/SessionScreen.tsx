@@ -94,10 +94,6 @@ export function SessionScreen({ id, call, busy, act }: Readonly<{ id: string } &
         setFetchError(view.error ? `${view.error.code} (${view.error.userAction})` : view.state);
         break;
       }
-      if (view.state === 'awaiting_input') {
-        await sleep(JOB_POLL_MS);
-        continue;
-      }
       await sleep(JOB_POLL_MS);
     }
     setRunning(null);
