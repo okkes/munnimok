@@ -98,6 +98,11 @@ test('shared stack in LAN mode: the family Caddy takes 443 and fronts every envi
     assert.equal(proxyOf(caddy, `https://glitchtip-lcl.${d}`), 'glitchtip:8000');
     assert.equal(proxyOf(caddy, `https://vault-lcl.${d}`), 'vaultwarden:80');
     assert.match(caddy, /header \/root\.crt Content-Type application\/x-x509-ca-cert/, 'the root certificate downloads as a certificate');
+    const caSite = caddy.slice(caddy.indexOf(`http://ca.${d} {`));
+    assert.match(caSite, /^\thandle \/root\.crt \{\n\t\tfile_server\n\t\}$/m, 'the certificate is the one file the site hands out');
+    assert.match(caSite, /^\thandle \{\n\t\trespond 404\n\t\}$/m, 'every other path is refused: the authority\'s keys lie in the same folder');
+    assert.ok(!caSite.includes('browse'), 'the folder is never listed');
+    assert.equal(caSite.match(/file_server/g)?.length, 1, 'no second file server beside the certificate\'s');
   } finally {
     fx.lanOff();
   }

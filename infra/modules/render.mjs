@@ -299,8 +299,9 @@ function familyCaddyfile(shared) {
       + site(`https://${shared.host('control')}`, 'control:80')
       + site(`https://${shared.host('pgadmin')}`, 'pgadmin:80')
       + site(`https://${shared.host('vault')}`, 'vaultwarden:80')
-      // the root certificate stays downloadable over plain http for the one-time trust on phones/browsers
-      + `http://ca.${shared.domain} {\n\troot * /data/caddy/pki/authorities/local\n\theader /root.crt Content-Type application/x-x509-ca-cert\n\theader /root.crt Content-Disposition "attachment; filename=munni-family-ca.crt"\n\tfile_server browse\n}\n`;
+      // the root certificate stays downloadable over plain http for the one-time trust on phones/browsers;
+      // that one file and nothing else: the folder also holds the authority's private keys
+      + `http://ca.${shared.domain} {\n\troot * /data/caddy/pki/authorities/local\n\theader /root.crt Content-Type application/x-x509-ca-cert\n\theader /root.crt Content-Disposition "attachment; filename=munni-family-ca.crt"\n\thandle /root.crt {\n\t\tfile_server\n\t}\n\thandle / {\n\t\tredir * /root.crt\n\t}\n\thandle {\n\t\trespond 404\n\t}\n}\n`;
   }
   return `{\n\tlocal_certs\n}\n${sites}`;
 }
