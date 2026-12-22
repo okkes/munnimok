@@ -201,7 +201,7 @@ export function CashflowTab({ space, ...shared }: Readonly<CardShared & { space:
   const { t } = useLang();
   const [editor, setEditor] = useState<{ open: boolean; graph: CashflowGraph | null }>({ open: false, graph: null });
   const canEdit = useCanEdit(); // #505: the graphs are the space's
-  const ops = useCashflowGraphOps(space);
+  const ops = useCashflowGraphOps();
   return (
     <>
       <CashflowCard

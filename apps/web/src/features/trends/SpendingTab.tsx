@@ -79,7 +79,7 @@ export function SpendingTab({
   const accounts = loadedAccounts ?? NO_ACCOUNTS;
   const [editor, setEditor] = useState<EditorState>({ open: false, graph: null, builtIn: false });
   const canEdit = useCanEdit(); // #505: the graphs are the space's
-  const ops = useTrendGraphOps(space);
+  const ops = useTrendGraphOps();
   const allOps = useAllExpensesOps();
 
   // #531: the built-in card may be narrowed to some accounts — a gone one drops out, every view and the door follow

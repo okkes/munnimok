@@ -134,7 +134,7 @@ export function RecurringTab({
   const { t, lang } = useLang();
   const cats = useCategories();
   const canEdit = useCanEdit(); // #505: the graphs are the space's
-  const ops = useRecurringGraphOps(space);
+  const ops = useRecurringGraphOps();
   const [editor, setEditor] = useState<{ open: boolean; graph: RecurringGraph | null }>({ open: false, graph: null });
   const linkedByRec = useMemo(() => linkedPayments(txs), [txs]);
   const options = useMemo(() => recurringCatOptions(recurrings, cats, t), [recurrings, cats, t]);
