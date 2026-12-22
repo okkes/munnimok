@@ -44,6 +44,7 @@ import type { SettlementCandidate } from '@/features/splits/settlementCandidates
 import { useSession } from '@/app/session';
 import type { DraftCatalog, ReviewDraft } from '@/domain/reviewDraft';
 import type { AccountType, EventRow, LinkedReceipt, ReceiptRow, RecurringEvery, RecurringRow, TxSplit, TxSplitCat, TxType } from '@/db/types';
+import { useQuery } from '@/db/useQuery';
 import { setChooserLoanPrefill } from '@/features/accounts/AddAccountChooser';
 import { resolveSplitsFor, splitsArePct } from '@/domain/splits';
 import { partsForSibling } from '@/domain/txSlices';
@@ -1574,6 +1575,7 @@ function useSettlementCandidates(): SettlementCandidate[] {
 
 /** read for the whole walk: a card that asked them itself would ask again on every card, and its rows would pop in */
 function useDeckReads() {
+  const { store, spaceId } = useData();
   return {
     allTxs: useSpaceTransactions(),
     // prepared when the row lands (application/reviewSuggestions); the deck waits for the map so nothing pops in later (#565)
@@ -1586,6 +1588,8 @@ function useDeckReads() {
     receiptProposals: useProposedMatches(),
     convertReceipt: useReceiptConverter(),
     settlements: useSettlementCandidates(),
+    // a recurring cost is kept in the space's currency, whatever the card is paid in
+    space: useQuery(store, async () => store.get('space', spaceId), [spaceId]),
   };
 }
 
@@ -2735,7 +2739,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         onOpenChange={setRecPickOpen}
         recurrings={activeRecs}
         selectedId={chosenRecurringId(recMatch, linkRecurring, manualRecId) ?? null}
-        currency={tx.currency}
+        currency={deck.space?.currency ?? 'EUR'}
         onPick={(id) => {
           // the auto-match keeps toggle semantics: picking it re-arms the link, "no link" disarms; anything else is a manual pick
           if (id !== null && id === recMatch?.id) {

@@ -794,6 +794,29 @@ describe('ReviewScreen (demo identity)', () => {
     await waitFor(() => expect(screen.getByTestId('review-recurring-row').textContent).not.toContain('Spotify'), { timeout: 5000 });
   }, 15_000);
 
+  it.each(['JPY', 'KWD', 'EUR'])('the recurring picker on a card in %s lists each cost in the space\'s currency', async (currency) => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revcur'), { trackOutbox: false });
+    // dated OLDEST so it leads the queue
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'rv-cur', {
+      accountId: 'demo_main', date: '2026-01-01', amountCents: -1234, currency, merchant: 'Hostel', needsReview: 1,
+    });
+    await seedRepo.upsert('recurring', DEMO_SPACE_ID, 'rec-cur', {
+      name: 'Gym', kind: 'subscription', amountCents: 2499, every: 'month', dueDay: 5, active: 1,
+    });
+    seed.close();
+    cleanup();
+    renderApp('/review');
+    await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('Hostel'), { timeout: 8000 });
+
+    fireEvent.click(await screen.findByTestId('review-recurring-row', {}, { timeout: 5000 }));
+    const offered = await screen.findByTestId('recpick-rec-cur', {}, { timeout: 5000 });
+    expect(offered.textContent).toContain('€24.99');
+  }, 20_000);
+
   it('ArrowRight skips the current card from the keyboard', async () => {
     renderApp('/review');
     await screen.findByTestId('review-card');
