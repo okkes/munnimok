@@ -16,7 +16,7 @@ import { SharedSpaceBadge } from './SpaceSwitcher';
 import { takeSpacesCreateIntent } from './spacesHandoff';
 import { useAttentionMap } from '@/application/spaceAttention';
 import { DEFAULT_HISTORY_MONTHS, SPACE_COLORS, SPACE_ICONS, isoMonthsAgo } from './spaceDefaults';
-import { PERIOD_KEYS, PeriodControls } from './PeriodSettingsScreen';
+import { PERIOD_KEYS, PeriodControls, clampWeekday, weekdayName } from './PeriodSettingsScreen';
 import { LedgerCurrencySheet } from './LedgerCurrencySheet';
 import type { SpacePeriodType } from '@/db/types';
 import { HelpButton } from '@/features/help/HelpButton';
@@ -131,8 +131,7 @@ export function SpacesScreen() {
   const periodSummary = () => {
     const label = t(PERIOD_KEYS[periodType]);
     if (periodType === 'month') return `${label} · ${periodDay}`;
-    const weekday = new Intl.DateTimeFormat(LOCALES[lang], { weekday: 'short' }).format(new Date(2020, 0, 5 + Math.min(Math.max(periodDay, 1), 7)));
-    return `${label} · ${weekday}`;
+    return `${label} · ${weekdayName(clampWeekday(periodDay), lang)}`;
   };
 
   return (

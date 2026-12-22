@@ -24,8 +24,8 @@ export const PERIOD_KEYS = {
 } as const;
 
 const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7];
-const clampWeekday = (day: number) => Math.min(Math.max(day || 1, 1), 7);
-const weekdayName = (weekday: number, lang: keyof typeof LOCALES) =>
+export const clampWeekday = (day: number) => Math.min(Math.max(day || 1, 1), 7);
+export const weekdayName = (weekday: number, lang: keyof typeof LOCALES) =>
   new Intl.DateTimeFormat(LOCALES[lang], { weekday: 'short' }).format(new Date(2020, 0, 5 + weekday));
 
 /** shared by space creation (local draft state) and this screen (writes through to the space row) */
