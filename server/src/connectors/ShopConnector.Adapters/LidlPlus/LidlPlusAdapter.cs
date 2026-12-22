@@ -191,7 +191,7 @@ public sealed class LidlPlusAdapter : IProviderAdapter
                 items = LidlPrintedReceipt.Items(printed, _options, total.Currency);
                 payment = LidlPrintedReceipt.Payment(printed, _options);
 
-                total = MoneyReader.Optional(root, _options.AmountUnit, total.Currency,
+                total = MoneyReader.Optional(root, _options.AmountUnit, _options.AmountFormat, total.Currency,
                     "ticket.detail.total", "totalAmount", "total") ?? total;
 
                 storeName = StoreName(root) ?? storeName;

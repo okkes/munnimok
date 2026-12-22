@@ -100,7 +100,7 @@ internal static class AlbertHeijnReceiptParser
                 // (a near-midnight purchase dated a day out is worse than one never matched)
                 PurchasedAt = ReceiptTime.Parse(
                     JsonAccess.StrOf(row, "dateTime"), zone, ProviderId, "posReceipt.dateTime"),
-                Total = MoneyReader.Require(row, options.ListTotalUnit, options.Currency,
+                Total = MoneyReader.Require(row, options.ListTotalUnit, options.AmountFormat, options.Currency,
                     "posReceipt.totalAmount", "totalAmount"),
                 Raw = keepRaw ? row.GetRawText() : null,
             });
@@ -124,7 +124,7 @@ internal static class AlbertHeijnReceiptParser
             var name = JsonAccess.StrOf(product, "name");
             if (string.IsNullOrWhiteSpace(name)) continue;
 
-            var total = MoneyReader.Optional(product, options.ItemAmountUnit, currency,
+            var total = MoneyReader.Optional(product, options.ItemAmountUnit, options.AmountFormat, currency,
                 $"product[{name}].amount", "amount");
             if (total is not { } amount) continue;
 
@@ -133,7 +133,7 @@ internal static class AlbertHeijnReceiptParser
                 Name = name,
                 Quantity = JsonAccess.Quantity(product, "quantity"),
                 // only AH's own unit price: total divided by quantity is wrong for anything sold by weight
-                UnitPrice = MoneyReader.Optional(product, options.ItemAmountUnit, currency,
+                UnitPrice = MoneyReader.Optional(product, options.ItemAmountUnit, options.AmountFormat, currency,
                     $"product[{name}].price", "price"),
                 Total = amount,
             });
@@ -146,7 +146,7 @@ internal static class AlbertHeijnReceiptParser
                         ?? throw ConnectorException.ProviderChanged(
                             $"{ProviderId}: a discount line carries no name");
 
-            var amount = MoneyReader.Require(discount, options.DiscountAmountUnit, currency,
+            var amount = MoneyReader.Require(discount, options.DiscountAmountUnit, options.AmountFormat, currency,
                 $"discount[{label}].amount", "amount");
 
             items.Add(new ReceiptItem
@@ -174,7 +174,7 @@ internal static class AlbertHeijnReceiptParser
             if (stated is null) continue;
 
             // split tender: the largest leg is the one a bank transaction matches
-            var amount = MoneyReader.Optional(payment, options.PaymentAmountUnit, options.Currency,
+            var amount = MoneyReader.Optional(payment, options.PaymentAmountUnit, options.AmountFormat, options.Currency,
                 "payment.amount", "amount")?.Abs().Value ?? 0L;
 
             if (method is not null && amount <= largest) continue;

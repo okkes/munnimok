@@ -221,7 +221,7 @@ internal sealed class BolGraphQlShape : IBolOrdersShape
         if (incl.ValueKind != JsonValueKind.Object) return false;
 
         // major units, declared not sniffed: BolOptions.ItemUnit exists so a unit is never inferred from a value
-        var unit = MoneyReader.Require(incl, options.GraphQlAmountUnit, options.Currency, "listPrice.priceInclVat", "amount");
+        var unit = MoneyReader.Require(incl, options.GraphQlAmountUnit, options.GraphQlAmountFormat, options.Currency, "listPrice.priceInclVat", "amount");
 
         var quantity = line.Int32("quantity") ?? 1;
         if (quantity < 1) quantity = 1;

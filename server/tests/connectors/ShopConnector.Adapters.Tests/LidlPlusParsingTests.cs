@@ -37,6 +37,18 @@ public sealed class LidlPlusParsingTests
         Assert.Equal("Lidl Utrecht Kanaleneiland", tickets[0].StoreName);
     }
 
+    // a decimal point would make the same text 1.25; with no format stated it reads two ways and is refused
+    [Fact]
+    public void A_list_total_written_as_text_is_read_with_a_decimal_comma()
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(
+            Adapters.Fixtures.FixtureCatalog.Read(ListFixture).Replace("\"14,27\"", "\"1.250\"", StringComparison.Ordinal));
+
+        Assert.Equal(125_000, LidlPlusTicketParser.ParseList(document.RootElement, Options, Dutch)[0].Total.Value);
+        Assert.Throws<ConnectorException>(
+            () => LidlPlusTicketParser.ParseList(document.RootElement, Options with { AmountFormat = MoneyFormat.Unstated }, Dutch));
+    }
+
     [Fact]
     public void A_timestamp_without_an_offset_is_read_in_the_provider_s_own_zone()
     {

@@ -72,6 +72,9 @@ public sealed record AlbertHeijnOptions
     /// <summary>A payment's <c>amount</c>, used only to pick the largest of a split tender.</summary>
     public MoneyUnit PaymentAmountUnit { get; init; } = MoneyUnit.MajorDecimal;
 
+    /// an amount that ever arrives as text is an API's, not a page's: a point, no grouping
+    public MoneyFormat AmountFormat { get; init; } = MoneyFormat.Machine;
+
     public string Currency { get; init; } = "EUR";
 
     /// UNCONFIRMED. AH's page is Dutch: the last candidate resolves by visible label, which outlives a markup rename

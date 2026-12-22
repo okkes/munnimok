@@ -37,6 +37,20 @@ public sealed class AlbertHeijnParsingTests
         Assert.Equal(2314, summaries[1].Total.Value);
     }
 
+    // AH sends numbers today; a total sent as text is an API's, and a decimal comma would make it 1250 euros
+    [Fact]
+    public void A_list_total_written_as_text_is_read_with_a_decimal_point()
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(
+            Adapters.Fixtures.FixtureCatalog.Read(ListFixture).Replace("6.36", "\"1.250\"", StringComparison.Ordinal));
+
+        Assert.Equal(125, AlbertHeijnReceiptParser.ParseList(document.RootElement, Options)[0].Total.Value);
+        Assert.Equal(
+            125_000,
+            AlbertHeijnReceiptParser.ParseList(
+                document.RootElement, Options with { AmountFormat = Connector.Kit.Normalization.MoneyFormat.DecimalComma })[0].Total.Value);
+    }
+
     [Fact]
     public void List_carries_a_real_offset_even_when_ah_states_none()
     {

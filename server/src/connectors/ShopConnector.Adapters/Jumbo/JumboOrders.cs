@@ -62,7 +62,7 @@ internal static class JumboOrders
             : options.Currency;
 
         // decimal-string euros, declared (see JumboOptions.OrderTotalUnit)
-        var total = MoneyReader.Optional(row, options.OrderTotalUnit, currency,
+        var total = MoneyReader.Optional(row, options.OrderTotalUnit, options.OrderAmountFormat, currency,
                         $"order[{id}].totalToPayMoneyType", "totalToPayMoneyType")
                     ?? throw ConnectorException.ProviderChanged(
                         $"{ProviderId}: order '{id}' states no totalToPayMoneyType");
@@ -96,9 +96,9 @@ internal static class JumboOrders
             var name = LineName(line);
             var field = $"order[{orderId}].item[{name}]";
 
-            var gross = MoneyReader.Optional(line, options.OrderLineUnit, currency,
+            var gross = MoneyReader.Optional(line, options.OrderLineUnit, options.OrderAmountFormat, currency,
                 $"{field}.linePriceExDiscount", "linePriceExDiscount");
-            var net = MoneyReader.Optional(line, options.OrderLineUnit, currency,
+            var net = MoneyReader.Optional(line, options.OrderLineUnit, options.OrderAmountFormat, currency,
                 $"{field}.linePriceIncDiscount", "linePriceIncDiscount");
 
             if (gross is null && net is null)
@@ -155,7 +155,7 @@ internal static class JumboOrders
 
         // pricePerUnit wraps its money one level deeper than everything else
         // in this document: { price: { amount, currency }, unit }.
-        return MoneyReader.Optional(perUnit, options.OrderLineUnit, currency, $"{field}.pricePerUnit", "price");
+        return MoneyReader.Optional(perUnit, options.OrderLineUnit, options.OrderAmountFormat, currency, $"{field}.pricePerUnit", "price");
     }
 
     // KG is the only weighed unit a recorded order shows; PIECE and anything unseen stay a count
@@ -207,7 +207,7 @@ internal static class JumboOrders
             foreach (var deposit in JsonAccess.Array(line, "deposits"))
             {
                 var name = JsonAccess.StrOf(deposit, "description") ?? options.DepositLabel;
-                var unit = MoneyReader.Optional(deposit, options.OrderLineUnit, currency,
+                var unit = MoneyReader.Optional(deposit, options.OrderLineUnit, options.OrderAmountFormat, currency,
                     $"order[{orderId}].deposit[{name}].unitPrice", "unitPrice");
                 if (unit is not { } price) continue;
 
@@ -235,7 +235,7 @@ internal static class JumboOrders
             foreach (var surcharge in JsonAccess.Array(line, "surcharges"))
             {
                 var name = JsonAccess.StrOf(surcharge, "type") ?? "surcharge";
-                var value = MoneyReader.Optional(surcharge, options.OrderLineUnit, currency,
+                var value = MoneyReader.Optional(surcharge, options.OrderLineUnit, options.OrderAmountFormat, currency,
                     $"order[{orderId}].surcharge[{name}].value", "value");
                 if (value is not { } amount) continue;
 

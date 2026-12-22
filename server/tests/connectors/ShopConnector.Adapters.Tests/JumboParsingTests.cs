@@ -37,6 +37,19 @@ public sealed class JumboParsingTests
         Assert.Equal(31, inverted.Total.Value);
     }
 
+    // a decimal comma would make the same text 1250 euros
+    [Fact]
+    public void An_order_total_written_as_text_is_read_with_a_decimal_point()
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(
+            Adapters.Fixtures.FixtureCatalog.Read(ListFixture).Replace("\"31.13\"", "\"1.250\"", StringComparison.Ordinal));
+        var row = JumboOrders.Rows(document.RootElement, Options)[0];
+
+        Assert.Equal(125, JumboOrders.ParseSummary(row, Options, Dutch)!.Total.Value);
+        Assert.Equal(
+            125_000, JumboOrders.ParseSummary(row, Options with { OrderAmountFormat = MoneyFormat.DecimalComma }, Dutch)!.Total.Value);
+    }
+
     // orders are euros, the catalogue is cents; "correcting" the first from the second was the mistake made once
     [Fact]
     public void The_two_money_conventions_are_declared_and_are_not_the_same()

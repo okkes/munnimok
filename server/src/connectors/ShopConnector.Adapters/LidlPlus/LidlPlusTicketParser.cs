@@ -54,7 +54,7 @@ internal static class LidlPlusTicketParser
             {
                 Id = id,
                 PurchasedAt = ReceiptTime.Parse(moment, zone, ProviderId, "ticket.date"),
-                Total = MoneyReader.Require(row, options.AmountUnit, currency,
+                Total = MoneyReader.Require(row, options.AmountUnit, options.AmountFormat, currency,
                     "ticket.total", "totalAmount", "total", "amount"),
                 StoreName = JsonAccess.StrOf(row, "storeName", "store", "storeCode"),
             });
@@ -75,7 +75,7 @@ internal static class LidlPlusTicketParser
             var name = JsonAccess.StrOf(line, "name", "description", "productName");
             if (string.IsNullOrWhiteSpace(name)) continue;
 
-            var total = MoneyReader.Optional(line, options.AmountUnit, currency,
+            var total = MoneyReader.Optional(line, options.AmountUnit, options.AmountFormat, currency,
                 $"item[{name}].total", "extendedAmount", "originalAmount", "totalAmount", "amount");
             if (total is not { } amount) continue;
 
@@ -83,7 +83,7 @@ internal static class LidlPlusTicketParser
             {
                 Name = name,
                 Quantity = JsonAccess.Quantity(line, "quantity", "units", "amountOfProducts"),
-                UnitPrice = MoneyReader.Optional(line, options.AmountUnit, currency,
+                UnitPrice = MoneyReader.Optional(line, options.AmountUnit, options.AmountFormat, currency,
                     $"item[{name}].unitPrice", "currentUnitPrice", "unitPrice", "pricePerUnit"),
                 Total = amount,
                 Discount = ParseDiscount(line, options, currency, name),
@@ -131,7 +131,7 @@ internal static class LidlPlusTicketParser
 
         foreach (var discount in discounts)
         {
-            var amount = MoneyReader.Optional(discount, options.AmountUnit, currency,
+            var amount = MoneyReader.Optional(discount, options.AmountUnit, options.AmountFormat, currency,
                 $"item[{itemName}].discount", "amount", "discountAmount", "value");
             if (amount is not { } value) continue;
 

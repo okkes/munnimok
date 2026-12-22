@@ -15,7 +15,7 @@ public sealed class MoneyReaderTests
         using var document = JsonDocument.Parse("""{"price":1e400}""");
 
         var error = Assert.Throws<ConnectorException>(
-            () => MoneyReader.Read(document.RootElement.GetProperty("price"), MoneyUnit.MajorDecimal, "EUR", "price"));
+            () => MoneyReader.Read(document.RootElement.GetProperty("price"), MoneyUnit.MajorDecimal, MoneyFormat.Machine, "EUR", "price"));
 
         Assert.Equal(ErrorCode.ProviderChanged, error.Code);
     }
@@ -27,6 +27,18 @@ public sealed class MoneyReaderTests
 
         Assert.Equal(
             new Money(1_234, "EUR"),
-            MoneyReader.Read(document.RootElement.GetProperty("price"), MoneyUnit.MajorDecimal, "EUR", "price"));
+            MoneyReader.Read(document.RootElement.GetProperty("price"), MoneyUnit.MajorDecimal, MoneyFormat.Machine, "EUR", "price"));
+    }
+
+    [Theory]
+    [InlineData(MoneyFormat.DecimalComma, 125_000)]
+    [InlineData(MoneyFormat.Machine, 125)]
+    public void An_amount_sent_as_text_is_read_by_the_format_its_adapter_states(MoneyFormat format, long expected)
+    {
+        using var document = JsonDocument.Parse("""{"price":"1.250"}""");
+
+        Assert.Equal(
+            new Money(expected, "EUR"),
+            MoneyReader.Read(document.RootElement.GetProperty("price"), MoneyUnit.MajorString, format, "EUR", "price"));
     }
 }

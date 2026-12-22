@@ -40,6 +40,9 @@ public sealed record LidlPlusOptions
     /// a v3 detail states "totalAmount" as a JSON number in euros, not a string (confirmed 2026-08-04)
     public MoneyUnit AmountUnit { get; init; } = MoneyUnit.MajorDecimal;
 
+    /// the v2 list writes its totals as Dutch text ("14,27") where v3 sends a number
+    public MoneyFormat AmountFormat { get; init; } = MoneyFormat.DecimalComma;
+
     /// the printed receipt is read as text with a comma ("0,79"), a different question from the JSON unit
     public MoneyUnit PrintedAmountUnit { get; init; } = MoneyUnit.MajorDecimal;
 

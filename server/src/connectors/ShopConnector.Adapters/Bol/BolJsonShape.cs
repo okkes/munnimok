@@ -110,7 +110,7 @@ internal sealed class BolJsonShape : IBolOrdersShape
                 JsonAccess.StrOf(row, [.. options.JsonOrderDateNames]), zone, $"order[{id}].date"),
             // unit declared, never sniffed: BolOptions.JsonAmountUnit is the one value here that can be wrong without anything noticing
             Total = MoneyReader.Require(
-                row, options.JsonAmountUnit, currency, $"order[{id}].total", [.. options.JsonOrderTotalNames]),
+                row, options.JsonAmountUnit, options.JsonAmountFormat, currency, $"order[{id}].total", [.. options.JsonOrderTotalNames]),
             SellerName = Seller(row, options),
             Payment = Payment(row, options),
             Items = ParseItems(row, options, id, currency),
@@ -167,10 +167,10 @@ internal sealed class BolJsonShape : IBolOrdersShape
             var quantity = JsonAccess.Quantity(line, [.. options.JsonItemQuantityNames]);
 
             var unit = MoneyReader.Optional(
-                line, options.JsonAmountUnit, lineCurrency, field + ".unitPrice", [.. options.JsonItemUnitPriceNames]);
+                line, options.JsonAmountUnit, options.JsonAmountFormat, lineCurrency, field + ".unitPrice", [.. options.JsonItemUnitPriceNames]);
 
             var total = MoneyReader.Optional(
-                line, options.JsonAmountUnit, lineCurrency, field + ".total", [.. options.JsonItemTotalNames]);
+                line, options.JsonAmountUnit, options.JsonAmountFormat, lineCurrency, field + ".total", [.. options.JsonItemTotalNames]);
 
             Money lineTotal;
             if (total is { } stated) lineTotal = stated;
@@ -193,7 +193,7 @@ internal sealed class BolJsonShape : IBolOrdersShape
         JsonElement line, BolOptions options, string currency, string field)
     {
         var amount = MoneyReader.Optional(
-            line, options.JsonAmountUnit, currency, field + ".discount", [.. options.JsonItemDiscountNames]);
+            line, options.JsonAmountUnit, options.JsonAmountFormat, currency, field + ".discount", [.. options.JsonItemDiscountNames]);
 
         if (amount is not { } value || value.Value == 0) return null;
 

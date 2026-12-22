@@ -48,6 +48,17 @@ public sealed class BolParsingTests
         Assert.Equal(54, asCents[0].Total.Value);
     }
 
+    // the JSON shape carries the page's text: under a decimal point the same total would be 1.25, and with no format
+    // stated it reads two ways and is refused
+    [Fact]
+    public void A_json_total_written_as_text_is_read_with_a_decimal_comma()
+    {
+        var body = FixtureCatalog.Read("bol/orders.json").Replace("\"54,97\"", "\"1.250\"", StringComparison.Ordinal);
+
+        Assert.Equal(125_000, ParseJson(body, Json, raw: true)[0].Total.Value);
+        Assert.Throws<ConnectorException>(() => ParseJson(body, Json with { JsonAmountFormat = MoneyFormat.Unstated }, raw: true));
+    }
+
     [Theory]
     [InlineData("2e halve prijs - € 3,00", "-3,00")]
     [InlineData("€ 39,98", "39,98")]

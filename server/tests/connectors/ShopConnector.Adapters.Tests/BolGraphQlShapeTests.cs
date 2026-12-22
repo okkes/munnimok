@@ -200,6 +200,19 @@ public sealed class BolGraphQlShapeTests
         Assert.Equal(3175, item.Total.Value);
     }
 
+    // GraphQL sends a number today; should it send text, it is an API's text, and a decimal comma would make it 1250 euros
+    [Fact]
+    public void A_list_price_written_as_text_is_read_with_a_decimal_point()
+    {
+        var body = Fixture().Replace("\"amount\": 31.75", "\"amount\": \"1.250\"", StringComparison.Ordinal);
+
+        Assert.Equal(125, Shape.Parse(body, Options, Zone).Single(o => o.Id == "A000TEST001").Items[0].Total.Value);
+        Assert.Equal(
+            125_000,
+            Shape.Parse(body, Options with { GraphQlAmountFormat = MoneyFormat.DecimalComma }, Zone)
+                .Single(o => o.Id == "A000TEST001").Items[0].Total.Value);
+    }
+
     // the seller is stated per line, so one order can carry several
     [Fact]
     public void The_seller_comes_off_the_line_because_that_is_where_bol_states_it()

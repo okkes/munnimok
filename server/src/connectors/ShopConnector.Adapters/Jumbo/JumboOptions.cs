@@ -183,6 +183,9 @@ public sealed record JumboOptions
     // major units, as the order total
     public MoneyUnit OrderLineUnit { get; init; } = MoneyUnit.MajorString;
 
+    // orders and their lines write euros as an API does ("29.83"), unlike the store receipt's Dutch "0,94"
+    public MoneyFormat OrderAmountFormat { get; init; } = MoneyFormat.Machine;
+
     // major units written Dutch-style with a comma ("0,94"): a rendering of a paper receipt
     public MoneyUnit StoreReceiptUnit { get; init; } = MoneyUnit.MajorString;
 
