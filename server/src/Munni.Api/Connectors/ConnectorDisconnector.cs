@@ -54,6 +54,27 @@ public sealed class ConnectorDisconnector(ConnectorRelay relay, ILogger<Connecto
         var sessions = await relay.Db.ConnectorSessions.Where(s => s.UserId == userId).ToListAsync(ct);
         foreach (var session in sessions) await EndAsync(session, ct);
         await ForgetAsync(await relay.Db.ConnectorAccountRefs.Where(a => a.UserId == userId).ToListAsync(ct), ct);
+        await EraseSubjectAsync(userId, ct);
+    }
+
+    // the sessions' ends are told above; this takes the rest the control plane keeps for the person, a hosted slot they
+    // hold included. Answering twice changes nothing there, so a later retry is safe
+    public async Task<bool> EraseSubjectAsync(Guid userId, CancellationToken ct = default)
+    {
+        try
+        {
+            var reply = await relay.Client.DeleteAsync("v1/subjects/mine", new ConnectorCall { Subject = relay.Minter.For(userId) }, ct);
+            if (reply.IsSuccess) return true;
+            if (logger.IsEnabled(LogLevel.Warning))
+            {
+                logger.LogWarning("the control plane did not erase a deleted account's data: {Code}", reply.Error?.Code ?? "-");
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "the control plane could not be reached to erase a deleted account's data");
+        }
+        return false;
     }
 
     // best effort at the party; the binding and account references go either way, so nothing is scheduled or settled

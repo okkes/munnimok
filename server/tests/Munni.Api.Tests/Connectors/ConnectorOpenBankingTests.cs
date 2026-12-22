@@ -484,6 +484,24 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
     }
 
     [Fact]
+    public async Task Deleting_the_account_gives_a_hosted_slot_the_person_held_back_to_the_pool()
+    {
+        const string sub = "slot-holder-leaving";
+        using var client = factory.ClientFor(sub);
+        Assert.True((await client.GetAsync("/connectors")).IsSuccessStatusCode);
+        var userId = factory.Read(db => db.Users.Single(u => u.Sub == sub).Id);
+        var slot = await factory.ControlPlane.EnrollPrivateSlotAsync("munni test leaving slot");
+        await factory.ControlPlane.BindSlotAsync(slot, new SubjectMinter(ConnectorApiFactory.SubjectSalt).For(userId));
+
+        using (var deleted = await client.DeleteAsync("/me"))
+        {
+            Assert.True(deleted.IsSuccessStatusCode, await deleted.Content.ReadAsStringAsync());
+        }
+
+        Assert.Equal(Connector.Kit.Hosting.ConnectorOptions.PrivateSlotSubject, await factory.ControlPlane.SlotOwnerAsync(slot));
+    }
+
+    [Fact]
     public async Task A_session_that_reaches_another_sessions_account_waits_beside_it_and_none_is_ended_for_it()
     {
         const string sub = "consent-sibling";
