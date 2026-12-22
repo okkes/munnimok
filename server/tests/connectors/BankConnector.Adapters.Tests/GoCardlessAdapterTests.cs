@@ -314,6 +314,28 @@ public sealed class GoCardlessAdapterTests
         Assert.Null(partial.RefreshedMaterial);
     }
 
+    // a retry would spend the account's small daily budget on the same answer, so a changed shape is the party's change
+    [Theory]
+    [InlineData("transactions", """{"transactions":{"pending":[]}}""")]
+    [InlineData("transactions", """{"account":{}}""")]
+    [InlineData("transactions", """{"transactions":{"booked":[{"transactionId":"t1","bookingDate":"2026-09-28"}]}}""")]
+    [InlineData("transactions", """{"transactions":{"booked":[{"transactionId":"t1","bookingDate":"2026-09-28","transactionAmount":{"amount":"-1.00"}}]}}""")]
+    [InlineData("transactions", "<html><body>Please wait</body></html>")]
+    [InlineData("accounts", """{"balances":null}""")]
+    [InlineData("accounts", """{"balances":[{"balanceType":"closingBooked"}]}""")]
+    [InlineData("accounts", "<html><body>Please wait</body></html>")]
+    public async Task An_answer_in_another_shape_is_a_change_at_the_party_not_a_failure_to_retry(string resource, string body)
+    {
+        var path = resource == "transactions" ? "/accounts/acc1/transactions/" : "/accounts/acc1/balances/";
+        var changed = Wire(req => req.Path.EndsWith(path, StringComparison.Ordinal) ? Stub.Json(body) : null);
+        using var ctx = new FakeJobContext(changed) { Material = Consent(detailed: true) };
+
+        var error = await Assert.ThrowsAsync<ConnectorException>(() =>
+            Adapter().FetchAsync(ctx, new ResourceRequest { ResourceId = resource }, CancellationToken.None));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+    }
+
     /// ING budgets balance reads per account per day (prod 2026-10-08): a refusal is about the day, not the consent,
     /// so the account comes back without a balance and the pass goes on.
     [Fact]

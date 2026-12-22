@@ -40,8 +40,8 @@ internal sealed class GoCardlessClient(GoCardlessOptions options, TimeProvider t
         [property: JsonPropertyName("redirect")] string? Redirect = null);
 
     public sealed record GcAmount(
-        [property: JsonPropertyName("amount")] string Amount,
-        [property: JsonPropertyName("currency")] string Currency);
+        [property: JsonPropertyName("amount")] string? Amount,
+        [property: JsonPropertyName("currency")] string? Currency);
 
     public sealed record GcAccountDetails(
         [property: JsonPropertyName("iban")] string? Iban,
@@ -50,8 +50,8 @@ internal sealed class GoCardlessClient(GoCardlessOptions options, TimeProvider t
         [property: JsonPropertyName("ownerName")] string? OwnerName = null);
 
     public sealed record GcBalance(
-        [property: JsonPropertyName("balanceAmount")] GcAmount BalanceAmount,
-        [property: JsonPropertyName("balanceType")] string BalanceType,
+        [property: JsonPropertyName("balanceAmount")] GcAmount? BalanceAmount,
+        [property: JsonPropertyName("balanceType")] string? BalanceType,
         [property: JsonPropertyName("referenceDate")] string? ReferenceDate = null);
 
     public sealed record GcAccountReference([property: JsonPropertyName("iban")] string? Iban);
@@ -61,7 +61,7 @@ internal sealed class GoCardlessClient(GoCardlessOptions options, TimeProvider t
         [property: JsonPropertyName("internalTransactionId")] string? InternalTransactionId,
         [property: JsonPropertyName("bookingDate")] string? BookingDate,
         [property: JsonPropertyName("valueDate")] string? ValueDate,
-        [property: JsonPropertyName("transactionAmount")] GcAmount TransactionAmount,
+        [property: JsonPropertyName("transactionAmount")] GcAmount? TransactionAmount,
         [property: JsonPropertyName("creditorName")] string? CreditorName,
         [property: JsonPropertyName("debtorName")] string? DebtorName,
         [property: JsonPropertyName("remittanceInformationUnstructured")] string? RemittanceInformationUnstructured,
@@ -81,15 +81,15 @@ internal sealed class GoCardlessClient(GoCardlessOptions options, TimeProvider t
         [property: JsonPropertyName("results")] List<GcRequisition>? Results,
         [property: JsonPropertyName("next")] string? Next);
 
-    private sealed record DetailsEnvelope([property: JsonPropertyName("account")] GcAccountDetails Account);
+    private sealed record DetailsEnvelope([property: JsonPropertyName("account")] GcAccountDetails? Account);
 
-    private sealed record BalancesEnvelope([property: JsonPropertyName("balances")] List<GcBalance> Balances);
+    private sealed record BalancesEnvelope([property: JsonPropertyName("balances")] List<GcBalance>? Balances);
 
     private sealed record TxList(
-        [property: JsonPropertyName("booked")] List<GcTransaction> Booked,
+        [property: JsonPropertyName("booked")] List<GcTransaction>? Booked,
         [property: JsonPropertyName("pending")] List<GcTransaction>? Pending);
 
-    private sealed record TxEnvelope([property: JsonPropertyName("transactions")] TxList Transactions);
+    private sealed record TxEnvelope([property: JsonPropertyName("transactions")] TxList? Transactions);
 
     public async Task<IReadOnlyList<GcInstitution>> InstitutionsAsync(HttpClient http, string country, CancellationToken ct) =>
         await GetAsync<List<GcInstitution>>(http, $"institutions/?country={Uri.EscapeDataString(country)}", "institutions", ct).ConfigureAwait(false);
@@ -143,13 +143,18 @@ internal sealed class GoCardlessClient(GoCardlessOptions options, TimeProvider t
     }
 
     public async Task<GcAccountDetails> DetailsAsync(HttpClient http, string accountId, CancellationToken ct) =>
-        (await GetAsync<DetailsEnvelope>(http, $"accounts/{Uri.EscapeDataString(accountId)}/details/", "account details", ct).ConfigureAwait(false)).Account;
+        OpenBankingJson.Present(
+            (await GetAsync<DetailsEnvelope>(http, $"accounts/{Uri.EscapeDataString(accountId)}/details/", "account details", ct).ConfigureAwait(false)).Account,
+            ProviderId, "the account details");
 
-    public async Task<IReadOnlyList<GcBalance>> BalancesAsync(HttpClient http, string accountId, CancellationToken ct) =>
-        (await GetAsync<BalancesEnvelope>(http, $"accounts/{Uri.EscapeDataString(accountId)}/balances/", "balances", ct).ConfigureAwait(false)).Balances;
+    public async Task<IReadOnlyList<(string Type, string Amount, string Currency, string? Date)>> BalancesAsync(HttpClient http, string accountId, CancellationToken ct)
+    {
+        var envelope = await GetAsync<BalancesEnvelope>(http, $"accounts/{Uri.EscapeDataString(accountId)}/balances/", "balances", ct).ConfigureAwait(false);
+        return [.. OpenBankingJson.Present(envelope.Balances, ProviderId, "the balance list").Select(Balance)];
+    }
 
     /// <summary>The account's rows from <paramref name="from"/>; <c>date_to</c> only when the caller named an end (a backfill pass, #460).</summary>
-    public async Task<(IReadOnlyList<GcTransaction> Booked, IReadOnlyList<GcTransaction> Pending, ProviderQuota? Quota)> TransactionsAsync(
+    public async Task<(IReadOnlyList<AggregatorTransaction> Booked, IReadOnlyList<AggregatorTransaction> Pending, ProviderQuota? Quota)> TransactionsAsync(
         HttpClient http, string accountId, DateOnly? from, DateOnly? to, CancellationToken ct)
     {
         var window = new List<string>(2);
@@ -159,9 +164,39 @@ internal sealed class GoCardlessClient(GoCardlessOptions options, TimeProvider t
         using var response = await SendAsync(http, HttpMethod.Get, $"accounts/{Uri.EscapeDataString(accountId)}/transactions/{query}", null, ct).ConfigureAwait(false);
         var quota = Quota(response.Headers);
         await EnsureAsync(response, "transactions", consentScoped: true, ct).ConfigureAwait(false);
-        var envelope = await response.Content.ReadFromJsonAsync<TxEnvelope>(ct).ConfigureAwait(false)
-                       ?? throw ConnectorException.ProviderChanged($"{ProviderId}: transactions came back empty");
-        return (envelope.Transactions.Booked, envelope.Transactions.Pending ?? [], quota);
+        var envelope = await OpenBankingJson.ReadAsync<TxEnvelope>(response, ProviderId, "transactions", ct).ConfigureAwait(false);
+        var lists = OpenBankingJson.Present(envelope.Transactions, ProviderId, "the transaction lists");
+        // an empty pending list may be left out; a missing booked list is never an empty history
+        var booked = OpenBankingJson.Present(lists.Booked, ProviderId, "the booked list");
+        return ([.. booked.Select(row => Row(row, pending: false))], [.. (lists.Pending ?? []).Select(row => Row(row, pending: true))], quota);
+    }
+
+    private static (string Type, string Amount, string Currency, string? Date) Balance(GcBalance balance)
+    {
+        var amount = balance.BalanceAmount;
+        OpenBankingJson.RequireAmount(amount?.Amount, amount?.Currency, ProviderId, "a balance");
+        return (balance.BalanceType ?? string.Empty, amount.Amount, amount.Currency, balance.ReferenceDate);
+    }
+
+    private static AggregatorTransaction Row(GcTransaction t, bool pending)
+    {
+        var amount = t.TransactionAmount;
+        OpenBankingJson.RequireAmount(amount?.Amount, amount?.Currency, ProviderId, "a transaction");
+        return new AggregatorTransaction
+        {
+            Reference = t.TransactionId,
+            InternalReference = t.InternalTransactionId,
+            BookingDate = t.BookingDate,
+            ValueDate = t.ValueDate,
+            Amount = amount.Amount,
+            Currency = amount.Currency,
+            CreditorName = t.CreditorName,
+            DebtorName = t.DebtorName,
+            CreditorIban = t.CreditorAccount?.Iban,
+            DebtorIban = t.DebtorAccount?.Iban,
+            Remittance = t.RemittanceInformationUnstructured,
+            Pending = pending,
+        };
     }
 
     private async Task<string> TokenAsync(HttpClient http, CancellationToken ct)
@@ -184,8 +219,7 @@ internal sealed class GoCardlessClient(GoCardlessOptions options, TimeProvider t
                 throw new ConnectorException(ErrorCode.ProviderUnavailable,
                     $"{ProviderId}: the operator credentials were refused with {(int)response.StatusCode}");
             }
-            var token = await response.Content.ReadFromJsonAsync<TokenResponse>(ct).ConfigureAwait(false)
-                        ?? throw ConnectorException.ProviderChanged($"{ProviderId}: the token endpoint answered nothing");
+            var token = await OpenBankingJson.ReadAsync<TokenResponse>(response, ProviderId, "the token endpoint", ct).ConfigureAwait(false);
             _token = token.Access;
             _tokenExpires = now.AddSeconds(Math.Max(60, token.AccessExpires - 60));
             return _token;
@@ -216,16 +250,14 @@ internal sealed class GoCardlessClient(GoCardlessOptions options, TimeProvider t
     {
         using var response = await SendAsync(http, HttpMethod.Get, path, null, ct).ConfigureAwait(false);
         await EnsureAsync(response, what, consentScoped: path.StartsWith("accounts/", StringComparison.Ordinal) || path.StartsWith("requisitions/", StringComparison.Ordinal), ct).ConfigureAwait(false);
-        return await response.Content.ReadFromJsonAsync<T>(ct).ConfigureAwait(false)
-               ?? throw ConnectorException.ProviderChanged($"{ProviderId}: {what} came back empty");
+        return await OpenBankingJson.ReadAsync<T>(response, ProviderId, what, ct).ConfigureAwait(false);
     }
 
     private async Task<T> PostAsync<T>(HttpClient http, string path, object body, string what, CancellationToken ct)
     {
         using var response = await SendAsync(http, HttpMethod.Post, path, body, ct).ConfigureAwait(false);
         await EnsureAsync(response, what, consentScoped: false, ct).ConfigureAwait(false);
-        return await response.Content.ReadFromJsonAsync<T>(ct).ConfigureAwait(false)
-               ?? throw ConnectorException.ProviderChanged($"{ProviderId}: {what} came back empty");
+        return await OpenBankingJson.ReadAsync<T>(response, ProviderId, what, ct).ConfigureAwait(false);
     }
 
     /// <summary>
