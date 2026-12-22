@@ -59,7 +59,7 @@ internal static class DuoDebtReader
         var positions = Positions(payloads.Positions);
         var history = History(payloads.History, options);
         var (ledger, monthly, due) = Dossier(payloads.Dossier, today, options);
-        var (total, derived) = Total(summed, ledger, history, note);
+        var (total, derived, fromLedger) = Total(summed, ledger, history, note);
 
         var externalId = DuoAdapter.DebtResource;
 
@@ -91,8 +91,8 @@ internal static class DuoDebtReader
             NextPaymentDue = due,
 
             // checked every fetch: a live account's 1223 movements summed to the debt to the cent; truncation or a sign flip breaks it
-            // null when no ledger was fetched: a check never made must not read as passed
-            LedgerReconciled = ledger.Count == 0
+            // null when no ledger was fetched, or when the total was taken from it: a check never made must not read as passed
+            LedgerReconciled = ledger.Count == 0 || fromLedger
                 ? null
                 : ledger.Sum(e => e.Amount.Value) == total,
         };
@@ -106,25 +106,25 @@ internal static class DuoDebtReader
 
     // components summing to 0 while DUO says otherwise (#566: a repaying debt came through as €0.00): booked movements,
     // else the stated current balance (not derived)
-    private static (long Total, bool Derived) Total(
+    private static (long Total, bool Derived, bool FromLedger) Total(
         long summed, IReadOnlyList<StudentDebtEntry> ledger, IReadOnlyList<StudentDebtBalance> history, Action<string>? note)
     {
-        if (summed != 0) return (summed, true);
+        if (summed != 0) return (summed, true, false);
 
         var booked = ledger.Sum(e => e.Amount.Value);
         if (booked != 0)
         {
             note?.Invoke($"{ProviderId}: the debt amounts add up to nothing; the total is the sum of DUO's booked movements, as its portal sums it");
-            return (booked, true);
+            return (booked, true, true);
         }
 
         if (history.FirstOrDefault(h => h.Kind == StudentDebtBalanceKind.Current) is { Amount.Value: not 0 } current)
         {
             note?.Invoke($"{ProviderId}: the debt amounts add up to nothing; the total is the current balance DUO states");
-            return (current.Amount.Value, false);
+            return (current.Amount.Value, false, false);
         }
 
-        return (0, true);
+        return (0, true, false);
     }
 
     private static (IReadOnlyList<StudentDebtComponent> Components, long Total) Components(
