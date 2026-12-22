@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { parseDecimal } from '@/lib/money';
 import { useLogto } from '@logto/react';
 import { useNavigate } from '@tanstack/react-router';
 import { logtoConfigured } from '@/app/config';
@@ -17,7 +16,7 @@ import { downscaleImage, isDataImage } from '@/lib/image';
 import { usePictureSource } from '@/ui/PictureSource';
 import { COUNTRIES, CURRENCIES } from '@/domain/countries';
 import { setPredictionCountry } from '@/domain/predictCategory';
-import { MANUAL_RATES_META_KEY, readManualRates } from '@/lib/rates';
+import { MANUAL_RATES_META_KEY, readManualRates, withTypedRate } from '@/lib/rates';
 import { PROFILE_META_KEY, adoptServerProfile, saveProfile, type LocalProfile, type MeAnswer, type ProfileSaveState } from '@/application/profileSync';
 import { useQuery } from '@/db/useQuery';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -552,11 +551,8 @@ function ManualRatesEditor({ display }: Readonly<{ display: string }>) {
   if (froms.length === 0 || !manual) return null;
 
   const saveRate = async (from: string, raw: string) => {
-    const next = { ...manual };
-    const value = parseDecimal(raw) ?? Number.NaN;
-    if (raw.trim() && Number.isFinite(value) && value > 0) next[`${from}>${display}`] = value;
-    else delete next[`${from}>${display}`];
-    await store.metaPut(MANUAL_RATES_META_KEY, next);
+    const next = withTypedRate(manual, `${from}>${display}`, raw);
+    if (next) await store.metaPut(MANUAL_RATES_META_KEY, next);
   };
 
   return (

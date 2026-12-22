@@ -1,5 +1,5 @@
 import { apiFetch } from '@/lib/api';
-import { fmtCents, knownCents } from '@/lib/money';
+import { fmtCents, knownCents, parseDecimal } from '@/lib/money';
 import type { Lang } from '@/i18n';
 
 // conversion is a rendering aid, never applied in storage, marked ≈; rates are the ECB daily reference via /rates,
@@ -40,6 +40,22 @@ export async function readRatesCache(store: MetaStore): Promise<RatesCache> {
 export async function readManualRates(store: MetaStore): Promise<Record<string, number>> {
   const raw = (await store.metaGet(MANUAL_RATES_META_KEY))?.value as Record<string, number> | undefined;
   return raw && typeof raw === 'object' ? raw : {};
+}
+
+// no currency is worth ten million of another: a rate beyond it is a slip of the keyboard
+export const MANUAL_RATE_MAX = 10_000_000;
+
+/** the manual rates with one pair as typed: an emptied field clears it; null when the text is no usable rate, so a
+ *  slip never deletes the rate that was saved */
+export function withTypedRate(saved: Record<string, number>, pair: string, typed: string): Record<string, number> | null {
+  if (!typed.trim()) {
+    const rest = { ...saved };
+    delete rest[pair];
+    return rest;
+  }
+  const value = parseDecimal(typed);
+  if (value === null || value <= 0 || value > MANUAL_RATE_MAX) return null;
+  return { ...saved, [pair]: value };
 }
 
 // 'latest' refreshes every 12h, dated days never change so they cache forever; signed-in identities only: callers guard

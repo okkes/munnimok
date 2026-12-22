@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MANUAL_RATES_META_KEY, RATES_META_KEY, convertCents, convertOnDay, dayRatesOn, ensureRates, fmtDisplay, inSpaceLens, readManualRates, sumCents } from './rates';
+import { MANUAL_RATES_META_KEY, MANUAL_RATE_MAX, RATES_META_KEY, convertCents, convertOnDay, dayRatesOn, ensureRates, fmtDisplay, inSpaceLens, readManualRates, sumCents, withTypedRate } from './rates';
 import type { DayRates, DisplayContext, RatesCache } from './rates';
 
 function memStore() {
@@ -13,6 +13,23 @@ function memStore() {
 }
 
 const DAY: DayRates = { date: '2026-07-22', rates: { EUR: 1, USD: 1.085, TRY: 37.5 } };
+
+describe('a typed manual rate', () => {
+  const saved = { 'USD>TRY': 34.5, 'GBP>TRY': 43 };
+
+  it('sets a rate in either decimal mark, and an emptied field clears it', () => {
+    expect(withTypedRate(saved, 'USD>TRY', '35,25')).toEqual({ 'USD>TRY': 35.25, 'GBP>TRY': 43 });
+    expect(withTypedRate(saved, 'EUR>TRY', ' 0.5 ')).toEqual({ ...saved, 'EUR>TRY': 0.5 });
+    expect(withTypedRate(saved, 'USD>TRY', '  ')).toEqual({ 'GBP>TRY': 43 });
+  });
+
+  it('what is no usable rate leaves the saved one as it was', () => {
+    for (const typed of ['1.234,5', 'abc', '0', '-2', '1e300', String(MANUAL_RATE_MAX * 10)]) {
+      expect(withTypedRate(saved, 'USD>TRY', typed), typed).toBeNull();
+    }
+    expect(withTypedRate(saved, 'USD>TRY', String(MANUAL_RATE_MAX))).toEqual({ ...saved, 'USD>TRY': MANUAL_RATE_MAX });
+  });
+});
 
 describe('inSpaceLens', () => {
   const display: DisplayContext = { currency: null, cache: { days: { latest: DAY } } as RatesCache, manual: { 'GBP>EUR': 1.2 } };
