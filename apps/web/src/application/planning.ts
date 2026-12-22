@@ -217,7 +217,8 @@ export function buildOps(store: StorageBackend, repo: Repo, spaceId: string, tod
     <A extends unknown[], R>(pick: (inner: PlanningOps) => (...args: A) => Promise<R>) =>
     async (...args: A): Promise<R> => {
       const lines: Parameters<Act>[] = [];
-      const result = await repo.atomic((tx) => pick(opsOn(tx.store, tx, spaceId, today, (...line) => lines.push(line)))(...args));
+      const later: Act = (...line) => void lines.push(line);
+      const result = await repo.atomic((tx) => pick(opsOn(tx.store, tx, spaceId, today, later))(...args));
       for (const line of lines) act(...line);
       return result;
     };

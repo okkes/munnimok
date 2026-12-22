@@ -167,9 +167,9 @@ function RefusedCard({ engine }: Readonly<{ engine: SyncEngine }>) {
         )}
       </div>
       {said && (
-        <p className="px-1 pt-2 text-[13px] text-ink-2" role="status" data-testid="sync-page-outcome">
+        <output className="block px-1 pt-2 text-[13px] text-ink-2" data-testid="sync-page-outcome">
           {said}
-        </p>
+        </output>
       )}
     </>
   );

@@ -460,17 +460,7 @@ export function useConnectionOps(): ConnectionOps {
       void logActivity(storage, repo, spaceId, 'storeEdit', meta.displayName);
     },
     remove: async (connectionId, options) => {
-      const device = await storage.connectorConnGet(connectionId);
-      let relay: PendingRemoval['relay'];
-      if (device?.sessionId) {
-        // the first try signs out at the party with the bundle; one that does not get through is sent again without it
-        const bundle = await readBundle(storage, connectionId);
-        const ended = await connectorApi.disconnect(device.provider, device.sessionId, bundle, connectionId).then(() => true, relayAnswered);
-        if (!ended) relay = { provider: device.provider, sessionId: device.sessionId };
-      } else if (connectorsAvailable()) {
-        // made on another device: the relay's binding is ended by connection id, without a bundle (that custody is not ours to hand over)
-        relay = 'lookup';
-      }
+      const relay = await endAtRelay(storage, connectionId);
       // #648: the receipts live in the connection's own feed and go with it — off every payment they were on, in
       // every space; the server erases the feed and tells the other members' devices
       const meta = await metaOf(storage, connectionId);
@@ -480,12 +470,7 @@ export function useConnectionOps(): ConnectionOps {
         return;
       }
       const feedId = myReceiptFeedId(connectionId);
-      if (feedId) {
-        await removeLinksTo(repo, (link) => link.feedSpaceId === feedId);
-        for (const receipt of await storage.bySpace('receipt', feedId)) {
-          if (receipt.deleted === 0) await deleteReceipt(repo, receipt);
-        }
-      }
+      if (feedId) await dropFeedReceipts(storage, repo, feedId);
       if (meta) await repo.remove('storeConn', meta.spaceId, connectionId);
       for (const link of await allLinksOf(connectionId)) {
         await repo.upkeep().remove('storeConnLink', link.spaceId, link.id);
@@ -540,6 +525,27 @@ const AUTO_SYNC_MS = 15 * 60 * 1000;
 
 // the connection stays in its feed as ended: its receipts stay readable through the spaces' links, nothing imports
 // it, and the sign-in is gone here; the relay's binding is ended as a removal's is
+/** ends the connection at the relay and gives what is still owed there: nothing once it answered */
+async function endAtRelay(storage: StorageBackend, connectionId: string): Promise<PendingRemoval['relay']> {
+  const device = await storage.connectorConnGet(connectionId);
+  if (device?.sessionId) {
+    // the first try signs out at the party with the bundle; one that does not get through is sent again without it
+    const bundle = await readBundle(storage, connectionId);
+    const ended = await connectorApi.disconnect(device.provider, device.sessionId, bundle, connectionId).then(() => true, relayAnswered);
+    return ended ? undefined : { provider: device.provider, sessionId: device.sessionId };
+  }
+  // made on another device: the relay's binding is ended by connection id, without a bundle (that custody is not ours to hand over)
+  return connectorsAvailable() ? 'lookup' : undefined;
+}
+
+/** a feed's receipts go off every payment they were on, with their files */
+async function dropFeedReceipts(storage: StorageBackend, repo: Repo, feedId: string): Promise<void> {
+  await removeLinksTo(repo, (link) => link.feedSpaceId === feedId);
+  for (const receipt of await storage.bySpace('receipt', feedId)) {
+    if (receipt.deleted === 0) await deleteReceipt(repo, receipt);
+  }
+}
+
 async function endConnection(storage: StorageBackend, repo: Repo, meta: StoreConnRow, relay: PendingRemoval['relay']): Promise<void> {
   await repo.upsert('storeConn', meta.spaceId, meta.id, { status: 'ended' });
   if (relay) await queueRemoval(storage, { connectionId: meta.id, relay });

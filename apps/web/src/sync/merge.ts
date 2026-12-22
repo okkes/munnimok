@@ -82,7 +82,7 @@ const WALL_CHARS = 9;
 /** the same write, kept by the server at an earlier time: same counter and device after the wall, and only a rewrite
  *  moves a wall that far back */
 function keptEarlier(version: string | undefined, stamp: string): boolean {
-  if (!version || version.slice(WALL_CHARS) !== stamp.slice(WALL_CHARS)) return false;
+  if (version?.slice(WALL_CHARS) !== stamp.slice(WALL_CHARS)) return false;
   return decodeHlc(version).wallMs - decodeHlc(stamp).wallMs > SERVER_AHEAD_MS;
 }
 

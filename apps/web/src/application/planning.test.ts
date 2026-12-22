@@ -53,7 +53,7 @@ describe('planning ops (#128)', () => {
     expect(after.sandbox?.id).toBe(before.sandbox!.id);
     expect(after.subjectsOf(after.plan!).map((row) => row.id)).toEqual([rent]);
     expect(after.subjectsOf(after.sandbox!).map((row) => row.id)).toEqual(before.subjectsOf(before.sandbox!).map((row) => row.id));
-    expect((await store.outboxAll()).length).toBe(queued);
+    expect(await store.outboxAll()).toHaveLength(queued);
   });
 
   it('a mirrored subject removed by Start over and added again starts clean: not skipped, nothing funded (user 2026-10-09)', async () => {

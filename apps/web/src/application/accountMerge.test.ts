@@ -222,7 +222,7 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
     expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('IA');
     expect((await store.get('transaction', 'MI1'))?.replacedBy).toBeUndefined();
     expect((await store.get('space', SPACE))?.balanceBandAccounts).toEqual(['IA', 'SAV']);
-    expect((await store.outboxAll()).length).toBe(queued);
+    expect(await store.outboxAll()).toHaveLength(queued);
     expect(server.links.map((l) => l.accountId)).toEqual(['IA']);
     expect(await finishMergesOnServer(store)).toBe(0);
   });

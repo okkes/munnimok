@@ -314,6 +314,18 @@ async function stampCoverage(
   });
 }
 
+/** the statement's account where everything stays in one space: made when none carries its IBAN; one a statement
+ *  fills takes the newer closing balance, a hand-kept one holds no stored total to take it */
+async function keepMergedAccount(repo: Repo, spaceId: string, accountId: string, match: AccountRow | undefined, stmt: ParsedStatement): Promise<void> {
+  if (!match) await createStatementAccount(repo, spaceId, accountId, stmt, normalizeIban(stmt.iban));
+  else if (!keptByHand(match) && statementBalanceWins(match, stmt))
+    await repo.upsert('account', spaceId, accountId, {
+      balanceCents: stmt.closingBalanceCents!,
+      ...(stmt.balanceAsOf ? { balanceAsOf: stmt.balanceAsOf } : {}),
+    });
+  await stampCoverage(repo, spaceId, accountId, match, stmt);
+}
+
 async function importMerged(
   repo: Repo,
   store: StorageBackend,
@@ -337,13 +349,7 @@ async function importMerged(
     const iban = normalizeIban(stmt.iban);
     const match = byIban.get(iban);
     const accountId = match?.id ?? uuidv5(`acct:${iban}`, IMPORT_NS);
-    if (!match) await createStatementAccount(repo, spaceId, accountId, stmt, iban);
-    else if (!keptByHand(match) && statementBalanceWins(match, stmt))
-      await repo.upsert('account', spaceId, accountId, {
-        balanceCents: stmt.closingBalanceCents!,
-        ...(stmt.balanceAsOf ? { balanceAsOf: stmt.balanceAsOf } : {}),
-      });
-    await stampCoverage(repo, spaceId, accountId, match, stmt);
+    await keepMergedAccount(repo, spaceId, accountId, match, stmt);
 
     let txCount = 0;
     const batchId = crypto.randomUUID();

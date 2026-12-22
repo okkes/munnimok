@@ -145,6 +145,14 @@ export function firstRoundOf(engine: SyncEngine): { finished: Promise<boolean>; 
 }
 
 /** an identity that never syncs holds the only copy there is: confirmed at once */
+/** a fully local profile gets the same Mina flow as an online one, no auto-created space; a tour that was left goes
+ *  on by itself */
+async function askFirstRun(store: StorageBackend): Promise<void> {
+  if ((await liveSpaces(store)).length > 0 || (await minaTourRuns(store))) return;
+  await store.metaPut('needsOnboarding', true);
+  await store.metaPut('minaTutorialPending', true);
+}
+
 function copyConfirmedBy(engine: SyncEngine | null): { finished: Promise<boolean>; release: () => void } {
   return engine ? firstRoundOf(engine) : { finished: Promise.resolve(true), release: () => undefined };
 }
@@ -480,11 +488,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       void bootChain;
       // bank-connect completions attach server-side from an anonymous page: mirror any link no device saw being made
       if (identity.kind === 'user') void mirrorSpaceLinks(store, upkeep).catch(() => undefined);
-      if (identity.kind === 'offline' && (await liveSpaces(store)).length === 0 && !(await minaTourRuns(store))) {
-        // fully local profile: the same Mina flow as online, no auto-created space. A tour that was left goes on by itself
-        await store.metaPut('needsOnboarding', true);
-        await store.metaPut('minaTutorialPending', true);
-      }
+      if (identity.kind === 'offline') await askFirstRun(store);
       {
         const profile = (await store.metaGet('profile'))?.value as { country?: string } | undefined;
         setPredictionCountry(profile?.country);

@@ -690,6 +690,6 @@ describe('taking an import back', () => {
     failing.mockRestore();
     expect((await store.get('transaction', 'B1a'))?.deleted).toBe(0);
     expect((await store.get('transaction', 'B1b'))?.deleted).toBe(0);
-    expect((await store.outboxAll()).length).toBe(queued);
+    expect(await store.outboxAll()).toHaveLength(queued);
   });
 });
