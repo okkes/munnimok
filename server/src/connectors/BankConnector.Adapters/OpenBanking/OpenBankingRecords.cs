@@ -92,13 +92,22 @@ internal static partial class OpenBankingRecords
         };
     }
 
+    private static readonly string[] BalanceOrder = ["closingBooked", "interimBooked", "expected", "interimAvailable", "closingAvailable"];
+
+    private static readonly HashSet<string> NeverTheBalance = new(StringComparer.Ordinal)
+    {
+        "openingBooked", "openingAvailable", "previouslyClosedBooked", "forwardAvailable", "nonInvoiced",
+    };
+
     public static Balance? PickBalance(IReadOnlyList<(string Type, string Amount, string Currency, string? Date)> balances, DateOnly today)
     {
         ArgumentNullException.ThrowIfNull(balances);
-        if (balances.Count == 0) return null;
-        var picked = balances.FirstOrDefault(b => b.Type == "closingBooked");
-        if (picked == default) picked = balances.FirstOrDefault(b => b.Type == "interimBooked");
-        if (picked == default) picked = balances[0];
+        // what is booked, else what the bank expects, else what can be spent (which may hold a credit line), else a
+        // kind this reader does not know. Never what the day opened with or what is still to come: no balance is
+        // better than another day's
+        var picked = BalanceOrder.Select(type => balances.FirstOrDefault(b => b.Type == type)).FirstOrDefault(b => b != default);
+        if (picked == default) picked = balances.FirstOrDefault(b => !NeverTheBalance.Contains(b.Type));
+        if (picked == default) return null;
         var money = new Money(MoneyParser.ToMinor(picked.Amount, MoneyUnit.MajorString, "balance"), picked.Currency.ToUpperInvariant());
         return BankRecords.BalanceOn(money, ParseDay(picked.Date) ?? today);
     }

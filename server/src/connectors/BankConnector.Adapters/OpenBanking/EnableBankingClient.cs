@@ -173,10 +173,17 @@ internal sealed class EnableBankingClient(EnableBankingOptions options, TimeProv
         return (rows, continuation is null);
     }
 
-    private static string MapBalanceType(string? type) => type?.ToUpperInvariant() switch
+    internal static string MapBalanceType(string? type) => type?.ToUpperInvariant() switch
     {
         "CLBD" => "closingBooked",
         "ITBD" => "interimBooked",
+        "XPCD" => "expected",
+        "ITAV" => "interimAvailable",
+        "CLAV" => "closingAvailable",
+        "OPBD" => "openingBooked",
+        "OPAV" => "openingAvailable",
+        "PRCD" => "previouslyClosedBooked",
+        "FWAV" => "forwardAvailable",
         var other => other ?? string.Empty,
     };
 
