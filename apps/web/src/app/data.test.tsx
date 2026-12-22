@@ -581,7 +581,8 @@ describe('DataProvider: a write that changes what a shared event holds reaches t
       const claim = (await claimed())!;
       await app.router.navigate({ to: '/events/$eventId', params: { eventId: 'ev-picnic' }, search: { space: 'family' } as never });
       expect((await screen.findByTestId(`eventdetail-other-${claim.id}`, {}, { timeout: 8000 })).textContent).toContain('Picnic basket');
-      expect(screen.getByTestId(`eventdetail-other-space-${claim.id}`).textContent).toBe('Demo');
+      // the space's name comes from a query of its own, which can land after the row
+      await waitFor(() => expect(screen.getByTestId(`eventdetail-other-space-${claim.id}`).textContent).toBe('Demo'));
     } finally {
       db.close();
     }
