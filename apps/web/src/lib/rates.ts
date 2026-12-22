@@ -1,4 +1,4 @@
-import { convertMinor } from '@/domain/currency';
+import { convertMinor, minorUnits } from '@/domain/currency';
 import { apiFetch } from '@/lib/api';
 import { fmtCents, knownCents, parseDecimal } from '@/lib/money';
 import type { Lang } from '@/i18n';
@@ -151,7 +151,14 @@ export function convertOnDay(cache: RatesCache, manual: Record<string, number>):
   return (cents, from, to, date) => convertCents(cents, from, to, dayRatesOn(cache, date), manual);
 }
 
-// unknown rates fall back to the raw amount; the total says ≈ whenever a conversion happened, or could not
+/** with no rate known an amount counts as the same figure of the target currency, as it always has: its digits
+ *  alone would count a yen as a cent */
+export function asRecorded(cents: number, from: string | undefined, to: string): number {
+  if (!from || !Number.isSafeInteger(cents) || minorUnits(from) === minorUnits(to)) return cents;
+  return convertMinor(cents, from, to, 1, 1);
+}
+
+// unknown rates fall back to the figure as recorded; the total says ≈ whenever a conversion happened, or could not
 export function sumCents(
   items: readonly { cents: number; currency: string }[],
   target: string,
@@ -165,7 +172,7 @@ export function sumCents(
     const cents = knownCents(item.cents);
     const converted = convertCents(cents, item.currency, target, day, manual);
     if (converted === null) {
-      total += cents;
+      total += asRecorded(cents, item.currency, target);
       approximate = approximate || cents !== 0;
     } else {
       total += converted;
@@ -186,7 +193,7 @@ export interface DisplayContext {
  *  as recorded while neither is known */
 export function inSpaceLens(display: DisplayContext | null | undefined, currency: string): (cents: number, from: string | undefined) => number {
   const day = display?.cache.days.latest;
-  return (cents, from) => (from && from !== currency ? (convertCents(cents, from, currency, day, display?.manual) ?? cents) : cents);
+  return (cents, from) => (from && from !== currency ? (convertCents(cents, from, currency, day, display?.manual) ?? asRecorded(cents, from, currency)) : cents);
 }
 
 // `date` picks that day's cached fixing for historically honest lists;

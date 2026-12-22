@@ -13,7 +13,7 @@ import { minorOfMajor } from '@/domain/currency';
 import { safeToSpend } from '@/domain/safeToSpend';
 import type { SafeToSpend } from '@/domain/safeToSpend';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
-import { convertCents } from '@/lib/rates';
+import { asRecorded, convertCents } from '@/lib/rates';
 import type { DisplayContext } from '@/lib/rates';
 
 interface ForecastInput {
@@ -26,14 +26,14 @@ interface ForecastInput {
   display: DisplayContext | null;
 }
 
-// #349: each balance is converted into the ledger currency first (a missing rate keeps the raw figure)
+// #349: each balance is converted into the ledger currency first (a missing rate keeps the figure as recorded)
 // null until every source is read
 export function forecastSafeToSpend({ accounts, txs, recurrings, space, planning, currency, display }: ForecastInput): SafeToSpend | null {
   if (!accounts || !txs || !recurrings || !space) return null;
   const day = display?.cache.days.latest;
   const converted = accounts.map((a) =>
     a.currency && a.currency !== currency
-      ? { ...a, balanceCents: convertCents(a.balanceCents, a.currency, currency, day, display?.manual) ?? a.balanceCents }
+      ? { ...a, balanceCents: convertCents(a.balanceCents, a.currency, currency, day, display?.manual) ?? asRecorded(a.balanceCents, a.currency, currency) }
       : a,
   );
   return safeToSpend({ accounts: converted, space, recurrings, txs, held: planHeld(planning), today: localToday() });

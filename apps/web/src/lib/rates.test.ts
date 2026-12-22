@@ -46,6 +46,10 @@ describe('inSpaceLens', () => {
   it('keeps the recorded figure where no rate is known, and with no rates at all', () => {
     expect(inSpaceLens(display, 'EUR')(500, 'CHE')).toBe(500);
     expect(inSpaceLens(null, 'EUR')(500, 'USD')).toBe(500);
+    // the figure, not its digits: 1234 yen and 1.234 dinar count as 1234 and 1.23 of the space's currency
+    expect(inSpaceLens(null, 'EUR')(1234, 'JPY')).toBe(123_400);
+    expect(inSpaceLens(null, 'EUR')(1234, 'KWD')).toBe(123);
+    expect(inSpaceLens(null, 'JPY')(1234, 'EUR')).toBe(12);
   });
 });
 
@@ -98,6 +102,8 @@ describe('sumCents', () => {
     expect(sumCents([{ cents: 1000, currency: 'EUR' }, { cents: 500, currency: 'XXX' }], 'EUR', DAY)).toEqual({ cents: 1500, approximate: true });
     expect(sumCents([{ cents: 1000, currency: 'EUR' }, { cents: 500, currency: 'USD' }], 'EUR', undefined)).toEqual({ cents: 1500, approximate: true });
     expect(sumCents([{ cents: 1000, currency: 'EUR' }, { cents: 0, currency: 'XXX' }], 'EUR', DAY)).toEqual({ cents: 1000, approximate: false });
+    expect(sumCents([{ cents: 1000, currency: 'EUR' }, { cents: 1234, currency: 'JPY' }], 'EUR', undefined)).toEqual({ cents: 124_400, approximate: true });
+    expect(sumCents([{ cents: 1000, currency: 'EUR' }, { cents: 1234, currency: 'KWD' }], 'EUR', undefined)).toEqual({ cents: 1123, approximate: true });
   });
 
   it('an account whose bank states no balance adds nothing, and the rest still adds up', () => {
