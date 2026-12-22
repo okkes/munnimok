@@ -303,6 +303,37 @@ public sealed class SessionOutcomeTests(ShopApiFactory factory)
         Assert.Equal("111111", factory.Services.GetRequiredService<RowSecrets>().OpenAnswer(stored));
     }
 
+    [Fact]
+    public async Task Sign_ins_sent_together_under_one_key_start_one_run()
+    {
+        var subject = Flows.NewSubject("one-key");
+        var key = "idem-" + Guid.NewGuid().ToString("N");
+        using var http = factory.CreateAuthorizedClient();
+        http.ActAs(subject);
+
+        async Task<string> SignInAsync()
+        {
+            using var request = Wire.Post($"/v1/{PooledStoreAdapter.ProviderId}/login", new
+            {
+                subject,
+                inputs = new Dictionary<string, string> { [PooledStoreAdapter.UsernameField] = "shopper" },
+            });
+            request.Headers.Add("Idempotency-Key", key);
+            using var response = await http.SendAsync(request);
+            return (await response.JsonAsync()).Text("session_id");
+        }
+
+        var answered = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => SignInAsync()));
+
+        Assert.Single(answered.Distinct(StringComparer.Ordinal));
+        Assert.Equal(1, Db.Read(factory, db => db.Sessions.Count(s => s.Subject == subject)));
+        Assert.Equal(1, Db.Read(factory, db => db.Jobs.Count(j => j.SessionId == answered[0])));
+
+        // its queued run would otherwise be the next lease another test here takes
+        using var disconnect = await http.DeleteAsync($"/v1/{PooledStoreAdapter.ProviderId}/sessions/{answered[0]}");
+        Assert.Equal(HttpStatusCode.OK, disconnect.StatusCode);
+    }
+
     // a sign-in whose job a fleet agent holds
     private async Task<(string SessionId, string JobId, string AgentId)> LeasedLoginAsync(string subject)
     {

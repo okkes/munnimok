@@ -210,7 +210,14 @@ internal static class LoginEndpoints
             ProfileId = profileId,
         }, ct);
 
-        if (idempotencyKey is not null) idempotency.Remember(idempotencyScope, idempotencyKey, session.Id);
+        // the first writer's session is the answer: a retry that raced it past the lookup above starts no second run
+        if (idempotencyKey is not null
+            && idempotency.Remember(idempotencyScope, idempotencyKey, session.Id) is var first
+            && !string.Equals(first, session.Id, StringComparison.Ordinal))
+        {
+            await db.Sessions.Where(s => s.Id == session.Id).ExecuteDeleteAsync(ct);
+            return await ReplayAsync(sessions, views, manifest, first, request.Subject, ct);
+        }
 
         await StartLoginJobAsync(
             sessions, queue, inline, session, manifest, inputs, request.Config, profileId, fleetRequested,
