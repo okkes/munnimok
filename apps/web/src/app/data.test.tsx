@@ -24,12 +24,24 @@ import type { Op } from '@/sync/merge';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
 import { shownBalance } from '@/test/balances';
 import { usePulledRounds } from '@/app/data';
+import { realignRecurringCategories } from '@/application/recurring';
+import { reportError } from '@/lib/report';
 
 // logto stays unconfigured whatever .env.local says: the real TokenBridge would overwrite the setOidcSignIn spy
 vi.mock('@/app/config', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/app/config')>()),
   logtoConfigured: false,
 }));
+
+vi.mock('@/lib/report', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/lib/report')>();
+  return { ...real, reportError: vi.fn(real.reportError) };
+});
+
+vi.mock('@/application/recurring', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/application/recurring')>();
+  return { ...real, realignRecurringCategories: vi.fn(real.realignRecurringCategories) };
+});
 
 // the real store, with an ear on the one call that lets go of what a phone's database took the place of
 vi.mock('@/db/openStore', async (importOriginal) => {
@@ -384,6 +396,14 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
     await repo.upsert('space', SPACE, SPACE, { name: 'Personal', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
     await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
   }
+
+  it('a start-up pass over the recurring costs that fails is reported to monitoring', async () => {
+    vi.mocked(realignRecurringCategories).mockRejectedValueOnce(new Error('pass failed'));
+    renderApp('/');
+    await screen.findByTestId('screen-home', {}, { timeout: 5000 });
+    await bootChain();
+    expect(reportError).toHaveBeenCalledWith('recurring-realign', expect.any(Error));
+  });
 
   it('a device that starts offline keeps its default accounts, so the review made on another device survives the next sync', async () => {
     const other = otherDevice();

@@ -218,8 +218,9 @@ async function bootHeals(store: StorageBackend, upkeep: Repo, confirmed: boolean
   // the recurring owns the category: a linked row a fetch's overlay re-filed takes it back every boot
   const { realignRecurringCategories, unlinkIncomeFromRecurrings } = await import('@/application/recurring');
   // first: a refund still linked would be re-filed under its recurring's category by the pass after it
-  await unlinkIncomeFromRecurrings(store, upkeep);
-  await realignRecurringCategories(store, upkeep);
+  // a pass that fails is reported, and the heals after it still run
+  await unlinkIncomeFromRecurrings(store, upkeep).catch((err: unknown) => reportError('recurring-unlink', err));
+  await realignRecurringCategories(store, upkeep).catch((err: unknown) => reportError('recurring-realign', err));
   // transfers are one event with two legs: paired within each space's books, never across (funding covers that)
   const { linkTransferPairs } = await import('@/application/transferMatch');
   await linkTransferPairs(store, upkeep);
