@@ -242,8 +242,16 @@ function DetailFacts({
   );
 }
 
-const similarTo = (allTxs: SpaceTx[] | undefined, tx: SpaceTx, differs: (item: SpaceTx) => boolean): SpaceTx[] =>
-  (allTxs ?? []).filter((item) => item.id !== tx.id && merchantKey(item.merchant) === merchantKey(tx.merchant) && differs(item));
+// a decision is sign-bound, as in the review deck: what was chosen for a refund is no answer for a purchase at the
+// same shop. A title is the shop's name either way
+const similarTo = (allTxs: SpaceTx[] | undefined, tx: SpaceTx, differs: (item: SpaceTx) => boolean, anySign = false): SpaceTx[] =>
+  (allTxs ?? []).filter(
+    (item) =>
+      item.id !== tx.id &&
+      merchantKey(item.merchant) === merchantKey(tx.merchant) &&
+      (anySign || Math.sign(item.amountCents) === Math.sign(tx.amountCents)) &&
+      differs(item),
+  );
 
 // a pre-anchor payment on a manual loan never counted in may be counted by hand once; `<=` mirrors countsTowardLoan
 // only a REAL other leg (bank twin, picked row) disqualifies: the row's own gated mint moved nothing for pre-anchor dates
@@ -880,7 +888,7 @@ const titleBulkTargets = (
   allTxs: SpaceTx[] | undefined,
   tx: SpaceTx,
   bulk: { title: string } | null,
-): SpaceTx[] => (bulk ? similarTo(allTxs, tx, (item) => txTitle(item) !== bulk.title) : []);
+): SpaceTx[] => (bulk ? similarTo(allTxs, tx, (item) => txTitle(item) !== bulk.title, true) : []);
 const normalizedCounterIban = (tx: SpaceTx | undefined): string | undefined =>
   tx?.counterIban ? normalizeIban(tx.counterIban) : undefined;
 const givenOutFor = (tx: SpaceTx | undefined, allTxs: readonly SpaceTx[] | undefined): number =>
@@ -2209,7 +2217,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
     const next = title && title !== cleanBankText(tx.merchant) ? title : '';
     void transform(tx, { titleOverride: next });
     // #674: a row that reads the new title already has nothing to take over
-    const similar = similarTo(allTxs, tx, (item) => txTitle(item) !== next);
+    const similar = similarTo(allTxs, tx, (item) => txTitle(item) !== next, true);
     setTitleBulk(next && similar.length > 0 ? { title: next } : null);
     setTitleSelected(new Set(similar.map((item) => item.id)));
   };

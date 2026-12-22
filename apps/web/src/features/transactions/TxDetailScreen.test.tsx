@@ -1837,6 +1837,36 @@ describe('bulk apply from the detail (user request)', () => {
     db.close();
   }, 15_000);
 
+  it('a decision on money that came in is never offered to payments of the same shop', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-bulk-sign'), { trackOutbox: false });
+    for (const [id, amountCents, catId] of [['sgn-refund', 2000, 'salary'], ['sgn-refund-2', 1500, 'salary'], ['sgn-buy', -4500, 'groceries']] as const) {
+      await repo.upsert('transaction', DEMO_SPACE_ID, id, {
+        accountId: 'demo_main', date: '2026-06-01', amountCents, currency: 'EUR',
+        merchant: 'SIGNSHOP BV', catId, needsReview: 0,
+      });
+    }
+    cleanup();
+
+    renderApp('/transactions/sgn-refund');
+    fireEvent.click(await screen.findByTestId('tx-detail-category-row'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId('catpicker-giftReceived'));
+    fireEvent.click(screen.getByTestId('part-cat-save'));
+
+    fireEvent.click(await screen.findByTestId('tx-detail-bulk-expand'));
+    await screen.findByTestId('tx-detail-bulk-list');
+    expect(screen.getByTestId('tx-detail-bulk-sgn-refund-2')).toBeTruthy();
+    expect(screen.queryByTestId('tx-detail-bulk-sgn-buy')).toBeNull();
+    fireEvent.click(screen.getByTestId('tx-detail-bulk-apply-sheet'));
+
+    await waitFor(async () => expect(await db.transactions.get('sgn-refund-2')).toMatchObject({ catId: 'giftReceived' }));
+    expect(await db.transactions.get('sgn-buy')).toMatchObject({ catId: 'groceries' });
+    db.close();
+  }, 15_000);
+
   it('the bar opens a selection sheet and apply skips unchecked rows', async () => {
     renderApp('/home');
     await screen.findByTestId('screen-home');
