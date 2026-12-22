@@ -407,7 +407,7 @@ export function ReimburseLinkPicker({
               e.part,
               `${testId}-${row.id}-part-${e.idx}`,
               withInput,
-              <TxPartRow tx={row} part={e.part} index={ordinal} showDate amountText={money(sign * open)} onClick={() => toggle(row, e.part)} highlight={query} />,
+              <TxPartRow tx={row} part={e.part} index={ordinal} showDate amountText={fmtCents(sign * open, row.currency, lang)} onClick={() => toggle(row, e.part)} highlight={query} />,
             );
           })}
         </div>

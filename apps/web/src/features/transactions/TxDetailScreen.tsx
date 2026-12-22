@@ -2743,7 +2743,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
               >
                 <RecurringVisual rec={r} size={18} active={false} />
                 <span className="min-w-0 flex-1 truncate">{r.name}</span>
-                <span className="m-num text-[12px] text-ink-4">{fmtCents(r.amountCents, tx.currency, lang)}</span>
+                <span className="m-num text-[12px] text-ink-4">{fmtCents(r.amountCents, space?.currency ?? 'EUR', lang)}</span>
                 {tx.recurringId === r.id && <Icon name="check" size={17} color="var(--m-accent-deep)" />}
               </button>
             ))}

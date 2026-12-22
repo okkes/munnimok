@@ -610,6 +610,35 @@ describe('TxDetailScreen (demo identity)', () => {
     await waitFor(async () => expect((await db.transactions.get('dm6'))?.recurringId).toBeFalsy(), { timeout: 5000 });
     db.close();
   }, 15_000);
+
+  it.each([
+    ['JPY', -1234],
+    ['KWD', -1234],
+    ['EUR', -1234],
+  ])('a recurring cost offered on a payment in %s keeps the space\'s currency', async (currency, amountCents) => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('rec-cur'), { trackOutbox: false });
+    await seedRepo.upsert('account', DEMO_SPACE_ID, 'acct-cur', {
+      name: 'Travel card', type: 'checking', source: 'manual', currency, balanceCents: 0, openingCents: 0,
+    });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'tx-cur', {
+      accountId: 'acct-cur', date: '2026-07-14', amountCents, currency, merchant: 'Hostel', catId: 'groceries', needsReview: 0,
+    });
+    await seedRepo.upsert('recurring', DEMO_SPACE_ID, 'rec-cur', {
+      name: 'Gym', kind: 'subscription', amountCents: 2499, every: 'month', dueDay: 10, active: 1,
+    });
+    seed.close();
+    cleanup();
+    renderApp('/transactions/tx-cur');
+    await screen.findByTestId('screen-tx-detail');
+
+    fireEvent.click(await screen.findByTestId('tx-detail-recurring-row'));
+    const offered = await screen.findByTestId('tx-recurring-rec-cur');
+    expect(offered.textContent).toContain('€24.99');
+  }, 15_000);
 });
 
 describe('counterparty account number on the detail screen', () => {
@@ -1521,6 +1550,34 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
       expect(parts[1].cats).toMatchObject([{ catId: 'reimbursed', amountCents: 1500 }]);
     }, { timeout: 5000 });
     db.close();
+  }, 15_000);
+
+  it('a split credit\'s parts in the picker wear their own payment\'s currency: yen, dinar and euro side by side', async () => {
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-reimb-cur'), { trackOutbox: false });
+    for (const currency of ['JPY', 'KWD', 'EUR']) {
+      await repo.upsert('transaction', DEMO_SPACE_ID, `csplit-${currency}`, {
+        accountId: 'demo_main', date: '2026-07-02', amountCents: 8000, currency,
+        merchant: `Refund ${currency}`, catId: 'reimburse', needsReview: 0,
+        cats: null as never,
+        splits: [
+          { id: `${currency}-1`, catId: 'reimburse', amountCents: 3000 },
+          { id: `${currency}-2`, catId: 'incomeOther', amountCents: 5000 },
+        ],
+      });
+    }
+    db.close();
+
+    renderApp('/transactions/dm6');
+    fireEvent.click(await screen.findByTestId('reimb-add'));
+    await screen.findByTestId('reimb-link-list');
+    const partText = async (currency: string) => {
+      await waitFor(() => expect(screen.queryAllByTestId(`reimb-pick-csplit-${currency}-part-0`).length).toBeGreaterThan(0), { timeout: 5000 });
+      return screen.getAllByTestId(`reimb-pick-csplit-${currency}-part-0`).at(-1)!.textContent;
+    };
+    expect(await partText('JPY')).toContain('¥3,000');
+    expect(await partText('KWD')).toMatch(/KWD\s3\.000/);
+    expect(await partText('EUR')).toContain('€30.00');
   }, 15_000);
 
   it('#197 r2 (user: "include the other side too"): a split CREDIT funds per PART — the link carries creditPartId', async () => {
