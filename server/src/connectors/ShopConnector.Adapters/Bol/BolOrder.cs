@@ -22,6 +22,9 @@ internal sealed record BolOrder
 
     public IReadOnlyList<ReceiptItem> Items { get; init; } = [];
 
+    /// <summary>Lines the order listed without a name or a stated price: left out, so a summed total is short by them.</summary>
+    public int UnreadLines { get; init; }
+
     /// <summary>Verbatim payload, null unless requested: a purchase not held cannot leak</summary>
     public string? Raw { get; init; }
 }

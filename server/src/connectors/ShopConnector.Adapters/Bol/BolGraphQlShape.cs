@@ -166,11 +166,16 @@ internal sealed class BolGraphQlShape : IBolOrdersShape
 
         var items = new List<ReceiptItem>();
         var total = 0L;
+        var unread = 0;
         string? seller = null;
 
         foreach (var line in order.Items("items"))
         {
-            if (!Read(line, options, out var item, out var lineSeller)) continue;
+            if (!Read(line, options, out var item, out var lineSeller))
+            {
+                unread++;
+                continue;
+            }
 
             items.Add(item);
             total += item.Total.Value;
@@ -186,6 +191,7 @@ internal sealed class BolGraphQlShape : IBolOrdersShape
             Total = new Money(total, options.Currency),
             SellerName = seller,
             Items = items,
+            UnreadLines = unread,
 
             Raw = keepRaw ? order.GetRawText() : null,
         };

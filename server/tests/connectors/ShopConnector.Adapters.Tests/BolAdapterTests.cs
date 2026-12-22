@@ -721,6 +721,29 @@ public sealed class BolAdapterTests
         Assert.Contains(ctx.Notes, n => n.Contains("partial page", StringComparison.Ordinal) && n.Contains("errors=1", StringComparison.Ordinal));
     }
 
+    // bol states no order total: a line without a price shortens the summed total, and an order of only such lines has none
+    [Fact]
+    public async Task Lines_without_a_price_are_counted_and_an_order_with_no_priced_line_is_not_a_zero_receipt()
+    {
+        var node = System.Text.Json.Nodes.JsonNode.Parse(FixtureCatalog.Read("bol/orders-graphql.json"))!;
+        var orders = node["data"]!["me"]!["orders"]!;
+        orders[0]!["items"]![0]!["offerInformation"]!["listPrice"] = null;
+        orders[1]!["items"]![1]!["offerInformation"]!["listPrice"] = null;
+        var page = node.ToJsonString();
+        var handler = new StubHttpHandler((_, _) => Stub.Json(page));
+        using var ctx = FetchContext(handler);
+
+        var result = await Adapter().FetchAsync(ctx, Requests.Receipts(), CancellationToken.None);
+
+        var receipt = Assert.Single(result.Receipts);
+        Assert.Single(receipt.Items);
+        Assert.True(receipt.TotalIsDerived);
+        Assert.NotEqual(0, receipt.Total.Value);
+        Assert.False(result.Complete);
+        Assert.Contains(ctx.Notes, n => n.Contains("1 order(s)", StringComparison.Ordinal));
+        Assert.Contains(ctx.Notes, n => n.Contains("1 receipt(s)", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task A_hash_the_sign_in_learned_is_the_one_the_fetch_sends()
     {

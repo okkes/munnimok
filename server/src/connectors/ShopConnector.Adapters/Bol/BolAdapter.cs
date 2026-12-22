@@ -317,8 +317,9 @@ public sealed class BolAdapter : IProviderAdapter
             throw new ConnectorException(ErrorCode.ProviderChanged, NothingLearnedDetail(ctx.Material, ex), ex);
         }
 
-        var ordered = collected.OrderByDescending(o => o.PlacedAt).ToList();
-        var complete = walkWasComplete;
+        var (ordered, whole) = Screen(ctx, shape, collected);
+        ordered = [.. ordered.OrderByDescending(o => o.PlacedAt)];
+        var complete = walkWasComplete && whole;
 
         if (ordered.Count > cap)
         {
@@ -327,6 +328,31 @@ public sealed class BolAdapter : IProviderAdapter
         }
 
         return await NormalizeAsync(ctx, request, shape, cookies, ordered, complete, ct).ConfigureAwait(false);
+    }
+
+    // where the total is our own sum, an order with no priced line has no total at all: a zero would read as a free order.
+    // Lines left out shorten the sum; both are said aloud and leave the pass partial
+    private static (List<BolOrder> Kept, bool Whole) Screen(IJobContext ctx, IBolOrdersShape shape, List<BolOrder> orders)
+    {
+        if (!shape.TotalIsDerived) return (orders, true);
+
+        var kept = orders.Where(o => o.Items.Count > 0).ToList();
+        var dropped = orders.Count - kept.Count;
+        var shortened = kept.Count(o => o.UnreadLines > 0);
+
+        if (dropped > 0)
+        {
+            ctx.Note($"{ProviderId}: {dropped} order(s) listed no line with a name and a price, so they have no total; " +
+                     "they are not in this pass, so it is partial");
+        }
+
+        if (shortened > 0)
+        {
+            ctx.Note($"{ProviderId}: {shortened} receipt(s) miss lines bol listed without a name or a price; their summed " +
+                     "totals are short by those lines, so the pass is partial");
+        }
+
+        return (kept, dropped == 0 && shortened == 0);
     }
 
     private static bool IsRefusedOperation(ConnectorException ex) =>
