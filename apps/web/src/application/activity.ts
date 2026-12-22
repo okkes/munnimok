@@ -4,6 +4,7 @@ import type { ActivityRow, EntityName } from '@/db/types';
 import { useSession } from '@/app/session';
 import { offlineProfileName } from '@/features/auth/offlineProfiles';
 import { eventsOfSpace } from './eventStore';
+import { reportError } from '@/lib/report';
 
 // newest 200 rows or 90 days, whichever is smaller: the cap bounds sync payloads, the age bound keeps a dormant space
 // from replaying stale history
@@ -33,8 +34,9 @@ async function record(store: StorageBackend, repo: Repo, spaceId: string, id: st
       at: new Date().toISOString(),
     });
     await pruneActivity(store, repo, spaceId);
-  } catch {
+  } catch (err) {
     // history is a nicety — it must never break the action it records
+    reportError('activity.record', err);
   }
 }
 
@@ -70,8 +72,9 @@ export async function completeActivity(store: StorageBackend, repo: Repo, id: st
     const row = await store.get('activity', id);
     if (!detail || row?.deleted !== 0 || row.detail === detail || !repo.canWrite(row.spaceId)) return;
     await repo.upsert('activity', row.spaceId, id, { detail });
-  } catch {
+  } catch (err) {
     // history is a nicety — it must never break the action it records
+    reportError('activity.complete', err);
   }
 }
 
@@ -87,8 +90,9 @@ export async function logRowActivity(
   try {
     const detail = name ?? ((await store.get(table, id)) as { name?: string } | undefined)?.name;
     await logActivity(store, repo, spaceId, kind, detail);
-  } catch {
+  } catch (err) {
     // history is a nicety — it must never break the action it records
+    reportError('activity.rowName', err);
   }
 }
 

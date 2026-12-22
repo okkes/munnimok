@@ -1,9 +1,15 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderApp } from '@/test/harness';
+import { reportError } from '@/lib/report';
 import { ACTIVITY_CAP, completeActivity, logActivity, logActivityAs, logRowActivity, pruneActivity, spaceHistory } from './activity';
+
+vi.mock('@/lib/report', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/report')>()),
+  reportError: vi.fn(),
+}));
 
 describe('activity history', () => {
   beforeEach(() => {
@@ -124,6 +130,37 @@ describe('activity history', () => {
     await line('s2', 'd', 'txAdd', '2026-07-04T10:00:00Z');
     expect((await spaceHistory(store, 's1')).map((row) => row.id)).toEqual(['b', 'a']);
     expect((await spaceHistory(store, 's2')).map((row) => row.id)).toEqual(['d', 'c']);
+    db.close();
+  });
+
+  it('a history write that fails lets the action through and is reported once', async () => {
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB('munni_act_test');
+    const store = new DexieBackend(db);
+    const repo = new Repo(store, new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('activity', 's1', 'scan:r1', { kind: 'scanAdd', at: '2026-07-01T10:00:00Z' });
+    const broken = new Error('disk full');
+    vi.spyOn(repo, 'upsert').mockRejectedValue(broken);
+    vi.mocked(reportError).mockClear();
+
+    await expect(logActivity(store, repo, 's1', 'txAdd', 'Coffee')).resolves.toBeUndefined();
+    expect(reportError).toHaveBeenCalledTimes(1);
+    expect(reportError).toHaveBeenLastCalledWith('activity.record', broken);
+
+    await expect(completeActivity(store, repo, 'scan:r1', 'Corner Shop')).resolves.toBeUndefined();
+    expect(reportError).toHaveBeenCalledTimes(2);
+    expect(reportError).toHaveBeenLastCalledWith('activity.complete', broken);
+
+    await expect(logRowActivity(store, repo, 's1', 'budget', 'b1', 'budgetEdit', 'Groceries')).resolves.toBeUndefined();
+    expect(reportError).toHaveBeenCalledTimes(3);
+    vi.spyOn(store, 'get').mockRejectedValueOnce(broken);
+    await expect(logRowActivity(store, repo, 's1', 'budget', 'b1', 'budgetEdit')).resolves.toBeUndefined();
+    expect(reportError).toHaveBeenCalledTimes(4);
+    expect(reportError).toHaveBeenLastCalledWith('activity.rowName', broken);
+    vi.restoreAllMocks();
     db.close();
   });
 
