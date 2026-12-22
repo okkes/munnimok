@@ -142,24 +142,11 @@ internal static partial class BkrCreditParser
                 $"{ProviderId}: a credit states no '{options.AmountLabel}'");
         }
 
-        var cleaned = raw
-            .Replace("€", string.Empty, StringComparison.Ordinal)
-            .Replace("\u00A0", string.Empty, StringComparison.Ordinal)
-            .Replace(" ", string.Empty, StringComparison.Ordinal)
-            .Trim();
+        // the kit's refusal names field and shape only, never the value: notes are logged, stored on the job row and returned
+        var minor = MoneyParser.ToMinor(
+            raw, MoneyUnit.MajorString, $"{ProviderId}: a credit's '{options.AmountLabel}'", MoneyFormat.DecimalComma);
 
-        if (!decimal.TryParse(cleaned, NumberStyles.Number, Dutch, out var amount))
-        {
-            // field and shape only, never the value or contract number:
-            // notes are logged, stored on the job row and returned to the caller
-            throw ConnectorException.ProviderChanged(
-                $"{ProviderId}: a credit states a '{options.AmountLabel}' of " +
-                $"{raw!.Length} character(s) that is not a number");
-        }
-
-        return new Money(
-            checked((long)decimal.Round(amount * 100m, 0, MidpointRounding.AwayFromZero)),
-            options.Currency);
+        return new Money(minor, options.Currency);
     }
 
     /// <summary>dd-MM-yyyy, as the portal prints it. Null when the field is blank.</summary>

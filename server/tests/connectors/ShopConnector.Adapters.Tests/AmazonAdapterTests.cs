@@ -110,13 +110,11 @@ public sealed class AmazonAdapterTests
     [InlineData("€ 12,50", 1_250)]
     [InlineData("€ 1.234,56", 123_456)]
     [InlineData("EUR 1.234,56", 123_456)]
-    [InlineData("€1,234.56", 123_456)]
     [InlineData("€ 0,00", 0)]
     [InlineData("-€ 9,99", -999)]
     [InlineData("€ -9,99", -999)]
-    // whole euros with grouping: the kit's parser alone reads this as a thousandth
+    // whole euros with grouping: a Dutch page's dot groups thousands
     [InlineData("€ 1.234", 123_400)]
-    [InlineData("€ 1,234", 123_400)]
     public void Dutch_amounts_are_read_as_major_units_in_euros(string rendered, long expectedMinorUnits)
     {
         var money = AmazonMoney.Parse(rendered, MoneyUnit.MajorString, "EUR", "total", Options);
@@ -125,15 +123,22 @@ public sealed class AmazonAdapterTests
         Assert.Equal("EUR", money.Currency);
     }
 
+    // the page's language states the format: a lone separator before three digits is grouping, and what the format
+    // does not allow is refused rather than guessed
     [Fact]
-    public void The_grouping_guard_is_the_one_thing_the_kit_cannot_decide_alone()
+    public void The_pages_language_decides_which_mark_is_the_decimal_point()
     {
-        Assert.Equal(123_456, MoneyParser.ToMinor("1.234,56", MoneyUnit.MajorString));
-        Assert.Equal(123_456, MoneyParser.ToMinor("1,234.56", MoneyUnit.MajorString));
+        var english = new AmazonOptions { LanguageOverride = "en_GB" };
 
-        // one separator is read as a decimal point and the string is ambiguous, so the adapter resolves the shape first
-        Assert.Equal(123, MoneyParser.ToMinor("1.234", MoneyUnit.MajorString));
+        Assert.Equal(MoneyFormat.DecimalComma, Options.AmountFormat);
         Assert.Equal(123_400, AmazonMoney.Parse("€ 1.234", MoneyUnit.MajorString, "EUR", "total", Options).Value);
+        Assert.Equal(123_400, AmazonMoney.Parse("€ 1,234", MoneyUnit.MajorString, "EUR", "total", english).Value);
+        Assert.Equal(1250, AmazonMoney.Parse("€ 12.50", MoneyUnit.MajorString, "EUR", "total", english).Value);
+        Assert.Equal(123_456, AmazonMoney.Parse("€1,234.56", MoneyUnit.MajorString, "EUR", "total", english).Value);
+        Assert.Throws<ConnectorException>(() => AmazonMoney.Parse("€1,234.56", MoneyUnit.MajorString, "EUR", "total", Options));
+
+        Assert.Throws<ConnectorException>(() => AmazonMoney.Parse("€ 1,234", MoneyUnit.MajorString, "EUR", "total", Options));
+        Assert.Throws<ConnectorException>(() => AmazonMoney.Parse("€ 12.50", MoneyUnit.MajorString, "EUR", "total", Options));
     }
 
     [Fact]

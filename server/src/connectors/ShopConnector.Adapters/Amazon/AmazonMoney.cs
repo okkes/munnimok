@@ -9,12 +9,6 @@ namespace ShopConnector.Adapters.Amazon;
 // so "€ 12,50" becomes 1250.0 without throwing: never port that regex
 internal static partial class AmazonMoney
 {
-    [GeneratedRegex(@"^\d{1,3}(?:\.\d{3})+$")]
-    private static partial Regex DutchGrouping { get; }
-
-    [GeneratedRegex(@"^\d{1,3}(?:,\d{3})+$")]
-    private static partial Regex EnglishGrouping { get; }
-
     [GeneratedRegex(@"^[0-9.,]+$")]
     private static partial Regex DigitsAndSeparators { get; }
 
@@ -37,7 +31,7 @@ internal static partial class AmazonMoney
         var negative = IsNegative(text);
         var digits = StripCurrency(text, field, options);
 
-        return new Money(MoneyParser.ToMinor(Normalize(digits), unit, field) * (negative ? -1 : 1), currency);
+        return new Money(MoneyParser.ToMinor(digits, unit, field, Format(options)) * (negative ? -1 : 1), currency);
     }
 
     public static Money? Find(string? raw, MoneyUnit unit, string currency, string field, AmazonOptions options)
@@ -50,7 +44,7 @@ internal static partial class AmazonMoney
 
         var negative = IsNegativeAt(text, match);
         var digits = StripCurrency(match.Value, field, options);
-        var value = MoneyParser.ToMinor(Normalize(digits), unit, field);
+        var value = MoneyParser.ToMinor(digits, unit, field, Format(options));
 
         return new Money(negative ? -value : value, currency);
     }
@@ -68,7 +62,7 @@ internal static partial class AmazonMoney
         // "Actiekorting: -€ 9,99" leaves "Actiekorting: -" behind, which must not end up in an item name
         var label = text[..match.Index].Trim().TrimEnd(':', '-', '−', ' ');
         var negative = IsNegativeAt(text, match);
-        var value = MoneyParser.ToMinor(Normalize(StripCurrency(match.Value, field, options)), unit, field);
+        var value = MoneyParser.ToMinor(StripCurrency(match.Value, field, options), unit, field, Format(options));
 
         return (label, new Money(negative ? -value : value, currency));
     }
@@ -121,20 +115,9 @@ internal static partial class AmazonMoney
         return stripped;
     }
 
-    // a lone separator is read as the decimal point, wrong for whole-euro grouping ("€ 1.234" would become 1.234, no throw).
-    // resolved by anchored shape: exactly three digits after every separator and no second kind of separator
-    private static string Normalize(string digits)
-    {
-        if (DutchGrouping.IsMatch(digits))
-        {
-            return digits.Replace(".", string.Empty, StringComparison.Ordinal);
-        }
-
-        if (EnglishGrouping.IsMatch(digits))
-        {
-            return digits.Replace(",", string.Empty, StringComparison.Ordinal);
-        }
-
-        return digits;
-    }
+    // the page's language decides which mark is the decimal point: "€ 1.234" is 1234 on a Dutch page, 1.234 on an English one
+    private static MoneyFormat Format(AmazonOptions options) =>
+        options.LanguageOverride?.StartsWith("en", StringComparison.OrdinalIgnoreCase) == true
+            ? MoneyFormat.DecimalPoint
+            : options.AmountFormat;
 }

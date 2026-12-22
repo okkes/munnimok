@@ -192,7 +192,7 @@ internal static partial class CoolblueHtmlOrders
                     return new Money
                     {
                         Value = MoneyParser.ToMinor(
-                            amount.Groups["money"].Value, options.TotalUnitOrThrow(), "order total"),
+                            amount.Groups["money"].Value, options.TotalUnitOrThrow(), "order total", MoneyFormat.DecimalComma),
                         Currency = options.Currency,
                     };
                 }
@@ -269,7 +269,7 @@ internal static partial class CoolblueHtmlOrders
                 name,
                 new Money
                 {
-                    Value = MoneyParser.ToMinor(amount.Groups["money"].Value, unit, "line total"),
+                    Value = MoneyParser.ToMinor(amount.Groups["money"].Value, unit, "line total", MoneyFormat.DecimalComma),
                     Currency = options.Currency,
                 },
                 quantity,
