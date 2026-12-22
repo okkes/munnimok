@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -52,8 +53,9 @@ public sealed class ConnectorAuth(IOptions<ConnectorOptions> options, ILogger<Co
 
     private bool Development(HttpContext http)
     {
+        // no secret configured: a bare local run, so only this machine may call, wherever the port happens to be published
         var expected = _options.Auth.SharedSecret;
-        if (string.IsNullOrEmpty(expected)) return true;   // no secret configured: a bare local run
+        if (string.IsNullOrEmpty(expected)) return http.Connection.RemoteIpAddress is { } peer && IPAddress.IsLoopback(peer);
 
         var presented = http.Request.Headers[DevelopmentHeader].ToString();
         return FixedTimeEquals(presented, expected);
