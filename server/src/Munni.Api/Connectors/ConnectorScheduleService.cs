@@ -209,7 +209,7 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
 
     private async Task BackfillRunAsync(Cycle cycle, ConnectorSession row, DateOnly day, CancellationToken ct)
     {
-        await BackfillAsync(cycle.Sync, row, cycle.Relay.Minter.For(row.UserId), ct);
+        await BackfillAsync(cycle, row, cycle.Relay.Minter.For(row.UserId), ct);
         await BankFetchBudget.CountAsync(cycle.Relay.Db, row, day, ct);
         await cycle.Relay.Db.SaveChangesAsync(ct);
     }
@@ -252,7 +252,7 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
             : null;
         row.LastScheduledSyncAt = time.GetUtcNow();
         row.ScheduleNotBefore = null;
-        await MainPassAsync(cycle.Sync, row, subject, since, ct);
+        await MainPassAsync(cycle, row, subject, since, ct);
 
         if (day is { } counted)
         {
@@ -261,17 +261,17 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
         // one pass over older history per run, after a run that went through (#460)
         else if (row is { BackfillUntil: not null, State: "active", KeptBundle: not null, LastScheduleError: null })
         {
-            await BackfillAsync(cycle.Sync, row, subject, ct);
+            await BackfillAsync(cycle, row, subject, ct);
         }
         await cycle.Relay.Db.SaveChangesAsync(ct);
     }
 
-    private async Task MainPassAsync(ConnectorSyncService sync, ConnectorSession row, string subject, string? since, CancellationToken ct)
+    private async Task MainPassAsync(Cycle cycle, ConnectorSession row, string subject, string? since, CancellationToken ct)
     {
         try
         {
             var pass = new Pass(since, null, ScheduleTrigger);
-            var end = await PassAsync(sync, row, subject, pass, ct);
+            var end = await PassAsync(cycle.Sync, row, subject, pass, ct);
             if (end.Finished is { } finished)
             {
                 row.LastScheduleError = null;
@@ -299,8 +299,19 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             logger.LogError(ex, "scheduled connector sync of {Provider} failed", row.Provider);
+            DropUnsavedWrites(cycle.Relay.Db);
             row.LastScheduleError = InternalCode;
         }
+    }
+
+    // the whole cycle shares one context: a pass's writes that failed to save stay tracked and would fail every later save
+    // with them, this session's run and budget count and every connection after it; the session rows are the cycle's own
+    private static void DropUnsavedWrites(AppDbContext db)
+    {
+        var unsaved = db.ChangeTracker.Entries()
+            .Where(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted && e.Entity is not ConnectorSession)
+            .ToList();
+        foreach (var entry in unsaved) entry.State = EntityState.Detached;
     }
 
     private sealed record PassEnd(
@@ -371,7 +382,7 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
 
     // declared to the connector as backfill: it holds it to the party's interval on its own clock; a refusal leaves it
     // for the next run, only one the person must act on touches the session
-    private async Task BackfillAsync(ConnectorSyncService sync, ConnectorSession row, string subject, CancellationToken ct)
+    private async Task BackfillAsync(Cycle cycle, ConnectorSession row, string subject, CancellationToken ct)
     {
         var pass = new Pass(
             row.BackfillSince?.ToString(DayFormat, CultureInfo.InvariantCulture),
@@ -380,11 +391,12 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
         PassEnd end;
         try
         {
-            end = await PassAsync(sync, row, subject, pass, ct);
+            end = await PassAsync(cycle.Sync, row, subject, pass, ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             logger.LogWarning(ex, "backfill pass of {Provider} failed; it is asked again on the next scheduled run", row.Provider);
+            DropUnsavedWrites(cycle.Relay.Db);
             return;
         }
 

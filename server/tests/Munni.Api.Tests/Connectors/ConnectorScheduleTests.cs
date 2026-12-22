@@ -107,6 +107,60 @@ public class ConnectorScheduleTests(ConnectorApiFactory factory) : IClassFixture
         }
     }
 
+    [Fact]
+    public async Task A_connection_whose_save_fails_keeps_its_own_run_and_the_rest_of_the_cycle_still_syncs()
+    {
+        var (failingId, failingBundle) = await LoginAsync("scheduler-failing", "conn-failing");
+        var (laterId, laterBundle) = await LoginAsync("scheduler-later", "conn-later");
+        // the cycle takes the longest-waiting session first: the failing one, then the other
+        var lastNight = DateTimeOffset.UtcNow.AddDays(-2);
+        await PatchAsync(failingId, s => { s.KeptBundle = failingBundle; s.LastScheduledSyncAt = lastNight.AddHours(-1); });
+        await PatchAsync(laterId, s => { s.KeptBundle = laterBundle; s.LastScheduledSyncAt = lastNight; });
+        var failingFeed = ImportIds.PersonalFeedSpaceId(ImportIds.ReceiptFeedRef("conn-failing"), "scheduler-failing");
+        var laterFeed = ImportIds.PersonalFeedSpaceId(ImportIds.ReceiptFeedRef("conn-later"), "scheduler-later");
+        var scopes = new FailingFeedScopes(factory.Services.GetRequiredService<IServiceScopeFactory>(), failingFeed);
+        var service = new ConnectorScheduleService(scopes, TimeProvider.System, NullLogger<ConnectorScheduleService>.Instance);
+
+        try
+        {
+            await service.RunOnceAsync(CancellationToken.None);
+
+            var failing = factory.Read(db => db.ConnectorSessions.Single(s => s.Id == failingId));
+            Assert.Equal("internal", failing.LastScheduleError);
+            Assert.True(failing.LastScheduledSyncAt > lastNight, "the failed run was not remembered");
+            Assert.Equal(0, factory.Read(db => db.EntityRows.Count(r => r.SpaceId == failingFeed)));
+
+            var later = factory.Read(db => db.ConnectorSessions.Single(s => s.Id == laterId));
+            Assert.Null(later.LastScheduleError);
+            Assert.True(later.LastScheduledSyncAt > lastNight, "the next connection never ran");
+            Assert.True(factory.Read(db => db.EntityRows.Count(r => r.SpaceId == laterFeed && r.Entity == "receipt")) > 0);
+        }
+        finally
+        {
+            // the suite's other runs count what is due in the same database
+            await PatchAsync(failingId, s => s.KeptBundle = null);
+            await PatchAsync(laterId, s => s.KeptBundle = null);
+        }
+    }
+
+    /// The scheduler's own scopes, whose save of any change to one feed fails as a clash with another writer would.
+    private sealed class FailingFeedScopes(IServiceScopeFactory inner, string feedId) : IServiceScopeFactory
+    {
+        public IServiceScope CreateScope()
+        {
+            var scope = inner.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.SavingChanges += (_, _) =>
+            {
+                if (db.ChangeTracker.Entries<SyncOpRow>().Any(e => e.State == EntityState.Added && e.Entity.SpaceId == feedId))
+                {
+                    throw new DbUpdateException("another writer took the feed's next sequence number");
+                }
+            };
+            return scope;
+        }
+    }
+
     /// A deploy or restart during the preferred hour's tick used to cost a whole night (prod 2026-10-08):
     /// a later hour of a day without a run still runs, once.
     [Fact]
