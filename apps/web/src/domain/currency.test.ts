@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { fromMinor, majorValue, minorUnits, toMinor } from './currency';
+import {
+  convertMinor,
+  decimalText,
+  fromMinor,
+  legacyHundredths,
+  majorValue,
+  minorFactor,
+  minorOfMajor,
+  minorUnits,
+  mulDecimal,
+  roundToMajor,
+  toMinor,
+} from './currency';
 
 describe('minorUnits (ISO 4217)', () => {
   it('gives each currency its own decimals', () => {
@@ -116,5 +128,226 @@ describe('majorValue', () => {
     for (const cents of [0, 1, 5, 1234, -1234, 28, 101, 999_999]) expect(majorValue(cents, 'EUR')).toBe(cents / 100);
     expect(majorValue(1234, 'JPY')).toBe(1234);
     expect(majorValue(1234, 'KWD')).toBe(1.234);
+  });
+});
+
+describe('minorFactor', () => {
+  it('is how many minor units make one major unit', () => {
+    expect(['JPY', 'EUR', 'KWD', 'CLF'].map(minorFactor)).toEqual([1, 100, 1000, 10_000]);
+    expect(minorFactor('XXX')).toBe(100);
+    expect(minorFactor(undefined)).toBe(100);
+  });
+});
+
+describe('minorOfMajor', () => {
+  it('gives a threshold in major units as minor units of each currency', () => {
+    expect(minorOfMajor(100, 'JPY')).toBe(100);
+    expect(minorOfMajor(100, 'EUR')).toBe(10_000);
+    expect(minorOfMajor(100, 'KWD')).toBe(100_000);
+    expect(minorOfMajor(100, 'CLF')).toBe(1_000_000);
+    expect(minorOfMajor(0.5, 'EUR')).toBe(50);
+  });
+
+  it('rounds half away from zero, negative amounts too', () => {
+    expect(minorOfMajor(2.5, 'JPY')).toBe(3);
+    expect(minorOfMajor(-2.5, 'JPY')).toBe(-3);
+    expect(minorOfMajor(0.285, 'EUR')).toBe(29);
+    expect(minorOfMajor(-0.285, 'EUR')).toBe(-29);
+    expect(minorOfMajor(-0.0005, 'KWD')).toBe(-1);
+    expect(minorOfMajor(0.00005, 'CLF')).toBe(1);
+  });
+
+  it('throws rather than lose digits past a safe integer or take no number', () => {
+    expect(minorOfMajor(Number.MAX_SAFE_INTEGER, 'JPY')).toBe(Number.MAX_SAFE_INTEGER);
+    expect(() => minorOfMajor(Number.MAX_SAFE_INTEGER, 'EUR')).toThrow(RangeError);
+    expect(() => minorOfMajor(1e15, 'CLF')).toThrow(RangeError);
+    expect(() => minorOfMajor(Number.NaN, 'EUR')).toThrow(RangeError);
+    expect(() => minorOfMajor(Number.POSITIVE_INFINITY, 'JPY')).toThrow(RangeError);
+  });
+});
+
+describe('roundToMajor', () => {
+  it('rounds to whole major units of each currency', () => {
+    expect(roundToMajor(12_345, 'JPY')).toBe(12_345);
+    expect(roundToMajor(12_345, 'EUR')).toBe(12_300);
+    expect(roundToMajor(12_350, 'EUR')).toBe(12_400);
+    expect(roundToMajor(12_345, 'KWD')).toBe(12_000);
+    expect(roundToMajor(12_500, 'KWD')).toBe(13_000);
+    expect(roundToMajor(125_000, 'CLF')).toBe(130_000);
+  });
+
+  it('rounds to a step of major units, coarser or finer than one', () => {
+    expect(roundToMajor(12_345, 'JPY', 10)).toBe(12_350);
+    expect(roundToMajor(12_345, 'JPY', 100)).toBe(12_300);
+    expect(roundToMajor(12_345, 'EUR', 10)).toBe(12_000);
+    expect(roundToMajor(12_347, 'EUR', 0.05)).toBe(12_345);
+    expect(roundToMajor(12_348, 'EUR', '0.05')).toBe(12_350);
+    expect(roundToMajor(1_234_567, 'KWD', 0.5)).toBe(1_234_500);
+    expect(roundToMajor(1_234_567, 'CLF', 0.01)).toBe(1_234_600);
+  });
+
+  it('rounds half away from zero, negative amounts and a fractional average too', () => {
+    expect(roundToMajor(-12_350, 'EUR')).toBe(-12_400);
+    expect(roundToMajor(-12_349, 'EUR')).toBe(-12_300);
+    expect(roundToMajor(-5, 'JPY', 10)).toBe(-10);
+    expect(roundToMajor(-1_500, 'KWD')).toBe(-2_000);
+    expect(roundToMajor(-5_000, 'CLF')).toBe(-10_000);
+    expect(roundToMajor(14_999.5, 'EUR')).toBe(15_000);
+    expect(roundToMajor(14_949.99, 'EUR')).toBe(14_900);
+    expect(Object.is(roundToMajor(-40, 'EUR'), 0)).toBe(true);
+  });
+
+  it('refuses a step that is no whole number of minor units and a result past a safe integer', () => {
+    expect(() => roundToMajor(5, 'JPY', 0.5)).toThrow(RangeError);
+    expect(() => roundToMajor(5, 'EUR', 0.001)).toThrow(RangeError);
+    expect(() => roundToMajor(5, 'EUR', 0)).toThrow(RangeError);
+    expect(() => roundToMajor(5, 'EUR', -1)).toThrow(RangeError);
+    expect(() => roundToMajor(Number.MAX_SAFE_INTEGER, 'EUR')).toThrow(RangeError);
+    expect(() => roundToMajor(2 ** 60, 'JPY')).toThrow(RangeError);
+  });
+});
+
+describe('convertMinor', () => {
+  // made-up rates, in units of each currency one euro buys
+  const RATE = { EUR: 1, USD: 1.25, JPY: 160, KWD: 0.33, CLF: 0.025 };
+
+  it('converts between currencies of the same decimals', () => {
+    expect(convertMinor(10_000, 'EUR', 'USD', RATE.EUR, RATE.USD)).toBe(12_500);
+    expect(convertMinor(12_500, 'USD', 'EUR', RATE.USD, RATE.EUR)).toBe(10_000);
+  });
+
+  it('scales by the difference in decimals between the two currencies', () => {
+    expect(convertMinor(10_000, 'EUR', 'JPY', RATE.EUR, RATE.JPY)).toBe(16_000);
+    expect(convertMinor(16_000, 'JPY', 'EUR', RATE.JPY, RATE.EUR)).toBe(10_000);
+    expect(convertMinor(10_000, 'EUR', 'KWD', RATE.EUR, RATE.KWD)).toBe(33_000);
+    expect(convertMinor(33_000, 'KWD', 'EUR', RATE.KWD, RATE.EUR)).toBe(10_000);
+    expect(convertMinor(33_000, 'KWD', 'JPY', RATE.KWD, RATE.JPY)).toBe(16_000);
+    expect(convertMinor(16_000, 'JPY', 'KWD', RATE.JPY, RATE.KWD)).toBe(33_000);
+    expect(convertMinor(10_000, 'EUR', 'CLF', RATE.EUR, RATE.CLF)).toBe(25_000);
+    expect(convertMinor(25_000, 'CLF', 'JPY', RATE.CLF, RATE.JPY)).toBe(16_000);
+    expect(convertMinor(25_000, 'CLF', 'KWD', RATE.CLF, RATE.KWD)).toBe(33_000);
+  });
+
+  it('rounds once, half away from zero, where a float rounds the wrong way', () => {
+    // as floats 100 * 1.005 is 100.49999999999999
+    expect(convertMinor(100, 'EUR', 'USD', 1, 1.005)).toBe(101);
+    expect(convertMinor(-100, 'EUR', 'USD', 1, 1.005)).toBe(-101);
+    expect(convertMinor(4, 'JPY', 'EUR', RATE.JPY, RATE.EUR)).toBe(3);
+    expect(convertMinor(-4, 'JPY', 'EUR', RATE.JPY, RATE.EUR)).toBe(-3);
+    expect(convertMinor(3, 'JPY', 'EUR', RATE.JPY, RATE.EUR)).toBe(2);
+    expect(convertMinor(1, 'KWD', 'EUR', RATE.KWD, RATE.EUR)).toBe(0);
+    expect(convertMinor(5, 'KWD', 'EUR', RATE.KWD, RATE.EUR)).toBe(2);
+  });
+
+  it('takes a manual pair as a rate against one', () => {
+    expect(convertMinor(10_000, 'EUR', 'JPY', 1, '162.5')).toBe(16_250);
+    expect(convertMinor(16_250, 'JPY', 'EUR', '162.5', 1)).toBe(10_000);
+  });
+
+  it('gives the same code back unchanged, in any case', () => {
+    expect(convertMinor(1234, 'EUR', 'eur', 1, 2)).toBe(1234);
+    expect(convertMinor(-1234, 'JPY', ' JPY ', 160, 1)).toBe(-1234);
+  });
+
+  it('throws for a rate that is no positive number and rather than lose digits past a safe integer', () => {
+    expect(() => convertMinor(100, 'EUR', 'USD', 0, 1.25)).toThrow(RangeError);
+    expect(() => convertMinor(100, 'EUR', 'USD', 1, -1.25)).toThrow(RangeError);
+    expect(() => convertMinor(100, 'EUR', 'USD', 1, Number.NaN)).toThrow(RangeError);
+    expect(() => convertMinor(Number.MAX_SAFE_INTEGER, 'EUR', 'JPY', 1, 160)).toThrow(RangeError);
+    expect(() => convertMinor(1e15, 'JPY', 'KWD', 1, 1)).toThrow(RangeError);
+    expect(() => convertMinor(2 ** 60, 'EUR', 'USD', 1, 1)).toThrow(RangeError);
+  });
+});
+
+describe('mulDecimal', () => {
+  it('multiplies minor units by a decimal factor and rounds half away from zero', () => {
+    expect(mulDecimal(1299, 3, 'EUR')).toBe(3897);
+    expect(mulDecimal(1299, 0.5, 'EUR')).toBe(650);
+    expect(mulDecimal(-1299, 0.5, 'EUR')).toBe(-650);
+    expect(mulDecimal(1299, '0.333', 'JPY')).toBe(433);
+    expect(mulDecimal(1299, '0.5', 'KWD')).toBe(650);
+    expect(mulDecimal(-12_345, '0.1', 'CLF')).toBe(-1235);
+  });
+
+  it('reads a major unit price as text and answers in the currency own minor units', () => {
+    expect(mulDecimal('1.299', '0.5', 'JPY')).toBe(1);
+    expect(mulDecimal('1.299', '0.5', 'EUR')).toBe(65);
+    expect(mulDecimal('1.299', '0.5', 'KWD')).toBe(650);
+    expect(mulDecimal('1.2345', 3, 'CLF')).toBe(37_035);
+    expect(mulDecimal('1.29999', 2, 'CLF')).toBe(26_000);
+    expect(mulDecimal('-0.005', 1, 'EUR')).toBe(-1);
+  });
+
+  it('takes a percent and a period of loan interest by a divisor, rounded once', () => {
+    expect(mulDecimal(10_000, 5, 'EUR', 100)).toBe(500);
+    expect(mulDecimal(100_000, 4.9, 'EUR', 1200)).toBe(408);
+    expect(mulDecimal(100_000, 4.9, 'JPY', 1200)).toBe(408);
+    expect(mulDecimal(3, 1, 'KWD', 2)).toBe(2);
+    expect(mulDecimal(-3, 1, 'KWD', 2)).toBe(-2);
+  });
+
+  it('is exact where a float is not', () => {
+    // as floats 100 * 1.005 is 100.49999999999999 and 100 * 0.285 is 28.499999999999996; Math.round takes -0.5 to zero
+    expect(mulDecimal(100, 1.005, 'EUR')).toBe(101);
+    expect(mulDecimal(100, 0.285, 'EUR')).toBe(29);
+    expect(mulDecimal(-1000, '0.0005', 'EUR')).toBe(-1);
+  });
+
+  it('throws for what is no decimal, a divisor of zero or less, and rather than lose digits past a safe integer', () => {
+    expect(() => mulDecimal(100, Number.NaN, 'EUR')).toThrow(RangeError);
+    expect(() => mulDecimal('1,5', 2, 'EUR')).toThrow(RangeError);
+    expect(() => mulDecimal(100, 'abc', 'EUR')).toThrow(RangeError);
+    expect(() => mulDecimal(100, 1, 'EUR', 0)).toThrow(RangeError);
+    expect(() => mulDecimal(100, 1, 'EUR', -2)).toThrow(RangeError);
+    expect(() => mulDecimal(Number.MAX_SAFE_INTEGER, 2, 'EUR')).toThrow(RangeError);
+    expect(() => mulDecimal(2 ** 60, 1, 'EUR')).toThrow(RangeError);
+    expect(() => mulDecimal('90071992547409.92', 1, 'EUR')).toThrow(RangeError);
+    expect(mulDecimal('90071992547409.91', 1, 'EUR')).toBe(Number.MAX_SAFE_INTEGER);
+  });
+});
+
+describe('decimalText', () => {
+  it('writes a number as its shortest round-trip decimal, never with an exponent', () => {
+    expect(decimalText(1.299)).toBe('1.299');
+    expect(decimalText(1234)).toBe('1234');
+    expect(decimalText(0.1 + 0.2)).toBe('0.30000000000000004');
+    expect(decimalText(1e-7)).toBe('0.0000001');
+    expect(decimalText(-1.5e-7)).toBe('-0.00000015');
+    expect(decimalText(1e21)).toBe('1000000000000000000000');
+    expect(decimalText(-0)).toBe('0');
+  });
+
+  it('gives back the decimal meant for up to 15 significant digits', () => {
+    expect(decimalText(0.123456789012345)).toBe('0.123456789012345');
+    expect(decimalText(123456789.012345)).toBe('123456789.012345');
+    expect(decimalText(Number.MAX_SAFE_INTEGER)).toBe('9007199254740991');
+  });
+
+  it('throws for no number', () => {
+    expect(() => decimalText(Number.NaN)).toThrow(RangeError);
+    expect(() => decimalText(Number.NEGATIVE_INFINITY)).toThrow(RangeError);
+  });
+});
+
+describe('legacyHundredths', () => {
+  it('is the minor amount itself for a two-decimal currency', () => {
+    for (const minor of [0, 1, -1, 1234, -98_765, Number.MAX_SAFE_INTEGER]) expect(legacyHundredths(minor, 'EUR')).toBe(minor);
+  });
+
+  it('gives hundredths of the major unit, rounded half away from zero', () => {
+    expect(legacyHundredths(1234, 'JPY')).toBe(123_400);
+    expect(legacyHundredths(-1234, 'JPY')).toBe(-123_400);
+    expect(legacyHundredths(1230, 'KWD')).toBe(123);
+    expect(legacyHundredths(1234, 'KWD')).toBe(123);
+    expect(legacyHundredths(1235, 'KWD')).toBe(124);
+    expect(legacyHundredths(-1235, 'KWD')).toBe(-124);
+    expect(legacyHundredths(12_350, 'CLF')).toBe(124);
+    expect(legacyHundredths(-12_349, 'CLF')).toBe(-123);
+  });
+
+  it('throws rather than lose digits past a safe integer', () => {
+    expect(() => legacyHundredths(Number.MAX_SAFE_INTEGER, 'JPY')).toThrow(RangeError);
+    expect(() => legacyHundredths(2 ** 60, 'KWD')).toThrow(RangeError);
+    expect(() => legacyHundredths(Number.NaN, 'EUR')).toThrow(RangeError);
   });
 });

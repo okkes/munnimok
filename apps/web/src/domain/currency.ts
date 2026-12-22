@@ -1,5 +1,10 @@
-// ISO 4217 minor units, not the runtime's CLDR digits: CLDR gives HUF and IQD none, ISO gives them two and three
-const DIGITS: Readonly<Record<string, number>> = {
+// Every `…Cents` amount, stored or in code, is a whole number of minor units of its row's own currency, never hundredths of any.
+// A number argument is read by its shortest round-trip text, exact for a decimal of at most 15 significant digits; pass text
+// for more. Past a safe integer a function throws rather than lose digits; only toMinor, which reads outside text, answers null.
+
+/** the codes ISO 4217 gives a minor unit other than two decimals; every other code has two. Not the runtime's CLDR
+ *  digits: CLDR gives HUF and IQD none, ISO gives them two and three */
+export const ISO_MINOR_UNITS: Readonly<Record<string, number>> = Object.freeze({
   ...Object.fromEntries(
     ['BIF', 'CLP', 'DJF', 'GNF', 'ISK', 'JPY', 'KMF', 'KRW', 'PYG', 'RWF', 'UGX', 'UYI', 'VND', 'VUV', 'XAF', 'XOF', 'XPF'].map(
       (code) => [code, 0],
@@ -8,12 +13,17 @@ const DIGITS: Readonly<Record<string, number>> = {
   ...Object.fromEntries(['BHD', 'IQD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND'].map((code) => [code, 3])),
   CLF: 4,
   UYW: 4,
-};
+});
+
+const codeOf = (currency: string | null | undefined): string => (currency ?? '').trim().toUpperCase();
 
 /** how many decimals the currency's minor unit has; two for any code ISO 4217 gives none (XXX) or that is unknown */
 export function minorUnits(currency: string | null | undefined): number {
-  return DIGITS[(currency ?? '').trim().toUpperCase()] ?? 2;
+  return ISO_MINOR_UNITS[codeOf(currency)] ?? 2;
 }
+
+/** how many minor units make one major unit: 1 for JPY, 100 for EUR, 1000 for KWD */
+export const minorFactor = (currency: string | null | undefined): number => 10 ** minorUnits(currency);
 
 const DECIMAL = /^([-+]?)(\d*)(?:\.(\d*))?$/;
 const EXPONENT = /^([-+]?)(\d+)(?:\.(\d+))?e([-+]?\d+)$/i;
@@ -60,3 +70,115 @@ export function fromMinor(minor: number, currency: string | null | undefined): s
 
 /** minor units as a major number, for Intl and charts only: never convert it back, use the minor units */
 export const majorValue = (minor: number, currency: string | null | undefined): number => Number(fromMinor(minor, currency));
+
+/** a major amount written in code (a threshold, a step) in minor units, half away from zero; throws where toMinor answers null */
+export function minorOfMajor(major: number, currency: string | null | undefined): number {
+  const minor = toMinor(major, currency);
+  if (minor === null) throw new RangeError(`not a major amount within a safe integer: ${major}`);
+  return minor;
+}
+
+/** a number as its shortest round-trip decimal text, never with an exponent: 1e-7 is "0.0000001" */
+export function decimalText(value: number): string {
+  if (!Number.isFinite(value)) throw new RangeError(`not a number: ${value}`);
+  return plainDecimal(String(value));
+}
+
+/** digits / 10^scale, so a decimal is worked on whole */
+interface Exact {
+  readonly digits: bigint;
+  readonly scale: number;
+}
+
+const SAFE = BigInt(Number.MAX_SAFE_INTEGER);
+const pow10 = (exponent: number): bigint => 10n ** BigInt(exponent);
+
+function exact(value: number | string, what: string): Exact {
+  const match = typeof value === 'number' && !Number.isFinite(value) ? null : DECIMAL.exec(plainDecimal(String(value).trim()));
+  if (!match || (match[2] === '' && !match[3])) throw new RangeError(`${what} is no decimal: ${value}`);
+  const [, sign, whole, fraction = ''] = match;
+  const magnitude = BigInt((whole || '0') + fraction);
+  return { digits: sign === '-' ? -magnitude : magnitude, scale: fraction.length };
+}
+
+/** past a safe integer the number given may already be another than the one meant */
+function exactMinor(minor: number): Exact {
+  if (Math.abs(minor) > Number.MAX_SAFE_INTEGER) throw new RangeError(`minor amount past a safe integer: ${minor}`);
+  return exact(minor, 'minor amount');
+}
+
+function positive(value: number | string, what: string): Exact {
+  const read = exact(value, what);
+  if (read.digits <= 0n) throw new RangeError(`${what} must be above zero: ${value}`);
+  return read;
+}
+
+/** a quotient to a whole number, half away from zero; the denominator is above zero */
+function divideRounded(numerator: bigint, denominator: bigint): bigint {
+  const quotient = numerator / denominator;
+  const rest = numerator % denominator;
+  if (2n * (rest < 0n ? -rest : rest) < denominator) return quotient;
+  return numerator < 0n ? quotient - 1n : quotient + 1n;
+}
+
+function safe(value: bigint, what: string): number {
+  if (value > SAFE || value < -SAFE) throw new RangeError(`${what} past a safe integer: ${value}`);
+  return Number(value);
+}
+
+/** a minor amount to the nearest whole `step` of major units, half away from zero; a step must be whole minor units */
+export function roundToMajor(minor: number, currency: string | null | undefined, step: number | string = 1): number {
+  const amount = exactMinor(minor);
+  const size = positive(step, 'step');
+  const scaled = size.digits * pow10(minorUnits(currency));
+  if (scaled % pow10(size.scale) !== 0n) throw new RangeError(`step ${step} is no whole number of minor units of ${currency}`);
+  const unit = scaled / pow10(size.scale);
+  return safe(divideRounded(amount.digits, unit * pow10(amount.scale)) * unit, 'rounded amount');
+}
+
+/**
+ * Minor units of `from` in minor units of `to`, exact on the decimal digits and rounded once, half away from zero. Each rate
+ * is the units of its currency one euro buys; a manual pair where one `from` buys r `to` is the rates 1 and r.
+ */
+export function convertMinor(
+  minor: number,
+  from: string,
+  to: string,
+  ratePerEurFrom: number | string,
+  ratePerEurTo: number | string,
+): number {
+  const amount = exactMinor(minor);
+  if (codeOf(from) === codeOf(to)) return safe(divideRounded(amount.digits, pow10(amount.scale)), 'amount');
+  const rateFrom = positive(ratePerEurFrom, 'rate');
+  const rateTo = positive(ratePerEurTo, 'rate');
+  const numerator = amount.digits * rateTo.digits * pow10(rateFrom.scale + minorUnits(to));
+  const denominator = rateFrom.digits * pow10(amount.scale + rateTo.scale + minorUnits(from));
+  return safe(divideRounded(numerator, denominator), 'converted amount');
+}
+
+/**
+ * amount × factor ÷ divisor in minor units of the currency, rounded once, half away from zero: a quantity times a unit
+ * price, a percent (divisor 100), a period's loan interest (divisor 100 × periods a year). A number amount is minor
+ * units; text is a major amount, such as a unit price finer than the currency's minor unit.
+ */
+export function mulDecimal(
+  amount: number | string,
+  factor: number | string,
+  currency: string | null | undefined,
+  divisor: number | string = 1,
+): number {
+  const base = typeof amount === 'number' ? exactMinor(amount) : exact(amount, 'major amount');
+  const shift = typeof amount === 'number' ? 0 : minorUnits(currency);
+  const by = exact(factor, 'factor');
+  const per = positive(divisor, 'divisor');
+  const numerator = base.digits * by.digits * pow10(shift + per.scale);
+  const denominator = per.digits * pow10(base.scale + by.scale);
+  return safe(divideRounded(numerator, denominator), 'product');
+}
+
+/** a minor amount in hundredths of the major unit, the scale every currency had before its own: identities built from an
+ *  amount (statement refs, import ids) keep it, so a statement imported again finds the rows it made before */
+export function legacyHundredths(minor: number, currency: string | null | undefined): number {
+  const amount = exactMinor(minor);
+  return safe(divideRounded(amount.digits * 100n, pow10(amount.scale + minorUnits(currency))), 'hundredths');
+}
