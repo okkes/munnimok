@@ -6,7 +6,7 @@ import { lineCatOf } from './receiptLineCats';
 import type { LineCatsOf } from './receiptLineCats';
 import { inOtherCurrency, receiptAsk, settles } from './storeReceipts';
 import type { ConvertOnDay } from './storeReceipts';
-import { largestRemainder } from './txSlices';
+import { largestRemainder } from './splits';
 
 type LineCats = Readonly<Record<string, LineCat>>;
 

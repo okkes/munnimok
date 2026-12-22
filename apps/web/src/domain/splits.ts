@@ -43,20 +43,25 @@ export function balanceOpenRow(amountCents: number, splits: TxSplit[], forcedInd
 export const splitsArePct = (splits: readonly TxSplit[] | undefined): boolean =>
   !!splits && splits.length > 0 && splits.every((s) => s.pct !== undefined);
 
-/** remainder cents go to the largest slices so the partition stays exact */
+/** floor + largest remainder: partitions `weights` onto `targetCents` summing exactly, like the pct editor */
+export function largestRemainder(weights: readonly number[], weightTotal: number, targetCents: number): number[] {
+  const floors = weights.map((w) => Math.floor((w * targetCents) / weightTotal));
+  let rest = targetCents - floors.reduce((a, b) => a + b, 0);
+  // whole-number remainders: a fraction compared as a float lets rounding noise break a tie against the earlier part
+  const order = weights.map((w, i) => ({ left: (w * targetCents) % weightTotal, i })).sort((a, b) => b.left - a.left || a.i - b.i);
+  for (const { i } of order) {
+    if (rest <= 0) break;
+    floors[i] += 1;
+    rest -= 1;
+  }
+  return floors;
+}
+
 export function resolveSplitsFor(amountCents: number, splits: readonly TxSplit[]): TxSplit[] {
   if (!splitsArePct(splits)) return [...splits];
-  const abs = Math.abs(amountCents);
   // in whole hundredths of a percent: as a fraction 1.13 % of 100.00 came to 1.12
-  const out = splits.map((s) => ({ ...s, amountCents: Math.floor((abs * Math.round(s.pct! * 100)) / 10_000) }));
-  let leftover = abs - out.reduce((sum, s) => sum + s.amountCents, 0);
-  const bySize = [...out].sort((a, b) => b.pct! - a.pct!);
-  for (const slice of bySize) {
-    if (leftover <= 0) break;
-    slice.amountCents += 1;
-    leftover -= 1;
-  }
-  return out;
+  const cents = largestRemainder(splits.map((s) => Math.round(s.pct! * 100)), 10_000, Math.abs(amountCents));
+  return splits.map((s, i) => ({ ...s, amountCents: cents[i] }));
 }
 
 export function validatePctSplits(splits: readonly TxSplit[]): SplitError | null {

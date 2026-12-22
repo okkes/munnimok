@@ -71,7 +71,14 @@ describe('percentage splits', () => {
     expect(resolveSplitsFor(-1001, [pct('a', 50), pct('b', 50)]).map((s) => s.amountCents)).toEqual([501, 500]);
     expect(resolveSplitsFor(1001, [pct('a', 50), pct('b', 50)]).map((s) => s.amountCents)).toEqual([501, 500]);
     expect(resolveSplitsFor(-1000, [pct('a', 34), pct('b', 33), pct('c', 33)]).map((s) => s.amountCents)).toEqual([340, 330, 330]);
-    expect(resolveSplitsFor(-99_999_999_999, [pct('a', 34), pct('b', 33), pct('c', 33)]).map((s) => s.amountCents)).toEqual([34_000_000_000, 33_000_000_000, 32_999_999_999]);
+    expect(resolveSplitsFor(-99_999_999_999, [pct('a', 34), pct('b', 33), pct('c', 33)]).map((s) => s.amountCents)).toEqual([33_999_999_999, 33_000_000_000, 33_000_000_000]);
+  });
+
+  it('a left-over cent goes to the part with the largest remainder, a tie to the earlier part', () => {
+    expect(resolveSplitsFor(-10, [pct('a', 50), pct('b', 25), pct('c', 25)]).map((s) => s.amountCents)).toEqual([5, 3, 2]);
+    expect(resolveSplitsFor(-10, [pct('a', 25), pct('b', 50), pct('c', 25)]).map((s) => s.amountCents)).toEqual([3, 5, 2]);
+    expect(resolveSplitsFor(-100, [pct('a', 60.5), pct('b', 39.5)]).map((s) => s.amountCents)).toEqual([61, 39]);
+    expect(resolveSplitsFor(-7, [pct('a', 70), pct('b', 20), pct('c', 10)]).map((s) => s.amountCents)).toEqual([5, 1, 1]);
   });
 
   it('validates pct: 2+, positive, unique, exactly 100', () => {

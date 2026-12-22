@@ -1,6 +1,6 @@
 import type { TxSplit, TxSplitCat, TxType, TxView } from '@/db/types';
 import { REIMBURSED_ID, UNCATEGORIZED_ID } from './categories';
-import { resolveSplitsFor } from './splits';
+import { largestRemainder, resolveSplitsFor } from './splits';
 
 // every category/type/event aggregate walks a row's parts through this: a split row is only its parts (R4),
 // amounts come out signed
@@ -91,20 +91,6 @@ export const hasSliceOfType = (tx: SliceSource, txType: TxType): boolean =>
 
 // no restriction on a split beyond the amounts summing: parts repeat any kind;
 // incompleteness shows as attention marks (#126)
-
-/** floor + largest remainder: partitions `weights` onto `targetCents` summing exactly, like the pct editor */
-export function largestRemainder(weights: readonly number[], weightTotal: number, targetCents: number): number[] {
-  const floors = weights.map((w) => Math.floor((w * targetCents) / weightTotal));
-  let rest = targetCents - floors.reduce((a, b) => a + b, 0);
-  // whole-number remainders: a fraction compared as a float lets rounding noise break a tie against the earlier part
-  const order = weights.map((w, i) => ({ left: (w * targetCents) % weightTotal, i })).sort((a, b) => b.left - a.left || a.i - b.i);
-  for (const { i } of order) {
-    if (rest <= 0) break;
-    floors[i] += 1;
-    rest -= 1;
-  }
-  return floors;
-}
 
 // #141: a split resized for a sibling; ids mint fresh, transaction-specific stories (links, events, recurring, notes)
 // never copy
