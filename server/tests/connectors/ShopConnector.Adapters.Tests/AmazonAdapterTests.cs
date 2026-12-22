@@ -649,6 +649,56 @@ public sealed class AmazonAdapterTests
     }
 
     [Fact]
+    public async Task A_year_cut_short_by_the_page_budget_is_reported_incomplete()
+    {
+        var pages = OrderPages();
+        using var ctx = new FakeJobContext { Material = Material() };
+
+        var result = await Adapter(new AmazonOptions { MaxPagesPerYear = 1 }).FetchAsync(
+            ctx, Requests.Receipts(Requests.Day(2026, 1, 1), Requests.Day(2026, 12, 31), items: false),
+            pages, wall: null, redirects: null, CancellationToken.None);
+
+        Assert.DoesNotContain(Year2026Page2, pages.Opened);
+        Assert.NotEmpty(result.Receipts);
+        Assert.False(result.Complete);
+    }
+
+    [Fact]
+    public async Task A_window_reaching_past_the_year_budget_is_reported_incomplete()
+    {
+        var pages = OrderPages();
+        using var ctx = new FakeJobContext { Material = Material() };
+
+        var result = await Adapter(new AmazonOptions { MaxYears = 1 }).FetchAsync(
+            ctx, Requests.Receipts(Requests.Day(2025, 1, 1), Requests.Day(2026, 12, 31), items: false),
+            pages, wall: null, redirects: null, CancellationToken.None);
+
+        Assert.Equal(3, result.Receipts.Count);
+        Assert.False(result.Complete);
+    }
+
+    [Fact]
+    public async Task A_card_left_out_for_its_date_leaves_the_pass_incomplete()
+    {
+        var pages = OrderPages();
+        pages.Edit(Year2026Page1, html =>
+        {
+            const string label = ">Bestelling geplaatst<";
+            var first = html.IndexOf(label, StringComparison.Ordinal);
+            return html[..first] + ">Digitale bestelling<" + html[(first + label.Length)..];
+        });
+
+        using var ctx = new FakeJobContext { Material = Material() };
+
+        var result = await Adapter().FetchAsync(
+            ctx, Requests.Receipts(Requests.Day(2026, 1, 1), Requests.Day(2026, 12, 31), items: false),
+            pages, wall: null, redirects: null, CancellationToken.None);
+
+        Assert.Equal(2, result.Receipts.Count);
+        Assert.False(result.Complete);
+    }
+
+    [Fact]
     public async Task An_empty_year_is_an_empty_answer_and_not_an_error()
     {
         var pages = new StubAmazonPages

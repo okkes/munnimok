@@ -44,6 +44,11 @@ internal sealed class StubAmazonPages : IAmazonPages
 
     public void Replace(string url, string fixture) => _map[url] = fixture;
 
+    private readonly Dictionary<string, Func<string, string>> _edits = new(StringComparer.Ordinal);
+
+    /// serves the mapped fixture with its html changed: a made-up variant of a recorded layout
+    public void Edit(string url, Func<string, string> edit) => _edits[url] = edit;
+
     /// serves the fixture for the next request only, then the mapped page: a wall stands once
     public void Once(string url, string fixture)
     {
@@ -75,7 +80,8 @@ internal sealed class StubAmazonPages : IAmazonPages
         }
 
         // the capture keeps the URL it was recorded at: a dead session shows as a fetch landing on /ap/signin
-        return Task.FromResult(AmazonFixture.Page(fixture));
+        var page = AmazonFixture.Page(fixture);
+        return Task.FromResult(_edits.TryGetValue(url, out var edit) ? page with { Html = edit(page.Html) } : page);
     }
 
     private readonly Dictionary<string, string> _fragments = new(StringComparer.Ordinal);

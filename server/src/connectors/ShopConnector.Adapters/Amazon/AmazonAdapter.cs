@@ -817,7 +817,7 @@ public sealed class AmazonAdapter : IProviderAdapter
 
         public List<AmazonOrderSummary> Collected { get; } = [];
 
-        /// <summary>The cards the list could not place (no readable date): left out of this fetch, named in the notes.</summary>
+        /// <summary>The cards the list could not place (no readable date): left out of this fetch, named in the notes, and the pass incomplete.</summary>
         public List<string> Skipped { get; } = [];
 
         public HashSet<string> Seen { get; } = new(StringComparer.Ordinal);
@@ -909,31 +909,43 @@ public sealed class AmazonAdapter : IProviderAdapter
         IJobContext ctx, IAmazonPages pages, ILoginPage? wall, IRedirectWaiter? redirects,
         OrderWalk walk, CancellationToken ct)
     {
-        for (var year = walk.Until.Year;
-             year >= walk.Since.Year && walk.Until.Year - year < _options.MaxYears && !walk.Stop;
-             year--)
+        var year = walk.Until.Year;
+        for (; year >= walk.Since.Year && walk.Until.Year - year < _options.MaxYears && !walk.Stop; year--)
         {
-            for (var index = 0; index < _options.MaxPagesPerYear && !walk.Stop; index++)
-            {
-                ct.ThrowIfCancellationRequested();
-
-                var (fetched, dom) = await OpenAsync(
-                    ctx, pages, OrdersUrl(year, index * _options.PageSize),
-                    $"the {year} order list", wall, redirects, ct).ConfigureAwait(false);
-
-                ctx.Progress(JobStep.Parsing);
-
-                var before = walk.Skipped.Count;
-                var more = ReadListPage(walk, fetched, dom);
-                ctx.Found(walk.Collected.Count);
-                if (walk.Skipped.Count > before)
-                {
-                    ctx.Note($"the {year} order list: {walk.Skipped.Count - before} card(s) without a readable order date left out of this fetch " +
-                             $"({string.Join(", ", walk.Skipped.Skip(before))}) — the selectors in AmazonOptions.OrderDateLabels/OrderDateSelectors do not cover their layout");
-                }
-                if (!more) break;
-            }
+            await WalkYearAsync(ctx, pages, wall, redirects, walk, year, ct).ConfigureAwait(false);
         }
+
+        // a budget that ends the walk is not the end of the history: the caller would advance its window past orders never read
+        if (!walk.Stop && year >= walk.Since.Year) walk.Complete = false;
+        if (walk.Skipped.Count > 0) walk.Complete = false;
+    }
+
+    private async Task WalkYearAsync(
+        IJobContext ctx, IAmazonPages pages, ILoginPage? wall, IRedirectWaiter? redirects,
+        OrderWalk walk, int year, CancellationToken ct)
+    {
+        for (var index = 0; index < _options.MaxPagesPerYear && !walk.Stop; index++)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            var (fetched, dom) = await OpenAsync(
+                ctx, pages, OrdersUrl(year, index * _options.PageSize),
+                $"the {year} order list", wall, redirects, ct).ConfigureAwait(false);
+
+            ctx.Progress(JobStep.Parsing);
+
+            var before = walk.Skipped.Count;
+            var more = ReadListPage(walk, fetched, dom);
+            ctx.Found(walk.Collected.Count);
+            if (walk.Skipped.Count > before)
+            {
+                ctx.Note($"the {year} order list: {walk.Skipped.Count - before} card(s) without a readable order date left out of this fetch " +
+                         $"({string.Join(", ", walk.Skipped.Skip(before))}) — the selectors in AmazonOptions.OrderDateLabels/OrderDateSelectors do not cover their layout");
+            }
+            if (!more) return;
+        }
+
+        if (!walk.Stop) walk.Complete = false;
     }
 
     private bool ReadListPage(OrderWalk walk, AmazonPage fetched, HtmlNode dom)
