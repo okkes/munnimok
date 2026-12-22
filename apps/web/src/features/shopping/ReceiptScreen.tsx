@@ -292,6 +292,7 @@ export function ReceiptScreen({
                 <ReceiptFacts
                   key={`${receipt.date}:${receipt.totalCents}:${receipt.merchant ?? ''}`}
                   receipt={receipt}
+                  currency={currency}
                   onSave={(facts) => receiptOps.setOwnFacts(receipt, facts)}
                 />
                 {receipt.totalCents > 0 && (
