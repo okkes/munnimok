@@ -1,5 +1,6 @@
 // extracted so the logic is unit-testable (sw.ts only runs in a real worker)
 // the app language is mirrored into a tiny IDB store because push workers boot cold and lose module state
+import { fromMinor } from '@/domain/currency';
 import { kvGet } from '@/lib/swBridge';
 
 export interface PushPayload {
@@ -185,7 +186,7 @@ function splitBody(payload: PushPayload, lang: string, someone: string): { body:
   const kind = payload.kind === 'settled' ? settledKind(cents) : (payload.kind ?? '');
   const template = (SPLIT_TEXTS[lang] ?? SPLIT_TEXTS.en)[kind];
   if (!template) return null;
-  const amount = `${(Math.abs(cents) / 100).toFixed(2)} ${payload.currency ?? ''}`.trim();
+  const amount = `${fromMinor(Math.abs(cents), payload.currency)} ${payload.currency ?? ''}`.trim();
   const splitId = payload.splitId && /^[A-Za-z0-9._:-]+$/.test(payload.splitId) ? payload.splitId : undefined;
   return {
     body: template.replace('{name}', payload.fromName ?? someone).replace('{split}', payload.splitName ?? '').replace('{amount}', amount),

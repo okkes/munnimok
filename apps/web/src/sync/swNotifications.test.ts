@@ -60,6 +60,9 @@ describe('buildNotification', () => {
         expect(buildNotification({ ...split, kind }, lang)!.body).toContain('Ski trip');
       }
     }
+    expect(buildNotification({ ...split, kind: 'settled', cents: 4250, currency: 'JPY' }, 'en')!.body).toBe('"Ski trip" is settled: you get 4250 JPY');
+    expect(buildNotification({ ...split, kind: 'payment-paid', cents: 1500, currency: 'KWD' }, 'en')!.body).toBe('Anna marked a payment of 1.500 KWD as paid in "Ski trip"');
+    expect(buildNotification({ ...split, kind: 'settled', cents: -20_450, currency: undefined }, 'en')!.body).toBe('"Ski trip" is settled: you pay 204.50');
     expect(buildNotification({ ...split, kind: 'something-new' }, 'en')).toBeNull();
     expect(buildNotification({ ...split, splitId: '../x?y', kind: 'approved', fromName: undefined }, 'en')!.url).toBe('./#/splits');
   });
