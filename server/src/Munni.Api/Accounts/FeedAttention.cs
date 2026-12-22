@@ -11,9 +11,6 @@ public sealed record AccountAttention(string AccountId, string? Since);
 /// it ended stay on the server
 public static class FeedAttention
 {
-    // a session in one of these states fetches nothing until someone signs in again
-    private static readonly HashSet<string> EndedStates = new(StringComparer.Ordinal) { "needs_reauth", "expired", "failed", "disabled" };
-
     /// <summary>Every feed named gets a list, empty when each of its accounts is fetched or none was ever connected.</summary>
     public static async Task<Dictionary<string, List<AccountAttention>>> OfAsync(AppDbContext db, IReadOnlyCollection<string> feedIds, CancellationToken ct)
     {
@@ -49,6 +46,6 @@ public static class FeedAttention
             .Where(s => users.Contains(s.UserId) && connections.Contains(s.ConnectionId))
             .Select(s => new { s.UserId, s.ConnectionId, s.State })
             .ToListAsync(ct);
-        return sessions.Where(s => !EndedStates.Contains(s.State)).Select(s => (s.UserId, s.ConnectionId)).ToHashSet();
+        return sessions.Where(s => !SessionStates.Ended.Contains(s.State)).Select(s => (s.UserId, s.ConnectionId)).ToHashSet();
     }
 }
