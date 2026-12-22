@@ -138,10 +138,16 @@ export function toCsvRows(txs: readonly TxView[], ctx: ExportContext): string[][
   return rows;
 }
 
+/** a spreadsheet runs a cell that starts like this as a formula, and a payer chooses the text of a payment; an amount the app wrote stays a number */
+const asText = (field: string): string =>
+  /^[=+\-@\t\r]/.test(field) && !/^-?\d+(\.\d+)?$/.test(field) ? `'${field}` : field;
+
 /** RFC 4180 quoting; BOM so Excel reads UTF-8 (€, ş, ğ) correctly */
 export function serializeCsv(rows: readonly string[][], delimiter: ',' | ';'): string {
-  const quote = (field: string): string =>
-    /[",;\r\n]/.test(field) ? `"${field.replaceAll('"', '""')}"` : field;
+  const quote = (cell: string): string => {
+    const field = asText(cell);
+    return /[",;\r\n]/.test(field) ? `"${field.replaceAll('"', '""')}"` : field;
+  };
   return `﻿${rows.map((row) => row.map(quote).join(delimiter)).join('\r\n')}\r\n`;
 }
 

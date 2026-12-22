@@ -120,6 +120,23 @@ describe('serializeCsv', () => {
     expect(out.endsWith('\r\n')).toBe(true);
   });
 
+  it('a cell a spreadsheet would run as a formula is written as text; an amount stays a number', () => {
+    const out = serializeCsv(
+      [['=HYPERLINK("https://example.test";"Refund")', '+31 6', '-minus words', '@handle', '\tTabbed', '-12.50', '-0.01', '1250.00', 'Albert Heijn', '']],
+      ';',
+    );
+    expect(out).toContain(
+      `"'=HYPERLINK(""https://example.test"";""Refund"")";'+31 6;'-minus words;'@handle;'\tTabbed;-12.50;-0.01;1250.00;Albert Heijn;`,
+    );
+  });
+
+  it('the text of a payment that starts like a formula leaves the export as text', () => {
+    const rows = toCsvRows([tx({ merchant: '=1+1', description: '@SUM(A1:A9)', notes: '-2+3', amountCents: -1250 })], ctx);
+    const out = serializeCsv(rows, ',');
+    expect(out).toContain(`,'=1+1,'@SUM(A1:A9),-12.50,`);
+    expect(out).toContain(`,'-2+3,`);
+  });
+
   it('picks the delimiter by language', () => {
     expect(delimiterForLang('en')).toBe(',');
     expect(delimiterForLang('nl')).toBe(';');
