@@ -1,6 +1,6 @@
 using System.Collections.Frozen;
 
-namespace Connector.Kit.Normalization;
+namespace Munni.Currency;
 
 // ISO 4217 minor units, not a culture's: .NET and CLDR give HUF and IQD no decimals where ISO gives two and three.
 // The web app holds the same table in apps/web/src/domain/currency.ts, and the two must agree

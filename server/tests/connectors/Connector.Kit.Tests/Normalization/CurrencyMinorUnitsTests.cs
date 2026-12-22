@@ -1,6 +1,7 @@
 using System.Globalization;
 using Connector.Kit.Errors;
 using Connector.Kit.Normalization;
+using Munni.Currency;
 using Xunit;
 
 namespace Connector.Kit.Tests;

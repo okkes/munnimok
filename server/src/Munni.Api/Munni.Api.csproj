@@ -37,6 +37,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- the same ISO 4217 table as the connectors: a project, not a linked file, so the tests that load both see one type -->
+    <ProjectReference Include="..\Munni.Currency\Munni.Currency.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Munni.Api.Tests" />
   </ItemGroup>
 

@@ -11,4 +11,10 @@
     <PackageReference Include="Microsoft.Playwright" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- the ISO 4217 table the sync API reads too; every Dockerfile that builds the kit must copy this project -->
+    <ProjectReference Include="..\..\Munni.Currency\Munni.Currency.csproj" />
+    <Using Include="Munni.Currency" />
+  </ItemGroup>
+
 </Project>
