@@ -122,16 +122,122 @@ public sealed class MoneyParserTests
         Assert.DoesNotContain("1730", ex.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void A_lone_separator_is_always_read_as_the_decimal_point()
+    // with no format stated a lone separator before exactly three digits reads two ways, so it is refused, never guessed:
+    // read as a decimal point, a Dutch whole-euro "€ 1.299" became 1.30 and an English "1,234" became 1.23, with no error
+    [Theory]
+    [InlineData("1.234")]
+    [InlineData("1,234")]
+    [InlineData("2,000")]
+    [InlineData("-1.234")]
+    [InlineData("€ 1.299")]
+    [InlineData("0.005")]
+    [InlineData("12.345")]
+    public void An_unstated_format_refuses_a_value_that_reads_two_ways(string raw)
     {
-        // the one ambiguous case: a single separator with three digits reads as a decimal point, so "1.234" is 1.23, also for a
-        // Dutch export meaning 1200; a provider meaning the other is caught by the stated total not reconciling
-        Assert.Equal(123L, MoneyParser.ToMinor("1,234", MoneyUnit.MajorString));
-        Assert.Equal(123L, MoneyParser.ToMinor("1.234", MoneyUnit.MajorString));
+        var ex = Assert.Throws<ConnectorException>(() => MoneyParser.ToMinor(raw, MoneyUnit.MajorString));
 
-        Assert.Equal(123_400L, MoneyParser.ToMinor("1.234,00", MoneyUnit.MajorString));
-        Assert.Equal(123_400L, MoneyParser.ToMinor("1,234.00", MoneyUnit.MajorString));
+        Assert.Equal(ErrorCode.ProviderChanged, ex.Code);
+    }
+
+    [Theory]
+    [InlineData("1.234,00", 123_400L)]
+    [InlineData("1,234.00", 123_400L)]
+    [InlineData("1.2", 120L)]
+    [InlineData("1,5", 150L)]
+    [InlineData("1234", 123_400L)]
+    [InlineData("0", 0L)]
+    [InlineData("0,00", 0L)]
+    [InlineData("9.999.999.999,99", 999_999_999_999L)]
+    public void An_unstated_format_still_reads_what_has_one_meaning(string raw, long expected)
+    {
+        Assert.Equal(expected, MoneyParser.ToMinor(raw, MoneyUnit.MajorString));
+    }
+
+    // a third decimal was rounded away silently; only a price per kilo or litre may carry one, and its caller says so
+    [Theory]
+    [InlineData("1.2345", MoneyFormat.Unstated)]
+    [InlineData("12,3456", MoneyFormat.Unstated)]
+    [InlineData("12.345", MoneyFormat.Machine)]
+    [InlineData("12,345", MoneyFormat.DecimalComma)]
+    [InlineData("12.345", MoneyFormat.DecimalPoint)]
+    public void A_third_decimal_is_refused_unless_the_caller_allows_it(string raw, MoneyFormat format)
+    {
+        var ex = Assert.Throws<ConnectorException>(() => MoneyParser.ToMinor(raw, MoneyUnit.MajorString, format: format));
+
+        Assert.Equal(ErrorCode.ProviderChanged, ex.Code);
+        Assert.Contains("more than two decimals", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("12.345", MoneyFormat.Machine, 1235L)]
+    [InlineData("-12.345", MoneyFormat.Machine, -1235L)]
+    [InlineData("12.344", MoneyFormat.Machine, 1234L)]
+    [InlineData("0,005", MoneyFormat.DecimalComma, 1L)]
+    [InlineData("1,2345", MoneyFormat.Unstated, 123L)]
+    public void An_allowed_third_decimal_rounds_half_away_from_zero(string raw, MoneyFormat format, long expected)
+    {
+        Assert.Equal(expected, MoneyParser.ToMinor(raw, MoneyUnit.MajorString, format: format, allowSubCent: true));
+    }
+
+    [Theory]
+    [InlineData("12.340", 1234L)]
+    [InlineData("12.5", 1250L)]
+    [InlineData("1234.56", 123_456L)]
+    [InlineData("-0.01", -1L)]
+    [InlineData("0", 0L)]
+    [InlineData("99999999999.99", 9_999_999_999_999L)]
+    public void The_machine_format_reads_a_decimal_point_and_nothing_else(string raw, long expected)
+    {
+        Assert.Equal(expected, MoneyParser.ToMinor(raw, MoneyUnit.MajorString, format: MoneyFormat.Machine));
+    }
+
+    [Theory]
+    [InlineData("12,34")]
+    [InlineData("1,234.56")]
+    [InlineData("1.234,56")]
+    public void The_machine_format_refuses_a_comma(string raw)
+    {
+        Assert.Throws<ConnectorException>(() => MoneyParser.ToMinor(raw, MoneyUnit.MajorString, format: MoneyFormat.Machine));
+    }
+
+    [Theory]
+    [InlineData("1.299", 129_900L)]
+    [InlineData("€ 1.299", 129_900L)]
+    [InlineData("€ 1.299,-", 129_900L)]
+    [InlineData("2.000", 200_000L)]
+    [InlineData("12,5", 1250L)]
+    [InlineData("12,50", 1250L)]
+    [InlineData("1.234.567,89", 123_456_789L)]
+    [InlineData("-5,00", -500L)]
+    [InlineData("463,-", 46_300L)]
+    [InlineData("0", 0L)]
+    [InlineData("1234,56", 123_456L)]
+    public void The_decimal_comma_format_reads_dots_as_thousands(string raw, long expected)
+    {
+        Assert.Equal(expected, MoneyParser.ToMinor(raw, MoneyUnit.MajorString, format: MoneyFormat.DecimalComma));
+    }
+
+    [Theory]
+    [InlineData("1,299", 129_900L)]
+    [InlineData("12.5", 1250L)]
+    [InlineData("1,234,567.89", 123_456_789L)]
+    [InlineData("-5.00", -500L)]
+    public void The_decimal_point_format_reads_commas_as_thousands(string raw, long expected)
+    {
+        Assert.Equal(expected, MoneyParser.ToMinor(raw, MoneyUnit.MajorString, format: MoneyFormat.DecimalPoint));
+    }
+
+    [Theory]
+    [InlineData("12.50", MoneyFormat.DecimalComma)]
+    [InlineData("1.2,34", MoneyFormat.DecimalComma)]
+    [InlineData("12.34.5", MoneyFormat.DecimalComma)]
+    [InlineData("1,23,4", MoneyFormat.DecimalComma)]
+    [InlineData("12,50", MoneyFormat.DecimalPoint)]
+    [InlineData("1,2.34", MoneyFormat.DecimalPoint)]
+    [InlineData("1.2,34", MoneyFormat.Unstated)]
+    public void A_stated_format_refuses_what_its_rules_do_not_allow(string raw, MoneyFormat format)
+    {
+        Assert.Throws<ConnectorException>(() => MoneyParser.ToMinor(raw, MoneyUnit.MajorString, format: format));
     }
 
     [Theory]
@@ -139,9 +245,8 @@ public sealed class MoneyParserTests
     [InlineData("-12.345", -1235L)]
     [InlineData("12.344", 1234L)]
     [InlineData("0.005", 1L)]
-    public void Rounds_half_away_from_zero(string raw, long expected)
+    public void A_decimal_rounds_half_away_from_zero(string raw, long expected)
     {
-        Assert.Equal(expected, MoneyParser.ToMinor(raw, MoneyUnit.MajorDecimal));
         Assert.Equal(expected, MoneyParser.ToMinor(Dec(raw), MoneyUnit.MajorDecimal));
     }
 
