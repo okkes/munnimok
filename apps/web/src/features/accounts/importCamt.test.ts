@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HlcClock } from '@/sync/hlc';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
@@ -15,7 +15,7 @@ import {
 } from '@/domain/feedIds';
 import { visibleTransactions } from '@/db/joined';
 import type { CamtStatement } from '@/lib/camt053/parse';
-import { importCamtStatements, statementCoverageEnd } from './importCamt';
+import { importCamtStatements, rollbackImportBatch, statementCoverageEnd } from './importCamt';
 import { importRoutesFor } from './importRoutes';
 
 let counter = 0;
@@ -574,5 +574,47 @@ describe('a file for an account a bank connection feeds (#238)', () => {
       });
       expect((await importRoutesFor(store, [file()], new Set([copy]), NOW))[0]).toEqual({ kind: 'plain' });
     });
+  });
+});
+
+describe('taking an import back', () => {
+  const stores: DexieBackend[] = [];
+  afterEach(async () => {
+    for (const s of stores.splice(0)) await s.destroy();
+  });
+
+  async function imported() {
+    const store = new DexieBackend(new MunniDB(`munni_rollback_${Math.random().toString(36).slice(2)}`));
+    stores.push(store);
+    const repo = new Repo(store, new HlcClock('rollback'), { trackOutbox: true });
+    const raw = { accountId: 'acct-1', currency: 'EUR', txType: 'expense' as const, needsReview: 0 as const };
+    await repo.upsert('transaction', 'sp', 'B1a', { ...raw, date: '2026-06-03', amountCents: -100, merchant: 'A', importRef: 'x:1', importBatchId: 'batch-1' });
+    await repo.upsert('transaction', 'sp', 'B1b', { ...raw, date: '2026-06-07', amountCents: -200, merchant: 'B', importRef: 'x:2', importBatchId: 'batch-1' });
+    await repo.upsert('transaction', 'sp', 'B2a', { ...raw, date: '2026-06-09', amountCents: -300, merchant: 'C', importRef: 'x:3', importBatchId: 'batch-2' });
+    return { store, repo };
+  }
+
+  it('removes the rows its batch created and no other', async () => {
+    const { store, repo } = await imported();
+    expect(await rollbackImportBatch(repo, 'sp', 'batch-1')).toBe(2);
+    expect((await store.get('transaction', 'B1a'))?.deleted).toBe(1);
+    expect((await store.get('transaction', 'B1b'))?.deleted).toBe(1);
+    expect((await store.get('transaction', 'B2a'))?.deleted).toBe(0);
+  });
+
+  it('a removal failing half-way leaves the whole batch and the queue as they were', async () => {
+    const { store, repo } = await imported();
+    const queued = (await store.outboxAll()).length;
+    const remove = Repo.prototype.remove;
+    let calls = 0;
+    const failing = vi.spyOn(Repo.prototype, 'remove').mockImplementation(function (this: Repo, ...args: Parameters<Repo['remove']>) {
+      calls += 1;
+      return calls === 2 ? Promise.reject(new Error('storage full')) : remove.apply(this, args);
+    });
+    await expect(rollbackImportBatch(repo, 'sp', 'batch-1')).rejects.toThrow('storage full');
+    failing.mockRestore();
+    expect((await store.get('transaction', 'B1a'))?.deleted).toBe(0);
+    expect((await store.get('transaction', 'B1b'))?.deleted).toBe(0);
+    expect((await store.outboxAll()).length).toBe(queued);
   });
 });

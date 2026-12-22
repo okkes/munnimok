@@ -8,7 +8,6 @@ import { setSpaceAttachIntent } from './openHandoff';
 import { detachFeedFromSpace } from '@/application/accountAttach';
 import { purgeAccountRemnants } from '@/application/accountPurge';
 import { logActivity } from '@/application/activity';
-import { settleSpaceReimbursements } from '@/application/catalogMaintenance';
 import { SharedSpaceBadge } from '@/features/spaces/SpaceSwitcher';
 import { useData } from '@/app/data';
 import { useReadOnlySpaceIds, useSpaceRoles } from '@/app/useCanEdit';
@@ -26,6 +25,7 @@ import { Picture } from '@/ui/Picture';
 import { Sheet } from '@/ui/Sheet';
 import { deleteFeedAccount, othersHoldFeed } from './feedGateway';
 import { AccountConnections } from './AccountConnections';
+import { rollbackImportBatch } from './importCamt';
 import { connectorsAvailable } from '@/application/connections';
 import { SameAccountNote } from './SameAccountAsk';
 import { LoanFactsCard } from '@/features/debts/LoanFactsCard';
@@ -200,12 +200,7 @@ export function AttachSheet({
   const [rollbackBatch, setRollbackBatch] = useState<ImportBatchView | null>(null);
   const rollback = async () => {
     if (!rollbackBatch) return;
-    // a batch removes only rows it created: rows an upload merely re-encountered keep their first batch id
-    for (const tx of await store.allRows('transaction')) {
-      if (tx.deleted === 0 && tx.importBatchId === rollbackBatch.id) await repo.remove('transaction', tx.spaceId, tx.id);
-    }
-    // #617: a reimbursement that named one of those rows is none any more
-    await settleSpaceReimbursements(store, repo, spaceId).catch(() => undefined);
+    await rollbackImportBatch(repo, spaceId, rollbackBatch.id);
     void logActivity(store, repo, spaceId, 'importRollback', `${rollbackBatch.count}`);
     setRollbackBatch(null);
   };

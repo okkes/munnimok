@@ -18,6 +18,7 @@ import { defaultFamilyFor } from '@/domain/defaultAccounts';
 import { matchCounterAccount } from '@/domain/counterClue';
 import type { ClueAccount } from '@/domain/counterClue';
 import { movementCatFor } from '@/domain/txType';
+import { settleSpaceReimbursements } from '@/application/catalogMaintenance';
 import { walletForAutoLink } from '@/application/defaultAccounts';
 import { visibleAccounts, writeTxTransform } from '@/db/joined';
 import { DEFAULT_HISTORY_MONTHS, isoMonthsAgo } from '@/features/spaces/spaceDefaults';
@@ -545,4 +546,20 @@ async function importFeedEntry(
   });
   await linkPredictedMovement(ctx, txId, predicted, feedId, matchedId);
   return true;
+}
+
+/** an import taken back as one set: the rows its batch created go, and a refund that named one of them is none any
+ *  more. Rows an upload merely met again keep their first batch id, so they stay */
+export async function rollbackImportBatch(repo: Repo, spaceId: string, batchId: string): Promise<number> {
+  return repo.atomic(async (tx) => {
+    let removed = 0;
+    for (const row of await tx.store.allRows('transaction')) {
+      if (row.deleted !== 0 || row.importBatchId !== batchId) continue;
+      await tx.remove('transaction', row.spaceId, row.id);
+      removed += 1;
+    }
+    // #617: settled with the removal, so neither side waits for the next start
+    await settleSpaceReimbursements(tx.store, tx, spaceId).catch(() => undefined);
+    return removed;
+  });
 }
