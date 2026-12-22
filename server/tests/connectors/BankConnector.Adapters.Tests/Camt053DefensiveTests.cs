@@ -16,7 +16,11 @@ public sealed class Camt053DefensiveTests
         AccountType = AccountType.Current,
     };
 
-    private static string Asn() => BankFixtures.Read(BankFixtures.Camt053AsnCurrent);
+    // A fragment that spans lines takes this file's line ends and the fixture
+    // keeps its own, and a checkout can give the two files different ones.
+    private static string Asn() => Lf(BankFixtures.Read(BankFixtures.Camt053AsnCurrent));
+
+    private static string Lf(string text) => text.ReplaceLineEndings("\n");
 
     private static ConnectorException Rejects(string xml)
     {
@@ -35,9 +39,10 @@ public sealed class Camt053DefensiveTests
 
     private static string Without(string xml, string fragment)
     {
-        var index = xml.IndexOf(fragment, StringComparison.Ordinal);
+        var cut = Lf(fragment);
+        var index = xml.IndexOf(cut, StringComparison.Ordinal);
         Assert.True(index >= 0, $"the fixture no longer contains '{fragment}'");
-        return xml.Remove(index, fragment.Length);
+        return xml.Remove(index, cut.Length);
     }
 
     [Theory]
@@ -158,16 +163,16 @@ public sealed class Camt053DefensiveTests
         // looks entirely plausible: five entries, sensible amounts, sensible
         // dates, and a salary posted as a payment.
         var xml = Asn().Replace(
-            """
+            Lf("""
             <NtryRef>0000006-004</NtryRef>
                     <Amt Ccy="EUR">2850.00</Amt>
                     <CdtDbtInd>CRDT</CdtDbtInd>
-            """,
-            """
+            """),
+            Lf("""
             <NtryRef>0000006-004</NtryRef>
                     <Amt Ccy="EUR">2850.00</Amt>
                     <CdtDbtInd>DBIT</CdtDbtInd>
-            """,
+            """),
             StringComparison.Ordinal);
 
         Assert.NotEqual(Asn(), xml);
