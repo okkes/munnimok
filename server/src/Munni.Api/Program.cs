@@ -209,6 +209,8 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     await NeedsReviewRepair.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // reserved-row repair (#508): untracked reserved rows go to a connection that settles them, once per database
     await Munni.Api.Connectors.ReservedRowRepair.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
+    // registry debts written above zero are turned below it, where the app reads a debt; once per database
+    await Munni.Api.Connectors.RegistryDebtSignRepair.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // receipt-file repair (#630): photos and invoices leave the receipts that held them, once per database
     await ReceiptFileSplit.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // #653: the catalog's groceries main — a merged sub is replaced, and what listed the old main keeps what it counted

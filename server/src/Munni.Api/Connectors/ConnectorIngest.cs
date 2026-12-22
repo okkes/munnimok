@@ -808,7 +808,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
                 // the registry states what was registered, not what is left —
                 // the note says so, and an ended credit reads as settled
                 ["originalCents"] = Json(amount.Value.Value),
-                [BalanceField] = Json(ended ? 0L : amount.Value.Value),
+                [BalanceField] = Json(ended ? 0L : Owed(amount.Value.Value)),
                 ["archived"] = Json(ended ? 1 : 0),
                 [NoteField] = Json(RegistrationNote(credit)),
             };
@@ -852,7 +852,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
                 [TypeField] = Json("loan"),
                 [PartyTypeField] = Json("loan"),
                 [CurrencyField] = Json(total.Value.Currency),
-                [BalanceField] = Json(total.Value.Value),
+                [BalanceField] = Json(Owed(total.Value.Value)),
                 [NoteField] = Json(StudentDebtNote(debt)),
             };
             if (debt["interest_rate"]?.GetValue<decimal>() is { } rate) fields["interestPctYear"] = Json(rate);
@@ -866,6 +866,10 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         var accepted = await ApplyAsync(feed, ops, touched);
         return new ConnectorIngestCounts(0, 0, 0, accepted, dropped);
     }
+
+    /// a registry states what is owed as a plain amount; a liability's balance is stored below zero, which is how the
+    /// app tells a debt from money held
+    internal static long Owed(long statedCents) => -statedCents;
 
     internal static string LiabilityTypeOf(string? kind) => kind switch
     {
