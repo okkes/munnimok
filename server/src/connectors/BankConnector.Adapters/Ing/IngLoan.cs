@@ -18,8 +18,6 @@ internal static class IngLoan
 
     private const string InstalmentSubType = "PL";
 
-    private static readonly TimeZoneInfo Dutch = TimeZoneInfo.FindSystemTimeZoneById("Europe/Amsterdam");
-
     public static IngLoanLinks Links(JsonElement agreement) =>
         new(
             IngAccounts.Link(agreement, TermsRelation),
@@ -98,7 +96,7 @@ internal static class IngLoan
 
         // a moment is read on the Dutch calendar: midnight there is still the day before in UTC
         return DateTimeOffset.TryParse(stated, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var moment)
-            ? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(moment, Dutch).DateTime)
+            ? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(moment, DutchClock.Zone).DateTime)
             : null;
     }
 }
