@@ -252,11 +252,14 @@ function privateAgents(s) {
 
 const privateVolumes = (s) => Array.from({ length: s.agents?.privateSlots ?? 0 }, (_, i) => `\n  privatestate${i + 1}:\n  privateprofiles${i + 1}:`).join('');
 
+/** ghcr.io/<owner>: the registry login is the account that owns the images */
+const registryOwner = (registry) => String(registry ?? '').split('/')[1] ?? '';
+
 function sharedTemplate(s) {
   return `# ${s.stack} env${s.delivery === 'docker' ? ' (real values — never commit this file)' : ' TEMPLATE — CI fills the placeholders from the GitHub environment "' + s.githubEnvironment + '"'}
 REGISTRY=${s.registry}
 TAG=${s.channel}
-GHCR_USER=okkes
+GHCR_USER=${registryOwner(s.registry)}
 GHCR_PAT=\${GHCR_PAT}
 
 # glitchtip-db ONLY — each environment's postgres has its own password
@@ -771,7 +774,7 @@ function envTemplate(s) {
   return `# ${s.stack} env${local ? ' (real values — never commit this file)' : ' TEMPLATE — CI fills the placeholders from the GitHub environment "' + s.githubEnvironment + '"'}
 REGISTRY=${s.registry}
 TAG=${s.channel}
-GHCR_USER=okkes
+GHCR_USER=${registryOwner(s.registry)}
 GHCR_PAT=\${GHCR_PAT}
 
 POSTGRES_PASSWORD=\${POSTGRES_PASSWORD}

@@ -305,6 +305,17 @@ test('the api and the control plane believe a forwarded address only from the en
   }
 });
 
+test('the registry login uses the owner of the platform\'s registry, in the shared stack and in each environment', () => {
+  const cfg = loadPlatform('nas');
+  savePlatform({ ...cfg, registry: 'ghcr.io/another-owner' });
+  try {
+    assert.match(render('munni-nas-shared').env, /^GHCR_USER=another-owner$/m);
+    assert.match(render('munni-nas-staging').env, /^GHCR_USER=another-owner$/m);
+  } finally {
+    savePlatform(cfg);
+  }
+});
+
 test('the connector service reports the build number its image was made with, not the channel it was pulled from', () => {
   fx.writeEnv('nas', { env: 'staging', slot: 1, channel: 'dev', features: { android: true, connectors: true } });
   try {
