@@ -131,6 +131,38 @@ public class ValidationTests
         Assert.False(new SyncOpDtoValidator().Validate(Op() with { Hlc = "" }).IsValid);
     }
 
+    private static SyncOpDto ReceiptFile(int dataUrlChars) => Op(entity: "receiptFile") with
+    {
+        Fields = new()
+        {
+            ["ownerId"] = JsonSerializer.SerializeToElement("receipt-1"),
+            ["dataUrl"] = JsonSerializer.SerializeToElement("data:application/pdf;base64," + new string('A', dataUrlChars)),
+        },
+    };
+
+    private static Dictionary<string, JsonElement> Named(IEnumerable<string> names) =>
+        names.ToDictionary(name => name, _ => JsonSerializer.SerializeToElement("x"));
+
+    [Fact]
+    public void Push_takes_a_receipt_file_far_larger_than_any_the_app_makes()
+    {
+        // a 2048 px receipt photo is a few MB as a data URL; an invoice of 9 MB is rare
+        Assert.True(new SyncOpDtoValidator().Validate(ReceiptFile(12_000_000)).IsValid);
+        var widest = Named(Enumerable.Range(0, SyncOpDtoValidator.MaxFields).Select(i => $"field{i}"));
+        Assert.True(new SyncOpDtoValidator().Validate(Op() with { Fields = widest }).IsValid);
+    }
+
+    [Fact]
+    public void Push_refuses_a_change_too_heavy_or_too_wide_to_keep()
+    {
+        Assert.False(new SyncOpDtoValidator().Validate(ReceiptFile(SyncOpDtoValidator.MaxFieldBytes)).IsValid);
+        var wide = Named(Enumerable.Range(0, SyncOpDtoValidator.MaxFields + 1).Select(i => $"field{i}"));
+        Assert.False(new SyncOpDtoValidator().Validate(Op() with { Fields = wide }).IsValid);
+        var longName = Named([new string('k', SyncOpDtoValidator.MaxFieldNameLength + 1)]);
+        Assert.False(new SyncOpDtoValidator().Validate(Op() with { Fields = longName }).IsValid);
+        Assert.False(new PushRequestValidator().Validate(new PushRequest("device-1", [Op(), Op() with { Fields = wide }])).IsValid);
+    }
+
     [Fact]
     public void Push_caps_the_batch_size()
     {

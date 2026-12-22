@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Net.Mail;
+using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using FluentValidation;
 using Munni.Api.Accounts;
@@ -115,6 +117,17 @@ public sealed class ChangeRoleRequestValidator : AbstractValidator<ChangeRoleReq
 
 public sealed class SyncOpDtoValidator : AbstractValidator<SyncOpDto>
 {
+    /// <summary>Fields one change may carry: the widest row the app keeps has under fifty.</summary>
+    public const int MaxFields = 200;
+
+    public const int MaxFieldNameLength = 128;
+
+    /// <summary>
+    /// What one change's values may weigh, in UTF-8 bytes. The largest the app sends is a receipt file's data URL: a photo
+    /// scaled to 2048 px is at most a few MB, a shop's invoice rarely more: well over both.
+    /// </summary>
+    public const int MaxFieldBytes = 16 * 1024 * 1024;
+
     private static readonly string[] Entities = ["space", "account", "category", "transaction", "txMeta", "accountLink", "recurring", "recurringDismiss", "budget", "event", "goal", "goalContribution", "debt", "receipt", "receiptLink", "receiptFile", "storeMarker", "storeConn", "storeConnLink", "holding", "lot", "insightDismiss", "plan", "planSubject", "activity", "txSeen", .. Events.EventScopes.ScopeEntities];
 
     public SyncOpDtoValidator()
@@ -127,6 +140,24 @@ public sealed class SyncOpDtoValidator : AbstractValidator<SyncOpDto>
         RuleFor(o => o.EntityId).NotEmpty().MaximumLength(128);
         RuleFor(o => o.Hlc).NotEmpty().MaximumLength(64);
         RuleFor(o => o.Fields).NotNull();
+        // refused, not cut: the app parks a refused change and offers it again once a session
+        RuleFor(o => o.Fields.Count).LessThanOrEqualTo(MaxFields).When(o => o.Fields is not null)
+            .WithMessage($"a change carries at most {MaxFields} fields");
+        RuleFor(o => o.Fields).Must(fields => fields.Keys.All(name => name.Length <= MaxFieldNameLength)).When(o => o.Fields is not null)
+            .WithMessage($"a field name is at most {MaxFieldNameLength} characters");
+        RuleFor(o => o.Fields).Must(WithinWeight).When(o => o.Fields is not null)
+            .WithMessage($"a change's values weigh at most {MaxFieldBytes / (1024 * 1024)} MB");
+    }
+
+    private static bool WithinWeight(Dictionary<string, JsonElement> fields)
+    {
+        long bytes = 0;
+        foreach (var value in fields.Values)
+        {
+            if (value.ValueKind != JsonValueKind.Undefined) bytes += JsonMarshal.GetRawUtf8Value(value).Length;
+            if (bytes > MaxFieldBytes) return false;
+        }
+        return true;
     }
 }
 

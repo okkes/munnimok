@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.EntityFrameworkCore;
 using Munni.Api.Auth;
 using Munni.Api.Data;
@@ -48,7 +49,7 @@ public static class SyncEndpoints
         app.MapGet("/sync/events", StreamEvents).RequireAuthorization().AddEndpointFilter<ClientProtocolFilter>();
 
         var group = app.MapGroup("/sync/{spaceId}").RequireAuthorization().WithSafeRouteParams().AddEndpointFilter<ClientProtocolFilter>();
-        group.MapPost("/push", Push).WithValidation<PushRequest>();
+        group.MapPost("/push", Push).WithValidation<PushRequest>().WithMetadata(new PushBodyLimit());
         group.MapGet("/pull", Pull);
         group.MapGet("/bootstrap", Bootstrap);
     }
@@ -80,6 +81,12 @@ public static class SyncEndpoints
                 dated?.From, dated?.ReadsOlder ?? false, attention.GetValueOrDefault(id));
         }).ToList();
         return Results.Ok(heads);
+    }
+
+    // the app sends changes in pushes of about 2 MB, a heavier one alone: room for the heaviest change a push may carry
+    private sealed class PushBodyLimit : IRequestSizeLimitMetadata
+    {
+        public long? MaxRequestBodySize => SyncOpDtoValidator.MaxFieldBytes + (4L * 1024 * 1024);
     }
 
     private static async Task<IResult> Push(string spaceId, PushRequest request, AppDbContext db, SpaceEventBroadcaster events, HttpContext http)

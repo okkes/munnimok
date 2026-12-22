@@ -1,11 +1,14 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Munni.Api.Data;
 using Munni.Api.Sync;
+using Munni.Api.Validation;
 
 namespace Munni.Api.Tests;
 
@@ -413,6 +416,34 @@ public class SyncEndpointsTests : IClassFixture<SyncApiFactory>
         var last = await alice.GetFromJsonAsync<PullResponse>($"/sync/{spaceId}/pull?since={third.NextSince}");
         Assert.Equal(["p5"], last!.Ops.Select(o => o.EntityId));
         Assert.Equal(5, last.NextSince);
+    }
+
+    [Fact]
+    public async Task A_large_receipt_file_is_taken_and_a_change_too_heavy_to_keep_is_refused_without_a_trace()
+    {
+        var spaceId = $"space_{Guid.NewGuid():N}";
+        var alice = ClientFor("alice");
+        SyncOpDto File(string id, int dataUrlChars) => new(Guid.NewGuid().ToString(), spaceId, ReceiptFileSplit.FileEntity, id, new()
+        {
+            ["ownerId"] = JsonSerializer.SerializeToElement("receipt-1"),
+            ["dataUrl"] = JsonSerializer.SerializeToElement("data:image/jpeg;base64," + new string('A', dataUrlChars)),
+        }, "000000100-0000-devA");
+
+        // three times a 2048 px photo as heavy as the app makes one
+        var taken = await alice.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("dev1", [File("photo", 10_000_000)]));
+        Assert.True(taken.IsSuccessStatusCode, await taken.Content.ReadAsStringAsync());
+
+        // the answer the app parks a change on instead of sending it again and again
+        var refused = await alice.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("dev1", [File("heavy", SyncOpDtoValidator.MaxFieldBytes)]));
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+
+        var pull = await alice.GetFromJsonAsync<PullResponse>($"/sync/{spaceId}/pull?since=0");
+        Assert.Equal(["photo"], pull!.Ops.Select(o => o.EntityId));
+
+        var push = _factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            .Single(e => e.RoutePattern.RawText == "/sync/{spaceId}/push");
+        var bodyLimit = push.Metadata.GetMetadata<IRequestSizeLimitMetadata>()?.MaxRequestBodySize;
+        Assert.True(bodyLimit > SyncOpDtoValidator.MaxFieldBytes, $"the push takes a body of {bodyLimit?.ToString() ?? "any size"}");
     }
 
     /// <summary>Postgres answers a text's size from its header; the page must ask it that way, not by reading every invoice.</summary>
