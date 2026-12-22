@@ -5,7 +5,7 @@ import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { HlcClock } from '@/sync/hlc';
-import { pendingRemovals, queueRemoval, sendRemovals } from './connectionRemovals';
+import { dropRemoval, pendingRemovals, queueRemoval, sendRemovals } from './connectionRemovals';
 import type { RemovalCalls } from './connectionRemovals';
 
 const FEED = 'feed-shop-1';
@@ -81,5 +81,17 @@ describe('a removed shop connection is ended on the server until the server conf
 
     expect(relay.disconnect).toHaveBeenCalledWith('shop', 'sess-9', undefined, 'conn-2');
     expect(await pendingRemovals(backend)).toEqual([]);
+  });
+
+  it('a connection signed in again is no longer ended: what was still owed for it is not sent', async () => {
+    await queueRemoval(backend, { connectionId: 'conn-1', relay: { provider: 'shop', sessionId: 'sess-1' } });
+    await queueRemoval(backend, { connectionId: 'conn-2', relay: 'lookup' });
+
+    await dropRemoval(backend, 'conn-1');
+
+    const relay = calls({ disconnect: vi.fn(offline), sessions: vi.fn(offline) });
+    await sendRemovals(backend, relay);
+    expect(relay.disconnect).not.toHaveBeenCalledWith('shop', 'sess-1', undefined, 'conn-1');
+    expect((await pendingRemovals(backend)).map((removal) => removal.connectionId)).toEqual(['conn-2']);
   });
 });

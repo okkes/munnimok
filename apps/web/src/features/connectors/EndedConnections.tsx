@@ -39,8 +39,22 @@ export function ReceiptsChoice({ keep, onChange }: Readonly<{ keep: boolean; onC
   );
 }
 
-/** shops disconnected with their receipts kept: they say so, and their receipts can still be deleted */
-export function EndedConnections({ rows }: Readonly<{ rows: readonly StoreConnRow[] }>) {
+function ReconnectButton({ id, open }: Readonly<{ id: string; open: (() => void) | undefined }>) {
+  const { t } = useLang();
+  if (!open) return null;
+  return (
+    <button data-testid={`conn-ended-reconnect-${id}`} onClick={open} className="m-tap border-none bg-transparent p-0 text-left text-[12px] font-medium text-accent-deep">
+      {t('conn.reconnect')}
+    </button>
+  );
+}
+
+/** shops disconnected with their receipts kept: they say so, and their receipts can still be deleted. Signing in again
+ *  takes up the same connection: what it fetches meets the receipts it kept instead of arriving twice */
+export function EndedConnections({
+  rows,
+  reconnectFor,
+}: Readonly<{ rows: readonly StoreConnRow[]; reconnectFor: (row: StoreConnRow) => (() => void) | undefined }>) {
   const { t } = useLang();
   const ops = useConnectionOps();
   const [deleting, setDeleting] = useState<StoreConnRow | null>(null);
@@ -73,13 +87,16 @@ export function EndedConnections({ rows }: Readonly<{ rows: readonly StoreConnRo
               <span className="text-[12px] text-ink-4">{t('conn.ended')}</span>
             </span>
           </div>
-          <button
-            data-testid={`conn-ended-delete-${row.id}`}
-            onClick={() => void ask(row)}
-            className="m-tap mt-1.5 ml-9 border-none bg-transparent p-0 text-left text-[12px] font-medium text-negative"
-          >
-            {t('conn.removeDelete')}
-          </button>
+          <div className="mt-1.5 ml-9 flex flex-wrap gap-x-4 gap-y-1">
+            <ReconnectButton id={row.id} open={reconnectFor(row)} />
+            <button
+              data-testid={`conn-ended-delete-${row.id}`}
+              onClick={() => void ask(row)}
+              className="m-tap border-none bg-transparent p-0 text-left text-[12px] font-medium text-negative"
+            >
+              {t('conn.removeDelete')}
+            </button>
+          </div>
         </div>
       ))}
       <DangerConfirmSheet

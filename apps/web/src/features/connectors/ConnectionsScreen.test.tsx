@@ -1803,6 +1803,40 @@ describe('Connections hub: which spaces read a connection’s receipts (#648)', 
     after.close();
   }, 20_000);
 
+  it('signing in again on a disconnected shop takes up the same connection, so its kept receipts are met again rather than fetched twice', async () => {
+    await seedConnection('c-back');
+    const feed = await seedReceipts('c-back');
+    await seedRows(async (repo) => {
+      const { USER_TEST_SUB } = await import('@/test/harness');
+      const { storeFeedId } = await import('@/domain/feedIds');
+      await repo.upsert('storeConn', storeFeedId(USER_TEST_SUB), 'c-back', { status: 'ended' });
+    });
+    let request: { connectionId?: string } = {};
+    renderAppAsUser('/connections', {
+      api: {
+        ...catalogue,
+        ...granting(feed),
+        ...quietSync,
+        [`POST /connectors/${PROVIDER}/login`]: (body) => {
+          request = body as typeof request;
+          return { sessionId: 'ses_back', state: 'active', bundle: 'sb_v1.back', providerAccount: { displayName: 'Tester', externalId: '777' }, custody: 'ephemeral', notes: [] };
+        },
+      },
+    });
+    fireEvent.click(await screen.findByTestId('conn-ended-reconnect-c-back', {}, { timeout: 5000 }));
+    fireEvent.change(await screen.findByTestId('connect-field-username'), { target: { value: 'a@b.nl' } });
+    fireEvent.change(screen.getByTestId('connect-field-password'), { target: { value: 'pw' } });
+    fireEvent.click(screen.getByTestId('connect-next'));
+    await waitFor(() => expect(screen.queryByTestId('connect-form')).toBeNull(), { timeout: 5000 });
+    expect(request).toMatchObject({ connectionId: 'c-back' });
+    await screen.findByTestId('conn-card-c-back', {}, { timeout: 5000 });
+    expect(screen.queryByTestId('conn-ended-c-back')).toBeNull();
+    const db = await userDb();
+    expect((await db.storeConns.get('c-back'))?.status).toBe('ok');
+    expect((await db.receipts.toArray()).map((r) => r.deleted)).toEqual([0, 0]);
+    db.close();
+  }, 20_000);
+
   it('a connection whose receipts are on no transaction is removed without a count', async () => {
     await seedConnection('c-quiet', { lastSyncAt: new Date(Date.now() - 60_000).toISOString() });
     const feed = await seedReceipts('c-quiet');

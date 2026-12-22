@@ -8,7 +8,7 @@ import { ensureReceiptFeed, ensureScansFeed, ensureStoreFeed, myReceiptFeedId, m
 import { reevaluateSpace, useReceiptMatchTriggers } from './receiptMatching';
 import { linkedTxIds, paymentsHolding, receiptsInSpace, removeLinksTo } from './receiptLinks';
 import { logActivity } from './activity';
-import { queueRemoval, relayAnswered, sendRemovals } from './connectionRemovals';
+import { dropRemoval, queueRemoval, relayAnswered, sendRemovals } from './connectionRemovals';
 import { deleteReceipt } from './receiptFiles';
 import type { PendingRemoval } from './connectionRemovals';
 import { storeConnLinkId } from '@/domain/feedIds';
@@ -409,6 +409,8 @@ export function useConnectionOps(): ConnectionOps {
     // naming it afresh would call it "… 2" and report it as a duplicate of itself
     if (reconnect || known) {
       if (known) await repo.upsert('storeConn', known.spaceId, connectionId, { status: 'ok' });
+      // an ended shop taken up again: its old binding must not be ended after the new one stands
+      await dropRemoval(storage, connectionId);
       firstSync(connectionId);
       return { connectionId };
     }

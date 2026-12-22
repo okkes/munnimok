@@ -644,7 +644,7 @@ export function ConnectionHub({
               <div className="overflow-hidden rounded-card border border-line bg-surface" data-testid={`conn-list-${kind}`}>
                 {starting.map(renderPending)}
                 {rows.map(renderCard)}
-                <EndedConnections rows={endedRows} />
+                <EndedConnections rows={endedRows} reconnectFor={(row) => signInAgainFor({ meta: row, hasBundle: false })} />
               </div>
             </div>
           );

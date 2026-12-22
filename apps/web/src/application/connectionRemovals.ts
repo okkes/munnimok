@@ -42,6 +42,12 @@ export async function queueRemoval(store: StorageBackend, removal: PendingRemova
   await keep(store, [...others, removal]);
 }
 
+/** the connection is signed in again (an ended shop taken up anew): nothing is owed for it any more */
+export async function dropRemoval(store: StorageBackend, connectionId: string): Promise<void> {
+  const all = await pendingRemovals(store);
+  if (all.some((pending) => pending.connectionId === connectionId)) await keep(store, all.filter((pending) => pending.connectionId !== connectionId));
+}
+
 // an answer from the relay settles it (a binding it no longer knows is ended too); no answer, a fault on its side or
 // a request to wait leaves it for the next round
 export const relayAnswered = (err: unknown): boolean => err instanceof ConnectorError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429;
@@ -85,10 +91,11 @@ export function sendRemovals(store: StorageBackend, calls: RemovalCalls = liveCa
         const left = await sendOne(store, removal, calls);
         if (left) open.push(left);
       }
-      // a removal queued while this round sent stays as it was queued
+      // a removal queued while this round sent stays as it was queued; one dropped meanwhile stays dropped
+      const now = await pendingRemovals(store);
       const sentIds = new Set(sent.map((removal) => removal.connectionId));
-      const queuedMeanwhile = (await pendingRemovals(store)).filter((pending) => !sentIds.has(pending.connectionId));
-      await keep(store, [...open, ...queuedMeanwhile]);
+      const stillOwed = open.filter((left) => now.some((pending) => pending.connectionId === left.connectionId));
+      await keep(store, [...stillOwed, ...now.filter((pending) => !sentIds.has(pending.connectionId))]);
     } finally {
       sending = null;
     }
