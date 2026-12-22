@@ -279,6 +279,25 @@ describe('NotificationsBell (user identity)', () => {
     expect(screen.queryByTestId(`notif-inbox-${entry.id}`)).toBeNull();
   }, 15_000);
 
+  it('a removed shop connection says whether its receipts were kept or deleted', async () => {
+    const { Repo } = await import('@/db/repo');
+    const { HlcClock } = await import('@/sync/hlc');
+    const store = new DexieBackend(new MunniDB(USER_TEST_DB));
+    const repo = new Repo(store, new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('activity', 's-user', 'b1', { kind: 'storeEnd', actorName: 'Sam', detail: 'Corner Shop', at: new Date().toISOString() });
+    await repo.upsert('activity', 's-user', 'b2', { kind: 'storeDelete', actorName: 'Sam', detail: 'Corner Shop', at: new Date().toISOString() });
+    await store.metaPut('whatsNewSeenVersion', latestWhatsNewVersion());
+    await store.metaPut('activeSpaceId', 's-user');
+    store.close();
+    const sentence = (id: string) => screen.getByTestId(`history-row-${id}`).querySelector('span > span')?.textContent;
+    renderAppAsUser('/home', { api: { 'GET /friends': () => ({ friends: [], sentPending: [], receivedPending: [] }), 'GET /me/invites': () => [] } });
+    await screen.findByTestId('screen-home');
+    fireEvent.click(screen.getByTestId('home-notifications'));
+    fireEvent.click(await screen.findByTestId('notif-tab-activity'));
+    await screen.findByTestId('history-row-b2', {}, { timeout: 5000 });
+    expect([sentence('b1'), sentence('b2')]).toEqual(['Sam disconnected store Corner Shop and kept its receipts', 'Sam removed store connection Corner Shop and its receipts']);
+  }, 15_000);
+
   it('#725: a receipt line is a whole sentence — the transaction it went on, the shop a scan came from, and without either a sentence of its own', async () => {
     const { Repo } = await import('@/db/repo');
     const { HlcClock } = await import('@/sync/hlc');

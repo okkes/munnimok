@@ -136,6 +136,8 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string; bare?: Tra
   storeConnect: { key: 'act.storeConnect', icon: 'storefront-outline' },
   storeEdit: { key: 'act.storeEdit', icon: 'storefront-outline' },
   storeRemove: { key: 'act.storeRemove', icon: 'storefront-outline' },
+  storeEnd: { key: 'act.storeEnd', icon: 'storefront-outline' },
+  storeDelete: { key: 'act.storeDelete', icon: 'storefront-outline' },
   storeAttach: { key: 'act.storeAttach', icon: 'storefront-outline' },
   storeDetach: { key: 'act.storeDetach', icon: 'storefront-outline' },
   deviceRevoke: { key: 'act.deviceRevoke', icon: 'cellphone-remove' },
