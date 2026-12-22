@@ -205,6 +205,21 @@ public sealed class EnableBankingAdapterTests
         Assert.StartsWith(derived[0].ExternalId, derived[1].ExternalId, StringComparison.Ordinal);
     }
 
+    // a pending row listed first must not push a booked row of the same facts off the reference it is stored under
+    [Fact]
+    public async Task A_pending_row_does_not_renumber_a_booked_row_with_the_same_facts()
+    {
+        const string facts = """ "transaction_amount":{"amount":"3.50","currency":"EUR"},"credit_debit_indicator":"DBIT","booking_date":"2026-09-20","creditor":{"name":"Cafe"},"remittance_information":["koffie"]""";
+        var wire = Wire(req => req.Path != "/accounts/u1/transactions"
+            ? null
+            : Stub.Json($$"""{"transactions":[{"status":"PDNG",{{facts}}},{"status":"BOOK",{{facts}}}],"continuation_key":null}"""));
+        using var ctx = new FakeJobContext(wire) { Material = Consent() };
+
+        var rows = (await Adapter().FetchAsync(ctx, new ResourceRequest { ResourceId = "transactions", Since = new DateOnly(2026, 9, 10) }, CancellationToken.None)).Transactions;
+
+        Assert.Equal(["pending:eb:fe78bf9733c46706ade3e45e", "eb:fe78bf9733c46706ade3e45e"], rows.Select(t => t.ExternalId).Order(StringComparer.Ordinal).Reverse());
+    }
+
     [Fact]
     public async Task A_consent_read_before_identities_reads_its_details_once_more_and_keeps_what_it_learned()
     {
