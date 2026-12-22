@@ -25,7 +25,8 @@ public interface ILeasedJobQueue
 
     Task<DateTimeOffset?> RenewLeaseAsync(string jobId, string agentId, TimeSpan leaseTtl, CancellationToken ct);
 
-    Task<JobRow> CompleteAsync(string jobId, string? leaseOwner, CancellationToken ct);
+    /// <summary>True only for the call that ended the job; false when another outcome reached it first.</summary>
+    Task<bool> CompleteAsync(string jobId, string? leaseOwner, CancellationToken ct);
 
     Task<JobRow> FailAsync(string jobId, string? leaseOwner, ErrorCode code, string? detail, CancellationToken ct);
 

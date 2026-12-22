@@ -319,57 +319,83 @@ public sealed class EfLeasedJobQueue(
         return renewed == 1 ? leaseExpiresAt : null;
     }
 
-    public async Task<JobRow> CompleteAsync(string jobId, string? leaseOwner, CancellationToken ct)
+    // a conditional UPDATE, never a tracked copy saved: a cancel or a sweep that ended the job meanwhile keeps its outcome
+    public async Task<bool> CompleteAsync(string jobId, string? leaseOwner, CancellationToken ct)
     {
-        var job = await RequireOwnedAsync(jobId, leaseOwner, tracked: true, ct);
-        if (JobStateMachine.IsTerminal(job.State)) return job;
+        // the owner sits in the WHERE: a lease that moved on since the result was posted is an outcome reached elsewhere
+        var job = await RequireOwnedAsync(jobId, leaseOwner: null, tracked: false, ct);
+        if (JobStateMachine.IsTerminal(job.State)) return false;
+
+        var owner = leaseOwner ?? job.LeaseOwner;
+        var now = time.GetUtcNow();
 
         // a job that produced a result was running, even if the agent's progress report was lost on the wire
-        if (job.State is JobState.Leased or JobState.AwaitingInput) job.State = JobState.Running;
+        var ended = await db.Jobs
+            .Where(j => j.Id == jobId
+                        && j.LeaseOwner == owner
+                        && (j.State == JobState.Leased || j.State == JobState.Running || j.State == JobState.AwaitingInput))
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(j => j.State, JobState.Succeeded)
+                .SetProperty(j => j.Step, JobStep.Finalizing)
+                .SetProperty(j => j.LeaseOwner, (string?)null)
+                .SetProperty(j => j.LeaseExpiresAt, (DateTimeOffset?)null)
+                .SetProperty(j => j.InputsJson, (string?)null)
+                .SetProperty(j => j.MaterialJson, (string?)null)
+                .SetProperty(j => j.UpdatedAt, now), ct);
 
-        JobStateMachine.EnsureTransition(job.State, JobState.Succeeded);
-        job.State = JobState.Succeeded;
-        job.Step = JobStep.Finalizing;
-        job.LeaseOwner = null;
-        job.LeaseExpiresAt = null;
-        job.UpdatedAt = time.GetUtcNow();
-        ClearSecrets(job);
-
-        await db.SaveChangesAsync(ct);
-        signals.Signal(ConnectorSignals.Job(job.Id));
-        signals.Signal(ConnectorSignals.Session(job.SessionId));
-        return job;
+        return ended == 1;
     }
 
+    // a conditional UPDATE keyed on the state and lease it read: a result, a cancel or a sweep that got there first keeps
+    // its outcome, and the caller gets the row as it now stands
     public async Task<JobRow> FailAsync(string jobId, string? leaseOwner, ErrorCode code, string? detail, CancellationToken ct)
     {
-        var job = await RequireOwnedAsync(jobId, leaseOwner, tracked: true, ct);
-        if (JobStateMachine.IsTerminal(job.State)) return job;
+        var job = await RequireOwnedAsync(jobId, leaseOwner, tracked: false, ct);
+        if (JobStateMachine.IsTerminal(job.State)) return await CurrentAsync(jobId, ct);
 
+        var read = job.State;
+        var owner = job.LeaseOwner;
+        var reason = Truncate(detail);
         var now = time.GetUtcNow();
-        job.ErrorCode = code;
-        job.ErrorDetail = Truncate(detail);
-        job.LeaseOwner = null;
-        job.LeaseExpiresAt = null;
-        job.UpdatedAt = now;
+        var jobs = db.Jobs.Where(j => j.Id == jobId && j.State == read && j.LeaseOwner == owner);
 
         if (MayRetry(job, code))
         {
-            job.State = JobState.Queued;
-            job.Step = JobStep.Queued;
-            await db.SaveChangesAsync(ct);
-            signals.Signal(ConnectorSignals.Queue);
+            var requeued = await jobs.ExecuteUpdateAsync(s => s
+                .SetProperty(j => j.State, JobState.Queued)
+                .SetProperty(j => j.Step, JobStep.Queued)
+                .SetProperty(j => j.ErrorCode, code)
+                .SetProperty(j => j.ErrorDetail, reason)
+                .SetProperty(j => j.LeaseOwner, (string?)null)
+                .SetProperty(j => j.LeaseExpiresAt, (DateTimeOffset?)null)
+                .SetProperty(j => j.UpdatedAt, now), ct);
+            if (requeued == 1) signals.Signal(ConnectorSignals.Queue);
         }
         else
         {
-            JobStateMachine.EnsureTransition(job.State, JobState.Failed);
-            job.State = JobState.Failed;
-            ClearSecrets(job);
-            await db.SaveChangesAsync(ct);
+            JobStateMachine.EnsureTransition(read, JobState.Failed);
+            await jobs.ExecuteUpdateAsync(s => s
+                .SetProperty(j => j.State, JobState.Failed)
+                .SetProperty(j => j.ErrorCode, code)
+                .SetProperty(j => j.ErrorDetail, reason)
+                .SetProperty(j => j.LeaseOwner, (string?)null)
+                .SetProperty(j => j.LeaseExpiresAt, (DateTimeOffset?)null)
+                .SetProperty(j => j.InputsJson, (string?)null)
+                .SetProperty(j => j.MaterialJson, (string?)null)
+                .SetProperty(j => j.UpdatedAt, now), ct);
         }
 
         signals.Signal(ConnectorSignals.Job(job.Id));
         signals.Signal(ConnectorSignals.Session(job.SessionId));
+        return await CurrentAsync(jobId, ct);
+    }
+
+    // a copy this context already tracks is refreshed, not trusted: identity resolution would hand back its old values
+    private async Task<JobRow> CurrentAsync(string jobId, CancellationToken ct)
+    {
+        var job = db.Jobs.Local.FirstOrDefault(j => j.Id == jobId)
+                  ?? await db.Jobs.FirstAsync(j => j.Id == jobId, ct);
+        await db.Entry(job).ReloadAsync(ct);
         return job;
     }
 

@@ -132,6 +132,12 @@ public sealed class SessionOutcomeTests(ShopApiFactory factory)
 
         await scope.ServiceProvider.GetRequiredService<JobOutcomeService>().SucceedAsync(
             job.Id, agentId, new JobResultRequest { SessionMaterial = new SessionMaterial { AccessToken = "token" } }, CancellationToken.None);
+        seen.Add(Db.Read(factory, db => db.Sessions
+            .Where(s => s.Id == sessionId)
+            .Select(s => new { s.State, Bundle = s.PendingBundle != null })
+            .AsEnumerable()
+            .Select(s => (s.State, s.Bundle))
+            .Single()));
 
         Assert.Contains(seen, s => s.Bundle);
         Assert.All(seen.Where(s => s.Bundle), s => Assert.Equal(SessionState.Active, s.State));
@@ -185,6 +191,115 @@ public sealed class SessionOutcomeTests(ShopApiFactory factory)
         // and the request answers from the rows as they are now
         Assert.Equal(JobState.Succeeded, heldJob.State);
         Assert.Equal(SessionState.Active, heldSession.State);
+    }
+
+    [Fact]
+    public async Task A_result_that_lands_after_a_cancel_leaves_the_cancelled_sign_in_cancelled()
+    {
+        var (sessionId, jobId, agentId) = await LeasedLoginAsync("cancel-first");
+
+        // the result's request holds the job and the session as they stood when it came in
+        using var result = factory.Services.CreateScope();
+        var held = result.ServiceProvider.GetRequiredService<ConnectorDbContext>();
+        await held.Jobs.SingleAsync(j => j.Id == jobId);
+        await held.Sessions.SingleAsync(s => s.Id == sessionId);
+
+        using (var cancel = factory.Services.CreateScope())
+        {
+            await cancel.ServiceProvider.GetRequiredService<JobOutcomeService>().FailAsync(
+                jobId, null, new JobFailRequest { Code = ErrorCatalog.Wire(ErrorCode.InvalidRequest) }, CancellationToken.None);
+        }
+
+        await result.ServiceProvider.GetRequiredService<JobOutcomeService>().SucceedAsync(
+            jobId, agentId, new JobResultRequest { SessionMaterial = new SessionMaterial { AccessToken = "token" } }, CancellationToken.None);
+
+        Assert.Equal(JobState.Failed, Db.Read(factory, db => db.Jobs.Single(j => j.Id == jobId).State));
+        var session = Db.Read(factory, db => db.Sessions.Single(s => s.Id == sessionId));
+        Assert.Equal(SessionState.Failed, session.State);
+        Assert.Null(session.PendingBundle);
+        Assert.Equal(0, Db.StagedRows(factory, sessionId));
+    }
+
+    [Fact]
+    public async Task A_cancel_that_lands_after_the_result_leaves_the_finished_sign_in_finished()
+    {
+        var (sessionId, jobId, agentId) = await LeasedLoginAsync("result-first");
+
+        using var cancel = factory.Services.CreateScope();
+        var held = cancel.ServiceProvider.GetRequiredService<ConnectorDbContext>();
+        await held.Jobs.SingleAsync(j => j.Id == jobId);
+        await held.Sessions.SingleAsync(s => s.Id == sessionId);
+
+        using (var result = factory.Services.CreateScope())
+        {
+            await result.ServiceProvider.GetRequiredService<JobOutcomeService>().SucceedAsync(
+                jobId, agentId, new JobResultRequest { SessionMaterial = new SessionMaterial { AccessToken = "token" } }, CancellationToken.None);
+        }
+
+        var job = await cancel.ServiceProvider.GetRequiredService<JobOutcomeService>().FailAsync(
+            jobId, null, new JobFailRequest { Code = ErrorCatalog.Wire(ErrorCode.InvalidRequest) }, CancellationToken.None);
+
+        Assert.Equal(JobState.Succeeded, job.State);
+        var stored = Db.Read(factory, db => db.Jobs.Single(j => j.Id == jobId));
+        Assert.Equal(JobState.Succeeded, stored.State);
+        Assert.Null(stored.ErrorCode);
+        Assert.Equal(SessionState.Active, Db.Read(factory, db => db.Sessions.Single(s => s.Id == sessionId).State));
+    }
+
+    [Fact]
+    public async Task A_second_answer_to_one_question_keeps_the_first()
+    {
+        var (_, jobId, _) = await LeasedLoginAsync("two-answers");
+        ChallengeRow challenge;
+        using (var agent = factory.Services.CreateScope())
+        {
+            challenge = await agent.ServiceProvider.GetRequiredService<ChallengeService>().RaiseAsync(jobId, new PendingChallenge
+            {
+                Type = ChallengeType.MfaCode,
+                ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5),
+                Payload = new ChallengePayload { PromptKey = "connect.challenge.sms" },
+            }, CancellationToken.None);
+        }
+
+        // both taps read the question before either answer is saved
+        using var first = factory.Services.CreateScope();
+        using var second = factory.Services.CreateScope();
+        var firstAnswers = first.ServiceProvider.GetRequiredService<ChallengeService>();
+        var secondAnswers = second.ServiceProvider.GetRequiredService<ChallengeService>();
+        await firstAnswers.FindAsync(challenge.Id, jobId, CancellationToken.None);
+        await secondAnswers.FindAsync(challenge.Id, jobId, CancellationToken.None);
+
+        await firstAnswers.AnswerAsync(challenge.Id, jobId, "111111", CancellationToken.None);
+        var refused = await Assert.ThrowsAsync<ConnectorHttpException>(
+            () => secondAnswers.AnswerAsync(challenge.Id, jobId, "222222", CancellationToken.None));
+
+        Assert.Equal(409, refused.Status);
+        var stored = Db.Read(factory, db => db.Challenges.Single(c => c.Id == challenge.Id));
+        Assert.Equal("111111", factory.Services.GetRequiredService<RowSecrets>().OpenAnswer(stored));
+    }
+
+    // a sign-in whose job a fleet agent holds
+    private async Task<(string SessionId, string JobId, string AgentId)> LeasedLoginAsync(string label)
+    {
+        using var http = factory.CreateAuthorizedClient();
+        var subject = Flows.NewSubject(label);
+        http.ActAs(subject);
+        using var request = Wire.Post($"/v1/{PooledStoreAdapter.ProviderId}/login", new
+        {
+            subject,
+            inputs = new Dictionary<string, string> { [PooledStoreAdapter.UsernameField] = "shopper" },
+        });
+        using var response = await http.SendAsync(request);
+        var sessionId = (await response.JsonAsync()).Text("session_id");
+        var job = Db.LatestJob(factory, sessionId);
+        var agentId = EnrollFleetAgent();
+
+        using var scope = factory.Services.CreateScope();
+        var leased = await scope.ServiceProvider.GetRequiredService<ILeasedJobQueue>().TryLeaseAsync(
+            agentId, null, new AgentCapabilities { Providers = [PooledStoreAdapter.ProviderId] }, [JobKind.Login],
+            TimeSpan.FromMinutes(2), CancellationToken.None);
+        Assert.Equal(job.Id, leased?.JobId);
+        return (sessionId, job.Id, agentId);
     }
 
     private string EnrollFleetAgent()

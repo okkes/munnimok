@@ -129,7 +129,7 @@ public sealed class LeaseRenewalTests
 
         public Task<LeasedJob?> TryLeaseAsync(string agentId, string? ownerSubject, AgentCapabilities capabilities, IReadOnlyList<JobKind> accept, TimeSpan leaseTtl, CancellationToken ct) => throw new NotSupportedException();
 
-        public Task<JobRow> CompleteAsync(string jobId, string? leaseOwner, CancellationToken ct) => throw new NotSupportedException();
+        public Task<bool> CompleteAsync(string jobId, string? leaseOwner, CancellationToken ct) => throw new NotSupportedException();
 
         public Task<JobRow> FailAsync(string jobId, string? leaseOwner, ErrorCode code, string? detail, CancellationToken ct) => throw new NotSupportedException();
 
