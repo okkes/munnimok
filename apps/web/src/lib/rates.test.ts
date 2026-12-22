@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MANUAL_RATES_META_KEY, RATES_META_KEY, convertCents, convertOnDay, dayRatesOn, ensureRates, fmtDisplay, readManualRates, sumCents } from './rates';
+import { MANUAL_RATES_META_KEY, RATES_META_KEY, convertCents, convertOnDay, dayRatesOn, ensureRates, fmtDisplay, inSpaceLens, readManualRates, sumCents } from './rates';
 import type { DayRates, DisplayContext, RatesCache } from './rates';
 
 function memStore() {
@@ -13,6 +13,24 @@ function memStore() {
 }
 
 const DAY: DayRates = { date: '2026-07-22', rates: { EUR: 1, USD: 1.085, TRY: 37.5 } };
+
+describe('inSpaceLens', () => {
+  const display: DisplayContext = { currency: null, cache: { days: { latest: DAY } } as RatesCache, manual: { 'GBP>EUR': 1.2 } };
+
+  it('converts another currency at the latest fixing, else at a manual pair; the space currency and a row without one stay as recorded', () => {
+    const inEur = inSpaceLens(display, 'EUR');
+    expect(inEur(1085, 'USD')).toBe(1000);
+    expect(inEur(-15_000, 'GBP')).toBe(-18_000);
+    expect(inEur(1234, 'EUR')).toBe(1234);
+    expect(inEur(1234, undefined)).toBe(1234);
+    expect(inEur(0, 'USD')).toBe(0);
+  });
+
+  it('keeps the recorded figure where no rate is known, and with no rates at all', () => {
+    expect(inSpaceLens(display, 'EUR')(500, 'CHE')).toBe(500);
+    expect(inSpaceLens(null, 'EUR')(500, 'USD')).toBe(500);
+  });
+});
 
 describe('convertCents', () => {
   it('is identity for the same currency and EUR-based across pairs', () => {

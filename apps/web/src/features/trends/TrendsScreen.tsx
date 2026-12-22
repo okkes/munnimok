@@ -10,7 +10,7 @@ import { minIso, netWorthSeries, trendLabels } from '@/domain/trends';
 import type { InSpaceCurrency } from '@/domain/trends';
 import { HelpButton } from '@/features/help/HelpButton';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
-import { convertCents } from '@/lib/rates';
+import { inSpaceLens } from '@/lib/rates';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Line } from '@/ui/charts/Line';
 import { Icon } from '@/ui/Icon';
@@ -49,11 +49,7 @@ export function TrendsScreen() {
   const labels = useMemo(() => trendLabels(periods, periodType, periodDay, LOCALES[lang]), [periods, periodType, periodDay, lang]);
 
   const { fmt: fmtLens, fmtSensitive, display } = useDisplayMoney();
-  // the rate Home's sums use: the latest fixing, a manual pair without a server; as recorded while neither is known
-  const inSpace = useMemo<InSpaceCurrency>(() => {
-    const day = display?.cache.days.latest;
-    return (cents, from) => (from && from !== currency ? (convertCents(cents, from, currency, day, display?.manual) ?? cents) : cents);
-  }, [display, currency]);
+  const inSpace = useMemo<InSpaceCurrency>(() => inSpaceLens(display, currency), [display, currency]);
 
   const worth = useMemo(() => {
     if (view !== 'networth') return [];

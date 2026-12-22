@@ -1,5 +1,5 @@
 import { ScrollRow } from '@/ui/ScrollRow';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { attachScrollMemory } from '@/lib/scrollMemory';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@/db/useQuery';
@@ -21,6 +21,7 @@ import { downscaleImage, ownPicture } from '@/lib/image';
 import { usePictureSource } from '@/ui/PictureSource';
 import { centsToInput, parseCents } from '@/lib/money';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
+import { inSpaceLens } from '@/lib/rates';
 import { HelpButton } from '@/features/help/HelpButton';
 import { IntroCard } from '@/features/help/IntroCard';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -327,7 +328,8 @@ export function EventsScreen() {
   const txs = useSpaceTransactions();
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
   const currency = space?.currency ?? 'EUR';
-  const { fmt } = useDisplayMoney();
+  const { fmt, display } = useDisplayMoney();
+  const inSpace = useMemo(() => inSpaceLens(display, currency), [display, currency]);
   const [formInitial, setFormInitial] = useState<EventRow | 'new' | null>(null);
   const canEdit = useCanEdit(); // #505
   const elsewhere = useEventsElsewhere();
@@ -342,7 +344,7 @@ export function EventsScreen() {
 
   const renderCard = (event: EventRow) => {
     // a shared event's card counts every space's payments, a payment two spaces hold once
-    const own = eventTotals(txs ?? [], event.id);
+    const own = eventTotals(txs ?? [], event.id, inSpace);
     const { totals } = wholeEvent(own, unitRefsIn(txs ?? [], event.id), sharedClaims?.get(event.id), spaceId, currency);
     const cost = Math.max(totals.netCents, 0);
     const overBudget = !!event.budgetCents && totals.netCents > event.budgetCents;

@@ -63,7 +63,7 @@ import { AheadCircle } from '@/features/planning/AheadCircle';
 import { budgetColor, ratioPct } from '@/features/budgets/budgetUi';
 import { budgetDaysLeft, budgetOptsFor } from '@/domain/budgets';
 import { fmtCents } from '@/lib/money';
-import { sumCents } from '@/lib/rates';
+import { inSpaceLens, sumCents } from '@/lib/rates';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { setDisplayCurrency } from '@/features/currency/displayCurrencyPref';
 import { CURRENCIES } from '@/domain/countries';
@@ -1045,7 +1045,7 @@ export function HomeScreen() {
   function renderEventsBlock() {
     if (!featuredEvent) return null; // Explore carries the door (#121 v2)
     const today = localToday();
-    const netCents = eventTotals(allTxs ?? [], featuredEvent.id).netCents; // #448: cost, or the surplus with a plus
+    const netCents = eventTotals(allTxs ?? [], featuredEvent.id, inSpaceLens(display, currency)).netCents; // #448: cost, or the surplus with a plus
     const from = featuredEvent.from;
     const running = !!from && from <= today && (!featuredEvent.to || featuredEvent.to >= today);
     let statusLine = t('events.latest');

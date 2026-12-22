@@ -150,6 +150,13 @@ export interface DisplayContext {
   manual: Record<string, number>;
 }
 
+/** an amount in a space's currency, at the rate Home's sums use: the latest fixing, a manual pair without a server;
+ *  as recorded while neither is known */
+export function inSpaceLens(display: DisplayContext | null | undefined, currency: string): (cents: number, from: string | undefined) => number {
+  const day = display?.cache.days.latest;
+  return (cents, from) => (from && from !== currency ? (convertCents(cents, from, currency, day, display?.manual) ?? cents) : cents);
+}
+
 // `date` picks that day's cached fixing for historically honest lists;
 // totals and balances omit it and use the latest rate
 export function fmtDisplay(

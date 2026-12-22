@@ -77,6 +77,41 @@ describe('events math', () => {
     ]);
   });
 
+  it('a payment in another currency counts for what it is worth in the space, in the totals and in both breakdowns', () => {
+    // one pound is 1.20 here; a row with the space's own currency or none is taken as recorded
+    const inSpace = (cents: number, currency: string | undefined): number => (currency === 'GBP' ? Math.round(cents * 1.2) : cents);
+    const txs = [
+      tx({ eventId: 'e1', amountCents: -20_000, catId: 'hotel' }),
+      tx({ eventId: 'e1', amountCents: -15_000, currency: 'GBP', catId: 'restaurants' }),
+      tx({ eventId: 'e1', amountCents: 5_000, currency: 'GBP', txType: 'income' }),
+      tx({ eventId: 'e1', amountCents: -1_000, currency: 'GBP', txType: 'funding' }),
+    ];
+
+    expect(eventTotals(txs, 'e1', inSpace)).toEqual({ spentCents: 39_200, receivedCents: 6_000, netCents: 33_200 });
+    expect(eventCategoryBreakdown(txs, 'e1', catalog, inSpace)).toEqual([
+      { catId: 'hotel', totalCents: 20_000 },
+      { catId: 'food', totalCents: 18_000 },
+    ]);
+    expect(eventSubcategoryBreakdown(txs, 'e1', catalog, 'food', inSpace)).toEqual([{ catId: 'restaurants', totalCents: 18_000 }]);
+    // without a rate the figures are what was recorded, as before
+    expect(eventTotals(txs, 'e1')).toEqual({ spentCents: 36_000, receivedCents: 5_000, netCents: 31_000 });
+  });
+
+  it('the parts of a payment in another currency are each converted, zero and very large amounts included', () => {
+    const inSpace = (cents: number, currency: string | undefined): number => (currency === 'USD' ? Math.round(cents * 0.5) : cents);
+    const split = tx({
+      eventId: 'e1',
+      amountCents: -9_999_999_999_98,
+      currency: 'USD',
+      splits: [
+        { id: 'p1', amountCents: 9_999_999_999_98, catId: 'hotel' },
+        { id: 'p2', amountCents: 0, catId: 'restaurants' },
+      ],
+    });
+    expect(eventTotals([split], 'e1', inSpace).spentCents).toBe(4_999_999_999_99);
+    expect(eventCategoryBreakdown([split], 'e1', catalog, inSpace)[0]).toEqual({ catId: 'hotel', totalCents: 4_999_999_999_99 });
+  });
+
   it('breaks down by main category and averages per day', () => {
     const txs = [
       tx({ eventId: 'e1', catId: 'restaurants', amountCents: -3000 }),

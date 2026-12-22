@@ -12,6 +12,7 @@ import type { OtherPayment } from '@/domain/eventClaims';
 import { eventCategoryBreakdown, eventNetText, eventPerDayCents, eventSubcategoryBreakdown, eventTotals, suggestableTxs } from '@/domain/events';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
+import { inSpaceLens } from '@/lib/rates';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
@@ -189,7 +190,8 @@ export function EventDetailScreen() {
     if (events && !event) void navigate({ to: '/events', replace: true });
   }, [events, event, navigate]);
   const currency = space?.currency ?? 'EUR';
-  const { fmt } = useDisplayMoney();
+  const { fmt, display } = useDisplayMoney();
+  const inSpace = useMemo(() => inSpaceLens(display, currency), [display, currency]);
   const money = (cents: number) => fmt(cents, currency);
 
   // #493: a credit nets out what it paid back, struck through like the expense it settled
@@ -214,16 +216,16 @@ export function EventDetailScreen() {
       .sort((a, b) => b.date.localeCompare(a.date));
     // #448: what went out AND what came in - the headline is the net; a shared event counts every space's payments,
     // a payment two spaces hold once, as this space's
-    const whole = wholeEvent(eventTotals(txs, event.id), unitRefsIn(txs, event.id), sharedClaims?.get(event.id), spaceId, currency);
+    const whole = wholeEvent(eventTotals(txs, event.id, inSpace), unitRefsIn(txs, event.id), sharedClaims?.get(event.id), spaceId, currency);
     return {
       list,
       whole,
       totals: whole.totals,
       perDay: eventPerDayCents(whole.totals.spentCents, event.from, event.to),
-      breakdown: eventCategoryBreakdown(txs, event.id, cats),
+      breakdown: eventCategoryBreakdown(txs, event.id, cats, inSpace),
       suggestions: suggestableTxs(txs, event.id, event.from, event.to),
     };
-  }, [event, txs, cats, sharedClaims, spaceId, currency]);
+  }, [event, txs, cats, sharedClaims, spaceId, currency, inSpace]);
 
   if (!event || !view) return <div className="h-full" data-testid="screen-event-detail" />;
 
@@ -383,7 +385,7 @@ export function EventDetailScreen() {
               {view.breakdown.map(({ catId, totalCents }) => {
                 const cat = cats.byId(catId);
                 const active = drillMain === catId;
-                const subs = active ? eventSubcategoryBreakdown(txs ?? [], event.id, cats, catId) : [];
+                const subs = active ? eventSubcategoryBreakdown(txs ?? [], event.id, cats, catId, inSpace) : [];
                 return (
                   <div key={catId} className="border-b border-line-2 last:border-0">
                     <button

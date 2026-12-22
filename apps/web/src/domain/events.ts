@@ -1,7 +1,10 @@
 import type { TxType, TxView } from '@/db/types';
 import { REIMBURSED_ID } from './categories';
+import type { InSpaceCurrency } from './trends';
 import { txSliceViews } from './txSlices';
 import type { TxSliceView } from './txSlices';
+
+const AS_RECORDED: InSpaceCurrency = (cents) => cents;
 
 /** what an event can hold (#447/#448): costs and money in; movements between own accounts are never its money */
 export const isEventMoney = (type: TxType): boolean => type === 'expense' || type === 'income' || type === 'funding';
@@ -12,13 +15,17 @@ export type MoneyFormat = (cents: number, currency: string, opts?: { sign?: bool
 export const eventNetText = (netCents: number, currency: string, fmt: MoneyFormat): string =>
   netCents < 0 ? fmt(-netCents, currency, { sign: true }) : fmt(netCents, currency);
 
-/** never the settled value (#493): counting it made an event spend and receive the same money twice */
-function eventViews(tx: TxView, eventId: string): TxSliceView[] {
+/** never the settled value (#493): counting it made an event spend and receive the same money twice.
+ *  Each amount in the space's currency, the money Home and Trends sum: an event is labelled with that currency */
+function eventViews(tx: TxView, eventId: string, inSpace: InSpaceCurrency): TxSliceView[] {
   if (tx.deleted !== 0) return [];
-  return txSliceViews(tx).filter((view) => view.eventId === eventId && isEventMoney(view.effType) && view.catId !== REIMBURSED_ID);
+  return txSliceViews(tx)
+    .filter((view) => view.eventId === eventId && isEventMoney(view.effType) && view.catId !== REIMBURSED_ID)
+    .map((view) => ({ ...view, amountCents: inSpace(view.amountCents, tx.currency) }));
 }
 
-const expenseViews = (tx: TxView, eventId: string): TxSliceView[] => eventViews(tx, eventId).filter((view) => view.effType === 'expense');
+const expenseViews = (tx: TxView, eventId: string, inSpace: InSpaceCurrency): TxSliceView[] =>
+  eventViews(tx, eventId, inSpace).filter((view) => view.effType === 'expense');
 
 const viewSpent = (view: TxSliceView): number => (view.fromParts ? Math.abs(view.amountCents) : -view.amountCents);
 
@@ -32,11 +39,11 @@ export interface EventTotals {
 }
 
 // #448: an event holds what came in too; non-expense event money is received when a credit, spent when not
-export function eventTotals(txs: readonly TxView[], eventId: string): EventTotals {
+export function eventTotals(txs: readonly TxView[], eventId: string, inSpace: InSpaceCurrency = AS_RECORDED): EventTotals {
   let spentCents = 0;
   let receivedCents = 0;
   for (const tx of txs) {
-    for (const view of eventViews(tx, eventId)) {
+    for (const view of eventViews(tx, eventId, inSpace)) {
       if (view.effType === 'expense') spentCents += viewSpent(view);
       else if (view.amountCents > 0) receivedCents += view.amountCents;
       else spentCents += -view.amountCents;
@@ -55,10 +62,11 @@ export function eventCategoryBreakdown(
   txs: readonly TxView[],
   eventId: string,
   catalog: CatalogLookup,
+  inSpace: InSpaceCurrency = AS_RECORDED,
 ): { catId: string; totalCents: number }[] {
   const totals = new Map<string, number>();
   for (const tx of txs) {
-    for (const view of expenseViews(tx, eventId)) {
+    for (const view of expenseViews(tx, eventId, inSpace)) {
       const cat = catalog.byId(view.catId);
       const mainId = cat.parentId ?? cat.id;
       totals.set(mainId, (totals.get(mainId) ?? 0) + viewSpent(view));
@@ -74,10 +82,11 @@ export function eventSubcategoryBreakdown(
   eventId: string,
   catalog: CatalogLookup,
   mainCatId: string,
+  inSpace: InSpaceCurrency = AS_RECORDED,
 ): { catId: string; totalCents: number }[] {
   const totals = new Map<string, number>();
   for (const tx of txs) {
-    for (const view of expenseViews(tx, eventId)) {
+    for (const view of expenseViews(tx, eventId, inSpace)) {
       const cat = catalog.byId(view.catId);
       if ((cat.parentId ?? cat.id) !== mainCatId) continue;
       totals.set(cat.id, (totals.get(cat.id) ?? 0) + viewSpent(view));
