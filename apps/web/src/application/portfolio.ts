@@ -18,6 +18,8 @@ export const quotesAvailable = (): boolean => readSessionIdentity()?.kind === 'u
 export interface PortfolioModel {
   views: HoldingView[];
   totals: PortfolioTotals;
+  /** the currency every value of the model is in: the space's own */
+  currency: string;
 }
 
 export function usePortfolio(): PortfolioModel | undefined {
@@ -53,7 +55,7 @@ export function usePortfolio(): PortfolioModel | undefined {
       byHolding.set(lot.holdingId, list);
     }
     const views = holdings.map((h) => holdingView(h, byHolding.get(h.id) ?? [], quoteMap, currency, usdRate));
-    return { views, totals: portfolioTotals(views) };
+    return { views, totals: portfolioTotals(views), currency };
   }, [holdings, lots, quotes, space?.currency]);
 }
 

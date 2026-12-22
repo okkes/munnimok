@@ -44,7 +44,11 @@ interface SearchHits {
   coins: { id: string; name: string; symbol: string }[];
 }
 
-export function HoldingFormSheet({ initial, onClose }: Readonly<{ initial: HoldingRow | 'new' | null; onClose: () => void }>) {
+export function HoldingFormSheet({
+  initial,
+  currency,
+  onClose,
+}: Readonly<{ initial: HoldingRow | 'new' | null; currency: string; onClose: () => void }>) {
   const { t } = useLang();
   const ops = usePortfolioOps();
   const editing = initial !== 'new' && initial !== null ? initial : null;
@@ -95,7 +99,7 @@ export function HoldingFormSheet({ initial, onClose }: Readonly<{ initial: Holdi
     await ops.saveHolding(editing?.id ?? null, {
       name: name.trim(),
       assetClass,
-      currency: 'EUR',
+      currency: editing?.currency ?? currency,
       symbol: priceKey?.source === 'yahoo' ? priceKey.key : editing?.symbol,
       priceSource: priceKey?.source ?? 'manual',
       priceKey: priceKey?.key,
@@ -263,7 +267,8 @@ function PortfolioWorkspace() {
 
   // #530: what the holdings are worth — totals, gains, each position and its size — hides with the sensitive figures
   const { fmtSensitive, hideSensitive } = useDisplayMoney();
-  const money = (cents: number, opts?: { sign?: boolean }) => fmtSensitive(cents, 'EUR', { ...opts, asRecorded: true });
+  const currency = model?.currency ?? 'EUR';
+  const money = (cents: number, opts?: { sign?: boolean }) => fmtSensitive(cents, currency, { ...opts, asRecorded: true });
 
   const onImport = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -388,7 +393,7 @@ function PortfolioWorkspace() {
           </p>
         )}
       </div>
-      <HoldingFormSheet initial={formInitial} onClose={() => setFormInitial(null)} />
+      <HoldingFormSheet initial={formInitial} currency={currency} onClose={() => setFormInitial(null)} />
     </div>
   );
 }

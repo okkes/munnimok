@@ -81,6 +81,35 @@ describe('Portfolio (demo identity)', () => {
     expect(total.textContent).toMatch(/€150[.,]00/);
   }, 15_000);
 
+  it('a space kept in dollars shows its holdings in dollars and stores that on a new holding', async () => {
+    renderApp('/portfolio');
+    await screen.findByTestId('pf-empty');
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    await db.spaces.update('demo_space', { currency: 'USD' });
+    cleanup();
+
+    renderApp('/portfolio');
+    await screen.findByTestId('pf-empty');
+    const row = await createManualHolding('Garage fund', '50');
+    fireEvent.click(row);
+    await screen.findByTestId('pfdetail-hero');
+    fireEvent.click(screen.getByTestId('pfdetail-addlot'));
+    await screen.findByTestId('pf-lot-qty');
+    fireEvent.change(screen.getByTestId('pf-lot-qty'), { target: { value: '3' } });
+    fireEvent.change(screen.getByTestId('pf-lot-price'), { target: { value: '40' } });
+    fireEvent.click(screen.getByTestId('pf-lot-save'));
+    await waitFor(() => expect(screen.getByTestId('pfdetail-value').textContent).toMatch(/\$150[.,]00/), { timeout: 5000 });
+    expect(screen.getByTestId('pfdetail-value').textContent).not.toContain('€');
+    expect((await db.holdings.toArray()).map((h) => h.currency)).toEqual(['USD']);
+
+    cleanup();
+    renderApp('/portfolio');
+    const total = await screen.findByTestId('pf-total', {}, { timeout: 5000 });
+    expect(total.textContent).toMatch(/\$150[.,]00/);
+    db.close();
+  }, 20_000);
+
   it('the DEGIRO transactions export imports idempotently', async () => {
     renderApp('/portfolio');
     await screen.findByTestId('screen-portfolio');

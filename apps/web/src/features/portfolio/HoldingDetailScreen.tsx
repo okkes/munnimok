@@ -56,8 +56,9 @@ export function HoldingDetailScreen() {
   if (!open || !view)
     return <div className="h-full" data-testid="screen-holding-detail" />;
 
-  const money = (cents: number) => fmtCents(cents, 'EUR', lang);
-  const worth = (cents: number, opts?: { sign?: boolean }) => fmtSensitive(cents, 'EUR', { ...opts, asRecorded: true });
+  const currency = model?.currency ?? 'EUR';
+  const money = (cents: number) => fmtCents(cents, currency, lang);
+  const worth = (cents: number, opts?: { sign?: boolean }) => fmtSensitive(cents, currency, { ...opts, asRecorded: true });
   const fmtDate =(iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
 
   const saveLot = async () => {
@@ -210,7 +211,7 @@ export function HoldingDetailScreen() {
         </div>
       </Sheet>
 
-      <HoldingFormSheet initial={formInitial} onClose={() => setFormInitial(null)} />
+      <HoldingFormSheet initial={formInitial} currency={currency} onClose={() => setFormInitial(null)} />
     </div>
   );
 }
