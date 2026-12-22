@@ -270,6 +270,42 @@ describe('TxFormSheet (demo identity)', () => {
     db.close();
   }, 40_000);
 
+  it('an entry is shown and corrected in its account currency own decimals: yen, euro and dinar', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }, { localToday }] = await Promise.all([
+      import('@/db/schema'),
+      import('@/db/backend'),
+      import('@/db/repo'),
+      import('@/sync/hlc'),
+      import('@/application/recurring'),
+    ]);
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('cur'), { trackOutbox: false });
+    const cases = [
+      { currency: 'JPY', shown: '1234', typed: '2.500' },
+      { currency: 'EUR', shown: '12,34', typed: '25,00' },
+      { currency: 'KWD', shown: '1,234', typed: '2,5' },
+    ];
+    for (const { currency } of cases) {
+      await repo.upsert('account', 'demo_space', `acc-${currency}`, { name: `Pot ${currency}`, type: 'checking', source: 'manual', balanceCents: 0, currency });
+      await repo.upsert('transaction', 'demo_space', `tx-${currency}`, {
+        accountId: `acc-${currency}`, date: localToday(), currency, needsReview: 0, amountCents: -1234, merchant: 'Corner shop', catId: 'groceries',
+      });
+    }
+    for (const { currency, shown, typed } of cases) {
+      cleanup();
+      renderApp(`/transactions/tx-${currency}`);
+      fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+      await screen.findByTestId('txform-save');
+      expect((screen.getByTestId('txform-amount') as HTMLInputElement).value, currency).toBe(shown);
+      fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: typed } });
+      fireEvent.click(screen.getByTestId('txform-save'));
+      await waitFor(async () => expect((await db.transactions.get(`tx-${currency}`))?.amountCents, currency).toBe(-2500), { timeout: 8000 });
+    }
+    db.close();
+  }, 40_000);
+
   it('an entry that was paid back is not corrected below what came back, nor turned into money in', async () => {
     renderApp('/transactions');
     await screen.findByTestId('tx-list');
