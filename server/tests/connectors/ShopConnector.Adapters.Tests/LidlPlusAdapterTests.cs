@@ -240,6 +240,25 @@ public sealed class LidlPlusAdapterTests
         """);
     }
 
+    [Fact]
+    public async Task A_ticket_without_an_id_is_counted_and_leaves_the_pass_partial()
+    {
+        var handler = new StubHttpHandler((request, _) => request.Query.Contains("pageNumber=1", StringComparison.Ordinal)
+            ? Stub.Json("""
+              {"tickets":[{"id":"lidl-made-up-0001","date":"2026-07-18T18:04:00","totalAmount":"14,27","storeName":"Lidl Testdorp"},
+                          {"date":"2026-07-17T10:00:00","totalAmount":"3,10","storeName":"Lidl Testdorp"}],
+               "page":1,"size":2,"totalCount":2}
+              """)
+            : Stub.Json("""{"tickets":[],"page":2,"size":2,"totalCount":2}"""));
+        using var ctx = Context(handler);
+
+        var result = await Adapter().FetchAsync(ctx, Requests.Receipts(items: false), CancellationToken.None);
+
+        Assert.Single(result.Receipts);
+        Assert.False(result.Complete);
+        Assert.Contains(ctx.Notes, n => n.Contains("1 ticket(s)", StringComparison.Ordinal));
+    }
+
     // a history longer than MaxPages is not complete: it once came back truncated and labelled complete, invisible downstream
     [Fact]
     public async Task A_history_longer_than_the_page_budget_is_not_called_complete()

@@ -22,8 +22,9 @@ internal static class LidlPlusTicketParser
 {
     private const string ProviderId = LidlPlusAdapter.ProviderId;
 
+    /// a row with no id cannot be deduplicated or fetched in detail: kept out, and its position added to unkeyed
     public static IReadOnlyList<LidlTicketSummary> ParseList(
-        JsonElement root, LidlPlusOptions options, TimeZoneInfo zone)
+        JsonElement root, LidlPlusOptions options, TimeZoneInfo zone, ICollection<int>? unkeyed = null)
     {
         var rows = root.ValueKind == JsonValueKind.Array
             ? JsonAccess.AsArray(root)
@@ -36,10 +37,15 @@ internal static class LidlPlusTicketParser
         }
 
         var summaries = new List<LidlTicketSummary>(rows.Count);
-        foreach (var row in rows)
+        for (var index = 0; index < rows.Count; index++)
         {
+            var row = rows[index];
             var id = JsonAccess.StrOf(row, "id", "ticketId", "identifier");
-            if (string.IsNullOrWhiteSpace(id)) continue;
+            if (string.IsNullOrWhiteSpace(id))
+            {
+                unkeyed?.Add(index);
+                continue;
+            }
 
             var moment = JsonAccess.StrOf(row, "date", "ticketDate", "purchaseDate", "dateTime");
             var currency = MoneyReader.Currency(row, options.Currency);

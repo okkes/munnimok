@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Connector.Kit.Errors;
 using Connector.Kit.Jobs;
 using Connector.Kit.Manifests;
@@ -353,6 +354,22 @@ public sealed class JumboAdapterTests
         Assert.Equal(2, result.Receipts.Count);
         Assert.All(result.Receipts, r => Assert.StartsWith("order-", r.ExternalId, StringComparison.Ordinal));
         Assert.False(result.Complete);
+    }
+
+    [Fact]
+    public async Task An_order_row_without_an_id_is_counted_and_leaves_the_pass_partial()
+    {
+        var page = JsonNode.Parse(FixtureCatalog.Read("jumbo/orders-and-receipts.json"))!;
+        page["data"]!["onlineOrders"]!["orders"]![1]!.AsObject().Remove("orderId");
+        var graphql = FakeJumboGraphQl.Recorded(page.ToJsonString());
+
+        using var ctx = new FakeJobContext { Material = JumboFixtures.LiveSession };
+
+        var result = await Adapter(graphql).FetchAsync(ctx, SinceJuly, CancellationToken.None);
+
+        Assert.Equal(2, result.Receipts.Count);
+        Assert.False(result.Complete);
+        Assert.Contains(ctx.Notes, n => n.Contains("1 row(s)", StringComparison.Ordinal));
     }
 
     [Fact]

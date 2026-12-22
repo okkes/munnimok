@@ -255,6 +255,21 @@ public sealed class MediaMarktAdapterTests
     }
 
     [Fact]
+    public async Task An_order_without_a_readable_total_is_counted_and_leaves_the_pass_partial()
+    {
+        var (ctx, adapter) = Rig();
+        var page = JsonNode.Parse(PageOf(3))!;
+        page["data"]!["getCombinedOrders"]![1]!["billing"]!["total"] = null;
+        var portal = new ScriptedPortal(page.ToJsonString());
+
+        var result = await adapter.FetchAsync(ctx, Requests.Receipts(), portal, CancellationToken.None);
+
+        Assert.Equal(2, result.Receipts.Count);
+        Assert.False(result.Complete);
+        Assert.Contains(ctx.Notes, note => note.Contains("1 order(s)", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_full_page_is_followed_by_the_next_offset()
     {
         var (ctx, adapter) = Rig();

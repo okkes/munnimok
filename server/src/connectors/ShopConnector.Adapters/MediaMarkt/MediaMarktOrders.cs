@@ -35,7 +35,8 @@ internal static class MediaMarktOrders
     /// GetDecimal plus ToMinor never touches binary floating point; nothing here may call GetDouble
     public const MoneyUnit Unit = MoneyUnit.MajorDecimal;
 
-    /// an unreadable order is skipped so one malformed order does not cost nine good ones; no order list is a changed provider
+    /// an unreadable order is kept out so one malformed order does not cost nine good ones; the walk counts it against Stated.
+    /// No order list is a changed provider
     public static IReadOnlyList<MediaMarktOrder> Read(
         JsonDocument payload, MediaMarktOptions options, bool raw = false)
     {

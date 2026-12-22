@@ -575,6 +575,7 @@ public sealed class LidlPlusAdapter : IProviderAdapter
     {
         var collected = new List<LidlTicketSummary>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        var unkeyed = new List<int>();
 
         // assumed spent until something ends the walk on its own terms: the safe default says less than it knows
         var spent = true;
@@ -596,7 +597,15 @@ public sealed class LidlPlusAdapter : IProviderAdapter
             using var document = await ProviderHttp
                 .ReadJsonAsync(response, ProviderId, "ticket list", ct).ConfigureAwait(false);
 
-            var rows = LidlPlusTicketParser.ParseList(document.RootElement, _options, zone);
+            var before = unkeyed.Count;
+            var rows = LidlPlusTicketParser.ParseList(document.RootElement, _options, zone, unkeyed);
+            if (unkeyed.Count > before)
+            {
+                ctx.Note(
+                    $"{ProviderId}: page {page} of the ticket list held {unkeyed.Count - before} ticket(s) without an id; "
+                    + "they are not in this pass, so it is partial");
+            }
+
             if (rows.Count == 0) { spent = false; break; }
 
             // a repeated page means pageNumber advances nothing upstream; carrying on repeats one request against a defended endpoint
@@ -626,7 +635,7 @@ public sealed class LidlPlusAdapter : IProviderAdapter
                 + "in this pass");
         }
 
-        return ([.. collected.OrderByDescending(r => r.PurchasedAt)], !spent);
+        return ([.. collected.OrderByDescending(r => r.PurchasedAt)], !spent && unkeyed.Count == 0);
     }
 
     /// CONFIRMED: store is an object with id ("NL0263") and name ("Delft"); read as a string it gave the branch code.

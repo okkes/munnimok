@@ -316,6 +316,7 @@ public sealed class MediaMarktAdapter : IProviderAdapter
         var orders = new List<MediaMarktOrder>();
         var page = 0;
         var call = opening;
+        var complete = true;
 
         while (true)
         {
@@ -330,6 +331,16 @@ public sealed class MediaMarktAdapter : IProviderAdapter
             orders.AddRange(read);
             ctx.Found(orders.Count);
             page++;
+
+            // an order kept out for want of an id, date or total is a purchase this pass did not deliver
+            var unread = MediaMarktOrders.Stated(document, _options) - read.Count;
+            if (unread > 0)
+            {
+                ctx.Note(
+                    $"{ProviderId}: page {page} held {unread} order(s) without a readable id, date or total; " +
+                    "they are not in this pass, so it is partial");
+                complete = false;
+            }
 
             // a short page is the only end MediaMarkt states: the payload has no total count
             // measured on what MediaMarkt SENT, not on what Read() kept: Read drops unreadable orders,
@@ -356,7 +367,7 @@ public sealed class MediaMarktAdapter : IProviderAdapter
                 .ConfigureAwait(false);
         }
 
-        return (orders, true);
+        return (orders, complete);
     }
 
     /// no StoreName: an order names only an outletId number, and a name would be invented or an internal id shown

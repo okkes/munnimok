@@ -483,6 +483,7 @@ public sealed class JumboAdapter : IProviderAdapter
         var ordersDone = false;
         var receiptsDone = false;
         var complete = true;
+        var unkeyed = 0;
 
         for (var pass = 0; pass < _options.MaxPages && !(ordersDone && receiptsDone); pass++)
         {
@@ -499,13 +500,15 @@ public sealed class JumboAdapter : IProviderAdapter
 
             if (!ordersDone)
             {
-                ordersDone = CollectOrdersPage(root, request, zone, cap, orders, seenOrders);
+                (ordersDone, var unkeyedOrders) = CollectOrdersPage(root, request, zone, cap, orders, seenOrders);
+                unkeyed += unkeyedOrders;
                 ordersOffset += _options.OrdersPageSize;
             }
 
             if (!receiptsDone)
             {
-                receiptsDone = CollectReceiptsPage(root, request, zone, cap, receipts, seenReceipts);
+                (receiptsDone, var unkeyedReceipts) = CollectReceiptsPage(root, request, zone, cap, receipts, seenReceipts);
+                unkeyed += unkeyedReceipts;
                 receiptsPage++;
             }
 
@@ -514,6 +517,13 @@ public sealed class JumboAdapter : IProviderAdapter
 
         // out of passes with a side still going: there is more upstream, and the caller must be told
         if (!ordersDone || !receiptsDone) complete = false;
+
+        // a row without an id is a purchase this pass did not deliver
+        if (unkeyed > 0)
+        {
+            ctx.Note($"{ProviderId}: {unkeyed} row(s) of the order and receipt lists carried no id; they are not in this pass, so it is partial");
+            complete = false;
+        }
 
         var selectedOrders = orders.OrderByDescending(o => o.PurchasedAt).ToList();
         if (selectedOrders.Count > cap)
@@ -541,18 +551,23 @@ public sealed class JumboAdapter : IProviderAdapter
         };
     }
 
-    private bool CollectOrdersPage(
+    private (bool Done, int Unkeyed) CollectOrdersPage(
         JsonElement root, ResourceRequest request, TimeZoneInfo zone, int cap,
         List<JumboOrderSummary> orders, HashSet<string> seen)
     {
         var rows = JumboOrders.Rows(root, _options);
         var fresh = 0;
         var older = 0;
+        var unkeyed = 0;
 
         foreach (var row in rows)
         {
             var summary = JumboOrders.ParseSummary(row, _options, zone, request.WantsRaw);
-            if (summary is null) continue;              // unkeyable rows cannot be deduped
+            if (summary is null)
+            {
+                unkeyed++;
+                continue;
+            }
             if (!seen.Add(summary.OrderId)) continue;
 
             fresh++;
@@ -562,7 +577,7 @@ public sealed class JumboAdapter : IProviderAdapter
 
         var stated = JumboOrders.TotalCount(root, _options);
 
-        return rows.Count == 0
+        var done = rows.Count == 0
                // an offset that advances nothing: carrying on repeats the request against a defended endpoint
                || fresh == 0
                // newest first: a page entirely below the window means every later page is too
@@ -570,20 +585,27 @@ public sealed class JumboAdapter : IProviderAdapter
                || rows.Count < _options.OrdersPageSize
                || (stated is { } total && seen.Count >= total)
                || orders.Count > cap;
+
+        return (done, unkeyed);
     }
 
-    private bool CollectReceiptsPage(
+    private (bool Done, int Unkeyed) CollectReceiptsPage(
         JsonElement root, ResourceRequest request, TimeZoneInfo zone, int cap,
         List<JumboStoreReceiptSummary> receipts, HashSet<string> seen)
     {
         var rows = JumboStoreReceipts.Rows(root, _options);
         var fresh = 0;
         var older = 0;
+        var unkeyed = 0;
 
         foreach (var row in rows)
         {
             var summary = JumboStoreReceipts.ParseSummary(row, _options, zone);
-            if (summary is null) continue;
+            if (summary is null)
+            {
+                unkeyed++;
+                continue;
+            }
             if (!seen.Add(summary.TransactionId)) continue;
 
             fresh++;
@@ -594,12 +616,14 @@ public sealed class JumboAdapter : IProviderAdapter
         // receiptOverview states totalResults: the walk ends on a number, not a heuristic
         var stated = JumboStoreReceipts.TotalResults(root, _options);
 
-        return rows.Count == 0
+        var done = rows.Count == 0
                || fresh == 0
                || older == rows.Count
                || rows.Count < _options.ReceiptsPageSize
                || (stated is { } total && seen.Count >= total)
                || receipts.Count > cap;
+
+        return (done, unkeyed);
     }
 
     private async Task<(Receipt Receipt, string? Raw)> OnlineReceiptAsync(
