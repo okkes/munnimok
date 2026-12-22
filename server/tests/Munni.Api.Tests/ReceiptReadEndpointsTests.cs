@@ -765,6 +765,43 @@ public class ReceiptReadEndpointsTests
             ClaudeReceiptReader.ReceiptText(Basket, AskedLines));
     }
 
+    [Theory]
+    [InlineData("JPY", "Total paid: 2468 ", "0 | item | MADE-UP TEA | 2 | 1234 | 2468 | -10")]
+    [InlineData("EUR", "Total paid: 24.68 ", "0 | item | MADE-UP TEA | 2 | 12.34 | 24.68 | -0.10")]
+    [InlineData("KWD", "Total paid: 2.468 ", "0 | item | MADE-UP TEA | 2 | 1.234 | 2.468 | -0.010")]
+    public void The_receipt_text_prints_amounts_with_the_decimals_of_the_receipts_currency(string currency, string total, string line)
+    {
+        var receipt = new ReceiptContext("Made-up shop", "2026-03-02", null, currency, 2468, true, [new(0, "item", "MADE-UP TEA", 2, null, 1234, 2468, -10)], []);
+
+        var text = ClaudeReceiptReader.ReceiptText(receipt, [0]);
+
+        Assert.Contains($"Currency: {currency}   {total}", text);
+        Assert.Contains(line + "\n", text);
+    }
+
+    /// <summary>The answer is in minor units of the receipt's own currency, with a worked example for each number of decimals.</summary>
+    [Fact]
+    public async Task A_read_asks_for_money_in_minor_units_of_the_receipts_currency()
+    {
+        var (reader, provider, _) = Reader(EmptyRead);
+
+        await reader.ReadAsync([new ReceiptPhoto([1], "image/jpeg")], Catalog, null, CancellationToken.None);
+
+        var body = Assert.Single(provider.Bodies);
+        var task = body.GetProperty("system")[1].GetProperty("text").GetString()!;
+        Assert.Contains("minor units of the receipt's currency", task);
+        Assert.Contains("1234 yen is 1234", task);
+        Assert.Contains("12.50 euro is 1250", task);
+        Assert.Contains("1.250 Kuwaiti dinar is 1250", task);
+        Assert.DoesNotContain("cents", task.Replace("_cents", "", StringComparison.Ordinal));
+        var schema = body.GetProperty("output_config").GetProperty("format").GetProperty("schema");
+        var line = schema.GetProperty("properties").GetProperty("lines").GetProperty("items").GetProperty("properties");
+        foreach (var amount in new[] { schema.GetProperty("properties").GetProperty("total_cents"), line.GetProperty("unit_cents"), line.GetProperty("total_cents") })
+        {
+            Assert.Contains("minor units of the receipt's currency", amount.GetProperty("description").GetString());
+        }
+    }
+
     /// <summary>a refusal or an answer cut off is no answer at all — every asked line then failed.</summary>
     [Fact]
     public async Task A_declined_or_cut_off_answer_is_no_answer()

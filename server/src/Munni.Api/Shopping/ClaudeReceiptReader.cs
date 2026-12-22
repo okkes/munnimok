@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Anthropic;
 using Anthropic.Models.Beta.Messages;
+using Munni.Currency;
 
 namespace Munni.Api.Shopping;
 
@@ -15,6 +16,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
     private const int MaxTokens = 16000;
     private const string NotShown = "unknown";
     private const string BagFlag = "carrier_bag";
+    private const string MinorUnits = "Money in minor units of the receipt's currency: 1234 yen is 1234, 12.50 euro is 1250, 1.250 Kuwaiti dinar is 1250.";
 
     /// <summary>The models whose declined requests the API can hand to another model inside the same call.</summary>
     private static readonly string[] FallbackModels = ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"];
@@ -43,7 +45,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
 
         Copy what the receipt says. Do not compute, round or correct anything; the caller checks the sums.
 
-        - Money is in cents, as whole numbers: 12.50 is 1250.
+        - Money is in minor units of the receipt's currency, as whole numbers. A currency without decimals counts whole units: 1234 yen is 1234. A currency with two decimals counts hundredths: 12.50 euro is 1250. A currency with three decimals counts thousandths: 1.250 Kuwaiti dinar is 1250.
         - lines: every line of the purchase, in the order printed. Leave out subtotals, VAT summaries, payment, change and loyalty-point lines. A line's number is its place in your lines array, counted from 0.
         - kind: "item" for a product, a carrier bag included; "discount" for a discount, bonus or coupon line, with total_cents the amount it takes off as a positive number; "deposit" for a deposit such as statiegeld; "fee" for a service or delivery charge and for a tip.
         - quantity, quantity_unit and unit_cents when the receipt shows them: 2 x 1.99 gives quantity 2, quantity_unit "count" and unit_cents 199; 0.456 kg at 2.99 per kg gives quantity 0.456, quantity_unit "kg" and unit_cents 299. Use "g", "l" or "ml" only where the receipt states the quantity in that unit. A line without a quantity has null in all three.
@@ -192,12 +194,12 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
         text.Append("Date: ").Append(receipt.Date ?? NotShown);
         if (receipt.Time is { } time) text.Append(' ').Append(time);
         text.Append("   Currency: ").Append(receipt.Currency ?? NotShown)
-            .Append("   Total paid: ").Append(Amount(receipt.TotalCents))
+            .Append("   Total paid: ").Append(Amount(receipt.TotalCents, receipt.Currency))
             .Append("   Lines add up: ").Append(receipt.LinesAddUp ? "yes" : "no").Append('\n');
         text.Append("Lines (line | kind | name | quantity | unit price | line total | discount on the line):\n");
         foreach (var line in receipt.Lines)
         {
-            string[] columns = [line.Line.ToString(CultureInfo.InvariantCulture), line.Kind, line.Name, QuantityText(line), Amount(line.UnitCents), Amount(line.TotalCents), Amount(line.DiscountCents)];
+            string[] columns = [line.Line.ToString(CultureInfo.InvariantCulture), line.Kind, line.Name, QuantityText(line), Amount(line.UnitCents, receipt.Currency), Amount(line.TotalCents, receipt.Currency), Amount(line.DiscountCents, receipt.Currency)];
             text.Append(string.Join(" | ", columns).TrimEnd()).Append('\n');
         }
         if (receipt.Answered.Count > 0)
@@ -214,7 +216,8 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
         return line.Unit is { } unit ? $"{count} {unit}" : count;
     }
 
-    private static string Amount(int? cents) => cents is { } value ? (value / 100m).ToString("0.00", CultureInfo.InvariantCulture) : string.Empty;
+    private static string Amount(int? minor, string? currency) =>
+        minor is { } value ? CurrencyMinorUnits.ToMajor(value, currency).ToString("F" + CurrencyMinorUnits.Of(currency), CultureInfo.InvariantCulture) : string.Empty;
 
     /// <summary>What every answered line carries: the category an enum of the list's keys, so the model cannot name
     /// another; line numbers stay plain integers, as a schema of its own per receipt would be compiled anew each time.</summary>
@@ -251,7 +254,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
             "time": { "type": ["string", "null"] },
             "receipt_number": { "type": ["string", "null"] },
             "currency": { "type": ["string", "null"] },
-            "total_cents": { "type": ["integer", "null"] },
+            "total_cents": { "type": ["integer", "null"], "description": "{{MinorUnits}}" },
             "lines": {
               "type": "array",
               "items": {
@@ -262,8 +265,8 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
                   "name": { "type": "string" },
                   "quantity": { "type": ["number", "null"] },
                   "quantity_unit": { "anyOf": [{ "type": "string", "enum": ["count", "kg", "g", "l", "ml"] }, { "type": "null" }] },
-                  "unit_cents": { "type": ["integer", "null"] },
-                  "total_cents": { "type": "integer" },
+                  "unit_cents": { "type": ["integer", "null"], "description": "{{MinorUnits}}" },
+                  "total_cents": { "type": "integer", "description": "{{MinorUnits}}" },
                   "kind": { "type": "string", "enum": ["item", "discount", "deposit", "fee"] },
                   {{AnswerFields(catalog)}}
                 }
