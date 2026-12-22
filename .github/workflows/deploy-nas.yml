@@ -69,13 +69,15 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_run" ]; then
             CH="${{ github.event.workflow_run.head_branch == 'master' && 'latest' || 'dev' }}"
             node infra/ci/matrix.mjs --platform nas --channel "$CH" "${FILTER[@]}"
-          elif [ -n "${{ inputs.stack }}" ]; then
-            node infra/ci/matrix.mjs --platform nas --stack "${{ inputs.stack }}"
+          elif [ -n "$STACK_INPUT" ]; then
+            node infra/ci/matrix.mjs --platform nas --stack "$STACK_INPUT"
           else
-            node infra/ci/matrix.mjs --platform nas --channel "${{ inputs.channel }}" "${FILTER[@]}"
+            node infra/ci/matrix.mjs --platform nas --channel "$CHANNEL_INPUT" "${FILTER[@]}"
           fi
         env:
           GH_TOKEN: ${{ github.token }}
+          STACK_INPUT: ${{ inputs.stack }}
+          CHANNEL_INPUT: ${{ inputs.channel }}
 
   deploy:
     needs: stacks
