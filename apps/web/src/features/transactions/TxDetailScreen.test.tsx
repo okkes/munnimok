@@ -1589,6 +1589,39 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
     db.close();
   }, 30_000);
 
+  it('a spread of categories switched to percent and back is the same spread, to the cent', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-catthirds'), { trackOutbox: false });
+    const cats = (a: number, b: number, c: number) => [{ catId: 'groceries', amountCents: a }, { catId: 'restaurants', amountCents: b }, { catId: 'clothing', amountCents: c }];
+    const row = { accountId: 'demo_main', date: '2020-04-06', currency: 'EUR', merchant: 'Made-up market day', catId: 'groceries', needsReview: 0 as const };
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'cat-thirds', { ...row, amountCents: -10_000, cats: cats(3333, 3333, 3334) });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'cat-odd-thirds', { ...row, amountCents: -9999, cats: cats(3333, 3333, 3333) });
+    db.close();
+    cleanup();
+    const shown = () => [0, 1, 2].map((i) => (screen.getByTestId(`part-cat-amount-${i}`) as HTMLInputElement).value);
+
+    renderApp('/transactions/cat-thirds');
+    fireEvent.click(await screen.findByTestId('tx-detail-category-row'));
+    await screen.findByTestId('part-cats-editor');
+    await waitFor(() => expect(shown()).toEqual(['33,33', '33,33', '33,34']));
+    fireEvent.click(screen.getByTestId('part-cat-mode-pct'));
+    expect(shown()).toEqual(['33,33', '33,33', '33,34']);
+    expect(screen.queryByTestId('part-cat-remainder')).toBeNull();
+    cleanup();
+
+    renderApp('/transactions/cat-odd-thirds');
+    fireEvent.click(await screen.findByTestId('tx-detail-category-row'));
+    await screen.findByTestId('part-cats-editor');
+    await waitFor(() => expect(shown()).toEqual(['33,33', '33,33', '33,33']));
+    fireEvent.click(screen.getByTestId('part-cat-mode-pct'));
+    expect(screen.queryByTestId('part-cat-remainder')).toBeNull();
+    fireEvent.click(screen.getByTestId('part-cat-mode-amount'));
+    expect(shown()).toEqual(['33,33', '33,33', '33,33']);
+    expect(screen.queryByTestId('part-cat-remainder')).toBeNull();
+  }, 30_000);
+
   it('percentage mode balances to 100 and stores materialized euro amounts', async () => {
     renderApp('/transactions/dm6');
     await screen.findByTestId('screen-tx-detail');
