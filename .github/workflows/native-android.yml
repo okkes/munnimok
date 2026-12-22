@@ -116,9 +116,15 @@ jobs:
           [ "${{ matrix.appChannel }}" = "production" ] || NAME="$NAME-${{ matrix.env }}"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
 
+      # the config that trusts a family's root and user CAs comes with that root, never without: every other build
+      # keeps the public authorities alone
       - name: Bake the platform's CA into the app (the lcl family CA)
         if: vars.NATIVE_FAMILY_CA_PEM != ''
-        run: printf '%s\n' "$CA_PEM" > apps/native/android/app/src/app/res/raw/family_ca.pem
+        working-directory: apps/native/android
+        run: |
+          mkdir -p app/src/app/res/raw
+          printf '%s\n' "$CA_PEM" > app/src/app/res/raw/family_ca.pem
+          cp family-ca/network_security_config.xml app/src/app/res/xml/network_security_config.xml
         env:
           CA_PEM: ${{ vars.NATIVE_FAMILY_CA_PEM }}
 
