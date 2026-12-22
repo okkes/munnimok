@@ -196,7 +196,7 @@ export const connectorApi = {
     const response = await apiFetch(
       `${BASE}/${provider}/login/${sessionId}/challenges/${challengeId}/live/stream?after=${after}`,
       { headers: { 'X-Device-Class': deviceClass(), Accept: 'text/event-stream' }, signal },
-      { expectStatuses: [503] },
+      { expectStatuses: [503], limitMs: null },
     );
     if (!response.ok) throw new ConnectorError(response.status, envelopeOf(response.status, await response.json().catch(() => null), response.headers.get('Retry-After')));
     return response;

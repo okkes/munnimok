@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiFetch, getApiCapabilities, refreshApiCapabilities, resetApiCapabilitiesCache } from './api';
+import { API_REQUEST_LIMIT_MS, apiFetch, getApiCapabilities, refreshApiCapabilities, resetApiCapabilitiesCache } from './api';
 import { reportWarning } from './report';
 
 vi.mock('./report', () => ({ reportError: vi.fn(), reportWarning: vi.fn() }));
@@ -77,6 +77,34 @@ describe('apiFetch', () => {
     const [, init] = fetchMock.mock.calls[0];
     expect(init!.method).toBe('DELETE');
     expect(new Headers(init!.headers).get('X-Extra')).toBe('1');
+  });
+
+  // a request that is never answered fails at its limit like a lost connection, instead of leaving a screen waiting
+  const answersUntilAborted = () =>
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      if (init?.signal?.aborted) throw init.signal.reason;
+      return jsonResponse({});
+    });
+
+  it('a request runs into a time limit', async () => {
+    const limit = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => AbortSignal.abort(new DOMException('limit', 'TimeoutError')));
+    answersUntilAborted();
+    await expect(apiFetch('/friends')).rejects.toMatchObject({ name: 'TimeoutError' });
+    expect(limit).toHaveBeenCalledWith(API_REQUEST_LIMIT_MS);
+  });
+
+  it('the caller can still cut its own request short, and a stream asks for no limit', async () => {
+    const limit = vi.spyOn(AbortSignal, 'timeout');
+    const fetchMock = answersUntilAborted();
+    const own = new AbortController();
+    own.abort(new DOMException('left', 'AbortError'));
+    await expect(apiFetch('/friends', { signal: own.signal })).rejects.toMatchObject({ name: 'AbortError' });
+
+    limit.mockClear();
+    const open = new AbortController();
+    await apiFetch('/live', { signal: open.signal }, { limitMs: null });
+    expect(limit).not.toHaveBeenCalled();
+    expect(fetchMock.mock.lastCall?.[1]?.signal).toBe(open.signal);
   });
 });
 

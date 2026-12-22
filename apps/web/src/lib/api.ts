@@ -70,6 +70,18 @@ async function noteSessionRefused(): Promise<void> {
   void attemptSilentReentry(() => oidcSignIn(callbackUri()).then(() => undefined)).catch(() => undefined);
 }
 
+// a stalled connection (a captive portal, a proxy that never answers) left a screen waiting for good. Generous: the
+// API waits up to a minute on a connector, and a receipt photo read takes its time
+export const API_REQUEST_LIMIT_MS = 90_000;
+
+function withinLimit(own: AbortSignal | null | undefined, limitMs: number | null): AbortSignal | undefined {
+  if (limitMs === null || typeof AbortSignal.timeout !== 'function') return own ?? undefined;
+  const limit = AbortSignal.timeout(limitMs);
+  if (!own) return limit;
+  // a WebKit without AbortSignal.any keeps the caller's own signal
+  return typeof AbortSignal.any === 'function' ? AbortSignal.any([own, limit]) : own;
+}
+
 export async function apiFetch(
   path: string,
   init: RequestInit = {},
@@ -78,6 +90,8 @@ export async function apiFetch(
     expectStatuses?: readonly number[];
     /** the relay speaks for a PARTY: its 401 is the party's lapsed login, never munni's session: no retry, no expiry mark */
     partyAuth?: boolean;
+    /** null for a response that stays open on purpose (a stream): the limit would cut its body */
+    limitMs?: number | null;
   },
 ): Promise<Response> {
   assertNetworkAllowed();
@@ -102,7 +116,8 @@ export async function apiFetch(
         if (token) headers.set('Authorization', `Bearer ${token}`);
       }
     }
-    return fetch(`${config.apiUrl}${path}`, { ...init, headers });
+    const signal = withinLimit(init.signal, opts?.limitMs === undefined ? API_REQUEST_LIMIT_MS : opts.limitMs);
+    return fetch(`${config.apiUrl}${path}`, { ...init, headers, signal });
   };
   let response = await attempt();
   await noticeDeviceRevoked(response);
