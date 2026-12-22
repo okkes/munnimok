@@ -7,7 +7,7 @@ import { localToday } from '@/application/recurring';
 import type { SplitEntry, SplitEntryDraft, SplitMember, SplitShareMode, SplitsApi } from '@/application/splitsApi';
 import { CURRENCIES } from '@/domain/countries';
 import { downscaleImage } from '@/lib/image';
-import { fmtCents, parseCents } from '@/lib/money';
+import { centsToInput, fmtCents, parseCents, parsePct } from '@/lib/money';
 import { convertCents, ensureRates, readRatesCache } from '@/lib/rates';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote } from '@/ui/FormBlockerNote';
@@ -20,11 +20,7 @@ import { memberName } from './splitsCore';
 const INPUT = 'h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4';
 const SMALL_INPUT = 'm-num h-10 w-24 rounded-input border border-line bg-surface px-2 text-right text-[14px] text-ink outline-none';
 const MODES: readonly SplitShareMode[] = ['equal', 'exact', 'percent'];
-const toText = (cents: number) => (cents / 100).toFixed(2).replace('.', ',');
-const parsePct = (text: string): number => {
-  const value = Number.parseFloat(text.replace(',', '.'));
-  return Number.isFinite(value) && value >= 0 ? Math.round(value * 100) / 100 : 0;
-};
+const parseShare = (text: string): number => Math.max(0, parsePct(text));
 
 export interface EntrySeed {
   description: string;
@@ -56,20 +52,20 @@ function startDraft(entry: SplitEntry | undefined, seed: EntrySeed | undefined, 
     const exact = entry.shareMode === 'exact';
     return {
       description: entry.description,
-      amount: toText(entry.amountCents),
+      amount: centsToInput(entry.amountCents),
       date: entry.date,
       paidBy: entry.paidByUserId,
       mode: entry.shareMode,
       included: new Set(entry.shares.map((share) => share.userId)),
-      values: Object.fromEntries(entry.shares.map((share) => [share.userId, exact ? toText(share.cents) : String(share.pct ?? '').replace('.', ',')])),
-      foreign: entry.originalCurrency && entry.originalCents ? { currency: entry.originalCurrency, amount: toText(entry.originalCents) } : null,
+      values: Object.fromEntries(entry.shares.map((share) => [share.userId, exact ? centsToInput(share.cents) : String(share.pct ?? '').replace('.', ',')])),
+      foreign: entry.originalCurrency && entry.originalCents ? { currency: entry.originalCurrency, amount: centsToInput(entry.originalCents) } : null,
       receipt: undefined,
     };
   }
-  const foreign = seed && seed.currency !== currency ? { currency: seed.currency, amount: toText(seed.amountCents) } : null;
+  const foreign = seed && seed.currency !== currency ? { currency: seed.currency, amount: centsToInput(seed.amountCents) } : null;
   return {
     description: seed?.description ?? '',
-    amount: seed && !foreign ? toText(seed.amountCents) : '',
+    amount: seed && !foreign ? centsToInput(seed.amountCents) : '',
     date: seed?.date ?? localToday(),
     paidBy: me,
     mode: 'equal',
@@ -88,7 +84,7 @@ function sharesOf(draft: Draft, cents: number, members: readonly SplitMember[]):
     const shares = members.map((member) => ({ userId: member.userId, cents: parseCents(draft.values[member.userId] ?? '') ?? 0 })).filter((share) => share.cents > 0);
     return { shares, left: cents - shares.reduce((sum, share) => sum + share.cents, 0), unit: 'cents' };
   }
-  const shares = members.map((member) => ({ userId: member.userId, pct: parsePct(draft.values[member.userId] ?? '') })).filter((share) => share.pct > 0);
+  const shares = members.map((member) => ({ userId: member.userId, pct: parseShare(draft.values[member.userId] ?? '') })).filter((share) => share.pct > 0);
   return { shares, left: Math.round((100 - shares.reduce((sum, share) => sum + share.pct, 0)) * 100) / 100, unit: 'pct' };
 }
 
@@ -188,7 +184,7 @@ function ForeignAmount({
       await ensureRates(store, [draft.date]).catch(() => undefined);
       const day = (await readRatesCache(store)).days[draft.date];
       const counted = convertCents(original, foreignCurrency, currency, day);
-      if (!stale && counted !== null) onChange({ amount: toText(counted) });
+      if (!stale && counted !== null) onChange({ amount: centsToInput(counted) });
     })();
     return () => {
       stale = true;

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { centsToInput, parseCents } from '@/lib/money';
 import { useQuery } from '@/db/useQuery';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { useLang } from '@/i18n';
@@ -81,7 +82,7 @@ export function BudgetFormScreen() {
     if (!editing || loaded) return;
     setName(editing.name);
     setIcon(editing.icon ?? BUDGET_ICONS[0]);
-    setAmount((editing.amountCents / 100).toFixed(2));
+    setAmount(centsToInput(editing.amountCents, '.'));
     setEvery(editing.every);
     setAnchor(editing.anchor);
     setResetDayText(editing.resetDay ? String(editing.resetDay) : '');
@@ -91,7 +92,7 @@ export function BudgetFormScreen() {
     setCarryPeriods(editing.carryPeriods ?? 1);
     setCarryPeriodsText(String(editing.carryPeriods ?? 1));
     const periodMax = periodMaxOf(editing);
-    setCarryCap(periodMax === null ? '' : (periodMax / 100).toFixed(2));
+    setCarryCap(periodMax === null ? '' : centsToInput(periodMax, '.'));
     setNotifyAtPct(editing.notifyAtPct ?? 0);
     setLoaded(true);
   }, [editing, loaded]);
@@ -137,9 +138,9 @@ export function BudgetFormScreen() {
     setCatIds((prev) => (allFree ? prev.filter((x) => !free.includes(x)) : [...new Set([...prev, ...free])]));
   };
 
-  const amountCents = Math.round(Number.parseFloat(amount.replace(',', '.')) * 100);
+  const amountCents = parseCents(amount) ?? Number.NaN;
   // #534: the maximum is the most a period may hold — one that leaves nothing above the amount would pile nothing up
-  const periodMaxCents = Math.round(Number.parseFloat(carryCap.replace(',', '.')) * 100);
+  const periodMaxCents = parseCents(carryCap) ?? Number.NaN;
   const capped = carryOver && carryMode === 'cap';
   const maxFits = !capped || (Number.isFinite(periodMaxCents) && periodMaxCents > amountCents);
   const valid = name.trim().length > 0 && Number.isFinite(amountCents) && amountCents > 0 && catIds.length > 0 && !!anchor && maxFits;

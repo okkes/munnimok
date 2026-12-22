@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evalAmountCents } from './money';
+import { centsToInput, evalAmountCents, parseDecimal, parsePct } from './money';
 
 describe('evalAmountCents (little arithmetic in amount fields)', () => {
   it('evaluates + − * / with precedence and parentheses', () => {
@@ -12,6 +12,13 @@ describe('evalAmountCents (little arithmetic in amount fields)', () => {
   it('keeps the EU comma rule: with a comma, dots are thousand separators', () => {
     expect(evalAmountCents('1.250,50+100')).toBe(135_050);
     expect(evalAmountCents('12.5*2')).toBe(2_500);
+  });
+
+  it('reads every number in it as an amount field does', () => {
+    expect(evalAmountCents('1,234.56+100')).toBe(133_456);
+    expect(evalAmountCents('1,5+2.5')).toBe(400);
+    expect(evalAmountCents('1.234*2')).toBe(246_800);
+    expect(evalAmountCents('2*1,2,3')).toBeNull();
   });
 
   it('refuses garbage, unbalanced parens and division by zero', () => {
@@ -37,6 +44,48 @@ describe('parseCents (user input -> integer cents)', () => {
     expect(parseCents('12.50')).toBe(1250);
     expect(parseCents('1234')).toBe(123400);
     expect(parseCents('0')).toBe(0);
+  });
+
+  it('reads an amount as each language writes it: the last of two marks is the decimal mark', () => {
+    expect(parseCents('1,234.56')).toBe(123456);
+    expect(parseCents('1,000,000.00')).toBe(100000000);
+    expect(parseCents('12,345.6')).toBe(1234560);
+    expect(parseCents('1.234,5')).toBe(123450);
+  });
+
+  it('reads one mark before exactly three digits as thousands, in either language', () => {
+    expect(parseCents('1.234')).toBe(123400);
+    expect(parseCents('1,234')).toBe(123400);
+    expect(parseCents('250,000')).toBe(25000000);
+    expect(parseCents('999.999')).toBe(99999900);
+    expect(parseCents('1.000.000')).toBe(100000000);
+    expect(parseCents('1,000,000')).toBe(100000000);
+    // not thousands: a leading zero, more than three digits before the mark, or not three after it
+    expect(parseCents('0.125')).toBe(13);
+    expect(parseCents('1234.567')).toBe(123457);
+    expect(parseCents('1.23')).toBe(123);
+    expect(parseCents('1.2345')).toBe(123);
+  });
+
+  it('keeps the sign, zero, the smallest and very large amounts, and rounds half a cent up', () => {
+    expect(parseCents('-12,50')).toBe(-1250);
+    expect(parseCents('+12.50')).toBe(1250);
+    expect(parseCents('-0')).toBe(-0);
+    expect(parseCents('0,00')).toBe(0);
+    expect(parseCents('0.01')).toBe(1);
+    expect(parseCents('99999999999.99')).toBe(9999999999999);
+    expect(parseCents('99.999.999.999,99')).toBe(9999999999999);
+    expect(parseCents('1,005')).toBe(100500);
+    expect(parseCents('2,675')).toBe(267500);
+    expect(parseCents('0,125')).toBe(13);
+    expect(parseCents('.5')).toBe(50);
+    expect(parseCents('5,')).toBe(500);
+  });
+
+  it('refuses what is no amount instead of guessing', () => {
+    for (const text of ['1,2.3', '12,34.56', '1.2.3', '1..2', '1,,2', '1.234.56', '1e3', '0x1A', 'Infinity', '12 50', '€12,50', '--5', ',', '.', '-', '12,50-']) {
+      expect(parseCents(text), text).toBeNull();
+    }
   });
 
   it('trims whitespace and rejects garbage', () => {
@@ -85,5 +134,43 @@ describe('fmtCents (integer cents -> localized string)', () => {
     // en-IE spelled foreign dollars as "US$1,234.50" without narrowSymbol
     expect(fmtCents(123450, 'USD', 'en')).toBe('$1,234.50');
     expect(fmtCents(-123450, 'USD', 'en')).toBe('-$1,234.50');
+  });
+});
+
+describe('parseDecimal (a typed rate, percentage or quantity)', () => {
+  it('reads a comma or a point as the decimal mark, and keeps every decimal', () => {
+    expect(parseDecimal('3,75')).toBe(3.75);
+    expect(parseDecimal('3.75')).toBe(3.75);
+    expect(parseDecimal(' 12 ')).toBe(12);
+    expect(parseDecimal('0,1234')).toBe(0.1234);
+    expect(parseDecimal('1,234')).toBe(1.234);
+    expect(parseDecimal('-2,5')).toBe(-2.5);
+    expect(parseDecimal('0')).toBe(0);
+  });
+
+  it('refuses text after the number, two marks and nothing at all', () => {
+    for (const text of ['', ' ', '12abc', '1.234,5', '1,2,3', 'abc', '1e3', ',']) expect(parseDecimal(text), text).toBeNull();
+  });
+});
+
+describe('parsePct (a typed share, two decimals)', () => {
+  it('reads either mark, rounds to two decimals and is 0 for what it cannot read', () => {
+    expect(parsePct('33,333')).toBe(33.33);
+    expect(parsePct('12.5')).toBe(12.5);
+    expect(parsePct('')).toBe(0);
+    expect(parsePct('12abc')).toBe(0);
+  });
+});
+
+describe('centsToInput (cents as the text of an amount field)', () => {
+  it('writes two decimals with the mark asked for, and parseCents reads it back', () => {
+    expect(centsToInput(123456)).toBe('1234,56');
+    expect(centsToInput(123456, '.')).toBe('1234.56');
+    expect(centsToInput(-5)).toBe('-0,05');
+    expect(centsToInput(0)).toBe('0,00');
+    for (const cents of [0, 1, -1, 99, 100, 123456, -9876543, 9999999999999]) {
+      expect(parseCents(centsToInput(cents))).toBe(cents);
+      expect(parseCents(centsToInput(cents, '.'))).toBe(cents);
+    }
   });
 });

@@ -16,7 +16,7 @@ import { localToday } from '@/application/recurring';
 import { goalOverview, goalProgress, monthsLeft, paceCentsPerPeriod, periodUnitKey, poolAccounts } from '@/domain/goals';
 import type { GoalRow, SpaceRow } from '@/db/types';
 import type { SpaceAccount } from '@/db/joined';
-import { parseCents } from '@/lib/money';
+import { centsToInput, parseCents } from '@/lib/money';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { HelpButton } from '@/features/help/HelpButton';
 import { IntroCard } from '@/features/help/IntroCard';
@@ -65,7 +65,7 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
     setIcon(editing?.icon ?? GOAL_ICONS[0]);
     setIconQuery('');
     setPicture(editing?.picture ?? null);
-    setTarget(editing?.targetCents ? (editing.targetCents / 100).toFixed(2) : '');
+    setTarget(editing?.targetCents ? centsToInput(editing.targetCents, '.') : '');
     setTargetDate(editing?.targetDate ?? '');
     setConfirmDelete(false);
     setAttempted(false);
@@ -115,7 +115,7 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
   const dirty =
     initial !== null &&
     (name !== (editing?.name ?? '') ||
-      target !== (editing?.targetCents ? (editing.targetCents / 100).toFixed(2) : '') ||
+      target !== (editing?.targetCents ? centsToInput(editing.targetCents, '.') : '') ||
       targetDate !== (editing?.targetDate ?? ''));
 
   return (

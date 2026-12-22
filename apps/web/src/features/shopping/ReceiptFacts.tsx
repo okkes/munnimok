@@ -2,11 +2,10 @@ import { useState } from 'react';
 import { useLang } from '@/i18n';
 import { localToday } from '@/application/recurring';
 import type { ReceiptRow } from '@/db/types';
-import { parseCents } from '@/lib/money';
+import { centsToInput, parseCents } from '@/lib/money';
 import { Button } from '@/ui/Button';
 import { Field } from '@/ui/primitives';
 
-const toText = (cents: number) => (cents / 100).toFixed(2).replace('.', ',');
 const INPUT = 'h-11 w-full rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-4';
 
 /** #567: the amount is what the payment is recognised by, so a receipt without one waits unmatched */
@@ -19,7 +18,7 @@ export function ReceiptFacts({
 }>) {
   const { t } = useLang();
   const [shop, setShop] = useState(receipt.merchant ?? '');
-  const [amount, setAmount] = useState(receipt.totalCents > 0 ? toText(receipt.totalCents) : '');
+  const [amount, setAmount] = useState(receipt.totalCents > 0 ? centsToInput(receipt.totalCents) : '');
   const [date, setDate] = useState(receipt.date);
   const [busy, setBusy] = useState(false);
 

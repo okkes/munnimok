@@ -9,7 +9,7 @@ import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import type { SplitRef } from '@/db/types';
 import { netPositions } from '@/domain/splitLedger';
 import { EVENT_PICTURES } from '@/features/events/EventsScreen';
-import { fmtCents, parseCents } from '@/lib/money';
+import { centsToInput, fmtCents, parseCents } from '@/lib/money';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
@@ -241,7 +241,7 @@ function PaymentSheet({
     if (!start) return;
     setFrom(start.fromUserId);
     setTo(start.toUserId);
-    setAmount(start.amountCents > 0 ? (start.amountCents / 100).toFixed(2).replace('.', ',') : '');
+    setAmount(start.amountCents > 0 ? centsToInput(start.amountCents) : '');
   }, [start]);
   const cents = parseCents(amount) ?? 0;
   const save = async () => {

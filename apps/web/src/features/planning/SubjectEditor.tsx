@@ -6,7 +6,7 @@ import { reservationConflicts, subjectFamily } from '@/domain/planning';
 import type { Reservation } from '@/domain/planning';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import type { Cat } from '@/features/categories/useCategories';
-import { parseCents } from '@/lib/money';
+import { centsToInput, parseCents } from '@/lib/money';
 import { Button } from '@/ui/Button';
 import { ColorPicker } from '@/ui/ColorPicker';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
@@ -50,7 +50,7 @@ const draftOf = (subject: PlanSubjectRow | null, preset: EditorPreset | null): D
     color: seed?.color ?? SUBJECT_COLORS[0],
     catIds: new Set(seed?.catIds ?? []),
     excludeIds: new Set(subject?.excludeCatIds ?? []),
-    target: seed?.targetCents == null ? '' : (seed.targetCents / 100).toFixed(2),
+    target: seed?.targetCents == null ? '' : centsToInput(seed.targetCents, '.'),
   };
 };
 
@@ -339,7 +339,7 @@ export function SubjectEditor({
           currency={currency}
           testIdPrefix="plan-editor-chip"
           selectedCents={target}
-          onPick={(cents) => patch({ target: (cents / 100).toFixed(2) })}
+          onPick={(cents) => patch({ target: centsToInput(cents, '.') })}
         />
         <p className="px-1 text-[11px] text-ink-4">{t('plan.targetHint')}</p>
       </div>

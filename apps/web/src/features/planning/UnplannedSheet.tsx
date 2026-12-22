@@ -8,7 +8,7 @@ import type { PlanningModel, PlanningOps } from '@/application/planning';
 import { unplannedKey } from '@/domain/planning';
 import type { UnplannedMain, UnplannedRow } from '@/domain/planning';
 import { catName, useCategories } from '@/features/categories/useCategories';
-import { parseCents } from '@/lib/money';
+import { centsToInput, parseCents } from '@/lib/money';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Row, Tile } from '@/ui/primitives';
@@ -50,8 +50,8 @@ function OneOffFunding({
   const { spaceId } = useData();
   const overBudget = useOverBudgetGuard(spaceId);
   const funded = row.fundedCents ?? 0;
-  const [draft, setDraft] = useState((funded / 100).toFixed(2));
-  useEffect(() => setDraft((funded / 100).toFixed(2)), [funded]);
+  const [draft, setDraft] = useState(centsToInput(funded, '.'));
+  useEffect(() => setDraft(centsToInput(funded, '.')), [funded]);
   const typed = parseCents(draft);
   const dirty = typed !== null && typed >= 0 && typed !== funded;
   const save = () => {
@@ -92,7 +92,7 @@ function OneOffFunding({
         currency={currency}
         testIdPrefix="plan-oneoff-chip"
         selectedCents={typed}
-        onPick={(cents) => setDraft((cents / 100).toFixed(2))}
+        onPick={(cents) => setDraft(centsToInput(cents, '.'))}
       />
       <p className="px-1 text-[11px] text-ink-4" data-testid="plan-oneoff-hint">
         {t('plan.oneOff.hint')}

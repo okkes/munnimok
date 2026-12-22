@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { centsToInput, parseCents } from '@/lib/money';
 import { useNavigate } from '@tanstack/react-router';
 import { LOCALES, useLang } from '@/i18n';
 import { txTitle } from '@/lib/text';
@@ -70,7 +71,7 @@ export const emptyForm = (): FormState => ({
 export const formFromTx = (tx: { merchant: string; titleOverride?: string; amountCents: number; date: string }): FormState => ({
   ...emptyForm(),
   name: txTitle(tx),
-  amount: (Math.abs(tx.amountCents) / 100).toFixed(2),
+  amount: centsToInput(Math.abs(tx.amountCents), '.'),
   firstDue: tx.date,
   dueDay: Math.min(28, Number(tx.date.slice(8, 10)) || 1),
   dueMonth: Number(tx.date.slice(5, 7)) || 1,
@@ -80,7 +81,7 @@ export const formFromRec = (rec: RecurringRow): FormState => ({
   id: rec.id,
   name: rec.name,
   kind: rec.kind,
-  amount: (rec.amountCents / 100).toFixed(2),
+  amount: centsToInput(rec.amountCents, '.'),
   logo: rec.logo || undefined,
   icon: ownIcon(rec),
   every: rec.every,
@@ -101,7 +102,7 @@ export const formFromSuggestion = (s: RecurringSuggestion): FormState => ({
   ...emptyForm(),
   name: s.name,
   kind: s.every === 'year' ? 'fixed' : 'subscription',
-  amount: (s.amountCents / 100).toFixed(2),
+  amount: centsToInput(s.amountCents, '.'),
   every: s.every,
   dueDay: s.dueDay,
   merchantKey: s.merchantKey,
@@ -168,7 +169,7 @@ interface RecurringFormSheetProps {
 
 /** the recurring's amount and rhythm are the loan's PAYMENT plan, not its original size; #190: the due day rides along */
 function debtHandoffFrom(form: FormState) {
-  const cents = Math.round(Number.parseFloat(form.amount.replace(',', '.')) * 100);
+  const cents = parseCents(form.amount) ?? Number.NaN;
   return {
     name: form.name.trim() || undefined,
     paymentCents: Number.isFinite(cents) && cents > 0 ? cents : undefined,
@@ -234,7 +235,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
 
   const save = async () => {
     if (form === null || blockerKeyFor(form) !== null) return;
-    const amountCents = Math.round(Number.parseFloat(form.amount.replace(',', '.')) * 100);
+    const amountCents = parseCents(form.amount) ?? Number.NaN;
     if (!Number.isFinite(amountCents) || amountCents <= 0) return;
     const fromSuggestion = form.id === null && !!form.merchantKey;
     const cadence = cadenceFieldsFor(form);

@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import { LOCALES, useLang } from '@/i18n';
-import { fmtCents, parseCents } from '@/lib/money';
+import { centsToInput, fmtCents, parseCents } from '@/lib/money';
 import { cleanBankText } from '@/lib/text';
 import { filterTxs } from '@/domain/txFilter';
 import { creditPartGivenCents, creditRemainingCents, givenCents, isReimbContainer, remainingCents, settledCats } from '@/domain/reimbursement';
@@ -29,7 +29,6 @@ import type { TxSplit } from '@/db/types';
 /** rows mounted past a jump's target, so there is something to scroll down into */
 const JUMP_TAIL = 40;
 
-const toText = (cents: number) => (cents / 100).toFixed(2).replace('.', ',');
 
 interface ImpactLine {
   catId: string;
@@ -291,7 +290,7 @@ export function ReimburseLinkPicker({
     }
     const { own, max } = pairOf(row, part);
     const prefill = Math.max(0, Math.min(own, budget()));
-    setPicks([...picks, { key, row, partId: partPick, creditPartId: creditPartPick, maxCents: max, text: toText(prefill) }]);
+    setPicks([...picks, { key, row, partId: partPick, creditPartId: creditPartPick, maxCents: max, text: centsToInput(prefill) }]);
   };
 
   const setText = (key: string, text: string) => {
@@ -309,7 +308,7 @@ export function ReimburseLinkPicker({
         const row = allTxs.find((r) => r.id === held.key.split('|')[0]);
         if (!row) return [];
         const part = (row.splits ?? []).find((p) => p.id && p.id === (held.partId ?? held.creditPartId));
-        return [{ key: held.key, row, partId: held.partId, creditPartId: held.creditPartId, maxCents: pairOf(row, part).max, text: toText(held.cents) }];
+        return [{ key: held.key, row, partId: held.partId, creditPartId: held.creditPartId, maxCents: pairOf(row, part).max, text: centsToInput(held.cents) }];
       }),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps

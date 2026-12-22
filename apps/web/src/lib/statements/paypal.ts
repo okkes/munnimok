@@ -1,4 +1,5 @@
-import { euAmountToCents, parseCsv } from './csv';
+import { parseCents } from '@/lib/money';
+import { parseCsv } from './csv';
 import type { CamtEntry } from '@/lib/camt053/parse';
 import type { ParsedStatement } from './ing';
 
@@ -64,7 +65,7 @@ function readRows(content: string): PaypalRow[] {
   const out: PaypalRow[] = [];
   for (const raw of rows.slice(1)) {
     const date = paypalDate(raw[iDate] ?? '');
-    const netCents = euAmountToCents(raw[iNet] ?? '');
+    const netCents = parseCents(raw[iNet] ?? '');
     if (!date || netCents === null) continue;
     out.push({
       date,
@@ -72,7 +73,7 @@ function readRows(content: string): PaypalRow[] {
       status: (raw[iStatus] ?? '').trim(),
       currency: (raw[iCurrency] ?? '').trim() || 'EUR',
       netCents,
-      balanceCents: euAmountToCents(raw[iBalance] ?? ''),
+      balanceCents: parseCents(raw[iBalance] ?? ''),
       impact: (raw[iImpact] ?? '').trim(),
       name: (raw[iName] ?? '').trim(),
       fromEmail: (raw[iFrom] ?? '').trim(),

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
-import { euAmountToCents, normalizeDate, parseCsv } from './csv';
+import { normalizeDate, parseCsv } from './csv';
 import { detectStatementKind, parseStatement } from './parseStatement';
 
 // sanitized single-row samples of the three real ING export shapes
@@ -27,10 +27,7 @@ describe('csv primitives', () => {
     ]);
   });
 
-  it('parses EU amounts and both date shapes', () => {
-    expect(euAmountToCents('1.878,52')).toBe(187852);
-    expect(euAmountToCents('36,00')).toBe(3600);
-    expect(euAmountToCents('')).toBeNull();
+  it('parses both date shapes', () => {
     expect(normalizeDate('20260701')).toBe('2026-07-01');
     expect(normalizeDate('2026-07-01')).toBe('2026-07-01');
     expect(normalizeDate('01-07-2026')).toBeNull();
@@ -176,6 +173,16 @@ describe('parseStatement — English variants + balance files (real 2026 exports
     expect(stmt.accountType).toBe('credit');
     expect(stmt.iban).toBe('52487201');
     expect(stmt.entries[0].amountCents).toBe(-2644);
+  });
+
+  it('reads an amount of a thousand or more in the English file as in the Dutch one', () => {
+    const head = '"Date";"Name / Description";"Transaction type";"Debit/credit";"Amount (EUR)";"Notifications";"Card number"';
+    const row = (amount: string) => `"2026-07-22";"AFLOSSING";"Credit";"Credit";"${amount}";"Transaction date: 21/07/2026";"5248 **** **** 7201"`;
+    const amountOf = (amount: string) => parseStatement([head, row(amount)].join(String.fromCharCode(10)), 'CreditCard_900012345678_x.csv')[0].entries[0].amountCents;
+    expect(amountOf('1,878.52')).toBe(187852);
+    expect(amountOf('1.878,52')).toBe(187852);
+    expect(amountOf('1878.52')).toBe(187852);
+    expect(amountOf('1878,52')).toBe(187852);
   });
 
   it('balance-history exports (both kinds) import as zero-entry balance updates', () => {

@@ -1,5 +1,6 @@
 import type { CamtEntry, CamtStatement } from '@/lib/camt053/parse';
-import { euAmountToCents, normalizeDate, parseCsv } from './csv';
+import { parseCents } from '@/lib/money';
+import { normalizeDate, parseCsv } from './csv';
 
 // ING offers no CAMT.053 to consumers: every shape ships in NL and EN, semicolon-separated (older current exports: comma);
 // the EN credit-card file has DOT decimals. No file carries a bank id: the dedupe ref is synthesized (stable per-day
@@ -66,7 +67,7 @@ function newestBalance(rows: string[][], dateCol: number, balanceCol: number): {
   let closing: { date: string; cents: number } | null = null;
   for (const row of rows.slice(1)) {
     const date = normalizeDate(row[dateCol] ?? '');
-    const cents = euAmountToCents(row[balanceCol] ?? '');
+    const cents = parseCents(row[balanceCol] ?? '');
     if (date && cents !== null && (!closing || date > closing.date)) closing = { date, cents };
   }
   return closing;
@@ -92,10 +93,10 @@ export function parseIngCurrentCsv(content: string): ParsedStatement[] {
   let closing: { date: string; cents: number } | null = null;
   for (const row of rows.slice(1)) {
     const date = normalizeDate(row[col.date] ?? '');
-    const cents = euAmountToCents(row[col.amount] ?? '');
+    const cents = parseCents(row[col.amount] ?? '');
     if (!date || cents === null) continue;
     if (col.balance >= 0) {
-      const balanceCents = euAmountToCents(row[col.balance] ?? '');
+      const balanceCents = parseCents(row[col.balance] ?? '');
       // exports are newest-first: the first row of the newest day is the latest state
       if (balanceCents !== null && (!closing || date > closing.date)) closing = { date, cents: balanceCents };
     }
@@ -140,9 +141,9 @@ export function parseIngSavingsCsv(content: string): ParsedStatement[] {
   let closing: { date: string; cents: number } | null = null;
   for (const row of rows.slice(1)) {
     const date = normalizeDate(row[col.date] ?? '');
-    const cents = euAmountToCents(row[col.amount] ?? '');
+    const cents = parseCents(row[col.amount] ?? '');
     if (!date || cents === null) continue;
-    const balanceCents = euAmountToCents(row[col.balance] ?? '');
+    const balanceCents = parseCents(row[col.balance] ?? '');
     if (balanceCents !== null && (!closing || date > closing.date)) closing = { date, cents: balanceCents };
     raws.push({
       date,
@@ -185,7 +186,7 @@ export function parseIngCreditcardCsv(content: string, fileName?: string): Parse
   const raws: RawEntry[] = [];
   for (const row of rows.slice(1)) {
     const date = normalizeDate(row[col.date] ?? '');
-    const cents = euAmountToCents(row[col.amount] ?? '');
+    const cents = parseCents(row[col.amount] ?? '');
     if (!date || cents === null) continue;
     raws.push({
       date,

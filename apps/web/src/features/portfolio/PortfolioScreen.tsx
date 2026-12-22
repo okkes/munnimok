@@ -9,7 +9,7 @@ import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import type { AssetClass, HoldingRow } from '@/db/types';
 import { apiFetch } from '@/lib/api';
-import { fmtSignedPct, parseCents } from '@/lib/money';
+import { centsToInput, fmtSignedPct, parseCents } from '@/lib/money';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { MASK } from '@/features/privacy/sensitive';
 import { HelpButton } from '@/features/help/HelpButton';
@@ -67,7 +67,7 @@ export function HoldingFormSheet({ initial, onClose }: Readonly<{ initial: Holdi
       liveKey = { source: editing.priceSource, key: editing.priceKey };
     }
     setPriceKey(liveKey);
-    setManualPrice(editing?.manualPriceCents === undefined ? '' : (editing.manualPriceCents / 100).toFixed(2));
+    setManualPrice(editing?.manualPriceCents === undefined ? '' : centsToInput(editing.manualPriceCents, '.'));
     setQuery('');
     setHits(null);
     setConfirmDelete(false);

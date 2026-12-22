@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { parseDecimal } from '@/lib/money';
 import { useLogto } from '@logto/react';
 import { useNavigate } from '@tanstack/react-router';
 import { logtoConfigured } from '@/app/config';
@@ -597,7 +598,7 @@ function ManualRatesEditor({ display }: Readonly<{ display: string }>) {
 
   const saveRate = async (from: string, raw: string) => {
     const next = { ...manual };
-    const value = Number(raw.trim().replace(',', '.'));
+    const value = parseDecimal(raw) ?? Number.NaN;
     if (raw.trim() && Number.isFinite(value) && value > 0) next[`${from}>${display}`] = value;
     else delete next[`${from}>${display}`];
     await store.metaPut(MANUAL_RATES_META_KEY, next);

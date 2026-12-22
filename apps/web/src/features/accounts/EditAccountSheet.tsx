@@ -13,7 +13,7 @@ import { ownsFeed } from '@/domain/accountCoverage';
 import { useReconnectReader } from '@/features/connectors/useReconnect';
 import { ReconnectNote } from './ReconnectNote';
 import { hasNoFixedPayment, isDebtTracked } from '@/domain/debts';
-import { parseCents } from '@/lib/money';
+import { centsToInput, parseCents, parseDecimal } from '@/lib/money';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import type { AccountRow, RecurringEvery } from '@/db/types';
 import { BrandIconPicker } from '@/features/recurring/BrandIconPicker';
@@ -56,15 +56,15 @@ const balanceDelta = (account: AccountRow, balance: string, negative: boolean): 
 
 const seedFrom = (account: AccountRow) => ({
   name: account.name,
-  balance: (Math.abs(account.balanceCents) / 100).toFixed(2),
+  balance: centsToInput(Math.abs(account.balanceCents), '.'),
   negative: account.balanceCents < 0 || (account.balanceCents === 0 && isLiability(account.type)),
   logo: account.logo || undefined,
   iban: account.iban ?? '',
-  original: account.originalCents ? (account.originalCents / 100).toFixed(2) : '',
+  original: account.originalCents ? centsToInput(account.originalCents, '.') : '',
   apr: account.interestPctYear === undefined ? '' : String(account.interestPctYear),
   // #413: weight the payoff planner's tsunami order reads (0 = unranked)
   stress: account.debtStress ?? 0,
-  payment: account.paymentCents ? (account.paymentCents / 100).toFixed(2) : '',
+  payment: account.paymentCents ? centsToInput(account.paymentCents, '.') : '',
   noPlan: offersNoPlan(account.type) && hasNoFixedPayment(account),
   payDay: account.paymentDay ? String(account.paymentDay) : '',
   payEvery: account.paymentEvery ?? ('month' as RecurringEvery),
@@ -202,7 +202,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
 
   const storyChanges = (): Partial<AccountRow> => {
     const originalCents = parseCents(original);
-    const aprNumber = Number.parseFloat(apr.replace(',', '.'));
+    const aprNumber = parseDecimal(apr) ?? Number.NaN;
     return {
       ...(manual ? { iban: orClear(iban.trim() || undefined) as never } : {}),
       originalCents: orClear(originalCents && originalCents > 0 ? originalCents : undefined) as never,

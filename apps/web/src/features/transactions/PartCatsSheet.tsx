@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLang } from '@/i18n';
-import { fmtCents, parseCents } from '@/lib/money';
+import { centsToInput, fmtCents, parseCents, parsePct } from '@/lib/money';
 import { nextAmountEntry } from '@/lib/amountRegister';
 import type { AmountEntryMode } from '@/lib/amountRegister';
 import { REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType } from '@/domain/categories';
@@ -96,12 +96,7 @@ const remainderPill = (remainder: number) =>
 
 let entryCounter = 0;
 const newKey = () => `pc${entryCounter++}`;
-const toText = (cents: number) => (cents / 100).toFixed(2).replace('.', ',');
 const toPctText = (pct: number) => String(pct).replace('.', ',');
-const parsePct = (text: string): number => {
-  const n = Number.parseFloat(text.replace(',', '.'));
-  return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
-};
 
 // one entry collapses to a plain category; several keep the spread, largest entry as compat shadow; a spread clears the
 // part-level link (#228); settled `reimbursed` entries always re-attach, only the reimbursement link removes them
@@ -172,7 +167,7 @@ const seedEntries = (subject: CatsSubject, pctMode: boolean): CatEntry[] => {
   return base.map((entry) => ({
     key: newKey(),
     catId: entry.catId,
-    amount: pctMode && entry.pct !== undefined ? toPctText(entry.pct) : toText(entry.amountCents),
+    amount: pctMode && entry.pct !== undefined ? toPctText(entry.pct) : centsToInput(entry.amountCents),
     ...(single ? { linkedAccountId: subject.linkedAccountId, transferPeerId: subject.transferPeerId } : {}),
   }));
 };
@@ -337,7 +332,7 @@ export function CatsSheet({
       setEntries((rows) => {
         const pctSplits = rows.map((row) => ({ catId: row.catId, amountCents: 0, pct: parsePct(row.amount) }));
         const resolved = resolveSplitsFor(refCents, pctSplits);
-        return rows.map((row, i) => ({ ...row, amount: toText(Math.abs(resolved[i]?.amountCents ?? 0)) }));
+        return rows.map((row, i) => ({ ...row, amount: centsToInput(Math.abs(resolved[i]?.amountCents ?? 0)) }));
       });
     }
   };
@@ -383,7 +378,7 @@ export function CatsSheet({
       const others = values.reduce((sum, v, i) => (i === target ? sum : sum + v), 0);
       const open = Math.max(0, (mode === 'pct' ? 100 : refCents) - others);
       return rows.map((row, i) =>
-        i === target ? { ...row, amount: mode === 'pct' ? toPctText(open) : toText(open) } : row,
+        i === target ? { ...row, amount: mode === 'pct' ? toPctText(open) : centsToInput(open) } : row,
       );
     });
   };
@@ -394,7 +389,7 @@ export function CatsSheet({
       {
         key: newKey(),
         catId: UNCATEGORIZED_ID,
-        amount: mode === 'pct' ? toPctText(Math.max(remainder, 0)) : toText(Math.max(remainder, 0)),
+        amount: mode === 'pct' ? toPctText(Math.max(remainder, 0)) : centsToInput(Math.max(remainder, 0)),
       },
     ]);
   const removeEntry = (index: number) => setEntries((rows) => rows.filter((_, i) => i !== index));
@@ -482,7 +477,7 @@ export function CatsSheet({
                 <Icon name="lock-outline" size={13} color="var(--m-ink-4)" />
               </div>
               <div className="m-num flex h-11 w-24 items-center justify-end rounded-input border border-line bg-bg-2 px-3 text-right text-[14px] text-ink-3">
-                {toText(entry.amountCents)}
+                {centsToInput(entry.amountCents)}
               </div>
             </div>
           ))}

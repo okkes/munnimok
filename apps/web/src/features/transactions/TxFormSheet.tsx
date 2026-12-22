@@ -25,7 +25,7 @@ import { setSpaceAddAccountIntent } from '@/features/spaces/spaceAccountsHandoff
 import { applyHistoryMove } from '@/application/historyStart';
 import { catName, catParts, useCategories } from '@/features/categories/useCategories';
 import { localToday, useRecurrings } from '@/application/recurring';
-import { fmtCents, parseCents } from '@/lib/money';
+import { centsToInput, fmtCents, parseCents } from '@/lib/money';
 import { loanOwedOf, wouldOverpayCents } from '@/application/loanBalance';
 import { moveStoredBalance } from '@/application/storedBalance';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
@@ -168,7 +168,7 @@ function initialFormState(tx: TransactionRow | undefined, prefill?: TxFormSheetP
     };
   }
   return {
-    amount: (Math.abs(tx.amountCents) / 100).toFixed(2).replace('.', ','),
+    amount: centsToInput(Math.abs(tx.amountCents)),
     isExpense: tx.amountCents < 0,
     merchant: tx.merchant,
     date: tx.date,

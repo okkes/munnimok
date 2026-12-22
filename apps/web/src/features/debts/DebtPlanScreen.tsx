@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { parseCents } from '@/lib/money';
 import type { ReactNode } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@/db/useQuery';
@@ -132,8 +133,8 @@ const CADENCE_COPY: Record<RecurringEvery, { one: TranslationKey; many: Translat
 };
 
 const parseEuros = (text: string): number => {
-  const n = Number.parseFloat(text.replace(',', '.'));
-  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : 0;
+  const cents = parseCents(text);
+  return cents !== null && cents >= 0 ? cents : 0;
 };
 const eurosText = (amount: number): string => (amount ? String(Math.round(amount / 100)) : '');
 

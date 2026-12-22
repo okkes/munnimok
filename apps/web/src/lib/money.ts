@@ -2,20 +2,67 @@ import type { Lang } from '@/i18n';
 
 const LOCALE: Record<Lang, string> = { en: 'en-IE', nl: 'nl-NL', tr: 'tr-TR' };
 
-export function parseCents(input: string): number | null {
-  let s = input.trim();
-  if (!s) return null;
-  if (s.includes(',')) s = s.replaceAll('.', '').replace(',', '.');
-  const value = Number(s);
-  return Number.isFinite(value) ? Math.round(value * 100) : null;
+/** "1", "234", "567" is 1234567; null unless every group after the first has three digits */
+const ungrouped = (groups: readonly string[]): string | null =>
+  /^\d{1,3}$/.test(groups[0]) && groups.slice(1).every((group) => /^\d{3}$/.test(group)) ? groups.join('') : null;
+
+/** The digits of a typed amount, whichever language wrote it; null when it is no number.
+ *  Both marks: the last one is the decimal mark, the other groups thousands. One mark: it groups thousands when it
+ *  repeats, or stands before exactly three digits after one to three that do not start with 0 ("1.234" and "1,234" are
+ *  both 1234: an amount has no third decimal); otherwise it is the decimal mark. */
+function typedDigits(token: string): { whole: string; decimals: string } | null {
+  if (!/^[\d.,]*\d[\d.,]*$/.test(token)) return null;
+  const point = token.lastIndexOf('.');
+  const comma = token.lastIndexOf(',');
+  if (point >= 0 && comma >= 0) {
+    const decimal = point > comma ? '.' : ',';
+    const pieces = token.split(decimal);
+    if (pieces.length !== 2) return null;
+    const whole = ungrouped(pieces[0].split(decimal === '.' ? ',' : '.'));
+    return whole === null ? null : { whole, decimals: pieces[1] };
+  }
+  const pieces = token.split(point >= 0 ? '.' : ',');
+  if (pieces.length > 2) {
+    const whole = ungrouped(pieces);
+    return whole === null ? null : { whole, decimals: '' };
+  }
+  const [whole, decimals = ''] = pieces;
+  return decimals.length === 3 && /^[1-9]\d{0,2}$/.test(whole) ? { whole: whole + decimals, decimals: '' } : { whole, decimals };
 }
 
-// recursive-descent, never eval; with a comma present dots are thousand separators; null when not an expression or /0
+export function parseCents(input: string): number | null {
+  const s = input.trim();
+  const digits = typedDigits(s.startsWith('-') || s.startsWith('+') ? s.slice(1) : s);
+  if (!digits) return null;
+  // from the digits themselves, half a cent up: as a float, 0.285 times 100 is just under 28.5
+  const cents = Number(digits.whole || '0') * 100 + Number(digits.decimals.slice(0, 2).padEnd(2, '0')) + (digits.decimals.charAt(2) >= '5' ? 1 : 0);
+  if (!Number.isSafeInteger(cents)) return null;
+  return s.startsWith('-') ? -cents : cents;
+}
+
+/** a typed rate, percentage or quantity: one comma or point is the decimal mark (a third decimal is real here, so no
+ *  mark groups thousands); null for anything else, text after the number included */
+export function parseDecimal(input: string): number | null {
+  const s = input.trim();
+  if (!/^[-+]?(\d+[.,]?\d*|[.,]\d+)$/.test(s)) return null;
+  const value = Number(s.replace(',', '.'));
+  return Number.isFinite(value) ? value : null;
+}
+
+/** a typed share in percent, to two decimals; 0 for what is no number */
+export function parsePct(input: string): number {
+  const value = parseDecimal(input);
+  return value === null ? 0 : Math.round(value * 100) / 100;
+}
+
+/** cents as the text of an amount field: two decimals, no grouping, so parseCents reads it back whatever the mark */
+export const centsToInput = (cents: number, mark: ',' | '.' = ','): string => (cents / 100).toFixed(2).replace('.', mark);
+
+// recursive-descent, never eval; every number in it is read as an amount field reads one; null when not an expression or /0
 export function evalAmountCents(input: string): number | null {
-  let s = input.trim();
+  const s = input.trim();
   if (!s) return null;
-  if (s.includes(',')) s = s.replaceAll('.', '').replace(',', '.');
-  if (!/^[\d.+\-*/() ]+$/.test(s)) return null;
+  if (!/^[\d.,+\-*/() ]+$/.test(s)) return null;
   let pos = 0;
   const peek = () => s[pos];
   const eat = () => s[pos++];
@@ -38,11 +85,11 @@ export function evalAmountCents(input: string): number | null {
       return -parsePrimary();
     }
     const start = pos;
-    while (/[\d.]/.test(s[pos] ?? '')) pos++;
+    while (/[\d.,]/.test(s[pos] ?? '')) pos++;
     if (pos === start) throw new Error('number expected');
-    const value = Number(s.slice(start, pos));
-    if (!Number.isFinite(value)) throw new Error('bad number');
-    return value;
+    const digits = typedDigits(s.slice(start, pos));
+    if (!digits) throw new Error('bad number');
+    return Number(`${digits.whole || '0'}.${digits.decimals || '0'}`);
   };
   const parseProduct = (): number => {
     let value = parsePrimary();

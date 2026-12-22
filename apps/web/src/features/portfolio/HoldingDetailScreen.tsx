@@ -7,7 +7,7 @@ import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useQuery } from '@/db/useQuery';
 import type { HoldingRow, LotRow } from '@/db/types';
-import { fmtCents, parseCents } from '@/lib/money';
+import { fmtCents, parseCents, parseDecimal } from '@/lib/money';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { MASK } from '@/features/privacy/sensitive';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -60,7 +60,7 @@ export function HoldingDetailScreen() {
   const fmtDate =(iso: string) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
 
   const saveLot = async () => {
-    const quantity = Number.parseFloat(qty.replace(',', '.'));
+    const quantity = parseDecimal(qty) ?? Number.NaN;
     const priceCents = parseCents(unitPrice);
     if (priceCents === null || priceCents <= 0) return;
     const isTrade = kind === 'buy' || kind === 'sell';

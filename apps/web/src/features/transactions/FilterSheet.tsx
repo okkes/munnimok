@@ -6,7 +6,7 @@ import { institutionLogoUrl } from '@/features/accounts/useInstitutionLogos';
 import { typeDef } from '@/features/accounts/accountTypes';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import { useLang } from '@/i18n';
-import { parseCents } from '@/lib/money';
+import { centsToInput, parseCents } from '@/lib/money';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
@@ -88,7 +88,7 @@ function AccountChips({
   );
 }
 
-const centsText = (cents: number | undefined): string => (cents === undefined ? '' : (cents / 100).toFixed(2));
+const centsText = (cents: number | undefined): string => (cents === undefined ? '' : centsToInput(cents, '.'));
 
 // applies to the amount's SIZE so a €50 purchase and a €50 refund both match;
 // boxes keep half-typed text, a reset from outside empties them

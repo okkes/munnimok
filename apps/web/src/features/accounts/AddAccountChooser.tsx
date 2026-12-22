@@ -13,7 +13,7 @@ import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { logActivity } from '@/application/activity';
 import { isPristineLoan } from '@/application/loanBalance';
 import { CURRENCIES } from '@/domain/countries';
-import { evalAmountCents, parseCents } from '@/lib/money';
+import { centsToInput, evalAmountCents, parseCents, parseDecimal } from '@/lib/money';
 import type { AccountRow, AccountType, RecurringEvery } from '@/db/types';
 import { ACCOUNT_TYPES, isLiability, manualBalanceDate, typeDef } from './accountTypes';
 import { Button } from '@/ui/Button';
@@ -43,7 +43,7 @@ export const setChooserLoanPrefill = (next: ChooserLoanPrefill | null): void => 
   stagedLoanPrefill = next;
 };
 
-const prefillPaymentText = (cents: number | undefined): string => (cents ? (cents / 100).toFixed(2) : '');
+const prefillPaymentText = (cents: number | undefined): string => (cents ? centsToInput(cents, '.') : '');
 const prefillPayDayText = (day: number | undefined): string => (day ? String(day) : '');
 
 // #683: a liability's form has many fields: it stands close to the top edge, the short steps before it do not
@@ -161,7 +161,7 @@ export function AddAccountChooser({
   const evalField = (raw: string, set: (next: string) => void) => {
     if (!/[+*/]|.-/.test(raw)) return; // plain numbers pass through
     const cents = evalAmountCents(raw);
-    if (cents !== null) set((cents / 100).toFixed(2));
+    if (cents !== null) set(centsToInput(cents, '.'));
   };
 
   // a loan/mortgage tracks what is owed: its current value is required, no zero default
@@ -188,7 +188,7 @@ export function AddAccountChooser({
   /** the debt story a liability account carries; blank fields stay off the row */
   const liabilityFields = (): Partial<AccountRow> => {
     const originalCents = parseCents(original);
-    const aprNumber = Number.parseFloat(apr.replace(',', '.'));
+    const aprNumber = parseDecimal(apr) ?? Number.NaN;
     return {
       ...(iban.trim() ? { iban: iban.trim() } : {}),
       ...(originalCents && originalCents > 0 ? { originalCents } : {}),

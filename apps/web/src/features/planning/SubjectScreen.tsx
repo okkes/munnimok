@@ -10,7 +10,7 @@ import { canSkipPeriod, coverCandidates, paceOf, paceOffers, planBarParts, sameO
 import { useData } from '@/app/data';
 import { catName } from '@/features/categories/useCategories';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
-import { parseCents } from '@/lib/money';
+import { centsToInput, parseCents } from '@/lib/money';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Collapse } from '@/ui/Collapse';
@@ -54,7 +54,7 @@ function useOpenSource() {
   };
 }
 
-const centsText = (cents: number | null): string => (cents === null ? '' : (cents / 100).toFixed(2));
+const centsText = (cents: number | null): string => (cents === null ? '' : centsToInput(cents, '.'));
 
 /** the sign a currency is written with ("€"); its code where the locale knows none */
 function currencySign(currency: string, locale: string): string {

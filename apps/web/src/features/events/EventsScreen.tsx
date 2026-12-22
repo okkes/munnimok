@@ -19,7 +19,7 @@ import type { ImageFocus } from '@/lib/imageFocus';
 import { ImageFocusFrame } from '@/ui/ImageFocusFrame';
 import { downscaleImage, ownPicture } from '@/lib/image';
 import { usePictureSource } from '@/ui/PictureSource';
-import { parseCents } from '@/lib/money';
+import { centsToInput, parseCents } from '@/lib/money';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { HelpButton } from '@/features/help/HelpButton';
 import { IntroCard } from '@/features/help/IntroCard';
@@ -132,7 +132,7 @@ export function EventFormSheet({
     setFocus(editing?.pictureFocus ?? null);
     setFrom(editing?.from ?? '');
     setTo(editing?.to ?? '');
-    setEstimate(editing?.budgetCents ? (editing.budgetCents / 100).toFixed(2) : '');
+    setEstimate(editing?.budgetCents ? centsToInput(editing.budgetCents, '.') : '');
     setNote(editing?.note ?? '');
     setConfirmDelete(false);
     setAttempted(false);
@@ -189,7 +189,7 @@ export function EventFormSheet({
     (name !== (editing?.name ?? '') ||
       from !== (editing?.from ?? '') ||
       to !== (editing?.to ?? '') ||
-      estimate !== (editing?.budgetCents ? (editing.budgetCents / 100).toFixed(2) : '') ||
+      estimate !== (editing?.budgetCents ? centsToInput(editing.budgetCents, '.') : '') ||
       note !== (editing?.note ?? ''));
 
   return (
