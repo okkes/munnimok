@@ -415,8 +415,8 @@ public sealed record InterestPeriod
 // one record for the whole position, not per component: eight records would invent eight debts, seven usually zero
 public sealed record StudentDebt : NormalizedRecord
 {
-    // DUO publishes components and no total (its portal sums in the browser from a dossier this connector refuses to fetch);
-    // what is owed as a plain amount above zero, the consumer signs it
+    // DUO publishes components and no total (its portal sums in the browser from a dossier this connector refuses to fetch).
+    // What is owed is a plain amount above zero: the consumer signs it
     public required Money Total { get; init; }
 
     // true when Total is the connector's own sum of Components; a summed total cannot be reconciled against its own lines
