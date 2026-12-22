@@ -72,8 +72,8 @@ const kinds = (writes: ReturnType<typeof planFollow>) => writes.map(kindOf);
 
 describe('units: what can be attached', () => {
   it('an unsplit payment is one unit of its whole amount; a split payment is its parts, numbered among the parts of the same amount', () => {
-    expect(unitsOf({ amountCents: -10_000, eventId: E })).toEqual([{ key: '10000#0', absCents: 10_000, eventId: E }]);
-    const split = { amountCents: -10_000, eventId: '', splits: [
+    expect(unitsOf({ currency: 'EUR', amountCents: -10_000, eventId: E })).toEqual([{ key: '10000#0', absCents: 10_000, eventId: E }]);
+    const split = { currency: 'EUR', amountCents: -10_000, eventId: '', splits: [
       { id: 'a', catId: 'restaurants', amountCents: 3_000, eventId: E },
       { id: 'b', catId: 'groceries', amountCents: 4_000 },
       { id: 'c', catId: 'transport', amountCents: 3_000 },
@@ -87,9 +87,9 @@ describe('units: what can be attached', () => {
   });
 
   it('attaching and detaching write only the unit: a part its own event, an unsplit payment its event or none', () => {
-    expect(withUnitEvent({ amountCents: -10_000 }, '10000#0', E)).toEqual({ eventId: E });
-    expect(withUnitEvent({ amountCents: -10_000, eventId: E }, '10000#0', null)).toEqual({ eventId: '' });
-    const split = { amountCents: -10_000, splits: [{ id: 'a', catId: 'restaurants', amountCents: 6_000 }, { id: 'b', catId: 'groceries', amountCents: 4_000, eventId: E }] };
+    expect(withUnitEvent({ currency: 'EUR', amountCents: -10_000 }, '10000#0', E)).toEqual({ eventId: E });
+    expect(withUnitEvent({ currency: 'EUR', amountCents: -10_000, eventId: E }, '10000#0', null)).toEqual({ eventId: '' });
+    const split = { currency: 'EUR', amountCents: -10_000, splits: [{ id: 'a', catId: 'restaurants', amountCents: 6_000 }, { id: 'b', catId: 'groceries', amountCents: 4_000, eventId: E }] };
     expect(withUnitEvent(split, '6000#0', E).splits?.map((part) => part.eventId)).toEqual([E, E]);
     expect(withUnitEvent(split, '4000#0', null).splits?.map((part) => part.eventId)).toEqual([undefined, undefined]);
     // a part that takes the payment's event says "none" of its own
@@ -102,9 +102,9 @@ describe('units: what can be attached', () => {
 
   it('the units a space holds in an event', () => {
     const txs = [
-      { id: 't1', deleted: 0 as const, amountCents: -500, eventId: E },
-      { id: 't2', deleted: 0 as const, amountCents: -500, eventId: 'other' },
-      { id: 't3', deleted: 1 as const, amountCents: -500, eventId: E },
+      { id: 't1', deleted: 0 as const, currency: 'EUR', amountCents: -500, eventId: E },
+      { id: 't2', deleted: 0 as const, currency: 'EUR', amountCents: -500, eventId: 'other' },
+      { id: 't3', deleted: 1 as const, currency: 'EUR', amountCents: -500, eventId: E },
     ];
     expect([...unitRefsIn(txs, E)]).toEqual(['t1|500#0']);
   });

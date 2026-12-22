@@ -26,8 +26,9 @@ export interface Unit {
   partIndex?: number;
 }
 
-// the currency decides the keys of a currency without two decimals; a source that names none is read as two decimals
-type UnitSource = Pick<TransactionRow, 'amountCents' | 'eventId' | 'splits'> & Partial<Pick<TransactionRow, 'currency'>>;
+// the currency decides the keys of a currency without two decimals, so a source always says it: left out, a yen or
+// dinar payment's units get keys no claim of theirs has
+type UnitSource = Pick<TransactionRow, 'amountCents' | 'eventId' | 'splits'> & { currency: string | undefined };
 
 // the parts a person picks: a settled slice is never attached on its own
 const pickableParts = (tx: Pick<TransactionRow, 'splits'>): { part: TxSplit; index: number }[] =>
@@ -98,7 +99,7 @@ export const withUnitEvent = (tx: UnitSource, key: string, eventId: string | nul
 /** the stored fields that take every unit of a payment out of one event; null when none is in it */
 export function withoutEvent(row: Pick<TransactionRow, 'eventId' | 'splits'>, eventId: string): UnitFields | null {
   // the units are picked by their event, not their key: an overlay that knows no amount names them alike
-  const source = { amountCents: 0, ...row };
+  const source = { amountCents: 0, currency: undefined, ...row };
   const changes = new Map(unitsOf(source).filter((unit) => unit.eventId === eventId).map((unit) => [unit.key, null]));
   return changes.size === 0 ? null : withUnitEvents(source, changes);
 }

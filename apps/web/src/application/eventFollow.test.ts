@@ -336,6 +336,19 @@ describe('the spaces of a shared event follow each other', () => {
     expect((await claimOf(d, FAMILY))?.deleted).toBe(1);
   });
 
+  it.each([
+    ['no decimals', { amountCents: -1_234, currency: 'JPY' }, '123400#0'],
+    ['three decimals', { amountCents: -1_234, currency: 'KWD' }, '123#0'],
+  ])('attached from a screen, a payment in a currency with %s moves under its key in hundredths', async (_, payment, key) => {
+    const d = await device([HOME, FAMILY], { payment });
+    const tx = (await visibleTransactions(d.store, HOME)).find((row) => row.id === BOAT)!;
+    tick();
+    expect(await setUnitEvent(d.repo, tx, key, E)).toBe(1);
+    expect((await meta(d, HOME))?.eventId).toBe(E);
+    expect(await claimOf(d, HOME, key)).toMatchObject({ deleted: 0, key, absCents: 1_234 });
+    expect((await meta(d, FAMILY))?.eventId).toBe(E);
+  });
+
   it('moved to another event in one space, the payment stays in the shared event of the other space', async () => {
     const d = await device([HOME, FAMILY]);
     await saveEvent(d.repo, HOME, 'ev-other', { name: 'Birthday' });
