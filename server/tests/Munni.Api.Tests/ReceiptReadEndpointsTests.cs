@@ -511,6 +511,33 @@ public class ReceiptReadEndpointsTests
         Assert.Equal("homeGoods", Read(toy, Bag(25, kind: "fee")).Lines[1].Key);
     }
 
+    /// <summary>The line between a cheap and a dear bag is two of the receipt's own currency, in its own minor units.</summary>
+    [Theory]
+    [InlineData("JPY", 1, 2)]
+    [InlineData("EUR", 199, 200)]
+    [InlineData("KWD", 1999, 2000)]
+    public void A_carrier_bag_is_cheap_or_dear_by_the_receipts_own_currency(string currency, int cheap, int dear)
+    {
+        static string BagKey(string currency, int bag) => ReceiptReadCheck.Normalize(
+            new ReadReceipt("Shop", "2026-11-12", currency, null, [Product("Bouwset kasteel", 4999, "hobby"), Bag(bag)]), Catalog)!.Lines[1].Key!;
+
+        Assert.Equal("entertainmentOther", BagKey(currency, cheap));
+        Assert.Equal("homeGoods", BagKey(currency, dear));
+    }
+
+    /// <summary>A unit price the receipt leaves out is the line's total per unit, in the receipt's own minor units.</summary>
+    [Theory]
+    [InlineData("JPY", 1000, 3, 333)]
+    [InlineData("EUR", 1000, 3, 333)]
+    [InlineData("KWD", 1000, 0.8, 1250)]
+    public void A_unit_price_left_out_is_the_total_per_unit_in_minor_units(string currency, int total, decimal quantity, int unit)
+    {
+        var read = ReceiptReadCheck.Normalize(
+            new ReadReceipt("Shop", "2026-11-12", currency, null, [new ReadLine("Made-up rice", quantity, null, total, "item", "category", "hobby")]), Catalog)!;
+
+        Assert.Equal(unit, Assert.Single(read.Lines).UnitCents);
+    }
+
     /// <summary>The app gets the bag's final category and nothing that says it was a bag.</summary>
     [Fact]
     public async Task A_read_carrier_bag_reaches_the_app_as_its_final_category_only()

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Munni.Currency;
 
 namespace Munni.Api.Shopping;
 
@@ -83,14 +84,15 @@ public sealed record BagLine(int Line, bool Product, bool Bag, int TotalCents, d
 /// photo and for a stored receipt: a cheap bag is part of what the purchase is mostly about, a dear one a product
 public static class CarrierBags
 {
-    /// <summary>Per bag, in minor units: the same number in every currency.</summary>
-    public const int ProductFrom = 200;
+    /// <summary>Per bag: two of the receipt's own currency, in its minor units.</summary>
+    public static long ProductFrom(string? currency) => CurrencyMinorUnits.ToMinor(2m, currency);
 
     /// <summary>The Other key each bag below <see cref="ProductFrom"/> takes: that of the main most of the receipt's
     /// money is in. Nothing when no other product has a category or that main has no Other: the reader's answer stays.</summary>
-    public static Dictionary<int, string> Moved(IReadOnlyList<BagLine> lines, ReaderCatalog catalog)
+    public static Dictionary<int, string> Moved(IReadOnlyList<BagLine> lines, ReaderCatalog catalog, string? currency)
     {
-        var cheap = lines.Where(l => l.Product && l.Bag && PerBag(l) < ProductFrom).Select(l => l.Line).ToList();
+        var dear = ProductFrom(currency);
+        var cheap = lines.Where(l => l.Product && l.Bag && PerBag(l) < dear).Select(l => l.Line).ToList();
         if (cheap.Count == 0 || MainOfMoney(lines, catalog) is not { } main || catalog.OtherOf(main) is not { } other) return [];
         return cheap.ToDictionary(line => line, _ => other);
     }
@@ -162,11 +164,12 @@ public static class ReceiptReadCheck
         var bags = kept.Select((entry, place) => new BagLine(
             place, entry.Line is { Kind: Item, TotalCents: > 0 }, entry.Read.Bag, entry.Line.TotalCents, entry.Line.Quantity,
             entry.Read.UnitCents is > 0 ? entry.Read.UnitCents : null, entry.Line.Result == Cat ? entry.Line.Key : null)).ToList();
-        foreach (var (place, other) in CarrierBags.Moved(bags, catalog)) lines[place] = lines[place] with { Result = Cat, Key = other };
+        var currency = Currency(read.Currency);
+        foreach (var (place, other) in CarrierBags.Moved(bags, catalog, currency)) lines[place] = lines[place] with { Result = Cat, Key = other };
         var sum = lines.Sum(l => l.TotalCents);
         // a receipt without a printed total is worth what its lines are
         var total = read.TotalCents is { } printed and > 0 ? printed : sum;
-        return new ReceiptReadResult(Text(read.Merchant, 80), Day(read.Date), Currency(read.Currency), total, lines, sum == total, Clock(read.Time), Number(read.Number), catalog.Version);
+        return new ReceiptReadResult(Text(read.Merchant, 80), Day(read.Date), currency, total, lines, sum == total, Clock(read.Time), Number(read.Number), catalog.Version);
     }
 
     private static ReceiptLine Related(ReceiptLine line, int place, ReadRelation? said, Dictionary<int, int> places, List<(ReceiptLine Line, ReadLine Read)> kept)
@@ -234,7 +237,7 @@ public static class ReceiptReadCheck
         }
         var extra = answer.Count(a => a.Line is not { } line || !wanted.Contains(line));
         var counts = new AnswerCounts(asked.Count, results.Count(r => r.Result != Failed), missing, duplicate, invalid, extra);
-        var moved = CarrierBags.Moved(BagLines(receipt, results, bags, catalog), catalog);
+        var moved = CarrierBags.Moved(BagLines(receipt, results, bags, catalog), catalog, receipt.Currency);
         return new CheckedAnswers(results.Select(r => moved.TryGetValue(r.Line, out var other) ? r with { Result = Cat, Key = other } : r).ToList(), counts, bags);
     }
 
