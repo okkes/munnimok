@@ -156,18 +156,22 @@ public static class FeedDeletion
             var space = await db.Spaces.FindAsync(spaceId);
             if (space is null) continue;
             var counter = 0;
-            var ops = new List<SyncOpDto>
+            var ops = new List<SyncOpDto>();
+            var targets = new List<(string Entity, string EntityId)> { ("accountLink", ImportIds.AccountLinkId(spaceId, feedSpaceId)) };
+            targets.AddRange((txIds ?? []).Select(txId => ("txMeta", ImportIds.TxMetaId(spaceId, txId))));
+            foreach (var (entity, entityId) in targets)
             {
-                DeleteOp(spaceId, "accountLink", ImportIds.AccountLinkId(spaceId, feedSpaceId), counter++),
-            };
-            foreach (var txId in txIds ?? [])
-                ops.Add(DeleteOp(spaceId, "txMeta", ImportIds.TxMetaId(spaceId, txId), counter++));
+                var row = await db.EntityRows.FindAsync(spaceId, entity, entityId);
+                if (row is { Deleted: true }) continue;
+                ops.Add(DeleteOp(spaceId, entity, entityId, row?.FieldVersionsJson, counter++));
+            }
             await writer.ApplyAsync(space, null, ops);
         }
     }
 
-    private static SyncOpDto DeleteOp(string spaceId, string entity, string entityId, int counter) => new(
-        ImportIds.OpId($"feeddel:{spaceId}:{entityId}"),
+    // the row's stamps name the event: the same row shown again and deleted again is a second deletion, not the first
+    private static SyncOpDto DeleteOp(string spaceId, string entity, string entityId, string? versions, int counter) => new(
+        ImportIds.OpId(versions is null ? $"feeddel:{spaceId}:{entityId}" : $"feeddel:{spaceId}:{entityId}:{versions}"),
         spaceId,
         entity,
         entityId,

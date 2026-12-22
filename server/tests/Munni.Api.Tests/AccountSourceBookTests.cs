@@ -452,4 +452,32 @@ public class AccountSourceBookTests
         Assert.Equal("2026-02-16", switched.GetProperty("countsFrom").GetString());
         Assert.Equal("gocardless", row.GetProperty("provider").GetString());
     }
+
+    [Fact]
+    public async Task A_view_that_returns_to_an_earlier_one_is_written_again_and_an_unchanged_one_is_not()
+    {
+        using var db = Db();
+        var (lead, other) = (Guid.NewGuid(), Guid.NewGuid());
+        await AccountSourceBook.RecordFetchAsync(db, Fetch(lead, "enablebanking", "conn-lead", null), Monday, default);
+        await AccountSourceBook.RecordFetchAsync(db, Fetch(other, "gocardless", "conn-other", null), Monday, default);
+        await AccountSourceBook.RecordFileAsync(db, Feed, Account, lead, Monday, default);
+        db.Spaces.Add(new Space { Id = Feed });
+        db.EntityRows.Add(new EntityRow { SpaceId = Feed, Entity = "account", EntityId = Account, DataJson = "{}", FieldVersionsJson = "{}" });
+        await db.SaveChangesAsync();
+        var both = await SourcesAsync(db);
+        var leadOnly = both.Where(s => s.UserId == lead).ToList();
+
+        Assert.True(await AccountSourceView.WriteAsync(db, Feed, Account, both, default));
+        await db.SaveChangesAsync();
+        Assert.False(await AccountSourceView.WriteAsync(db, Feed, Account, both, default));
+        await db.SaveChangesAsync();
+        Assert.True(await AccountSourceView.WriteAsync(db, Feed, Account, leadOnly, default));
+        await db.SaveChangesAsync();
+        Assert.True(await AccountSourceView.WriteAsync(db, Feed, Account, both, default));
+        await db.SaveChangesAsync();
+
+        var row = JsonDocument.Parse((await db.EntityRows.SingleAsync(r => r.SpaceId == Feed && r.EntityId == Account)).DataJson).RootElement;
+        Assert.Equal(2, row.GetProperty(AccountSourceView.SourcesField).GetArrayLength());
+        Assert.Equal(3, await db.SyncOps.CountAsync(o => o.SpaceId == Feed));
+    }
 }
