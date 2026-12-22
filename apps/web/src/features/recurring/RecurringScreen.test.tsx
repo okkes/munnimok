@@ -730,6 +730,27 @@ describe('RecurringScreen editing (demo identity)', () => {
     expect(screen.queryByTestId('recurring-luxury-line')).toBeNull();
   }, 20_000);
 
+  it('the luxury line says a year by each cost’s own rhythm, not twelve of this period', async () => {
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+
+    fireEvent.click(screen.getByTestId('recurring-add'));
+    fireEvent.change(await screen.findByTestId('recform-name'), { target: { value: 'Flowers' } });
+    fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: '10' } });
+    fireEvent.click(screen.getByTestId('recform-luxury'));
+    fireEvent.click(screen.getByTestId('recform-every-custom'));
+    fireEvent.change(await screen.findByTestId('recform-everyn'), { target: { value: '2' } });
+    fireEvent.blur(screen.getByTestId('recform-everyn'));
+    fireEvent.change(screen.getByTestId('recform-every-unit'), { target: { value: 'week' } });
+    fireEvent.change(screen.getByTestId('recform-firstdue'), { target: { value: iso(new Date()) } });
+    await waitFor(() => expect(screen.queryByTestId('recform-save-blocker')).toBeNull());
+    fireEvent.click(screen.getByTestId('recform-save'));
+
+    await screen.findByText('Flowers', {}, { timeout: 5000 });
+    // every two weeks is about 26 times a year, whatever the month in view holds
+    await waitFor(() => expect(screen.getByTestId('recurring-luxury-line').textContent).toContain('260.70 a year'));
+  }, 15_000);
+
   it('custom cadence: every 2 weeks needs an anchor date and shows its rhythm', async () => {
     renderApp('/recurring');
     await screen.findByTestId('screen-recurring');

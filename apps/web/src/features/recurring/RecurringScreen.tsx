@@ -11,7 +11,7 @@ import { useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransactions } f
 import { localToday, useDismissedKeys, useRecurringOps, useRecurrings } from '@/application/recurring';
 import { computeRange, summarize } from '@/domain/recurring';
 import type { RecurringComputed } from '@/domain/recurring';
-import { detectPriceChange, priceUpdateWaits, yearlyCents } from '@/domain/recurringPrice';
+import { detectPriceChange, luxuryYearlyCents, priceUpdateWaits, yearlyCents } from '@/domain/recurringPrice';
 import { detectRecurring } from '@/domain/detectRecurring';
 import type { RecurringRow } from '@/db/types';
 import { looksLikeDebtCreditor } from '@/domain/detectDebts';
@@ -321,7 +321,7 @@ export function RecurringScreen() {
               </Pill>
               {t('recurring.luxuryNote', {
                 period: money(summary.luxuryCents),
-                year: money(view === 'year' || view === 'nextyear' ? summary.luxuryCents : summary.luxuryCents * 12),
+                year: money(view === 'year' || view === 'nextyear' ? summary.luxuryCents : luxuryYearlyCents(computed.filter((c) => c.rec.active === 1).map((c) => c.rec))),
               })}
             </div>
           )}

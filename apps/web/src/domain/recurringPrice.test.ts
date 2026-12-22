@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectPriceChange, priceChangeTold, priceUpdateWaits, yearlyCents, yearlyDeltaCents } from './recurringPrice';
+import { detectPriceChange, luxuryYearlyCents, priceChangeTold, priceUpdateWaits, yearlyCents, yearlyDeltaCents } from './recurringPrice';
 
 const charge = (date: string, cents: number) => ({ date, amountCents: -cents });
 
@@ -96,6 +96,15 @@ describe('yearly math', () => {
     expect(yearlyCents({ amountCents: 1000, every: 'month', everyN: 3 })).toBe(4000);
     // weekly ≈ 52.14 charges a year
     expect(yearlyCents({ amountCents: 1000, every: 'week' })).toBe(52140);
+  });
+
+  it('adds up a year of the luxury costs alone, each one once', () => {
+    const weekly = { id: 'a', amountCents: 1000, every: 'week' as const, luxury: 1 as const };
+    const monthly = { id: 'b', amountCents: 999, every: 'month' as const, luxury: 1 as const };
+    const rent = { id: 'c', amountCents: 80_000, every: 'month' as const, luxury: 0 as const };
+    expect(luxuryYearlyCents([weekly, monthly, rent, weekly])).toBe(52140 + 11988);
+    expect(luxuryYearlyCents([rent])).toBe(0);
+    expect(luxuryYearlyCents([])).toBe(0);
   });
 
   it('expresses a change as yearly impact', () => {

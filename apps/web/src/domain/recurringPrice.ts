@@ -55,6 +55,13 @@ export const priceChangeTold = (rec: Pick<RecurringRow, 'amountCents'>, change: 
 export const yearlyCents = (rec: Pick<RecurringRow, 'amountCents' | 'every' | 'everyN'>): number =>
   Math.round((rec.amountCents * 12) / cycleMonths(rec));
 
+/** a year of the luxury costs among these, each by its own rhythm and counted once: a period in view is not always
+ *  a month, so twelve of it is no year */
+export function luxuryYearlyCents(recs: readonly Pick<RecurringRow, 'id' | 'amountCents' | 'every' | 'everyN' | 'luxury'>[]): number {
+  const once = new Map(recs.filter((rec) => rec.luxury === 1).map((rec) => [rec.id, rec]));
+  return [...once.values()].reduce((sum, rec) => sum + yearlyCents(rec), 0);
+}
+
 /** a sustained change expressed as yearly impact (positive = pricier) */
 export const yearlyDeltaCents = (
   rec: Pick<RecurringRow, 'every' | 'everyN'>,
