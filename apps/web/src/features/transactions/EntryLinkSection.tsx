@@ -11,6 +11,7 @@ import type { TransactionRow } from '@/db/types';
 import { useQuery } from '@/db/useQuery';
 import { canCountInBalance, isEntry, linkCandidates } from '@/domain/entryMatch';
 import { isIngCardRow } from '@/domain/rowMatch';
+import { reportError } from '@/lib/report';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
@@ -125,10 +126,14 @@ export function EntryLinkSection({ tx, account, readOnly }: Readonly<{ tx: Space
       const entry = await storedEntry();
       if (!entry) return;
       setPicking(false);
-      // picking another first hands the story back, so it moves on to the new row whole
-      if (entry.bankTxId) await unlinkEntry(repo, spaceId, entry, await bankRefOf(entry.bankTxId));
-      const fresh = (await store.get('transaction', entry.id)) ?? entry;
-      await linkEntry(store, repo, spaceId, fresh, target, false);
+      const current = entry.bankTxId ? await bankRefOf(entry.bankTxId) : undefined;
+      // picking another first hands the story back, so it moves on to the new row whole; one set, so a pick cut short
+      // leaves the old link standing
+      await repo.atomic(async (set) => {
+        if (entry.bankTxId) await unlinkEntry(set, spaceId, entry, current);
+        const fresh = (await set.store.get('transaction', entry.id)) ?? entry;
+        await linkEntry(set.store, set, spaceId, fresh, target, false);
+      });
       void logActivity(store, repo, spaceId, 'entryLink', entry.titleOverride || entry.merchant);
       // the entry is behind the bank's row from here on: that row is the page to be on
       if (target.raw.id !== tx.id) void navigate({ to: '/transactions/$txId', params: { txId: target.raw.id }, replace: true });
@@ -188,7 +193,7 @@ export function EntryLinkSection({ tx, account, readOnly }: Readonly<{ tx: Space
                 showDate
                 onClick={() => {
                   const target = bank?.rows.get(row.id);
-                  if (target) void linkTo(target);
+                  if (target) void linkTo(target).catch((err: unknown) => reportError('entry-link', err));
                 }}
               />
             </div>
