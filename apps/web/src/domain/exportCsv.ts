@@ -1,5 +1,6 @@
 import type { AccountRow, RecurringRow, SpaceRow, TxView } from '@/db/types';
 import type { Cat, Catalog } from './catalog';
+import { fromMinor } from './currency';
 import { periodHistory } from './periods';
 import { cleanBankText } from '@/lib/text';
 import { givenCents, netAmountCents, netCreditCents } from './reimbursement';
@@ -47,8 +48,6 @@ export function exportWindow(
   const period = periodHistory(space.periodType ?? 'month', space.periodDay ?? 1, 1)[0];
   return { from: period.start, to: period.end };
 }
-
-const cents = (value: number): string => (value / 100).toFixed(2);
 
 const statusOf = (tx: TxView): string => {
   if (tx.pending === 1) return 'pending';
@@ -114,9 +113,9 @@ export function toCsvRows(txs: readonly TxView[], ctx: ExportContext): string[][
       accountById.get(tx.accountId)?.name ?? '',
       cleanBankText(tx.merchant),
       cleanBankText(tx.description),
-      cents(amount),
+      fromMinor(amount, tx.currency),
       tx.currency,
-      cents(net),
+      fromMinor(net, tx.currency),
       ctx.catName(catOf),
       ctx.catName(mainOf),
       ctx.typeName(typeOf),

@@ -60,6 +60,17 @@ describe('toCsvRows', () => {
     });
   });
 
+  it.each([
+    ['JPY', -1250, '-1250', 300, '300'],
+    ['EUR', -1250, '-12.50', 300, '3.00'],
+    ['KWD', -1250, '-1.250', 300, '0.300'],
+  ])('writes a %s amount and its parts with that currency’s own decimals', (currency, amountCents, amount, partCents, part) => {
+    const rows = toCsvRows([tx({ currency, amountCents, splits: [{ catId: 'groceries', amountCents: partCents }] })], ctx);
+    const row = Object.fromEntries(CSV_COLUMNS.map((c, i) => [c, rows[1][i]]));
+    expect(row).toMatchObject({ amount, net_amount: amount, currency });
+    expect(rows[2][CSV_COLUMNS.indexOf('amount')]).toBe(`-${part}`);
+  });
+
   it('net amounts reflect reimbursements on both sides', () => {
     const rows = toCsvRows(
       [
