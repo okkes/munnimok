@@ -704,6 +704,25 @@ describe('SyncEngine', () => {
     }
   });
 
+  it('a nudge or a live event waiting when the engine stops starts no round afterwards', () => {
+    const a = device('devStopped', () => 1_000_000, server);
+    dbs.push(a.db);
+    const page = { addEventListener: () => undefined, removeEventListener: () => undefined, visibilityState: 'hidden' };
+    vi.stubGlobal('window', page);
+    vi.stubGlobal('document', page);
+    const rounds = vi.spyOn(a.engine as unknown as { syncAll: () => Promise<void> }, 'syncAll').mockResolvedValue(undefined);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      a.engine.nudge();
+      a.engine.stop();
+      vi.advanceTimersByTime(5_000);
+      expect(rounds).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('pull cursor prevents re-fetch; own ops are no-ops on replay', async () => {
     let w = 1_000_000;
     const a = device('devA', () => ++w, server);

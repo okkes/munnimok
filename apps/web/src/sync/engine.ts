@@ -168,6 +168,10 @@ export class SyncEngine {
     this.timer = null;
     if (this.pauseTimer) clearTimeout(this.pauseTimer);
     this.pauseTimer = null;
+    if (this.debounceTimer) clearTimeout(this.debounceTimer);
+    this.debounceTimer = null;
+    if (this.eventDebounce) clearTimeout(this.eventDebounce);
+    this.eventDebounce = null;
     this.eventsAbort?.abort();
     this.eventsAbort = null;
   }
