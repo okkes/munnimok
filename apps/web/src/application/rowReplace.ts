@@ -3,8 +3,7 @@ import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import { accountFolds, asSpaceAccount, historyTransactions, isShownRow, readsThrough, spaceAccountLinks } from '@/db/joined';
 import type { SpaceTx } from '@/db/joined';
-import type { AccountRow, StoredCarry, TransactionRow } from '@/db/types';
-import { CARD_MATCH_DAYS, isIngCardRow, matchRows } from '@/domain/rowMatch';
+import type { StoredCarry, TransactionRow } from '@/db/types';
 import { cursorKey } from '@/sync/drain';
 import { logActivityAs } from './activity';
 import { appendNotification } from './notifications';
@@ -13,8 +12,6 @@ import { carry, carryRecordOf, personsKeys, storyIn, uncarry } from './rowCarry'
 // a replacement is marked once, on the raw row in its feed, by someone who may write that feed; every space that shows
 // the row then moves its own work onto the replacing row by itself, and keeps on it what it moved, to put back when the
 // pair is taken apart. A space a person only reads is left to its writers
-
-const DAY_MS = 86_400_000;
 
 /** the rows a space reads, replaced ones included: its own, and those of the accounts it attaches */
 async function rowsOfSpace(store: StorageBackend, spaceId: string): Promise<TransactionRow[]> {
@@ -198,15 +195,6 @@ export async function settleReplacedRowsAfterSync(store: StorageBackend, repo: R
   }
 }
 
-export interface CutOver {
-  /** the account whose rows another source now tells */
-  fromAccountId: string;
-  /** the account that tells them from now on */
-  toAccountId: string;
-  /** yyyy-mm-dd: the old account's rows from this day on are replaced; older ones stay as history */
-  from: string;
-}
-
 export interface CutOverResult {
   /** [replaced row, replacing row] */
   replaced: [string, string][];
@@ -214,21 +202,6 @@ export interface CutOverResult {
   unmatched: TransactionRow[];
   /** matched rows in a feed this identity may not write: left to its writers */
   refused: TransactionRow[];
-}
-
-const daysBefore = (date: string, days: number): string => new Date(Date.parse(date) - days * DAY_MS).toISOString().slice(0, 10);
-
-/** the old account's rows from the cut-over day on are replaced by the new account's record of the same payment,
- *  matched by the one rule; the new source's rows a little before the day may still be the twin of one after it */
-export async function replaceFrom(store: StorageBackend, repo: Repo, cut: CutOver): Promise<CutOverResult> {
-  const live = (await store.allRows('transaction')).filter(isShownRow);
-  const old = live.filter((row) => row.accountId === cut.fromAccountId && row.date >= cut.from);
-  const earliest = daysBefore(cut.from, CARD_MATCH_DAYS);
-  const fresh = live.filter((row) => row.accountId === cut.toAccountId && row.date >= earliest);
-  const accounts = new Map<string, AccountRow | undefined>();
-  for (const id of [cut.fromAccountId, cut.toAccountId]) accounts.set(id, await store.get('account', id));
-  const { pairs, leftOnly } = matchRows(old, fresh, { wide: (row) => isIngCardRow(row, accounts.get(row.accountId)) });
-  return replacePairs(store, repo, pairs, leftOnly);
 }
 
 /** each pair's first row is replaced by its second, and every space carries its work over */

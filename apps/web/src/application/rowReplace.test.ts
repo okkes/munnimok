@@ -10,7 +10,7 @@ import { writeMark } from '@/domain/autoFill';
 import { accountLinkId, mirrorTxId, txMetaId } from '@/domain/feedIds';
 import { cursorKey } from '@/sync/drain';
 import { readInbox } from './notifications';
-import { deleteReplacedRows, replaceFrom, settleReplacedRows, settleReplacedRowsAfterSync, takeApart } from './rowReplace';
+import { deleteReplacedRows, replacePairs, settleReplacedRows, settleReplacedRowsAfterSync, takeApart } from './rowReplace';
 import { shownBalanceIn } from '@/test/balances';
 
 const SPACE = 'space_replace';
@@ -19,7 +19,6 @@ const FILE_FEED = 'feed_file';
 const BANK_FEED = 'feed_bank';
 const FILE = 'acct_file';
 const BANK = 'acct_bank';
-const CUT = { fromAccountId: FILE, toAccountId: BANK, from: '2026-06-01' };
 let counter = 0;
 const open: MunniDB[] = [];
 
@@ -35,6 +34,10 @@ function device(name: string, deviceId = name) {
 }
 
 type Device = ReturnType<typeof device>;
+
+/** the file's row F1 is told by the bank's row B1 from now on */
+const replaceF1 = async (a: Device) =>
+  replacePairs(a.store, a.repo, [{ left: (await a.store.get('transaction', 'F1'))!, right: (await a.store.get('transaction', 'B1'))! }]);
 
 async function seed({ store, seeder: repo }: Device) {
   for (const [id, kind] of [[SPACE, 'personal'], [READER, 'shared']] as const) {
@@ -92,11 +95,9 @@ describe('a row another source replaced: hidden once, carried per space, taken a
   it('from the cut-over day on, a matched row is hidden and this space’s work moves onto the bank’s row; the person’s own note there stays', async () => {
     const a = device(`munni_replace_${++counter}`);
     await seed(a);
-    const result = await replaceFrom(a.store, a.repo, CUT);
+    const result = await replaceF1(a);
 
     expect(result.replaced).toEqual([['F1', 'B1']]);
-    // older history stays as it is; a row the bank has no twin for stays visible and is reported
-    expect(result.unmatched.map((row) => row.id)).toEqual(['F2']);
     expect(await shown(a.store, SPACE)).toEqual(['B0', 'B1', 'F-old', 'F2', mirrorTxId('B1')].sort((x, y) => x.localeCompare(y)));
 
     // munni's own guess on the bank's row gives way, the note the person wrote there does not
@@ -129,7 +130,7 @@ describe('a row another source replaced: hidden once, carried per space, taken a
     const name = `munni_replace_${++counter}`;
     const a = device(name);
     await seed(a);
-    await replaceFrom(a.store, a.repo, CUT);
+    await replaceF1(a);
     a.db.close();
 
     const again = device(name, 'dev-again');
@@ -185,7 +186,7 @@ describe('a row another source replaced: hidden once, carried per space, taken a
     await b.repo.applyRemoteOps(await a.store.outboxAll());
     await a.store.outboxDelete((await a.store.outboxAll()).map((op) => op.opId));
 
-    await replaceFrom(a.store, a.repo, CUT);
+    await replaceF1(a);
     await b.repo.applyRemoteOps(await a.store.outboxAll());
     expect(await settleReplacedRows(b.store, b.repo)).toMatchObject({ carried: 0, released: 0 });
     expect(await b.store.outboxAll()).toEqual([]);
@@ -207,7 +208,7 @@ describe('a row another source replaced: hidden once, carried per space, taken a
   it('“delete the old data” removes replaced rows for good, but never one a space still holds work on', async () => {
     const a = device(`munni_replace_${++counter}`);
     await seed(a);
-    await replaceFrom(a.store, a.repo, CUT);
+    await replaceF1(a);
 
     expect(await deleteReplacedRows(a.store, a.repo, FILE)).toEqual({ removed: 0, kept: 1 });
     // the reading space's writers carry their note; then the row may go
