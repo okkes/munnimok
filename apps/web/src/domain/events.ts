@@ -97,6 +97,15 @@ export function eventSubcategoryBreakdown(
     .sort((a, b) => b.totalCents - a.totalCents);
 }
 
+/** a category picked from the breakdown is matched per entry, as the breakdown counts: a split's stand-in category is one
+ *  of several */
+export function eventTxInCategory(tx: TxView, eventId: string, catalog: CatalogLookup, mainCatId: string, subCatId?: string | null): boolean {
+  return eventViews(tx, eventId, AS_RECORDED).some((view) => {
+    const cat = catalog.byId(view.catId);
+    return subCatId ? cat.id === subCatId : (cat.parentId ?? cat.id) === mainCatId;
+  });
+}
+
 export function eventPerDayCents(totalCents: number, from?: string, to?: string): number | null {
   if (!from || !to || to < from) return null;
   const days = Math.round((new Date(to).getTime() - new Date(from).getTime()) / 86_400_000) + 1;

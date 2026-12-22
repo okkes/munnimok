@@ -10,7 +10,7 @@ import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useSpaceTransactions } from '@/application/transactions';
 import { unitRefsIn, wholeEvent } from '@/domain/eventClaims';
 import type { OtherPayment } from '@/domain/eventClaims';
-import { eventCategoryBreakdown, eventNetText, eventPerDayCents, eventSubcategoryBreakdown, eventTotals, suggestableTxs } from '@/domain/events';
+import { eventCategoryBreakdown, eventNetText, eventPerDayCents, eventSubcategoryBreakdown, eventTotals, eventTxInCategory, suggestableTxs } from '@/domain/events';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { inSpaceLens } from '@/lib/rates';
@@ -234,9 +234,7 @@ export function EventDetailScreen() {
   const filteredList = view.list.filter((tx) => {
     if (!drillMain) return true;
     if (fromSpace) return false;
-    const cat = cats.byId(tx.catId);
-    if (drillSub) return cat.id === drillSub;
-    return (cat.parentId ?? cat.id) === drillMain;
+    return eventTxInCategory(tx, event.id, cats, drillMain, drillSub);
   });
   // another space's payments carry no category of this space: a category filter leaves them out
   const filteredOthers = view.whole.others.filter(({ claim }) => !drillMain || claim.claimSpaceId === fromSpace);

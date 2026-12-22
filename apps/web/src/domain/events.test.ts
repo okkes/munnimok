@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AccountRow, GoalRow, TxView } from '@/db/types';
-import { eventCategoryBreakdown, eventNetText, eventPerDayCents, eventSpentCents, eventSubcategoryBreakdown, eventTotals, isEventMoney, suggestableTxs } from './events';
+import { eventCategoryBreakdown, eventNetText, eventPerDayCents, eventSpentCents, eventSubcategoryBreakdown, eventTotals, eventTxInCategory, isEventMoney, suggestableTxs } from './events';
 import { goalOverview, goalProgress, paceCentsPerPeriod, savingsTotalCents } from './goals';
 
 const tx = (partial: Partial<TxView>): TxView =>
@@ -110,6 +110,19 @@ describe('events math', () => {
     });
     expect(eventTotals([split], 'e1', inSpace).spentCents).toBe(4_999_999_999_99);
     expect(eventCategoryBreakdown([split], 'e1', catalog, inSpace)[0]).toEqual({ catId: 'hotel', totalCents: 4_999_999_999_99 });
+  });
+
+  it('a category picked from the breakdown finds every payment with an entry in it, not only by the payment’s own category', () => {
+    const shared = tx({ eventId: 'e1', catId: 'homeGoods', amountCents: -10_000, cats: [{ catId: 'homeGoods', amountCents: 6_000 }, { catId: 'restaurants', amountCents: 4_000 }] });
+    const parted = tx({ catId: 'transport', amountCents: -5_000, splits: [{ id: 'p1', amountCents: 5_000, catId: 'restaurants', eventId: 'e1' }] });
+    const elsewhere = tx({ eventId: 'e2', catId: 'restaurants', amountCents: -700 });
+    const plain = tx({ eventId: 'e1', catId: 'transport', amountCents: -900 });
+    const inFood = [shared, parted, elsewhere, plain].filter((one) => eventTxInCategory(one, 'e1', catalog, 'food'));
+    expect(inFood).toEqual([shared, parted]);
+    expect(eventCategoryBreakdown([shared, parted, elsewhere, plain], 'e1', catalog)).toContainEqual({ catId: 'food', totalCents: 9_000 });
+    expect(eventTxInCategory(shared, 'e1', catalog, 'food', 'restaurants')).toBe(true);
+    expect(eventTxInCategory(shared, 'e1', catalog, 'food', 'cafes')).toBe(false);
+    expect(eventTxInCategory(plain, 'e1', catalog, 'transport')).toBe(true);
   });
 
   it('breaks down by main category and averages per day', () => {
