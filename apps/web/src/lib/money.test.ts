@@ -174,3 +174,36 @@ describe('centsToInput (cents as the text of an amount field)', () => {
     }
   });
 });
+
+describe('amounts in a currency without two decimals (ISO 4217 minor units)', () => {
+  it('formats yen without decimals and dinars with three', () => {
+    expect(fmtCents(123456, 'JPY', 'en')).toBe('¥123,456');
+    expect(fmtCents(-500, 'JPY', 'nl')).toBe('¥ -500');
+    expect(fmtCents(1234567, 'KWD', 'en')).toBe('KWD 1,234.567');
+    expect(fmtCents(5, 'KWD', 'en', { sign: true })).toBe('+KWD 0.005');
+    expect(fmtCents(123456, 'HUF', 'en')).toBe('Ft 1,234.56');
+  });
+
+  it('reads a typed amount in the currency minor units', () => {
+    expect(parseCents('1.234', 'JPY')).toBe(1234);
+    expect(parseCents('1234', 'JPY')).toBe(1234);
+    expect(parseCents('12,5', 'JPY')).toBe(13);
+    expect(parseCents('-12,5', 'JPY')).toBe(-13);
+    expect(parseCents('1.234', 'KWD')).toBe(1234);
+    expect(parseCents('1,234', 'KWD')).toBe(1234);
+    expect(parseCents('1.234,567', 'KWD')).toBe(1_234_567);
+    expect(parseCents('0,0005', 'KWD')).toBe(1);
+    expect(parseCents('12,34', 'EUR')).toBe(1234);
+    expect(parseCents('1.234', 'EUR')).toBe(123_400);
+  });
+
+  it('writes an amount field the reader reads back', () => {
+    expect(centsToInput(1234, ',', 'JPY')).toBe('1234');
+    expect(centsToInput(1234, '.', 'KWD')).toBe('1.234');
+    expect(centsToInput(-7, ',', 'KWD')).toBe('-0,007');
+    for (const [cents, currency] of [[1234, 'JPY'], [-1_234_567, 'KWD'], [5, 'KWD'], [999_999, 'EUR']] as const) {
+      expect(parseCents(centsToInput(cents, ',', currency), currency)).toBe(cents);
+      expect(parseCents(centsToInput(cents, '.', currency), currency)).toBe(cents);
+    }
+  });
+});

@@ -1,4 +1,5 @@
 import type { Lang } from '@/i18n';
+import { fromMinor, majorValue, minorUnits, toMinor } from '@/domain/currency';
 
 const LOCALE: Record<Lang, string> = { en: 'en-IE', nl: 'nl-NL', tr: 'tr-TR' };
 
@@ -14,13 +15,13 @@ interface TypedDigits {
 /** The digits of a typed amount, whichever language wrote it; null when it is no number.
  *  Both marks: the last one is the decimal mark, the other groups thousands. One mark: it groups thousands when it
  *  repeats, or stands before exactly three digits after one to three that do not start with 0 ("1.234" and "1,234" are
- *  both 1234: an amount has no third decimal); otherwise it is the decimal mark. */
-function typedDigits(token: string): TypedDigits | null {
+ *  both 1234) in a currency with fewer than three decimals; otherwise it is the decimal mark. */
+function typedDigits(token: string, currencyDecimals = 2): TypedDigits | null {
   if (!/^[\d.,]+$/.test(token) || !/\d/.test(token)) return null;
   const point = token.lastIndexOf('.');
   const comma = token.lastIndexOf(',');
   if (point >= 0 && comma >= 0) return withBothMarks(token, point > comma ? '.' : ',');
-  return withOneMark(token.split(point >= 0 ? '.' : ','));
+  return withOneMark(token.split(point >= 0 ? '.' : ','), currencyDecimals);
 }
 
 function withBothMarks(token: string, decimal: '.' | ','): TypedDigits | null {
@@ -30,23 +31,24 @@ function withBothMarks(token: string, decimal: '.' | ','): TypedDigits | null {
   return whole === null ? null : { whole, decimals: pieces[1] };
 }
 
-function withOneMark(pieces: readonly string[]): TypedDigits | null {
+function withOneMark(pieces: readonly string[], currencyDecimals: number): TypedDigits | null {
   if (pieces.length > 2) {
     const whole = ungrouped(pieces);
     return whole === null ? null : { whole, decimals: '' };
   }
   const [whole, decimals = ''] = pieces;
-  return decimals.length === 3 && /^[1-9]\d{0,2}$/.test(whole) ? { whole: whole + decimals, decimals: '' } : { whole, decimals };
+  const groupsThousands = currencyDecimals < 3 && decimals.length === 3 && /^[1-9]\d{0,2}$/.test(whole);
+  return groupsThousands ? { whole: whole + decimals, decimals: '' } : { whole, decimals };
 }
 
-export function parseCents(input: string): number | null {
+/** a typed amount in the currency's minor units (cents when no currency is named); null when it is no number */
+export function parseCents(input: string, currency?: string): number | null {
   const s = input.trim();
-  const digits = typedDigits(s.startsWith('-') || s.startsWith('+') ? s.slice(1) : s);
+  const digits = typedDigits(s.startsWith('-') || s.startsWith('+') ? s.slice(1) : s, minorUnits(currency));
   if (!digits) return null;
-  // from the digits themselves, half a cent up: as a float, 0.285 times 100 is just under 28.5
-  const cents = Number(digits.whole || '0') * 100 + Number(digits.decimals.slice(0, 2).padEnd(2, '0')) + (digits.decimals.charAt(2) >= '5' ? 1 : 0);
-  if (!Number.isSafeInteger(cents)) return null;
-  return s.startsWith('-') ? -cents : cents;
+  const minor = toMinor(`${digits.whole || '0'}.${digits.decimals}`, currency);
+  if (minor === null) return null;
+  return s.startsWith('-') ? -minor : minor;
 }
 
 /** a typed rate, percentage or quantity: one comma or point is the decimal mark (a third decimal is real here, so no
@@ -64,8 +66,9 @@ export function parsePct(input: string): number {
   return value === null ? 0 : Math.round(value * 100) / 100;
 }
 
-/** cents as the text of an amount field: two decimals, no grouping, so parseCents reads it back whatever the mark */
-export const centsToInput = (cents: number, mark: ',' | '.' = ','): string => (cents / 100).toFixed(2).replace('.', mark);
+/** minor units as the text of an amount field: the currency's decimals, no grouping, so parseCents reads it back whatever the mark */
+export const centsToInput = (cents: number, mark: ',' | '.' = ',', currency?: string): string =>
+  Number.isFinite(cents) ? fromMinor(cents, currency).replace('.', mark) : String(cents);
 
 // recursive-descent, never eval; every number in it is read as an amount field reads one; null when not an expression or /0
 export function evalAmountCents(input: string): number | null {
@@ -144,13 +147,15 @@ export function fmtCents(cents: number, currency: string, lang: Lang, opts?: { s
   // an account whose bank states no balance carries none: a dash, never "NaN"
   if (!Number.isFinite(cents)) return NO_AMOUNT;
   const noCurrency = !currency || currency === 'XXX';
+  // the ISO digits stated outright: Intl's own come from CLDR, which gives HUF and IQD none
+  const digits = minorUnits(currency);
   const formatted = new Intl.NumberFormat(
     LOCALE[lang],
     noCurrency
-      ? { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+      ? { minimumFractionDigits: digits, maximumFractionDigits: digits }
       : // #150: bare symbol: en-IE spells USD as "US$1.00", the prefix reads as noise in-app
-        { style: 'currency', currency, currencyDisplay: 'narrowSymbol', minimumFractionDigits: 2, maximumFractionDigits: 2 },
-  ).format(cents / 100);
+        { style: 'currency', currency, currencyDisplay: 'narrowSymbol', minimumFractionDigits: digits, maximumFractionDigits: digits },
+  ).format(majorValue(cents, currency));
   if (opts?.sign && cents > 0) return `+${formatted}`;
   return formatted;
 }
