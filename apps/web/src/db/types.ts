@@ -84,6 +84,10 @@ export interface AccountRow extends SyncEnvelope {
   balanceCents: number;
   /** date balanceCents was known true (yyyy-mm-dd): statements and manual edits stamp it; only a newer date overwrites */
   balanceAsOf?: string;
+  /** a hand-kept account's balance at the start of `openingDate` (no date: before every row); its balance is this plus
+   *  its own rows, never a stored total. Absent on a row the move to this model has not reached yet */
+  openingCents?: number;
+  openingDate?: string;
   /** when this account last heard from its source (ISO; bank fetch or statement import) */
   lastSyncedAt?: string;
   // #367: the connector party behind a 'connector' source (catalogue provider id), stamped by server ingest on every

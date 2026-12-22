@@ -175,6 +175,10 @@ async function moveOldEvents(store: StorageBackend, repo: Repo): Promise<number>
 
 /** the every-boot heals, in order; the one-way folds only on a copy the server confirmed in this boot */
 async function bootHeals(store: StorageBackend, upkeep: Repo, confirmed: boolean): Promise<void> {
+  // first, on any copy: a heal below may add a row to a hand-kept account, and read before its opening it would vanish
+  // into the old total
+  const { moveManualOpenings } = await import('@/application/manualOpenings');
+  await moveManualOpenings(store, upkeep);
   // #228: reimbursement on a split transaction stays on the split
   const { normalizeReimbursements } = await import('@/application/catalogMaintenance');
   await normalizeReimbursements(store, upkeep);

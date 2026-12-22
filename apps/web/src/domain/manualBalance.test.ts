@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { manualBalanceCents, openingToKeep } from './manualBalance';
+import { manualBalanceCents, openingMove, openingToKeep } from './manualBalance';
 import type { BalanceRow, ManualOpening } from './manualBalance';
 
 const wallet: ManualOpening = { id: 'wallet', openingCents: 10_000, openingDate: '2026-06-10' };
@@ -71,5 +71,44 @@ describe('openingToKeep', () => {
 
   it('reads a missing stored balance as zero', () => {
     expect(openingToKeep({ id: 'wallet' }, [row({ amountCents: -300 })], undefined)).toBe(300);
+  });
+});
+
+// the server's ManualOpeningFoldTests read the same fixture and expect the same numbers
+describe('openingMove', () => {
+  const stamp = '0001781000000000-0000-fixture';
+  const loan = { id: 'acct-fixture-loan', balanceCents: -1_000_000, balanceAsOf: '2026-06-01', fieldVersions: { balanceCents: stamp } };
+  const fixture: BalanceRow[] = [
+    { id: 'r1', accountId: loan.id, date: '2026-05-15', amountCents: 50_000, deleted: 0 },
+    { id: 'r2', accountId: loan.id, date: '2026-06-01', amountCents: 20_000, deleted: 0 },
+    { id: 'r3', accountId: loan.id, date: '2026-06-02', amountCents: 30_000, deleted: 0 },
+    { id: 'r4', accountId: loan.id, date: '2026-07-01', amountCents: -5_000, deleted: 1 },
+    { id: 'r5', accountId: loan.id, date: '2026-07-02', amountCents: 10_000, deleted: 0, replacedBy: 'r6' },
+    { id: 'r6', accountId: loan.id, date: '2026-07-02', amountCents: 12_000, deleted: 0 },
+    { id: 'r7', accountId: loan.id, date: '2026-05-01', amountCents: 7_000, deleted: 0, loanCounted: 1 },
+    { id: 'r8', accountId: 'other', date: '2026-07-01', amountCents: 99_999, deleted: 0 },
+  ];
+
+  it('gives a loan the day after its known date and the opening that keeps its balance, under the pinned id and stamp', () => {
+    const move = openingMove(loan, true, fixture);
+    expect(move).toEqual({
+      opId: '2245cc50-7c99-544d-baac-a52213d47fd9',
+      hlc: `${stamp}~254dc303`,
+      fields: { openingCents: -1_049_000, openingDate: '2026-06-02' },
+    });
+    expect(manualBalanceCents({ id: loan.id, ...move.fields }, fixture)).toBe(-1_000_000);
+  });
+
+  it('gives an asset its known date itself, and an account without one no date at all', () => {
+    expect(openingMove(loan, false, fixture).fields).toEqual({ openingCents: -1_000_000 - 69_000, openingDate: '2026-06-01' });
+    expect(openingMove({ ...loan, balanceAsOf: undefined }, false, fixture).fields).toEqual({ openingCents: -1_000_000 - 119_000 });
+  });
+
+  it('writes under another id and stamp when the writer holds other rows, so the copies settle on one', () => {
+    const fewer = openingMove(loan, true, fixture.filter((r) => r.id !== 'r6'));
+    const all = openingMove(loan, true, fixture);
+    expect(fewer.opId).not.toBe(all.opId);
+    expect(fewer.hlc).not.toBe(all.hlc);
+    expect(fewer.hlc.startsWith(`${stamp}~`)).toBe(true);
   });
 });

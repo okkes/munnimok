@@ -448,7 +448,9 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
       const legs = (await db.transactions.toArray()).filter((t) => t.deleted === 0 && t.accountId === 'loan');
       expect(legs).toHaveLength(3);
       expect((await db.accounts.get('loan'))?.balanceCents).toBe(-1_000_000 + 3 * 6324);
-      expect(server.state.pushed.filter((op) => op.entityId === 'loan')).toEqual([]);
+      // only the move to an opening, which every writer derives alike, leaves the device for the loan
+      const loanOps = server.state.pushed.filter((op) => op.entityId === 'loan');
+      expect(loanOps.every((op) => Object.keys(op.fields).every((field) => field === 'openingCents' || field === 'openingDate'))).toBe(true);
     } finally {
       db.close();
       await other.store.destroy();

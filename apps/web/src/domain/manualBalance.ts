@@ -1,4 +1,5 @@
 import type { TransactionRow } from '@/db/types';
+import { importOpId } from '@/domain/feedIds';
 import { knownCents } from '@/lib/money';
 
 // a hand-kept account's balance is never stored as a running total: two devices moving one stored number each from the
@@ -12,15 +13,19 @@ export interface ManualOpening {
 }
 
 export type BalanceRow = Pick<TransactionRow, 'id' | 'accountId' | 'date' | 'amountCents' | 'deleted'> &
-  Partial<Pick<TransactionRow, 'replacedBy' | 'linkedAccountId' | 'transferPeerId' | 'splits' | 'adjustment'>>;
+  Partial<Pick<TransactionRow, 'replacedBy' | 'linkedAccountId' | 'transferPeerId' | 'splits' | 'adjustment' | 'loanCounted'>>;
 
-// a row on the opening day counts: a correction typed on the day the account was made is dated that day too.
+// a row on the opening day counts: a correction typed on the day the account was made is dated that day too. A row
+// counted in by hand (a loan payment from before the known balance) counts whatever its date.
 // A payment on another account that names this one counts through its leg on this account, never by itself
 const counts = (account: Pick<ManualOpening, 'id' | 'openingDate'>, row: BalanceRow): boolean =>
-  row.deleted === 0 && !row.replacedBy && row.accountId === account.id && (!account.openingDate || row.date >= account.openingDate);
+  row.deleted === 0 &&
+  !row.replacedBy &&
+  row.accountId === account.id &&
+  (row.loanCounted === 1 || !account.openingDate || row.date >= account.openingDate);
 
 const countedCents = (account: Pick<ManualOpening, 'id' | 'openingDate'>, rows: readonly BalanceRow[]): number =>
-  rows.reduce((sum, row) => (counts(account, row) ? sum + row.amountCents : sum), 0);
+  rows.reduce((sum, row) => (counts(account, row) ? sum + knownCents(row.amountCents) : sum), 0);
 
 /** the balance of a hand-kept account; `rows` may hold any account's rows */
 export function manualBalanceCents(account: ManualOpening, rows: readonly BalanceRow[]): number {
@@ -35,4 +40,44 @@ export function openingToKeep(
   balanceCents: number | undefined,
 ): number {
   return knownCents(balanceCents) - countedCents(account, rows);
+}
+
+const dayAfter = (iso: string): string => {
+  const day = new Date(`${iso}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + 1);
+  return day.toISOString().slice(0, 10);
+};
+
+/** the stored model's cut-off as an opening date: an asset counted every row from its known date on, a loan only rows
+ *  strictly after it */
+export const openingDateOf = (account: { balanceAsOf?: string | null }, liability: boolean): string | undefined => {
+  if (!account.balanceAsOf || !/^\d{4}-\d{2}-\d{2}$/.test(account.balanceAsOf)) return undefined;
+  return liability ? dayAfter(account.balanceAsOf) : account.balanceAsOf;
+};
+
+export interface OpeningMove {
+  opId: string;
+  hlc: string;
+  fields: { openingCents: number; openingDate?: string };
+}
+
+type StoredManual = { id: string; balanceCents?: number; balanceAsOf?: string | null; fieldVersions?: Record<string, string> };
+
+/** the one change that moves a hand-kept account from its stored balance to an opening: the server and every device
+ *  derive the same id and stamp from what they hold. The stamp sits right behind the stored balance's, so any later
+ *  write wins; the counted rows' digest in it settles two writers that held different rows on one of them everywhere */
+export function openingMove(account: StoredManual, liability: boolean, rows: readonly BalanceRow[]): OpeningMove {
+  const openingDate = openingDateOf(account, liability);
+  const kept = { id: account.id, openingDate };
+  const counted = rows
+    .filter((row) => counts(kept, row))
+    .map((row) => row.id)
+    .sort((a, b) => (a < b ? -1 : Number(a > b)));
+  const digest = importOpId(`opening-rows:${counted.join(',')}`).slice(0, 8);
+  const stamp = account.fieldVersions?.balanceCents ?? '0';
+  return {
+    opId: importOpId(`opening:${account.id}:${stamp}:${digest}`),
+    hlc: `${stamp}~${digest}`,
+    fields: { openingCents: openingToKeep(kept, rows, account.balanceCents), ...(openingDate ? { openingDate } : {}) },
+  };
 }
