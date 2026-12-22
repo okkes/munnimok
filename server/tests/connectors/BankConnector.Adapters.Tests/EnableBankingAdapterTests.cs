@@ -180,6 +180,31 @@ public sealed class EnableBankingAdapterTests
         Assert.Empty(ctx.Quotas);   // this aggregator publishes no budget
     }
 
+    // two same-day coffees with nothing to tell them apart, one per page: hashed facts alone gave both one reference
+    [Fact]
+    public async Task Identical_rows_without_a_bank_reference_stay_apart_across_pages_and_say_their_reference_is_derived()
+    {
+        const string coffee = """{"entry_reference":null,"transaction_amount":{"amount":"3.50","currency":"EUR"},"credit_debit_indicator":"DBIT","status":"BOOK","booking_date":"2026-09-20","creditor":{"name":"Cafe"},"remittance_information":["koffie"]}""";
+        const string stated = """{"entry_reference":"ref-9","transaction_amount":{"amount":"3.50","currency":"EUR"},"credit_debit_indicator":"DBIT","status":"BOOK","booking_date":"2026-09-20","creditor":{"name":"Cafe"},"remittance_information":["koffie"]}""";
+        var wire = Wire(req => req.Path != "/accounts/u1/transactions"
+            ? null
+            : req.Query.Contains("continuation_key", StringComparison.Ordinal)
+                ? Stub.Json($$"""{"transactions":[{{coffee}}],"continuation_key":null}""")
+                : Stub.Json($$"""{"transactions":[{{coffee}},{{stated}}],"continuation_key":"p2"}"""));
+        using var ctx = new FakeJobContext(wire) { Material = Consent() };
+
+        var rows = (await Adapter().FetchAsync(ctx, new ResourceRequest { ResourceId = "transactions", Since = new DateOnly(2026, 9, 10) }, CancellationToken.None)).Transactions;
+
+        Assert.Equal(3, rows.Count);
+        var derived = rows.Where(t => t.ExternalId != "ref-9").ToList();
+        Assert.Equal(2, derived.Select(t => t.ExternalId).Distinct(StringComparer.Ordinal).Count());
+        Assert.All(derived, t => Assert.True(t.IdIsDerived));
+        Assert.False(rows.Single(t => t.ExternalId == "ref-9").IdIsDerived);
+        // the first keeps the reference it was stored under, so rows already imported do not move
+        Assert.Equal("eb:fe78bf9733c46706ade3e45e", derived[0].ExternalId);
+        Assert.StartsWith(derived[0].ExternalId, derived[1].ExternalId, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_consent_read_before_identities_reads_its_details_once_more_and_keeps_what_it_learned()
     {

@@ -157,6 +157,8 @@ internal sealed class EnableBankingClient(EnableBankingOptions options, TimeProv
         HttpClient http, string accountId, DateOnly? from, DateOnly? to, CancellationToken ct)
     {
         var rows = new List<AggregatorTransaction>();
+        // one count for the whole walk, not per page: an identical pair split by a page still gets two references
+        var occurrences = new Dictionary<string, int>(StringComparer.Ordinal);
         string? continuation = null;
         for (var page = 0; page < MaxPages; page++)
         {
@@ -166,7 +168,7 @@ internal sealed class EnableBankingClient(EnableBankingOptions options, TimeProv
             if (continuation is not null) query.Add($"continuation_key={Uri.EscapeDataString(continuation)}");
             var path = $"accounts/{Uri.EscapeDataString(accountId)}/transactions{(query.Count > 0 ? "?" + string.Join('&', query) : string.Empty)}";
             var result = await SendAsync<EbTransactions>(http, HttpMethod.Get, path, null, "transactions", true, ct).ConfigureAwait(false);
-            rows.AddRange(result.Transactions.Select(Row));
+            rows.AddRange(result.Transactions.Select(tx => Row(tx, occurrences)));
             continuation = result.ContinuationKey;
             if (continuation is null) break;
         }
@@ -187,20 +189,23 @@ internal sealed class EnableBankingClient(EnableBankingOptions options, TimeProv
         var other => other ?? string.Empty,
     };
 
-    // amounts come unsigned with a direction; banks omitting the reference or booking day (wallets) get a reference
-    // derived from stable facts, kept to the byte from the old api, so every re-fetch maps to the same row
-    private static AggregatorTransaction Row(EbTransaction tx)
+    // amounts come unsigned with a direction; the bank's entry_reference first, and only for banks that omit it
+    // (wallets) a reference derived from the row's facts, marked so the ingest can follow it when those facts move
+    private static AggregatorTransaction Row(EbTransaction tx, Dictionary<string, int> occurrences)
     {
         var debit = string.Equals(tx.CreditDebitIndicator, "DBIT", StringComparison.OrdinalIgnoreCase);
         var amount = debit && !tx.TransactionAmount.Amount.StartsWith('-') ? "-" + tx.TransactionAmount.Amount : tx.TransactionAmount.Amount;
         var bookingDate = tx.BookingDate ?? tx.ValueDate ?? tx.TransactionDate;
         var remittance = tx.RemittanceInformation is { Count: > 0 } lines ? string.Join(' ', lines) : null;
-        var reference = string.IsNullOrWhiteSpace(tx.EntryReference)
-            ? SyntheticReference(bookingDate, amount, tx, remittance)
+        var pending = string.Equals(tx.Status, "PDNG", StringComparison.OrdinalIgnoreCase);
+        var derived = string.IsNullOrWhiteSpace(tx.EntryReference);
+        var reference = derived
+            ? SyntheticReference(bookingDate, amount, tx, remittance, pending, occurrences)
             : tx.EntryReference;
         return new AggregatorTransaction
         {
             Reference = reference,
+            ReferenceIsDerived = derived,
             BookingDate = bookingDate,
             ValueDate = tx.ValueDate,
             Amount = amount,
@@ -210,16 +215,23 @@ internal sealed class EnableBankingClient(EnableBankingOptions options, TimeProv
             CreditorIban = tx.CreditorAccount?.Iban,
             DebtorIban = tx.DebtorAccount?.Iban,
             Remittance = remittance,
-            Pending = string.Equals(tx.Status, "PDNG", StringComparison.OrdinalIgnoreCase),
+            Pending = pending,
         };
     }
 
-    private static string SyntheticReference(string? date, string amount, EbTransaction tx, string? remittance)
+    // the first of a kind keeps the bare hash rows were already stored under, so they do not move; a twin in the same
+    // walk is numbered behind it. Pending and booked count apart: their ids differ, so one never renumbers the other
+    private static string SyntheticReference(
+        string? date, string amount, EbTransaction tx, string? remittance, bool pending, Dictionary<string, int> occurrences)
     {
         var seed = string.Join('|', date, amount, tx.TransactionAmount.Currency,
             tx.Creditor?.Name, tx.Debtor?.Name, tx.CreditorAccount?.Iban, tx.DebtorAccount?.Iban, remittance);
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(seed));
-        return "eb:" + Convert.ToHexString(hash)[..24].ToLowerInvariant();
+        var reference = "eb:" + Convert.ToHexString(hash)[..24].ToLowerInvariant();
+        var counted = (pending ? "pending:" : string.Empty) + reference;
+        occurrences.TryGetValue(counted, out var occurrence);
+        occurrences[counted] = occurrence + 1;
+        return occurrence == 0 ? reference : $"{reference}#{occurrence.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
     }
 
     private string Jwt()

@@ -9,6 +9,9 @@ public sealed record AggregatorTransaction
     /// <summary>The bank's own reference (GoCardless <c>transactionId</c>, Enable Banking <c>entry_reference</c>).</summary>
     public string? Reference { get; init; }
 
+    /// <summary>True when <see cref="Reference"/> was derived from the row's facts because the bank stated none.</summary>
+    public bool ReferenceIsDerived { get; init; }
+
     /// <summary>GoCardless's fallback when the bank gives no reference.</summary>
     public string? InternalReference { get; init; }
 
@@ -61,6 +64,8 @@ internal static partial class OpenBankingRecords
         return new TransactionDraft
         {
             ExternalId = externalId,
+            // only when the derived reference is the one the id was taken from, not a fallback behind it
+            IdIsDerived = tx.ReferenceIsDerived && !string.IsNullOrWhiteSpace(tx.Reference),
             BookedAt = booked.Value,
             ValueAt = ParseDay(tx.ValueDate),
             Amount = amount,
