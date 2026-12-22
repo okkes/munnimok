@@ -57,6 +57,19 @@ describe('apiFetch', () => {
     expect(reportWarning).toHaveBeenCalledTimes(2);
   });
 
+  it('an unexpected answer is reported by its route: no query and no ids', async () => {
+    localStorage.setItem('munni_session', JSON.stringify({ kind: 'user', sub: 'a', testAuth: true }));
+    vi.mocked(reportWarning).mockClear();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}, 500));
+    await apiFetch('/images/search?q=made%20up%20words');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}, 409));
+    await apiFetch('/spaces/00000000-0000-4000-8000-000000000001/members/00000000-0000-4000-8000-000000000002?spaceName=Example', { method: 'DELETE' });
+    expect(vi.mocked(reportWarning).mock.calls.map((call) => call[1])).toEqual([
+      'apiFetch GET /images/search -> 500',
+      'apiFetch DELETE /spaces/:id/members/:id -> 409',
+    ]);
+  });
+
   it('preserves caller-supplied headers and method', async () => {
     localStorage.setItem('munni_session', JSON.stringify({ kind: 'user', sub: 'a', testAuth: true }));
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}));

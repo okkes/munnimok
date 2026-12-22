@@ -115,8 +115,9 @@ export async function apiFetch(
   // #186: unexpected answers reach GlitchTip from here; 401/403/410 have own handlers, plain 4xx are the caller's business
   // 500 and 409 are "should not happen"; 502/503/504 are a gateway's or restart's answer, left to the callers' retry UI
   if ((response.status === 500 || response.status === 409) && !opts?.expectStatuses?.includes(response.status)) {
-    const { reportWarning } = await import('@/lib/report');
-    reportWarning('api', `apiFetch ${init.method ?? 'GET'} ${path} -> ${response.status}`, { status: response.status });
+    const [{ reportWarning }, { scrubUrl }] = await Promise.all([import('@/lib/report'), import('@/lib/perf')]);
+    // the route only: a query or an id would carry what a person typed or owns, and split one fault into many issues
+    reportWarning('api', `apiFetch ${init.method ?? 'GET'} ${scrubUrl(path)} -> ${response.status}`, { status: response.status });
   }
   return response;
 }
