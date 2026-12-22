@@ -3351,6 +3351,8 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'acct.src.makePrimary': 'Birincil yap',
   'acct.src.confirm': 'Bugünden itibaren munni {account} hesabının işlemlerini {name} üzerinden alır; {current} yedek olarak bekler. İkisinin son iki haftası karşılaştırılır, böylece hiçbir ödeme iki kez görünmez.',
   'acct.src.failed': 'Bu olmadı. Çevrimiçi olduğunda tekrar dene.',
+  'acct.src.refused': 'munni sunucusu bu değişikliği kabul etmedi. Hiçbir şey değişmedi: birincil bağlantı olduğu gibi kalıyor.',
+  'acct.src.serverError': 'munni sunucusu bu değişikliği şu anda yapamadı. Hiçbir şey değişmedi: daha sonra tekrar dene.',
   'acct.src.notLive': 'Bu bağlantının birincil olabilmesi için önce yeniden bağlanması gerekiyor.',
   'acct.src.unverified': 'Bankanın onayladığı bir bağlantı, kendi bilgisayarında çalışan bir bağlantının önünde birincil kalır.',
   'conn.role.standbyOf': 'Yedek · {party} getiriyor',

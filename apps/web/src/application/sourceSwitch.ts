@@ -97,7 +97,7 @@ export async function settleSourceSwitches(store: StorageBackend, repo: Repo): P
   return paired;
 }
 
-export type PrimaryOutcome = 'ok' | 'offline' | 'notLive' | 'unverified';
+export type PrimaryOutcome = 'ok' | 'offline' | 'refused' | 'serverError' | 'notLive' | 'unverified';
 
 /** server first: the server decides which connection's rows the account takes. The history line is written under the
  *  switch's own id, in every space that shows the account and this identity may write */
@@ -115,7 +115,8 @@ export async function makePrimary(store: StorageBackend, repo: Repo, account: Ac
     const body = (await response.json().catch(() => ({}))) as { error?: string };
     return body.error === 'source_unverified' ? 'unverified' : 'notLive';
   }
-  if (!response.ok) return 'offline';
+  // an answer is never "offline": the server said no, or failed itself
+  if (!response.ok) return response.status >= 500 ? 'serverError' : 'refused';
   const { since } = (await response.json().catch(() => ({}))) as { since?: string | null };
   const at = since ?? new Date().toISOString();
   const label = await connectionLabel(store, source);

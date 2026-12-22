@@ -3351,6 +3351,8 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'acct.src.makePrimary': 'Maak primair',
   'acct.src.confirm': 'Vanaf vandaag haalt munni de transacties van {account} via {name} op; {current} wacht als reserve. De laatste twee weken van beide worden vergeleken, zodat geen betaling dubbel verschijnt.',
   'acct.src.failed': 'Dat lukte niet. Probeer het opnieuw als je online bent.',
+  'acct.src.refused': 'De server van munni accepteerde deze wijziging niet. Er is niets veranderd: de primaire koppeling blijft zoals ze was.',
+  'acct.src.serverError': 'De server van munni kon deze wijziging nu niet doorvoeren. Er is niets veranderd: probeer het later opnieuw.',
   'acct.src.notLive': 'Deze koppeling moet eerst opnieuw verbonden worden voordat ze primair kan zijn.',
   'acct.src.unverified': 'Een koppeling die de bank bevestigt, blijft primair boven een die op je eigen computer draait.',
   'conn.role.standbyOf': 'Reserve · {party} haalt haar op',

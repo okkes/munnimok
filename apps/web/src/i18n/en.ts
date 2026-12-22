@@ -3349,6 +3349,8 @@ export const en = {
   'acct.src.makePrimary': 'Make primary',
   'acct.src.confirm': 'From today munni takes the transactions of {account} from {name}; {current} waits as standby. The last two weeks of both are compared, so no payment shows twice.',
   'acct.src.failed': 'That did not go through. Try again when you are online.',
+  'acct.src.refused': 'munni’s server did not accept this change. Nothing changed: the primary stays as it was.',
+  'acct.src.serverError': 'munni’s server could not make this change right now. Nothing changed: try again later.',
   'acct.src.notLive': 'This connection has to be reconnected before it can be the primary.',
   'acct.src.unverified': 'A connection the bank confirms stays primary over one that runs on your own computer.',
   'conn.role.standbyOf': 'Standby · {party} fetches it',
