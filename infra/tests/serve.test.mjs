@@ -93,6 +93,8 @@ test('guards: no token 401, bad host 403, the served page carries the token, non
   const page = await call(app, { url: '/', token: null });
   assert.equal(page.statusCode, 200);
   assert.match(page.text(), /__SETUP_HELPER__=\{token:"tok"\}/);
+  assert.equal(page.headers['content-security-policy'], "frame-ancestors 'none'", 'the page is shown only as a page of its own');
+  assert.equal(page.headers['x-frame-options'], 'DENY');
   assert.equal((await call(app, { url: '/etc/passwd', token: null })).statusCode, 404);
   assert.equal((await call(app, { url: '/api/nope' })).statusCode, 404);
 });

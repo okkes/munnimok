@@ -1868,7 +1868,8 @@ async function validateEndpoint(req, res, validateImpl) {
 
 function serveHtml(res, token) {
   const html = readFileSync(HTML, 'utf8').replace('</head>', `<script>window.__SETUP_HELPER__={token:${JSON.stringify(token)}};</script></head>`);
-  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' });
+  // the page carries the helper's token: it is never shown inside another site's frame
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'content-security-policy': "frame-ancestors 'none'", 'x-frame-options': 'DENY' });
   res.end(html);
 }
 
