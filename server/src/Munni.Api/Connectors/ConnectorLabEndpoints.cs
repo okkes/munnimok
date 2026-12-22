@@ -347,15 +347,25 @@ public static partial class ConnectorLabEndpoints
         return Results.Json(ConnectorJson.ToCamel(reply.Object));
     }
 
+    // the operator's take-back, on purpose and confirmed in the lab: the log keeps whose slot it was, by pseudonym only
     private static async Task<IResult> ReleasePrivateAgent(string agentId, HttpContext http, ConnectorClient client, ILogger<ConnectorClient> logger, CancellationToken ct)
     {
+        var holder = await HolderOfAsync(client, agentId, ct);
         var reply = await client.PostAsync($"v1/admin/private-agents/{agentId}/release", new ConnectorCall(), ct);
         if (!reply.IsSuccess) throw new ConnectorReplyException(reply);
         if (logger.IsEnabled(LogLevel.Information))
         {
-            logger.LogInformation("operator {Operator} took hosted agent {Agent} back", OperatorOf(http), agentId);
+            logger.LogInformation("operator {Operator} took hosted agent {Agent} back from subject {Holder}", OperatorOf(http), agentId, holder ?? "-");
         }
         return Results.NoContent();
+    }
+
+    private static async Task<string?> HolderOfAsync(ConnectorClient client, string agentId, CancellationToken ct)
+    {
+        var overview = await client.GetAsync("v1/admin/private-agents", new ConnectorCall(), ct);
+        if (!overview.IsSuccess || overview.Object["slots"] is not JsonArray slots) return null;
+        var slot = slots.FirstOrDefault(s => s?["agent"]?["id"]?.GetValue<string>() == agentId);
+        return slot?["subject"]?.GetValue<string>();
     }
 
     private static async Task<IResult> Canaries(ConnectorClient client, CancellationToken ct)

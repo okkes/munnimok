@@ -32,7 +32,12 @@ internal static class PrivateAgentEndpoints
         admin.MapPost("/private-agents/requests/{requestId}/deny", DenyAsync);
         admin.MapPost("/private-agents/{agentId}/release", TakeBackAsync)
             .Produces(StatusCodes.Status204NoContent);
+        admin.MapPost("/private-agents/{agentId}/test-release", TestReleaseAsync)
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces(StatusCodes.Status409Conflict);
     }
+
+    internal const string HeldByPerson = "held by a person: a test may not release it";
 
     internal static bool IsBound(AgentRow agent) =>
         agent.Hosted && !string.Equals(agent.OwnerSubject, ConnectorOptions.PrivateSlotSubject, StringComparison.Ordinal);
@@ -249,6 +254,28 @@ internal static class PrivateAgentEndpoints
     {
         var agent = await db.Agents.FirstOrDefaultAsync(a => a.Id == agentId && a.Hosted && !a.Revoked, ct)
                     ?? throw ConnectorException.Unsupported($"unknown hosted agent '{agentId}'");
+
+        await ReleaseAsync(db, agent, time.GetUtcNow(), ct);
+        return Results.NoContent();
+    }
+
+    /// A test scenario's release: the caller's own subject or a free slot only. A slot somebody else holds keeps their kept
+    /// logins; taking it back is the operator's TakeBack, never a test step.
+    private static async Task<IResult> TestReleaseAsync(
+        string agentId,
+        HttpContext http,
+        ConnectorDbContext db,
+        TimeProvider time,
+        CancellationToken ct)
+    {
+        var subject = RequestContext.RequireSubject(http);
+        var agent = await db.Agents.FirstOrDefaultAsync(a => a.Id == agentId && a.Hosted && !a.Revoked, ct)
+                    ?? throw ConnectorException.Unsupported($"unknown hosted agent '{agentId}'");
+
+        if (IsBound(agent) && !string.Equals(agent.OwnerSubject, subject, StringComparison.Ordinal))
+        {
+            return Results.Conflict(new { error = HeldByPerson });
+        }
 
         await ReleaseAsync(db, agent, time.GetUtcNow(), ct);
         return Results.NoContent();

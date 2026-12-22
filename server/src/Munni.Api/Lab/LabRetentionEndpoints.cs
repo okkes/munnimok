@@ -70,6 +70,8 @@ public static class LabRetentionEndpoints
 
     public static readonly IReadOnlySet<string> EndStates = new HashSet<string>(StringComparer.Ordinal) { "passed", "failed", "aborted" };
 
+    public const string HeldByPerson = "held by a person: a test may not release it";
+
     private const int MaxListed = 100;
 
     private const int MaxSteps = 32;
@@ -83,6 +85,7 @@ public static class LabRetentionEndpoints
         runs.MapGet("/{runId}", One);
         runs.MapPost("/{runId}/steps", Step).WithValidation<LabRetentionStepRequest>();
         runs.MapPost("/{runId}/finish", Finish).WithValidation<LabRetentionFinishRequest>();
+        runs.MapPost("/{runId}/release", Release);
         runs.MapDelete("/{runId}", Delete);
     }
 
@@ -170,6 +173,24 @@ public static class LabRetentionEndpoints
                 http.User.FindFirst("sub")?.Value ?? "-", row.Id, row.AgentId ?? "-", row.Provider, row.State);
         }
         return Results.Ok(Dto(row));
+    }
+
+    // the bench's own release, apart from the operator's take-back: the control plane refuses it on a slot a person holds
+    private static async Task<IResult> Release(string runId, HttpContext http, ConnectorRelay relay, ILogger<ConnectorClient> logger, CancellationToken ct)
+    {
+        var row = await OwnAsync(relay, http, runId, ct);
+        if (row is null) return Results.NotFound();
+        if (row.State != Running) return Results.Conflict(new { error = "this run has ended" });
+        if (row.AgentId is null) return Results.BadRequest(new { error = "no agent was pinned" });
+
+        var reply = await relay.Client.PostAsync($"v1/admin/private-agents/{row.AgentId}/test-release", new ConnectorCall { Subject = relay.LabSubjectOf(http) }, ct);
+        if (reply.Status == System.Net.HttpStatusCode.Conflict) return Results.Conflict(new { error = HeldByPerson });
+        if (!reply.IsSuccess) throw new ConnectorReplyException(reply);
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation("operator {Operator} released hosted agent {Agent} as a step of retention run {Run}", http.User.FindFirst("sub")?.Value ?? "-", row.AgentId, row.Id);
+        }
+        return Results.NoContent();
     }
 
     private static async Task<IResult> Delete(string runId, HttpContext http, ConnectorRelay relay, CancellationToken ct)
