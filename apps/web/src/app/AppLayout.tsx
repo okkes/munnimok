@@ -18,6 +18,7 @@ import { hapticNotify } from '@/lib/platform';
 import { EdgeSwipeBack } from '@/ui/EdgeSwipeBack';
 import { padScrollportForKeyboard, restoreScrollportPad, revealInScroller } from '@/lib/viewport';
 import { wheelToHorizontal } from '@/lib/wheelScroll';
+import { isEditable } from '@/lib/keyboardDismiss';
 import { SHEET_OWNS_KEYBOARD, Sheet } from '@/ui/Sheet';
 import { Button } from '@/ui/Button';
 import { useEvicted } from './evicted';
@@ -28,16 +29,6 @@ import { Icon } from '@/ui/Icon';
 import { Logo } from '@/ui/Logo';
 import { PlanAttention } from '@/features/planning/PlanAttention';
 import { MobileTabBar, SideNav } from '@/features/navigation/NavBars';
-
-/** input types that summon no on-screen keyboard: focusing one must not hide the tab bar (#162) */
-const KEYBOARDLESS_INPUTS = new Set(['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'file', 'color']);
-
-const isEditable = (el: EventTarget | null): el is HTMLElement =>
-  el instanceof HTMLElement &&
-  ((el.tagName === 'INPUT' && !KEYBOARDLESS_INPUTS.has((el as HTMLInputElement).type)) ||
-    el.tagName === 'TEXTAREA' ||
-    el.isContentEditable);
-
 
 // the viewport resizes for the keyboard on Android + native shells: the tab bar hides while an editable has focus
 /** one scroll once the visualViewport has settled: fixed-delay passes re-corrected mid-tap and moved fields under fingers */
