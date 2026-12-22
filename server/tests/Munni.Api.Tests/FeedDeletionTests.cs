@@ -79,6 +79,8 @@ public class FeedDeletionTests : IClassFixture<FeedsApiFactory>
         Assert.False(await verifyDb.SyncOps.AnyAsync(o => o.SpaceId == feed));
         Assert.False(await verifyDb.SpaceAccountLinks.AnyAsync(l => l.FeedSpaceId == feed));
         Assert.False(await verifyDb.ReceiptProvenances.AnyAsync(p => p.SpaceId == feed));
+        Assert.False(await verifyDb.SpaceMembers.AnyAsync(m => m.SpaceId == feed));
+        Assert.False(await verifyDb.Spaces.AnyAsync(s => s.Id == feed));
     }
 
     [Fact]
