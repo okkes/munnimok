@@ -42,14 +42,14 @@ function withOneMark(pieces: readonly string[], currencyDecimals: number): Typed
 }
 
 /** one typed amount's digits in the currency; null as well for a fraction of a currency without one: "12,5" yen is a slip */
-function amountDigits(token: string, currency: string | undefined): TypedDigits | null {
+function amountDigits(token: string, currency: string): TypedDigits | null {
   const decimals = minorUnits(currency);
   const digits = typedDigits(token, decimals);
   return digits && decimals === 0 && /[1-9]/.test(digits.decimals) ? null : digits;
 }
 
-/** a typed amount in the currency's minor units (cents when no currency is named); null when it is no number */
-export function parseCents(input: string, currency?: string): number | null {
+/** a typed amount in the currency's minor units; null when it is no number */
+export function parseCents(input: string, currency: string): number | null {
   const s = input.trim();
   const digits = amountDigits(s.startsWith('-') || s.startsWith('+') ? s.slice(1) : s, currency);
   if (!digits) return null;
@@ -74,7 +74,7 @@ export function parsePct(input: string): number {
 }
 
 /** minor units as the text of an amount field: the currency's decimals, no grouping, so parseCents reads it back whatever the mark */
-export const centsToInput = (cents: number, mark: ',' | '.' = ',', currency?: string): string =>
+export const centsToInput = (cents: number, mark: ',' | '.', currency: string): string =>
   Number.isFinite(cents) ? fromMinor(cents, currency).replace('.', mark) : String(cents);
 
 /** the hint of an empty amount field, so it shows the decimals the currency takes: "0" yen, "0,00" euro, "0,000" dinar */
@@ -97,7 +97,7 @@ function combine(a: Ratio, op: string, b: Ratio): Ratio {
 }
 
 // recursive-descent, never eval; every number in it is read as an amount field reads one; null when not an expression or /0
-export function evalAmountCents(input: string, currency?: string): number | null {
+export function evalAmountCents(input: string, currency: string): number | null {
   const s = input.trim();
   if (!s) return null;
   if (!/^[\d.,+\-*/() ]+$/.test(s)) return null;
