@@ -1431,8 +1431,9 @@ async function mintKeystoreEndpoint(req, res, spawnImpl) {
   const pass = randomBytes(24).toString('hex');
   const run = stepRunner(spawnImpl);
   const mint = await run(res, 'mint the upload keystore (JDK in a container — the first run pulls the image)', 'docker',
-    ['run', '--rm', '-e', `KS_PASS=${pass}`, 'eclipse-temurin:21-jdk', 'sh', '-c', 'keytool -genkeypair -keystore /tmp/u.ks -alias munni-upload -keyalg RSA -keysize 2048 -validity 10000 -storepass "$KS_PASS" -keypass "$KS_PASS" -dname "CN=munni upload key" >/dev/null 2>&1 && echo "KEYSTORE_B64:$(base64 -w0 /tmp/u.ks)" && keytool -exportcert -rfc -keystore /tmp/u.ks -alias munni-upload -storepass "$KS_PASS"'],
-    { cwd: ROOT, mask: (s) => s.replaceAll(pass, '(pass)').replace(/KEYSTORE_B64:\S+/g, 'KEYSTORE_B64:(captured)') });
+    ['run', '--rm', '-e', 'KS_PASS', 'eclipse-temurin:21-jdk', 'sh', '-c', 'keytool -genkeypair -keystore /tmp/u.ks -alias munni-upload -keyalg RSA -keysize 2048 -validity 10000 -storepass "$KS_PASS" -keypass "$KS_PASS" -dname "CN=munni upload key" >/dev/null 2>&1 && echo "KEYSTORE_B64:$(base64 -w0 /tmp/u.ks)" && keytool -exportcert -rfc -keystore /tmp/u.ks -alias munni-upload -storepass "$KS_PASS"'],
+    // docker copies a bare -e NAME from its own environment: the password stays off the command line
+    { cwd: ROOT, env: { ...process.env, KS_PASS: pass }, mask: (s) => s.replaceAll(pass, '(pass)').replace(/KEYSTORE_B64:\S+/g, 'KEYSTORE_B64:(captured)') });
   if (mint.code !== 0) { res.write('minting failed — is Docker running?\n'); return res.end('[exit 1]\n'); }
   const b64 = /KEYSTORE_B64:(\S+)/.exec(mint.out)?.[1];
   const cert = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/.exec(mint.out)?.[0];

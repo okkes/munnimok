@@ -1077,3 +1077,15 @@ test('allRequisitions: the clean-up reads every page of the bank consents GoCard
   assert.deepEqual(rows.map((r) => r.id), held.map((r) => r.id));
   assert.equal(asked.length, 3);
 });
+
+test('mint-keystore: the new keystore password reaches the container through its environment, never its command line', async () => {
+  const spawned = [];
+  const app2 = createApp({ token: 'tok', spawnImpl: scriptedSpawn(spawned, () => 'KEYSTORE_B64:a2V5c3RvcmU=\n') });
+  const mint = await post(app2, '/api/local/mint-keystore', { platform: 'nas' });
+  assert.match(mint.text(), /\[exit 0\]/);
+  const pass = loadWizardStore().platforms.nas.ANDROID_KEYSTORE_PASSWORD;
+  assert.match(pass, /^[a-f0-9]{48}$/);
+  assert.equal(spawned.length, 1);
+  assert.ok(!spawned[0].args.some((a) => a.includes(pass)), 'the password is not an argument');
+  assert.equal(spawned[0].opts.env.KS_PASS, pass);
+});
