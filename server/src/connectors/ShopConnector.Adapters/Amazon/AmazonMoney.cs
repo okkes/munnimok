@@ -28,7 +28,7 @@ internal static partial class AmazonMoney
 
         var negative = IsNegativeAt(text, match);
         var digits = StripCurrency(match.Value, field, options);
-        var value = MoneyParser.ToMinor(digits, unit, field, Format(options));
+        var value = MoneyParser.ToMinor(digits, unit, field, Format(options), currency: currency);
 
         return new Money(negative ? -value : value, currency);
     }
@@ -46,7 +46,7 @@ internal static partial class AmazonMoney
         // "Actiekorting: -€ 9,99" leaves "Actiekorting: -" behind, which must not end up in an item name
         var label = text[..match.Index].Trim().TrimEnd(':', '-', '−', ' ');
         var negative = IsNegativeAt(text, match);
-        var value = MoneyParser.ToMinor(StripCurrency(match.Value, field, options), unit, field, Format(options));
+        var value = MoneyParser.ToMinor(StripCurrency(match.Value, field, options), unit, field, Format(options), currency: currency);
 
         return (label, new Money(negative ? -value : value, currency));
     }

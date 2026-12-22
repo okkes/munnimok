@@ -86,7 +86,7 @@ internal static partial class LidlPrintedReceipt
                 Name = line.Description ?? "?",
                 Quantity = Decimal(line.Quantity) ?? 1m,
                 UnitPrice = Money(line.UnitPrice, options, currency),
-                Total = new Money(Minor(total, options), currency),
+                Total = new Money(Minor(total, options, currency), currency),
                 // the article's id, which its continuation line repeats under a line id of its own
                 ProductId = ProductIds.Shape(line.ArticleId),
             });
@@ -155,7 +155,7 @@ internal static partial class LidlPrintedReceipt
 
         var label = Amount.Replace(line.Text, string.Empty).Trim();
         var last = items[^1];
-        var off = new Money(Minor(value, options), currency);
+        var off = new Money(Minor(value, options, currency), currency);
 
         items[^1] = last with
         {
@@ -219,11 +219,11 @@ internal static partial class LidlPrintedReceipt
         decimal.TryParse(raw, NumberStyles.Number, Dutch, out var value) ? value : null;
 
     private static Money? Money(string? raw, LidlPlusOptions options, string currency) =>
-        Decimal(raw) is { } value ? new Money(Minor(value, options), currency) : null;
+        Decimal(raw) is { } value ? new Money(Minor(value, options, currency), currency) : null;
 
     /// the till prints major units with a comma; half-cent rounding is the platform converter's
-    private static long Minor(decimal major, LidlPlusOptions options) =>
-        MoneyParser.ToMinor(major, options.PrintedAmountUnit);
+    private static long Minor(decimal major, LidlPlusOptions options, string currency) =>
+        MoneyParser.ToMinor(major, options.PrintedAmountUnit, currency);
 
     /// Lidl repeats the id and data attributes on every styled span: a line is the spans sharing an id, in receipt order
     private static IReadOnlyList<Line> Lines(string? printed)

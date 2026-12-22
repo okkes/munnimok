@@ -249,7 +249,8 @@ internal static class MediaMarktOrders
 
         if (money.Decimal("amount") is not { } value) return null;
 
-        return new Money(MoneyParser.ToMinor(value, Unit), Currency(money, property, options));
+        var currency = Currency(money, property, options);
+        return new Money(MoneyParser.ToMinor(value, Unit, currency), currency);
     }
 
     /// an absent currency is the shop's configured one; a stated one that is no ISO code would be misread as that

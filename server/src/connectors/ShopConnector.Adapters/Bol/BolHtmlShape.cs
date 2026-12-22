@@ -179,7 +179,7 @@ internal sealed class BolHtmlShape : IBolOrdersShape
     private static Money? Optional(string? text, MoneyUnit unit, string currency, string field)
     {
         if (BolHtml.MoneyText(text) is not { } number) return null;
-        return new Money(MoneyParser.ToMinor(number, unit, field, MoneyFormat.DecimalComma), currency);
+        return new Money(MoneyParser.ToMinor(number, unit, field, MoneyFormat.DecimalComma, currency: currency), currency);
     }
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

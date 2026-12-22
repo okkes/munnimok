@@ -49,6 +49,24 @@ public sealed class LidlPlusParsingTests
             () => LidlPlusTicketParser.ParseList(document.RootElement, Options with { AmountFormat = MoneyFormat.Unstated }, Dutch));
     }
 
+    // a ticket states its own currency: a yen has no decimals and a dinar three, as text and as a number alike
+    [Theory]
+    [InlineData("JPY", "\"1.234\"", 0)]
+    [InlineData("JPY", "1234", 0)]
+    [InlineData("EUR", "\"12,34\"", null)]
+    [InlineData("EUR", "12.34", null)]
+    [InlineData("KWD", "\"1,234\"", 3)]
+    [InlineData("KWD", "1.234", 3)]
+    public void A_total_is_read_in_the_minor_units_of_the_ticket_s_own_currency(string currency, string total, int? decimals)
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(
+            $$"""{"tickets":[{"id":"t-1","date":"2026-07-18T10:00:00","currency":{"code":"{{currency}}"},"totalAmount":{{total}}}]}""");
+
+        var ticket = Assert.Single(LidlPlusTicketParser.ParseList(document.RootElement, Options, Dutch));
+
+        Assert.Equal(new Money(1234, currency, decimals), ticket.Total);
+    }
+
     // the unit price only informs: unreadable, it is left out and the line keeps the total it states
     [Fact]
     public void A_unit_price_that_cannot_be_read_is_left_out_and_the_line_is_kept()

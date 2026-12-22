@@ -276,7 +276,12 @@ internal sealed partial class JumboPrintLayoutParser : IJumboReceiptLayoutParser
                 {
                     Quantity = decimal.Parse(quantity.Groups[1].Value, CultureInfo.InvariantCulture),
                     UnitPrice = new Money(
-                        MoneyParser.ToMinor(quantity.Groups[2].Value, options.StoreReceiptUnit, "receipt.unitPrice", MoneyFormat.DecimalComma),
+                        MoneyParser.ToMinor(
+                            quantity.Groups[2].Value,
+                            options.StoreReceiptUnit,
+                            "receipt.unitPrice",
+                            MoneyFormat.DecimalComma,
+                            currency: currency),
                         currency),
                 };
 
@@ -351,7 +356,8 @@ internal sealed partial class JumboPrintLayoutParser : IJumboReceiptLayoutParser
             var negative = field.EndsWith('-');
             var text = negative ? field[..^1] : field;
 
-            var minor = MoneyParser.ToMinor(text, options.StoreReceiptUnit, "receipt.amount", MoneyFormat.DecimalComma);
+            var minor = MoneyParser.ToMinor(
+                text, options.StoreReceiptUnit, "receipt.amount", MoneyFormat.DecimalComma, currency: currency);
             return new Money(negative ? -minor : minor, currency);
         }
 

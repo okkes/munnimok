@@ -189,12 +189,14 @@ internal static partial class CoolblueHtmlOrders
                 {
                     // unit DECLARED, never inferred from the value's shape: this provider writes whole euros as "463,-", which once came
                     // back negative
-                    return new Money
-                    {
-                        Value = MoneyParser.ToMinor(
-                            amount.Groups["money"].Value, options.TotalUnitOrThrow(), "order total", MoneyFormat.DecimalComma),
-                        Currency = options.Currency,
-                    };
+                    return new Money(
+                        MoneyParser.ToMinor(
+                            amount.Groups["money"].Value,
+                            options.TotalUnitOrThrow(),
+                            "order total",
+                            MoneyFormat.DecimalComma,
+                            currency: options.Currency),
+                        options.Currency);
                 }
 
                 at = from;
@@ -268,11 +270,10 @@ internal static partial class CoolblueHtmlOrders
 
             lines.Add(new CoolblueLine(
                 name,
-                new Money
-                {
-                    Value = MoneyParser.ToMinor(amount.Groups["money"].Value, unit, "line total", MoneyFormat.DecimalComma),
-                    Currency = options.Currency,
-                },
+                new Money(
+                    MoneyParser.ToMinor(
+                        amount.Groups["money"].Value, unit, "line total", MoneyFormat.DecimalComma, currency: options.Currency),
+                    options.Currency),
                 quantity,
                 ProductNumber(anchor.Groups["href"].Value, options)));
         }

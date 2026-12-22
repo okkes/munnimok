@@ -12,9 +12,9 @@ internal static class MoneyReader
     public static Money Read(JsonElement element, MoneyUnit unit, MoneyFormat format, string currency, string field) => element.ValueKind switch
     {
         JsonValueKind.Number => element.Decimal() is { } number
-            ? new Money(MoneyParser.ToMinor(number, unit), currency)
+            ? new Money(MoneyParser.ToMinor(number, unit, currency), currency)
             : throw ConnectorException.ProviderChanged($"{field}: a number no amount can hold"),
-        JsonValueKind.String => new Money(MoneyParser.ToMinor(element.GetString(), unit, field, format), currency),
+        JsonValueKind.String => new Money(MoneyParser.ToMinor(element.GetString(), unit, field, format, currency: currency), currency),
         _ => throw ConnectorException.ProviderChanged($"{field}: expected a money value, got {element.ValueKind}"),
     };
 
