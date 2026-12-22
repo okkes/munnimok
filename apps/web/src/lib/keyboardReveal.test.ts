@@ -79,6 +79,21 @@ describe('installKeyboardReveal (#129)', () => {
     expect(scrolled).toBe(0);
   });
 
+  it('a checkbox brings up no keyboard, so focusing one low on the page scrolls nothing', () => {
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    document.body.appendChild(box);
+    box.scrollIntoView = () => {
+      scrolled += 1;
+    };
+    box.getBoundingClientRect = () => ({ top: 700, bottom: 760, left: 0, right: 20, width: 20, height: 60, x: 0, y: 700, toJSON: () => ({}) });
+    box.focus();
+    viewport.shrink(400);
+    vi.advanceTimersByTime(350);
+    expect(scrolled).toBe(0);
+    box.remove();
+  });
+
   it('uninstall stops listening', () => {
     uninstall();
     placeField(700, 760);
