@@ -322,7 +322,7 @@ public sealed class IngAdapter : IProviderAdapter
 
                 ctx.Note(
                     $"{ProviderId}: {AccountTypes.Wire(account.Record.Type)} account " +
-                    $"{account.Record.ExternalId} has more history than its share of this page " +
+                    $"{Tail(account.Record)} has more history than its share of this page " +
                     $"({budget} of {cap} rows); ask for that account on its own to get more of it");
             }
             else
@@ -428,7 +428,7 @@ public sealed class IngAdapter : IProviderAdapter
                 complete = false;
                 ctx.Note(
                     $"{ProviderId}: ING states no transactions link for {AccountTypes.Wire(account.Record.Type)} " +
-                    $"account {account.Record.ExternalId}, so no history could be read for it");
+                    $"account {Tail(account.Record)}, so no history could be read for it");
 
                 continue;
             }
@@ -439,6 +439,15 @@ public sealed class IngAdapter : IProviderAdapter
 
         return complete;
     }
+
+    /// a note is logged and kept on the job, and ING's id for an account is its IBAN: its last four name it there
+    private static string Tail(Account account)
+    {
+        var characters = account.ExternalId.Where(char.IsLetterOrDigit).ToArray();
+        return characters.Length > 4 ? $"ending in {new string(characters[^4..])}" : "(no number)";
+    }
+
+    private static string Named(Account account) => $"the {AccountTypes.Wire(account.Type)} account {Tail(account)}";
 
     private static bool IsSelected(IReadOnlyList<Account> selected, IngAccount account) =>
         selected.Any(a => string.Equals(a.Id, account.Record.Id, StringComparison.Ordinal));
@@ -462,7 +471,7 @@ public sealed class IngAdapter : IProviderAdapter
         catch (Exception ex) when (ex is ConnectorException or JsonException)
         {
             ctx.Note(
-                $"{ProviderId}: the page of transactions ING served for {account.ExternalId} could not be read " +
+                $"{ProviderId}: the page of transactions ING served for {Named(account)} could not be read " +
                 $"({ex.Message}), so that account is reported with no history rather than with none found");
 
             return (null, false);
@@ -508,7 +517,7 @@ public sealed class IngAdapter : IProviderAdapter
                 // spells their rows (keys and lengths, never values)
                 ctx.Note(
                     $"{ProviderId}: {what} ({PageIngPortal.Endpoint(path)}) answered, but this reader could not " +
-                    $"make transactions of it ({ex.Message}), so {account.Record.ExternalId} is reported with " +
+                    $"make transactions of it ({ex.Message}), so {Named(account.Record)} is reported with " +
                     $"no history. Its shape is: {IngSchema.Describe(opening.RootElement, maxChars: 3_000)}");
 
                 return (null, false);
@@ -518,7 +527,7 @@ public sealed class IngAdapter : IProviderAdapter
         {
             ctx.Note(
                 $"{ProviderId}: {what} ({PageIngPortal.Endpoint(path)}) could not be read ({ex.Message}), so " +
-                $"{account.Record.ExternalId} is reported with no history rather than with none found");
+                $"{Named(account.Record)} is reported with no history rather than with none found");
 
             return (null, false);
         }
@@ -627,7 +636,7 @@ public sealed class IngAdapter : IProviderAdapter
 
         ctx.Note(
             $"{ProviderId}: stopped after {walk.Pages} page(s) with {walk.Rows.Count} transaction(s) for " +
-            $"{account.ExternalId}, at {oldest:yyyy-MM-dd}. There is more before that date: ask " +
+            $"{Named(account)}, at {oldest:yyyy-MM-dd}. There is more before that date: ask " +
             $"again with until={oldest:yyyy-MM-dd} to continue from here");
 
         return true;
@@ -661,7 +670,7 @@ public sealed class IngAdapter : IProviderAdapter
                 // session_expired would send somebody to re-authenticate
                 walk.Complete = false;
                 ctx.Note(
-                    $"{ProviderId}: page {walk.Pages + 1} for {account.ExternalId} was refused " +
+                    $"{ProviderId}: page {walk.Pages + 1} for {Named(account)} was refused " +
                     $"({ex.Code}), so this pass stops at {walk.Rows.Count} transaction(s) and is " +
                     $"partial. The headers repeated from ING's own call were: " +
                     $"[{string.Join(", ", (opening.Headers?.Keys ?? []).Order(StringComparer.Ordinal))}]");
@@ -679,7 +688,7 @@ public sealed class IngAdapter : IProviderAdapter
         {
             // reservations are skipped: no running balance, and ING may change the amount when it books
             ctx.Note(
-                $"{ProviderId}: skipped {walk.Reservations} unsettled reservation(s) on {account.ExternalId}; " +
+                $"{ProviderId}: skipped {walk.Reservations} unsettled reservation(s) on {Named(account)}; " +
                 "they are not booked yet and will arrive with their final amounts");
         }
 
@@ -691,7 +700,7 @@ public sealed class IngAdapter : IProviderAdapter
         if (derived > 0)
         {
             ctx.Note(
-                $"{ProviderId}: {derived} of {rows.Count} transaction(s) on {account.ExternalId} carry an id " +
+                $"{ProviderId}: {derived} of {rows.Count} transaction(s) on {Named(account)} carry an id " +
                 "this connector derived, because ING states none for them. They are prefixed 'ing-d-' and are " +
                 "built only from parts ING does not translate");
 
@@ -704,7 +713,7 @@ public sealed class IngAdapter : IProviderAdapter
         if (rows.Count > 0 && !chained)
         {
             ctx.Note(
-                $"{ProviderId}: ING states no running balance on {account.ExternalId}, so the usual check that " +
+                $"{ProviderId}: ING states no running balance on {Named(account)}, so the usual check that " +
                 "the amounts add up could not be run for it. The rows are as ING sent them; nothing confirms " +
                 "none is missing");
         }
@@ -724,7 +733,7 @@ public sealed class IngAdapter : IProviderAdapter
             var cut = walk.Unclassified.Count - shown.Count;
 
             ctx.Note(
-                $"{ProviderId}: on {account.ExternalId}, {counted}. Separately, across EVERY row read for this "
+                $"{ProviderId}: on {Named(account)}, {counted}. Separately, across EVERY row read for this "
                 + $"account - the window's and the pages either side of it - ING's own codes on the ones this "
                 + $"connector could not classify were: {string.Join(", ", shown)}"
                 + (cut > 0 ? $", and {cut} more" : string.Empty));
@@ -878,7 +887,7 @@ public sealed class IngAdapter : IProviderAdapter
                 // out of leads: the session's endpoint list is noted (paths only, no segment that says whose account)
                 ctx.Note(
                     $"{ProviderId}: ING states no balance for {AccountTypes.Wire(account.Record.Type)} account " +
-                    $"{account.Record.ExternalId}, and offers no link to the account's own resource either, so " +
+                    $"{Tail(account.Record)}, and offers no link to the account's own resource either, so " +
                     $"it is listed without one. The endpoints this session touched were " +
                     $"[{string.Join(", ", portal.Endpoints())}]");
 
