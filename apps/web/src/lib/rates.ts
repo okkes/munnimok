@@ -120,7 +120,7 @@ export function convertOnDay(cache: RatesCache, manual: Record<string, number>):
   return (cents, from, to, date) => convertCents(cents, from, to, dayRatesOn(cache, date), manual);
 }
 
-// unknown rates fall back to the raw amount; the total says ≈ whenever any real conversion happened
+// unknown rates fall back to the raw amount; the total says ≈ whenever a conversion happened, or could not
 export function sumCents(
   items: readonly { cents: number; currency: string }[],
   target: string,
@@ -135,6 +135,7 @@ export function sumCents(
     const converted = convertCents(cents, item.currency, target, day, manual);
     if (converted === null) {
       total += cents;
+      approximate = approximate || cents !== 0;
     } else {
       total += converted;
       approximate = approximate || item.currency !== target;

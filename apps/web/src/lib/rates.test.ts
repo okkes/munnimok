@@ -52,6 +52,10 @@ describe('sumCents', () => {
     expect(sumCents([{ cents: 1000, currency: 'EUR' }, { cents: -250, currency: 'EUR' }], 'EUR', DAY)).toEqual({ cents: 750, approximate: false });
     expect(sumCents([{ cents: 1000, currency: 'EUR' }, { cents: 1085, currency: 'USD' }], 'EUR', DAY)).toEqual({ cents: 2000, approximate: true });
     expect(sumCents([], 'EUR', DAY)).toEqual({ cents: 0, approximate: false });
+    // a currency without a rate is added as it stands, and the total says it is not exact
+    expect(sumCents([{ cents: 1000, currency: 'EUR' }, { cents: 500, currency: 'XXX' }], 'EUR', DAY)).toEqual({ cents: 1500, approximate: true });
+    expect(sumCents([{ cents: 1000, currency: 'EUR' }, { cents: 500, currency: 'USD' }], 'EUR', undefined)).toEqual({ cents: 1500, approximate: true });
+    expect(sumCents([{ cents: 1000, currency: 'EUR' }, { cents: 0, currency: 'XXX' }], 'EUR', DAY)).toEqual({ cents: 1000, approximate: false });
   });
 
   it('an account whose bank states no balance adds nothing, and the rest still adds up', () => {
