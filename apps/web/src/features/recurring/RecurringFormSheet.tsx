@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { centsToInput, parseCents } from '@/lib/money';
 import { useNavigate } from '@tanstack/react-router';
 import { LOCALES, useLang } from '@/i18n';
+import { reportError } from '@/lib/report';
 import { txTitle } from '@/lib/text';
 import { setDebtHandoff } from '@/features/debts/handoff';
 import { DebtHandoffInterstitial } from '@/features/debts/DebtHandoffInterstitial';
@@ -119,10 +120,13 @@ const faceIconColor = (icon: string | undefined): string => (icon ? 'var(--m-acc
 
 const switchTrack = (on: boolean): string => (on ? 'justify-end bg-accent' : 'justify-start bg-bg-2');
 
+// what Save will write: a zero or a lone comma is no amount, and the form says so where Save refused in silence
+const amountMissing = (form: FormState): boolean => (parseCents(form.amount) ?? 0) <= 0;
+
 const blockerKeyFor = (form: FormState | null): 'form.needName' | 'form.needAmount' | 'form.needDate' | null => {
   if (form === null) return null;
   if (!form.name.trim()) return 'form.needName';
-  if (!form.amount) return 'form.needAmount';
+  if (amountMissing(form)) return 'form.needAmount';
   if (form.custom && !form.firstDue) return 'form.needDate';
   return null;
 };
@@ -134,7 +138,7 @@ const seedKeyOf = (initial: FormState | null): string | null => (initial === nul
 
 function recformRings(attempted: boolean, form: FormState | null) {
   if (!attempted || form === null) return { nameBad: false, amountBad: false, dateBad: false };
-  return { nameBad: !form.name.trim(), amountBad: !form.amount, dateBad: !form.firstDue };
+  return { nameBad: !form.name.trim(), amountBad: amountMissing(form), dateBad: !form.firstDue };
 }
 
 // custom cadences anchor on the first due date; presets leave `since` unset so a cost added mid-period
@@ -261,8 +265,9 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
     });
     // the recurring OWNS its transactions' category: a change re-files every linked tx; #274: a changed counterparty rides along
     if (form.id && (form.catId !== initialCatIdRef.current || form.linkedAccountId !== initialLinkRef.current)) {
+      // the cost itself is saved: a re-filing that failed is reported, and the next change of the cost files them again
       await propagateRecurringCategory(store, repo, spaceId, form.id, form.catId, form.linkedAccountId || undefined).catch(
-        () => undefined,
+        (err: unknown) => reportError('recurring-refile', err),
       );
     }
     onSaved?.(savedId);

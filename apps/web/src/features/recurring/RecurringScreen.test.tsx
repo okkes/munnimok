@@ -193,6 +193,22 @@ describe('RecurringScreen (demo identity)', () => {
     expect(daysFromToday('2026-10-01', noon)).toBe(-4);
   });
 
+  it('an amount of nothing is refused with the reason, where Save used to do nothing', async () => {
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+    fireEvent.click(screen.getByTestId('recurring-add'));
+    fireEvent.change(await screen.findByTestId('recform-name'), { target: { value: 'Free Trial' } });
+
+    for (const typed of ['0', ',', '0,00']) {
+      fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: typed } });
+      fireEvent.click(screen.getByTestId('recform-save'));
+      expect((await screen.findByTestId('recform-save-blocker')).textContent).toContain('Enter an amount first');
+      expect(screen.getByTestId('recform-amount').getAttribute('aria-invalid')).toBe('true');
+    }
+    fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: '0,01' } });
+    await waitFor(() => expect(screen.queryByTestId('recform-save-blocker')).toBeNull());
+  }, 15_000);
+
   it('Add tapped twice writes the cost once', async () => {
     renderApp('/recurring');
     await screen.findByTestId('screen-recurring');
