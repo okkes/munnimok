@@ -1472,6 +1472,36 @@ describe('SyncEngine', () => {
     expect((await server.pull('s-heal', 0)).ops.some((op) => op.entity === 'space')).toBe(true);
   });
 
+  it('a refused change is kept however many refused changes already wait', async () => {
+    let w = 1_000_000;
+    const a = device('devA', () => ++w, server);
+    dbs.push(a.db);
+    const earlier = Array.from({ length: 500 }, (_, i) => ({ opId: `old${i}`, spaceId: 's-full', entity: 'receipt', entityId: `r${i}`, fields: {}, hlc: '0mj4k2b00-0000-devA' }));
+    await a.db.meta.put({ key: 'parkedOps_s-full', value: earlier });
+    await a.repo.upsert('space', 's-full', 's-full', { name: 'Full', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    server.rejectedSpaces.add('s-full');
+    await a.engine.syncAll();
+    const parked = (await a.db.meta.get('parkedOps_s-full'))?.value as { opId: string }[];
+    expect(parked).toHaveLength(501);
+    expect(parked[0].opId).toBe('old0');
+  });
+
+  it('refused changes are offered again on request, without waiting for the next start', async () => {
+    let w = 1_000_000;
+    const a = device('devA', () => ++w, server);
+    dbs.push(a.db);
+    await a.repo.upsert('space', 's-again', 's-again', { name: 'Again', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    server.rejectedSpaces.add('s-again');
+    await a.engine.syncAll();
+    expect(((await a.db.meta.get('parkedOps_s-again'))?.value as unknown[]).length).toBeGreaterThan(0);
+
+    server.rejectedSpaces.delete('s-again');
+    await a.engine.syncAll();
+    expect(((await a.db.meta.get('parkedOps_s-again'))?.value as unknown[]).length).toBeGreaterThan(0);
+    await a.engine.retryRefused();
+    expect((await a.db.meta.get('parkedOps_s-again'))?.value as unknown[]).toHaveLength(0);
+  });
+
   it('fresh device discovers and pulls spaces it has never seen', async () => {
     let wa = 1_000_000;
     const a = device('devA', () => ++wa, server);

@@ -390,7 +390,8 @@ export class SyncEngine {
       if (chunk.length === 1) {
         const op = chunk[0];
         const parked = ((await this.store.metaGet(parkedKey(spaceId)))?.value as OutboxRow[] | undefined) ?? [];
-        await this.store.metaPut(parkedKey(spaceId), [...parked, op].slice(-500));
+        // no cut-off: a refused change is the person's data, and the Sync page counts and lists every one
+        await this.store.metaPut(parkedKey(spaceId), [...parked, op]);
         await this.store.outboxDelete([op.opId]);
         // the kind and the answer are enough to find the server rule: a row's or space's id is the person's
         reportError('sync', new Error(`server rejected op (${err.status}), parked: entity=${op.entity}`));
@@ -423,6 +424,12 @@ export class SyncEngine {
       }
     }
     if (stillParked.length !== parked.length) await this.store.metaPut(parkedKey(spaceId), stillParked);
+  }
+
+  /** asked for on the Sync page: every space offers its refused changes again in a round now */
+  async retryRefused(): Promise<void> {
+    this.parkedRetried.clear();
+    await this.syncAll();
   }
 
   /** what leaves for a space before its pull; a 403 on the push means write access is gone */
