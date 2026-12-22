@@ -1,4 +1,5 @@
 import type { AccountRow } from '@/db/types';
+import { minorOfMajor } from './currency';
 import { estimatePaymentPlan, hasNoFixedPayment, monthlyPaymentCents, paymentsPerYear } from './debts';
 import type { PaymentEstimate } from './debts';
 
@@ -33,6 +34,8 @@ export interface PlanDebt {
   stress?: DebtStress;
   /** #683: paid back whenever — no minimum to fall short of, so never flagged as stuck */
   noFixedPayment?: true;
+  /** the currency its amounts are in; without one they count as hundredths */
+  currency?: string;
 }
 
 export interface PlanOptions {
@@ -454,24 +457,36 @@ export function monthsUntil(today: string, yyyymm: string): number {
   return (ty - y) * 12 + (tm - m);
 }
 
-// more extra never ends later: a halving search finds the smallest whole-euro extra; null when the month is already here
-function smallestExtra(endsBy: (extraCents: number) => number | null, targetMonths: number, ceilingCents: number): number | null {
+// more extra never ends later: a halving search finds the smallest extra in whole units; null when the month is already here
+function smallestExtra(
+  endsBy: (extraCents: number) => number | null,
+  targetMonths: number,
+  ceilingCents: number,
+  currency: string | undefined,
+): number | null {
   if (targetMonths < 1) return null;
   const done = (extraCents: number) => {
     const months = endsBy(extraCents);
     return months !== null && months <= targetMonths;
   };
   if (done(0)) return 0;
-  let high = Math.max(1, Math.ceil(ceilingCents / 100));
-  if (!done(high * 100)) return null;
+  const unit = minorOfMajor(1, currency);
+  let high = Math.max(1, Math.ceil(ceilingCents / unit));
+  if (!done(high * unit)) return null;
   let low = 0;
   while (high - low > 1) {
     const mid = Math.floor((low + high) / 2);
-    if (done(mid * 100)) high = mid;
+    if (done(mid * unit)) high = mid;
     else low = mid;
   }
-  return high * 100;
+  return high * unit;
 }
+
+/** the one currency every debt is in; none when they differ, and the search keeps hundredths */
+const planCurrency = (debts: readonly PlanDebt[]): string | undefined => {
+  const first = debts[0]?.currency;
+  return debts.every((d) => d.currency === first) ? first : undefined;
+};
 
 /** everything owed plus a month of interest: paid as one extra, any walk ends in its first month */
 const ceilingOf = (debts: readonly PlanDebt[]): number =>
@@ -483,10 +498,10 @@ const ceilingOf = (debts: readonly PlanDebt[]): number =>
 
 /** #514: the extra one debt needs, walked alone, to be paid off by then */
 export const extraForDebtBy = (debt: PlanDebt, targetMonths: number): number | null =>
-  smallestExtra((extra) => simulateDebtAlone(debt, extra).months, targetMonths, ceilingOf([debt]));
+  smallestExtra((extra) => simulateDebtAlone(debt, extra).months, targetMonths, ceilingOf([debt]), debt.currency);
 
 export const extraForPlanBy = (debts: readonly PlanDebt[], options: PlanOptions, targetMonths: number): number | null =>
-  smallestExtra((extra) => simulatePlan(debts, { ...options, extraMonthlyCents: extra }).months, targetMonths, ceilingOf(debts));
+  smallestExtra((extra) => simulatePlan(debts, { ...options, extraMonthlyCents: extra }).months, targetMonths, ceilingOf(debts), planCurrency(debts));
 
 export function toPlanDebts(loans: readonly { account: AccountRow; remainingCents: number }[]): PlanDebt[] {
   return loans
@@ -501,6 +516,7 @@ export function toPlanDebts(loans: readonly { account: AccountRow; remainingCent
       paymentCents: Math.max(0, account.paymentCents ?? 0),
       perYear: paymentsPerYear(account.paymentEvery, account.paymentEveryN),
       stress: account.debtStress,
+      currency: account.currency,
       ...(hasNoFixedPayment(account) ? { noFixedPayment: true as const } : {}),
     }));
 }

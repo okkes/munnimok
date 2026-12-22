@@ -389,6 +389,73 @@ describe('an end date instead of an amount (#514)', () => {
   });
 });
 
+describe('a schedule over many years', () => {
+  const weekly = debt({ id: 'weekly', balanceCents: 1_924_318, aprPct: 18.9, minMonthlyCents: 53_495, paymentCents: 12_345, perYear: 52 });
+  const thirds = debt({ id: 'thirds', balanceCents: 777_777, aprPct: 7.35, minMonthlyCents: 28_889, paymentCents: 20_000, perYear: 52 / 3 });
+  const fingerprint = (r: ReturnType<typeof simulatePlan>) => ({
+    months: r.months,
+    interest: r.totalInterestCents,
+    paid: r.totalPaidCents,
+    balances: r.balances.reduce((sum, b, i) => sum + b * (i + 1), 0),
+    perDebt: r.debts.map((d) => [d.id, d.interestCents, d.paidOffMonth]),
+  });
+
+  it('comes out to the cent as it always did', () => {
+    const plan = simulatePlan([weekly, thirds, ...three], { strategy: 'avalanche', extraMonthlyCents: 3_333, lumpSumCents: 10_001 });
+    expect(fingerprint(plan)).toEqual({
+      months: 42,
+      interest: 1_052_319,
+      paid: 5_204_414,
+      balances: 1_432_750_236,
+      perDebt: [['weekly', 765_414, 41], ['card', 116_972, 42], ['thirds', 73_997, 30], ['car', 95_936, 42], ['family', 0, 30]],
+    });
+    expect(fingerprint(simulatePlan([weekly, thirds, ...three], { strategy: 'snowball', rollover: false }))).toEqual({
+      months: 54,
+      interest: 1_209_546,
+      paid: 5_361_641,
+      balances: 1_815_444_721,
+      perDebt: [['family', 0, 30], ['card', 119_021, 47], ['thirds', 73_997, 30], ['car', 96_215, 44], ['weekly', 920_313, 54]],
+    });
+    expect(fingerprint(simulatePlan([weekly], { strategy: 'avalanche' }))).toEqual({
+      months: 54,
+      interest: 920_313,
+      paid: 2_844_631,
+      balances: 1_163_266_359,
+      perDebt: [['weekly', 920_313, 54]],
+    });
+    expect([extraForDebtBy(weekly, 30), extraForDebtBy(thirds, 18), extraForPlanBy([weekly, thirds, ...three], { strategy: 'tsunami' }, 40)]).toEqual([
+      27_300, 16_900, 8_400,
+    ]);
+  });
+});
+
+describe('the end-date search counts in whole units of the debt’s own currency', () => {
+  const owed = (currency: string, balanceCents: number, minMonthlyCents: number) =>
+    debt({ id: currency, currency, balanceCents, aprPct: 5, minMonthlyCents });
+
+  it.each([
+    ['JPY', 1_000_000, 25_000, 1],
+    ['EUR', 1_000_000, 25_000, 100],
+    ['KWD', 10_000_000, 250_000, 1000],
+  ])('%s: the smallest whole extra, one unit less is not enough', (currency, balance, minimum, unit) => {
+    const loan = owed(currency, balance, minimum);
+    const extra = extraForDebtBy(loan, 24)!;
+    expect(extra % unit).toBe(0);
+    expect(simulateDebtAlone(loan, extra).months!).toBeLessThanOrEqual(24);
+    expect(simulateDebtAlone(loan, extra - unit).months!).toBeGreaterThan(24);
+    const plan = extraForPlanBy([loan], { strategy: 'avalanche' }, 24)!;
+    expect(plan % unit).toBe(0);
+    expect(simulatePlan([loan], { strategy: 'avalanche', extraMonthlyCents: plan - unit }).months!).toBeGreaterThan(24);
+  });
+
+  it('a loan account’s debt carries the account’s currency; a plan of mixed currencies keeps hundredths', () => {
+    const loan = { id: 'k', spaceId: 's', name: 'Loan', type: 'loan', source: 'manual', currency: 'KWD', balanceCents: 0, deleted: 0, fieldVersions: {} } as AccountRow;
+    expect(toPlanDebts([{ account: loan, remainingCents: 5000 }])[0].currency).toBe('KWD');
+    const mixed = [owed('JPY', 1_000_000, 25_000), { ...owed('KWD', 1_000_000, 25_000), id: 'other' }];
+    expect(extraForPlanBy(mixed, { strategy: 'avalanche' }, 24)! % 100).toBe(0);
+  });
+});
+
 describe('from the accounts', () => {
   const account = (partial: Partial<AccountRow>): AccountRow =>
     ({ id: 'x', spaceId: 's', name: 'x', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 0, deleted: 0, fieldVersions: {}, ...partial }) as AccountRow;
