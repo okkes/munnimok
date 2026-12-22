@@ -24,6 +24,7 @@ import {
   yearTicks,
 } from './debtPlan';
 import type { PlanDebt } from './debtPlan';
+import { projectPayoff } from './debts';
 
 const debt = (partial: Partial<PlanDebt> & { id: string }): PlanDebt => ({
   name: partial.id,
@@ -410,5 +411,67 @@ describe('from the accounts', () => {
     const [unanswered] = toPlanDebts([{ account: account({ id: 'u', name: 'Unanswered', interestPctYear: 2 }), remainingCents: 120_000 }]);
     expect(unanswered.noFixedPayment).toBeUndefined();
     expect(simulateDebtAlone(unanswered, 0).stuck).toBe(true);
+  });
+});
+
+describe('one loan, one answer: the list, the detail and the planner', () => {
+  const account = (partial: Partial<AccountRow>): AccountRow =>
+    ({ id: 'loan', spaceId: 's', name: 'Loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 0, deleted: 0, fieldVersions: {}, ...partial }) as AccountRow;
+  const today = '2026-12-22';
+  const planner = (remainingCents: number, partial: Partial<AccountRow>) => {
+    const [d] = toPlanDebts([{ account: account(partial), remainingCents }]);
+    return simulateDebtAlone(d, 0);
+  };
+  const both = (remainingCents: number, paymentCents: number, interestPctYear: number, at = today) => ({
+    card: projectPayoff(remainingCents, paymentCents, interestPctYear, at),
+    plan: planner(remainingCents, { paymentCents, interestPctYear }),
+  });
+
+  it('a plain monthly loan: both give the same month and the same interest', () => {
+    const { card, plan } = both(2_000_000, 40_000, 6);
+    expect(card).toEqual({ months: 58, endMonth: '2031-10', totalInterestCents: 307_224 });
+    expect(plan).toMatchObject({ months: 58, interestCents: 307_224, paidCents: 2_307_224, stuck: false });
+  });
+
+  it('no interest: the balance over the payment, to the month', () => {
+    const { card, plan } = both(120_000, 10_000, 0);
+    expect(card).toEqual({ months: 12, endMonth: '2027-12', totalInterestCents: 0 });
+    expect(plan).toMatchObject({ months: 12, interestCents: 0 });
+  });
+
+  it('nothing owed: no date on the card, nothing to walk in the plan', () => {
+    expect(projectPayoff(0, 10_000, 6, today)).toBeNull();
+    expect(toPlanDebts([{ account: account({ paymentCents: 10_000, interestPctYear: 6 }), remainingCents: 0 }])).toEqual([]);
+    expect(simulateDebtAlone(debt({ id: 'gone', balanceCents: 0, aprPct: 6 }))).toMatchObject({ months: 0, interestCents: 0, balances: [0] });
+  });
+
+  it('a payment of one cent or of exactly the interest is never paid off; a payment of nothing is "whenever", never stuck', () => {
+    for (const payment of [1, 5_000]) {
+      const { card, plan } = both(1_000_000, payment, 6);
+      expect(card).toBeNull();
+      expect(plan).toMatchObject({ months: null, stuck: true });
+    }
+    const { card, plan } = both(1_000_000, 0, 6);
+    expect(card).toBeNull();
+    expect(plan).toMatchObject({ months: null, stuck: false });
+  });
+
+  it('a very large balance stays in whole cents', () => {
+    const { card, plan } = both(100_000_000_000, 700_000_000, 4);
+    expect(card).toEqual({ months: 195, endMonth: '2043-03', totalInterestCents: 36_018_148_374 });
+    expect(plan).toMatchObject({ months: 195, interestCents: 36_018_148_374 });
+  });
+
+  it('half a cent of interest rounds up to a cent', () => {
+    const { card, plan } = both(100, 50, 6);
+    expect(card).toEqual({ months: 3, endMonth: '2027-03', totalInterestCents: 1 });
+    expect(plan).toMatchObject({ months: 3, interestCents: 1, paidCents: 101 });
+  });
+
+  it('a payoff that crosses the year end lands in the next year', () => {
+    const { card, plan } = both(30_000, 10_000, 12, '2026-11-15');
+    expect(card).toEqual({ months: 4, endMonth: '2027-03', totalInterestCents: 614 });
+    expect(plan).toMatchObject({ months: 4, interestCents: 614 });
+    expect(monthAfter('2026-11-15', plan.months!)).toBe(card!.endMonth);
   });
 });
