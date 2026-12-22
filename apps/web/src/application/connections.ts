@@ -9,6 +9,7 @@ import { reevaluateSpace, useReceiptMatchTriggers } from './receiptMatching';
 import { linkedTxIds, paymentsHolding, receiptsInSpace, removeLinksTo } from './receiptLinks';
 import { logActivity } from './activity';
 import { queueRemoval, relayAnswered, sendRemovals } from './connectionRemovals';
+import { deleteReceipt } from './receiptFiles';
 import type { PendingRemoval } from './connectionRemovals';
 import { storeConnLinkId } from '@/domain/feedIds';
 import { standsByOnly } from '@/domain/accountSources';
@@ -462,7 +463,7 @@ export function useConnectionOps(): ConnectionOps {
       if (feedId) {
         await removeLinksTo(repo, (link) => link.feedSpaceId === feedId);
         for (const receipt of await storage.bySpace('receipt', feedId)) {
-          if (receipt.deleted === 0) await repo.remove('receipt', feedId, receipt.id);
+          if (receipt.deleted === 0) await deleteReceipt(repo, receipt);
         }
       }
       if (meta) await repo.remove('storeConn', meta.spaceId, connectionId);

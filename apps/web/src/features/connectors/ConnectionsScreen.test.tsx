@@ -1718,10 +1718,11 @@ describe('Connections hub: which spaces read a connection’s receipts (#648)', 
     db.close();
   }, 20_000);
 
-  it('removing a connection says how many transactions lose their receipt, and then takes the receipts and the links to them along', async () => {
+  it('removing a connection says how many transactions lose their receipt, and then takes the receipts, their files and the links to them along', async () => {
     await seedConnection('c-gone', { lastSyncAt: new Date(Date.now() - 60_000).toISOString() });
     const feed = await seedReceipts('c-gone');
     await seedRows(async (repo) => {
+      await repo.upsert('receiptFile', feed, 'rfile-factuur-2', { ownerId: 'rcp2:mock:c-gone:2', dataUrl: 'data:application/pdf;base64,JVBERi0=' });
       await repo.upsert('receiptLink', 's-user', receiptLinkId('s-user', 'rcp2:mock:c-gone:1'), { receiptId: 'rcp2:mock:c-gone:1', feedSpaceId: feed, txId: 'tx-1', auto: 0 });
       await repo.upsert('receiptLink', 's-user', receiptLinkId('s-user', 'rcp2:mock:c-gone:2'), { receiptId: 'rcp2:mock:c-gone:2', feedSpaceId: feed, txId: 'tx-2', alsoTxIds: ['tx-3'], auto: 0 });
     });
@@ -1742,6 +1743,7 @@ describe('Connections hub: which spaces read a connection’s receipts (#648)', 
     const db = await userDb();
     await waitFor(async () => {
       expect((await db.receipts.toArray()).map((r) => r.deleted)).toEqual([1, 1]);
+      expect(await db.receiptFiles.get('rfile-factuur-2')).toMatchObject({ dataUrl: '', deleted: 1 });
       expect((await db.receiptLinks.toArray()).map((l) => l.deleted)).toEqual([1, 1]);
       expect((await db.storeConns.toArray()).every((c) => c.deleted === 1)).toBe(true);
     });
