@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
@@ -16,6 +16,8 @@ import {
   createSubCategory,
   directionForType,
   iconConflict,
+  prepareCategoryDelete,
+  prepareCategoryEdit,
   withoutDeclined,
 } from './categoryOps';
 
@@ -34,6 +36,56 @@ describe('#244: direction derives from the parent — the user never states it',
     const underSport = await createSubCategory(store, repo, 'p1', { parentId: 'sport', name: 'Padel', icon: 'dumbbell' });
     expect(await store.get('category', underIncome)).toMatchObject({ txType: 'income', direction: 'credit' });
     expect(await store.get('category', underSport)).toMatchObject({ txType: 'expense', direction: 'debit' });
+  });
+});
+
+describe('deleting a category', () => {
+  it('stands or falls whole: a removal failing half-way leaves the rows categorised, the subs in place and nothing queued', async () => {
+    const store = new DexieBackend(new MunniDB(`munni_test_catdel_${Math.random().toString(36).slice(2)}`));
+    const seeder = new Repo(store, new HlcClock('seed'), { trackOutbox: false });
+    await seeder.upsert('space', 'p1', 'p1', { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month' });
+    const repo = new Repo(store, new HlcClock('d'), { trackOutbox: true });
+    const main = await createMainCategory(seeder, 'p1', { name: 'Hobby', icon: 'palette', color: '#123456', txType: 'expense', otherName: 'Other' });
+    const sub = await createSubCategory(store, seeder, 'p1', { parentId: main, name: 'Paint', icon: 'brush' });
+    await seeder.upsert('transaction', 'p1', 't1', { accountId: 'a1', date: '2026-06-01', amountCents: -1500, currency: 'EUR', merchant: 'Shop', catId: sub, needsReview: 0 });
+    const row = (await store.get('category', main))!;
+    const pending = await prepareCategoryDelete(store, repo, row);
+    expect(pending.affected.map((tx) => tx.id)).toEqual(['t1']);
+
+    const remove = Repo.prototype.remove;
+    const failing = vi.spyOn(Repo.prototype, 'remove').mockImplementation(function (this: Repo, ...args: Parameters<Repo['remove']>) {
+      return args[2] === main ? Promise.reject(new Error('storage full')) : remove.apply(this, args);
+    });
+    await expect(pending.commit()).rejects.toThrow('storage full');
+    failing.mockRestore();
+    expect((await store.get('transaction', 't1'))?.catId).toBe(sub);
+    expect((await store.get('category', sub))?.deleted).toBe(0);
+    expect((await store.get('category', main))?.deleted).toBe(0);
+    expect(await store.outboxAll()).toEqual([]);
+  });
+});
+
+describe('changing a main category’s type', () => {
+  it('stands or falls whole: a write failing half-way leaves the rows, the main and its subs as they were and nothing queued', async () => {
+    const store = new DexieBackend(new MunniDB(`munni_test_catedit_${Math.random().toString(36).slice(2)}`));
+    const seeder = new Repo(store, new HlcClock('seed'), { trackOutbox: false });
+    await seeder.upsert('space', 'p1', 'p1', { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month' });
+    const repo = new Repo(store, new HlcClock('d'), { trackOutbox: true });
+    const main = await createMainCategory(seeder, 'p1', { name: 'Hobby', icon: 'palette', color: '#123456', txType: 'expense', otherName: 'Other' });
+    const sub = await createSubCategory(store, seeder, 'p1', { parentId: main, name: 'Paint', icon: 'brush' });
+    await seeder.upsert('transaction', 'p1', 't1', { accountId: 'a1', date: '2026-06-01', amountCents: -1500, currency: 'EUR', merchant: 'Shop', catId: sub, needsReview: 0 });
+    const pending = await prepareCategoryEdit(store, repo, (await store.get('category', main))!, { txType: 'income' });
+    expect(pending.affected.map((tx) => tx.id)).toEqual(['t1']);
+
+    const upsert = Repo.prototype.upsert;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<Repo['upsert']>) {
+      return args[2] === sub ? Promise.reject(new Error('storage full')) : upsert.apply(this, args);
+    });
+    await expect(pending.commit()).rejects.toThrow('storage full');
+    failing.mockRestore();
+    expect((await store.get('transaction', 't1'))?.catId).toBe(sub);
+    expect((await store.get('category', main))?.txType).toBe('expense');
+    expect(await store.outboxAll()).toEqual([]);
   });
 });
 
