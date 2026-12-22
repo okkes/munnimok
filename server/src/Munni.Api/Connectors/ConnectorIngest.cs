@@ -163,7 +163,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         // #630: the files before the receipts that name them — a pull cut between the two never holds a receipt that
         // points at nothing; counted by receipt: an invoice is part of the receipt it came with
         await ApplyAsync(feed, files, touched);
-        var accepted = await ApplyAsync(feed, ops, touched);
+        var accepted = await ApplyAsync(feed, await ChangedAsync(feed, ops, ReceiptFieldsKeptApart, ct), touched);
         await ApplyAsync(feed, await LaterInvoicesAsync(feed, ops, ct), touched);
         // what the product memory may learn from: lines as this fetch wrote them, and where it ran
         await Shopping.ReceiptProvenances.NoteAsync(db, feed.Id, ops, ranOn, ct);
@@ -839,7 +839,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             ops.Add(Op(feed.Id, AccountEntity, entityId, fields, Seed(entityId, credit, fields)));
         }
 
-        var accepted = await ApplyAsync(feed, ops, touched);
+        var accepted = await ApplyAsync(feed, await ChangedAsync(feed, ops, NoFieldsKeptApart, ct), touched);
         return new ConnectorIngestCounts(0, 0, 0, accepted, dropped);
     }
 
@@ -880,7 +880,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             ops.Add(Op(feed.Id, AccountEntity, entityId, fields, Seed(entityId, debt, fields)));
         }
 
-        var accepted = await ApplyAsync(feed, ops, touched);
+        var accepted = await ApplyAsync(feed, await ChangedAsync(feed, ops, NoFieldsKeptApart, ct), touched);
         return new ConnectorIngestCounts(0, 0, 0, accepted, dropped);
     }
 
@@ -1006,6 +1006,49 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         await db.SaveChangesAsync();
         if (accepted > 0) touched.Add(space.Id);
         return accepted;
+    }
+
+    // documents only ever grow (LaterInvoicesAsync); the reconciliation verdict is no new content (ContentHash)
+    private static readonly HashSet<string> ReceiptFieldsKeptApart = new(StringComparer.Ordinal) { ReceiptFileSplit.DocumentsField, "reconciled" };
+    private static readonly HashSet<string> NoFieldsKeptApart = new(StringComparer.Ordinal);
+
+    // a stored row is changed by what munni keeps from the source, not by the connector's hash, which leaves fields out;
+    // a field a person wrote is theirs: it is neither a change nor overwritten by one
+    private async Task<List<SyncOpDto>> ChangedAsync(Space feed, List<SyncOpDto> ops, HashSet<string> keptApart, CancellationToken ct)
+    {
+        var changed = new List<SyncOpDto>();
+        foreach (var op in ops)
+        {
+            var row = await db.EntityRows.FindAsync([feed.Id, op.Entity, op.EntityId], ct);
+            // a new or a removed row keeps the op id the record's content hash gave it, the one an earlier fetch wrote
+            if (row is null || row.Deleted)
+            {
+                changed.Add(op);
+                continue;
+            }
+            var held = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(row.DataJson) ?? [];
+            var versions = JsonSerializer.Deserialize<Dictionary<string, string>>(row.FieldVersionsJson) ?? [];
+            var fields = op.Fields
+                .Where(f => !keptApart.Contains(f.Key) && SourceOwns(versions.GetValueOrDefault(f.Key)))
+                .Where(f => !held.TryGetValue(f.Key, out var value) || !JsonElement.DeepEquals(value, f.Value))
+                .ToDictionary(StringComparer.Ordinal);
+            if (fields.Count == 0) continue;
+            // the row's stamps take part: a value returning to an earlier one is a new event, not a repeat of the first
+            var seed = $"conn:{op.EntityId}:{Fingerprint(fields)}:{Fingerprint(versions)}";
+            changed.Add(op with { OpId = ImportIds.OpId(seed), Fields = fields });
+        }
+        return changed;
+    }
+
+    // a device's migration keeps the stamp it replaces with a "~" behind it, so that value is still the source's
+    internal static bool SourceOwns(string? stamp) =>
+        stamp is null || stamp.TrimEnd('~').EndsWith("-" + ServerHlc.DeviceId, StringComparison.Ordinal);
+
+    // keys in a fixed order: the same content is the same fingerprint whatever order it was assembled in
+    internal static string Fingerprint<T>(Dictionary<string, T> fields)
+    {
+        var ordered = new SortedDictionary<string, T>(fields, StringComparer.Ordinal);
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(ordered))));
     }
 
     private SyncOpDto Op(string spaceId, string entity, string entityId, Dictionary<string, JsonElement> fields, string seed) =>

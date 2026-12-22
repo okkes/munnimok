@@ -1,0 +1,199 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Munni.Api.Accounts;
+using Munni.Api.Connectors;
+using Munni.Api.Data;
+using Munni.Api.Sync;
+
+namespace Munni.Api.Tests.Connectors;
+
+/// what a fetched record is decided "changed" by: every field munni stores from the source, whatever the connector's own
+/// content hash covers; a person's field is neither a change nor overwritten by one
+public class ConnectorChangeDetectionTests(ConnectorApiFactory factory) : IClassFixture<ConnectorApiFactory>
+{
+    // the connector's hash stays the same in every variant: it is what leaves these fields out
+    private const string ReceiptJson = """
+        {"id":"rcp_1","external_id":"order-1","purchased_at":"2026-11-02T10:00:00+01:00",
+         "total":{"value":1250,"currency":"EUR"},"merchant":{"id":"shop","name":"Voorbeeldwinkel"},
+         "payment":{"method":"card","card_last4":"1111"},
+         "items":[{"name":"Appels","quantity":2,"unit_price":{"value":400,"currency":"EUR"},"total":{"value":800,"currency":"EUR"},"kind":"product"},
+                  {"name":"Brood","quantity":1,"unit_price":{"value":450,"currency":"EUR"},"total":{"value":450,"currency":"EUR"},"kind":"product"}],
+         "content_hash":"sha256:receipt-unchanged"}
+        """;
+
+    private const string DebtJson = """
+        {"id":"sdt_1","external_id":"debt",
+         "total":{"value":1000000,"currency":"EUR"},"total_is_derived":true,
+         "phase":"repayment","phase_label":"TERUGBETAALPERIODE",
+         "interest_rate":2.57,"interest_regime":"SF35","as_of":"2026-08-01",
+         "monthly_amount":{"value":20000,"currency":"EUR"},"next_payment_due":"2026-09-01",
+         "content_hash":"sha256:debt-unchanged"}
+        """;
+
+    [Theory]
+    [InlineData("card")]
+    [InlineData("method")]
+    [InlineData("merchant")]
+    [InlineData("discount")]
+    [InlineData("unitPrice")]
+    [InlineData("kind")]
+    public async Task Each_stored_receipt_field_the_source_changes_reaches_the_row(string field)
+    {
+        var sub = $"rcp-change-{field}";
+        var (userId, feedId) = await ReceiptFeedAsync(sub);
+        await IngestAsync(userId, "shop", "conn-shop", "receipt", Receipt());
+
+        var changed = Receipt();
+        var apples = changed["items"]![0]!.AsObject();
+        switch (field)
+        {
+            case "card": changed["payment"]!["card_last4"] = "2222"; break;
+            case "method": changed["payment"]!["method"] = "ideal"; break;
+            case "merchant": changed["merchant"]!["name"] = "Voorbeeldwinkel Centrum"; break;
+            case "discount": apples["discount"] = JsonNode.Parse("""{"amount":{"value":100,"currency":"EUR"},"label":"2e halve prijs"}"""); break;
+            case "unitPrice": apples["unit_price"] = JsonNode.Parse("""{"value":350,"currency":"EUR"}"""); break;
+            default: apples["kind"] = "deposit"; break;
+        }
+        await IngestAsync(userId, "shop", "conn-shop", "receipt", changed);
+
+        var data = RowData(feedId, "receipt");
+        var line = data.GetProperty("items")[0];
+        switch (field)
+        {
+            case "card": Assert.Equal("2222", data.GetProperty("payment").GetProperty("accountTail").GetString()); break;
+            case "method": Assert.Equal("ideal", data.GetProperty("payment").GetProperty("method").GetString()); break;
+            case "merchant": Assert.Equal("Voorbeeldwinkel Centrum", data.GetProperty("merchant").GetString()); break;
+            case "discount": Assert.Equal(100, line.GetProperty("discountCents").GetInt64()); break;
+            case "unitPrice": Assert.Equal(350, line.GetProperty("unitCents").GetInt64()); break;
+            default: Assert.Equal("deposit", line.GetProperty("kind").GetString()); break;
+        }
+    }
+
+    [Theory]
+    [InlineData("monthly")]
+    [InlineData("due")]
+    [InlineData("phase")]
+    public async Task Each_stored_student_debt_field_the_source_changes_reaches_the_row(string field)
+    {
+        var sub = $"sdt-change-{field}";
+        var userId = await UserAsync(sub);
+        await IngestAsync(userId, "duo", "conn-duo", "student_debt", Debt());
+
+        var changed = Debt();
+        switch (field)
+        {
+            case "monthly": changed["monthly_amount"] = JsonNode.Parse("""{"value":15000,"currency":"EUR"}"""); break;
+            case "due": changed["next_payment_due"] = "2026-09-24"; break;
+            default: changed["phase_label"] = "AFLOSVRIJE PERIODE"; break;
+        }
+        await IngestAsync(userId, "duo", "conn-duo", "student_debt", changed);
+
+        var data = RowData(ImportIds.PersonalFeedSpaceId(ConnectorIngest.RegistryFeedRef, sub), "account");
+        switch (field)
+        {
+            case "monthly": Assert.Equal(15_000, data.GetProperty("paymentCents").GetInt64()); break;
+            case "due": Assert.Equal(24, data.GetProperty("paymentDay").GetInt32()); break;
+            default: Assert.Equal("AFLOSVRIJE PERIODE · SF35", data.GetProperty("note").GetString()); break;
+        }
+    }
+
+    [Fact]
+    public async Task A_value_that_returns_to_an_earlier_one_is_written_again()
+    {
+        const string sub = "sdt-change-back";
+        var userId = await UserAsync(sub);
+        var lowered = Debt();
+        lowered["monthly_amount"] = JsonNode.Parse("""{"value":15000,"currency":"EUR"}""");
+
+        await IngestAsync(userId, "duo", "conn-duo", "student_debt", Debt());
+        await IngestAsync(userId, "duo", "conn-duo", "student_debt", lowered);
+        await IngestAsync(userId, "duo", "conn-duo", "student_debt", Debt());
+
+        var data = RowData(ImportIds.PersonalFeedSpaceId(ConnectorIngest.RegistryFeedRef, sub), "account");
+        Assert.Equal(20_000, data.GetProperty("paymentCents").GetInt64());
+    }
+
+    // rows already stored are fetched again after this change: an unchanged one must cost no op at all
+    [Fact]
+    public async Task A_stored_record_fetched_again_unchanged_writes_nothing()
+    {
+        const string sub = "rcp-change-none";
+        var (userId, feedId) = await ReceiptFeedAsync(sub);
+        await IngestAsync(userId, "shop", "conn-shop", "receipt", Receipt());
+        var before = OpCount(feedId);
+
+        var again = await IngestAsync(userId, "shop", "conn-shop", "receipt", Receipt());
+
+        Assert.Equal(0, again.Counts.Receipts);
+        Assert.Equal(before, OpCount(feedId));
+        Assert.Single(factory.Read(db => db.EntityRows.Where(r => r.SpaceId == feedId && r.Entity == "receipt").ToList()));
+    }
+
+    [Fact]
+    public async Task A_persons_field_is_no_change_and_a_source_change_does_not_overwrite_it()
+    {
+        const string sub = "rcp-change-person";
+        var (userId, feedId) = await ReceiptFeedAsync(sub);
+        await IngestAsync(userId, "shop", "conn-shop", "receipt", Receipt());
+        var entityId = factory.Read(db => db.EntityRows.Single(r => r.SpaceId == feedId && r.Entity == "receipt").EntityId);
+
+        // the person renames the shop and answers a line's category, from a phone, after the fetch
+        var later = ServerHlc.Encode(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 60_000, 0).Replace("-server", "-phone1", StringComparison.Ordinal);
+        await PersonWritesAsync(feedId, userId, new SyncOpDto("person-edit-1", feedId, "receipt", entityId, new()
+        {
+            ["merchant"] = JsonSerializer.SerializeToElement("Mijn winkel"),
+            ["lineCats"] = JsonSerializer.SerializeToElement(new { line0 = "cat-food" }),
+        }, later));
+        var before = OpCount(feedId);
+
+        var same = await IngestAsync(userId, "shop", "conn-shop", "receipt", Receipt());
+        Assert.Equal(0, same.Counts.Receipts);
+        Assert.Equal(before, OpCount(feedId));
+
+        var changed = Receipt();
+        changed["merchant"]!["name"] = "Voorbeeldwinkel Centrum";
+        changed["payment"]!["card_last4"] = "2222";
+        await IngestAsync(userId, "shop", "conn-shop", "receipt", changed);
+
+        var data = RowData(feedId, "receipt");
+        Assert.Equal("2222", data.GetProperty("payment").GetProperty("accountTail").GetString());
+        Assert.Equal("Mijn winkel", data.GetProperty("merchant").GetString());
+        Assert.Equal("cat-food", data.GetProperty("lineCats").GetProperty("line0").GetString());
+    }
+
+    private static JsonObject Receipt() => JsonNode.Parse(ReceiptJson)!.AsObject();
+
+    private static JsonObject Debt() => JsonNode.Parse(DebtJson)!.AsObject();
+
+    private async Task<Guid> UserAsync(string sub)
+    {
+        using var client = factory.ClientFor(sub);
+        Assert.True((await client.GetAsync("/connectors")).IsSuccessStatusCode);   // provisions the user
+        return factory.Read(db => db.Users.Single(u => u.Sub == sub).Id);
+    }
+
+    private async Task<(Guid UserId, string FeedId)> ReceiptFeedAsync(string sub) =>
+        (await UserAsync(sub), ImportIds.PersonalFeedSpaceId(ImportIds.ReceiptFeedRef("conn-shop"), sub));
+
+    private async Task<ConnectorIngestResult> IngestAsync(Guid userId, string provider, string connectionId, string shape, JsonObject record)
+    {
+        using var scope = factory.Services.CreateScope();
+        var ingest = scope.ServiceProvider.GetRequiredService<ConnectorIngest>();
+        return await ingest.IngestAsync(userId, provider, provider.ToUpperInvariant(), connectionId, shape, [record], CancellationToken.None);
+    }
+
+    private async Task PersonWritesAsync(string spaceId, Guid userId, SyncOpDto op)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var space = await db.Spaces.FindAsync(spaceId) ?? throw new InvalidOperationException("no feed");
+        await new SyncWriter(db).ApplyAsync(space, userId, [op]);
+        await db.SaveChangesAsync();
+    }
+
+    private int OpCount(string spaceId) => factory.Read(db => db.SyncOps.Count(o => o.SpaceId == spaceId));
+
+    private JsonElement RowData(string spaceId, string entity) =>
+        JsonDocument.Parse(factory.Read(db => db.EntityRows.Single(r => r.SpaceId == spaceId && r.Entity == entity).DataJson)).RootElement;
+}
