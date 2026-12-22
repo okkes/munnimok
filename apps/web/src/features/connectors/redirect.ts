@@ -14,7 +14,19 @@ interface BrowserPlugin {
 const plugins = (): { AuthSession?: AuthSessionPlugin; Browser?: BrowserPlugin } | undefined =>
   (globalThis as { Capacitor?: { Plugins?: { AuthSession?: AuthSessionPlugin; Browser?: BrowserPlugin } } }).Capacitor?.Plugins;
 
+// the address comes from the party through the relay: anything but a web page could run inside the app's own origin
+const isWebPage = (url: string): boolean => {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  return parsed.protocol === 'https:' || (parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1'));
+};
+
 export async function openPartyPage(url: string, returnPattern: string | undefined): Promise<string | null> {
+  if (!isWebPage(url)) return null;
   const p = plugins();
   if (ownReturn(returnPattern, publicOrigin())) {
     if (nativePlatform() === 'ios' && p?.AuthSession?.start) {
