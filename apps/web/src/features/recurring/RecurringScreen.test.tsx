@@ -10,6 +10,7 @@ import { clearRecurringView } from './recurringView';
 import { AXIS_W } from '@/ui/charts/MultiLine';
 import { daysFromToday } from './RecurringScreen';
 import { notifyLabel } from './RecurringFormSheet';
+import { recurringPaymentStats } from './RecurringDetailScreen';
 import { interpolate, type TFunc } from '@/i18n';
 import { en } from '@/i18n/en';
 import { nl } from '@/i18n/nl';
@@ -208,6 +209,22 @@ describe('RecurringScreen (demo identity)', () => {
       expect(notifyLabel(1, t)).toBe(one);
       expect(notifyLabel(3, t)).toBe(three);
     }
+  });
+
+  it('the detail figures count only the part of a split payment that belongs to the cost', () => {
+    const row = (id: string, date: string, amountCents: number, extra: object = {}) => ({
+      id, date, amountCents, catId: 'x', txType: 'expense' as const, eventId: undefined, linkedAccountId: undefined, transferPeerId: undefined, cats: undefined, splits: undefined, recurringId: undefined as string | undefined, ...extra,
+    });
+    const stats = recurringPaymentStats(
+      [
+        row('whole', '2026-03-01', -2000, { recurringId: 'rec_a' }),
+        row('split', '2026-04-01', -12000, { splits: [{ catId: 'groceries', amountCents: 11000 }, { catId: 'subs', amountCents: 1000, recurringId: 'rec_a' }] }),
+        row('lastYear', '2025-05-01', -3000, { recurringId: 'rec_a' }),
+      ],
+      'rec_a',
+      '2026',
+    );
+    expect(stats).toEqual({ yearCents: 3000, count: 3, avgCents: 2000 });
   });
 
   it('an amount of nothing is refused with the reason, where Save used to do nothing', async () => {

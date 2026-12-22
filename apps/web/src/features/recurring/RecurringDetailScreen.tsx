@@ -21,6 +21,23 @@ import { AppBar, IconButton } from '@/ui/AppBar';
 import { Icon } from '@/ui/Icon';
 import { TxRow } from '@/ui/TxRow';
 
+type PaymentRow = Parameters<typeof txSliceViews>[0] & { date: string };
+
+// a split row linked through one part pays the cost only that part; the rest of the row is other spending
+const linkedCents = (tx: PaymentRow, recId: string): number => {
+  const views = txSliceViews(tx).filter((view) => view.recurringId === recId);
+  if (!views.length) return 0;
+  if (!views[0].fromParts) return Math.abs(tx.amountCents);
+  return views.reduce((sum, view) => sum + Math.abs(view.amountCents), 0);
+};
+
+export function recurringPaymentStats(payments: readonly PaymentRow[], recId: string, year: string) {
+  const sumOf = (rows: readonly PaymentRow[]) => rows.reduce((sum, tx) => sum + linkedCents(tx, recId), 0);
+  const total = sumOf(payments.filter((tx) => tx.date.startsWith(year)));
+  const avg = payments.length ? Math.round(sumOf(payments) / payments.length) : 0;
+  return { yearCents: total, count: payments.length, avgCents: avg };
+}
+
 export function RecurringDetailScreen() {
   const { t, lang } = useLang();
   const { store, spaceId } = useData();
@@ -56,15 +73,7 @@ export function RecurringDetailScreen() {
 
   const priceChange = useMemo(() => detectPriceChange(payments), [payments]);
 
-  const stats = useMemo(() => {
-    const year = localToday().slice(0, 4);
-    const thisYear = payments.filter((tx) => tx.date.startsWith(year));
-    const total = thisYear.reduce((sum, tx) => sum + Math.abs(tx.amountCents), 0);
-    const avg = payments.length
-      ? Math.round(payments.reduce((sum, tx) => sum + Math.abs(tx.amountCents), 0) / payments.length)
-      : 0;
-    return { yearCents: total, count: payments.length, avgCents: avg };
-  }, [payments]);
+  const stats = useMemo(() => recurringPaymentStats(payments, recId, localToday().slice(0, 4)), [payments, recId]);
 
   if (rec === 'loading' || gone)
     return <div className="h-full" data-testid="screen-recurring-detail" />;
