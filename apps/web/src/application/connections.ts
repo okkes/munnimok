@@ -4,17 +4,19 @@ import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
 import { readSessionIdentity } from '@/app/session';
 import { pullConnections, pushAllConnections, pushConnection, removeConnectionCipher } from './connectionSync';
-import { deleteFeed, ensureReceiptFeed, ensureScansFeed, ensureStoreFeed, myReceiptFeedId, myReceiptFeeds, myScansFeedId, SCANS_STORE, shareFeed, unshareFeed } from './storeFeed';
+import { ensureReceiptFeed, ensureScansFeed, ensureStoreFeed, myReceiptFeedId, myReceiptFeeds, myScansFeedId, SCANS_STORE, shareFeed, unshareFeed } from './storeFeed';
 import { reevaluateSpace, useReceiptMatchTriggers } from './receiptMatching';
 import { linkedTxIds, paymentsHolding, receiptsInSpace, removeLinksTo } from './receiptLinks';
 import { logActivity } from './activity';
+import { queueRemoval, relayAnswered, sendRemovals } from './connectionRemovals';
+import type { PendingRemoval } from './connectionRemovals';
 import { storeConnLinkId } from '@/domain/feedIds';
 import { standsByOnly } from '@/domain/accountSources';
-import { ConnectorError, connectorApi } from '@/features/connectors/api';
+import { connectorApi } from '@/features/connectors/api';
 import { forgetConnection, keepBundle, readBundle } from '@/features/connectors/bundles';
 import { handOverCustody, settleQuestion, syncConnection } from '@/features/connectors/connectorSync';
 import type { SyncOptions, SyncReport } from '@/features/connectors/connectorSync';
-import type { BindingView, ProviderManifest, SessionView } from '@/features/connectors/types';
+import type { ProviderManifest, SessionView } from '@/features/connectors/types';
 import { fetchMyFeedIds } from '@/features/accounts/feedGateway';
 import type { Repo } from '@/db/repo';
 import type { StorageBackend } from '@/db/backend';
@@ -443,16 +445,15 @@ export function useConnectionOps(): ConnectionOps {
     },
     remove: async (connectionId) => {
       const device = await storage.connectorConnGet(connectionId);
+      let relay: PendingRemoval['relay'];
       if (device?.sessionId) {
+        // the first try signs out at the party with the bundle; one that does not get through is sent again without it
         const bundle = await readBundle(storage, connectionId);
-        await connectorApi.disconnect(device.provider, device.sessionId, bundle, connectionId).catch((err: unknown) => {
-          if (!(err instanceof ConnectorError)) throw err;
-        });
+        const ended = await connectorApi.disconnect(device.provider, device.sessionId, bundle, connectionId).then(() => true, relayAnswered);
+        if (!ended) relay = { provider: device.provider, sessionId: device.sessionId };
       } else if (connectorsAvailable()) {
-        // made on another device: end the relay's binding by connection id without a bundle (that custody is not ours to hand over);
-        // a relay that is away or knows nothing of it leaves the rows here to be removed anyway
-        const binding = (await connectorApi.sessions().catch(() => [] as BindingView[])).find((row) => row.connectionId === connectionId);
-        if (binding) await connectorApi.disconnect(binding.provider, binding.sessionId, undefined, connectionId).catch(() => undefined);
+        // made on another device: the relay's binding is ended by connection id, without a bundle (that custody is not ours to hand over)
+        relay = 'lookup';
       }
       // #648: the receipts live in the connection's own feed and go with it — off every payment they were on, in
       // every space; the server erases the feed and tells the other members' devices
@@ -468,8 +469,9 @@ export function useConnectionOps(): ConnectionOps {
       for (const link of await allLinksOf(connectionId)) {
         await repo.upkeep().remove('storeConnLink', link.spaceId, link.id);
       }
-      // the queued removals reach the server before the feed they are for is erased there
-      if (feedId) void (engine?.syncAll() ?? Promise.resolve()).catch(() => undefined).then(() => deleteFeed(feedId)).catch(() => undefined);
+      // queued once the receipts' removals are: the feed is erased only after those reached the server
+      if (relay || feedId) await queueRemoval(storage, { connectionId, ...(relay ? { relay } : {}), ...(feedId ? { feedId } : {}) });
+      void (engine?.syncAll() ?? Promise.resolve()).catch(() => undefined).then(() => sendRemovals(storage)).catch(() => undefined);
       await forgetConnection(storage, connectionId);
       void removeConnectionCipher(storage, connectionId).catch(() => undefined);
       void logActivity(storage, repo, spaceId, 'storeRemove', meta?.displayName);
@@ -548,6 +550,15 @@ export function useConnectionKeepAlive(): void {
       await pushAllConnections(storage).catch(() => undefined);
     })().catch(() => undefined); // best-effort: a closed db or offline hop must not throw
   }, [storage, repo, engine]);
+
+  // a removed connection's requests that did not get through are sent again after every clean round
+  useEffect(() => {
+    if (!engine) return;
+    void sendRemovals(storage).catch(() => undefined);
+    return engine.onStatus((status) => {
+      if (status === 'idle') void sendRemovals(storage).catch(() => undefined);
+    });
+  }, [engine, storage]);
 
   useEffect(() => {
     if (!engine || !connectorsAvailable()) return;
