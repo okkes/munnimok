@@ -24,6 +24,19 @@ allprojects {
     }
 }
 
+// the plugins set a whole-number compileSdk, but their release AAR metadata check needs 36.1 too
+subprojects {
+    afterEvaluate { p ->
+        if (p.plugins.hasPlugin('com.android.library')) {
+            p.android.compileSdk {
+                version = release(rootProject.ext.compileSdkVersion) {
+                    it.minorApiLevel = rootProject.ext.compileSdkMinorVersion
+                }
+            }
+        }
+    }
+}
+
 task clean(type: Delete) {
     delete rootProject.buildDir
 }
