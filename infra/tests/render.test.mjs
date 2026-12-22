@@ -224,8 +224,8 @@ test('environment stack: the api and the web app carry a check of their own, whi
   assert.match(block(compose, 'postgres-staging'), /healthcheck:/);
   // update.sh finds the services to wait on by reading this very file
   const update = readFileSync(new URL('../../deploy/update.sh', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-  const awk = /checked_services\(\) \{\n {2}(awk .*) "\$COMPOSE_FILE"\n\}/.exec(update)?.[1] ?? assert.fail('update.sh no longer lists the checked services this way');
-  const waitedOn = execFileSync('sh', ['-c', `${awk} "$1"`, 'sh', join(dir, 'docker-compose.munni-nas-staging.yml')], { encoding: 'utf8' }).trim().split('\n');
+  const program = /checked_services\(\) \{\n {2}awk '([^']+)' "\$COMPOSE_FILE"\n\}/.exec(update)?.[1] ?? assert.fail('update.sh no longer lists the checked services this way');
+  const waitedOn = execFileSync('awk', [program, join(dir, 'docker-compose.munni-nas-staging.yml')], { encoding: 'utf8' }).trim().split('\n');
   for (const svc of ['postgres-staging', 'web-staging', 'api-staging']) assert.ok(waitedOn.includes(svc), `${svc} is waited on`);
   assert.ok(waitedOn.every((svc) => servicesOf(compose).includes(svc)), 'only services, never a network or a volume');
   assert.ok(!waitedOn.includes('logto-staging'), 'Logto has no check of its own: its first start seeds for minutes');
