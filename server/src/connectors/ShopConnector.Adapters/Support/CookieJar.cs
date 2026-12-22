@@ -1,19 +1,19 @@
 using System.Text.Json;
 using Connector.Kit.Errors;
-using ShopConnector.Adapters.Support;
 
-namespace ShopConnector.Adapters.Coolblue;
+namespace ShopConnector.Adapters.Support;
 
-/// Sent through the job's own politeness-limited client, not the browser's request context: that bypasses the rate limiter.
-internal static class CoolblueCookies
+// a stored browser session's cookies for one shop's domain, sent through the job's own politeness-limited client:
+// the browser's request context would bypass the rate limiter
+internal static class CookieJar
 {
-    public static string? Header(string? storageState, string domainSuffix)
+    public static string? Header(string? storageState, string domainSuffix, string providerId)
     {
-        var pairs = Extract(storageState, domainSuffix);
+        var pairs = Extract(storageState, domainSuffix, providerId);
         return pairs.Count == 0 ? null : string.Join("; ", pairs.Select(p => $"{p.Key}={p.Value}"));
     }
 
-    public static IReadOnlyList<KeyValuePair<string, string>> Extract(string? storageState, string domainSuffix)
+    public static IReadOnlyList<KeyValuePair<string, string>> Extract(string? storageState, string domainSuffix, string providerId)
     {
         if (string.IsNullOrWhiteSpace(storageState)) return [];
 
@@ -24,8 +24,7 @@ internal static class CoolblueCookies
         }
         catch (JsonException ex)
         {
-            throw new ConnectorException(
-                ErrorCode.SessionExpired, $"{CoolblueAdapter.ProviderId}: stored browser session is unreadable", ex);
+            throw new ConnectorException(ErrorCode.SessionExpired, $"{providerId}: stored browser session is unreadable", ex);
         }
 
         using (document)

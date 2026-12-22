@@ -160,7 +160,7 @@ public sealed class CoolblueAdapter : IProviderAdapter
 
         // the cookie IS the credential and no refresh is possible during a fetch: a dead session needs a new login job
         // (session_expired)
-        var cookies = CoolblueCookies.Header(ctx.Material?.StorageState, _options.CookieDomainSuffix)
+        var cookies = CookieJar.Header(ctx.Material?.StorageState, _options.CookieDomainSuffix, ProviderId)
                       ?? throw ConnectorException.SessionExpired(
                           $"{ProviderId}: the stored browser session carries no {_options.CookieDomainSuffix} " +
                           "cookies, so no fetch could carry a session");
@@ -412,7 +412,7 @@ public sealed class CoolblueAdapter : IProviderAdapter
         }
 
         // same filter as the fetch, so "the login found a session" and "the fetch can send one" cannot differ
-        if (CoolblueCookies.Header(jar, _options.CookieDomainSuffix) is not null) return jar!;
+        if (CookieJar.Header(jar, _options.CookieDomainSuffix, ProviderId) is not null) return jar!;
 
         throw ConnectorException.ProviderChanged(
             $"{ProviderId}: the browser reached '{_options.SignedInUrlMarker}', which needs a session, and yet holds " +
