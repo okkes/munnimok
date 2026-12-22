@@ -1374,6 +1374,8 @@ export const en = {
   'txform.reimbNeedsAmount': 'Enter the amount first: the link is sized by it.',
   'txform.reimbUnstage': 'Take {name} out',
   'txform.reimbOver': 'The reimbursements you picked come to {amount} — more than the amount. Take one out or raise the amount.',
+  'txform.linkedOver': 'Reimbursements linked to this entry come to {amount} — more than the amount. Unlink one first or raise the amount.',
+  'txform.linkedFlip': 'This entry has reimbursements linked to it. Unlink them before turning it into money in.',
   'txform.editTitle': 'Edit transaction',
   'txform.amount': 'Amount',
   'txform.expense': 'Expense',

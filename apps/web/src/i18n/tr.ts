@@ -1376,6 +1376,8 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'txform.reimbNeedsAmount': 'Önce tutarı gir: bağlantı ona göre boyutlanır.',
   'txform.reimbUnstage': '{name} çıkar',
   'txform.reimbOver': 'Seçtiğin geri ödemeler {amount} ediyor — tutardan fazla. Birini çıkar ya da tutarı artır.',
+  'txform.linkedOver': 'Bu kayda bağlı geri ödemeler {amount} ediyor — tutardan fazla. Önce birinin bağlantısını kaldır ya da tutarı artır.',
+  'txform.linkedFlip': 'Bu kayda bağlı geri ödemeler var. Gelen paraya çevirmeden önce bağlantılarını kaldır.',
   'txform.editTitle': 'İşlemi düzenle',
   'txform.amount': 'Tutar',
   'txform.expense': 'Gider',

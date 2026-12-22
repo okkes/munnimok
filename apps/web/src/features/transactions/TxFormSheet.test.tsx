@@ -269,6 +269,46 @@ describe('TxFormSheet (demo identity)', () => {
     db.close();
   }, 40_000);
 
+  it('an entry that was paid back is not corrected below what came back, nor turned into money in', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }, { localToday }] = await Promise.all([
+      import('@/db/schema'),
+      import('@/db/backend'),
+      import('@/db/repo'),
+      import('@/sync/hlc'),
+      import('@/application/recurring'),
+    ]);
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('pb'), { trackOutbox: false });
+    const base = { accountId: 'demo_main', date: localToday(), currency: 'EUR', needsReview: 0 as const };
+    await repo.upsert('transaction', 'demo_space', 'back404', { ...base, amountCents: 10_000, merchant: 'Paid me back', catId: 'receivedReimbursement' });
+    await repo.upsert('transaction', 'demo_space', 'lent404', {
+      ...base, amountCents: -10_000, merchant: 'Lent out', catId: 'groceries', reimbursements: [{ txId: 'back404', amountCents: 10_000 }],
+    });
+    cleanup();
+
+    renderApp('/transactions/lent404');
+    fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+    await screen.findByTestId('txform-save');
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '60,00' } });
+    fireEvent.click(screen.getByTestId('txform-save'));
+    expect((await screen.findByTestId('txform-save-blocker')).textContent).toContain('100.00 — more than the amount');
+
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '100,00' } });
+    fireEvent.click(screen.getByTestId('txform-income'));
+    fireEvent.click(screen.getByTestId('txform-save'));
+    expect((await screen.findByTestId('txform-save-blocker')).textContent).toContain('Unlink them');
+    expect(await db.transactions.get('lent404')).toMatchObject({ amountCents: -10_000, reimbursements: [{ txId: 'back404', amountCents: 10_000 }] });
+
+    // raised, it saves: the links still fit
+    fireEvent.click(screen.getByTestId('txform-expense'));
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '120,00' } });
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => expect((await db.transactions.get('lent404'))?.amountCents).toBe(-12_000), { timeout: 8000 });
+    db.close();
+  }, 30_000);
+
   it('#228: a lone ◆ pick in the editor becomes the FORM\'s counterparty; save mints the row-key leg', async () => {
     await openForm();
     fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '50,00' } });

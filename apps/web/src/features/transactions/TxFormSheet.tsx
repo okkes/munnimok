@@ -14,6 +14,7 @@ import { accountStamp, familyForCounter, movementCatFor } from '@/domain/txType'
 import { defaultFamilyFor } from '@/domain/defaultAccounts';
 import { useLang } from '@/i18n';
 import type { Lang, TFunc } from '@/i18n';
+import { totalReimbursedCents } from '@/domain/reimbursement';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { useQuery } from '@/db/useQuery';
@@ -244,6 +245,15 @@ const fieldBlocker = (field: string, current: string, text: string): string | un
   current === field ? text : undefined;
 
 const amountMissing = (cents: number | null, zeroCounts: boolean): boolean => cents === null || (cents === 0 && !zeroCounts);
+
+/** links already on an entry: corrected below what came back, or turned into money in, the money that paid it back
+ *  would stay used up and count nowhere */
+function linkedBlockFor(t: TFunc, lang: Lang, entry: { linkedCents: number; isExpense: boolean; cents: number | null; currency: string }): string | undefined {
+  if (entry.linkedCents <= 0) return undefined;
+  if (!entry.isExpense) return t('txform.linkedFlip');
+  if (entry.cents === null || entry.linkedCents <= entry.cents) return undefined;
+  return t('txform.linkedOver', { amount: fmtCents(entry.linkedCents, entry.currency, lang) });
+}
 
 /** #619: a correction that names the balance to land on — the one amount that may be 0 */
 const landsOnBalance = (adjustment: boolean, adjustTarget: boolean): boolean => adjustment && adjustTarget;
@@ -487,6 +497,7 @@ function manualBlockerFor(args: {
   startGateBlocking: string | undefined;
   futureOnBank: boolean;
   stagedOver?: string;
+  linkedBlock?: string;
   t: ReturnType<typeof useLang>['t'];
 }): [string, string] {
   const { t } = args;
@@ -494,6 +505,7 @@ function manualBlockerFor(args: {
   if (!args.merchant.trim()) return ['merchant', t('form.needName')];
   if (args.amountMissing) return ['amount', t('form.needAmount')];
   if (args.adjustNoop) return ['amount', t('txform.adjustNoop')];
+  if (args.linkedBlock) return ['amount', args.linkedBlock];
   if (!args.effectiveAccount) return ['account', t('form.needAccount')];
   if (args.futureOnBank) return ['date', t('txform.futureDate')];
   if (args.counterMissing) return ['counter', t('review.counterRequired')];
@@ -917,13 +929,16 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     typed: { accountId: effectiveAccount, date, cents, isExpense, currency: formCurrency, merchant, catId, cats: stagedCats },
     onOpen: onLinkReimb,
   });
+  const linkedBlock = linkedBlockFor(t, lang, { linkedCents: tx ? totalReimbursedCents(tx) : 0, isExpense, cents, currency: formCurrency });
   const valid =
     isValidManualTx({ merchant, cents, zeroCounts, account: effectiveAccount, date, counterMissing, beforeStart: !!startGateBlocking, futureOnBank }) &&
     !adjustNoop &&
-    !reimb.over;
+    !reimb.over &&
+    !linkedBlock;
   const [blockerField, blockerText] = manualBlockerFor({
     attempted, valid, merchant, amountMissing: noAmount, adjustNoop, effectiveAccount, counterMissing, startGateBlocking, futureOnBank, t,
     stagedOver: reimb.over,
+    linkedBlock,
   });
 
   const save = (bank?: { link?: BankRowRef; apart?: string }) => {
