@@ -1665,7 +1665,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'sync.page.sending': 'Gönderiliyor…',
   'sync.page.sentAll': 'Sunucu onları kabul etti.',
   'sync.page.stillRefused': 'Sunucu hâlâ {n} tanesini reddediyor. Bu cihazda kayıtlı kalıyorlar.',
-  'sync.page.unreachable': 'Sunucuya ulaşılamadı, hiçbir şey gönderilmedi. Daha sonra yeniden dene.',
+  'sync.page.unfinished': 'Senkronizasyon tamamlanmadı, bu yüzden yeniden gönderilmemiş olabilirler. Daha sonra yeniden dene.',
   'sync.page.dismiss': 'Listeden kaldır',
   'sync.page.localOnly': 'Bu profil her şeyi bu cihazda tutar. Senkronize edilecek bir sunucu yok; bu yüzden bekleyen ya da reddedilen bir değişiklik olamaz.',
   'sync.kind.space': 'Alan ayarı',

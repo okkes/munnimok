@@ -49,7 +49,7 @@ const KIND_KEYS: Readonly<Record<string, TranslationKey>> = {
 };
 const refusedKindKey = (entity: string): TranslationKey => KIND_KEYS[entity] ?? 'sync.kind.other';
 
-type ResendOutcome = { kind: 'sending' } | { kind: 'sent' } | { kind: 'refused'; n: number } | { kind: 'unreachable' };
+type ResendOutcome = { kind: 'sending' } | { kind: 'sent' } | { kind: 'refused'; n: number } | { kind: 'unfinished' };
 
 function useWhen(): (ms: number) => string {
   const { lang } = useLang();
@@ -107,13 +107,13 @@ function RefusedCard({ engine }: Readonly<{ engine: SyncEngine }>) {
 
   const sendAgain = async () => {
     setOutcome({ kind: 'sending' });
-    await engine.retryRefused();
+    const finished = await engine.retryRefused();
     // written after the round: the line itself must not be among what is offered again
     void logActivity(store, repo, spaceId, 'syncResend');
     const left = await readRefusedChanges(store);
-    // a round that never reached the server sent nothing: saying "still refused" then would blame the server
-    if (!engine.lastRoundOk()) setOutcome({ kind: 'unreachable' });
-    else if (left.length === 0) setOutcome({ kind: 'sent' });
+    // a round that did not finish may not have offered them: saying "still refused" then would blame the server
+    if (left.length === 0) setOutcome({ kind: 'sent' });
+    else if (!finished) setOutcome({ kind: 'unfinished' });
     else setOutcome({ kind: 'refused', n: left.length });
   };
 
@@ -127,7 +127,7 @@ function RefusedCard({ engine }: Readonly<{ engine: SyncEngine }>) {
   const outcomeText = (): string | null => {
     if (!outcome || outcome.kind === 'sending') return null;
     if (outcome.kind === 'sent') return t('sync.page.sentAll');
-    if (outcome.kind === 'unreachable') return t('sync.page.unreachable');
+    if (outcome.kind === 'unfinished') return t('sync.page.unfinished');
     return t('sync.page.stillRefused', { n: outcome.n });
   };
   const said = outcomeText();

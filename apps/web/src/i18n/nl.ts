@@ -1665,7 +1665,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'sync.page.sending': 'Versturen…',
   'sync.page.sentAll': 'De server heeft ze aangenomen.',
   'sync.page.stillRefused': 'De server weigert er nog {n}. Ze blijven op dit apparaat bewaard.',
-  'sync.page.unreachable': 'De server was niet bereikbaar, dus er is niets verstuurd. Probeer het later opnieuw.',
+  'sync.page.unfinished': 'De synchronisatie is niet afgerond, dus ze zijn misschien niet opnieuw aangeboden. Probeer het later opnieuw.',
   'sync.page.dismiss': 'Verwijderen uit de lijst',
   'sync.page.localOnly': 'Dit profiel houdt alles op dit apparaat. Er is geen server om mee te synchroniseren, dus er wacht geen wijziging en er kan er geen geweigerd worden.',
   'sync.kind.space': 'Instelling van een ruimte',

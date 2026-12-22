@@ -426,10 +426,12 @@ export class SyncEngine {
     if (stillParked.length !== parked.length) await this.store.metaPut(parkedKey(spaceId), stillParked);
   }
 
-  /** asked for on the Sync page: every space offers its refused changes again in a round now */
-  async retryRefused(): Promise<void> {
+  /** asked for on the Sync page: every space offers its refused changes again in a round of their own; true when it reached its end */
+  async retryRefused(): Promise<boolean> {
+    // cleared only once the round in flight is over: it may already have passed a space
+    while (this.inFlight) await this.inFlight;
     this.parkedRetried.clear();
-    await this.syncAll();
+    return this.catchUp();
   }
 
   /** what leaves for a space before its pull; a 403 on the push means write access is gone */

@@ -1498,7 +1498,9 @@ describe('SyncEngine', () => {
     server.rejectedSpaces.delete('s-again');
     await a.engine.syncAll();
     expect(((await a.db.meta.get('parkedOps_s-again'))?.value as unknown[]).length).toBeGreaterThan(0);
-    await a.engine.retryRefused();
+    // a round already under way is waited for: the answer is about the round that offered them
+    void a.engine.syncAll();
+    expect(await a.engine.retryRefused()).toBe(true);
     expect((await a.db.meta.get('parkedOps_s-again'))?.value as unknown[]).toHaveLength(0);
   });
 

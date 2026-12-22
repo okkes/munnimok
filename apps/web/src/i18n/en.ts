@@ -1663,7 +1663,7 @@ export const en = {
   'sync.page.sending': 'Sending…',
   'sync.page.sentAll': 'The server accepted them.',
   'sync.page.stillRefused': 'The server still refuses {n}. They stay saved on this device.',
-  'sync.page.unreachable': "Couldn't reach the server, so nothing was sent. Try again later.",
+  'sync.page.unfinished': 'Syncing did not finish, so they may not have been offered again. Try again later.',
   'sync.page.dismiss': 'Dismiss',
   'sync.page.localOnly': 'This profile keeps everything on this device. There is no server to sync with, so no change waits and none can be refused.',
   'sync.kind.space': 'Space setting',
