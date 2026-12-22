@@ -42,4 +42,15 @@ describe('nextPayday', () => {
     const tikkies = ['2026-05-05', '2026-06-05'].map((date) => tx({ merchant: 'Friend', amountCents: 2_000, date }));
     expect(nextPayday(tikkies, '2026-07-10')).toBeNull();
   });
+
+  it.each([
+    ['JPY', 100, 99],
+    ['EUR', 10_000, 9_999],
+    ['KWD', 100_000, 99_999],
+  ])('%s: a payday credit is at least a hundred of its own currency', (currency, enough, short) => {
+    const pay = (amountCents: number) =>
+      ['2026-05-25', '2026-06-25'].map((date) => tx({ merchant: 'Demo Employer', amountCents, currency, txType: 'income', date }));
+    expect(nextPayday(pay(enough), '2026-07-10')?.amountCents).toBe(enough);
+    expect(nextPayday(pay(short), '2026-07-10')).toBeNull();
+  });
 });
