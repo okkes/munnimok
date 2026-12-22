@@ -206,22 +206,11 @@ internal static class PrivateAgentEndpoints
         var held = await db.Agents.FirstOrDefaultAsync(a => a.Hosted && !a.Revoked && a.OwnerSubject == request.Subject, ct);
         if (held is null)
         {
-            var live = AgentLiveness.OnlineSince(now);
-            held = await db.Agents
-                .Where(a => a.Hosted
-                            && !a.Revoked
-                            && a.OwnerSubject == ConnectorOptions.PrivateSlotSubject
-                            && a.ResetRequestedAt == null
-                            && a.LastHeartbeatAt > live)
-                .OrderBy(a => a.CreatedAt)
-                .FirstOrDefaultAsync(ct)
+            held = await BindFreeSlotAsync(db, request.Subject, now, ct)
                    ?? throw new ConnectorException(
                        ErrorCode.AgentUnavailable,
                        "no free hosted agent: every private slot is bound, offline or still wiping; add private slots "
                        + "to the environment in the wizard, or release one");
-
-            held.OwnerSubject = request.Subject;
-            held.BoundAt = now;
         }
 
         request.State = PrivateAgentRequestState.Approved;
@@ -231,6 +220,33 @@ internal static class PrivateAgentEndpoints
 
         return ConnectorResults.Json(View(request));
     }
+
+    /// <summary>The oldest free slot, bound to <paramref name="subject"/>; a slot another approval took in between is
+    /// passed over for the next one.</summary>
+    private static async Task<AgentRow?> BindFreeSlotAsync(ConnectorDbContext db, string subject, DateTimeOffset now, CancellationToken ct)
+    {
+        var live = AgentLiveness.OnlineSince(now);
+        while (true)
+        {
+            var free = await db.Agents
+                .Where(a => a.Hosted
+                            && !a.Revoked
+                            && a.OwnerSubject == ConnectorOptions.PrivateSlotSubject
+                            && a.ResetRequestedAt == null
+                            && a.LastHeartbeatAt > live)
+                .OrderBy(a => a.CreatedAt)
+                .Select(a => a.Id)
+                .FirstOrDefaultAsync(ct);
+            if (free is null) return null;
+            if (await TryBindAsync(db, free, subject, now, ct)) return await db.Agents.FirstAsync(a => a.Id == free, ct);
+        }
+    }
+
+    /// <summary>Written only over a slot that is still free: two approvals at once never hand one slot to two people.</summary>
+    internal static async Task<bool> TryBindAsync(ConnectorDbContext db, string agentId, string subject, DateTimeOffset now, CancellationToken ct) =>
+        await db.Agents
+            .Where(a => a.Id == agentId && !a.Revoked && a.OwnerSubject == ConnectorOptions.PrivateSlotSubject && a.ResetRequestedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.OwnerSubject, subject).SetProperty(a => a.BoundAt, now), ct) == 1;
 
     private static async Task<ConnectorJsonResult<PrivateAgentRequestView>> DenyAsync(
         string requestId,

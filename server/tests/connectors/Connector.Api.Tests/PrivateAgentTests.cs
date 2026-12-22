@@ -265,6 +265,21 @@ public sealed class PrivateAgentTests(ShopApiFactory factory)
         Assert.Null(after.LeaseOwner);
     }
 
+    [Fact]
+    public async Task A_slot_one_approval_bound_is_not_bound_again_by_an_approval_that_read_it_free()
+    {
+        var slot = await EnrollSlotAsync("slot contested");
+        var first = Flows.NewSubject("first");
+        var now = DateTimeOffset.UtcNow;
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ConnectorDbContext>();
+
+        Assert.True(await Connector.Kit.Hosting.Endpoints.PrivateAgentEndpoints.TryBindAsync(db, slot.Id, first, now, CancellationToken.None));
+        Assert.False(await Connector.Kit.Hosting.Endpoints.PrivateAgentEndpoints.TryBindAsync(db, slot.Id, Flows.NewSubject("second"), now, CancellationToken.None));
+
+        Assert.Equal(first, Db.Read(factory, d => d.Agents.Single(a => a.Id == slot.Id).OwnerSubject));
+    }
+
     private sealed record Enrolled(string Id, string Token);
 
     private async Task<Enrolled> EnrollSlotAsync(string name)
