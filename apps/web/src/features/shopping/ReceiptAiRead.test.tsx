@@ -107,6 +107,20 @@ describe('reading a receipt photo', () => {
     });
   });
 
+  it('a reading’s amounts are kept as the reader gave them, in minor units of the currency it read', async () => {
+    receiptAi.setReceiptAiChoice('yes');
+    const line = { name: 'Test Tea', quantity: 1, unitCents: 1234, totalCents: 1234, kind: 'item' as const, result: 'none' as const, key: null };
+    const read = vi.spyOn(receiptAi, 'readReceiptPhotos');
+    const onRead = vi.fn(async () => undefined);
+    renderWithData(<ReceiptAiRead images={[PHOTO]} hasItems={false} onRead={onRead} />);
+    for (const [index, currency] of ['JPY', 'EUR', 'KWD'].entries()) {
+      read.mockResolvedValueOnce(reply({ receipt: receipt({ currency, totalCents: 1234, lines: [line] }) }));
+      fireEvent.click(await screen.findByTestId('receipt-ai-read'));
+      await waitFor(() => expect(onRead).toHaveBeenCalledTimes(index + 1));
+      expect(onRead.mock.calls[index]).toEqual([expect.objectContaining({ currency, totalCents: 1234, items: [{ name: 'Test Tea', totalCents: 1234 }] })]);
+    }
+  });
+
   it('once agreed, a tap reads straight away — and every way it can come to nothing says what happened', async () => {
     receiptAi.setReceiptAiChoice('yes');
     const read = vi.spyOn(receiptAi, 'readReceiptPhotos');
