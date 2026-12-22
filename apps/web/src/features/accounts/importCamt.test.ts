@@ -402,6 +402,14 @@ describe('importCamtStatements', () => {
       expect(await shownBalanceIn(new DexieBackend(db), 'acct-hand')).toBe(299_000);
     });
 
+    it('a row in another currency is no part of what the statement is held against, as it is no part of the balance', async () => {
+      await handKept();
+      await repo.upsert('transaction', 's1', 'abroad', { accountId: 'acct-hand', date: '2026-06-20', amountCents: -5_000, currency: 'USD', merchant: 'Abroad' });
+      await importCamtStatements(repo, new DexieBackend(db), 's1', [stated(300_000)]);
+      expect(await shownBalanceIn(new DexieBackend(db), 'acct-hand')).toBe(300_000);
+      expect((await corrections()).map((row) => row.amountCents)).toEqual([-14_791]);
+    });
+
     it('a statement that agrees with the rows writes no correction, and the same file again writes none either', async () => {
       await handKept();
       await importCamtStatements(repo, new DexieBackend(db), 's1', [stated(314_791)]);

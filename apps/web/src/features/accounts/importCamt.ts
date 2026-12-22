@@ -92,7 +92,7 @@ async function settleStatedBalance(
   batchId: string,
 ): Promise<ImportPlanAccount['balanceAdjusted']> {
   if (!statementBalanceWins(account, stmt)) return undefined;
-  const opening = { id: account.id, openingCents: account.openingCents, openingDate: account.openingDate ?? undefined };
+  const opening = { id: account.id, currency: account.currency, openingCents: account.openingCents, openingDate: account.openingDate ?? undefined };
   const rows = await store.bySpace('transaction', account.spaceId);
   const day = stmt.balanceAsOf ?? manualBalanceDate();
   const typed = newestCorrectionDay(opening, rows);
