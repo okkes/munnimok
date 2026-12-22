@@ -120,7 +120,9 @@ const stepRunner = (spawnImpl) => (res, label, cmd, args, opts = {}) =>
   new Promise((resolve) => {
     if (label) res.write(`▶ ${label}\n`);
     // windowsHide: a restarted helper has no console, so every gh/git/docker child would flash its own window
-    const child = spawnImpl(cmd, args, { ...opts, shell: false, windowsHide: true });
+    const { input, ...spawnOpts } = opts;
+    const child = spawnImpl(cmd, args, { ...spawnOpts, shell: false, windowsHide: true });
+    if (input !== undefined) child.stdin?.end(input);
     let out = '';
     const mask = opts.mask ?? ((s) => s);
     child.stdout.on('data', (d) => { const s = String(d); out += s; res.write(mask(s)); });
@@ -544,7 +546,9 @@ async function pendingEndpoint(req, res) {
 }
 
 const envPgService = (name) => `postgres-${parseStackName(name).env}`;
-const envPsql = (name, db, sql) => [...composeArgs(name), 'exec', '-T', envPgService(name), 'psql', '-U', 'munni', '-d', db, '-v', 'ON_ERROR_STOP=1', ...sql.flatMap((s) => ['-c', s])];
+// the statements go to psql's standard input (envPsqlInput): they carry secrets, and a command line is readable by every process
+const envPsql = (name, db) => [...composeArgs(name), 'exec', '-T', envPgService(name), 'psql', '-U', 'munni', '-d', db, '-v', 'ON_ERROR_STOP=1'];
+const envPsqlInput = (sql) => `${sql.join('\n')}\n`;
 
 async function logtoSetupEndpoint(req, res, spawnImpl) {
   const body = await readBody(req);
@@ -565,7 +569,7 @@ async function logtoSetupEndpoint(req, res, spawnImpl) {
     `insert into applications_roles (tenant_id, id, application_id, role_id) select 'admin', 'link1' || substr(md5('${admId}'), 1, 16), '${admId}', ar.role_id from applications_roles ar where ar.tenant_id = 'admin' and ar.application_id = 'm-admin' on conflict do nothing;`,
   ];
   const mask = (s) => s.replaceAll(secret, '(secret)').replaceAll(admSecret, '(secret)');
-  const ins = await run(res, `seed the machine credentials inside ${stack.stack}'s Logto`, 'docker', envPsql(stack.stack, 'logto', sql), { cwd: renderedDir(stack.stack), mask });
+  const ins = await run(res, `seed the machine credentials inside ${stack.stack}'s Logto`, 'docker', envPsql(stack.stack, 'logto'), { cwd: renderedDir(stack.stack), mask, input: envPsqlInput(sql) });
   if (ins.code !== 0) {
     res.write('\nIs this environment running? Its logto dot must be green — then retry.\n');
     return res.end('[exit 1]\n');

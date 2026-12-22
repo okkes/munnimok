@@ -56,10 +56,12 @@ const fakeReq = ({ method = 'GET', url = '/', host = '127.0.0.1:8377', token = '
 };
 const settle = async (res) => { for (let i = 0; i < 200 && !res.ended; i++) await new Promise((r) => setTimeout(r, 10)); };
 const scriptedSpawn = (spawned, outputFor = () => 'ok\n', codeFor = () => 0) => (cmd, args, opts) => {
-  spawned.push({ cmd, args, opts });
+  const record = { cmd, args, opts, input: undefined };
+  spawned.push(record);
   const child = new EventEmitter();
   child.stdout = new EventEmitter();
   child.stderr = new EventEmitter();
+  child.stdin = { end: (data) => { record.input = data; } };
   queueMicrotask(() => {
     child.stdout.emit('data', outputFor(spawned.length, args, cmd));
     child.emit('close', codeFor(spawned.length, args, cmd));
@@ -648,9 +650,11 @@ test('logto-setup: no environment → 400; the seed goes into the environment\'s
   assert.ok(psql.args.includes('postgres-test'), 'exec targets the environment\'s own pg service');
   assert.ok(psql.args.join(' ').includes('docker-compose.munni-lcl-test.yml'));
   assert.deepEqual(psql.args.slice(psql.args.indexOf('-d'), psql.args.indexOf('-d') + 2), ['-d', 'logto']);
-  const sql = psql.args.join(' ');
+  const sql = String(psql.input ?? '');
   const test = loadStack('munni-lcl-test');
   const v = loadLocalValues(test);
+  assert.ok(sql.includes(v.LOGTO_INFRA_M2M_SECRET) && sql.includes(v.LOGTO_ADMIN_M2M_SECRET), 'the statements travel on psql\'s standard input');
+  assert.ok(!psql.args.some((a) => a.includes(v.LOGTO_INFRA_M2M_SECRET) || a.includes(v.LOGTO_ADMIN_M2M_SECRET)), 'no secret on the command line');
   assert.match(v.LOGTO_INFRA_M2M_ID, /^infra[a-f0-9]{16}$/, 'the credential is minted into the stack store');
   assert.ok(sql.includes(v.LOGTO_INFRA_M2M_ID) && sql.includes(v.LOGTO_ADMIN_M2M_ID));
   assert.match(sql, /Logto Management API access/);
