@@ -6,6 +6,7 @@ import { billChanged, duplicateCharge, isFundingRec, missedCharge, salaryLate } 
 import type { Insight, InsightInputs, InsightKind, InsightSeverity } from './insightModel';
 import { PERIODS_PER_YEAR, inCurrency, mainOf, spentCents } from './insightModel';
 import { categoryDrift, expensiveWeekday, noSpendDays, spendingPace } from './insightSpending';
+import { minorOfMajor, roundToMajor } from './currency';
 import { cycleMonths } from './recurring';
 import { detectPriceChange } from './recurringPrice';
 import { merchantKey } from './merchantKey';
@@ -28,8 +29,8 @@ export function priceCreep(inputs: InsightInputs): Insight[] {
     const change = detectPriceChange(charges);
     if (!change || change.toCents <= change.fromCents) continue;
     const deltaMonthly = Math.round((change.toCents - change.fromCents) / cycleMonths(rec));
-    if (deltaMonthly < 50) continue;
     const currency = charges.at(-1)?.currency;
+    if (deltaMonthly < minorOfMajor(0.5, currency ?? inputs.currency)) continue;
     const money = (cents: number) => ({ money: cents, ...(currency ? { currency } : {}) });
     out.push({
       id: `creep:${rec.id}:${change.toCents}`,
@@ -86,11 +87,12 @@ export function smallHabit(inputs: InsightInputs): Insight[] {
   const period = inputs.periods.at(-1);
   if (!period) return [];
   const groups = new Map<string, { name: string; count: number; totalCents: number }>();
+  const itemAtMost = minorOfMajor(10, inputs.currency);
   for (const tx of inputs.txs) {
     if (tx.deleted !== 0 || !inCurrency(tx, inputs.currency)) continue;
     if (tx.date < period.start || tx.date > period.end) continue;
     const spent = spentCents(tx, inputs.catalog, { skipRecurring: true });
-    if (spent <= 0 || spent > 1000) continue;
+    if (spent <= 0 || spent > itemAtMost) continue;
     const key = merchantKey(tx.merchant);
     if (!key) continue;
     const group = groups.get(key) ?? { name: txTitle(tx), count: 0, totalCents: 0 };
@@ -100,8 +102,9 @@ export function smallHabit(inputs: InsightInputs): Insight[] {
   }
   const perYear = PERIODS_PER_YEAR[inputs.space?.periodType ?? 'month'];
   const out: Insight[] = [];
+  const periodAtLeast = minorOfMajor(20, inputs.currency);
   for (const [key, group] of groups) {
-    if (group.count < 8 || group.totalCents < 2000) continue;
+    if (group.count < 8 || group.totalCents < periodAtLeast) continue;
     out.push({
       id: `habit:${key}:${period.start}`,
       kind: 'habit',
@@ -136,7 +139,7 @@ export function budgetRealityCheck(inputs: InsightInputs): Insight[] {
     const family = budgetFamily(budget.catIds, inputs.catalog);
     const spends = [1, 2, 3].map((back) => budgetSpentCents(inputs.txs, family, budgetPeriodAt(budget, current - back, opts)));
     if (!spends.every((spent) => spent > budget.amountCents)) continue;
-    const suggested = Math.round(spends.reduce((sum, s) => sum + s, 0) / spends.length / 100) * 100;
+    const suggested = roundToMajor(spends.reduce((sum, s) => sum + s, 0) / spends.length, inputs.currency);
     out.push({
       id: `budget:${budget.id}:${suggested}`,
       kind: 'budget',
@@ -162,10 +165,13 @@ const owingDebts = (inputs: InsightInputs) =>
     .map((account) => ({ account, remainingCents: loanRemainingCents(account) }))
     .filter((d) => d.remainingCents > 0);
 
-const EXTRA_STEPS = [2_500, 5_000, 10_000, 25_000, 50_000];
+const EXTRA_STEPS = [25, 50, 100, 250, 500];
 
-/** a round extra in proportion to the debt's own monthly payment: about a fifth of it, never under €25 */
-export const extraFor = (minMonthlyCents: number): number => Math.max(EXTRA_STEPS[0], ...EXTRA_STEPS.filter((step) => step <= minMonthlyCents / 5));
+/** a round extra in proportion to the debt's own monthly payment: about a fifth of it, never under 25 units */
+export function extraFor(minMonthlyCents: number, currency?: string): number {
+  const steps = EXTRA_STEPS.map((step) => minorOfMajor(step, currency));
+  return Math.max(steps[0], ...steps.filter((step) => step <= minMonthlyCents / 5));
+}
 
 const moneyOf = (cents: number, account: AccountRow) => ({ money: cents, ...(account.currency ? { currency: account.currency } : {}) });
 
@@ -176,13 +182,13 @@ export function debtAcceleration(inputs: InsightInputs): Insight[] {
   for (const entry of owingDebts(inputs)) {
     const [debt] = toPlanDebts([entry]);
     if (!debt?.aprKnown || debt.aprPct <= 0 || debt.minMonthlyCents <= 0) continue;
-    const extra = extraFor(debt.minMonthlyCents);
+    const extra = extraFor(debt.minMonthlyCents, entry.account.currency);
     const base = simulateDebtAlone(debt, 0);
     const boosted = simulateDebtAlone(debt, extra);
     if (base.months === null || boosted.months === null) continue;
     const months = base.months - boosted.months;
     const interest = base.interestCents - boosted.interestCents;
-    if (months < 2 || interest < 2_000) continue;
+    if (months < 2 || interest < minorOfMajor(20, entry.account.currency)) continue;
     if (best && (interest < best.impactCents || (interest === best.impactCents && best.id < `debtacc:${entry.account.id}`))) continue;
     best = {
       id: `debtacc:${entry.account.id}:${entry.remainingCents}`,
@@ -208,7 +214,7 @@ export function debtClear(inputs: InsightInputs): Insight[] {
   const total = debts.reduce((sum, d) => sum + d.remainingCents, 0);
   const small = [...debts].sort((a, b) => a.remainingCents - b.remainingCents || a.account.name.localeCompare(b.account.name))[0];
   const monthly = monthlyPaymentCents(small.account);
-  if (small.remainingCents > Math.max(50_000, 3 * monthly) || small.remainingCents > total * 0.25) return [];
+  if (small.remainingCents > Math.max(minorOfMajor(500, small.account.currency), 3 * monthly) || small.remainingCents > total * 0.25) return [];
   const [debt] = toPlanDebts([small]);
   const months = debt && monthly > 0 ? simulateDebtAlone(debt, 0).months : null;
   if (months !== null && months < 2) return [];
