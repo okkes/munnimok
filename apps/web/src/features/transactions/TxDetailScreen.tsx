@@ -38,7 +38,6 @@ import { EXPECTED_REIMBURSE_ID, REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType,
 import { cashWalletId, defaultFamilyFor } from '@/domain/defaultAccounts';
 import { isEventMoney } from '@/domain/events';
 import { primaryCatId } from '@/domain/splits';
-import { scaleCatsTo, scaleSplitsTo } from '@/domain/txSlices';
 import { ReviewPartDeck, partRecurringPrefill } from '@/features/review/ReviewScreen';
 import { mirrorTxId, normalizeIban } from '@/domain/feedIds';
 import { ReceiptSection } from '@/features/shopping/ReceiptSection';
@@ -61,7 +60,16 @@ import { mintMirrorForExistingLink, removeMirrorForDeletedSource } from '@/appli
 import { pairWithExistingRow, releasePeerLeg } from '@/application/counterPair';
 import { asSpaceAccount, writeTxTransform } from '@/db/joined';
 import { accountStamp, counterTypesFor, movementCatFor } from '@/domain/txType';
-import { merchantKey } from '@/domain/merchantKey';
+import {
+  catBulkTargets,
+  catsBulkTargets,
+  isMultiPartRow,
+  similarTo,
+  splitBulkTargets,
+  titleBulkTargets,
+  writeCatsBulk,
+  writeSplitBulk,
+} from './similarRows';
 import { resolveTxDetailBlocks } from './TxDetailCustomizeScreen';
 import type { TxDetailBlockId } from './TxDetailCustomizeScreen';
 import { TxRow } from '@/ui/TxRow';
@@ -250,17 +258,6 @@ function DetailFacts({
     </>
   );
 }
-
-// a decision is sign-bound, as in the review deck: what was chosen for a refund is no answer for a purchase at the
-// same shop. A title is the shop's name either way
-const similarTo = (allTxs: SpaceTx[] | undefined, tx: SpaceTx, differs: (item: SpaceTx) => boolean, anySign = false): SpaceTx[] =>
-  (allTxs ?? []).filter(
-    (item) =>
-      item.id !== tx.id &&
-      merchantKey(item.merchant) === merchantKey(tx.merchant) &&
-      (anySign || Math.sign(item.amountCents) === Math.sign(tx.amountCents)) &&
-      differs(item),
-  );
 
 // a pre-anchor payment on a manual loan never counted in may be counted by hand once; `<=` mirrors countsTowardLoan
 // only a REAL other leg (bank twin, picked row) disqualifies: the row's own gated mint moved nothing for pre-anchor dates
@@ -695,27 +692,6 @@ function EventHeldNotes({ heldIn, events }: Readonly<{ heldIn: ReadonlyMap<strin
 }
 
 /** a split container is never a bulk-recategorize target: its parts own their categories (#143) */
-const isMultiPartRow = (item: Pick<SpaceTx, 'splits'>): boolean =>
-  (item.splits ?? []).filter((s) => s.catId !== REIMBURSED_ID).length > 1;
-const catBulkTargets = (
-  allTxs: SpaceTx[] | undefined,
-  tx: SpaceTx,
-  offer: { catId: string } | null,
-): SpaceTx[] =>
-  // a sibling with its own category spread made a deliberate decision: single-category bulk never overwrites it (#211)
-  (offer ? similarTo(allTxs, tx, (item) => !isMultiPartRow(item) && !item.cats?.length && item.catId !== offer.catId) : []);
-// a fresh split copies onto same-merchant splitless siblings; exact euros reach only the same amount,
-// a percentage split scales to any (#141)
-const splitBulkTargets = (allTxs: SpaceTx[] | undefined, tx: SpaceTx, source: readonly TxSplit[]): SpaceTx[] => {
-  const pctSplit = source.some((s) => s.pct != null);
-  const totalCents = source.reduce((sum, s) => sum + Math.abs(s.amountCents), 0);
-  return similarTo(
-    allTxs,
-    tx,
-    (item) => (item.splits ?? []).length === 0 && !item.cats?.length && (pctSplit || Math.abs(item.amountCents) === totalCents),
-  );
-};
-
 // one category on a whole row rewrites its partition: a spread clears (settled: re-forms around the pick),
 // legacy splits clear (#211)
 function singleCatPartitionFields(
@@ -846,54 +822,6 @@ function applyRowCats(
   deps.armCatsBulk(entries);
 }
 
-const catsBulkTargets = (allTxs: SpaceTx[] | undefined, tx: SpaceTx, entries: readonly TxSplitCat[]): SpaceTx[] => {
-  const pctSpread = entries.every((e) => e.pct != null);
-  const totalCents = entries.reduce((sum, e) => sum + e.amountCents, 0);
-  return similarTo(
-    allTxs,
-    tx,
-    (item) => (item.splits ?? []).length === 0 && !item.cats?.length && (pctSpread || Math.abs(item.amountCents) === totalCents),
-  );
-};
-
-async function writeCatsBulk(
-  transform: ReturnType<typeof useTxTransform>,
-  entries: readonly TxSplitCat[],
-  picked: readonly SpaceTx[],
-): Promise<number> {
-  let n = 0;
-  for (const item of picked) {
-    const scaled = scaleCatsTo(entries as NonNullable<TxSplit['cats']>, Math.abs(item.amountCents));
-    if (!scaled || scaled.length < 2) continue;
-    const primary = scaled.reduce((best, e) => (e.amountCents > best.amountCents ? e : best), scaled[0]);
-    await transform(item, { cats: scaled, catId: primary.catId, needsReview: 0 }, null);
-    n++;
-  }
-  return n;
-}
-
-/** scaleSplitsTo drops per-transaction stories */
-async function writeSplitBulk(
-  transform: ReturnType<typeof useTxTransform>,
-  mintId: () => string,
-  source: readonly TxSplit[],
-  picked: readonly SpaceTx[],
-): Promise<number> {
-  let n = 0;
-  for (const item of picked) {
-    const scaled = scaleSplitsTo(source, Math.abs(item.amountCents), mintId);
-    if (scaled.length < 2) continue;
-    // one history line for the whole batch (caller logs); the explicit cats null version-stamps the container (#211)
-    await transform(item, { splits: scaled, catId: primaryCatId(scaled) ?? item.catId, cats: null as never, needsReview: 0 }, null);
-    n++;
-  }
-  return n;
-}
-const titleBulkTargets = (
-  allTxs: SpaceTx[] | undefined,
-  tx: SpaceTx,
-  bulk: { title: string } | null,
-): SpaceTx[] => (bulk ? similarTo(allTxs, tx, (item) => txTitle(item) !== bulk.title, true) : []);
 const normalizedCounterIban = (tx: SpaceTx | undefined): string | undefined =>
   tx?.counterIban ? normalizeIban(tx.counterIban) : undefined;
 const givenOutFor = (tx: SpaceTx | undefined, allTxs: readonly SpaceTx[] | undefined): number =>
