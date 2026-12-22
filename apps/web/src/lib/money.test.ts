@@ -187,14 +187,19 @@ describe('amounts in a currency without two decimals (ISO 4217 minor units)', ()
   it('reads a typed amount in the currency minor units', () => {
     expect(parseCents('1.234', 'JPY')).toBe(1234);
     expect(parseCents('1234', 'JPY')).toBe(1234);
-    expect(parseCents('12,5', 'JPY')).toBe(13);
-    expect(parseCents('-12,5', 'JPY')).toBe(-13);
+    expect(parseCents('1234,00', 'JPY')).toBe(1234);
     expect(parseCents('1.234', 'KWD')).toBe(1234);
     expect(parseCents('1,234', 'KWD')).toBe(1234);
     expect(parseCents('1.234,567', 'KWD')).toBe(1_234_567);
     expect(parseCents('0,0005', 'KWD')).toBe(1);
     expect(parseCents('12,34', 'EUR')).toBe(1234);
     expect(parseCents('1.234', 'EUR')).toBe(123_400);
+  });
+
+  it('refuses a fraction of a yen as it refuses what is no amount', () => {
+    for (const text of ['12,5', '-12,5', '0,01', '1.234,5', '1,5']) expect(parseCents(text, 'JPY'), text).toBeNull();
+    expect(parseCents('12,5', 'EUR')).toBe(1250);
+    expect(parseCents('12,5', 'KWD')).toBe(12_500);
   });
 
   it('writes an amount field the reader reads back', () => {
@@ -205,5 +210,33 @@ describe('amounts in a currency without two decimals (ISO 4217 minor units)', ()
       expect(parseCents(centsToInput(cents, ',', currency), currency)).toBe(cents);
       expect(parseCents(centsToInput(cents, '.', currency), currency)).toBe(cents);
     }
+  });
+});
+
+describe('evalAmountCents in the currency of the amount', () => {
+  it('sums in yen, euro and dinar minor units', () => {
+    expect(evalAmountCents('3*250+100', 'JPY')).toBe(850);
+    expect(evalAmountCents('3*250+100', 'EUR')).toBe(85_000);
+    expect(evalAmountCents('3*250+100', 'KWD')).toBe(850_000);
+    expect(evalAmountCents('1.234+1', 'JPY')).toBe(1235);
+    expect(evalAmountCents('1.234+0,001', 'KWD')).toBe(1235);
+    expect(evalAmountCents('1.250,50+100', 'EUR')).toBe(135_050);
+  });
+
+  it('rounds the result once, half away from zero, in the currency own decimals', () => {
+    expect(evalAmountCents('10/3', 'JPY')).toBe(3);
+    expect(evalAmountCents('5/2', 'JPY')).toBe(3);
+    expect(evalAmountCents('-5/2', 'JPY')).toBe(-3);
+    expect(evalAmountCents('10/3', 'EUR')).toBe(333);
+    expect(evalAmountCents('10/3', 'KWD')).toBe(3333);
+    expect(evalAmountCents('0,0025*2', 'KWD')).toBe(5);
+    expect(evalAmountCents('0,285', 'EUR')).toBe(29);
+    expect(evalAmountCents('0,1+0,2', 'EUR')).toBe(30);
+  });
+
+  it('refuses a fraction of a yen in any of its numbers', () => {
+    expect(evalAmountCents('12,5*2', 'JPY')).toBeNull();
+    expect(evalAmountCents('12,5*2', 'EUR')).toBe(2500);
+    expect(evalAmountCents('10/0', 'KWD')).toBeNull();
   });
 });

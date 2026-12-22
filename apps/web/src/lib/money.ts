@@ -1,5 +1,5 @@
 import type { Lang } from '@/i18n';
-import { fromMinor, majorValue, minorUnits, toMinor } from '@/domain/currency';
+import { fromMinor, majorValue, minorUnits, mulDecimal, toMinor } from '@/domain/currency';
 
 const LOCALE: Record<Lang, string> = { en: 'en-IE', nl: 'nl-NL', tr: 'tr-TR' };
 
@@ -41,10 +41,17 @@ function withOneMark(pieces: readonly string[], currencyDecimals: number): Typed
   return groupsThousands ? { whole: whole + decimals, decimals: '' } : { whole, decimals };
 }
 
+/** one typed amount's digits in the currency; null as well for a fraction of a currency without one: "12,5" yen is a slip */
+function amountDigits(token: string, currency: string | undefined): TypedDigits | null {
+  const decimals = minorUnits(currency);
+  const digits = typedDigits(token, decimals);
+  return digits && decimals === 0 && /[1-9]/.test(digits.decimals) ? null : digits;
+}
+
 /** a typed amount in the currency's minor units (cents when no currency is named); null when it is no number */
 export function parseCents(input: string, currency?: string): number | null {
   const s = input.trim();
-  const digits = typedDigits(s.startsWith('-') || s.startsWith('+') ? s.slice(1) : s, minorUnits(currency));
+  const digits = amountDigits(s.startsWith('-') || s.startsWith('+') ? s.slice(1) : s, currency);
   if (!digits) return null;
   const minor = toMinor(`${digits.whole || '0'}.${digits.decimals}`, currency);
   if (minor === null) return null;
@@ -70,8 +77,24 @@ export function parsePct(input: string): number {
 export const centsToInput = (cents: number, mark: ',' | '.' = ',', currency?: string): string =>
   Number.isFinite(cents) ? fromMinor(cents, currency).replace('.', mark) : String(cents);
 
+/** n / d with d above zero: the sum is worked on whole digits, so 0,1 + 0,2 is 0,3 and no float rounds a half */
+interface Ratio {
+  readonly n: bigint;
+  readonly d: bigint;
+}
+
+const ratioOf = (digits: TypedDigits): Ratio => ({ n: BigInt((digits.whole || '0') + digits.decimals), d: 10n ** BigInt(digits.decimals.length) });
+
+function combine(a: Ratio, op: string, b: Ratio): Ratio {
+  if (op === '+') return { n: a.n * b.d + b.n * a.d, d: a.d * b.d };
+  if (op === '-') return { n: a.n * b.d - b.n * a.d, d: a.d * b.d };
+  if (op === '*') return { n: a.n * b.n, d: a.d * b.d };
+  if (b.n === 0n) throw new Error('division by zero');
+  return b.n < 0n ? { n: -a.n * b.d, d: a.d * -b.n } : { n: a.n * b.d, d: a.d * b.n };
+}
+
 // recursive-descent, never eval; every number in it is read as an amount field reads one; null when not an expression or /0
-export function evalAmountCents(input: string): number | null {
+export function evalAmountCents(input: string, currency?: string): number | null {
   const s = input.trim();
   if (!s) return null;
   if (!/^[\d.,+\-*/() ]+$/.test(s)) return null;
@@ -82,7 +105,7 @@ export function evalAmountCents(input: string): number | null {
     while (s[pos] === ' ') pos++;
   };
   // eslint-disable-next-line sonarjs/cognitive-complexity
-  const parsePrimary = (): number => {
+  const parsePrimary = (): Ratio => {
     skip();
     if (peek() === '(') {
       eat();
@@ -94,43 +117,41 @@ export function evalAmountCents(input: string): number | null {
     }
     if (peek() === '-') {
       eat();
-      return -parsePrimary();
+      const negated = parsePrimary();
+      return { n: -negated.n, d: negated.d };
     }
     const start = pos;
     while (/[\d.,]/.test(s[pos] ?? '')) pos++;
     if (pos === start) throw new Error('number expected');
-    const digits = typedDigits(s.slice(start, pos));
+    const digits = amountDigits(s.slice(start, pos), currency);
     if (!digits) throw new Error('bad number');
-    return Number(`${digits.whole || '0'}.${digits.decimals || '0'}`);
+    return ratioOf(digits);
   };
-  const parseProduct = (): number => {
+  const parseProduct = (): Ratio => {
     let value = parsePrimary();
     for (;;) {
       skip();
       const op = peek();
       if (op !== '*' && op !== '/') return value;
       eat();
-      const rhs = parsePrimary();
-      if (op === '/' && rhs === 0) throw new Error('division by zero');
-      value = op === '*' ? value * rhs : value / rhs;
+      value = combine(value, op, parsePrimary());
     }
   };
-  const parseSum = (): number => {
+  const parseSum = (): Ratio => {
     let value = parseProduct();
     for (;;) {
       skip();
       const op = peek();
       if (op !== '+' && op !== '-') return value;
       eat();
-      const rhs = parseProduct();
-      value = op === '+' ? value + rhs : value - rhs;
+      value = combine(value, op, parseProduct());
     }
   };
   try {
     const result = parseSum();
     skip();
     if (pos !== s.length) return null;
-    return Number.isFinite(result) ? Math.round(result * 100) : null;
+    return mulDecimal(result.n.toString(), 1, currency, result.d.toString());
   } catch {
     return null;
   }
