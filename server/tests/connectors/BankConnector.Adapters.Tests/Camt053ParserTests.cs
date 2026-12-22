@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using BankConnector.Adapters.Parsing;
 using Connector.Kit.Normalization;
 using Xunit;
@@ -6,8 +7,11 @@ namespace BankConnector.Adapters.Tests;
 
 // two dialect fixtures: their differences are fixture problems, not code branches (namespace version, missing
 // currency, entry reference, proprietary codes, batched entry)
-public sealed class Camt053ParserTests
+public sealed partial class Camt053ParserTests
 {
+    [GeneratedRegex(@"<BookgDt>\s*<Dt>2026-06-02</Dt>")]
+    private static partial Regex BookedOnTheSecond();
+
     private const string SessionId = "ses_0123456789abcdef0123456789abcdef";
 
     private static Camt053Options Options(AccountType type = AccountType.Unknown, string? displayName = null) => new()
@@ -107,8 +111,7 @@ public sealed class Camt053ParserTests
     public void A_booking_stamp_is_read_on_the_day_it_names(string stamp)
     {
         var xml = BankFixtures.Read(BankFixtures.Camt053AsnCurrent);
-        var stamped = new System.Text.RegularExpressions.Regex(@"<BookgDt>\s*<Dt>2026-06-02</Dt>")
-            .Replace(xml, $"<BookgDt><DtTm>{stamp}</DtTm>", 1);
+        var stamped = BookedOnTheSecond().Replace(xml, $"<BookgDt><DtTm>{stamp}</DtTm>", 1);
         Assert.NotEqual(xml, stamped);
 
         var statement = Assert.Single(Camt053Parser.Parse(stamped, Options(AccountType.Current)));
