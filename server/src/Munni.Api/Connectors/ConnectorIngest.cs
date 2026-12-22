@@ -8,6 +8,7 @@ using Munni.Api.Accounts;
 using Munni.Api.Data;
 using Munni.Api.Social;
 using Munni.Api.Sync;
+using Munni.Currency;
 
 namespace Munni.Api.Connectors;
 
@@ -74,6 +75,8 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
     private const string NoteField = "note";
     private const string BalanceField = "balanceCents";
     private const string BalanceAsOfField = "balanceAsOf";
+    private const string MinorUnitsField = "minorUnits";
+    private static readonly string[] LoanAmounts = ["original_amount", "monthly_amount"];
 
     private const int EntityIdMaximumLength = 128;
 
@@ -212,6 +215,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         }
         if (receipt["payment"] is JsonObject payment) fields["payment"] = Json(ReceiptPayment(payment));
         if (receipt["reconciled"]?.GetValue<bool>() == false) fields["reconciled"] = Json(false);
+        MarkMinorUnits(fields, total.Value.Currency);
 
         var documents = Documents(feedId, entityId, receipt["documents"] as JsonArray, files);
         if (documents.Count > 0) fields[ReceiptFileSplit.DocumentsField] = Json(documents);
@@ -426,10 +430,14 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         if (account.Text("institution") is { Length: > 0 } institution) fields["bankId"] = Json(institution);
 
         AddIdentity(fields, reference, account, seedAsIban: existing is null ? isIban : null);
-        if (account["loan"] is JsonObject loan) BankLoanTerms.Apply(fields, existing is null ? [] : JsonNode.Parse(existing)!.AsObject(), loan);
-        if (account["balance"] is JsonObject balance && Money(balance[AmountField]) is { } money)
+        MarkMinorUnits(fields, reference.Currency);
+        if (account["loan"] is JsonObject loan)
         {
-            fields[BalanceField] = Json(money.Value);
+            BankLoanTerms.Apply(fields, existing is null ? [] : JsonNode.Parse(existing)!.AsObject(), LoanIn(loan, reference.Currency));
+        }
+        if (account["balance"] is JsonObject balance && MoneyIn(balance[AmountField], reference.Currency) is { } money)
+        {
+            fields[BalanceField] = Json(money);
             var asOf = balance["as_of"]?.GetValue<DateTimeOffset>() ?? reference.SeenAt;
             fields[BalanceAsOfField] = Json(asOf.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
         }
@@ -652,6 +660,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         if (counterparty?.Text("iban") is { Length: > 0 } counterIban) fields["counterIban"] = Json(ImportIds.Normalize(counterIban));
         if (pending) fields["pending"] = Json(1);
         if (account.ConnectionId is { } fetchedBy) fields[FetchedByField] = Json(fetchedBy);
+        MarkMinorUnits(fields, amount.Value.Currency);
 
         var op = Op(account.FeedSpaceId, TransactionEntity, entityId, fields, Seed(entityId, tx, fields));
         return new TransactionRow(op, entityId, pending, amount.Value.Value < 0 ? "debit" : CreditDirection, $"{merchant} {description}", bookedAt);
@@ -829,12 +838,13 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
                 ["archived"] = Json(ended ? 1 : 0),
                 [NoteField] = Json(RegistrationNote(credit)),
             };
-            if (Money(credit["monthly_amount"]) is { } monthly)
+            if (MoneyIn(credit["monthly_amount"], amount.Value.Currency) is { } monthly)
             {
-                fields["paymentCents"] = Json(monthly.Value);
+                fields["paymentCents"] = Json(monthly);
                 fields["paymentEvery"] = Json("month");
             }
             if (credit.Text("started_on") is { } started) fields[BalanceAsOfField] = Json(started);
+            MarkMinorUnits(fields, amount.Value.Currency);
 
             ops.Add(Op(feed.Id, AccountEntity, entityId, fields, Seed(entityId, credit, fields)));
         }
@@ -875,7 +885,8 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             if (debt["interest_rate"]?.GetValue<decimal>() is { } rate) fields["interestPctYear"] = Json(rate);
             // #566: the record's day (DUO's "rente is berekend tot") is as_of
             if (debt.Text("as_of") is { } asOf) fields[BalanceAsOfField] = Json(asOf);
-            AddRepaymentPlan(debt, fields);
+            AddRepaymentPlan(debt, total.Value.Currency, fields);
+            MarkMinorUnits(fields, total.Value.Currency);
 
             ops.Add(Op(feed.Id, AccountEntity, entityId, fields, Seed(entityId, debt, fields)));
         }
@@ -915,15 +926,15 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
     }
 
     /// <summary>#566: original = what was owed when repayment began, the size the progress measures against.</summary>
-    private static void AddRepaymentPlan(JsonObject debt, Dictionary<string, JsonElement> fields)
+    private static void AddRepaymentPlan(JsonObject debt, string currency, Dictionary<string, JsonElement> fields)
     {
         var started = (debt["history"] as JsonArray ?? [])
             .OfType<JsonObject>()
             .FirstOrDefault(h => string.Equals(h.Text("kind")?.Replace("_", string.Empty, StringComparison.Ordinal), "repaymentstart", StringComparison.OrdinalIgnoreCase));
-        if (Money(started?[AmountField]) is { Value: > 0 } original) fields["originalCents"] = Json(original.Value);
+        if (MoneyIn(started?[AmountField], currency) is > 0 and { } original) fields["originalCents"] = Json(original);
 
-        if (Money(debt["monthly_amount"]) is not { Value: > 0 } monthly) return;
-        fields["paymentCents"] = Json(monthly.Value);
+        if (MoneyIn(debt["monthly_amount"], currency) is not { } monthly || monthly <= 0) return;
+        fields["paymentCents"] = Json(monthly);
         fields["paymentEvery"] = Json("month");
         if (DateOnly.TryParseExact(debt.Text("next_payment_due"), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var due))
         {
@@ -1099,7 +1110,36 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         if (node is not JsonObject money) return null;
         var value = money["value"];
         if (value is null) return null;
-        return (value.GetValue<long>(), money.Text(CurrencyField) ?? "EUR");
+        var currency = money.Text(CurrencyField) ?? "EUR";
+        // an agent that predates scaling by currency, or a result it staged, states hundredths of every currency
+        return (money["minor_units"] is null ? FromHundredths(value.GetValue<long>(), currency) : value.GetValue<long>(), currency);
+    }
+
+    private static long FromHundredths(long hundredths, string currency) =>
+        CurrencyMinorUnits.Of(currency) == 2 ? hundredths : CurrencyMinorUnits.ToMinor(hundredths / 100m, currency);
+
+    /// <summary>The figure in minor units when it is in the row's own currency; one in another currency has no place in it.</summary>
+    private static long? MoneyIn(JsonNode? node, string currency) =>
+        Money(node) is { } money && string.Equals(money.Currency, currency, StringComparison.OrdinalIgnoreCase) ? money.Value : null;
+
+    // the loan terms read a figure as a plain number, so each reaches them in minor units of the account's own currency
+    private static JsonObject LoanIn(JsonObject loan, string currency)
+    {
+        var terms = (JsonObject)loan.DeepClone();
+        foreach (var name in LoanAmounts.Where(terms.ContainsKey))
+        {
+            // parsed, not built: a figure is read back as any number type, as one from the page is
+            terms[name] = MoneyIn(loan[name], currency) is { } minor
+                ? JsonNode.Parse(JsonSerializer.Serialize(new { value = minor, currency }))
+                : null;
+        }
+        return terms;
+    }
+
+    // the devices' and the server's migration pass rescale a row of such a currency that lacks it, so a new row says it is done
+    private static void MarkMinorUnits(Dictionary<string, JsonElement> fields, string? currency)
+    {
+        if (CurrencyMinorUnits.Of(currency) is var digits and not 2) fields[MinorUnitsField] = Json(digits);
     }
 
     private static JsonElement Json(object value) => JsonSerializer.SerializeToElement(value, JsonWeb);
