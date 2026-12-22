@@ -69,6 +69,16 @@ import type { SpaceTx } from '@/application/transactions';
 import type { AccountRow, EventRow, RecurringRow, TxSplit, TxSplitCat } from '@/db/types';
 
 const DATE_FMT: Record<string, string> = { en: 'en-GB', nl: 'nl-NL', tr: 'tr-TR' };
+// one formatter per language: building it on every render of this large screen was measurable
+const DAY_FORMATS = new Map<string, Intl.DateTimeFormat>();
+const dayFormat = (lang: string): Intl.DateTimeFormat => {
+  let format = DAY_FORMATS.get(lang);
+  if (!format) {
+    format = new Intl.DateTimeFormat(DATE_FMT[lang], { weekday: 'long', day: 'numeric', month: 'long' });
+    DAY_FORMATS.set(lang, format);
+  }
+  return format;
+};
 
 // the name the SPACE gave the account, and under it its number: masked card, IBAN, or the bank's own name
 // when that is a number and the space renamed it
@@ -1201,7 +1211,7 @@ function PartDetailBody({
   const sign = tx.amountCents < 0 ? -1 : 1;
   const partDirection: 'debit' | 'credit' = tx.amountCents < 0 ? 'debit' : 'credit';
   const partEvent = activeEvents.find((e) => e.id === part.eventId);
-  const fmtDay = new Intl.DateTimeFormat(DATE_FMT[lang], { weekday: 'long', day: 'numeric', month: 'long' });
+  const fmtDay = dayFormat(lang);
   // #197: a CREDIT container's part also FUNDS links that live on the expense rows
   const allTxs = useSpaceTransactions();
   const partLinks = (tx.reimbursements ?? []).filter((r) => r.partId === part.id);
@@ -2283,7 +2293,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
     void navigate({ to: backTo });
   };
 
-  const fmtDay = new Intl.DateTimeFormat(DATE_FMT[lang], { weekday: 'long', day: 'numeric', month: 'long' });
+  const fmtDay = dayFormat(lang);
 
   const partView = findPartView(parts, partParam);
   const partDefault = derivedPartLabel(tx, parts, partView, t);
