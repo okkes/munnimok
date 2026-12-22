@@ -62,6 +62,31 @@ describe('convertCents', () => {
     expect(convertCents(1000, 'USD', 'TRY', undefined, {})).toBeNull();
     expect(convertCents(1000, 'USD', 'CHE', DAY)).toBeNull();
   });
+
+  it('a two-decimal pair keeps the cents it always gave', () => {
+    expect(convertCents(12_345, 'EUR', 'USD', DAY)).toBe(13_394);
+    expect(convertCents(-9999, 'EUR', 'USD', DAY)).toBe(-10_849);
+    expect(convertCents(777, 'USD', 'EUR', DAY)).toBe(716);
+    expect(convertCents(-12_345, 'USD', 'EUR', DAY)).toBe(-11_378);
+    expect(convertCents(123_456_789, 'EUR', 'USD', DAY)).toBe(133_950_616);
+    expect(convertCents(2599, 'USD', 'TRY', undefined, { 'USD>TRY': 36 })).toBe(93_564);
+    expect(convertCents(99_999, 'TRY', 'USD', undefined, { 'USD>TRY': 36 })).toBe(2778);
+  });
+
+  it('scales between currencies of different decimals, at a fixing and at a manual pair', () => {
+    const day: DayRates = { date: '2026-07-22', rates: { EUR: 1, JPY: 160.5, KWD: 0.3345 } };
+    expect(convertCents(1000, 'EUR', 'JPY', day)).toBe(1605);
+    expect(convertCents(1605, 'JPY', 'EUR', day)).toBe(1000);
+    expect(convertCents(1000, 'EUR', 'KWD', day)).toBe(3345);
+    expect(convertCents(3345, 'KWD', 'EUR', day)).toBe(1000);
+    expect(convertCents(3345, 'KWD', 'JPY', day)).toBe(1605);
+    expect(convertCents(-1605, 'JPY', 'KWD', day)).toBe(-3345);
+    expect(convertCents(1000, 'EUR', 'JPY', undefined, { 'EUR>JPY': 160 })).toBe(1600);
+    expect(convertCents(1600, 'JPY', 'EUR', undefined, { 'EUR>JPY': 160 })).toBe(1000);
+    expect(convertCents(1000, 'KWD', 'EUR', undefined, { 'KWD>EUR': 3 })).toBe(300);
+    expect(convertCents(300, 'EUR', 'KWD', undefined, { 'KWD>EUR': 3 })).toBe(1000);
+    expect(convertCents(1234, 'JPY', 'JPY', day)).toBe(1234);
+  });
 });
 
 describe('sumCents', () => {

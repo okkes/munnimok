@@ -1,3 +1,4 @@
+import { convertMinor } from '@/domain/currency';
 import { apiFetch } from '@/lib/api';
 import { fmtCents, knownCents, parseDecimal } from '@/lib/money';
 import type { Lang } from '@/i18n';
@@ -99,13 +100,27 @@ export function convertCents(
   manual?: Record<string, number>,
 ): number | null {
   if (from === to) return cents;
+  const rates = ratesBetween(from, to, day, manual);
+  if (!rates) return null;
+  // a figure that is no amount stays what it was rather than break the render it is shown in
+  if (!Number.isFinite(cents)) return cents;
+  return convertMinor(cents, from, to, rates[0], rates[1]);
+}
+
+/** the two rates per euro that carry `from` to `to`: the fixing's, else a manual pair read either way */
+function ratesBetween(
+  from: string,
+  to: string,
+  day: DayRates | undefined,
+  manual: Record<string, number> | undefined,
+): readonly [number, number] | null {
   const rFrom = day?.rates[from];
   const rTo = day?.rates[to];
-  if (rFrom && rTo) return Math.round((cents * rTo) / rFrom);
+  if (rFrom && rTo && rFrom > 0 && rTo > 0) return [rFrom, rTo];
   const direct = manual?.[`${from}>${to}`];
-  if (direct && direct > 0) return Math.round(cents * direct);
+  if (direct && direct > 0) return [1, direct];
   const inverse = manual?.[`${to}>${from}`];
-  if (inverse && inverse > 0) return Math.round(cents / inverse);
+  if (inverse && inverse > 0) return [inverse, 1];
   return null;
 }
 
