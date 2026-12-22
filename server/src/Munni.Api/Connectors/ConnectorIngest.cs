@@ -489,7 +489,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         foreach (var (feedId, ops) in batch.ByFeed)
         {
             var feed = await db.Spaces.FindAsync([feedId], ct) ?? throw new InvalidOperationException($"feed {feedId} missing");
-            await ApplyAsync(feed, ops, touched);
+            await ApplyAsync(feed, await ChangedAsync(feed, ops, TransactionFieldsKeptApart, ct), touched);
             added += ops.Select(op => op.EntityId).Distinct(StringComparer.Ordinal).Count(id => !held.Contains((feedId, id)));
         }
         var standing = new HashSet<string>(StringComparer.Ordinal);
@@ -1012,16 +1012,21 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
     private static readonly HashSet<string> ReceiptFieldsKeptApart = new(StringComparer.Ordinal) { ReceiptFileSplit.DocumentsField, "reconciled" };
     private static readonly HashSet<string> NoFieldsKeptApart = new(StringComparer.Ordinal);
 
+    // which connection fetched a row is said once, when the row lands: a later fetch by another one is no change to it
+    private static readonly HashSet<string> TransactionFieldsKeptApart = new(StringComparer.Ordinal) { FetchedByField };
+
     // a stored row is changed by what munni keeps from the source, not by the connector's hash, which leaves fields out,
     // and a field a person wrote is theirs: it is neither a change nor overwritten by one
     private async Task<List<SyncOpDto>> ChangedAsync(Space feed, List<SyncOpDto> ops, HashSet<string> keptApart, CancellationToken ct)
     {
         var changed = new List<SyncOpDto>();
+        var stored = await StoredRowsAsync(feed, ops, ct);
         foreach (var op in ops)
         {
-            var row = await db.EntityRows.FindAsync([feed.Id, op.Entity, op.EntityId], ct);
-            // a new or a removed row keeps the op id the record's content hash gave it, the one an earlier fetch wrote
-            if (row is null || row.Deleted)
+            var row = stored.GetValueOrDefault((op.Entity, op.EntityId));
+            // a new or a removed row keeps the op id the record's content hash gave it, the one an earlier fetch wrote;
+            // a removal has no fields to compare and passes as it is
+            if (row is null || row.Deleted || op.Deleted)
             {
                 changed.Add(op);
                 continue;
@@ -1039,6 +1044,21 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             changed.Add(op with { OpId = ImportIds.OpId(seed), Fields = fields, Hlc = stamp });
         }
         return changed;
+    }
+
+    // one read for the whole page: a bank's first fetch brings thousands of rows
+    private async Task<Dictionary<(string Entity, string EntityId), EntityRow>> StoredRowsAsync(Space feed, List<SyncOpDto> ops, CancellationToken ct)
+    {
+        var stored = new Dictionary<(string, string), EntityRow>();
+        var entities = ops.Select(op => op.Entity).Distinct(StringComparer.Ordinal).ToList();
+        foreach (var ids in ops.Select(op => op.EntityId).Distinct(StringComparer.Ordinal).Chunk(500))
+        {
+            var rows = await db.EntityRows.AsNoTracking()
+                .Where(r => r.SpaceId == feed.Id && entities.Contains(r.Entity) && ids.Contains(r.EntityId))
+                .ToListAsync(ct);
+            foreach (var row in rows) stored[(row.Entity, row.EntityId)] = row;
+        }
+        return stored;
     }
 
     // a device's migration keeps the stamp it replaces with a "~" behind it, so that value is still the source's

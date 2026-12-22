@@ -114,6 +114,45 @@ public class ConnectorChangeDetectionTests(ConnectorApiFactory factory) : IClass
         Assert.Equal(20_000, data.GetProperty("paymentCents").GetInt64());
     }
 
+    [Fact]
+    public async Task A_bank_rows_text_that_returns_to_an_earlier_one_is_written_again_and_an_unchanged_row_writes_nothing()
+    {
+        const string sub = "txn-change-back";
+        var userId = await UserAsync(sub);
+        await IngestAsync(userId, "enablebanking", "conn-bank", "account", new JsonObject
+        {
+            ["id"] = "acc_back",
+            ["external_id"] = "NL00TEST0000794001",
+            ["iban"] = "NL00TEST0000794001",
+            ["display_name"] = "Betaalrekening",
+            ["currency"] = "EUR",
+            ["type"] = "current",
+        });
+        // the connector's hash follows the text, as its own does: the first text brings the first hash back
+        static JsonObject Row(string description) => new()
+        {
+            ["id"] = "txn_back",
+            ["external_id"] = "REF-BACK",
+            ["account_id"] = "acc_back",
+            ["booked_at"] = "2026-11-02",
+            ["amount"] = new JsonObject { ["value"] = -2_500L, ["currency"] = "EUR" },
+            ["counterparty"] = new JsonObject { ["name"] = "Made-up Bakery" },
+            ["description"] = description,
+            ["content_hash"] = $"sha256:{description}",
+        };
+
+        await IngestAsync(userId, "enablebanking", "conn-bank", "transaction", Row("first text"));
+        await IngestAsync(userId, "enablebanking", "conn-bank", "transaction", Row("second text"));
+        await IngestAsync(userId, "enablebanking", "conn-bank", "transaction", Row("first text"));
+
+        var row = factory.Read(db => db.EntityRows.Single(r => r.Entity == "transaction" && r.DataJson.Contains("REF-BACK")));
+        Assert.Equal("first text", JsonDocument.Parse(row.DataJson).RootElement.GetProperty("description").GetString());
+
+        var before = OpCount(row.SpaceId);
+        await IngestAsync(userId, "enablebanking", "conn-bank", "transaction", Row("first text"));
+        Assert.Equal(before, OpCount(row.SpaceId));
+    }
+
     // rows already stored are fetched again after this change: an unchanged one must cost no op at all
     [Fact]
     public async Task A_stored_record_fetched_again_unchanged_writes_nothing()
