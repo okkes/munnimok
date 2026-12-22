@@ -161,6 +161,38 @@ public sealed class MediaMarktOrdersTests
         Assert.Equal(expected, order.PurchasedAt.ToString("yyyy-MM-ddTHH:mm:sszzz", System.Globalization.CultureInfo.InvariantCulture));
     }
 
+    private static MediaMarktOrder OrderWithTotal(string total, MediaMarktOptions options)
+    {
+        var body = """{"data":{"getCombinedOrders":[{"id":"90000009","state":"COMPLETED","meta":{"created":"2026-06-15T12:00:00Z"},"billing":{"total":TOTAL}}]}}"""
+            .Replace("TOTAL", total, StringComparison.Ordinal);
+        using var document = JsonDocument.Parse(body);
+
+        return Assert.Single(MediaMarktOrders.Read(document, options, false));
+    }
+
+    // a shop that leaves the currency out sells in the one it is configured for, not in a currency written into the code
+    [Theory]
+    [InlineData("""{"amount":10.00}""")]
+    [InlineData("""{"amount":10.00,"currency":null}""")]
+    public void A_missing_currency_is_the_shop_s_configured_one(string total)
+    {
+        var order = OrderWithTotal(total, new MediaMarktOptions { Currency = "CHF" });
+
+        Assert.Equal(new Money(1_000, "CHF"), order.Total);
+    }
+
+    // a stated currency that is no currency code is a changed payload; reading it as the shop's would misstate the amount
+    [Theory]
+    [InlineData("""{"amount":10.00,"currency":"Euro"}""")]
+    [InlineData("""{"amount":10.00,"currency":"€"}""")]
+    [InlineData("""{"amount":10.00,"currency":978}""")]
+    public void A_stated_currency_that_is_no_code_is_refused(string total)
+    {
+        var error = Assert.Throws<ConnectorException>(() => OrderWithTotal(total, Options));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+    }
+
     [Fact]
     public void The_state_is_carried_through_verbatim()
     {

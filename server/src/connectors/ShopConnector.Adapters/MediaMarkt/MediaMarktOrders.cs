@@ -84,7 +84,7 @@ internal static class MediaMarktOrders
         var billing = order.Child("billing");
 
         if (Stamp(order.Child("meta").Text(options.PurchasedAtField)) is not { } purchasedAt) return null;
-        if (Amount(billing, "total") is not { } total) return null;
+        if (Amount(billing, "total", options) is not { } total) return null;
 
         return new MediaMarktOrder
         {
@@ -179,9 +179,9 @@ internal static class MediaMarktOrders
         var prices = product.Child("prices");
         var quantity = product.Int32("quantity") ?? 1;
 
-        if (Amount(prices, "price") is not { } paid) return null;
+        if (Amount(prices, "price", options) is not { } paid) return null;
 
-        var listed = Amount(prices, "unitOriginal");
+        var listed = Amount(prices, "unitOriginal", options);
         var discount = Discount(prices, options);
 
         // derived from the list price, not paid + discount: a provider that stops stating coupons then fails reconciliation
@@ -193,7 +193,7 @@ internal static class MediaMarktOrders
             Name = name,
             Kind = ReceiptLineKind.Product,
             Quantity = quantity,
-            UnitPrice = listed ?? Amount(prices, "unit"),
+            UnitPrice = listed ?? Amount(prices, "unit", options),
             Total = gross,
             Discount = discount,
         };
@@ -211,7 +211,7 @@ internal static class MediaMarktOrders
 
         foreach (var adjustment in adjustments.EnumerateArray())
         {
-            if (Amount(adjustment, "value") is not { } value) continue;
+            if (Amount(adjustment, "value", options) is not { } value) continue;
 
             total += value.Value;
             currency = value.Currency;
@@ -232,7 +232,7 @@ internal static class MediaMarktOrders
 
         foreach (var payment in billing.Items("payments"))
         {
-            var amount = Amount(payment, "amount")?.Value ?? 0;
+            var amount = Amount(payment, "amount", options)?.Value ?? 0;
             if (amount <= largest) continue;
 
             largest = amount;
@@ -242,15 +242,23 @@ internal static class MediaMarktOrders
         return ReceiptFactory.Payment(options.PaymentMethod(method));
     }
 
-    private static Money? Amount(JsonElement parent, string property)
+    private static Money? Amount(JsonElement parent, string property, MediaMarktOptions options)
     {
         var money = parent.Child(property);
 
         if (money.Decimal("amount") is not { } value) return null;
 
-        var currency = money.Text("currency") is { Length: 3 } code ? code.ToUpperInvariant() : "EUR";
+        return new Money(MoneyParser.ToMinor(value, Unit), Currency(money, property, options));
+    }
 
-        return new Money(MoneyParser.ToMinor(value, Unit), currency);
+    /// an absent currency is the shop's configured one; a stated one that is no ISO code would be misread as that
+    private static string Currency(JsonElement money, string property, MediaMarktOptions options)
+    {
+        if (!money.Has("currency", out var stated)) return options.Currency;
+
+        return stated.Text() is { Length: 3 } code && code.All(char.IsAsciiLetter)
+            ? code.ToUpperInvariant()
+            : throw ConnectorException.ProviderChanged($"{MediaMarktAdapter.ProviderId}: {property}.currency is not a currency code");
     }
 
     /// meta.created is ISO-8601 in UTC; a receipt is filed under the day it was in the shop, so a near-midnight order
