@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using BankConnector.Adapters.Ing;
 using BankConnector.Adapters.Parsing;
 using Connector.Kit.Errors;
@@ -552,6 +553,29 @@ public sealed class IngReaderTests
         Assert.NotEqual(first.ExternalId, second.ExternalId);
         Assert.NotEqual(first.Id, second.Id);
     }
+
+    // ING pages by 40 rows, so an identical pair can straddle a page boundary: counted per page, both would be the first
+    [Fact]
+    public void Two_identical_payments_split_across_two_pages_keep_the_ids_they_have_on_one_page()
+    {
+        using var whole = Fixture(BankFixtures.IngCardTransactions);
+        var onOnePage = IngTransactions.Read(whole, SessionId, AccountId, Iban).Transactions;
+
+        var rows = JsonNode.Parse(BankFixtures.Read(BankFixtures.IngCardTransactions))!["transactions"]!.AsArray();
+        using var pageOne = PageOf([rows[0]!]);
+        using var pageTwo = PageOf([.. rows.Skip(1).Select(row => row!)]);
+
+        var occurrences = new IngOccurrences();
+        var split = IngTransactions.Read(pageOne, SessionId, AccountId, Iban, occurrences).Transactions
+            .Concat(IngTransactions.Read(pageTwo, SessionId, AccountId, Iban, occurrences).Transactions)
+            .ToList();
+
+        Assert.NotEqual(split[0].ExternalId, split[1].ExternalId);
+        Assert.Equal(onOnePage.Select(t => t.ExternalId), split.Select(t => t.ExternalId));
+    }
+
+    private static JsonDocument PageOf(IEnumerable<JsonNode> rows) =>
+        JsonDocument.Parse(new JsonObject { ["transactions"] = new JsonArray([.. rows.Select(row => row.DeepClone())]) }.ToJsonString());
 
     // a derived id uses nothing ING translates (loan subject/subjectLines, card description, type.description, iconId
     // mixing CRD-debit and CRD-afschrijving): this is why the CSV export was refused

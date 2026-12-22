@@ -65,9 +65,15 @@ internal static partial class IngTransactions
     // reservations (reservation: true) are skipped and counted: unsettled, no running balance, amount may change
     // accountKey is the account's own key, never the record id: that carries the login session, so derived ids
     // changed on every sign-in (prod 2026-10-07)
-    public static IngTransactionPage Read(JsonDocument payload, string sessionId, string accountId, string accountKey)
+    public static IngTransactionPage Read(JsonDocument payload, string sessionId, string accountId, string accountKey) =>
+        Read(payload, sessionId, accountId, accountKey, new IngOccurrences());
+
+    // occurrences belongs to the walk and spans its pages: an identical pair split by a page boundary keeps two ids
+    public static IngTransactionPage Read(
+        JsonDocument payload, string sessionId, string accountId, string accountKey, IngOccurrences occurrences)
     {
         ArgumentNullException.ThrowIfNull(payload);
+        ArgumentNullException.ThrowIfNull(occurrences);
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(accountId);
         ArgumentException.ThrowIfNullOrWhiteSpace(accountKey);
@@ -77,9 +83,6 @@ internal static partial class IngTransactions
         var unclassified = new List<string>();
         var details = new List<string>();
 
-        // occurrences of one derived key, per page, so identical same-day payments stay distinct (see DerivedId)
-        var seen = new Dictionary<string, int>(StringComparer.Ordinal);
-
         foreach (var row in Rows(payload))
         {
             if (row.Flag("reservation"))
@@ -88,7 +91,7 @@ internal static partial class IngTransactions
                 continue;
             }
 
-            var transaction = One(row, sessionId, accountId, accountKey, seen);
+            var transaction = One(row, sessionId, accountId, accountKey, occurrences);
 
             transactions.Add(transaction);
 
@@ -207,7 +210,7 @@ internal static partial class IngTransactions
     }
 
     private static Transaction One(
-        JsonElement row, string sessionId, string accountId, string accountKey, Dictionary<string, int> seen)
+        JsonElement row, string sessionId, string accountId, string accountKey, IngOccurrences seen)
     {
         // Text() rejects an empty string, which is what a credit card's id is on every row
         var stated = row.Text("id");
@@ -274,9 +277,9 @@ internal static partial class IngTransactions
 
     // cards and loans carry no usable id: derived or no history; only untranslated parts go in
     // absent on purpose: description, subject, subjectLines, iconId (CRD-afschrijving is a Dutch word)
-    // the ordinal counts per page: a same-day, same-amount, same-merchant pair split across a page boundary renumbers
+    // the ordinal counts across the whole walk, which always starts at the newest row, so a pair split by a page stays two
     private static string DerivedId(
-        string accountKey, DateOnly bookedAt, Money amount, JsonElement row, Dictionary<string, int> seen)
+        string accountKey, DateOnly bookedAt, Money amount, JsonElement row, IngOccurrences seen)
     {
         var merchant = row.Child("merchant");
 
@@ -293,8 +296,7 @@ internal static partial class IngTransactions
             $"{accountKey}|{bookedAt:yyyy-MM-dd}|{amount.Value}|{amount.Currency}|"
             + $"{string.Join('|', parts.Where(p => p is not null))}");
 
-        seen.TryGetValue(seed, out var occurrence);
-        seen[seed] = occurrence + 1;
+        var occurrence = seen.Next(seed);
 
         var digest = System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(
@@ -385,4 +387,18 @@ internal static partial class IngTransactions
         "productAgreementId=([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})",
         RegexOptions.CultureInvariant)]
     private static partial Regex AgreementPattern();
+}
+
+// one per account per fetch, not per page: identical same-day rows on two pages are still told apart (see DerivedId)
+internal sealed class IngOccurrences
+{
+    private readonly Dictionary<string, int> _seen = new(StringComparer.Ordinal);
+
+    public int Next(string seed)
+    {
+        _seen.TryGetValue(seed, out var occurrence);
+        _seen[seed] = occurrence + 1;
+
+        return occurrence;
+    }
 }

@@ -560,7 +560,7 @@ public sealed class IngAdapter : IProviderAdapter
             {
                 ct.ThrowIfCancellationRequested();
 
-                var page = IngTransactions.Read(document, ctx.SessionId, account.Id, account.ExternalId);
+                var page = IngTransactions.Read(document, ctx.SessionId, account.Id, account.ExternalId, walk.Occurrences);
                 Absorb(ctx, walk, page, limits.Window);
 
                 // the oldest row is already before the window, so every later page is: checked before following the cursor, as a
@@ -605,6 +605,9 @@ public sealed class IngAdapter : IProviderAdapter
         public List<string> Unclassified { get; } = [];
 
         public List<string> Details { get; } = [];
+
+        /// <summary>Derived-id occurrences across every page of this walk.</summary>
+        public IngOccurrences Occurrences { get; } = new();
     }
 
     private static void Absorb(IJobContext ctx, Walk walk, IngTransactionPage page, FetchWindow window)
