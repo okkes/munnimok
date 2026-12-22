@@ -10,6 +10,7 @@ import { keepBundle, readBundle } from '@/features/connectors/bundles';
 // device-local meta: connectionSyncDevice = keys; connectionSyncCsk = the unwrapped CSK, present = ENABLED
 const DEVICE_KEY = 'connectionSyncDevice';
 const CSK_KEY = 'connectionSyncCsk';
+const ERASE_PENDING_KEY = 'connectionSyncErasePending';
 /** this device's own keys: no file takes them along */
 export const CONNECTION_SECRETS: readonly string[] = [DEVICE_KEY, CSK_KEY];
 const BASE = '/me/connection-sync';
@@ -61,6 +62,8 @@ const registerBody = (device: DeviceRecord): RequestInit => ({
 });
 
 export async function enableConnectionSync(store: StorageBackend): Promise<void> {
+  // turned on again before an earlier off reached the server: the on is the person's latest word
+  await store.metaDelete(ERASE_PENDING_KEY);
   const device = await ensureDevice(store);
   await apiFetch(`${BASE}/devices`, registerBody(device));
   let csk = (await store.metaGet(CSK_KEY))?.value as string | undefined;
@@ -83,10 +86,22 @@ export async function enableConnectionSync(store: StorageBackend): Promise<void>
   await pushAllConnections(store);
 }
 
-/** the global OFF switch: erase server state, keep local connections */
+const eraseServer = async (): Promise<boolean> => {
+  const res = await apiFetch(BASE, { method: 'DELETE' }).catch(() => null);
+  return !!res?.ok;
+};
+
+/** the global OFF switch: erase server state, keep local connections. Off here at once; an erase that did not reach
+ *  the server is kept and sent again on the next app open */
 export async function disableConnectionSync(store: StorageBackend): Promise<void> {
-  await apiFetch(BASE, { method: 'DELETE' }).catch(() => undefined);
   await store.metaDelete(CSK_KEY);
+  if (await eraseServer()) await store.metaDelete(ERASE_PENDING_KEY);
+  else await store.metaPut(ERASE_PENDING_KEY, true);
+}
+
+async function settlePendingErase(store: StorageBackend): Promise<void> {
+  if (!(await store.metaGet(ERASE_PENDING_KEY))?.value) return;
+  if (await eraseServer()) await store.metaDelete(ERASE_PENDING_KEY);
 }
 
 export async function pushConnection(store: StorageBackend, connectionId: string): Promise<void> {
@@ -136,6 +151,7 @@ const adoptedRow = (remote: ConnectorConnRow, local: ConnectorConnRow | undefine
 };
 
 export async function pullConnections(store: StorageBackend): Promise<number> {
+  await settlePendingErase(store);
   const csk = (await store.metaGet(CSK_KEY))?.value as string | undefined;
   if (!csk) return 0;
   const res = await apiFetch(`${BASE}/connections`).catch(() => null);
@@ -161,6 +177,7 @@ export async function pullConnections(store: StorageBackend): Promise<number> {
 }
 
 export async function requestEnrollment(store: StorageBackend): Promise<void> {
+  await store.metaDelete(ERASE_PENDING_KEY);
   const device = await ensureDevice(store);
   await apiFetch(`${BASE}/devices`, registerBody(device));
 }

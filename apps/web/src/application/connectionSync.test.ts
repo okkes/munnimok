@@ -13,15 +13,18 @@ import {
   pullConnections,
   pushConnection,
   requestEnrollment,
+  syncEnabled,
 } from './connectionSync';
 
 /** the server as SC1 defines it: dumb storage it cannot read */
 function fakeServer() {
   const devices = new Map<string, { publicJwk: string; name: string; wrappedCsk: string | null }>();
   const ciphers = new Map<string, string>();
+  const link = { down: false };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (link.down) throw new TypeError('Failed to fetch');
       const url = new URL(String(input), 'http://api');
       const method = (init?.method ?? 'GET').toUpperCase();
       const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, string>) : {};
@@ -66,7 +69,7 @@ function fakeServer() {
       return json({}, 404);
     }),
   );
-  return { devices, ciphers };
+  return { devices, ciphers, link };
 }
 
 describe('E2EE connection sync (two devices, real crypto)', () => {
@@ -119,6 +122,28 @@ describe('E2EE connection sync (two devices, real crypto)', () => {
 
     await disableConnectionSync(phone);
     expect(await listSyncDevices()).toEqual([]);
+  });
+
+  it('turned off without a connection, it is off here at once and the server copy is erased on the next app open', async () => {
+    const server = fakeServer();
+    const phone = backend();
+    await phone.connectorConnPut({ id: 'c-ah', provider: 'ah', bundle: 'sb_v1.old', state: 'active', refreshedAt: '2026-07-17T10:00:00Z' });
+    await enableConnectionSync(phone);
+    await pushConnection(phone, 'c-ah');
+
+    server.link.down = true;
+    await disableConnectionSync(phone);
+    expect(await syncEnabled(phone)).toBe(false);
+    expect(server.ciphers.size).toBe(1);
+
+    server.link.down = false;
+    await pullConnections(phone);
+    expect(server.ciphers.size).toBe(0);
+    expect(server.devices.size).toBe(0);
+    // erased once: a later sign-up on this device is not erased again
+    await enableConnectionSync(phone);
+    await pullConnections(phone);
+    expect(server.devices.size).toBe(1);
   });
 
   it('a sibling’s fresher sign-in is adopted without losing this device’s last sync or the older history it still owes', async () => {
