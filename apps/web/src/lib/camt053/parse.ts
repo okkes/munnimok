@@ -1,7 +1,9 @@
+import { legacyHundredths, toMinor } from '@/domain/currency';
+
 // CAMT.053 (ISO 20022) parser; runs in the browser via DOMParser: bank files never leave the device, import works offline
 
 export interface CamtEntry {
-  /** signed integer cents; DBIT = negative */
+  /** signed minor units of `currency`; DBIT = negative */
   amountCents: number;
   currency: string;
   /** yyyy-mm-dd booking date */
@@ -34,20 +36,22 @@ const text = (parent: Element | null, ...path: string[]): string | undefined => 
 const children = (parent: Element, name: string): Element[] =>
   Array.from(parent.children).filter((c) => c.localName === name);
 
-const toCents = (amount: string | undefined): number | null => {
-  if (!amount) return null;
-  const value = Number(amount);
-  return Number.isFinite(value) ? Math.round(value * 100) : null;
-};
+/** an `Amt` in minor units of the currency it states, else of the statement's */
+function amountOf(amt: Element | undefined, statementCurrency: string): { minor: number; currency: string } | null {
+  const value = amt?.textContent?.trim();
+  const currency = amt?.getAttribute('Ccy') ?? statementCurrency;
+  const minor = value ? toMinor(value, currency) : null;
+  return minor === null ? null : { minor, currency };
+}
 
-function parseClosingBalance(stmt: Element): { cents: number; date: string | null } | null {
+function parseClosingBalance(stmt: Element, statementCurrency: string): { cents: number; date: string | null } | null {
   let closing: { cents: number; date: string | null } | null = null;
   for (const bal of children(stmt, 'Bal')) {
     if (text(bal, 'Tp', 'CdOrPrtry', 'Cd') !== 'CLBD') continue;
-    const cents = toCents(text(bal, 'Amt'));
-    if (cents === null) continue;
+    const amount = amountOf(children(bal, 'Amt')[0], statementCurrency);
+    if (amount === null) continue;
     closing = {
-      cents: text(bal, 'CdtDbtInd') === 'DBIT' ? -cents : cents,
+      cents: text(bal, 'CdtDbtInd') === 'DBIT' ? -amount.minor : amount.minor,
       date: text(bal, 'Dt', 'Dt') ?? text(bal, 'Dt', 'DtTm')?.slice(0, 10) ?? null,
     };
   }
@@ -55,9 +59,8 @@ function parseClosingBalance(stmt: Element): { cents: number; date: string | nul
 }
 
 function parseEntry(ntry: Element, statementCurrency: string): CamtEntry | null {
-  const amtEl = children(ntry, 'Amt')[0];
-  const cents = toCents(amtEl?.textContent?.trim());
-  if (cents === null) return null;
+  const amount = amountOf(children(ntry, 'Amt')[0], statementCurrency);
+  if (amount === null) return null;
   const debit = text(ntry, 'CdtDbtInd') === 'DBIT';
   const date = text(ntry, 'BookgDt', 'Dt') ?? text(ntry, 'ValDt', 'Dt') ?? '';
 
@@ -83,18 +86,19 @@ function parseEntry(ntry: Element, statementCurrency: string): CamtEntry | null 
   }
 
   // ING exports carry AcctSvcrRef/EndToEndId (order preserved so ids of
-  // past imports never change); ASN only numbers entries via NtryRef/TxId
+  // past imports never change); ASN only numbers entries via NtryRef/TxId. The built one keeps the amount in
+  // hundredths of the major unit, the scale every earlier import used, whatever the currency
   const ref =
     text(ntry, 'AcctSvcrRef') ??
     text(txDtls, 'Refs', 'AcctSvcrRef') ??
     text(txDtls, 'Refs', 'EndToEndId') ??
     text(ntry, 'NtryRef') ??
     text(txDtls, 'Refs', 'TxId') ??
-    `${date}:${cents}:${counterpartyName ?? ''}:${description.slice(0, 40)}`;
+    `${date}:${legacyHundredths(amount.minor, amount.currency)}:${counterpartyName ?? ''}:${description.slice(0, 40)}`;
 
   return {
-    amountCents: debit ? -cents : cents,
-    currency: amtEl?.getAttribute('Ccy') ?? statementCurrency,
+    amountCents: debit ? -amount.minor : amount.minor,
+    currency: amount.currency,
     date,
     counterpartyName,
     counterpartyIban,
@@ -117,7 +121,7 @@ export function parseCamt053(xml: string): CamtStatement[] {
     const entries = children(stmt, 'Ntry')
       .map((ntry) => parseEntry(ntry, currency))
       .filter((entry): entry is CamtEntry => entry !== null);
-    const closing = parseClosingBalance(stmt);
+    const closing = parseClosingBalance(stmt, currency);
     return { iban, currency, closingBalanceCents: closing?.cents ?? null, balanceAsOf: closing?.date ?? null, entries };
   });
 }
