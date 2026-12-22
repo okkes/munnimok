@@ -39,7 +39,7 @@ internal static class CookieJar
                 var domain = JsonAccess.StrOf(cookie, "domain");
                 if (name is null || value is null || domain is null) continue;
 
-                if (!domain.TrimStart('.').EndsWith(domainSuffix, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!InDomain(domain, domainSuffix)) continue;
 
                 // a negative expiry marks a session cookie, which is what a login issues: not "already expired"
                 var expires = JsonAccess.Quantity(cookie, "expires");
@@ -50,5 +50,13 @@ internal static class CookieJar
 
             return cookies;
         }
+    }
+
+    // on a label boundary: "othershop.nl" ends in the same letters as "shop.nl" and is another site
+    private static bool InDomain(string domain, string suffix)
+    {
+        var bare = domain.TrimStart('.');
+        return string.Equals(bare, suffix, StringComparison.OrdinalIgnoreCase)
+            || bare.EndsWith("." + suffix, StringComparison.OrdinalIgnoreCase);
     }
 }
