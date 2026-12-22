@@ -18,22 +18,6 @@ internal static partial class AmazonMoney
                     + @"|-?\s*[0-9][0-9.,]*\s*(?:EUR|USD|GBP|CHF|SEK|PLN|[€$£¥₹])")]
     private static partial Regex AmountInText { get; }
 
-    public static Money Parse(string? raw, MoneyUnit unit, string currency, string field, AmazonOptions options)
-    {
-        ArgumentNullException.ThrowIfNull(options);
-
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            throw ConnectorException.ProviderChanged($"{AmazonAdapter.ProviderId}: {field} is empty");
-        }
-
-        var text = HtmlText.Normalize(raw);
-        var negative = IsNegative(text);
-        var digits = StripCurrency(text, field, options);
-
-        return new Money(MoneyParser.ToMinor(digits, unit, field, Format(options)) * (negative ? -1 : 1), currency);
-    }
-
     public static Money? Find(string? raw, MoneyUnit unit, string currency, string field, AmazonOptions options)
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
@@ -66,11 +50,6 @@ internal static partial class AmazonMoney
 
         return (label, new Money(negative ? -value : value, currency));
     }
-
-    private static bool IsNegative(string text) =>
-        text.Contains('-', StringComparison.Ordinal)
-        || text.Contains('−', StringComparison.Ordinal)     // minus sign
-        || (text.Contains('(', StringComparison.Ordinal) && text.Contains(')', StringComparison.Ordinal));
 
     // judged from the token and the char just before it, never the whole line: "Btw-bedrag" would read as a credit.
     // A minus must touch the digits or the currency sign: "Verzendkosten - EUR 4,99" is a label, a dash and a charge

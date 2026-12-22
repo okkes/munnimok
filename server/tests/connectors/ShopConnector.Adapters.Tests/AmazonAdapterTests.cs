@@ -117,10 +117,10 @@ public sealed class AmazonAdapterTests
     [InlineData("€ 1.234", 123_400)]
     public void Dutch_amounts_are_read_as_major_units_in_euros(string rendered, long expectedMinorUnits)
     {
-        var money = AmazonMoney.Parse(rendered, MoneyUnit.MajorString, "EUR", "total", Options);
+        var money = AmazonMoney.Find(rendered, MoneyUnit.MajorString, "EUR", "total", Options);
 
-        Assert.Equal(expectedMinorUnits, money.Value);
-        Assert.Equal("EUR", money.Currency);
+        Assert.Equal(expectedMinorUnits, money?.Value);
+        Assert.Equal("EUR", money?.Currency);
     }
 
     // the page's language states the format: a lone separator before three digits is grouping, and what the format
@@ -131,22 +131,22 @@ public sealed class AmazonAdapterTests
         var english = new AmazonOptions { LanguageOverride = "en_GB" };
 
         Assert.Equal(MoneyFormat.DecimalComma, Options.AmountFormat);
-        Assert.Equal(123_400, AmazonMoney.Parse("€ 1.234", MoneyUnit.MajorString, "EUR", "total", Options).Value);
-        Assert.Equal(123_400, AmazonMoney.Parse("€ 1,234", MoneyUnit.MajorString, "EUR", "total", english).Value);
-        Assert.Equal(1250, AmazonMoney.Parse("€ 12.50", MoneyUnit.MajorString, "EUR", "total", english).Value);
-        Assert.Equal(123_456, AmazonMoney.Parse("€1,234.56", MoneyUnit.MajorString, "EUR", "total", english).Value);
-        Assert.Throws<ConnectorException>(() => AmazonMoney.Parse("€1,234.56", MoneyUnit.MajorString, "EUR", "total", Options));
+        Assert.Equal(123_400, AmazonMoney.Find("€ 1.234", MoneyUnit.MajorString, "EUR", "total", Options)?.Value);
+        Assert.Equal(123_400, AmazonMoney.Find("€ 1,234", MoneyUnit.MajorString, "EUR", "total", english)?.Value);
+        Assert.Equal(1250, AmazonMoney.Find("€ 12.50", MoneyUnit.MajorString, "EUR", "total", english)?.Value);
+        Assert.Equal(123_456, AmazonMoney.Find("€1,234.56", MoneyUnit.MajorString, "EUR", "total", english)?.Value);
+        Assert.Throws<ConnectorException>(() => AmazonMoney.Find("€1,234.56", MoneyUnit.MajorString, "EUR", "total", Options));
 
-        Assert.Throws<ConnectorException>(() => AmazonMoney.Parse("€ 1,234", MoneyUnit.MajorString, "EUR", "total", Options));
-        Assert.Throws<ConnectorException>(() => AmazonMoney.Parse("€ 12.50", MoneyUnit.MajorString, "EUR", "total", Options));
+        Assert.Throws<ConnectorException>(() => AmazonMoney.Find("€ 1,234", MoneyUnit.MajorString, "EUR", "total", Options));
+        Assert.Throws<ConnectorException>(() => AmazonMoney.Find("€ 12.50", MoneyUnit.MajorString, "EUR", "total", Options));
     }
 
     [Fact]
     public void The_declared_unit_governs_and_is_never_inferred_from_the_value()
     {
         // nothing in "1234" says which unit: the field declares it, the parser never guesses
-        Assert.Equal(123_400, AmazonMoney.Parse("€ 1234", MoneyUnit.MajorString, "EUR", "t", Options).Value);
-        Assert.Equal(1_234, AmazonMoney.Parse("€ 1234", MoneyUnit.Minor, "EUR", "t", Options).Value);
+        Assert.Equal(123_400, AmazonMoney.Find("€ 1234", MoneyUnit.MajorString, "EUR", "t", Options)?.Value);
+        Assert.Equal(1_234, AmazonMoney.Find("€ 1234", MoneyUnit.Minor, "EUR", "t", Options)?.Value);
 
         Assert.Equal(MoneyUnit.MajorString, Options.OrderTotalUnit);
         Assert.Equal(MoneyUnit.MajorString, Options.ItemAmountUnit);
@@ -162,7 +162,7 @@ public sealed class AmazonAdapterTests
     {
         // currency is declared, never inferred from a symbol: "$" is several currencies
         var error = Assert.Throws<ConnectorException>(
-            () => AmazonMoney.Parse(rendered, MoneyUnit.MajorString, "EUR", "order total", Options));
+            () => AmazonMoney.Find(rendered, MoneyUnit.MajorString, "EUR", "order total", Options));
 
         Assert.Equal(ErrorCode.ProviderChanged, error.Code);
         Assert.Contains("another currency", error.Detail, StringComparison.Ordinal);
