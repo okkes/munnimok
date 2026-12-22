@@ -49,6 +49,19 @@ public sealed class LidlPlusParsingTests
             () => LidlPlusTicketParser.ParseList(document.RootElement, Options with { AmountFormat = MoneyFormat.Unstated }, Dutch));
     }
 
+    // the unit price only informs: unreadable, it is left out and the line keeps the total it states
+    [Fact]
+    public void A_unit_price_that_cannot_be_read_is_left_out_and_the_line_is_kept()
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(
+            """{"itemsLine":[{"name":"Test bread","quantity":1,"originalAmount":"2,49","currentUnitPrice":"2.49"}]}""");
+
+        var item = Assert.Single(LidlPlusTicketParser.ParseItems(document.RootElement, Options));
+
+        Assert.Null(item.UnitPrice);
+        Assert.Equal(249, item.Total.Value);
+    }
+
     [Fact]
     public void A_timestamp_without_an_offset_is_read_in_the_provider_s_own_zone()
     {

@@ -83,7 +83,7 @@ internal static class LidlPlusTicketParser
             {
                 Name = name,
                 Quantity = JsonAccess.Quantity(line, "quantity", "units", "amountOfProducts"),
-                UnitPrice = MoneyReader.Optional(line, options.AmountUnit, options.AmountFormat, currency,
+                UnitPrice = MoneyReader.IfReadable(line, options.AmountUnit, options.AmountFormat, currency,
                     $"item[{name}].unitPrice", "currentUnitPrice", "unitPrice", "pricePerUnit"),
                 Total = amount,
                 Discount = ParseDiscount(line, options, currency, name),

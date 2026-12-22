@@ -37,6 +37,20 @@ public sealed class JumboParsingTests
         Assert.Equal(31, inverted.Total.Value);
     }
 
+    // the unit price only informs: unreadable, it is left out and the line keeps the total it states
+    [Fact]
+    public void A_unit_price_that_cannot_be_read_is_left_out_and_the_line_is_kept()
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(
+            Adapters.Fixtures.FixtureCatalog.Read("jumbo/order-detail.json")
+                .Replace("\"amount\": \"1.29\"", "\"amount\": \"1,29\"", StringComparison.Ordinal));
+
+        var milk = JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90211").Items[0];
+
+        Assert.Null(milk.UnitPrice);
+        Assert.Equal(258, milk.Total.Value);
+    }
+
     // a decimal comma would make the same text 1250 euros
     [Fact]
     public void An_order_total_written_as_text_is_read_with_a_decimal_point()

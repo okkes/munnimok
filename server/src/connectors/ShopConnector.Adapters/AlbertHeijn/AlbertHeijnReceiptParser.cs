@@ -133,7 +133,7 @@ internal static class AlbertHeijnReceiptParser
                 Name = name,
                 Quantity = JsonAccess.Quantity(product, "quantity"),
                 // only AH's own unit price: total divided by quantity is wrong for anything sold by weight
-                UnitPrice = MoneyReader.Optional(product, options.ItemAmountUnit, options.AmountFormat, currency,
+                UnitPrice = MoneyReader.IfReadable(product, options.ItemAmountUnit, options.AmountFormat, currency,
                     $"product[{name}].price", "price"),
                 Total = amount,
             });
@@ -174,7 +174,7 @@ internal static class AlbertHeijnReceiptParser
             if (stated is null) continue;
 
             // split tender: the largest leg is the one a bank transaction matches
-            var amount = MoneyReader.Optional(payment, options.PaymentAmountUnit, options.AmountFormat, options.Currency,
+            var amount = MoneyReader.IfReadable(payment, options.PaymentAmountUnit, options.AmountFormat, options.Currency,
                 "payment.amount", "amount")?.Abs().Value ?? 0L;
 
             if (method is not null && amount <= largest) continue;

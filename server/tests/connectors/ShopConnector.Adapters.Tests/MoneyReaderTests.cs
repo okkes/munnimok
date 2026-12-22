@@ -30,6 +30,30 @@ public sealed class MoneyReaderTests
             MoneyReader.Read(document.RootElement.GetProperty("price"), MoneyUnit.MajorDecimal, MoneyFormat.Machine, "EUR", "price"));
     }
 
+    // a figure that only informs is left out when it cannot be read with certainty; an amount a receipt adds up still refuses
+    [Fact]
+    public void An_informative_amount_that_cannot_be_read_is_left_out_while_a_required_one_refuses()
+    {
+        using var document = JsonDocument.Parse("""{"price":"1,29"}""");
+        var root = document.RootElement;
+
+        Assert.Null(MoneyReader.IfReadable(root, MoneyUnit.MajorString, MoneyFormat.Machine, "EUR", "price", "price"));
+
+        var error = Assert.Throws<ConnectorException>(
+            () => MoneyReader.Require(root, MoneyUnit.MajorString, MoneyFormat.Machine, "EUR", "price", "price"));
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+    }
+
+    [Fact]
+    public void An_informative_amount_that_reads_is_kept()
+    {
+        using var document = JsonDocument.Parse("""{"price":{"amount":"1.29"}}""");
+
+        Assert.Equal(
+            new Money(129, "EUR"),
+            MoneyReader.IfReadable(document.RootElement, MoneyUnit.MajorString, MoneyFormat.Machine, "EUR", "price", "price"));
+    }
+
     [Theory]
     [InlineData(MoneyFormat.DecimalComma, 125_000)]
     [InlineData(MoneyFormat.Machine, 125)]

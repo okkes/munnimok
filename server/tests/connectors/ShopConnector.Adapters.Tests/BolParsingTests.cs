@@ -48,6 +48,20 @@ public sealed class BolParsingTests
         Assert.Equal(54, asCents[0].Total.Value);
     }
 
+    // a line that states its total keeps it when its unit price cannot be read; without a total the unit price is its money
+    [Fact]
+    public void A_unit_price_that_cannot_be_read_is_left_out_where_the_line_states_its_total()
+    {
+        var body = FixtureCatalog.Read("bol/orders.json")
+            .Replace("\"unitPrice\": \"17,99\"", "\"unitPrice\": \"17.99\"", StringComparison.Ordinal);
+
+        var cable = ParseJson(body, Json, raw: true).SelectMany(o => o.Items).Single(i => i.Total.Value == 1799);
+        Assert.Null(cable.UnitPrice);
+
+        var withoutTotal = body.Replace("\"totalPrice\": \"17,99\",", string.Empty, StringComparison.Ordinal);
+        Assert.Throws<ConnectorException>(() => ParseJson(withoutTotal, Json, raw: true));
+    }
+
     // the JSON shape carries the page's text: under a decimal point the same total would be 1.25, and with no format
     // stated it reads two ways and is refused
     [Fact]

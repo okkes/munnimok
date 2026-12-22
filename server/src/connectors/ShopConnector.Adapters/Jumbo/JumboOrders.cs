@@ -155,7 +155,7 @@ internal static class JumboOrders
 
         // pricePerUnit wraps its money one level deeper than everything else
         // in this document: { price: { amount, currency }, unit }.
-        return MoneyReader.Optional(perUnit, options.OrderLineUnit, options.OrderAmountFormat, currency, $"{field}.pricePerUnit", "price");
+        return MoneyReader.IfReadable(perUnit, options.OrderLineUnit, options.OrderAmountFormat, currency, $"{field}.pricePerUnit", "price");
     }
 
     // KG is the only weighed unit a recorded order shows; PIECE and anything unseen stay a count

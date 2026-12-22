@@ -166,11 +166,15 @@ internal sealed class BolJsonShape : IBolOrdersShape
             var lineCurrency = MoneyReader.Currency(line, currency);
             var quantity = JsonAccess.Quantity(line, [.. options.JsonItemQuantityNames]);
 
-            var unit = MoneyReader.Optional(
-                line, options.JsonAmountUnit, options.JsonAmountFormat, lineCurrency, field + ".unitPrice", [.. options.JsonItemUnitPriceNames]);
-
             var total = MoneyReader.Optional(
                 line, options.JsonAmountUnit, options.JsonAmountFormat, lineCurrency, field + ".total", [.. options.JsonItemTotalNames]);
+
+            // beside a stated total the unit price only informs; without one it is the line's money and must read
+            var unit = total is null
+                ? MoneyReader.Optional(
+                    line, options.JsonAmountUnit, options.JsonAmountFormat, lineCurrency, field + ".unitPrice", [.. options.JsonItemUnitPriceNames])
+                : MoneyReader.IfReadable(
+                    line, options.JsonAmountUnit, options.JsonAmountFormat, lineCurrency, field + ".unitPrice", [.. options.JsonItemUnitPriceNames]);
 
             Money lineTotal;
             if (total is { } stated) lineTotal = stated;

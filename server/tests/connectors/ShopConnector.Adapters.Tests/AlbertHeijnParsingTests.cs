@@ -169,6 +169,21 @@ public sealed class AlbertHeijnParsingTests
         });
     }
 
+    // the unit price only informs: unreadable, it is left out and the line keeps the total it states
+    [Fact]
+    public void A_unit_price_that_cannot_be_read_is_left_out_and_the_line_is_kept()
+    {
+        var document = Fixture.Object(DetailFixture);
+        document["data"]!["posReceiptDetails"]!["products"]![0]!["price"]!["amount"] = "1,19";
+
+        using var reparsed = Fixture.Reparse(document);
+        var items = AlbertHeijnReceiptParser.ParseItems(reparsed.RootElement, Options);
+
+        Assert.Equal(4, items.Count);
+        Assert.Null(items[0].UnitPrice);
+        Assert.Equal(238, items[0].Total.Value);
+    }
+
     [Fact]
     public void A_discount_stated_positive_is_still_folded_in_negative()
     {

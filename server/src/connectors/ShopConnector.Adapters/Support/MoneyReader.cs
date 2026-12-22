@@ -26,6 +26,21 @@ internal static class MoneyReader
         return Unwrap(value, unit, format, currency, field);
     }
 
+    // for a figure that only informs (a unit price, a tender's size): one that cannot be read with certainty is left out, so
+    // the receipt still imports with it missing rather than guessed. An amount the receipt adds up is read with Require
+    public static Money? IfReadable(
+        JsonElement parent, MoneyUnit unit, MoneyFormat format, string currency, string field, params string[] names)
+    {
+        try
+        {
+            return Optional(parent, unit, format, currency, field, names);
+        }
+        catch (ConnectorException error) when (error.Code == ErrorCode.ProviderChanged)
+        {
+            return null;
+        }
+    }
+
     public static Money Require(
         JsonElement parent, MoneyUnit unit, MoneyFormat format, string currency, string field, params string[] names) =>
         Optional(parent, unit, format, currency, field, names)
