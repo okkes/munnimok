@@ -45,8 +45,10 @@ function currencyOf(from: CurrencyFrom, row: Row, parents: Record<'transaction' 
 async function pendingRows(store: StorageBackend): Promise<Pending[]> {
   const read = new Map<EntityName, Row[]>();
   const rowsOf = async (entity: EntityName): Promise<Row[]> => {
-    let rows = read.get(entity);
-    if (!rows) read.set(entity, (rows = (await store.allRows(entity)) as unknown as Row[]));
+    const known = read.get(entity);
+    if (known) return known;
+    const rows = (await store.allRows(entity)) as unknown as Row[];
+    read.set(entity, rows);
     return rows;
   };
   const parents = { transaction: pendingCurrencies(await rowsOf('transaction')), holding: pendingCurrencies(await rowsOf('holding')) };
