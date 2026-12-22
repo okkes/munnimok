@@ -260,6 +260,15 @@ describe('OCR text parsing', () => {
     ]);
   });
 
+  it('a line that ends in a minus lowers the receipt: it is a discount, never a product that costs', () => {
+    const items = parseReceiptText(['AH BANANEN 1,89', 'PRIJSVOORDEEL 0,50-', 'ACTIE 2E HALVE PRIJS 1.15 -', 'GRATIS 0,00-'].join('\n'));
+    expect(items).toEqual([
+      { name: 'AH BANANEN', qty: undefined, totalCents: 189 },
+      { name: 'PRIJSVOORDEEL', qty: undefined, totalCents: -50, kind: 'discount' },
+      { name: 'ACTIE 2E HALVE PRIJS', qty: undefined, totalCents: -115, kind: 'discount' },
+    ]);
+  });
+
   it('garbage in, nothing out', () => {
     expect(parseReceiptText('')).toEqual([]);
     expect(parseReceiptText('welkom bij albert heijn\nfijne dag')).toEqual([]);

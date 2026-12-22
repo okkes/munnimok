@@ -1,4 +1,5 @@
 import { titleLikeness } from './entryMatch';
+import { parseCents } from '@/lib/money';
 import type { ReceiptItem, ReceiptPayment, TxView } from '@/db/types';
 
 /** merchant fingerprints keyed by connector provider id */
@@ -324,7 +325,7 @@ export function candidateLadder(receipt: MatchableReceipt, txs: readonly TxView[
 const OCR_SKIP = /totaal|subtotaal|bonus|korting|te betalen|pinnen|betaald|wisselgeld|btw|koopzegels|airmiles|spaar|statiegeld retour/i;
 // input is a single OCR line hard-capped at 60 chars below, so the
 // lazy group's backtracking is bounded — not super-linear in practice
-const OCR_ITEM = /^(?:(\d{1,2})\s*[x×]\s*)?(.{2,40}?)\s+(\d{1,4}[.,]\d{2})\s*-?$/; // NOSONAR(S5852) bounded input
+const OCR_ITEM = /^(?:(\d{1,2})\s*[x×]\s*)?(.{2,40}?)\s+(\d{1,4}[.,]\d{2})\s*(-?)$/; // NOSONAR(S5852) bounded input
 
 export function parseReceiptText(text: string): ReceiptItem[] {
   const items: ReceiptItem[] = [];
@@ -333,13 +334,14 @@ export function parseReceiptText(text: string): ReceiptItem[] {
     if (!line || OCR_SKIP.test(line)) continue;
     const match = OCR_ITEM.exec(line);
     if (!match) continue;
-    const [, qty, name, price] = match;
-    const totalCents = Math.round(Number.parseFloat(price.replace(',', '.')) * 100);
-    if (totalCents <= 0) continue;
+    const [, qty, name, price, minus] = match;
+    const cents = parseCents(price) ?? 0;
+    if (cents <= 0) continue;
+    // a Dutch register prints what it takes off with the minus behind the amount
     items.push({
       name: name.trim(),
       qty: qty ? Number.parseInt(qty, 10) : undefined,
-      totalCents,
+      ...(minus ? { totalCents: -cents, kind: 'discount' as const } : { totalCents: cents }),
     });
   }
   return items;
