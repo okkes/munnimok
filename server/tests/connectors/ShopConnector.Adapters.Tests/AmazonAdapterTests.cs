@@ -151,7 +151,6 @@ public sealed class AmazonAdapterTests
         Assert.Equal(MoneyUnit.MajorString, Options.OrderTotalUnit);
         Assert.Equal(MoneyUnit.MajorString, Options.ItemAmountUnit);
         Assert.Equal(MoneyUnit.MajorString, Options.InvoiceTotalUnit);
-        Assert.Equal(MoneyUnit.MajorString, Options.DiscountAmountUnit);
         Assert.Equal("EUR", Options.Currency);
     }
 

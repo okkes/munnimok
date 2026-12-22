@@ -68,8 +68,6 @@ public sealed record AmazonOptions
 
     public MoneyUnit InvoiceTotalUnit { get; init; } = MoneyUnit.MajorString;
 
-    public MoneyUnit DiscountAmountUnit { get; init; } = MoneyUnit.MajorString;
-
     // amazon.nl renders Dutch numbers ("€ 1.234,56"); an English LanguageOverride switches to the decimal point (AmazonMoney)
     public MoneyFormat AmountFormat { get; init; } = MoneyFormat.DecimalComma;
 
