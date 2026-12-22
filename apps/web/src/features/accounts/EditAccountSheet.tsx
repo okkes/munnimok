@@ -33,6 +33,17 @@ import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 /** typed, and no number: saving past it would clear what is stored, or leave a balance the person thinks they corrected */
 const unreadable = (text: string, read: (text: string) => number | null): boolean => text.trim() !== '' && read(text) === null;
 
+/** the fields whose text reads as no number (a save past one would clear what is stored), and the ones to mark once
+ *  a save was tried */
+function unreadFields(form: { manual: boolean; liability: boolean; whenever: boolean; attempted: boolean; balance: string; apr: string; payment: string }) {
+  const balance = form.manual && unreadable(form.balance, parseCents);
+  const apr = form.liability && unreadable(form.apr, parseDecimal);
+  const payment = form.liability && !form.whenever && unreadable(form.payment, parseCents);
+  const any = balance || apr || payment;
+  const marked = (bad: boolean) => form.attempted && bad;
+  return { any, marked: { balance: marked(balance), apr: marked(apr), payment: marked(payment), any: marked(any) } };
+}
+
 /** an emptied field must clear the row (null): undefined would drop from the op and leave the stale value */
 const orClear = <T,>(value: T | undefined): T | null => value ?? null;
 
@@ -222,17 +233,11 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
     };
   };
 
-  const unread = {
-    balance: manual && unreadable(balance, parseCents),
-    apr: liability && unreadable(apr, parseDecimal),
-    payment: liability && !whenever && unreadable(payment, parseCents),
-  };
-  const blocked = unread.balance || unread.apr || unread.payment;
-  const ring = (bad: boolean) => blockerRing(attempted && bad);
+  const unread = unreadFields({ manual, liability, whenever, attempted, balance, apr, payment });
 
   const save = () => {
     if (!account || !name.trim()) return;
-    if (blocked) {
+    if (unread.any) {
       setAttempted(true);
       return;
     }
@@ -328,14 +333,14 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                 </div>
                 <input
                   data-testid="acctedit-balance"
-                  aria-invalid={attempted && unread.balance}
+                  aria-invalid={unread.marked.balance}
                   value={balance}
                   onChange={(e) => setBalance(e.target.value)}
                   type={moneyInputType(hideSensitive, 'text')}
                   autoComplete="off"
                   inputMode="decimal"
                   placeholder={`${t('acct.balanceNow')} (${account?.currency ?? 'EUR'})`}
-                  className={`h-12 min-w-0 flex-1 rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${ring(unread.balance)}`}
+                  className={`h-12 min-w-0 flex-1 rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(unread.marked.balance)}`}
                 />
               </div>
               {account && adjustDelta !== null && (
@@ -385,11 +390,11 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                   {t('debts.apr')}
                   <DecimalInput
                     data-testid="acctedit-apr"
-                    aria-invalid={attempted && unread.apr}
+                    aria-invalid={unread.marked.apr}
                     value={apr}
                     onValue={setApr}
                     placeholder="0.0"
-                    className={`mt-1 h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4${ring(unread.apr)}`}
+                    className={`mt-1 h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4${blockerRing(unread.marked.apr)}`}
                   />
                 </label>
               </div>
@@ -410,11 +415,11 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                     {t('debts.payment')}
                     <DecimalInput
                       data-testid="acctedit-payment"
-                      aria-invalid={attempted && unread.payment}
+                      aria-invalid={unread.marked.payment}
                       value={payment}
                       onValue={setPayment}
                       placeholder="0.00"
-                      className={`mt-1 h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4${ring(unread.payment)}`}
+                      className={`mt-1 h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4${blockerRing(unread.marked.payment)}`}
                     />
                   </label>
                 }
@@ -477,7 +482,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
             </>
           )}
           <ReadOnlyNote spaceId={account?.spaceId} testId="acctedit-readonly-note" />
-          <FormBlockerNote show={attempted && blocked} text={t('form.needFields')} testId="acctedit-save-blocker" />
+          <FormBlockerNote show={unread.marked.any} text={t('form.needFields')} testId="acctedit-save-blocker" />
           <Button data-testid="acctedit-save" onClick={save} disabled={!name.trim() || !canEdit}>
             {t('action.save')}
           </Button>

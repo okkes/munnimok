@@ -50,7 +50,7 @@ describe('moving a hand-kept account’s stored balance', () => {
     await moveStoredBalance(store, repo, 'gone', 500);
     await moveStoredBalance(store, repo, 'never', 500);
 
-    expect((await store.outboxAll()).length).toBe(queued);
+    expect(await store.outboxAll()).toHaveLength(queued);
   });
 
   it('starts from nothing where the account has no balance yet', async () => {

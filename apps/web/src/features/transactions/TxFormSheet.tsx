@@ -87,6 +87,25 @@ function manualBalanceDeltas(
   return out;
 }
 
+/** an edited row's own amount is taken back out: it is replaced, so the balance it changes is the one without it */
+const balanceWithout = (account: { id: string; balanceCents?: number | null } | undefined, tx: TransactionRow | undefined): number =>
+  (account?.balanceCents ?? 0) - (tx && tx.accountId === account?.id ? tx.amountCents : 0);
+
+/** also with the same counterparty: a new amount, day or account of the payment is taken over by its own leg */
+async function followCounterLeg(
+  data: { store: StorageBackend; repo: Repo; spaceId: string },
+  row: { id: string; accountId: string; amountCents: number; date: string; currency: string; merchant: string; loanCounted?: 1 },
+  links: { prev: string | undefined; next: string | undefined; peerId: string | undefined },
+): Promise<void> {
+  if (!links.prev && !links.next) return;
+  const { planMirrorChange } = await import('@/application/mirrorMint');
+  const plan = await planMirrorChange(data.store, row, links.prev, links.next, links.peerId, undefined);
+  if (Object.hasOwn(plan.sourceFields, 'transferPeerId')) {
+    await data.repo.upsert('transaction', data.spaceId, row.id, { transferPeerId: (plan.sourceFields.transferPeerId ?? null) as never });
+  }
+  await plan.execute(data.repo);
+}
+
 async function applyManualBalanceDeltas(store: StorageBackend, repo: Repo, entries: ReturnType<typeof manualBalanceDeltas>): Promise<void> {
   for (const { account, delta } of entries) await moveStoredBalance(store, repo, account.id, delta);
 }
@@ -906,8 +925,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const ownStamp = accountStamp(selectedAccount?.type);
   const effectiveType = formEffectiveType(adjustment, ownStamp, catId, linkedAccount, isExpense);
   const startGateBlocking = blockingStartDate(space, date);
-  // an edited row's own amount is taken back out: it is replaced, so the balance it changes is the one without it
-  const adjustBase = (selectedAccount?.balanceCents ?? 0) - (tx && tx.accountId === selectedAccount?.id ? tx.amountCents : 0);
+  const adjustBase = balanceWithout(selectedAccount, tx);
   const adjustDelta = adjustDeltaFor(adjustment, adjustTarget, cents, adjustBase, isExpense);
   const adjustNoop = adjustTarget && adjustDelta === 0;
   const counterMissing = movementCounterMissing(adjustment, catId, linkedAccountId);
@@ -926,7 +944,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     typed: { accountId: effectiveAccount, date, cents, isExpense, currency: formCurrency, merchant, catId, cats: stagedCats },
     onOpen: onLinkReimb,
   });
-  const linkedBlock = linkedBlockFor(t, lang, { linkedCents: tx ? totalReimbursedCents(tx) : 0, isExpense, cents, currency: formCurrency });
+  const linkedBlock = linkedBlockFor(t, lang, { linkedCents: totalReimbursedCents(tx ?? {}), isExpense, cents, currency: formCurrency });
   const valid =
     isValidManualTx({ merchant, cents, zeroCounts, account: effectiveAccount, date, counterMissing, beforeStart: !!startGateBlocking, futureOnBank }) &&
     !adjustNoop &&
@@ -976,30 +994,19 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
       if (resized) await writeTxTransform(repo, { id: rowId, spaceId, feedSpaceId: undefined, needsReview: 0 }, { splits: resized });
       await linkSavedEntry(store, repo, spaceId, rowId, bank?.link);
       reimb.write({ ...fields, id: rowId, spaceId, deleted: 0, needsReview: 0 } as unknown as SpaceTx);
-      // also with the same counterparty: a new amount, day or account of the payment is taken over by its own leg
-      if (prevLinked || nextLinked) {
-        const { planMirrorChange } = await import('@/application/mirrorMint');
-        const plan = await planMirrorChange(
-          store,
-          {
-            id: rowId,
-            accountId: effectiveAccount,
-            amountCents: signed,
-            date,
-            currency: formCurrency,
-            merchant: merchant.trim(),
-            ...(tx?.loanCounted === 1 ? { loanCounted: 1 as const } : {}),
-          },
-          prevLinked,
-          nextLinked,
-          tx?.transferPeerId,
-          undefined,
-        );
-        if (Object.hasOwn(plan.sourceFields, 'transferPeerId')) {
-          await repo.upsert('transaction', spaceId, rowId, { transferPeerId: (plan.sourceFields.transferPeerId ?? null) as never });
-        }
-        await plan.execute(repo);
-      }
+      await followCounterLeg(
+        { store, repo, spaceId },
+        {
+          id: rowId,
+          accountId: effectiveAccount,
+          amountCents: signed,
+          date,
+          currency: formCurrency,
+          merchant: merchant.trim(),
+          ...(tx?.loanCounted === 1 ? { loanCounted: 1 as const } : {}),
+        },
+        { prev: prevLinked, next: nextLinked, peerId: tx?.transferPeerId },
+      );
     })().catch((err: unknown) => {
       saving.current = false;
       reportError('tx-save', err);

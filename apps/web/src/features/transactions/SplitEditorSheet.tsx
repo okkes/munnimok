@@ -185,6 +185,22 @@ interface EntryHandlers {
 
 const toPctText = (pct: number) => String(pct).replace('.', ',');
 
+/** pct to euros must land exactly on the total: rounding each row alone left a ±1 cent remainder, so this is the
+ *  partition save stores; a row's own spread of categories comes back shared out over what the row comes to */
+function pctRowsAsAmounts(rows: readonly Row[], abs: number): Row[] {
+  const pctSplits = rows.map((row) => ({ catId: row.catId, amountCents: 0, pct: parsePct(row.amount), ...(row.pctSpread ? { cats: row.pctSpread } : {}) }));
+  const resolved = resolvePctParts(abs, pctSplits);
+  return rows.map((row, i) => {
+    const [main, ...rest] = resolved[i]?.cats ?? [{ catId: row.catId, amountCents: Math.abs(resolved[i]?.amountCents ?? 0) }];
+    return {
+      ...row,
+      amount: centsToInput(main.amountCents),
+      extraCats: rest.map((c) => ({ key: newKey(), catId: c.catId, amount: centsToInput(c.amountCents) })),
+      pctSpread: undefined,
+    };
+  });
+}
+
 /** controlled mode (review draft): `value`+`onApply` report the partition instead of writing it */
 export function SplitEditorSheet({
   open,
@@ -288,21 +304,7 @@ export function SplitEditorSheet({
         }),
       );
     } else {
-      // pct to euros must land exactly on the total: rounding each row alone left a ±1 cent remainder;
-      // resolveSplitsFor is the partition save stores
-      setRows((r) => {
-        const pctSplits = r.map((row) => ({ catId: row.catId, amountCents: 0, pct: parsePct(row.amount), ...(row.pctSpread ? { cats: row.pctSpread } : {}) }));
-        const resolved = resolvePctParts(abs, pctSplits);
-        return r.map((row, i) => {
-          const [main, ...rest] = resolved[i]?.cats ?? [{ catId: row.catId, amountCents: Math.abs(resolved[i]?.amountCents ?? 0) }];
-          return {
-            ...row,
-            amount: centsToInput(main.amountCents),
-            extraCats: rest.map((c) => ({ key: newKey(), catId: c.catId, amount: centsToInput(c.amountCents) })),
-            pctSpread: undefined,
-          };
-        });
-      });
+      setRows((r) => pctRowsAsAmounts(r, abs));
     }
   };
 

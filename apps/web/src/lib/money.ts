@@ -6,22 +6,31 @@ const LOCALE: Record<Lang, string> = { en: 'en-IE', nl: 'nl-NL', tr: 'tr-TR' };
 const ungrouped = (groups: readonly string[]): string | null =>
   /^\d{1,3}$/.test(groups[0]) && groups.slice(1).every((group) => /^\d{3}$/.test(group)) ? groups.join('') : null;
 
+interface TypedDigits {
+  whole: string;
+  decimals: string;
+}
+
 /** The digits of a typed amount, whichever language wrote it; null when it is no number.
  *  Both marks: the last one is the decimal mark, the other groups thousands. One mark: it groups thousands when it
  *  repeats, or stands before exactly three digits after one to three that do not start with 0 ("1.234" and "1,234" are
  *  both 1234: an amount has no third decimal); otherwise it is the decimal mark. */
-function typedDigits(token: string): { whole: string; decimals: string } | null {
-  if (!/^[\d.,]*\d[\d.,]*$/.test(token)) return null;
+function typedDigits(token: string): TypedDigits | null {
+  if (!/^[\d.,]+$/.test(token) || !/\d/.test(token)) return null;
   const point = token.lastIndexOf('.');
   const comma = token.lastIndexOf(',');
-  if (point >= 0 && comma >= 0) {
-    const decimal = point > comma ? '.' : ',';
-    const pieces = token.split(decimal);
-    if (pieces.length !== 2) return null;
-    const whole = ungrouped(pieces[0].split(decimal === '.' ? ',' : '.'));
-    return whole === null ? null : { whole, decimals: pieces[1] };
-  }
-  const pieces = token.split(point >= 0 ? '.' : ',');
+  if (point >= 0 && comma >= 0) return withBothMarks(token, point > comma ? '.' : ',');
+  return withOneMark(token.split(point >= 0 ? '.' : ','));
+}
+
+function withBothMarks(token: string, decimal: '.' | ','): TypedDigits | null {
+  const pieces = token.split(decimal);
+  if (pieces.length !== 2) return null;
+  const whole = ungrouped(pieces[0].split(decimal === '.' ? ',' : '.'));
+  return whole === null ? null : { whole, decimals: pieces[1] };
+}
+
+function withOneMark(pieces: readonly string[]): TypedDigits | null {
   if (pieces.length > 2) {
     const whole = ungrouped(pieces);
     return whole === null ? null : { whole, decimals: '' };
@@ -44,7 +53,7 @@ export function parseCents(input: string): number | null {
  *  mark groups thousands); null for anything else, text after the number included */
 export function parseDecimal(input: string): number | null {
   const s = input.trim();
-  if (!/^[-+]?(\d+[.,]?\d*|[.,]\d+)$/.test(s)) return null;
+  if (!/^[-+]?(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(s)) return null;
   const value = Number(s.replace(',', '.'));
   return Number.isFinite(value) ? value : null;
 }
