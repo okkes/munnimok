@@ -270,6 +270,74 @@ public class EventClaimTests : IClassFixture<SyncApiFactory>
         Assert.Equal(1, (await Pushed(w.Alice, w.Scope, Edit("000000400-0000-devA", "title", "Hotel and breakfast"))).Accepted);
     }
 
+    private static readonly string[] AmountFields = ["txAbsCents", "absCents", "spentCents"];
+
+    /// a claim of an amount in the minor units of its currency, under a key made of the given hundredths
+    private static SyncOpDto Keyed(World w, string txId, string currency, long amount, long keyCents, string hlc)
+    {
+        var op = Claim(w.EventId, txId, w.X, keyCents, hlc);
+        op.Fields["currency"] = J(currency);
+        foreach (var field in AmountFields) op.Fields[field] = J(amount);
+        op.Fields["amountCents"] = J(-amount);
+        return op;
+    }
+
+    [Fact]
+    public async Task A_claim_is_taken_when_its_key_holds_its_amount_in_hundredths_of_the_major_unit_of_its_currency()
+    {
+        var w = await SharedEventAsync(Tag());
+        // 12.50 euro, 1234 yen, 1.234 dinar, 1.2345 of a four-decimal unit
+        SyncOpDto[] taken =
+        [
+            Keyed(w, "tx-1", "EUR", 1250, 1250, "000000200-0000-devA"),
+            Keyed(w, "tx-2", "JPY", 1234, 123400, "000000201-0000-devA"),
+            Keyed(w, "tx-3", "KWD", 1234, 123, "000000202-0000-devA"),
+            Keyed(w, "tx-4", "CLF", 12345, 123, "000000203-0000-devA"),
+        ];
+        SyncOpDto[] refused =
+        [
+            Keyed(w, "tx-5", "EUR", 1250, 125000, "000000204-0000-devA"),
+            Keyed(w, "tx-6", "JPY", 1234, 1234, "000000205-0000-devA"),
+            Keyed(w, "tx-7", "JPY", 1234, 123500, "000000206-0000-devA"),
+            Keyed(w, "tx-8", "KWD", 1234, 1234, "000000207-0000-devA"),
+            Keyed(w, "tx-9", "KWD", 1234, 124, "000000208-0000-devA"),
+        ];
+
+        Assert.Equal(taken.Length, (await Pushed(w.Alice, w.Scope, [.. taken, .. refused])).Accepted);
+        foreach (var op in taken) Assert.NotNull(await RowAsync(w.Scope, EventScopes.TxEntity, op.EntityId));
+        foreach (var op in refused) Assert.Null(await RowAsync(w.Scope, EventScopes.TxEntity, op.EntityId));
+    }
+
+    [Fact]
+    public async Task A_stored_yen_claim_rescaled_from_hundredths_keeps_its_key_even_where_its_amount_was_rounded()
+    {
+        var w = await SharedEventAsync(Tag());
+        // kept from before yen were stored as yen: 123.45 under its own key, the key's digits the amount
+        var before = Keyed(w, "tx-1", "JPY", 12345, 12345, "000000200-0000-devA");
+        await InDb(async db =>
+        {
+            db.EntityRows.Add(new EntityRow
+            {
+                SpaceId = w.Scope, Entity = EventScopes.TxEntity, EntityId = before.EntityId,
+                DataJson = JsonSerializer.Serialize(before.Fields),
+                FieldVersionsJson = JsonSerializer.Serialize(before.Fields.Keys.ToDictionary(name => name, _ => before.Hlc)),
+            });
+            await db.SaveChangesAsync();
+        });
+        // the rescale writes the amounts and the marker, never the currency, the key or the id
+        SyncOpDto Rescaled(long amount, string hlc) => Op(w.Scope, EventScopes.TxEntity, before.EntityId, hlc, new()
+        {
+            ["txAbsCents"] = J(amount), ["absCents"] = J(amount), ["spentCents"] = J(amount), ["amountCents"] = J(-amount), ["minorUnits"] = J(0),
+        });
+
+        Assert.Equal(0, (await Pushed(w.Alice, w.Scope, Rescaled(124, "000000300-0000-devA"))).Accepted);
+        Assert.Equal(1, (await Pushed(w.Alice, w.Scope, Rescaled(123, "000000301-0000-devA"))).Accepted);
+
+        var row = EventScopes.Parse((await RowAsync(w.Scope, EventScopes.TxEntity, before.EntityId))!.DataJson);
+        Assert.Equal(123, row["absCents"].GetInt64());
+        Assert.Equal("12345#0", row["key"].GetString());
+    }
+
     [Fact]
     public async Task The_other_space_reads_the_claim_its_card_and_its_picture_while_it_is_in_the_event_and_nothing_of_them_once_it_left()
     {
