@@ -240,6 +240,31 @@ public sealed class PrivateAgentTests(ShopApiFactory factory)
         Assert.Equal(HttpStatusCode.BadRequest, notASlot.StatusCode);
     }
 
+    [Fact]
+    public async Task A_slot_given_back_hands_the_job_it_held_back_to_the_queue()
+    {
+        var slot = await EnrollSlotAsync("slot four");
+        var person = Flows.NewSubject("holder");
+        using var mine = factory.CreateAuthorizedClient().ActAs(person);
+        Db.Write(factory, db =>
+        {
+            var row = db.Agents.Single(a => a.Id == slot.Id);
+            row.OwnerSubject = person;
+            row.BoundAt = DateTimeOffset.UtcNow;
+        });
+
+        var job = await QueueLoginAsync(person);
+        Assert.Equal(job, await LeaseUntilAsync(slot.Token, job));
+        Assert.Equal(JobState.Leased, StateOf(job));
+
+        using var back = await mine.DeleteAsync("/v1/private-agents/mine");
+        Assert.Equal(HttpStatusCode.NoContent, back.StatusCode);
+
+        var after = Db.Read(factory, db => db.Jobs.Single(j => j.Id == job));
+        Assert.Equal(JobState.Queued, after.State);
+        Assert.Null(after.LeaseOwner);
+    }
+
     private sealed record Enrolled(string Id, string Token);
 
     private async Task<Enrolled> EnrollSlotAsync(string name)

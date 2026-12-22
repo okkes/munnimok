@@ -266,10 +266,16 @@ internal static class AgentApiEndpoints
             db.ChangeTracker.Clear();
             await signals.WaitAsync(ConnectorSignals.Queue,
                 remaining < TimeSpan.FromSeconds(2) ? remaining : TimeSpan.FromSeconds(2), ct);
+
+            // the row this poll began with may have been revoked or released meanwhile: the poll ends with it
+            if (!await StillServesAsync(db, agent, ct)) break;
         }
 
         return Results.NoContent();
     }
+
+    private static Task<bool> StillServesAsync(ConnectorDbContext db, AgentRow agent, CancellationToken ct) =>
+        db.Agents.AsNoTracking().AnyAsync(a => a.Id == agent.Id && !a.Revoked && a.OwnerSubject == agent.OwnerSubject, ct);
 
     private static async Task<ConnectorJsonResult<RenewResponse>> RenewAsync(
         HttpContext http,

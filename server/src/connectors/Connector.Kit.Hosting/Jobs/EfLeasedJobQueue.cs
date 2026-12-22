@@ -131,7 +131,7 @@ public sealed class EfLeasedJobQueue(
 
             foreach (var candidate in candidates)
             {
-                if (await TryClaimAsync(candidate, agentId, leaseTtl, ct) is { } leased) return leased;
+                if (await TryClaimAsync(candidate, agentId, ownerSubject, leaseTtl, ct) is { } leased) return leased;
             }
         }
 
@@ -238,13 +238,18 @@ public sealed class EfLeasedJobQueue(
                                        && a.LastHeartbeatAt > live)));
     }
 
-    private async Task<LeasedJob?> TryClaimAsync(JobRow candidate, string agentId, TimeSpan leaseTtl, CancellationToken ct)
+    private async Task<LeasedJob?> TryClaimAsync(
+        JobRow candidate, string agentId, string? ownerSubject, TimeSpan leaseTtl, CancellationToken ct)
     {
         var now = time.GetUtcNow();
         var leaseExpiresAt = now + leaseTtl;
 
+        // the caller read the agent's row when its poll began: a revocation or a release since then decides here, in the
+        // same statement as the claim. An id with no row is the in-process runner
         var claimed = await db.Jobs
-            .Where(j => j.Id == candidate.Id && j.State == JobState.Queued && j.LeaseOwner == null)
+            .Where(j => j.Id == candidate.Id && j.State == JobState.Queued && j.LeaseOwner == null
+                        && !db.Agents.Any(a => a.Id == agentId
+                                               && (a.Revoked || (ownerSubject != null && a.OwnerSubject != ownerSubject))))
             .ExecuteUpdateAsync(s => s
                 .SetProperty(j => j.State, JobState.Leased)
                 .SetProperty(j => j.LeaseOwner, agentId)
@@ -463,6 +468,38 @@ public sealed class EfLeasedJobQueue(
         }
 
         return failed;
+    }
+
+    /// <summary>What an agent holds when it is revoked or its slot released goes back to the queue while nothing was
+    /// submitted upstream and an attempt is left, and fails otherwise; either way the agent's lease on it ends now.</summary>
+    internal static async Task<int> TakeBackFromAsync(ConnectorDbContext db, string agentId, DateTimeOffset now, CancellationToken ct)
+    {
+        var requeued = await db.Jobs
+            .Where(j => j.LeaseOwner == agentId
+                        && (j.State == JobState.Leased || j.State == JobState.Running || j.State == JobState.AwaitingInput)
+                        && !j.CredentialSubmitted
+                        && j.Attempts < MaxAttempts)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(j => j.State, JobState.Queued)
+                .SetProperty(j => j.Step, JobStep.Queued)
+                .SetProperty(j => j.LeaseOwner, (string?)null)
+                .SetProperty(j => j.LeaseExpiresAt, (DateTimeOffset?)null)
+                .SetProperty(j => j.UpdatedAt, now), ct);
+
+        var failed = await db.Jobs
+            .Where(j => j.LeaseOwner == agentId
+                        && (j.State == JobState.Leased || j.State == JobState.Running || j.State == JobState.AwaitingInput))
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(j => j.State, JobState.Failed)
+                .SetProperty(j => j.ErrorCode, ErrorCode.AgentUnavailable)
+                .SetProperty(j => j.ErrorDetail, "the agent running this job was taken out of service")
+                .SetProperty(j => j.LeaseOwner, (string?)null)
+                .SetProperty(j => j.LeaseExpiresAt, (DateTimeOffset?)null)
+                .SetProperty(j => j.InputsJson, (string?)null)
+                .SetProperty(j => j.MaterialJson, (string?)null)
+                .SetProperty(j => j.UpdatedAt, now), ct);
+
+        return requeued + failed;
     }
 
     public async Task<int> RequeueExpiredLeasesAsync(CancellationToken ct)

@@ -1,5 +1,6 @@
 using Connector.Kit;
 using Connector.Kit.AgentProtocol;
+using Connector.Kit.Hosting;
 using Connector.Kit.Hosting.Data;
 using Connector.Kit.Hosting.Jobs;
 using Connector.Kit.Jobs;
@@ -80,6 +81,44 @@ public sealed class AgentOwnershipTests(ShopApiFactory factory)
         Assert.Equal(queued, leased.JobId);
     }
 
+    [Fact]
+    public async Task An_agent_revoked_after_its_poll_began_claims_nothing()
+    {
+        var owner = NewSubject();
+        var agentId = AddAgent(owner, revoked: true);
+        await QueueLoginAsync(owner, "owners-password");
+
+        // the poll still carries the row it began with: the owner scope says yes, the stored row says no
+        Assert.Null(await LeaseAsync(ownerScope: owner, agentId));
+    }
+
+    [Fact]
+    public async Task A_slot_released_after_its_poll_began_claims_nothing_of_its_previous_holder()
+    {
+        var holder = NewSubject();
+        var agentId = AddAgent(ConnectorOptions.PrivateSlotSubject, revoked: false);
+        await QueueLoginAsync(holder, "holders-password");
+
+        Assert.Null(await LeaseAsync(ownerScope: holder, agentId));
+    }
+
+    private string AddAgent(string ownerSubject, bool revoked)
+    {
+        var id = Ids.New(Ids.Agent);
+        Db.Write(factory, db => db.Agents.Add(new AgentRow
+        {
+            Id = id,
+            Name = "poller",
+            Class = AgentClass.Byo,
+            OwnerSubject = ownerSubject,
+            TokenHash = "test:" + id,
+            Revoked = revoked,
+            CreatedAt = DateTimeOffset.UtcNow,
+            LastHeartbeatAt = DateTimeOffset.UtcNow,
+        }));
+        return id;
+    }
+
     private static string NewSubject() => $"u_own_{Guid.NewGuid():N}";
 
     /// straight into the tables: POST /login would drag consent, idempotency and manifest validation into this test
@@ -119,13 +158,13 @@ public sealed class AgentOwnershipTests(ShopApiFactory factory)
         return job.Id;
     }
 
-    private async Task<LeasedJob?> LeaseAsync(string? ownerScope)
+    private async Task<LeasedJob?> LeaseAsync(string? ownerScope, string? agentId = null)
     {
         using var scope = factory.Services.CreateScope();
         var queue = scope.ServiceProvider.GetRequiredService<ILeasedJobQueue>();
 
         return await queue.TryLeaseAsync(
-            Ids.New(Ids.Agent),
+            agentId ?? Ids.New(Ids.Agent),
             ownerScope,
             Capabilities,
             [JobKind.Login],

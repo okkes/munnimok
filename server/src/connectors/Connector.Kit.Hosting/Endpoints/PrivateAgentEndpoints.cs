@@ -4,6 +4,7 @@ using Connector.Kit.Errors;
 using Connector.Kit.Hosting.Agents;
 using Connector.Kit.Hosting.Data;
 using Connector.Kit.Hosting.Infrastructure;
+using Connector.Kit.Hosting.Jobs;
 using Connector.Kit.Sessions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -305,6 +306,9 @@ internal static class PrivateAgentEndpoints
         agent.BoundAt = null;
         agent.ResetRequestedAt = now;
         await db.SaveChangesAsync(ct);
+
+        // after the owner changed: a claim racing this release is refused by the new owner, one that won is taken back here
+        await EfLeasedJobQueue.TakeBackFromAsync(db, agent.Id, now, ct);
     }
 
     private static async Task<PrivateAgentRequestRow> RequirePendingAsync(ConnectorDbContext db, string requestId, CancellationToken ct)
