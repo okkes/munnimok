@@ -17,6 +17,7 @@ import { usePictureSource } from '@/ui/PictureSource';
 import { COUNTRIES, CURRENCIES } from '@/domain/countries';
 import { setPredictionCountry } from '@/domain/predictCategory';
 import { MANUAL_RATES_META_KEY, readManualRates } from '@/lib/rates';
+import { PROFILE_META_KEY, adoptServerProfile, saveProfile, type LocalProfile, type MeAnswer, type ProfileSaveState } from '@/application/profileSync';
 import { useQuery } from '@/db/useQuery';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { useDiscardGuard } from '@/ui/DiscardGuard';
@@ -60,40 +61,13 @@ export function Avatar({ picture, size = 40 }: { picture?: string | null; size?:
   );
 }
 
-const PROFILE_META_KEY = 'profile';
-
-/** the Settings-header copy of a /me payload; null when there is nothing worth storing */
-function profileMetaCopy(me: {
-  displayName: string | null;
-  picture: string | null;
-  country?: string | null;
-  displayCurrency?: string | null;
-}): LocalProfile | null {
-  if (!me.displayName && !me.picture) return null;
-  return {
-    name: me.displayName ?? '',
-    picture: me.picture ?? undefined,
-    // country and display currency ride along: the refresh once overwrote the copy without them
-    country: me.country ?? undefined,
-    displayCurrency: me.displayCurrency ?? undefined,
-  };
-}
-
 async function fetchUserProfile(
   store: ReturnType<typeof useData>['store'],
 ): Promise<{ name: string; picture: string | null; userId: string; country: string | null; displayCurrency: string | null } | null> {
   const res = await apiFetch('/me').catch(() => null);
   if (!res?.ok) return null;
-  const me = (await res.json()) as {
-    userId: string;
-    displayName: string | null;
-    picture: string | null;
-    country: string | null;
-    displayCurrency: string | null;
-  };
-  // keeps the local copy in step with the server: an avatar changed elsewhere lands here
-  const copy = profileMetaCopy(me);
-  if (copy) await store.metaPut(PROFILE_META_KEY, copy);
+  // keeps the local copy in step with the server (an avatar changed elsewhere lands here), an unsent edit of this device excepted
+  const me = await adoptServerProfile(store, (await res.json()) as MeAnswer);
   return {
     name: me.displayName ?? '',
     picture: me.picture,
@@ -101,15 +75,6 @@ async function fetchUserProfile(
     country: me.country ?? null,
     displayCurrency: me.displayCurrency ?? null,
   };
-}
-
-interface LocalProfile {
-  name?: string;
-  picture?: string;
-  /** ISO country of use — tunes category prediction */
-  country?: string;
-  /** ISO 4217 display currency (currency plan CD3); absent = as recorded */
-  displayCurrency?: string;
 }
 
 interface LoadedProfileState {
@@ -161,8 +126,8 @@ export function ProfileScreen() {
   // null = "as recorded" (the default: no conversion anywhere)
   const [displayCurrency, setDisplayCurrency] = useState<string | null>(null);
   const [displayCurrencyOpen, setDisplayCurrencyOpen] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [refused, setRefused] = useState(false);
+  const [saveState, setSaveState] = useState<ProfileSaveState | null>(null);
+  const [justSaved, setJustSaved] = useState(false);
   const [copied, setCopied] = useState(false);
   const [attempted, setAttempted] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -258,34 +223,22 @@ export function ProfileScreen() {
 
   const save = async () => {
     if (!name.trim()) return;
-    setRefused(false);
-    if (identity?.kind === 'user') {
-      // displayCurrency '' = the server's explicit "clear back to as recorded"
-      const res = await apiFetch('/me', {
-        method: 'PUT',
-        body: JSON.stringify({ displayName: name.trim(), picture, country, displayCurrency: displayCurrency ?? '' }),
-      }).catch(
-        () => null, // offline is fine — retried on next profile save
-      );
-      // an answer that is not a yes: the device copy stays what the server has, or the next load would silently take the edit back
-      if (res && !res.ok) {
-        setRefused(true);
-        return;
-      }
-    } else if (identity?.kind === 'offline') {
-      updateOfflineProfile(identity.profileId, { name: name.trim(), picture });
-    }
-    await store.metaPut(PROFILE_META_KEY, {
-      name: name.trim(),
-      picture,
-      country,
-      displayCurrency: displayCurrency ?? undefined,
-    } satisfies LocalProfile);
+    setSaveState(null);
+    if (identity?.kind === 'offline') updateOfflineProfile(identity.profileId, { name: name.trim(), picture });
+    // displayCurrency '' = the server's explicit "clear back to as recorded"
+    const state = await saveProfile(
+      store,
+      { displayName: name.trim(), picture, country, displayCurrency: displayCurrency ?? '' },
+      { send: identity?.kind === 'user' },
+    );
+    setSaveState(state);
+    // refused or not kept: the form stays a draft
+    if (state === 'refused' || state === 'failed') return;
     setPredictionCountry(country);
     baselineRef.current = JSON.stringify([name, picture ?? null, country ?? null, displayCurrency ?? null]);
     setAttempted(false);
-    setSaved(true);
-    setTimeout(() => setSaved(false), 1500);
+    setJustSaved(true);
+    setTimeout(() => setJustSaved(false), 1500);
   };
 
   const copyId = () => {
@@ -456,9 +409,15 @@ export function ProfileScreen() {
             void save();
           }}
         >
-          {saved ? t('profile.saved') : t('action.save')}
+          {justSaved ? t(saveState === 'local' ? 'profile.savedLocally' : 'profile.saved') : t('action.save')}
         </Button>
-        <FormBlockerNote show={refused} text={t('profile.saveRefused')} testId="profile-save-refused" className="mt-2 px-1" />
+        {saveState === 'local' && (
+          <p className="mt-2 px-1 text-[12px] text-ink-3" data-testid="profile-save-local">
+            {t('profile.savedLocallyNote')}
+          </p>
+        )}
+        <FormBlockerNote show={saveState === 'failed'} text={t('profile.saveFailed')} testId="profile-save-failed" className="mt-2 px-1" />
+        <FormBlockerNote show={saveState === 'refused'} text={t('profile.saveRefused')} testId="profile-save-refused" className="mt-2 px-1" />
 
         {identity?.kind === 'user' && (
           <div className="mt-6 overflow-hidden rounded-card border border-line bg-surface">

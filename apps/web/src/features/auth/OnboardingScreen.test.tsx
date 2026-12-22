@@ -99,6 +99,7 @@ describe('OnboardingScreen (user identity, scripted server)', () => {
     expect(screen.queryByTestId('onboarding-lock-step')).toBeNull();
     const db = new MunniDB(USER_TEST_DB);
     expect(await db.meta.get('profile')).toBeUndefined();
+    expect(await db.meta.get('profilePending')).toBeUndefined();
     db.close();
   }, 15_000);
 
@@ -134,5 +135,20 @@ describe('OnboardingScreen (user identity, scripted server)', () => {
 
     expect(await screen.findByTestId('onboarding-lock-step')).toBeTruthy();
     expect(screen.queryByTestId('onboarding-save-refused')).toBeNull();
+    const db = new MunniDB(USER_TEST_DB);
+    expect((await db.meta.get('profilePending'))?.value).toMatchObject({ displayName: 'Okkes' });
+    db.close();
   }, 15_000);
+
+  it('a server too slow to answer lets the person on, and the profile stays marked to send', async () => {
+    renderAppAsUser('/onboarding', { api: { 'PUT /me': () => new Promise<never>(() => undefined) } });
+    await screen.findByTestId('screen-onboarding');
+    fireEvent.change(screen.getByTestId('onboarding-name'), { target: { value: 'Okkes' } });
+    fireEvent.click(screen.getByTestId('onboarding-save'));
+
+    expect(await screen.findByTestId('onboarding-lock-step', undefined, { timeout: 8000 })).toBeTruthy();
+    const db = new MunniDB(USER_TEST_DB);
+    expect((await db.meta.get('profilePending'))?.value).toMatchObject({ displayName: 'Okkes', country: expect.any(String) });
+    db.close();
+  }, 20_000);
 });

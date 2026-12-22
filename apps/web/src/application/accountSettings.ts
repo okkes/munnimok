@@ -4,6 +4,7 @@ import { readSessionIdentity } from '@/app/session';
 import type { StorageBackend } from '@/db/backend';
 import { TIPS_DISABLED_KEY } from '@/features/help/tipsPref';
 import { apiFetch } from '@/lib/api';
+import { resendPendingProfile } from '@/application/profileSync';
 import { onSettingChanged, onSettingsArrived, settingsArrived } from '@/lib/settingsBus';
 
 // #700: the settings that are the person's own follow their account, so another device behaves the same. Each keeps its
@@ -225,6 +226,12 @@ export function useAccountSettingsSync(): void {
       running = true;
       try {
         await syncAccountSettings(store, sub);
+      } catch {
+        // the next trigger tries again
+      }
+      try {
+        // a profile edit the account has not taken rides the same triggers
+        await resendPendingProfile(store);
       } catch {
         // the next trigger tries again
       } finally {

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readSessionIdentity } from '@/app/session';
 import { MunniDB } from '@/db/schema';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
+import { saveProfile } from '@/application/profileSync';
 import { Avatar } from './ProfileScreen';
 
 // demo identity is fully local: profile edits must not touch the network
@@ -170,9 +171,111 @@ describe('ProfileScreen (user identity, scripted server)', () => {
 
     fireEvent.change(name, { target: { value: 'New Name' } });
     fireEvent.click(screen.getByTestId('profile-save'));
-    await screen.findByText('Saved');
+    await screen.findByText('Saved locally');
+    expect(screen.getByTestId('profile-save-local').textContent).toContain('back online');
+    expect(screen.queryByText('Saved')).toBeNull();
     expect(screen.queryByTestId('profile-save-refused')).toBeNull();
   }, 15_000);
+
+  it('an edit the server did not get stays marked to send, and reopening the profile does not bring the old values back', async () => {
+    const first = renderAppAsUser('/profile', {
+      api: {
+        'GET /me': () => ({ userId: 'uid-123', displayName: 'Server Name', picture: null, country: 'NL', displayCurrency: null }),
+        'PUT /me': () => new Response(null, { status: 503 }),
+      },
+    });
+    const name = await screen.findByTestId('profile-name');
+    await waitFor(() => expect((name as HTMLInputElement).value).toBe('Server Name'));
+    fireEvent.change(name, { target: { value: 'Train Name' } });
+    fireEvent.click(screen.getByTestId('profile-avatar-cat'));
+    fireEvent.click(screen.getByTestId('profile-save'));
+    await screen.findByText('Saved locally');
+
+    const db = new MunniDB(USER_TEST_DB);
+    expect((await db.meta.get('profilePending'))?.value).toMatchObject({ displayName: 'Train Name', picture: 'cat|#E67E22' });
+    db.close();
+    first.unmount();
+    cleanup();
+
+    renderAppAsUser('/profile', {
+      api: {
+        'GET /me': () => ({ userId: 'uid-123', displayName: 'Server Name', picture: null, country: 'NL', displayCurrency: null }),
+        'PUT /me': () => new Response(null, { status: 503 }),
+      },
+    });
+    const again = await screen.findByTestId('profile-name');
+    await waitFor(() => expect(screen.getByTestId('profile-copy-id').textContent).toContain('uid-123'));
+    expect((again as HTMLInputElement).value).toBe('Train Name');
+    const reopened = new MunniDB(USER_TEST_DB);
+    expect((await reopened.meta.get('profile'))?.value).toMatchObject({ name: 'Train Name', picture: 'cat|#E67E22' });
+    reopened.close();
+  }, 15_000);
+
+  it('the marked edit is sent again when the connection returns, and the mark goes once the server took it', async () => {
+    const seed = new MunniDB(USER_TEST_DB);
+    await seed.meta.put({ key: 'profile', value: { name: 'Train Name', country: 'NL' } });
+    await seed.meta.put({ key: 'profilePending', value: { displayName: 'Train Name', country: 'NL', displayCurrency: '' } });
+    seed.close();
+    const puts: unknown[] = [];
+    renderAppAsUser('/profile', {
+      api: {
+        'GET /me': () => ({ userId: 'uid-123', displayName: 'Server Name', picture: null }),
+        'PUT /me': (body) => {
+          puts.push(body);
+          if (puts.length === 1) throw new TypeError('Failed to fetch');
+          return { userId: 'uid-123', displayName: 'Train Name', picture: null, country: 'NL', displayCurrency: null };
+        },
+      },
+    });
+    await waitFor(() => expect(puts).toHaveLength(1));
+    window.dispatchEvent(new Event('online'));
+    await waitFor(() => expect(puts).toHaveLength(2));
+    expect(puts[1]).toMatchObject({ displayName: 'Train Name', country: 'NL', displayCurrency: '' });
+    const db = new MunniDB(USER_TEST_DB);
+    await waitFor(async () => expect(await db.meta.get('profilePending')).toBeUndefined());
+    expect((await db.meta.get('profile'))?.value).toMatchObject({ name: 'Train Name' });
+    db.close();
+  }, 15_000);
+
+  it('a marked edit the server refuses is not sent for ever: the mark goes and the device takes what the server has', async () => {
+    const seed = new MunniDB(USER_TEST_DB);
+    await seed.meta.put({ key: 'profile', value: { name: 'Way Too Long Name' } });
+    await seed.meta.put({ key: 'profilePending', value: { displayName: 'Way Too Long Name' } });
+    seed.close();
+    const puts: unknown[] = [];
+    renderAppAsUser('/settings/global', {
+      api: {
+        'GET /me': () => ({ userId: 'uid-123', displayName: 'Server Name', picture: null }),
+        'PUT /me': (body) => {
+          puts.push(body);
+          return new Response(JSON.stringify({ errors: { DisplayName: ['too long'] } }), { status: 400 });
+        },
+      },
+    });
+    const db = new MunniDB(USER_TEST_DB);
+    await waitFor(async () => expect(await db.meta.get('profilePending')).toBeUndefined());
+    await waitFor(async () => expect((await db.meta.get('profile'))?.value).toMatchObject({ name: 'Server Name' }));
+    db.close();
+    window.dispatchEvent(new Event('online'));
+    await waitFor(() => expect(screen.getByTestId('settings-profile-row').textContent).toContain('Server Name'));
+    expect(puts).toHaveLength(1);
+  }, 15_000);
+});
+
+describe('saveProfile — a device that cannot keep the edit', () => {
+  it('says it could not be saved and sends nothing', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const store = {
+      metaGet: vi.fn(async () => undefined),
+      metaPut: vi.fn(async () => {
+        throw new Error('QuotaExceededError');
+      }),
+      metaDelete: vi.fn(async () => undefined),
+    };
+    expect(await saveProfile(store, { displayName: 'New Name' }, { send: true })).toBe('failed');
+    expect(fetch).not.toHaveBeenCalled();
+  });
 });
 
 describe('Avatar — a preset another person wrote', () => {
