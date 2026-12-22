@@ -125,6 +125,7 @@ public sealed class ConnectorSyncService(
         {
             run.Partial = true;
             run.NoteOldest(OldestOf(page["data"] as JsonArray, Day(run.Request.Until)));
+            if (shape == "transaction") await ingest.TrackPendingAsync(run.Pending, ct);
             return null;
         }
 
@@ -261,6 +262,10 @@ public sealed class ConnectorSyncService(
         {
             var carried = ConnectorIngest.AccountIdsOf(page.Job["data"] as JsonArray);
             await ingest.SettlePendingAsync(page.UserId, page.Provider, page.ConnectionId, carried, landed?.PendingRows ?? [], ct);
+        }
+        else if (landed is { PendingRows.Count: > 0 })
+        {
+            await ingest.TrackPendingAsync(landed.PendingRows, ct);
         }
         return landed;
     }

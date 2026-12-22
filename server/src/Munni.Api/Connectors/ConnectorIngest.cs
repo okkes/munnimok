@@ -726,6 +726,23 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         return tombstoned;
     }
 
+    // an unfinished pass settles nothing, but the bank may book what it landed before the next whole pass, which then
+    // no longer reports the row: a reserved row nobody remembered would stand beside its booked twin for good
+    public async Task TrackPendingAsync(IReadOnlyList<ConnectorPendingTx> seen, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(seen);
+        if (seen.Count == 0) return;
+        var accountIds = seen.Select(p => p.AccountRefId).Distinct().ToList();
+        var tracked = (await db.ConnectorPendingTxs.Where(p => accountIds.Contains(p.AccountRefId)).Select(p => new { p.AccountRefId, p.EntityId }).ToListAsync(ct))
+            .Select(p => (p.AccountRefId, p.EntityId))
+            .ToHashSet();
+        foreach (var fresh in seen.DistinctBy(p => (p.AccountRefId, p.EntityId)).Where(p => !tracked.Contains((p.AccountRefId, p.EntityId))))
+        {
+            db.ConnectorPendingTxs.Add(new ConnectorPendingTx { AccountRefId = fresh.AccountRefId, EntityId = fresh.EntityId });
+        }
+        await db.SaveChangesAsync(ct);
+    }
+
     private async Task RememberAccountAsync(ConnectorAccountRef fresh, CancellationToken ct)
     {
         var known = await db.ConnectorAccountRefs.FindAsync([fresh.Id], ct);

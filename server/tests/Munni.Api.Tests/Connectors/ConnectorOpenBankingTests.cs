@@ -208,6 +208,41 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
         Assert.DoesNotContain("partyType", Row());
     }
 
+    /// <summary>An unfinished pass settles nothing, yet the bank may book what it landed before the next whole pass,
+    /// which then no longer reports the row: only a row that was remembered can be taken away.</summary>
+    [Fact]
+    public async Task A_reserved_row_landed_by_an_unfinished_pass_is_settled_by_the_next_whole_one()
+    {
+        const string sub = "pending-partial";
+        using var client = factory.ClientFor(sub);
+        Assert.True((await client.GetAsync("/connectors")).IsSuccessStatusCode);
+        var userId = factory.Read(db => db.Users.Single(u => u.Sub == sub).Id);
+        const string iban = "NL91MOCK0000000712";
+        using var scope = factory.Services.CreateScope();
+        var ingest = scope.ServiceProvider.GetRequiredService<ConnectorIngest>();
+        var ct = CancellationToken.None;
+        await ingest.IngestAsync(userId, Consent, "Mock", "conn-partial", "account",
+            [new JsonObject { ["id"] = "acc_partial", ["external_id"] = iban, ["iban"] = iban, ["display_name"] = "Betaal", ["currency"] = "EUR", ["type"] = "current" }], ct);
+        var reference = factory.Read(db => db.ConnectorAccountRefs.Single(a => a.Id == "acc_partial"));
+        var reserved = Tx("txn_partial", "pending:P-9", "2026-09-30", -300, "NS", "NS Reizigers");
+        reserved["account_id"] = "acc_partial";
+        var landed = await ingest.IngestAsync(userId, Consent, "Mock", "conn-partial", "transaction", [reserved], ct);
+        var pendingId = ImportIds.TransactionId(ImportIds.Normalize(iban), "pending:P-9");
+        bool Gone() => factory.Read(db => db.EntityRows.Single(r => r.SpaceId == reference.FeedSpaceId && r.EntityId == pendingId).Deleted);
+
+        await ingest.TrackPendingAsync(landed.PendingRows, ct);
+        // the next page of the same pass names the row again
+        await ingest.TrackPendingAsync(landed.PendingRows, ct);
+        await ingest.TrackPendingAsync([], ct);
+
+        Assert.Equal(1, factory.Read(db => db.ConnectorPendingTxs.Count(p => p.AccountRefId == "acc_partial")));
+        Assert.False(Gone());
+
+        Assert.Equal(1, await ingest.SettlePendingAsync(userId, Consent, "conn-partial", ["acc_partial"], [], ct));
+        Assert.True(Gone());
+        Assert.Equal(0, factory.Read(db => db.ConnectorPendingTxs.Count(p => p.AccountRefId == "acc_partial")));
+    }
+
     [Fact]
     public async Task The_pending_mirror_follows_the_bank_and_the_overlay_predicts_where_the_account_is_attached()
     {
