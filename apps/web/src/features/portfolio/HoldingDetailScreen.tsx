@@ -65,7 +65,7 @@ export function HoldingDetailScreen() {
 
   const saveLot = () => once(async () => {
     const quantity = parseDecimal(qty) ?? Number.NaN;
-    const priceCents = parseCents(unitPrice);
+    const priceCents = parseCents(unitPrice, view.holding.currency);
     if (priceCents === null || priceCents <= 0) return;
     const isTrade = kind === 'buy' || kind === 'sell';
     if (isTrade && (!Number.isFinite(quantity) || quantity <= 0)) return;

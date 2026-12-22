@@ -73,7 +73,7 @@ export function HoldingFormSheet({
       liveKey = { source: editing.priceSource, key: editing.priceKey };
     }
     setPriceKey(liveKey);
-    setManualPrice(editing?.manualPriceCents === undefined ? '' : centsToInput(editing.manualPriceCents, '.'));
+    setManualPrice(editing?.manualPriceCents === undefined ? '' : centsToInput(editing.manualPriceCents, '.', editing.currency));
     setQuery('');
     setHits(null);
     setConfirmDelete(false);
@@ -97,7 +97,8 @@ export function HoldingFormSheet({
 
   const save = () => once(async () => {
     if (!name.trim()) return;
-    const manualCents = parseCents(manualPrice);
+    // a price is kept in its holding's currency, which a new holding takes from the portfolio
+    const manualCents = parseCents(manualPrice, editing?.currency ?? currency);
     await ops.saveHolding(editing?.id ?? null, {
       name: name.trim(),
       assetClass,
