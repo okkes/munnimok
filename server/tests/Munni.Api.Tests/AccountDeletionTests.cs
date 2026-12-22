@@ -157,6 +157,47 @@ public class AccountDeletionTests : IClassFixture<AdminApiFactory>
         Assert.Equal(finished.Attempts, again.Attempts);
     }
 
+    [Fact]
+    public async Task A_sign_in_while_the_data_step_is_still_owed_meets_a_fresh_account()
+    {
+        var (leaverId, _) = await SeedWorldAsync("owed-leaver", "owed-friend", "d8");
+        var config = LogtoSettings(deleteIdentity: false);
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            // the data step's last save fails, as a database that drops out half-way would
+            db.SavingChanges += (_, _) =>
+            {
+                if (db.ChangeTracker.Entries<User>().Any(e => e.State == EntityState.Deleted))
+                {
+                    throw new DbUpdateException("the database dropped out");
+                }
+            };
+            var deletion = new AccountDeletion(
+                db,
+                new LogtoManagement(new CountingHttpFactory(new FakeLogtoHandler()), config, TimeProvider.System),
+                config,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<AccountDeletion>.Instance,
+                TimeProvider.System);
+
+            Assert.False(await deletion.DeleteUserAsync(await db.Users.SingleAsync(u => u.Id == leaverId), deleteIdentity: false));
+        }
+
+        Assert.False(ErasureOf(leaverId).DataDone);
+        Assert.False(Read(db => db.Users.Any(u => u.Sub == "owed-leaver")), "the login still opens the account being deleted");
+
+        // the person signs in again before the retry: a fresh account, which the retry must leave alone
+        var freshId = Guid.NewGuid();
+        Write(db => db.Users.Add(new User { Id = freshId, Sub = "owed-leaver" }));
+        Write(db => db.AccountErasures.Single(e => e.UserId == leaverId).NextAttemptAt = DateTimeOffset.UtcNow.AddMinutes(-1));
+        await ActivatorUtilities.CreateInstance<AccountErasureService>(_factory.Services).RunOnceAsync(CancellationToken.None);
+
+        Assert.NotNull(ErasureOf(leaverId).FinishedAt);
+        Assert.False(Read(db => db.Users.Any(u => u.Id == leaverId)));
+        Assert.True(Read(db => db.Users.Any(u => u.Id == freshId && u.Sub == "owed-leaver")));
+        Write(db => db.Users.Remove(db.Users.Single(u => u.Id == freshId)));
+    }
+
     private AccountErasure ErasureOf(Guid userId) => Read(db => db.AccountErasures.AsNoTracking().Single(e => e.UserId == userId));
 
     private T Read<T>(Func<AppDbContext, T> read)

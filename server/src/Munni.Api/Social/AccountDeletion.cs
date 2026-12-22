@@ -36,6 +36,9 @@ public sealed class AccountDeletion(
                 NextAttemptAt = now,
             };
             db.AccountErasures.Add(erasure);
+            // the login lets go of the row with the request: a sign-in before the data step is done opens a fresh
+            // account, never the one a later retry still deletes
+            user.Sub = $"deleted:{user.Id:N}";
             await db.SaveChangesAsync();
         }
         return await RunAsync(erasure, CancellationToken.None);
