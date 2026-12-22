@@ -193,6 +193,12 @@ describe('AdminApp (test-auth mode)', () => {
     fireEvent.change(screen.getByTestId('users-search'), { target: { value: 'carol' } });
     expect(screen.getByTestId('admin-users').textContent).not.toContain('Alice');
     expect(screen.getByTestId('admin-users').textContent).toContain('Carol');
+
+    fireEvent.change(screen.getByTestId('users-search'), { target: { value: 'nobody-matches' } });
+    const columns = screen.getByTestId('admin-users').querySelectorAll('thead th').length;
+    const empty = screen.getByTestId('admin-users').querySelector('tbody td');
+    expect(empty?.textContent).toBe('—');
+    expect(empty?.getAttribute('colspan')).toBe(String(columns));
   });
 
   it('diagnose shows the sync chain; failures show a message; the screen survives a reload', async () => {
