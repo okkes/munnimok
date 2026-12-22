@@ -69,6 +69,7 @@ export class SyncEngine {
   private roundOk = false;
   private readonly listeners = new Set<(status: SyncStatus) => void>();
   private readonly progressListeners = new Set<(progress: RoundProgress) => void>();
+  private readonly pulledListeners = new Set<(rows: number) => void>();
   private status: SyncStatus = 'idle';
   private eventsAbort: AbortController | null = null;
   private eventDebounce: ReturnType<typeof setTimeout> | null = null;
@@ -110,6 +111,12 @@ export class SyncEngine {
   onProgress(listener: (progress: RoundProgress) => void): () => void {
     this.progressListeners.add(listener);
     return () => this.progressListeners.delete(listener);
+  }
+
+  /** a round that brought rows has ended: what reads them (the budget check after a push) looks again, once per round */
+  onPulled(listener: (rows: number) => void): () => void {
+    this.pulledListeners.add(listener);
+    return () => this.pulledListeners.delete(listener);
   }
 
   private tell(progress: RoundProgress): void {
@@ -241,6 +248,9 @@ export class SyncEngine {
     // kept apart from roundOk: the follow-up round below resets that flag before a waiting caller reads it
     this.finishedOk = this.roundOk;
     this.inFlight = null;
+    // read before a follow-up round resets the count
+    const pulled = this.pulled;
+    if (pulled > 0) for (const listener of this.pulledListeners) listener(pulled);
     if (this.rerun && this.now() >= this.pausedUntil) void this.syncAll();
   }
 

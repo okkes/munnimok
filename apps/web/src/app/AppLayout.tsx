@@ -2,7 +2,7 @@
 import { Outlet, useRouterState } from '@tanstack/react-router';
 import { DisplayMoneyProvider } from '@/features/currency/useDisplayMoney';
 import { useLang } from '@/i18n';
-import { DataProvider, useData } from './data';
+import { DataProvider, useData, usePulledRounds } from './data';
 import { OfflineBanner } from './OfflineBanner';
 import { useSession } from './session';
 import { HelpProvider } from '@/features/help/HelpContext';
@@ -178,8 +178,10 @@ function ReviewSuggestionsPrep() {
 
 /** headless: shares the worker path's once-per-period markers, so the two never double-fire */
 function BudgetAlerts() {
-  const { store, spaceId } = useData();
+  const { store, spaceId, engine } = useData();
   const { lang } = useLang();
+  // a round that pulled a bank's payments may have crossed a limit, as the worker's pull after a push does
+  const pulled = usePulledRounds(engine);
   useEffect(() => {
     void (async () => {
       // #549: only where this space's notifications are on
@@ -197,7 +199,7 @@ function BudgetAlerts() {
         });
       }
     })().catch(() => undefined); // best-effort; a closing db must not throw
-  }, [spaceId, lang]);
+  }, [spaceId, lang, pulled]);
   return null;
 }
 

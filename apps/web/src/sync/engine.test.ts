@@ -321,6 +321,24 @@ describe('SyncEngine', () => {
     expect(seen).toHaveLength(told);
   });
 
+  it('a round that brought rows says so once at its end; a round that brought nothing stays silent', async () => {
+    let w = 3_200_000;
+    const a = device('devPulledA', () => ++w, server);
+    const b = device('devPulledB', () => ++w, server);
+    dbs.push(a.db, b.db);
+    await a.repo.upsert('space', 's1', 's1', { name: 'One', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await a.repo.upsert('category', 's1', 'c1', { name: 'Food' });
+    await a.engine.syncAll();
+    const brought: number[] = [];
+    const off = b.engine.onPulled((rows) => brought.push(rows));
+    await b.engine.syncAll();
+    expect(brought).toHaveLength(1);
+    expect(brought[0]).toBeGreaterThan(0);
+    await b.engine.syncAll();
+    off();
+    expect(brought).toHaveLength(1);
+  });
+
   it('a long first pull says how far it is, page by page — one large space no longer reads as a standstill (#594)', async () => {
     let w = 3_500_000;
     const writer = device('devWriter', () => ++w, server);

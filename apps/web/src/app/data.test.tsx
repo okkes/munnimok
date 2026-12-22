@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, renderHook, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setOidcSignIn } from '@/app/authToken';
 import { useBootStep } from '@/app/bootStep';
@@ -23,6 +23,7 @@ import { mirrorTxId } from '@/domain/feedIds';
 import type { Op } from '@/sync/merge';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
 import { shownBalance } from '@/test/balances';
+import { usePulledRounds } from '@/app/data';
 
 // logto stays unconfigured whatever .env.local says: the real TokenBridge would overwrite the setOidcSignIn spy
 vi.mock('@/app/config', async (importOriginal) => ({
@@ -590,4 +591,26 @@ describe('DataProvider: a write that changes what a shared event holds reaches t
       db.close();
     }
   }, 30_000);
+});
+
+describe('usePulledRounds', () => {
+  it('counts each round that brought rows, and lets go of the engine when unmounted', () => {
+    let tell: ((rows: number) => void) | null = null;
+    const engine = {
+      onPulled: (listener: (rows: number) => void) => {
+        tell = listener;
+        return () => {
+          tell = null;
+        };
+      },
+    };
+    const { result, unmount } = renderHook(() => usePulledRounds(engine));
+    expect(result.current).toBe(0);
+    act(() => tell!(3));
+    expect(result.current).toBe(1);
+    act(() => tell!(1));
+    expect(result.current).toBe(2);
+    unmount();
+    expect(tell).toBeNull();
+  });
 });

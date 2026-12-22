@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Span } from '@sentry/react';
 import { LOCALES, useLang } from '@/i18n';
@@ -754,6 +754,13 @@ export function useData(): DataContextValue {
   const ctx = useContext(DataContext);
   if (!ctx) throw new Error('useData must be used within DataProvider');
   return ctx;
+}
+
+/** counts the rounds that brought rows: an effect that reads synced rows names it, so it looks again after each */
+export function usePulledRounds(engine: Pick<SyncEngine, 'onPulled'> | null): number {
+  const [rounds, counted] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => engine?.onPulled(counted), [engine]);
+  return rounds;
 }
 
 /** a part of a screen that lists another of the person's spaces reads it as that space does: its categories, events and
