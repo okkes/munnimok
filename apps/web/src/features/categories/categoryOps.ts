@@ -28,11 +28,6 @@ export interface PendingCommit {
   commit: () => Promise<void>;
 }
 
-/** a custom category belongs to the space it was created in (#387): only that space's transactions can reference it */
-async function visibleSpaceIds(_store: StorageBackend, row: CategoryRow): Promise<string[]> {
-  return [row.spaceId];
-}
-
 /** #389: sub-categories under one main must not share an icon — the icon is the row's face in every list */
 export const iconConflict = (
   candidate: { icon: string; parentId?: string; selfId?: string },
@@ -194,7 +189,8 @@ export function copyFaces(groups: readonly CopyGroup[], wornUnder: (mainId: stri
   return faces;
 }
 
-// own rows and attached feeds, with the view's DERIVED types (a category conflict is view-level; nothing stores a type)
+// own rows and attached feeds, with the view's DERIVED types (a category conflict is view-level; nothing stores a type);
+// a custom category belongs to the space it was created in (#387), so only that space's rows can reference it
 async function txsInSpaces(store: StorageBackend, spaceIds: string[]): Promise<SpaceTx[]> {
   const out: SpaceTx[] = [];
   for (const spaceId of spaceIds) out.push(...(await historyTransactions(store, spaceId)));
@@ -264,7 +260,7 @@ export async function prepareCategoryEdit(
   row: CategoryRow,
   changes: CategoryChanges,
 ): Promise<PendingCommit> {
-  const txs = await txsInSpaces(store, await visibleSpaceIds(store, row));
+  const txs = await txsInSpaces(store, [row.spaceId]);
   const subs = row.isParent === 1 ? await subsOf(store, row) : [];
   const subtree = new Set([row.id, ...subs.map((s) => s.id)]);
 
@@ -298,7 +294,7 @@ export async function prepareCategoryEdit(
 export async function prepareCategoryDelete(store: StorageBackend, repo: Repo, row: CategoryRow): Promise<PendingCommit> {
   const subs = row.isParent === 1 ? await subsOf(store, row) : [];
   const subtree = new Set([row.id, ...subs.map((s) => s.id)]);
-  const txs = await txsInSpaces(store, await visibleSpaceIds(store, row));
+  const txs = await txsInSpaces(store, [row.spaceId]);
   const affected = affectedByDelete(txs, subtree);
   return {
     affected,
