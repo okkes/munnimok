@@ -151,6 +151,7 @@ export interface ClaimFacts {
   title: string;
   date: string;
   amountCents: number;
+  /** the payment's own: every amount of the claim is in its minor units, while the key keeps hundredths */
   currency: string;
   txType: string;
   spentCents: number;
