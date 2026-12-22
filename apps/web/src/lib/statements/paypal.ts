@@ -1,4 +1,5 @@
-import { parseCents } from '@/lib/money';
+import { fromMinor } from '@/domain/currency';
+import { statementMinor } from './amount';
 import { parseCsv } from './csv';
 import type { CamtEntry } from '@/lib/camt053/parse';
 import type { ParsedStatement } from './ing';
@@ -65,15 +66,16 @@ function readRows(content: string): PaypalRow[] {
   const out: PaypalRow[] = [];
   for (const raw of rows.slice(1)) {
     const date = paypalDate(raw[iDate] ?? '');
-    const netCents = parseCents(raw[iNet] ?? '');
+    const currency = (raw[iCurrency] ?? '').trim() || 'EUR';
+    const netCents = statementMinor(raw[iNet] ?? '', currency);
     if (!date || netCents === null) continue;
     out.push({
       date,
       type: (raw[iType] ?? '').trim(),
       status: (raw[iStatus] ?? '').trim(),
-      currency: (raw[iCurrency] ?? '').trim() || 'EUR',
+      currency,
       netCents,
-      balanceCents: parseCents(raw[iBalance] ?? ''),
+      balanceCents: statementMinor(raw[iBalance] ?? '', currency),
       impact: (raw[iImpact] ?? '').trim(),
       name: (raw[iName] ?? '').trim(),
       fromEmail: (raw[iFrom] ?? '').trim(),
@@ -145,7 +147,7 @@ export function parsePaypalCsv(content: string): ParsedStatement[] {
       if (legIndex < 0) continue; // no settlement leg — not money from this account
       amountCents = conversions[legIndex].netCents;
       conversions.splice(legIndex, 1);
-      converted = ` (${(Math.abs(row.netCents) / 100).toFixed(2)} ${row.currency})`;
+      converted = ` (${fromMinor(Math.abs(row.netCents), row.currency)} ${row.currency})`;
     }
     const counterEmail = row.netCents < 0 ? row.toEmail : row.fromEmail;
     const description = [row.type, row.itemTitle, row.subject, row.note, counterEmail]
