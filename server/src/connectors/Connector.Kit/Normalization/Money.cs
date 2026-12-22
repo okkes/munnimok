@@ -49,7 +49,9 @@ public readonly record struct Money
     }
 
     public override string ToString() =>
-        string.Create(CultureInfo.InvariantCulture, $"{Value / 100m:0.00} {Currency}");
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $"{CurrencyMinorUnits.ToMajor(Value, Currency).ToString("F" + CurrencyMinorUnits.Of(Currency), CultureInfo.InvariantCulture)} {Currency}");
 }
 
 // no "guess it" option: a wrong guess corrupts money silently, so each adapter declares the unit per field and the
@@ -59,7 +61,7 @@ public enum MoneyUnit
     /// <summary>Already minor units: <c>1234</c> is 12.34.</summary>
     Minor,
 
-    /// <summary>Major units with a fractional part: <c>12.34</c>.</summary>
+    /// <summary>Major units with a fractional part: <c>12.34</c>; scaled by the currency's ISO 4217 minor unit.</summary>
     MajorDecimal,
 
     /// <summary>Major units as a string, possibly with a comma separator: <c>"12,34"</c>.</summary>
@@ -85,17 +87,25 @@ public enum MoneyFormat
 
 public static class MoneyParser
 {
-    public static long ToMinor(decimal raw, MoneyUnit unit) => unit switch
+    private static readonly string[] DecimalWords = ["zero", "one", "two", "three", "four"];
+
+    // no currency named is a two-decimal one: every source read today states EUR-like amounts
+    public static long ToMinor(decimal raw, MoneyUnit unit, string? currency = null) => unit switch
     {
         MoneyUnit.Minor => checked((long)decimal.Truncate(raw)),
-        MoneyUnit.MajorDecimal or MoneyUnit.MajorString => checked((long)decimal.Round(raw * 100m, 0, MidpointRounding.AwayFromZero)),
+        MoneyUnit.MajorDecimal or MoneyUnit.MajorString => CurrencyMinorUnits.ToMinor(raw, currency),
         _ => throw new ArgumentOutOfRangeException(nameof(unit), unit, null),
     };
 
     // a stated format is read by its own rules only; with none, a lone separator followed by exactly three digits is refused,
     // never guessed. A third decimal is refused unless the caller reads a price per kilo or litre (allowSubCent)
     public static long ToMinor(
-        string? raw, MoneyUnit unit, string field = "amount", MoneyFormat format = MoneyFormat.Unstated, bool allowSubCent = false)
+        string? raw,
+        MoneyUnit unit,
+        string field = "amount",
+        MoneyFormat format = MoneyFormat.Unstated,
+        bool allowSubCent = false,
+        string? currency = null)
     {
         if (string.IsNullOrWhiteSpace(raw))
         {
@@ -136,13 +146,14 @@ public static class MoneyParser
                 $"{field}: cannot parse a money value of {raw.Length} character(s) under {unit}");
         }
 
-        if (unit != MoneyUnit.Minor && !allowSubCent && decimal.Truncate(parsed * 100m) != parsed * 100m)
+        var factor = CurrencyMinorUnits.Factor(currency);
+        if (unit != MoneyUnit.Minor && !allowSubCent && decimal.Truncate(parsed * factor) != parsed * factor)
         {
             throw ConnectorException.ProviderChanged(
-                $"{field}: a money value of {raw.Length} character(s) under {unit} has more than two decimals");
+                $"{field}: a money value of {raw.Length} character(s) under {unit} has more than {DecimalWords[CurrencyMinorUnits.Of(currency)]} decimals");
         }
 
-        return ToMinor(parsed, unit);
+        return ToMinor(parsed, unit, currency);
     }
 
     // both marks: the last one is the decimal point. One mark once: the decimal point, unless exactly three digits follow,
