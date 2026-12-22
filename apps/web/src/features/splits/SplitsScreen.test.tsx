@@ -384,6 +384,32 @@ describe('Splits', () => {
     check.close();
   }, 20_000);
 
+  it('a transaction is found by its amount written in its own currency’s decimals', async () => {
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed'), { trackOutbox: false });
+    await repo.upsert('space', 's-user', 's-user', { name: 'Home', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await repo.upsert('account', 's-user', 'acc-card', { name: 'Card', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    const tx = (id: string, merchant: string, currency: string) =>
+      repo.upsert('transaction', 's-user', id, { accountId: 'acc-card', date: '2026-11-08', amountCents: -1234, currency, merchant, needsReview: 0 } as never);
+    await tx('tx-yen', 'Ramen bar', 'JPY');
+    await tx('tx-euro', 'Bakery', 'EUR');
+    await tx('tx-dinar', 'Spice market', 'KWD');
+    db.close();
+
+    const { api } = server();
+    renderAppAsUser(`/splits/${ID}`, { api });
+    fireEvent.click(await screen.findByTestId('split-add-entry'));
+    fireEvent.click(await screen.findByTestId('split-add-from-tx'));
+    await screen.findByTestId('split-tx-tx-dinar');
+    const found = () => ['tx-yen', 'tx-euro', 'tx-dinar'].filter((id) => screen.queryByTestId(`split-tx-${id}`));
+    type('split-tx-search', '1234');
+    await waitFor(() => expect(found()).toEqual(['tx-yen']));
+    type('split-tx-search', '12,34');
+    await waitFor(() => expect(found()).toEqual(['tx-euro']));
+    type('split-tx-search', '1.234');
+    await waitFor(() => expect(found()).toEqual(['tx-dinar']));
+  }, 20_000);
+
   it('a save tried again after an answer that never came is the same payment and the same expense: one id per draft', async () => {
     const { api } = server();
     const bodies: { id: string }[] = [];

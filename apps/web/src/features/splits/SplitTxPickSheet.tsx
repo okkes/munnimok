@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { LOCALES, useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { visibleTransactions } from '@/db/joined';
+import { fromMinor } from '@/domain/currency';
 import type { SpaceTx } from '@/db/joined';
 import { fmtCents } from '@/lib/money';
 import { txTitle } from '@/lib/text';
@@ -97,7 +98,7 @@ export function SplitTxPickSheet({
           !needle ||
           txTitle(tx).toLowerCase().includes(needle) ||
           (tx.description ?? '').toLowerCase().includes(needle) ||
-          (Math.abs(tx.amountCents) / 100).toFixed(2).includes(amountNeedle) ||
+          fromMinor(Math.abs(tx.amountCents), tx.currency).includes(amountNeedle) ||
           tx.date.includes(needle) ||
           dayOf(tx.date).toLowerCase().includes(needle),
       )

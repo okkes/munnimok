@@ -1098,6 +1098,38 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
     await screen.findByTestId('counter-fork-empty');
   }, 20_000);
 
+  it('the match sheet finds an amount written in its own currency’s decimals', async () => {
+    renderApp('/transactions/dm6');
+    await screen.findByTestId('screen-tx-detail');
+    const seed = new MunniDB('munni_demo');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('match-currency'), { trackOutbox: false });
+    await seedRepo.upsert('account', DEMO_SPACE_ID, 'ms9', {
+      name: 'Search pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0,
+    });
+    const date = (await seed.transactions.get('dm6'))!.date;
+    for (const [id, currency] of [['sr-yen', 'JPY'], ['sr-euro', 'EUR'], ['sr-dinar', 'KWD']]) {
+      await seedRepo.upsert('transaction', DEMO_SPACE_ID, id, {
+        accountId: 'ms9', date, amountCents: 1234, currency, merchant: 'Corner shop', catId: 'uncategorized', needsReview: 0,
+      });
+    }
+    seed.close();
+
+    fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId('catpicker-savingDeposit'));
+    fireEvent.click(await screen.findByTestId('counter-pick-ms9', {}, { timeout: 8000 }));
+    await screen.findByTestId('counter-match-search', {}, { timeout: 8000 });
+    const found = () => ['sr-yen', 'sr-euro', 'sr-dinar'].filter((id) => document.querySelector(`[data-testid$="-${id}"]`));
+    await waitFor(() => expect(found()).toEqual(['sr-yen', 'sr-euro', 'sr-dinar']));
+    fireEvent.change(screen.getByTestId('counter-match-search'), { target: { value: '1234' } });
+    await waitFor(() => expect(found()).toEqual(['sr-yen']));
+    fireEvent.change(screen.getByTestId('counter-match-search'), { target: { value: '12,34' } });
+    await waitFor(() => expect(found()).toEqual(['sr-euro']));
+    fireEvent.change(screen.getByTestId('counter-match-search'), { target: { value: '1.234' } });
+    await waitFor(() => expect(found()).toEqual(['sr-dinar']));
+  }, 20_000);
+
   it('#546: no default answers a debt pick any more — the ATM pick pins the space\'s cash wallet', async () => {
     renderApp('/transactions/dm6');
     fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));

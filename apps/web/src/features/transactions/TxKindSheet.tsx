@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { fromMinor } from '@/domain/currency';
 import { localDate } from '@/domain/periods';
 import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactions';
 import { useRecurrings } from '@/application/recurring';
@@ -351,7 +352,7 @@ export function CounterMatchSheet({
     else if (needle.startsWith('-')) sign = -1;
     if (sign !== 0 && Math.sign(row.amountCents) !== sign) return false;
     const bare = sign === 0 ? needle : needle.slice(1).trim();
-    return (Math.abs(row.amountCents) / 100).toFixed(2).includes(bare.replace(',', '.'));
+    return fromMinor(Math.abs(row.amountCents), row.currency).includes(bare.replace(',', '.'));
   };
   const suggested = allSuggested.filter(matches);
   const rest = allRest.filter(matches);
