@@ -463,7 +463,7 @@ public sealed class JumboAdapter : IProviderAdapter
         public required List<JumboStoreReceiptSummary> StoreReceipts { get; init; }
 
         // every order the walk met, in the window or not
-        public required IReadOnlySet<string> SeenOrderIds { get; init; }
+        public required HashSet<string> SeenOrderIds { get; init; }
 
         public required bool Complete { get; init; }
     }
