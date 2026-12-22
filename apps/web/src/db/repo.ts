@@ -1,7 +1,7 @@
 import { v5 as uuidv5, v7 as uuidv7 } from 'uuid';
 import { encodeHlc } from '@/sync/hlc';
 import type { HlcClock } from '@/sync/hlc';
-import { DELETED_FIELD, applyOp } from '@/sync/merge';
+import { DELETED_FIELD, applyOp, takeKeptStamps } from '@/sync/merge';
 import type { Op, SyncEnvelope } from '@/sync/merge';
 import { reportError } from '@/lib/report';
 import { noteSkippedKinds } from '@/sync/skippedKinds';
@@ -280,8 +280,10 @@ export class Repo {
     const rows = new Map(((await store.getMany(entity, ids)) as unknown as Row[]).map((row) => [row.id, row]));
     const written = new Set<string>();
     for (const op of ops) {
-      const { row, changed } = applyOp(rows.get(op.entityId) ?? null, op);
-      if (!changed) continue;
+      const local = rows.get(op.entityId) ?? null;
+      const settled = local && takeKeptStamps(local, op);
+      const { row, changed } = applyOp(settled, op);
+      if (!changed && settled === local) continue;
       rows.set(op.entityId, { ...row, id: op.entityId, spaceId: op.spaceId });
       written.add(op.entityId);
     }

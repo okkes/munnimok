@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { HlcClock, compareHlc } from '@/sync/hlc';
+import { HlcClock, compareHlc, encodeHlc } from '@/sync/hlc';
 import { SpaceReadOnlyError } from '@/sync/spaceAccess';
 import { MunniDB } from './schema';
 import { Repo, derivedStamp } from './repo';
@@ -226,6 +226,27 @@ describe('Repo', () => {
     const ops = await db.outbox.toArray();
     expect(ops.map((o) => o.entityId)).toEqual(['a1', 'a2', 'a3']);
     ops.forEach((op, i) => expect(compareHlc(op.hlc, planted[i].hlc)).toBe(1));
+  });
+
+  it('a change this device made with its clock days ahead takes the time the server kept, so a later change elsewhere wins here too', async () => {
+    const day = 86_400_000;
+    const repo = makeRepo('devA', db, () => 10 * day);
+    await repo.upsert('account', 's1', 'a1', { name: 'Mine', balanceCents: 100 });
+    await repo.upsert('account', 's1', 'a2', { name: 'Newer' });
+    const [mine] = await db.outbox.toArray();
+    const keptAt = (wallMs: number, stamp: string) => encodeHlc({ wallMs, counter: 0, deviceId: 'x' }).slice(0, 9) + stamp.slice(9);
+    const partner = encodeHlc({ wallMs: 7 * day + 3_600_000, counter: 0, deviceId: 'devB' });
+    const a2 = (await db.accounts.get('a2')) as AccountRow;
+
+    await repo.applyRemoteOps([
+      { ...mine, hlc: keptAt(7 * day, mine.hlc) },
+      { opId: 'op-b', spaceId: 's1', entity: 'account', entityId: 'a1', fields: { name: 'Theirs' }, hlc: partner },
+      // an older change of this device with another value stays behind the newer one
+      { opId: 'op-old', spaceId: 's1', entity: 'account', entityId: 'a2', fields: { name: 'Older' }, hlc: keptAt(day, a2.fieldVersions.name) },
+    ]);
+
+    expect(await db.accounts.get('a1')).toMatchObject({ name: 'Theirs', balanceCents: 100, fieldVersions: { name: partner, balanceCents: keptAt(7 * day, mine.hlc) } });
+    expect(await db.accounts.get('a2')).toMatchObject({ name: 'Newer', fieldVersions: { name: a2.fieldVersions.name } });
   });
 
   it('two repos (devices) converge through exchanged ops regardless of order', async () => {
