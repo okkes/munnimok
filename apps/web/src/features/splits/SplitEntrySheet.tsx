@@ -56,21 +56,21 @@ function startDraft(entry: SplitEntry | undefined, seed: EntrySeed | undefined, 
     const exact = entry.shareMode === 'exact';
     return {
       description: entry.description,
-      amount: centsToInput(entry.amountCents),
+      amount: centsToInput(entry.amountCents, ',', currency),
       date: entry.date,
       paidBy: entry.paidByUserId,
       mode: entry.shareMode,
       included: new Set(entry.shares.map((share) => share.userId)),
-      values: Object.fromEntries(entry.shares.map((share) => [share.userId, exact ? centsToInput(share.cents) : String(share.pct ?? '').replace('.', ',')])),
-      foreign: entry.originalCurrency && entry.originalCents ? { currency: entry.originalCurrency, amount: centsToInput(entry.originalCents) } : null,
+      values: Object.fromEntries(entry.shares.map((share) => [share.userId, exact ? centsToInput(share.cents, ',', currency) : String(share.pct ?? '').replace('.', ',')])),
+      foreign: entry.originalCurrency && entry.originalCents ? { currency: entry.originalCurrency, amount: centsToInput(entry.originalCents, ',', entry.originalCurrency) } : null,
       countedFor: entry.originalCurrency && entry.originalCents ? paidElsewhere(entry.originalCurrency, entry.originalCents, entry.date) : null,
       receipt: undefined,
     };
   }
-  const foreign = seed && seed.currency !== currency ? { currency: seed.currency, amount: centsToInput(seed.amountCents) } : null;
+  const foreign = seed && seed.currency !== currency ? { currency: seed.currency, amount: centsToInput(seed.amountCents, ',', seed.currency) } : null;
   return {
     description: seed?.description ?? '',
-    amount: seed && !foreign ? centsToInput(seed.amountCents) : '',
+    amount: seed && !foreign ? centsToInput(seed.amountCents, ',', currency) : '',
     date: seed?.date ?? localToday(),
     paidBy: me,
     mode: 'equal',
@@ -82,12 +82,12 @@ function startDraft(entry: SplitEntry | undefined, seed: EntrySeed | undefined, 
   };
 }
 
-function sharesOf(draft: Draft, cents: number, members: readonly SplitMember[]): { shares: SplitEntryDraft['shares']; left: number; unit: 'cents' | 'pct' | null } {
+function sharesOf(draft: Draft, cents: number, members: readonly SplitMember[], currency: string): { shares: SplitEntryDraft['shares']; left: number; unit: 'cents' | 'pct' | null } {
   if (draft.mode === 'equal') {
     return { shares: members.filter((member) => draft.included.has(member.userId)).map((member) => ({ userId: member.userId })), left: 0, unit: null };
   }
   if (draft.mode === 'exact') {
-    const shares = members.map((member) => ({ userId: member.userId, cents: parseCents(draft.values[member.userId] ?? '') ?? 0 })).filter((share) => share.cents > 0);
+    const shares = members.map((member) => ({ userId: member.userId, cents: parseCents(draft.values[member.userId] ?? '', currency) ?? 0 })).filter((share) => share.cents > 0);
     return { shares, left: cents - shares.reduce((sum, share) => sum + share.cents, 0), unit: 'cents' };
   }
   const shares = members.map((member) => ({ userId: member.userId, pct: parseShare(draft.values[member.userId] ?? '') })).filter((share) => share.pct > 0);
@@ -179,7 +179,7 @@ function ForeignAmount({
   const { store } = useData();
   const { identity } = useSession();
   const foreign = draft.foreign;
-  const original = foreign ? parseCents(foreign.amount) : null;
+  const original = foreign ? parseCents(foreign.amount, foreign.currency) : null;
   const foreignCurrency = foreign?.currency;
 
   const paid = foreignCurrency && original ? paidElsewhere(foreignCurrency, original, draft.date) : null;
@@ -192,7 +192,7 @@ function ForeignAmount({
       await ensureRates(store, [draft.date]).catch(() => undefined);
       const day = (await readRatesCache(store)).days[draft.date];
       const counted = convertCents(original, foreignCurrency, currency, day);
-      if (!stale && counted !== null) onChange({ amount: centsToInput(counted), countedFor: paid });
+      if (!stale && counted !== null) onChange({ amount: centsToInput(counted, ',', currency), countedFor: paid });
     })();
     return () => {
       stale = true;
@@ -329,14 +329,14 @@ export function SplitEntrySheet({
 
   const editable = !entry || entry.canEdit;
   const patch = (change: Partial<Draft>) => setDraft((prev) => ({ ...prev, ...change }));
-  const cents = parseCents(draft.amount) ?? 0;
-  const { shares, left, unit } = sharesOf(draft, cents, members);
+  const cents = parseCents(draft.amount, currency) ?? 0;
+  const { shares, left, unit } = sharesOf(draft, cents, members, currency);
   const blockers = {
     name: !draft.description.trim(),
     amount: cents <= 0,
     sharers: shares.length === 0,
     division: left !== 0,
-    foreign: draft.foreign !== null && !(parseCents(draft.foreign.amount) ?? 0),
+    foreign: draft.foreign !== null && !(parseCents(draft.foreign.amount, draft.foreign.currency) ?? 0),
   };
   const blocked = Object.values(blockers).some(Boolean);
 
@@ -357,7 +357,7 @@ export function SplitEntrySheet({
       shareMode: draft.mode,
       shares,
       originalCurrency: draft.foreign?.currency ?? null,
-      originalCents: draft.foreign ? parseCents(draft.foreign.amount) : null,
+      originalCents: draft.foreign ? parseCents(draft.foreign.amount, draft.foreign.currency) : null,
       ...(draft.receipt === undefined ? {} : { receipt: draft.receipt }),
       sourceTxId: seed?.sourceTxId ?? entry?.sourceTxId ?? null,
       sourceSpaceId: seed?.sourceSpaceId ?? entry?.sourceSpaceId ?? null,
