@@ -42,10 +42,12 @@ jobs:
         id: m
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            node infra/ci/matrix.mjs --stack "${{ inputs.stack }}" --role env
+            node infra/ci/matrix.mjs --stack "$STACK_INPUT" --role env
           else
             node infra/ci/matrix.mjs --role env --feature android --channel "${{ github.ref_name == 'master' && 'latest' || 'dev' }}"
           fi
+        env:
+          STACK_INPUT: ${{ inputs.stack }}
 
   android:
     needs: stacks
