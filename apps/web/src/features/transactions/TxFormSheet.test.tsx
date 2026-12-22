@@ -458,6 +458,41 @@ describe('TxFormSheet (demo identity)', () => {
     db.close();
   }, 15_000);
 
+  it('a transfer whose other side cannot be written keeps neither side: no entry, no balance moved, nothing logged', async () => {
+    await openForm();
+    const [{ MunniDB }, { Repo }] = await Promise.all([import('@/db/schema'), import('@/db/repo')]);
+    const db = new MunniDB('munni_demo');
+    const mainBefore = (await shownBalance(db, 'demo_main'))!;
+    const potBefore = (await shownBalance(db, 'demo_save'))!;
+    const logged = await db.activities.count();
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '100,00' } });
+    fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Half a transfer' } });
+    await pickMovement('savingDeposit', 'demo_save');
+
+    const write = Repo.prototype.upsert;
+    let refused = 0;
+    const spy = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: InstanceType<typeof Repo>, ...args: Parameters<typeof write>) {
+      const onPot = args[0] === 'transaction' && (args[3] as { accountId?: string }).accountId === 'demo_save';
+      if (!onPot) return write.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof write);
+    try {
+      fireEvent.click(screen.getByTestId('txform-save'));
+      await waitFor(() => expect(refused).toBe(1));
+      // a write of its own takes its turn after the save's
+      await db.transaction('rw', db.transactions, db.activities, async () => undefined);
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect((await db.transactions.toArray()).some((row) => row.merchant === 'Half a transfer')).toBe(false);
+    expect((await shownBalance(db, 'demo_main'))!).toBe(mainBefore);
+    expect((await shownBalance(db, 'demo_save'))!).toBe(potBefore);
+    expect(await db.activities.count()).toBe(logged);
+    db.close();
+  }, 15_000);
+
   it('a manual expense adjusts the account balance live (user bug: it froze)', async () => {
     await openForm();
     const { MunniDB } = await import('@/db/schema');

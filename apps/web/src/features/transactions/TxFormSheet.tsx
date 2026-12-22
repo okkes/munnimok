@@ -28,6 +28,7 @@ import { catName, catParts, useCategories } from '@/features/categories/useCateg
 import { localToday, useRecurrings } from '@/application/recurring';
 import { centsToInput, fmtCents, parseCents } from '@/lib/money';
 import { reportError } from '@/lib/report';
+import { planMirrorChange } from '@/application/mirrorMint';
 import { loanOwedOf, wouldOverpayCents } from '@/application/loanBalance';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { Chip } from '@/ui/primitives';
@@ -76,7 +77,6 @@ async function followCounterLeg(
   links: { prev: string | undefined; next: string | undefined; peerId: string | undefined },
 ): Promise<void> {
   if (!links.prev && !links.next) return;
-  const { planMirrorChange } = await import('@/application/mirrorMint');
   const plan = await planMirrorChange(data.store, row, links.prev, links.next, links.peerId, undefined);
   if (Object.hasOwn(plan.sourceFields, 'transferPeerId')) {
     await data.repo.upsert('transaction', data.spaceId, row.id, { transferPeerId: (plan.sourceFields.transferPeerId ?? null) as never });
@@ -958,27 +958,28 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
         recurringId: adjustment || !isExpense ? null : recurringId,
         ...(extended ? { story: { notes, eventId: adjustment ? null : eventId } } : {}),
       });
-      await repo.upsert('transaction', spaceId, rowId, { ...fields, ...entryFieldsFor(onBank, tx, canCount && countIn, bank?.apart) });
-      // after the row: an entry that could not be written is not told in the history
-      void logActivity(store, repo, spaceId, tx ? 'txEdit' : 'txAdd', merchant.trim());
       // the parts of an entry taken apart add up to it: a corrected amount is shared out over them as they stood
       const resized = resizeSplits(tx?.splits, Math.abs(signed));
-      if (resized) await writeTxTransform(repo, { id: rowId, spaceId, feedSpaceId: undefined, needsReview: 0 }, { splits: resized });
-      await linkSavedEntry(store, repo, spaceId, rowId, bank?.link);
+      const legSource = {
+        id: rowId,
+        accountId: effectiveAccount,
+        amountCents: signed,
+        date,
+        currency: formCurrency,
+        merchant: merchant.trim(),
+        ...(tx?.loanCounted === 1 ? { loanCounted: 1 as const } : {}),
+      };
+      // the entry, its parts, its bank row and its counter leg stand or fall together: a leg is never left without its
+      // payment, nor a payment without its leg
+      await repo.atomic(async (set) => {
+        await set.upsert('transaction', spaceId, rowId, { ...fields, ...entryFieldsFor(onBank, tx, canCount && countIn, bank?.apart) });
+        if (resized) await writeTxTransform(set, { id: rowId, spaceId, feedSpaceId: undefined, needsReview: 0 }, { splits: resized });
+        await linkSavedEntry(set.store, set, spaceId, rowId, bank?.link);
+        await followCounterLeg({ store: set.store, repo: set, spaceId }, legSource, { prev: prevLinked, next: nextLinked, peerId: tx?.transferPeerId });
+      });
+      // after the set: an entry that could not be written is not told in the history
+      void logActivity(store, repo, spaceId, tx ? 'txEdit' : 'txAdd', merchant.trim());
       reimb.write({ ...fields, id: rowId, spaceId, deleted: 0, needsReview: 0 } as unknown as SpaceTx);
-      await followCounterLeg(
-        { store, repo, spaceId },
-        {
-          id: rowId,
-          accountId: effectiveAccount,
-          amountCents: signed,
-          date,
-          currency: formCurrency,
-          merchant: merchant.trim(),
-          ...(tx?.loanCounted === 1 ? { loanCounted: 1 as const } : {}),
-        },
-        { prev: prevLinked, next: nextLinked, peerId: tx?.transferPeerId },
-      );
     })().catch((err: unknown) => {
       saving.current = false;
       reportError('tx-save', err);
