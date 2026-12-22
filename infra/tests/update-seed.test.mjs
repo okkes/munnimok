@@ -51,13 +51,13 @@ exit 0
 const ENV_COMPOSE = 'services:\n  postgres-prod:\n    image: postgres\n  web-prod:\n    image: web\n  logto-prod:\n    image: svhd/logto\n';
 const SHARED_COMPOSE = 'services:\n  glitchtip-db:\n    image: postgres\n  glitchtip:\n    image: glitchtip/glitchtip\n';
 
-function apply({ token = '', hang = '', shared = false } = {}) {
+function apply({ token = '', hang = '', shared = false, user = 'okkes' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'munni-apply-'));
   copyFileSync(UPDATE, join(dir, 'update.sh'));
   const compose = shared ? 'docker-compose.munni-nas-shared.yml' : 'docker-compose.munni-nas-prod.yml';
   writeFileSync(join(dir, compose), shared ? SHARED_COMPOSE : ENV_COMPOSE);
   writeFileSync(join(dir, '.env'), [
-    'GHCR_USER=okkes', `GHCR_PAT=${token}`, 'LOGTO_SEED_INFRA_ID=infra0123456789abcdef', 'LOGTO_SEED_INFRA_SECRET=s3cr3t',
+    `GHCR_USER=${user}`, `GHCR_PAT=${token}`, 'LOGTO_SEED_INFRA_ID=infra0123456789abcdef', 'LOGTO_SEED_INFRA_SECRET=s3cr3t',
     'GLITCHTIP_SEED_EMAIL=admin@munni.nas', 'GLITCHTIP_SEED_PASSWORD=gt-pw', 'GLITCHTIP_SEED_TOKEN=0123456789abcdef0123456789abcdef01234567', '',
   ].join('\n'));
   const fake = fakeBin(dir, { ticking: hang !== '' });
@@ -91,6 +91,13 @@ test('update.sh apply: without a registry token the stored ghcr login is DROPPED
   assert.ok(withToken.calls.some((c) => c === 'login ghcr.io -u okkes --password-stdin'), 'a token logs in');
   assert.ok(!withToken.calls.some((c) => c === 'logout ghcr.io'), 'a working login is kept');
   assert.ok(withToken.calls.some((c) => c.endsWith(' up -d --remove-orphans')), 'then the stack comes up, and what left it goes');
+});
+
+test('update.sh apply: a token without a registry user pulls anonymously instead of logging in under a name the stack never gave', () => {
+  const run = apply({ token: 'ghp_fresh', user: '' });
+  assert.ok(!run.calls.some((c) => c.startsWith('login ')), 'no login without a user');
+  assert.ok(run.calls.some((c) => c === 'logout ghcr.io'), 'the stored credential is dropped as without a token');
+  assert.ok(run.calls.some((c) => c.endsWith(' up -d --remove-orphans')), 'the stack still comes up');
 });
 
 const CHECKED_COMPOSE = [

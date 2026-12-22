@@ -157,10 +157,10 @@ if [ "$MODE" = "seed" ]; then
   exit 0
 fi
 
-# without a token, DROP any credential the daemon holds: the images are public, and a login left by a
+# without a token and its user, DROP any credential the daemon holds: the images are public, and a login left by a
 # revoked token makes every pull answer "denied: denied" (#365: the NAS ran weeks behind, deploys green)
-if [ -n "$GHCR_PAT" ]; then
-  if ! printf '%s' "$GHCR_PAT" | docker login ghcr.io -u "${GHCR_USER:-okkes}" --password-stdin; then
+if [ -n "$GHCR_PAT" ] && [ -n "$GHCR_USER" ]; then
+  if ! printf '%s' "$GHCR_PAT" | docker login ghcr.io -u "$GHCR_USER" --password-stdin; then
     echo "ghcr login failed — dropping the stored credential, pulling anonymously"
     docker logout ghcr.io >/dev/null 2>&1 || true
   fi
