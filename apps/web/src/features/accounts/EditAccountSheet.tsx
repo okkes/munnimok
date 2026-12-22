@@ -174,6 +174,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
   const [track, setTrack] = useState(false);
   const [stress, setStress] = useState(0);
   const [attempted, setAttempted] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
 
   // seed during render keyed on the account id, no effect: a late flush could clobber typing right after open
   if (account && account.id !== seedId) {
@@ -235,7 +236,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
 
   const unread = unreadFields({ manual, liability, whenever, attempted, balance, apr, payment });
 
-  const save = () => {
+  const save = async () => {
     if (!account || !name.trim()) return;
     if (unread.any) {
       setAttempted(true);
@@ -243,33 +244,46 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
     }
     const changes: Partial<AccountRow> = { name: name.trim() };
     const story = liability ? storyChanges() : {};
-    if (manual) {
-      const delta = balanceDelta(account, balance, negative);
-      if (delta !== null) {
-        changes.balanceCents = account.balanceCents + delta;
-        // #509: typed back to its original amount, a loan holds no payment: no cut-off date, every linked payment counts
-        const originalCents = liability ? (story.originalCents ?? undefined) : account.originalCents;
-        changes.balanceAsOf = isPristineLoan({ originalCents, balanceCents: changes.balanceCents })
-          ? (null as never)
-          : manualBalanceDate();
-        // #269: every manual balance edit records its delta as an adjustment row, so the ledger explains the jump
-        void repo.upsert('transaction', account.spaceId, repo.newId(), {
-          accountId: account.id,
-          date: manualBalanceDate(),
-          amountCents: delta,
-          currency: account.currency,
-          merchant: t('cat.balanceAdjustment'),
-          adjustment: 1,
-          catId: 'balanceAdjustment',
-          needsReview: 0,
-        });
-      }
+    const delta = manual ? balanceDelta(account, balance, negative) : null;
+    if (delta !== null) {
+      changes.balanceCents = account.balanceCents + delta;
+      // #509: typed back to its original amount, a loan holds no payment: no cut-off date, every linked payment counts
+      const originalCents = liability ? (story.originalCents ?? undefined) : account.originalCents;
+      changes.balanceAsOf = isPristineLoan({ originalCents, balanceCents: changes.balanceCents })
+        ? (null as never)
+        : manualBalanceDate();
+    }
+    setSaveFailed(false);
+    try {
+      // #269: the adjustment row explains the jump, so the balance and its row stand or fall together
+      await repo.atomic(async (tx) => {
+        if (delta !== null) {
+          await tx.upsert('transaction', account.spaceId, tx.newId(), {
+            accountId: account.id,
+            date: manualBalanceDate(),
+            amountCents: delta,
+            currency: account.currency,
+            merchant: t('cat.balanceAdjustment'),
+            adjustment: 1,
+            catId: 'balanceAdjustment',
+            needsReview: 0,
+          });
+        }
+        await tx.upsert('account', account.spaceId, account.id, { ...changes, ...story });
+      });
+    } catch {
+      setSaveFailed(true);
+      return;
     }
     // #509: an original amount that now matches a loan nobody paid on lifts its date too
-    void repo
-      .upsert('account', account.spaceId, account.id, { ...changes, ...story })
-      .then(() => (liability && manual ? settlePristineLoan(store, repo, account.id) : false));
+    if (liability && manual) void settlePristineLoan(store, repo, account.id);
     void logActivity(store, repo, account.spaceId, 'accountEdit', name.trim());
+    if (delta !== null) {
+      void logActivity(store, repo, account.spaceId, 'balanceAdjust', name.trim(), {
+        fromCents: account.balanceCents,
+        amountCents: account.balanceCents + delta,
+      });
+    }
     onClose();
   };
 
@@ -483,7 +497,12 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
           )}
           <ReadOnlyNote spaceId={account?.spaceId} testId="acctedit-readonly-note" />
           <FormBlockerNote show={unread.marked.any} text={t('form.needFields')} testId="acctedit-save-blocker" />
-          <Button data-testid="acctedit-save" onClick={save} disabled={!name.trim() || !canEdit}>
+          {saveFailed && (
+            <p className="px-1 text-[12px] leading-snug text-negative" role="alert" data-testid="acctedit-save-failed">
+              {t('acct.saveFailed')}
+            </p>
+          )}
+          <Button data-testid="acctedit-save" onClick={() => void save()} disabled={!name.trim() || !canEdit}>
             {t('action.save')}
           </Button>
           {/* #221: default accounts are the space's fixtures, no delete; #348: the cash wallet is deletable */}

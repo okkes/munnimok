@@ -62,6 +62,7 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string; bare?: Tra
   detach: { key: 'act.detach', icon: 'link-off' },
   accountAdd: { key: 'act.accountAdd', icon: 'bank-outline' },
   accountEdit: { key: 'act.accountEdit', icon: 'bank-outline' },
+  balanceAdjust: { key: 'act.balanceAdjust', icon: 'scale-balance' },
   accountRemove: { key: 'act.accountRemove', icon: 'bank-remove' },
   budgetAdd: { key: 'act.budgetAdd', icon: 'chart-donut' },
   budgetEdit: { key: 'act.budgetEdit', icon: 'chart-donut' },

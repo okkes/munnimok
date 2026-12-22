@@ -1206,7 +1206,32 @@ describe('AccountsScreen (demo identity)', () => {
         .filter((t) => t.accountId === 'defaultacct_cash_demo_space' && t.catId === 'balanceAdjustment')
         .first();
       expect(adjustment).toMatchObject({ amountCents: 2500, adjustment: 1, needsReview: 0 });
+      const line = await db.activities.filter((a) => a.kind === 'balanceAdjust').first();
+      expect(line).toMatchObject({ fromCents: 0, amountCents: 2500 });
     }, { timeout: 5000 });
+    db.close();
+  }, 15_000);
+
+  it('a balance edit the device cannot store keeps the sheet open, says so and leaves no adjustment row', async () => {
+    const { Repo } = await import('@/db/repo');
+    const refused = vi.spyOn(Repo.prototype, 'atomic').mockRejectedValueOnce(new Error('storage full'));
+    renderApp('/accounts');
+    await openDemoCluster();
+    fireEvent.click(await screen.findByTestId('account-row-defaultacct_cash_demo_space'));
+    await screen.findByTestId('acctedit-name');
+
+    fireEvent.change(screen.getByTestId('acctedit-balance'), { target: { value: '25' } });
+    fireEvent.click(screen.getByTestId('acctedit-save'));
+
+    expect(await screen.findByTestId('acctedit-save-failed')).toBeTruthy();
+    expect(screen.getByTestId('acctedit-name')).toBeTruthy();
+    refused.mockRestore();
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    const adjustment = await db.transactions
+      .filter((t) => t.accountId === 'defaultacct_cash_demo_space' && t.catId === 'balanceAdjustment')
+      .first();
+    expect(adjustment).toBeUndefined();
     db.close();
   }, 15_000);
 
