@@ -2,7 +2,7 @@
 import 'fake-indexeddb/auto';
 import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderApp } from '@/test/harness';
 import { useSession } from '@/app/session';
 import { DEMO_SPACE_ID } from '@/db/seed';
@@ -1764,6 +1764,15 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     indexedDB.deleteDatabase('munni_demo');
     // the photo setting belongs to whoever is signed in: set before the app starts, it is the demo's
     useSession.setState({ identity: { kind: 'demo' } });
+    // the fill pass (#565) writes munni's guess into a waiting row beside the person, whenever it gets there: these
+    // tests are about the card before it did, so the pass is held off and a confirm never meets it half-way
+    vi.doMock('@/application/autoFill', async (original) => ({
+      ...(await original<typeof import('@/application/autoFill')>()),
+      autoFillSpaces: () => Promise.resolve(0),
+    }));
+  });
+  afterEach(() => {
+    vi.doUnmock('@/application/autoFill');
   });
 
   async function seedShopsAndCard() {
