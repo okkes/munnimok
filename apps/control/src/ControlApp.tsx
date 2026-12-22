@@ -4,6 +4,7 @@ import { ConsentsScreen } from './ConsentsScreen';
 import { HealthScreen } from './HealthScreen';
 import { homeOf, labs } from './platformHealth';
 import type { PlatformHealth } from './platformHealth';
+import { Tile } from './Tile';
 
 interface ConnectorProvider {
   providerId: string;
@@ -268,15 +269,6 @@ export function ControlApp({ config, getToken, signOut }: Readonly<ControlAppPro
           </>
         ))}
       </main>
-    </div>
-  );
-}
-
-function Tile({ label, value, warn = false }: Readonly<{ label: string; value: string; warn?: boolean }>) {
-  return (
-    <div className={`tile ${warn ? 'tile-warn' : ''}`}>
-      <div className="tile-value">{value}</div>
-      <div className="tile-label">{label}</div>
     </div>
   );
 }
