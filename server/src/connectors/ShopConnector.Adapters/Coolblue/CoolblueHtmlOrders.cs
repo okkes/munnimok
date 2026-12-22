@@ -223,8 +223,9 @@ internal static partial class CoolblueHtmlOrders
     private static partial Regex QuantityPrefix { get; }
 
     /// Unicode escapes on purpose: the euro sign and the nbsp after it are invisible in a diff, and an editor normalising
-    /// the nbsp would break every amount.
-    [GeneratedRegex(@"[>\s]\s*(?<money>\u20AC?[\s\u00A0]*\d[\d.,\s\u00A0]*(?:,-|\.-|,\d{2}|\.\d{2})?)\s*<")]
+    /// the nbsp would break every amount. A price carries the euro sign or its cents (",-" or ",95"): a bare number beside it
+    /// is a count or an order number.
+    [GeneratedRegex(@"[>\s]\s*(?<money>\u20AC[\s\u00A0]*\d[\d.,\s\u00A0]*(?:,-|\.-|,\d{2}|\.\d{2})?|\d[\d.\s\u00A0]*(?:,-|,\d{2}))\s*<")]
     private static partial Regex RenderedAmount { get; }
 
     /// Bounded by "Je bestelling" above and "Adres- en betaalinformatie" below: past it the page lists ACCESSORY

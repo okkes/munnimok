@@ -174,6 +174,43 @@ public sealed partial class CoolblueHtmlOrdersTests
         Assert.Equal(ErrorCode.ProviderChanged, error.Code);
     }
 
+    // a bare number between the label and the price (an order number, a count) has no euro sign and no cents: not an amount
+    [Fact]
+    public void A_bare_number_after_the_total_label_is_not_the_total()
+    {
+        const string body = "<div>Totaalbedrag</div><div>12345</div><div>\u20AC 463,-</div>";
+
+        Assert.Equal(46_300L, CoolblueHtmlOrders.ParseTotal(body, Options).Value);
+    }
+
+    [Fact]
+    public void A_count_beside_a_product_is_not_its_price()
+    {
+        const string page =
+            "<html><body><h2>Je bestelling</h2>" +
+            "<h3><a href=\"/product/1/testmerk.html\"><span>Testmerk Wasmachine</span></a></h3>" +
+            "<span>2</span><div>\u20AC 400,-</div>" +
+            "<h2>Adres- en betaalinformatie</h2></body></html>";
+
+        var line = Assert.Single(CoolblueHtmlOrders.ParseItems(page, Options));
+
+        Assert.Equal(40_000L, line.Total.Value);
+    }
+
+    [Fact]
+    public void A_product_followed_by_no_amount_at_all_is_a_shape_change()
+    {
+        const string page =
+            "<html><body><h2>Je bestelling</h2>" +
+            "<h3><a href=\"/product/1/testmerk.html\"><span>Testmerk Wasmachine</span></a></h3>" +
+            "<span>2</span>" +
+            "<h2>Adres- en betaalinformatie</h2></body></html>";
+
+        var error = Assert.Throws<ConnectorException>(() => CoolblueHtmlOrders.ParseItems(page, Options));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+    }
+
     // a money unit is declared, never inferred: "463" and "463,-" look alike to a parser and differ to a bank; the refusal must
     // outlive the MajorString default
     [Fact]
