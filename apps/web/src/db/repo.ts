@@ -1,5 +1,6 @@
 import { v5 as uuidv5, v7 as uuidv7 } from 'uuid';
 import { minorUnits } from '@/domain/currency';
+import { MINOR_UNIT_RULES } from '@/domain/minorUnitFields';
 import { FLOOR_STAMP, STAMP_ROOM, behindStamp } from '@/sync/hlc';
 import type { HlcClock } from '@/sync/hlc';
 import { DELETED_FIELD, applyOp, takeKeptStamps } from '@/sync/merge';
@@ -26,9 +27,10 @@ function scopeOf(entities: readonly EntityName[], readsPayment: boolean): TableS
 
 /** A write that sets the currency of a row's amounts (its own, or the payment's it names) to one without two decimals
  *  says so in the same change: the start pass that rescales amounts kept in hundredths leaves such a row alone. A
- *  two-decimal row never carries the marker; one the writer sets itself is kept */
+ *  two-decimal row never carries the marker, nor does a row that keeps no amounts of its own; one the writer sets
+ *  itself is kept */
 async function withMinorUnits(store: StorageBackend, entity: EntityName, fields: Record<string, unknown>): Promise<Record<string, unknown>> {
-  if ('minorUnits' in fields) return fields;
+  if ('minorUnits' in fields || !MINOR_UNIT_RULES[entity]) return fields;
   let currency: unknown = fields.currency;
   if (typeof currency !== 'string' && namesPayment(entity, fields)) currency = (await store.get('transaction', fields.txId as string))?.currency;
   if (typeof currency !== 'string') return fields;
@@ -200,17 +202,18 @@ export class Repo {
   /** stamps the caller derives from the content, not the clock: every device writes the same op, and one that
    *  changes nothing queues nothing — all in one storage transaction, so a run cut short leaves no half.
    *  `opId`: derived as well where the server writes the same op itself, so it keeps one of them;
+   *  `asWritten`: the fields are that other writer's, word for word: nothing is added to them;
    *  `deleted`: the row is removed at that stamp (#648: the row a move left behind) */
   async upsertStamped(
     spaceId: string,
-    writes: readonly { entity: EntityName; entityId: string; fields: Record<string, unknown>; hlc: string; opId?: string; deleted?: boolean }[],
+    writes: readonly { entity: EntityName; entityId: string; fields: Record<string, unknown>; hlc: string; opId?: string; deleted?: boolean; asWritten?: boolean }[],
   ): Promise<number> {
     if (writes.length === 0 || !this.admits(spaceId)) return 0;
     const ops = writes.map((w) => ({ ...this.opFor(w.entity, spaceId, w.entityId, w.fields, w.deleted === true, w.hlc), ...(w.opId ? { opId: w.opId } : {}) }));
     let changed = 0;
     await this.store.transact(scopeOf(writes.map((w) => w.entity), writes.some((w) => namesPayment(w.entity, w.fields))), async (tx) => {
-      for (const op of ops) {
-        const marked = op.deleted ? op : { ...op, fields: await withMinorUnits(tx, op.entity, op.fields) };
+      for (const [index, op] of ops.entries()) {
+        const marked = op.deleted || writes[index].asWritten ? op : { ...op, fields: await withMinorUnits(tx, op.entity, op.fields) };
         if (await this.mergeLocal(tx, await this.localRow(tx, op.entity, op.entityId), marked, op.deleted === true)) changed += 1;
       }
     });

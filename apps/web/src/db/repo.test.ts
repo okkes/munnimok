@@ -464,6 +464,21 @@ describe('Repo', () => {
       expect(await markerOf(repo, 'transaction', 'd1')).toBe(0);
       expect(await markerOf(repo, 'transaction', 'f1')).toBe(0);
     });
+
+    it('only a row that keeps amounts in its own or its payment’s currency is marked', async () => {
+      const repo = makeRepo('devA', db, () => ++wallMs);
+      await repo.upsert('space', 's9', 's9', { name: 'Test Trip', kind: 'personal', currency: 'JPY', periodType: 'month', periodDay: 1 });
+      expect(await repo.store.get('space', 's9')).not.toHaveProperty('minorUnits');
+      expect((await db.outbox.toArray()).find((op) => op.entityId === 's9')?.fields).not.toHaveProperty('minorUnits');
+    });
+
+    it('a change another writer makes under the same id is laid down word for word', async () => {
+      const repo = makeRepo('devA', db, () => ++wallMs);
+      const fields = { source: 'photo', totalCents: 1234, currency: 'KWD' };
+      await repo.upsertStamped('s1', [{ entity: 'receipt', entityId: 'r2', fields, hlc: '000000100-0000-devA', opId: 'move-1', asWritten: true }]);
+      expect(await markerOf(repo, 'receipt', 'r2')).toBeUndefined();
+      expect((await db.outbox.toArray()).find((op) => op.opId === 'move-1')?.fields).toEqual(fields);
+    });
   });
 });
 
