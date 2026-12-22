@@ -9,8 +9,10 @@ import type { LineCat, ReceiptItem, ReceiptLinkRow, ReceiptRow } from '@/db/type
 import type { ReceiptEntry } from '@/application/receiptLinks';
 import type { ReceiptOps } from '@/application/receipts';
 import { lineMark } from '@/domain/receiptLineCats';
+import { LangProvider } from '@/i18n';
 import type { Lang } from '@/i18n';
 import { dataUrlBytes } from './PdfView';
+import { ReceiptFacts } from './ReceiptFacts';
 import { ReceiptItems, filedLines, formatQty } from './ReceiptItems';
 import { clampZoom } from './ZoomFrame';
 
@@ -1738,6 +1740,41 @@ describe('Receipts (demo identity)', () => {
       restore();
     }
   }, 30_000);
+});
+
+describe('A kept receipt’s typed total', () => {
+  it('is shown and read in the receipt currency own decimals: yen, euro and dinar', async () => {
+    const cases = [
+      { currency: 'JPY', shown: '1234', typed: '2.500' },
+      { currency: 'EUR', shown: '12,34', typed: '25,00' },
+      { currency: 'KWD', shown: '1,234', typed: '2,5' },
+    ];
+    for (const { currency, shown, typed } of cases) {
+      cleanup();
+      const onSave = vi.fn(async () => undefined);
+      render(
+        <LangProvider>
+          <ReceiptFacts receipt={{ date: '2026-01-05', totalCents: 1234, merchant: 'Corner shop' }} currency={currency} onSave={onSave} />
+        </LangProvider>,
+      );
+      const amount = screen.getByTestId('receipt-facts-amount') as HTMLInputElement;
+      expect(amount.value, currency).toBe(shown);
+      fireEvent.change(amount, { target: { value: typed } });
+      fireEvent.click(screen.getByTestId('receipt-facts-save'));
+      await waitFor(() => expect(onSave, currency).toHaveBeenCalledWith({ date: '2026-01-05', totalCents: 2500, merchant: 'Corner shop' }));
+    }
+  });
+
+  it('refuses a fraction of a yen', () => {
+    cleanup();
+    render(
+      <LangProvider>
+        <ReceiptFacts receipt={{ date: '2026-01-05', totalCents: 1234, merchant: 'Corner shop' }} currency="JPY" onSave={vi.fn(async () => undefined)} />
+      </LangProvider>,
+    );
+    fireEvent.change(screen.getByTestId('receipt-facts-amount'), { target: { value: '12,5' } });
+    expect((screen.getByTestId('receipt-facts-save') as HTMLButtonElement).disabled).toBe(true);
+  });
 });
 
 describe('A receipt’s lines', () => {
