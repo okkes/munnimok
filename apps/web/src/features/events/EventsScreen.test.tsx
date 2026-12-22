@@ -537,7 +537,8 @@ describe('Events (demo identity)', () => {
     const check = new MunniDB(USER_TEST_DB);
     const queued = await check.outbox.toArray();
     expect(new Set(queued.map((op) => op.spaceId))).toEqual(new Set([eventScopeId('ev-trip'), 's-user']));
-    expect(queued.find((op) => op.spaceId === 's-user')).toMatchObject({ entity: 'event', entityId: 'ev-trip', deleted: true });
+    // the space's queue also holds the hand-kept account's opening, written at the same start
+    expect(queued.find((op) => op.spaceId === 's-user' && op.entity === 'event')).toMatchObject({ entityId: 'ev-trip', deleted: true });
     check.close();
   }, 20_000);
 
