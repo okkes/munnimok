@@ -329,7 +329,7 @@ public static class ReceiptLineCats
 
     /// <summary>What a line's answer was said for: FNV-1a over the UTF-16 code units of name and amount, the device's
     /// own <c>lineMark</c> — a line the shop rewrote since reads as not asked.</summary>
-    public static string Mark(string name, int totalCents) => Hash(name + "\u0001" + totalCents.ToString(CultureInfo.InvariantCulture));
+    public static string Mark(string name, long totalCents) => Hash(name + "\u0001" + totalCents.ToString(CultureInfo.InvariantCulture));
 
     public static string Hash(string text)
     {

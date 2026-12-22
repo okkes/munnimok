@@ -476,6 +476,13 @@ public class ReceiptLinesTests
         Assert.Equal("1d5vp65", ReceiptLineCats.Mark("BONUS", -100));
     }
 
+    /// <summary>An amount in fils or yen can pass what an int holds: the mark is made from its digits all the same.</summary>
+    [Fact]
+    public void A_line_mark_takes_an_amount_past_the_int_range()
+    {
+        Assert.Equal(ReceiptLineCats.Hash("MADE-UP CAR\u00013000000000"), ReceiptLineCats.Mark("MADE-UP CAR", 3_000_000_000L));
+    }
+
     /// <summary>A failed line is tried again until it failed too often under this list; a new list starts it afresh.</summary>
     [Fact]
     public void A_failed_line_is_open_until_it_failed_too_often_under_the_same_list()
