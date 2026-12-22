@@ -172,6 +172,41 @@ public sealed class ContentHashTests
         Assert.NotEqual(ContentHash.Of(receipt), ContentHash.Of(changed));
     }
 
+    // a corrected discount, a stated unit price or a line moved to another kind is new content from the shop
+    [Theory]
+    [InlineData("discount")]
+    [InlineData("other-discount")]
+    [InlineData("discount-label")]
+    [InlineData("unit-price")]
+    [InlineData("other-unit-price")]
+    [InlineData("kind")]
+    public void A_receipt_hash_moves_when_a_line_s_discount_unit_price_or_kind_moves(string change)
+    {
+        var line = Make.Item("Koffie", 450, discountMinorUnits: -50) with { UnitPrice = Money.Eur(500) };
+        var receipt = Make.Rcp(450, line);
+
+        var changed = change switch
+        {
+            "discount" => Make.Rcp(450, line with { Discount = null }),
+            "other-discount" => Make.Rcp(450, line with { Discount = new ReceiptDiscount { Amount = Money.Eur(-75) } }),
+            "discount-label" => Make.Rcp(450, line with { Discount = line.Discount! with { Label = "2e halve prijs" } }),
+            "unit-price" => Make.Rcp(450, line with { UnitPrice = null }),
+            "other-unit-price" => Make.Rcp(450, line with { UnitPrice = Money.Eur(450) }),
+            _ => Make.Rcp(450, line with { Kind = ReceiptLineKind.Deposit }),
+        };
+
+        Assert.NotEqual(ContentHash.Of(receipt), ContentHash.Of(changed));
+    }
+
+    [Fact]
+    public void A_discount_cannot_pass_for_a_unit_price()
+    {
+        var discounted = Make.Rcp(450, Make.Item("Koffie", 450) with { Discount = new ReceiptDiscount { Amount = Money.Eur(500) } });
+        var priced = Make.Rcp(450, Make.Item("Koffie", 450) with { UnitPrice = Money.Eur(500) });
+
+        Assert.NotEqual(ContentHash.Of(discounted), ContentHash.Of(priced));
+    }
+
     [Fact]
     public void A_product_id_cannot_pass_for_the_next_line_s_name()
     {

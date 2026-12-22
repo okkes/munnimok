@@ -57,6 +57,19 @@ public static class ContentHash
             }
         }
 
+        // the same rule for what a line says beside its total: plain product lines keep their old hash, and a tail of four
+        // parts a line cannot pass for the two-part tail above
+        if (receipt.Items.Any(item => item.Kind != ReceiptLineKind.Product || item.UnitPrice is not null || item.Discount is not null))
+        {
+            foreach (var item in receipt.Items)
+            {
+                parts.Add(item.Kind.ToString());
+                parts.Add(item.UnitPrice?.Value.ToString(CultureInfo.InvariantCulture) ?? string.Empty);
+                parts.Add(item.Discount?.Amount.Value.ToString(CultureInfo.InvariantCulture) ?? string.Empty);
+                parts.Add(item.Discount?.Label ?? string.Empty);
+            }
+        }
+
         return Compute([.. parts]);
     }
 
