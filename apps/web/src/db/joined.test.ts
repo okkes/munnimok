@@ -301,6 +301,25 @@ describe('feature B join layer', () => {
     expect((await asSpaceAccount(store, SPACE, await store.get('account', 'pot')))?.balanceCents).toBe(12_500);
   });
 
+  it.each([
+    ['JPY', 'EUR'],
+    ['EUR', 'JPY'],
+    ['KWD', 'EUR'],
+  ])('a %s account adds its own currency’s rows and entries, never a row in %s', async (currency, other) => {
+    await repo.upsert('account', SPACE, 'pot', { name: 'Pot', type: 'savings', source: 'manual', currency, balanceCents: 0, openingCents: 10_000 });
+    await repo.upsert('account', SPACE, 'bank', { name: 'Bank', type: 'checking', source: 'connector', currency, balanceCents: 50_000 });
+    const row = { merchant: 'Move', date: '2026-06-02' };
+    await repo.upsert('transaction', SPACE, 'own1', { ...row, currency, accountId: 'pot', amountCents: 2_500 });
+    await repo.upsert('transaction', SPACE, 'far1', { ...row, currency: other, accountId: 'pot', amountCents: 700 });
+    const entry = { ...row, enteredAt: '2026-06-02T09:00:00.000Z', inBalance: 1 as const, accountId: 'bank' };
+    await repo.upsert('transaction', SPACE, 'e-own', { ...entry, currency, amountCents: -400 });
+    await repo.upsert('transaction', SPACE, 'e-far', { ...entry, currency: other, amountCents: -300 });
+
+    const accounts = await visibleAccounts(new DexieBackend(db), SPACE);
+    expect(accounts.find((a) => a.id === 'pot')?.balanceCents).toBe(12_500);
+    expect(accounts.find((a) => a.id === 'bank')).toMatchObject({ balanceCents: 49_600, bankBalanceCents: 50_000, entriesCents: -400 });
+  });
+
   it('#239: a space-level display name wins in its space and NOWHERE else', async () => {
     await seedFeed();
     await repo.upsert('accountLink', SPACE, accountLinkId(SPACE, FEED), { displayName: 'Our groceries card' });

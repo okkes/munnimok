@@ -4,7 +4,7 @@ import { isIncomeBuiltin, isIncomeFamily } from '@/domain/categories';
 import { accountStamp } from '@/domain/txType';
 import { deriveTxType } from '@/domain/txDerive';
 import { containerLinkFields } from '@/domain/splits';
-import { shownBalanceCents } from '@/domain/manualBalance';
+import { inAccountCurrency, shownBalanceCents } from '@/domain/manualBalance';
 import type { StorageBackend } from './backend';
 import type { Repo } from './repo';
 import type { AccountLinkRow, AccountRow, AccountType, TransactionRow, TxMetaRow, TxSplitCat, TxType, TxView } from './types';
@@ -299,7 +299,7 @@ async function withEntries(store: StorageBackend, account: SpaceAccount, entries
   if (account.source === 'manual') return account;
   let cents = 0;
   for (const entry of entries) {
-    if (entry.accountId !== account.id) continue;
+    if (entry.accountId !== account.id || !inAccountCurrency(account, entry)) continue;
     const linked = entry.bankTxId ? await store.get('transaction', entry.bankTxId) : undefined;
     // a link to a row that is gone is no link
     if (countsInBalance(entry, account, linked?.deleted === 0 ? linked : null)) cents += entry.amountCents;
