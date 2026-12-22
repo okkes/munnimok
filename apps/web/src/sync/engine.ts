@@ -145,6 +145,8 @@ export class SyncEngine {
   }
 
   stop(): void {
+    // a nudge from a write just before sign-out would otherwise run one more round against the closed store
+    this.halted = true;
     window.removeEventListener('online', this.handleWake);
     document.removeEventListener('visibilitychange', this.handleWake);
     if (this.timer) clearInterval(this.timer);

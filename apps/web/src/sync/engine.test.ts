@@ -937,6 +937,25 @@ describe('SyncEngine', () => {
     expect(server.headsCalls).toBeGreaterThan(heads);
   });
 
+  it('stopped, the engine starts no round on a nudge that comes after', async () => {
+    let w = 1_500_000;
+    const a = device('devStop', () => ++w, server);
+    dbs.push(a.db);
+    await a.repo.upsert('space', 's1', 's1', { name: 'Signing out', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await a.engine.syncAll();
+
+    // the engine lets go of the page's wake events; this file runs without a page
+    const page = { addEventListener: () => undefined, removeEventListener: () => undefined, visibilityState: 'hidden' };
+    vi.stubGlobal('window', page);
+    vi.stubGlobal('document', page);
+    a.engine.stop();
+    const heads = server.headsCalls;
+    await a.repo.upsert('account', 's1', 'acc', { name: 'Typed at the door' });
+    await a.engine.syncAll();
+    expect(server.headsCalls).toBe(heads);
+    expect(await a.db.outbox.count()).toBe(1);
+  });
+
   it('halt waits out the round in flight, and a membership that ends under that round purges nothing', async () => {
     const owner = await sharedSpace();
     let wb = 2_000_000;
