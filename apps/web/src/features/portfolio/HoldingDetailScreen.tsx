@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { localDate } from '@/domain/periods';
+import { mulDecimal } from '@/domain/currency';
 import { LOCALES, useLang } from '@/i18n';
 import { usePortfolio, usePortfolioOps } from '@/application/portfolio';
 import { useData } from '@/app/data';
@@ -22,6 +23,15 @@ import { DecimalInput } from '@/ui/DecimalInput';
 
 const LOT_KINDS = ['buy', 'sell', 'dividend', 'fee'] as const;
 const LOT_ICON: Record<string, string> = { buy: 'tray-arrow-down', sell: 'tray-arrow-up', dividend: 'cash-plus', fee: 'cash-minus' };
+
+/** a trade's worth in minor units from the quantity as typed, so no float rounds it; null past what an amount can hold */
+function tradeCents(priceCents: number, quantityText: string, currency: string): number | null {
+  try {
+    return mulDecimal(priceCents, quantityText.trim().replace(',', '.'), currency);
+  } catch {
+    return null;
+  }
+}
 
 export function HoldingDetailScreen() {
   const { t, lang } = useLang();
@@ -70,7 +80,11 @@ export function HoldingDetailScreen() {
     const isTrade = kind === 'buy' || kind === 'sell';
     if (isTrade && (!Number.isFinite(quantity) || quantity <= 0)) return;
     let totalCents = priceCents;
-    if (isTrade) totalCents = Math.round(quantity * priceCents) * (kind === 'buy' ? -1 : 1);
+    if (isTrade) {
+      const traded = tradeCents(priceCents, qty, view.holding.currency);
+      if (traded === null) return;
+      totalCents = kind === 'buy' ? -traded : traded;
+    }
     await ops.addLot(view.holding.id, {
       kind,
       date,

@@ -110,6 +110,34 @@ describe('Portfolio (demo identity)', () => {
     db.close();
   }, 20_000);
 
+  it('a bought lot costs its quantity times its price worked on the typed digits: yen, euro and dinar', async () => {
+    const { MunniDB } = await import('@/db/schema');
+    // 1,005 × 100 minor units is 100.5 on paper but 100.4999… as a float: it rounds to 101
+    for (const [currency, price] of [['JPY', '100'], ['EUR', '1'], ['KWD', '0,1']]) {
+      cleanup();
+      indexedDB.deleteDatabase('munni_demo');
+      renderApp('/portfolio');
+      await screen.findByTestId('pf-empty');
+      const db = new MunniDB('munni_demo');
+      await db.spaces.update('demo_space', { currency });
+      cleanup();
+      renderApp('/portfolio');
+      await screen.findByTestId('pf-empty');
+      fireEvent.click(await createManualHolding('Garage fund', price));
+      await screen.findByTestId('pfdetail-hero');
+      fireEvent.click(screen.getByTestId('pfdetail-addlot'));
+      await screen.findByTestId('pf-lot-qty');
+      fireEvent.change(screen.getByTestId('pf-lot-qty'), { target: { value: '1,005' } });
+      fireEvent.change(screen.getByTestId('pf-lot-price'), { target: { value: price } });
+      fireEvent.click(screen.getByTestId('pf-lot-save'));
+      await waitFor(async () => {
+        const lots = await db.lots.toArray();
+        expect(lots.map((lot) => [lot.priceCents, lot.totalCents]), currency).toEqual([[100, -101]]);
+      }, { timeout: 5000 });
+      db.close();
+    }
+  }, 40_000);
+
   it('the DEGIRO transactions export imports idempotently', async () => {
     renderApp('/portfolio');
     await screen.findByTestId('screen-portfolio');
