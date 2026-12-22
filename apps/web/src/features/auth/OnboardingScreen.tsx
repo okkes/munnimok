@@ -85,7 +85,11 @@ export function OnboardingScreen() {
 
   const onUpload = async (file: File | undefined) => {
     if (!file) return;
-    setPicture(await downscaleImage(file));
+    try {
+      setPicture(await downscaleImage(file));
+    } catch {
+      // unreadable file — keep the current avatar
+    }
   };
 
   const { pick: pickPhoto, sheet: pictureSheet } = usePictureSource((file) => void onUpload(file), () => fileRef.current?.click());
