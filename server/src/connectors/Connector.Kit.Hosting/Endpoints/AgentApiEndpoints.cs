@@ -377,6 +377,7 @@ internal static class AgentApiEndpoints
     {
         var agent = http.RequireAgent();
         await RequireLeasedAsync(db, jobId, agent.Id, ct);
+        if (!await traces.WantsAsync(jobId, ct)) return ConnectorResults.Json(new TraceAckResponse { Entries = 0, Bytes = 0 });
 
         var max = options.Value.MaxTraceBytes;
         var raw = await ReadBoundedAsync(http.Request, max, ct);

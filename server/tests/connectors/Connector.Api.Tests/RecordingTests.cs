@@ -186,6 +186,18 @@ public sealed class RecordingTests(ShopApiFactory factory)
             Assert.Equal(0, (await posted.JsonAsync()).GetProperty("entries").GetInt32());
         }
 
+        // not even read: a post that is no recording at all is answered the same
+        using (var unread = new HttpRequestMessage(HttpMethod.Post, $"/agent/v1/jobs/{theirs.JobId}/trace")
+               {
+                   Content = new ByteArrayContent([0x1f, 0x8b, 0x00, 0x42]),
+               })
+        {
+            unread.Content.Headers.ContentEncoding.Add("gzip");
+            using var posted = await theirAgent.SendAsync(unread);
+            Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
+            Assert.Equal(0, (await posted.JsonAsync()).GetProperty("entries").GetInt32());
+        }
+
         using var nothing = await operatorClient.GetAsync($"/v1/admin/jobs/{theirs.JobId}/trace");
         Assert.Equal(HttpStatusCode.BadRequest, nothing.StatusCode);
 
