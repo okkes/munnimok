@@ -18,7 +18,9 @@
 // again, where no app reads them, and asks a route the server no longer has
 // v11 (#752): the app names its protocol on every request and the server's sync routes check it — a v10 client synced
 // when its own question got no answer, and an outdated one then skipped rows of kinds it did not know
-export const CLIENT_PROTOCOL = 11;
+// v12 (#795): a shop connection that was disconnected stays as an ended record with its receipts — a v11 client shows
+// it as connected and, where it still holds the sign-in, goes on importing
+export const CLIENT_PROTOCOL = 12;
 /** how every request names the build's protocol; the server answers a sync request without a current one 426 */
 export const PROTOCOL_HEADER = 'X-Munni-Protocol';
 /** the word of that 426 — and of the handshake's own verdict */

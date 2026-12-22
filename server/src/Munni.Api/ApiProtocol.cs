@@ -20,9 +20,9 @@ public static class ApiProtocol
     // one it went into, and an account takes its rows from one primary connection
     // v10: a receipt keeps the reader's answer per line, one for every space, asked a receipt at a time
     // v11 (#752): the app names its protocol on every request and the sync routes check it
-    public const int Version = 11;
-    /// <summary>oldest client protocol this server still speaks — v11: a v10
-    /// client names no protocol, and syncs when its own question to /health
-    /// got no answer: an outdated one then skips rows of kinds it does not know</summary>
-    public const int MinClient = 11;
+    // v12 (#795): a disconnected shop connection stays as an ended record with its receipts
+    public const int Version = 12;
+    /// <summary>oldest client protocol this server still speaks — v12: a v11 client shows an ended shop connection as
+    /// connected and, where it still holds the sign-in, goes on importing after the person disconnected it</summary>
+    public const int MinClient = 12;
 }
