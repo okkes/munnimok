@@ -1873,16 +1873,16 @@ describe('The person’s own receipts (#648)', () => {
       expect(screen.getByTestId('receipts-cleanup-off').getAttribute('aria-pressed')).toBe('true');
       fireEvent.click(screen.getByTestId('receipts-cleanup-certain'));
       await waitFor(() => expect(screen.getByTestId('receipts-cleanup-row').textContent).toContain('Delete it when the reading adds up'));
-      expect(localStorage.getItem('munni_receipt_photo_cleanup')).toBe('certain');
+      expect(localStorage.getItem(`munni_receipt_photo_cleanup:user:${USER_TEST_SUB}`)).toBe('certain');
 
       fireEvent.click(screen.getByTestId('receipts-cleanup-row'));
       fireEvent.click(await screen.findByTestId('receipts-cleanup-verified'));
       await waitFor(() => expect(screen.getByTestId('receipts-cleanup-row').textContent).toContain('Delete it once I use the reading'));
-      expect(localStorage.getItem('munni_receipt_photo_cleanup')).toBe('verified');
+      expect(localStorage.getItem(`munni_receipt_photo_cleanup:user:${USER_TEST_SUB}`)).toBe('verified');
       fireEvent.click(screen.getByTestId('receipts-cleanup-row'));
       fireEvent.click(await screen.findByTestId('receipts-cleanup-off'));
       await waitFor(() => expect(screen.getByTestId('receipts-cleanup-row').textContent).toContain('Keep the photo'));
-      expect(localStorage.getItem('munni_receipt_photo_cleanup')).toBeNull();
+      expect(localStorage.getItem(`munni_receipt_photo_cleanup:user:${USER_TEST_SUB}`)).toBeNull();
     } finally {
       caps.mockRestore();
     }
@@ -1917,6 +1917,8 @@ describe('The person’s own receipts (#648)', () => {
   it('after a clean sync the automatic pass looks every fetched receipt up, and has the reader read only what a shop handed over since the standing order', async () => {
     const api = await import('@/lib/api');
     const { setReceiptAiChoice, setReceiptAutoCategorise } = await import('@/features/shopping/receiptAi');
+    // the consent is the account's own: given while it is signed in
+    (await import('@/app/session')).useSession.getState().login({ kind: 'user', sub: USER_TEST_SUB });
     const { localToday } = await import('@/application/recurring');
     const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
     setReceiptAiChoice('yes');
@@ -1963,6 +1965,8 @@ describe('The person’s own receipts (#648)', () => {
   it('“categorise the receipts you have” asks the reader about the lines without an answer, one receipt per call, and says how many receipts got answers', async () => {
     const api = await import('@/lib/api');
     const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
+    // the consent is the account's own: given while it is signed in
+    (await import('@/app/session')).useSession.getState().login({ kind: 'user', sub: USER_TEST_SUB });
     const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
     setReceiptAiChoice('yes');
     await seedConnection('c-cat', { lastSyncAt: new Date().toISOString() });
@@ -1993,6 +1997,8 @@ describe('The person’s own receipts (#648)', () => {
   it('a fetched receipt of mine offers the reader’s categories for its lines; the lines then show them and the offer is gone', async () => {
     const api = await import('@/lib/api');
     const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
+    // the consent is the account's own: given while it is signed in
+    (await import('@/app/session')).useSession.getState().login({ kind: 'user', sub: USER_TEST_SUB });
     const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
     setReceiptAiChoice('yes');
     await seedConnection('c-door', { lastSyncAt: new Date().toISOString() });
@@ -2016,6 +2022,8 @@ describe('The person’s own receipts (#648)', () => {
   it('a scan of mine whose lines have no answer offers the same: its stored lines are asked, not the photo again', async () => {
     const api = await import('@/lib/api');
     const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
+    // the consent is the account's own: given while it is signed in
+    (await import('@/app/session')).useSession.getState().login({ kind: 'user', sub: USER_TEST_SUB });
     const { scansFeedId } = await import('@/domain/feedIds');
     const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
     setReceiptAiChoice('yes');
@@ -2037,6 +2045,8 @@ describe('The person’s own receipts (#648)', () => {
   it('the reader says it has done all it may: the receipt says to try later and keeps its lines as they were', async () => {
     const api = await import('@/lib/api');
     const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
+    // the consent is the account's own: given while it is signed in
+    (await import('@/app/session')).useSession.getState().login({ kind: 'user', sub: USER_TEST_SUB });
     const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
     setReceiptAiChoice('yes');
     await seedConnection('c-later', { lastSyncAt: new Date().toISOString() });
@@ -2056,6 +2066,8 @@ describe('The person’s own receipts (#648)', () => {
   it('a member who only reads another person’s shop receipts is not offered to categorise them', async () => {
     const api = await import('@/lib/api');
     const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
+    // the consent is the account's own: given while it is signed in
+    (await import('@/app/session')).useSession.getState().login({ kind: 'user', sub: USER_TEST_SUB });
     const { SPACE_ROLES_KEY } = await import('@/sync/spaceAccess');
     const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
     setReceiptAiChoice('yes');

@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, USER_TEST_SUB, renderApp, renderAppAsUser, renderWithData } from '@/test/harness';
+import { useSession } from '@/app/session';
 import type { SpaceTx } from '@/db/joined';
 import type { LineCat, ReceiptItem, ReceiptLinkRow, ReceiptRow } from '@/db/types';
 import type { ReceiptEntry } from '@/application/receiptLinks';
@@ -105,6 +106,8 @@ describe('Receipts (demo identity)', () => {
     sessionStorage.clear();
     indexedDB.deleteDatabase('munni_demo');
     indexedDB.deleteDatabase(USER_TEST_DB);
+    // the reader's consent belongs to whoever is signed in: set before the app starts, it is the demo's
+    useSession.setState({ identity: { kind: 'demo' } });
   });
 
   it('a photo attaches to the transaction and the delete two-tap removes it', async () => {

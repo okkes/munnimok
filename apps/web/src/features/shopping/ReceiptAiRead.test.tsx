@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/lib/api';
 import type { LineCat, ReceiptItem, ReceiptRow } from '@/db/types';
 import { shownReceipt } from '@/application/receiptLinks';
+import { useSession } from '@/app/session';
 import { lineMark } from '@/domain/receiptLineCats';
 import { renderWithData } from '@/test/harness';
 import { ReceiptAiRead } from './ReceiptAiRead';
@@ -36,6 +37,8 @@ describe('reading a receipt photo', () => {
     localStorage.clear();
     sessionStorage.clear();
     indexedDB.deleteDatabase('munni_demo');
+    // the consent belongs to whoever is signed in: the demo, as renderWithData starts it
+    useSession.setState({ identity: { kind: 'demo' } });
   });
   afterEach(() => {
     cleanup();
@@ -310,5 +313,44 @@ describe('reading a receipt photo', () => {
     fireEvent.click(all);
     expect(screen.getByText('Line 9')).toBeTruthy();
     expect(screen.queryByTestId('card-items-all')).toBeNull();
+  });
+
+  it('a consent is the person’s own: the next one on a shared device is asked again before any photo goes out', async () => {
+    const read = vi.spyOn(receiptAi, 'readReceiptPhotos').mockResolvedValue(reply({}));
+    useSession.getState().login({ kind: 'user', sub: 'ana' });
+    receiptAi.setReceiptAiChoice('yes');
+    receiptAi.setReceiptAutoRead(true);
+    receiptAi.setReceiptAutoCategorise(true, '2026-12-01');
+    expect(receiptAi.receiptAutoRead()).toBe(true);
+    useSession.getState().logout();
+    expect(Object.keys(localStorage).filter((key) => key.startsWith('munni_receipt_'))).toEqual([]);
+
+    useSession.getState().login({ kind: 'user', sub: 'ben' });
+    expect(receiptAi.receiptAiChoice()).toBeNull();
+    expect(receiptAi.receiptAutoRead()).toBe(false);
+    expect(receiptAi.receiptAutoCategoriseFrom()).toBeNull();
+    receiptAi.markFreshPhoto('r1');
+    expect(receiptAi.takeFreshPhoto('r1')).toBe(false);
+    useSession.getState().logout();
+
+    renderWithData(<ReceiptAiRead images={[PHOTO]} hasItems={false} onRead={vi.fn(async () => undefined)} />);
+    fireEvent.click(await screen.findByTestId('receipt-ai-read'));
+    expect((await screen.findByTestId('receipt-ai-ask')).textContent).toContain('Claude, by Anthropic');
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('an offline profile keeps its consent through the others who use the device', () => {
+    useSession.getState().login({ kind: 'offline', profileId: 'p1' });
+    receiptAi.setReceiptAiChoice('yes');
+    receiptAi.setReceiptPhotoCleanup('verified');
+    useSession.getState().logout();
+    useSession.getState().login({ kind: 'user', sub: 'ben' });
+    expect(receiptAi.receiptAiChoice()).toBeNull();
+    expect(receiptAi.receiptPhotoCleanup()).toBe('off');
+    useSession.getState().logout();
+    useSession.getState().login({ kind: 'offline', profileId: 'p1' });
+    expect(receiptAi.receiptAiChoice()).toBe('yes');
+    expect(receiptAi.receiptPhotoCleanup()).toBe('verified');
+    useSession.getState().logout();
   });
 });

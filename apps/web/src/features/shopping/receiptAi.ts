@@ -3,8 +3,10 @@ import type { LinesReply } from '@/application/receiptCategorise';
 import type { LineCat, ReceiptItem } from '@/db/types';
 import { NO_CATALOG, answeredLineCat } from '@/domain/receiptLineCats';
 import type { LineSaid } from '@/domain/receiptLineCats';
+import { useSession } from '@/app/session';
 import { apiFetch } from '@/lib/api';
 import { settingChanged } from '@/lib/settingsBus';
+import { readOwned, writeOwned } from './receiptConsent';
 
 /** one line as the API hands it back: checked there, in whole cents; the answer is a key of munni's own list */
 export interface ReadLine extends LineSaid {
@@ -81,52 +83,39 @@ export async function askLines(spaceId: string, receiptId: string, lines: readon
   return (await res.json()) as LinesReply;
 }
 
-// #700: the consent and the three standing orders below follow the account (application/accountSettings)
+// #700: the consent and the three standing orders below follow the account (application/accountSettings) and are kept
+// per person on the device (receiptConsent): whoever is signed in now
+const own = (name: Parameters<typeof readOwned>[0]): string | null => readOwned(name, useSession.getState().identity);
+const setOwn = (name: Parameters<typeof readOwned>[0], value: string | null): void => writeOwned(name, useSession.getState().identity, value);
+
 const CONSENT_KEY = 'munni_receipt_ai';
 
 /** 'yes' once agreed, 'no' once switched off, null before either; a one-time notice names the provider */
 export function receiptAiChoice(): 'yes' | 'no' | null {
-  try {
-    const value = localStorage.getItem(CONSENT_KEY);
-    return value === 'yes' || value === 'no' ? value : null;
-  } catch {
-    return null;
-  }
+  const value = own(CONSENT_KEY);
+  return value === 'yes' || value === 'no' ? value : null;
 }
 
 export function setReceiptAiChoice(choice: 'yes' | 'no'): void {
-  try {
-    localStorage.setItem(CONSENT_KEY, choice);
-    // "no" ends the standing orders too: nothing is sent on its own after it
-    if (choice === 'no') {
-      localStorage.removeItem(AUTO_READ_KEY);
-      localStorage.removeItem(AUTO_CATEGORISE_KEY);
-    }
-    settingChanged();
-  } catch {
-    // a private window keeps nothing: the notice simply comes again
+  setOwn(CONSENT_KEY, choice);
+  // "no" ends the standing orders too: nothing is sent on its own after it
+  if (choice === 'no') {
+    setOwn(AUTO_READ_KEY, null);
+    setOwn(AUTO_CATEGORISE_KEY, null);
   }
+  settingChanged();
 }
 
 const AUTO_READ_KEY = 'munni_receipt_auto_read';
 
 /** #648: a photo is read as soon as it is taken, without the button; only ever on with the consent given */
 export function receiptAutoRead(): boolean {
-  try {
-    return localStorage.getItem(AUTO_READ_KEY) === 'yes' && receiptAiChoice() === 'yes';
-  } catch {
-    return false;
-  }
+  return own(AUTO_READ_KEY) === 'yes' && receiptAiChoice() === 'yes';
 }
 
 export function setReceiptAutoRead(on: boolean): void {
-  try {
-    if (on) localStorage.setItem(AUTO_READ_KEY, 'yes');
-    else localStorage.removeItem(AUTO_READ_KEY);
-    settingChanged();
-  } catch {
-    // a private window keeps nothing: the photo then waits for the button
-  }
+  setOwn(AUTO_READ_KEY, on ? 'yes' : null);
+  settingChanged();
 }
 
 const AUTO_CATEGORISE_KEY = 'munni_receipt_auto_categorise';
@@ -134,22 +123,13 @@ const AUTO_CATEGORISE_KEY = 'munni_receipt_auto_categorise';
 /** #648: the day (yyyy-mm-dd) from which a shop's new receipts have their lines categorised by themselves; null = off.
  *  Receipts from before that day wait for the button: a first switch-on must not send a whole history */
 export function receiptAutoCategoriseFrom(): string | null {
-  try {
-    const since = localStorage.getItem(AUTO_CATEGORISE_KEY);
-    return since && receiptAiChoice() === 'yes' ? since : null;
-  } catch {
-    return null;
-  }
+  const since = own(AUTO_CATEGORISE_KEY);
+  return since && receiptAiChoice() === 'yes' ? since : null;
 }
 
 export function setReceiptAutoCategorise(on: boolean, today: string): void {
-  try {
-    if (on) localStorage.setItem(AUTO_CATEGORISE_KEY, today);
-    else localStorage.removeItem(AUTO_CATEGORISE_KEY);
-    settingChanged();
-  } catch {
-    // a private window keeps nothing: the receipts then wait for the button
-  }
+  setOwn(AUTO_CATEGORISE_KEY, on ? today : null);
+  settingChanged();
 }
 
 const PHOTO_CLEANUP_KEY = 'munni_receipt_photo_cleanup';
@@ -159,22 +139,13 @@ const PHOTO_CLEANUP_KEY = 'munni_receipt_photo_cleanup';
 export type PhotoCleanup = 'off' | 'verified' | 'certain';
 
 export function receiptPhotoCleanup(): PhotoCleanup {
-  try {
-    const value = localStorage.getItem(PHOTO_CLEANUP_KEY);
-    return value === 'verified' || value === 'certain' ? value : 'off';
-  } catch {
-    return 'off';
-  }
+  const value = own(PHOTO_CLEANUP_KEY);
+  return value === 'verified' || value === 'certain' ? value : 'off';
 }
 
 export function setReceiptPhotoCleanup(mode: PhotoCleanup): void {
-  try {
-    if (mode === 'off') localStorage.removeItem(PHOTO_CLEANUP_KEY);
-    else localStorage.setItem(PHOTO_CLEANUP_KEY, mode);
-    settingChanged();
-  } catch {
-    // a private window keeps nothing: the photos then stay
-  }
+  setOwn(PHOTO_CLEANUP_KEY, mode === 'off' ? null : mode);
+  settingChanged();
 }
 
 /** a reading the photo may go on by itself: every line counted, and they make the total the receipt prints */

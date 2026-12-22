@@ -4,6 +4,7 @@ import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { renderApp } from '@/test/harness';
+import { useSession } from '@/app/session';
 import { DEMO_SPACE_ID } from '@/db/seed';
 import { HlcClock } from '@/sync/hlc';
 import { Repo } from '@/db/repo';
@@ -1758,6 +1759,8 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     localStorage.clear();
     sessionStorage.clear();
     indexedDB.deleteDatabase('munni_demo');
+    // the photo setting belongs to whoever is signed in: set before the app starts, it is the demo's
+    useSession.setState({ identity: { kind: 'demo' } });
   });
 
   async function seedShopsAndCard() {

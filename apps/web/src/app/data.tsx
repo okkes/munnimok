@@ -33,6 +33,7 @@ import { StoreTroubleScreen } from './StoreTroubleScreen';
 import { clearStaleLogtoState } from '@/lib/authState';
 import { clearQueryCache } from '@/db/useQuery';
 import { forgetNavCache } from '@/features/navigation/navCache';
+import { forgetReceiptSettings } from '@/features/shopping/receiptConsent';
 import { adoptedStoreKeys } from '@/features/auth/offlineProfiles';
 import { markDeviceDisconnected } from '@/features/auth/deviceDisconnected';
 import { watchDeviceStanding } from './deviceStanding';
@@ -801,4 +802,5 @@ export async function destroyIdentityData(identity: Identity): Promise<void> {
     // storage may be unavailable mid-wipe; the stale key is harmless
   }
   forgetNavCache(identityKey(identity));
+  forgetReceiptSettings(identity);
 }

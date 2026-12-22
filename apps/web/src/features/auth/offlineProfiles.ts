@@ -1,5 +1,6 @@
 import { v7 as uuidv7 } from 'uuid';
 import { forgetNavCache } from '@/features/navigation/navCache';
+import { forgetReceiptSettings } from '@/features/shopping/receiptConsent';
 
 /** fully local: no network, no sync; signing out keeps the profile and its data, only explicit deletion removes anything */
 export interface OfflineProfile {
@@ -75,5 +76,6 @@ export async function deleteOfflineProfile(id: string): Promise<void> {
   await destroyStorage(identityDbName(key)).catch(() => undefined);
   localStorage.removeItem(`munni_lock_${key}`);
   forgetNavCache(key);
+  forgetReceiptSettings({ kind: 'offline', profileId: id });
   localStorage.setItem(KEY, JSON.stringify(listOfflineProfiles().filter((p) => p.id !== id)));
 }

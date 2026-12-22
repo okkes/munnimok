@@ -3,6 +3,7 @@ import { useData } from '@/app/data';
 import { readSessionIdentity } from '@/app/session';
 import type { StorageBackend } from '@/db/backend';
 import { TIPS_DISABLED_KEY } from '@/features/help/tipsPref';
+import { RECEIPT_SETTINGS, accountSettingsStateKey, readOwned, writeOwned } from '@/features/shopping/receiptConsent';
 import { apiFetch } from '@/lib/api';
 import { resendPendingProfile } from '@/application/profileSync';
 import { onSettingChanged, onSettingsArrived, settingsArrived } from '@/lib/settingsBus';
@@ -16,9 +17,9 @@ type Meta = Pick<StorageBackend, 'metaGet' | 'metaPut'>;
 interface Setting {
   /** the name the account knows it by */
   key: string;
-  /** null = the default */
-  read: (store: Meta) => Promise<string | null>;
-  write: (store: Meta, value: string | null) => Promise<void>;
+  /** null = the default; `sub` is the account whose own copy is meant */
+  read: (store: Meta, sub: string) => Promise<string | null>;
+  write: (store: Meta, value: string | null, sub: string) => Promise<void>;
 }
 
 const stored = (key: string, name: string): Setting => ({
@@ -40,15 +41,19 @@ const stored = (key: string, name: string): Setting => ({
   },
 });
 
+/** the receipt reader's consent and standing orders: the account's own copy on the device, never one for everybody */
+const owned = ({ key, name }: (typeof RECEIPT_SETTINGS)[number]): Setting => ({
+  key,
+  read: async (_store, sub) => readOwned(name, { kind: 'user', sub }),
+  write: async (_store, value, sub) => writeOwned(name, { kind: 'user', sub }, value),
+});
+
 export const ACCOUNT_SETTINGS: readonly Setting[] = [
   stored('lang', 'munni_lang'),
   stored('theme', 'munni_theme'),
   stored('weekStart', 'munni_week_start'),
   stored('hideSensitive', 'munni_hide_sensitive'),
-  stored('receiptAi', 'munni_receipt_ai'),
-  stored('receiptAutoRead', 'munni_receipt_auto_read'),
-  stored('receiptAutoCategorise', 'munni_receipt_auto_categorise'),
-  stored('receiptPhotoCleanup', 'munni_receipt_photo_cleanup'),
+  ...RECEIPT_SETTINGS.map(owned),
   {
     key: 'tipsOff',
     read: async (store) => ((await store.metaGet(TIPS_DISABLED_KEY))?.value ? '1' : null),
@@ -72,7 +77,7 @@ interface SyncState {
   adopted: boolean;
 }
 
-const stateKey = (sub: string): string => `munni_account_settings:${sub}`;
+const stateKey = accountSettingsStateKey;
 
 function readState(sub: string): SyncState {
   try {
@@ -93,9 +98,9 @@ function writeState(sub: string, state: SyncState): void {
 }
 
 /** stamps what changed on this device since the last look */
-async function noteChanges(store: Meta, state: SyncState, now: string): Promise<void> {
+async function noteChanges(store: Meta, sub: string, state: SyncState, now: string): Promise<void> {
   for (const setting of ACCOUNT_SETTINGS) {
-    const value = await setting.read(store);
+    const value = await setting.read(store, sub);
     const seen = setting.key in state.known;
     if (seen && state.known[setting.key] !== value) {
       state.at[setting.key] = now;
@@ -120,7 +125,7 @@ const later = (a: string, b: string | undefined): boolean => b === undefined || 
 
 /** the account's answer against this device: a newer choice is written here; a choice of this device the account does
  *  not hold (two devices saved in the same instant) goes out again. Says whether a setting changed here */
-async function reconcile(store: Meta, state: SyncState, held: Record<string, Entry>): Promise<boolean> {
+async function reconcile(store: Meta, sub: string, state: SyncState, held: Record<string, Entry>): Promise<boolean> {
   let arrived = false;
   for (const setting of ACCOUNT_SETTINGS) {
     const { key } = setting;
@@ -129,7 +134,7 @@ async function reconcile(store: Meta, state: SyncState, held: Record<string, Ent
     const mine = state.at[key];
     if (entry && later(entry.at, mine)) {
       if (state.known[key] !== entry.value) {
-        await setting.write(store, entry.value);
+        await setting.write(store, entry.value, sub);
         arrived = true;
       }
       state.known[key] = entry.value;
@@ -151,10 +156,10 @@ async function answerOf(res: Response | null): Promise<Record<string, Entry> | n
 
 /** the first meeting of a device and the account: what the account holds wins, what only this device chose is offered
  *  to it. Says whether a setting changed here; null when the account could not be reached */
-async function meetAccount(store: Meta, state: SyncState, now: () => Date): Promise<boolean | null> {
+async function meetAccount(store: Meta, sub: string, state: SyncState, now: () => Date): Promise<boolean | null> {
   const held = await answerOf(await request());
   if (!held) return null;
-  const arrived = await reconcile(store, state, held);
+  const arrived = await reconcile(store, sub, state, held);
   for (const setting of ACCOUNT_SETTINGS) {
     if (held[setting.key] || state.known[setting.key] === null || state.pending.includes(setting.key)) continue;
     state.at[setting.key] = now().toISOString();
@@ -167,10 +172,10 @@ async function meetAccount(store: Meta, state: SyncState, now: () => Date): Prom
 /** one round with the account; false when it could not be reached (the pending choices go out next time) */
 export async function syncAccountSettings(store: Meta, sub: string, now: () => Date = () => new Date()): Promise<boolean> {
   const state = readState(sub);
-  await noteChanges(store, state, now().toISOString());
+  await noteChanges(store, sub, state, now().toISOString());
   let arrived = false;
   if (!state.adopted) {
-    const met = await meetAccount(store, state, now);
+    const met = await meetAccount(store, sub, state, now);
     if (met === null) {
       writeState(sub, state);
       return false;
@@ -185,13 +190,13 @@ export async function syncAccountSettings(store: Meta, sub: string, now: () => D
     return false;
   }
   // a setting changed again while the request was out stays pending
-  await noteChanges(store, state, now().toISOString());
+  await noteChanges(store, sub, state, now().toISOString());
   state.pending = state.pending.filter((key) => !(key in sent) || state.known[key] !== sent[key].value);
   // the account took the choice: its moment is the one to compare by (a clock running ahead was held to the server's)
   for (const key of Object.keys(sent)) {
     if (!state.pending.includes(key) && held[key]?.value === sent[key].value) state.at[key] = held[key].at;
   }
-  arrived = (await reconcile(store, state, held)) || arrived;
+  arrived = (await reconcile(store, sub, state, held)) || arrived;
   writeState(sub, state);
   if (arrived) settingsArrived();
   return true;

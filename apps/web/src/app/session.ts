@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { adoptedStoreKeys, getOfflineProfile } from '@/features/auth/offlineProfiles';
+import { forgetReceiptSettings } from '@/features/shopping/receiptConsent';
 
 /** demo and offline identities never touch the network; user identities sync through the API (Logto, or test auth in e2e) */
 export type Identity =
@@ -69,13 +70,16 @@ interface SessionState {
   logout: () => void;
 }
 
-export const useSession = create<SessionState>((set) => ({
+export const useSession = create<SessionState>((set, get) => ({
   identity: readSessionIdentity(),
   login: (identity) => {
     localStorage.setItem(SS_KEY, JSON.stringify(identity));
     set({ identity });
   },
   logout: () => {
+    // the next person on the device must not find this account's consent to the receipt reader
+    const leaving = get().identity;
+    if (leaving?.kind === 'user') forgetReceiptSettings(leaving);
     localStorage.removeItem(SS_KEY);
     set({ identity: null });
   },
