@@ -53,6 +53,16 @@ describe('a reserved charge hands its story to the booked row (#533)', () => {
     expect(await carryReservedOpinions(store, repo)).toBe(0);
   });
 
+  it('a reserved payment that was only added to a shared split hands that to its booking', async () => {
+    await feedRow('hold', '2026-10-13', -4_200, 'Pizza place', true);
+    await opinion('hold', { splitRef: { splitId: 'split1', name: 'Dinner' } });
+    await feedRow('booked', '2026-10-14', -4_200, 'Pizza place');
+    await repo.remove('transaction', FEED, 'hold');
+
+    expect(await carryReservedOpinions(store, repo)).toBe(1);
+    expect((await metaOf('booked'))?.splitRef).toEqual({ splitId: 'split1', name: 'Dinner' });
+  });
+
   it('what pointed at the hold points at the booked row — the other leg and a receipt', async () => {
     await feedRow('hold', '2026-10-06', -1300, 'PAY.nl*X TU DELFT', true);
     await opinion('hold', { catId: 'restaurants', transferPeerId: 'leg' });

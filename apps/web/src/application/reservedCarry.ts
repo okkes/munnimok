@@ -3,12 +3,11 @@ import type { Repo } from '@/db/repo';
 import { isShownRow, spaceAccountLinks, visibleTransactions } from '@/db/joined';
 import type { SpaceTx } from '@/db/joined';
 import type { TransactionRow, TxMetaRow } from '@/db/types';
-import { UNCATEGORIZED_ID } from '@/domain/categories';
 import { TWIN_DAYS_AFTER, TWIN_DAYS_BEFORE, pairReservedWithBooked } from '@/domain/reservedTwin';
 import { cursorKey } from '@/sync/drain';
 import { decodeHlc } from '@/sync/hlc';
 import { DELETED_FIELD } from '@/sync/merge';
-import { carry, repointEntries, repointReceiptLinks, retireLegs } from './rowCarry';
+import { carry, personsKeys, repointEntries, repointReceiptLinks, retireLegs } from './rowCarry';
 
 // #533: what a person set on a reserved charge follows to its booked twin (domain/reservedTwin pairs them)
 // the twin keeps waiting in the review (the booked amount may differ); rows that pointed at the hold point at the twin
@@ -21,17 +20,7 @@ export const GIVE_UP_MS = TWIN_DAYS_AFTER * DAY_MS;
 const REACH_MS = (TWIN_DAYS_BEFORE + TWIN_DAYS_AFTER) * DAY_MS;
 const FINGERPRINT_KEY = 'reservedCarryFingerprint';
 
-const holdsOpinion = (meta: TxMetaRow): boolean =>
-  (!!meta.catId && meta.catId !== UNCATEGORIZED_ID) ||
-  !!meta.cats?.length ||
-  !!meta.splits?.length ||
-  !!meta.notes ||
-  !!meta.titleOverride ||
-  !!meta.eventId ||
-  !!meta.recurringId ||
-  !!meta.linkedAccountId ||
-  !!meta.reimbursements?.length ||
-  !!meta.transferPeerId;
+const holdsOpinion = (meta: TxMetaRow): boolean => personsKeys(meta, meta.txId).size > 0;
 
 export const tombstoneMs = (row: TransactionRow): number => {
   const stamp = row.fieldVersions[DELETED_FIELD];
