@@ -68,15 +68,16 @@ public sealed class AgentListingTests(ShopApiFactory factory)
         var db = scope.ServiceProvider.GetRequiredService<ConnectorDbContext>();
         await using var undo = await db.Database.BeginTransactionAsync();
 
-        db.Agents.Add(Beating(AgentClass.Byo, now));
-        db.Agents.Add(Beating(AgentClass.Pooled, now.AddMinutes(-5)));
-        db.Agents.Add(Beating(AgentClass.Pooled, now, revoked: true));
+        // a person's machine declaring itself pooled is still theirs: the class is the agent's own word
+        db.Agents.Add(Beating(AgentClass.Pooled, now, owner: "u_listing_someone"));
+        db.Agents.Add(Beating(AgentClass.Pooled, now.AddMinutes(-5), owner: ConnectorOptions.FleetSubject));
+        db.Agents.Add(Beating(AgentClass.Pooled, now, owner: ConnectorOptions.FleetSubject, revoked: true));
         await db.SaveChangesAsync();
-        Assert.False(await FleetReadiness.OnlineAsync(db, now));
+        Assert.False(await FleetReadiness.OnlineAsync(db, Fleet, now));
 
-        db.Agents.Add(Beating(AgentClass.Pooled, now.AddSeconds(-20)));
+        db.Agents.Add(Beating(AgentClass.Byo, now.AddSeconds(-20), owner: ConnectorOptions.FleetSubject));
         await db.SaveChangesAsync();
-        Assert.True(await FleetReadiness.OnlineAsync(db, now));
+        Assert.True(await FleetReadiness.OnlineAsync(db, Fleet, now));
     }
 
     [Fact]
@@ -98,7 +99,7 @@ public sealed class AgentListingTests(ShopApiFactory factory)
         await using var nowhere = new ServiceCollection()
             .AddDbContext<ConnectorDbContext>(o => o.UseSqlite("Data Source=/no/such/folder/connector.db;Mode=ReadOnly"))
             .BuildServiceProvider();
-        var readiness = new FleetReadiness(nowhere.GetRequiredService<IServiceScopeFactory>());
+        var readiness = new FleetReadiness(nowhere.GetRequiredService<IServiceScopeFactory>(), Microsoft.Extensions.Options.Options.Create(new ConnectorOptions()));
 
         Assert.Null(await readiness.AskAsync(DateTimeOffset.UtcNow, CancellationToken.None));
     }
@@ -149,11 +150,14 @@ public sealed class AgentListingTests(ShopApiFactory factory)
     private static JsonElement Row(JsonElement agents, string id) =>
         agents.EnumerateArray().Single(a => a.Text("id") == id);
 
-    private static AgentRow Beating(AgentClass kind, DateTimeOffset lastBeat, bool revoked = false)
+    private static readonly string[] Fleet = [ConnectorOptions.FleetSubject];
+
+    private static AgentRow Beating(AgentClass kind, DateTimeOffset lastBeat, string owner, bool revoked = false)
     {
         var agent = Agent(lastBeat, revoked);
         agent.Id = "agt_" + Guid.NewGuid().ToString("N");
         agent.Class = kind;
+        agent.OwnerSubject = owner;
         agent.TokenHash = agent.Id;
         return agent;
     }
