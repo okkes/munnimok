@@ -11,10 +11,16 @@ export interface ManualOpening {
   id: string;
   openingCents: number;
   openingDate?: string;
+  /** the account's currency: a row in another one is no part of its balance. Without it every row counts */
+  currency?: string;
 }
 
 export type BalanceRow = Pick<TransactionRow, 'id' | 'accountId' | 'date' | 'amountCents' | 'deleted'> &
-  Partial<Pick<TransactionRow, 'replacedBy' | 'linkedAccountId' | 'transferPeerId' | 'splits' | 'adjustment' | 'loanCounted'>>;
+  Partial<Pick<TransactionRow, 'replacedBy' | 'linkedAccountId' | 'transferPeerId' | 'splits' | 'adjustment' | 'loanCounted' | 'currency'>>;
+
+/** a row in the account's currency, or one that states none: amounts of two currencies are never added as one */
+export const inAccountCurrency = (account: { currency?: string | null }, row: { currency?: string | null }): boolean =>
+  !account.currency || !row.currency || row.currency === account.currency;
 
 // a row on the opening day counts: a correction typed on the day the account was made is dated that day too. A row
 // counted in by hand (a loan payment from before the known balance) counts whatever its date.
@@ -25,8 +31,9 @@ const counts = (account: Pick<ManualOpening, 'id' | 'openingDate'>, row: Balance
   row.accountId === account.id &&
   (row.loanCounted === 1 || !account.openingDate || row.date >= account.openingDate);
 
-const countedCents = (account: Pick<ManualOpening, 'id' | 'openingDate'>, rows: readonly BalanceRow[]): number =>
-  rows.reduce((sum, row) => (counts(account, row) ? sum + knownCents(row.amountCents) : sum), 0);
+// the move to an opening passes no currency, so it counts every row exactly as the server's fold does
+const countedCents = (account: Pick<ManualOpening, 'id' | 'openingDate' | 'currency'>, rows: readonly BalanceRow[]): number =>
+  rows.reduce((sum, row) => (counts(account, row) && inAccountCurrency(account, row) ? sum + knownCents(row.amountCents) : sum), 0);
 
 /** the balance of a hand-kept account; `rows` may hold any account's rows */
 export function manualBalanceCents(account: ManualOpening, rows: readonly BalanceRow[]): number {
@@ -53,7 +60,7 @@ export function newestCorrectionDay(account: Pick<ManualOpening, 'id' | 'opening
 /** the opening under which the account's rows add up to the balance it shows today, so a move to this model changes no
  *  balance anybody sees */
 export function openingToKeep(
-  account: Pick<ManualOpening, 'id' | 'openingDate'>,
+  account: Pick<ManualOpening, 'id' | 'openingDate' | 'currency'>,
   rows: readonly BalanceRow[],
   balanceCents: number | undefined,
 ): number {
@@ -103,11 +110,19 @@ export function openingMove(account: StoredManual, liability: boolean, rows: rea
   };
 }
 
-type ShownAccount = { id: string; source: string; balanceCents: number; openingCents?: number | null; openingDate?: string | null };
+type ShownAccount = {
+  id: string;
+  source: string;
+  balanceCents: number;
+  openingCents?: number | null;
+  openingDate?: string | null;
+  currency?: string;
+};
 
 /** what an account holds: a hand-kept one its opening plus its own rows, one the move has not reached yet its stored
  *  total; any other account's balance is its source's */
 export function shownBalanceCents(account: ShownAccount, rows: readonly BalanceRow[]): number {
   if (account.source !== 'manual' || account.openingCents === undefined || account.openingCents === null) return account.balanceCents;
-  return manualBalanceCents({ id: account.id, openingCents: account.openingCents, openingDate: account.openingDate ?? undefined }, rows);
+  const { id, openingCents, currency } = account;
+  return manualBalanceCents({ id, openingCents, openingDate: account.openingDate ?? undefined, currency }, rows);
 }

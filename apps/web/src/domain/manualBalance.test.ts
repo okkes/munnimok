@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { manualBalanceAt, manualBalanceCents, newestCorrectionDay, openingMove, openingToKeep } from './manualBalance';
+import { manualBalanceAt, manualBalanceCents, newestCorrectionDay, openingMove, openingToKeep, shownBalanceCents } from './manualBalance';
 import type { BalanceRow, ManualOpening } from './manualBalance';
 
 const wallet: ManualOpening = { id: 'wallet', openingCents: 10_000, openingDate: '2026-06-10' };
@@ -53,6 +53,37 @@ describe('manualBalanceCents', () => {
 
   it('counts an adjustment row like any other row', () => {
     expect(manualBalanceCents(wallet, [row({ amountCents: 2_500, adjustment: 1 })])).toBe(12_500);
+  });
+});
+
+describe.each([
+  ['JPY', 'EUR'],
+  ['EUR', 'JPY'],
+  ['KWD', 'EUR'],
+])('a %s account holding a row in %s', (currency, other) => {
+  const account: ManualOpening = { ...wallet, currency };
+  const rows = [row({ amountCents: -1_000, currency }), row({ amountCents: -500, currency: other }), row({ amountCents: -200 })];
+
+  it('adds its own currency’s rows and rows without one, never the other currency’s', () => {
+    expect(manualBalanceCents(account, rows)).toBe(10_000 - 1_000 - 200);
+    expect(manualBalanceAt(account, rows, '2026-06-30')).toBe(10_000 - 1_000 - 200);
+    expect(shownBalanceCents({ id: 'wallet', source: 'manual', currency, balanceCents: 0, openingCents: 10_000, openingDate: '2026-06-10' }, rows)).toBe(8_800);
+  });
+
+  it('an opening found for it adds up to the balance with the same rows', () => {
+    const opening = openingToKeep(account, rows, 5_000);
+    expect(manualBalanceCents({ ...account, openingCents: opening }, rows)).toBe(5_000);
+  });
+
+  it('the move to an opening counts every row, as the server’s does', () => {
+    const move = openingMove({ id: 'wallet', balanceCents: 5_000, balanceAsOf: '2026-06-10' }, false, rows);
+    expect(move.fields.openingCents).toBe(5_000 + 1_000 + 500 + 200);
+  });
+});
+
+describe('an account without a currency', () => {
+  it('adds every row, whatever currency it is in', () => {
+    expect(manualBalanceCents(wallet, [row({ amountCents: -1_000, currency: 'EUR' }), row({ amountCents: -500, currency: 'JPY' })])).toBe(8_500);
   });
 });
 
