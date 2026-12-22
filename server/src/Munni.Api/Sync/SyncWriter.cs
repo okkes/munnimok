@@ -123,6 +123,23 @@ public static class ServerHlc
     public static string Encode(long wallMs, int counter) =>
         $"{ToBase36(wallMs).PadLeft(9, '0')}-{ToBase36(counter).PadLeft(4, '0')}-{DeviceId}";
 
+    /// <paramref name="stamp"/>, moved past every stamp in <paramref name="held"/> when it does not outrank them yet:
+    /// two writes of one field inside the same millisecond tie, and a tie keeps the older value
+    public static string After(string stamp, IEnumerable<string?> held)
+    {
+        var top = held.OfType<string>().Select(h => h.TrimEnd('~')).Max(StringComparer.Ordinal);
+        if (top is null || string.CompareOrdinal(stamp, top) > 0) return stamp;
+        var parts = top.Split('-');
+        return Encode(FromBase36(parts[0]), (int)FromBase36(parts[1]) + 1);
+    }
+
+    private static long FromBase36(string text)
+    {
+        long value = 0;
+        foreach (var c in text) value = value * 36 + (char.IsDigit(c) ? c - '0' : c - 'a' + 10);
+        return value;
+    }
+
     private static string ToBase36(long value)
     {
         const string chars = "0123456789abcdefghijklmnopqrstuvwxyz";

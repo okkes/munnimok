@@ -5,6 +5,26 @@ namespace Munni.Api.Tests;
 
 public class LwwMergeTests
 {
+    [Fact]
+    public void A_server_stamp_made_in_the_same_millisecond_passes_the_one_it_replaces()
+    {
+        var held = ServerHlc.Encode(1_000, 3);
+
+        var later = ServerHlc.After(ServerHlc.Encode(1_000, 0), [held, null, ServerHlc.Encode(900, 9)]);
+
+        Assert.True(string.CompareOrdinal(later, held) > 0);
+        Assert.True(string.CompareOrdinal(later, held + "~") > 0);
+    }
+
+    [Fact]
+    public void A_server_stamp_already_later_than_what_it_replaces_is_kept()
+    {
+        var stamp = ServerHlc.Encode(2_000, 0);
+
+        Assert.Equal(stamp, ServerHlc.After(stamp, [ServerHlc.Encode(1_000, 7), null]));
+        Assert.Equal(stamp, ServerHlc.After(stamp, []));
+    }
+
     private static JsonElement J(string s) => JsonSerializer.SerializeToElement(s);
 
     private static string Hlc(long wallMs, string device = "a", int counter = 0) =>

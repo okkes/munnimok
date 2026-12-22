@@ -1035,7 +1035,8 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             if (fields.Count == 0) continue;
             // the row's stamps take part: a value returning to an earlier one is a new event, not a repeat of the first
             var seed = $"conn:{op.EntityId}:{Fingerprint(fields)}:{Fingerprint(versions)}";
-            changed.Add(op with { OpId = ImportIds.OpId(seed), Fields = fields });
+            var stamp = ServerHlc.After(op.Hlc, fields.Keys.Select(versions.GetValueOrDefault));
+            changed.Add(op with { OpId = ImportIds.OpId(seed), Fields = fields, Hlc = stamp });
         }
         return changed;
     }
