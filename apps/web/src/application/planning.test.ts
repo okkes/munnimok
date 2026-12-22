@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
@@ -31,6 +31,29 @@ describe('planning ops (#128)', () => {
   const stores: DexieBackend[] = [];
   afterEach(async () => {
     for (const s of stores.splice(0)) await s.destroy();
+  });
+
+  it('making the sandbox the plan stands or falls whole: a write failing half-way leaves the plan, the sandbox and the queue as they were', async () => {
+    const { store } = await fixture();
+    stores.push(store);
+    const repo = new Repo(store, new HlcClock('ops-queued'), { trackOutbox: true });
+    const ops = buildOps(store, repo, SPACE, TODAY);
+    await ops.startPlan(MARCH, { kind: 'empty' });
+    const rent = await ops.addMirrored(march, 'recurring', { id: 'rent', name: 'Rent' });
+    await ops.createSandbox();
+    const before = await modelOf(store);
+    const queued = (await store.outboxAll()).length;
+
+    const failing = vi.spyOn(Repo.prototype, 'remove').mockImplementation(async (entity) => {
+      if (entity === 'plan') throw new Error('storage full');
+    });
+    await expect(ops.finalizeSandbox()).rejects.toThrow('storage full');
+    failing.mockRestore();
+    const after = await modelOf(store);
+    expect(after.sandbox?.id).toBe(before.sandbox!.id);
+    expect(after.subjectsOf(after.plan!).map((row) => row.id)).toEqual([rent]);
+    expect(after.subjectsOf(after.sandbox!).map((row) => row.id)).toEqual(before.subjectsOf(before.sandbox!).map((row) => row.id));
+    expect((await store.outboxAll()).length).toBe(queued);
   });
 
   it('a mirrored subject removed by Start over and added again starts clean: not skipped, nothing funded (user 2026-10-09)', async () => {

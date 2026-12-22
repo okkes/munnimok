@@ -207,9 +207,32 @@ export function usePlanningOps(): PlanningOps {
   return useMemo(() => buildOps(store, repo, spaceId), [store, repo, spaceId]);
 }
 
+type Act = (kind: string, detail?: string, figures?: ActivityFigures) => void;
+
 export function buildOps(store: StorageBackend, repo: Repo, spaceId: string, today?: string): PlanningOps {
+  const act: Act = (kind, detail, figures) => void logActivity(store, repo, spaceId, kind, detail, figures);
+  // a command that swaps or drops a plan's subjects is one set: cut short, the plan and its sandbox stay as they were.
+  // Its history line follows once the set landed
+  const inOneSet =
+    <A extends unknown[], R>(pick: (inner: PlanningOps) => (...args: A) => Promise<R>) =>
+    async (...args: A): Promise<R> => {
+      const lines: Parameters<Act>[] = [];
+      const result = await repo.atomic((tx) => pick(opsOn(tx.store, tx, spaceId, today, (...line) => lines.push(line)))(...args));
+      for (const line of lines) act(...line);
+      return result;
+    };
+  return {
+    ...opsOn(store, repo, spaceId, today, act),
+    createSandbox: inOneSet((inner) => inner.createSandbox),
+    resetSandbox: inOneSet((inner) => inner.resetSandbox),
+    finalizeSandbox: inOneSet((inner) => inner.finalizeSandbox),
+    deleteSandbox: inOneSet((inner) => inner.deleteSandbox),
+    deleteBlueprint: inOneSet((inner) => inner.deleteBlueprint),
+  };
+}
+
+function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string | undefined, act: Act): PlanningOps {
   const fresh = async (): Promise<PlanningModel> => buildPlanning(await loadPlanningData(store, spaceId), today);
-  const act = (kind: string, detail?: string, figures?: ActivityFigures) => void logActivity(store, repo, spaceId, kind, detail, figures);
   const nameOf = async (subjectId: string): Promise<string | undefined> => (await store.get('planSubject', subjectId))?.name;
   const write = (id: string, fields: Partial<SubjectFields>) => repo.upsert('planSubject', spaceId, id, fields);
 
