@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { localAwareFetch } from './insecure-fetch.mjs';
+import { setEnvSecret } from './secrets.mjs';
 import { loadStack } from './stack.mjs';
 
 // every environment runs its own Logto, reached through the machine credential its first deploy seeded
@@ -381,8 +382,8 @@ export function writeBackConnector(stack, access) {
   const env = stack.githubEnvironment;
   const appId = credential('CONNECTOR_M2M_APP_ID', access.appId);
   const secret = credential('CONNECTOR_M2M_APP_SECRET', access.secret);
-  execFileSync('gh', ['secret', 'set', 'CONNECTOR_M2M_APP_ID', '--env', env, '--body', appId]);
-  execFileSync('gh', ['secret', 'set', 'CONNECTOR_M2M_APP_SECRET', '--env', env, '--body', secret]);
+  setEnvSecret(env, 'CONNECTOR_M2M_APP_ID', appId);
+  setEnvSecret(env, 'CONNECTOR_M2M_APP_SECRET', secret);
 }
 
 export function writeBack(stack, apps) {
@@ -399,8 +400,8 @@ export function writeBack(stack, apps) {
   setVar('NATIVE_PUBLIC_ORIGIN', stack.urls.web);
   setVar('NATIVE_LOGTO_ENDPOINT', stack.urls.logto);
   setVar('NATIVE_LOGTO_RESOURCE', stack.urls.api);
-  execFileSync('gh', ['secret', 'set', 'LOGTO_M2M_APP_ID', '--env', env, '--body', m2mId]);
-  execFileSync('gh', ['secret', 'set', 'LOGTO_M2M_APP_SECRET', '--env', env, '--body', m2mSecret]);
+  setEnvSecret(env, 'LOGTO_M2M_APP_ID', m2mId);
+  setEnvSecret(env, 'LOGTO_M2M_APP_SECRET', m2mSecret);
 }
 
 export async function claimConsole(stack, { adminId, adminSecret }, { fetchImpl = localAwareFetch, password = null } = {}) {

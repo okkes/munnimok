@@ -119,6 +119,8 @@ test('writeBackDsns: the api\'s and the connector\'s DSNs become secrets of the 
     gh.seed('nas-prod');
     writeBackDsns(prod(), { api: 'dsn-api', web: 'dsn-web', admin: 'dsn-admin', lab: 'dsn-lab', android: 'dsn-android', ios: 'dsn-ios', connector: 'dsn-connector' });
     assert.deepEqual(gh.secrets('nas-prod'), { API_SENTRY_DSN: 'dsn-api', CONNECTOR_SENTRY_DSN: 'dsn-connector' });
+    const secretSets = gh.calls().filter((c) => c[0] === 'secret' && c[1] === 'set');
+    assert.ok(secretSets.every((c) => !c.includes('dsn-api') && !c.includes('dsn-connector')), 'a secret value travels on stdin, never in the arguments');
     assert.deepEqual(gh.variables('nas-prod'), { VITE_GLITCHTIP_DSN: 'dsn-web', VITE_GLITCHTIP_DSN_ADMIN: 'dsn-admin', VITE_GLITCHTIP_DSN_LAB: 'dsn-lab', NATIVE_GLITCHTIP_DSN_ANDROID: 'dsn-android', NATIVE_GLITCHTIP_DSN_IOS: 'dsn-ios' });
   } finally {
     gh.cleanup();

@@ -228,6 +228,7 @@ test('writeBack: the frontends\' app ids and endpoints become variables of the s
       NATIVE_LOGTO_APP_ID: 'n1', NATIVE_API_URL: `https://munni-prod-nas-api.${DOMAIN}`, NATIVE_PUBLIC_ORIGIN: `https://munni-prod-nas.${DOMAIN}`, NATIVE_LOGTO_ENDPOINT: `https://munni-prod-nas-logto.${DOMAIN}`, NATIVE_LOGTO_RESOURCE: `https://munni-prod-nas-api.${DOMAIN}`,
     });
     assert.deepEqual(gh.secrets('nas-prod'), { LOGTO_M2M_APP_ID: 'm1', LOGTO_M2M_APP_SECRET: 'ms' });
+    assert.ok(gh.calls().filter((c) => c[0] === 'secret').every((c) => !c.includes('m1') && !c.includes('ms')), 'a secret value travels on stdin, never in the arguments');
   } finally {
     gh.cleanup();
   }
@@ -244,6 +245,7 @@ test('writeBack / writeBackConnector refuse a credential without a value — the
     assert.deepEqual(gh.variables('nas-prod'), {}, 'not even the ids — the write-back is all or nothing');
     writeBackConnector(prod, { appId: 'c1', secret: 'cs' });
     assert.deepEqual(gh.secrets('nas-prod'), { CONNECTOR_M2M_APP_ID: 'c1', CONNECTOR_M2M_APP_SECRET: 'cs' });
+    assert.ok(gh.calls().filter((c) => c[0] === 'secret').every((c) => !c.includes('c1') && !c.includes('cs')), 'a secret value travels on stdin, never in the arguments');
   } finally {
     gh.cleanup();
   }

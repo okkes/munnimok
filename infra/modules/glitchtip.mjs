@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { localAwareFetch } from './insecure-fetch.mjs';
+import { setEnvSecret } from './secrets.mjs';
 
 // ONE GlitchTip per platform, org and team `munni-<platform>`; the shared stack's GLITCHTIP_API_TOKEN is mirrored into every
 // environment so each bootstrap ensures its own projects and writes its DSNs back
@@ -52,9 +53,9 @@ export async function applyGlitchTip(shared, stack, token, { fetchImpl = localAw
 
 export function writeBackDsns(stack, dsns) {
   const env = stack.githubEnvironment;
-  execFileSync('gh', ['secret', 'set', 'API_SENTRY_DSN', '--env', env, '--body', dsns.api]);
+  setEnvSecret(env, 'API_SENTRY_DSN', dsns.api);
   // the control plane and its agents share one project (tagged by role): a party whose site changed is one story, not two
-  execFileSync('gh', ['secret', 'set', 'CONNECTOR_SENTRY_DSN', '--env', env, '--body', dsns.connector]);
+  setEnvSecret(env, 'CONNECTOR_SENTRY_DSN', dsns.connector);
   execFileSync('gh', ['variable', 'set', 'VITE_GLITCHTIP_DSN', '--env', env, '--body', dsns.web]);
   execFileSync('gh', ['variable', 'set', 'VITE_GLITCHTIP_DSN_ADMIN', '--env', env, '--body', dsns.admin]);
   execFileSync('gh', ['variable', 'set', 'VITE_GLITCHTIP_DSN_LAB', '--env', env, '--body', dsns.lab]);
