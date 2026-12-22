@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { manualBalanceCents, openingMove, openingToKeep } from './manualBalance';
+import { manualBalanceAt, manualBalanceCents, newestCorrectionDay, openingMove, openingToKeep } from './manualBalance';
 import type { BalanceRow, ManualOpening } from './manualBalance';
 
 const wallet: ManualOpening = { id: 'wallet', openingCents: 10_000, openingDate: '2026-06-10' };
@@ -67,6 +67,16 @@ describe('openingToKeep', () => {
     const opening = openingToKeep({ id: 'wallet', openingDate: '2026-06-10' }, rows, 12_345);
     expect(opening).toBe(12_645);
     expect(manualBalanceCents({ id: 'wallet', openingDate: '2026-06-10', openingCents: opening }, rows)).toBe(12_345);
+  });
+
+  it('knows what the account held at the end of a day, and the day of the newest stated balance', () => {
+    const account = { id: 'acct', openingCents: 10_000, openingDate: '2026-06-01' };
+    const row = (date: string, amountCents: number, more: object = {}) => ({ id: date, accountId: 'acct', date, amountCents, deleted: 0 as const, ...more });
+    const rows = [row('2026-05-20', -900), row('2026-06-03', -500, { adjustment: 1 as const }), row('2026-06-10', 2_000), row('2026-06-12', 700, { adjustment: 1 as const, deleted: 1 as const })];
+    expect(manualBalanceAt(account, rows, '2026-06-09')).toBe(9_500);
+    expect(manualBalanceAt(account, rows, '2026-06-10')).toBe(11_500);
+    expect(newestCorrectionDay(account, rows)).toBe('2026-06-03');
+    expect(newestCorrectionDay(account, [row('2026-05-20', -900, { adjustment: 1 as const })])).toBeUndefined();
   });
 
   it('reads a missing stored balance as zero', () => {

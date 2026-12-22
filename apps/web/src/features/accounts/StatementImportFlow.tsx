@@ -112,6 +112,11 @@ function logRouteActivity(store: StorageBackend, repo: Repo, spaceId: string, ac
   for (const account of accounts) {
     if (account.olderHistory) void logActivity(store, repo, spaceId, 'importOlder', account.accountName);
     if (account.keptApart) void logActivity(store, repo, spaceId, 'importApart', account.accountName);
+    // a balance the person did not type moved: the history says from what to what
+    if (account.balanceAdjusted) {
+      const { fromCents, toCents } = account.balanceAdjusted;
+      void logActivity(store, repo, spaceId, 'balanceAdjust', account.accountName, { fromCents, amountCents: toCents });
+    }
   }
 }
 

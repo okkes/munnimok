@@ -26,6 +26,12 @@ import type { FileChoice, ImportSteer } from '@/domain/importRoute';
 import type { Repo } from '@/db/repo';
 import type { StorageBackend } from '@/db/backend';
 import type { AccountRow, AccountType } from '@/db/types';
+import { manualBalanceAt, manualBalanceCents, newestCorrectionDay } from '@/domain/manualBalance';
+import { manualBalanceDate } from './accountTypes';
+import { getCurrentLang } from '@/i18n';
+import { en } from '@/i18n/en';
+import { nl } from '@/i18n/nl';
+import { tr } from '@/i18n/tr';
 
 // fixed namespace: the same bank entry always yields the same tx id, so a re-import (or a second device) cannot duplicate
 const IMPORT_NS = '5f3c9a70-0d3e-4e0f-9a57-6d2b3a1c8e42';
@@ -45,6 +51,8 @@ export interface ImportPlanAccount {
   olderHistory?: { cutOver: string; left: number };
   /** the person keeps the file's account apart from the bank's on purpose */
   keptApart?: boolean;
+  /** a hand-kept account the statement's closing balance corrected: what it showed before and shows now */
+  balanceAdjusted?: { fromCents: number; toCents: number };
   txCount: number;
 }
 
@@ -64,6 +72,52 @@ export function statementBalanceWins(
   if (stmt.closingBalanceCents === null) return false;
   if (!account.balanceAsOf) return true;
   return !!stmt.balanceAsOf && stmt.balanceAsOf >= account.balanceAsOf;
+}
+
+type KeptByHand = AccountRow & { openingCents: number };
+
+/** a hand-kept account the move to an opening has reached: its balance is its rows', no stored total a file could set */
+const keptByHand = (account: AccountRow | undefined): account is KeptByHand =>
+  account?.source === 'manual' && account.openingCents !== undefined && account.openingCents !== null;
+
+const CORRECTION_LABELS = { en, nl, tr } as const;
+
+/** a hand-kept account reaches the statement's closing balance through a correction row of the same import, which
+ *  taking the import back removes with its rows. A balance the person typed for a later day keeps the last word */
+async function settleStatedBalance(
+  repo: Repo,
+  store: StorageBackend,
+  account: KeptByHand,
+  stmt: ParsedStatement,
+  batchId: string,
+): Promise<ImportPlanAccount['balanceAdjusted']> {
+  if (!statementBalanceWins(account, stmt)) return undefined;
+  const opening = { id: account.id, openingCents: account.openingCents, openingDate: account.openingDate ?? undefined };
+  const rows = await store.bySpace('transaction', account.spaceId);
+  const day = stmt.balanceAsOf ?? manualBalanceDate();
+  const typed = newestCorrectionDay(opening, rows);
+  if (typed && typed > day) return undefined;
+  const delta = stmt.closingBalanceCents! - manualBalanceAt(opening, rows, day);
+  await repo.atomic(async (tx) => {
+    if (delta !== 0) {
+      await tx.upsert('transaction', account.spaceId, tx.newId(), {
+        accountId: account.id,
+        // a row before the opening day would not count
+        date: opening.openingDate && day < opening.openingDate ? opening.openingDate : day,
+        amountCents: delta,
+        currency: account.currency,
+        merchant: CORRECTION_LABELS[getCurrentLang()]['cat.balanceAdjustment'],
+        adjustment: 1,
+        catId: 'balanceAdjustment',
+        needsReview: 0,
+        importBatchId: batchId,
+      });
+    }
+    if (stmt.balanceAsOf) await tx.upsert('account', account.spaceId, account.id, { balanceAsOf: stmt.balanceAsOf });
+  });
+  if (delta === 0) return undefined;
+  const fromCents = manualBalanceCents(opening, rows);
+  return { fromCents, toCents: fromCents + delta };
 }
 
 async function createStatementAccount(
@@ -284,7 +338,7 @@ async function importMerged(
     const match = byIban.get(iban);
     const accountId = match?.id ?? uuidv5(`acct:${iban}`, IMPORT_NS);
     if (!match) await createStatementAccount(repo, spaceId, accountId, stmt, iban);
-    else if (statementBalanceWins(match, stmt))
+    else if (!keptByHand(match) && statementBalanceWins(match, stmt))
       await repo.upsert('account', spaceId, accountId, {
         balanceCents: stmt.closingBalanceCents!,
         ...(stmt.balanceAsOf ? { balanceAsOf: stmt.balanceAsOf } : {}),
@@ -302,12 +356,14 @@ async function importMerged(
       }
       onProgress?.(imported + skipped);
     }
+    const balanceAdjusted = keptByHand(match) ? await settleStatedBalance(repo, store, match, stmt, batchId) : undefined;
 
     accounts.push({
       iban: stmt.iban,
       accountId,
       accountName: match?.name ?? `Bank · ${iban.slice(-4)}`,
       isNew: !match,
+      ...(balanceAdjusted ? { balanceAdjusted } : {}),
       txCount,
     });
   }
@@ -556,7 +612,8 @@ export async function rollbackImportBatch(repo: Repo, spaceId: string, batchId: 
     for (const row of await tx.store.allRows('transaction')) {
       if (row.deleted !== 0 || row.importBatchId !== batchId) continue;
       await tx.remove('transaction', row.spaceId, row.id);
-      removed += 1;
+      // the correction a statement brought is no row of the file
+      if (row.adjustment !== 1) removed += 1;
     }
     // #617: settled with the removal, so neither side waits for the next start
     await settleSpaceReimbursements(tx.store, tx, spaceId).catch(() => undefined);

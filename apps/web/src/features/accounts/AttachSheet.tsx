@@ -188,7 +188,8 @@ export function AttachSheet({
             to: tx.date,
             importedBy: tx.importedBy,
           };
-          batch.count++;
+          // the correction a statement brought is no row of the file
+          if (tx.adjustment !== 1) batch.count++;
           if (tx.date < batch.from) batch.from = tx.date;
           if (tx.date > batch.to) batch.to = tx.date;
           byBatch.set(tx.importBatchId, batch);

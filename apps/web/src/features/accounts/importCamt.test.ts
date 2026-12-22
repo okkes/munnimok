@@ -367,6 +367,70 @@ describe('importCamtStatements', () => {
     expect((await db.accounts.get('acct-manual'))!).toMatchObject({ balanceCents: 42, balanceAsOf: '2026-07-08' });
   });
 
+  describe('into an account kept by hand', () => {
+    // opening 1,000.00 on 1 June; the statement's three rows add 2,147.91, so its rows alone reach 3,147.91
+    const handKept = () =>
+      repo.upsert('account', 's1', 'acct-hand', {
+        name: 'Kept by hand',
+        type: 'checking',
+        source: 'manual',
+        currency: 'EUR',
+        balanceCents: 0,
+        openingCents: 100_000,
+        openingDate: '2026-06-01',
+        iban: statement().iban,
+      });
+    const stated = (closingBalanceCents: number) => statement({ closingBalanceCents, balanceAsOf: '2026-07-05' });
+    const corrections = async () => (await db.transactions.toArray()).filter((row) => row.adjustment === 1 && row.deleted === 0);
+
+    it('the statement’s closing balance is reached by a correction row of the same import, never by a stored total', async () => {
+      await handKept();
+      const result = await importCamtStatements(repo, new DexieBackend(db), 's1', [stated(300_000)]);
+      expect(result).toMatchObject({ imported: 3, skipped: 0 });
+      expect(await shownBalanceIn(new DexieBackend(db), 'acct-hand')).toBe(300_000);
+      const batchId = (await db.transactions.toArray()).find((row) => row.importRef === 'REF-001')!.importBatchId;
+      expect(await corrections()).toMatchObject([
+        { accountId: 'acct-hand', date: '2026-07-05', amountCents: -14_791, catId: 'balanceAdjustment', needsReview: 0, importBatchId: batchId },
+      ]);
+      expect((await db.accounts.get('acct-hand'))!).toMatchObject({ balanceCents: 0, balanceAsOf: '2026-07-05' });
+    });
+
+    it('rows after the statement’s day count on top of what it states', async () => {
+      await handKept();
+      await repo.upsert('transaction', 's1', 'later', { accountId: 'acct-hand', date: '2026-07-10', amountCents: -1_000, currency: 'EUR', merchant: 'Later' });
+      await importCamtStatements(repo, new DexieBackend(db), 's1', [stated(300_000)]);
+      expect(await shownBalanceIn(new DexieBackend(db), 'acct-hand')).toBe(299_000);
+    });
+
+    it('a statement that agrees with the rows writes no correction, and the same file again writes none either', async () => {
+      await handKept();
+      await importCamtStatements(repo, new DexieBackend(db), 's1', [stated(314_791)]);
+      expect(await corrections()).toEqual([]);
+      await importCamtStatements(repo, new DexieBackend(db), 's1', [stated(300_000)]);
+      await importCamtStatements(repo, new DexieBackend(db), 's1', [stated(300_000)]);
+      expect(await corrections()).toHaveLength(1);
+      expect(await shownBalanceIn(new DexieBackend(db), 'acct-hand')).toBe(300_000);
+    });
+
+    it('a balance the person typed after the statement’s day keeps the last word', async () => {
+      await handKept();
+      await repo.upsert('transaction', 's1', 'typed', {
+        accountId: 'acct-hand', date: '2026-07-08', amountCents: 5_000, currency: 'EUR', merchant: 'Typed', adjustment: 1, catId: 'balanceAdjustment',
+      });
+      await importCamtStatements(repo, new DexieBackend(db), 's1', [stated(300_000)]);
+      expect(await corrections()).toHaveLength(1);
+      expect(await shownBalanceIn(new DexieBackend(db), 'acct-hand')).toBe(319_791);
+    });
+
+    it('taking the import back takes its correction along', async () => {
+      await handKept();
+      await importCamtStatements(repo, new DexieBackend(db), 's1', [stated(300_000)]);
+      const batchId = (await db.transactions.toArray()).find((row) => row.importRef === 'REF-001')!.importBatchId!;
+      expect(await rollbackImportBatch(repo, 's1', batchId)).toBe(3);
+      expect(await shownBalanceIn(new DexieBackend(db), 'acct-hand')).toBe(100_000);
+    });
+  });
+
   // #311: the import and a bank link stay two separate accounts, the import is never consumed
   it('#311 r4: a bank-owned canonical account forks the import to its OWN row', async () => {
     const gateway = { register: async (accountRef: string) => feedSpaceId(accountRef), attach: async () => undefined };

@@ -1340,6 +1340,40 @@ describe('AccountsScreen (demo identity)', () => {
     verify.close();
   }, 20_000);
 
+  it('a statement for an account kept by hand: its closing balance is what the account shows, and the history says from what to what', async () => {
+    const first = renderApp('/accounts');
+    await screen.findByTestId('accounts-space-head-demo_space');
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const { parseCamt053 } = await import('@/lib/camt053/parse');
+    const [stmt] = parseCamt053(CAMT_FIXTURE);
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('hand'), { trackOutbox: false });
+    await repo.upsert('account', 'demo_space', 'acct-hand', {
+      name: 'Kept by hand', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 1_000, openingDate: '2026-01-01', iban: stmt.iban,
+    });
+    db.close();
+    first.unmount();
+
+    renderApp('/accounts');
+    await screen.findByTestId('accounts-space-head-demo_space');
+    const input = screen.getByTestId('accounts-import-input') as HTMLInputElement;
+    Object.defineProperty(input, 'files', { value: [new File([CAMT_FIXTURE], 'statement.xml', { type: 'text/xml' })] });
+    fireEvent.change(input);
+    await screen.findByTestId('import-preview');
+    fireEvent.click(screen.getByTestId('import-run'));
+    expect((await screen.findByTestId('import-result')).textContent).toContain('Imported 2 transactions');
+    const verify = new MunniDB('munni_demo');
+    expect(await shownBalance(verify, 'acct-hand')).toBe(stmt.closingBalanceCents);
+    await waitFor(async () => {
+      const line = (await verify.activities.toArray()).find((row) => row.kind === 'balanceAdjust');
+      expect(line).toMatchObject({ detail: 'Kept by hand', amountCents: stmt.closingBalanceCents });
+    });
+    verify.close();
+  }, 20_000);
+
   it('rejects a non-CAMT file with the error banner', async () => {
     renderApp('/accounts');
     await screen.findByTestId('accounts-space-head-demo_space');

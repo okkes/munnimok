@@ -33,6 +33,23 @@ export function manualBalanceCents(account: ManualOpening, rows: readonly Balanc
   return knownCents(account.openingCents) + countedCents(account, rows);
 }
 
+/** what a hand-kept account held at the end of `day` */
+export function manualBalanceAt(account: ManualOpening, rows: readonly BalanceRow[], day: string): number {
+  return manualBalanceCents(
+    account,
+    rows.filter((row) => row.date <= day),
+  );
+}
+
+/** the day of the newest balance somebody stated for the account as a correction row */
+export function newestCorrectionDay(account: Pick<ManualOpening, 'id' | 'openingDate'>, rows: readonly BalanceRow[]): string | undefined {
+  let newest: string | undefined;
+  for (const row of rows) {
+    if (row.adjustment === 1 && counts(account, row) && (!newest || row.date > newest)) newest = row.date;
+  }
+  return newest;
+}
+
 /** the opening under which the account's rows add up to the balance it shows today, so a move to this model changes no
  *  balance anybody sees */
 export function openingToKeep(
