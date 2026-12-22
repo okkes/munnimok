@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { localDate } from '@/domain/periods';
 import { parseCents } from '@/lib/money';
 import type { ReactNode } from 'react';
 import { useNavigate } from '@tanstack/react-router';
@@ -141,9 +142,9 @@ const eurosText = (amount: number): string => (amount ? String(Math.round(amount
 const sumExtras = (extras: Record<string, number>, debts: readonly PlanDebt[]): number => debts.reduce((sum, d) => sum + (extras[d.id] ?? 0), 0);
 
 const monthName = (lang: Lang, today: string, months: number): string =>
-  new Date(`${monthAfter(today, months)}-01`).toLocaleDateString(LOCALES[lang], { month: 'short', year: 'numeric' });
+  localDate(`${monthAfter(today, months)}-01`).toLocaleDateString(LOCALES[lang], { month: 'short', year: 'numeric' });
 const wordMonth = (lang: Lang, yyyymm: string): string => {
-  const month = new Date(`${yyyymm}-01`).toLocaleDateString(LOCALES[lang], { month: 'short' });
+  const month = localDate(`${yyyymm}-01`).toLocaleDateString(LOCALES[lang], { month: 'short' });
   return `${month} ’${yyyymm.slice(2, 4)}`;
 };
 

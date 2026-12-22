@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { localDate } from '@/domain/periods';
 import { globalWeekStart } from '@/lib/weekStart';
 import { useQuery } from '@/db/useQuery';
 import { useNavigate } from '@tanstack/react-router';
@@ -297,7 +298,7 @@ export function SpacesScreen() {
                 testId: 'space-create-history',
                 icon: 'history',
                 label: t('space.historyStart'),
-                value: new Date(historyStart).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' }),
+                value: localDate(historyStart).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' }),
                 open: () => setHistoryOpen(true),
               },
             ] as const

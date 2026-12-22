@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { localDate } from '@/domain/periods';
 import { attachScrollMemory } from '@/lib/scrollMemory';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@/db/useQuery';
@@ -179,7 +180,7 @@ export function DebtsScreen() {
     if (debts.length === 0) return '';
     const base = simulateBaseline(debts);
     if (base.months === null) return t('debtplan.previewNever');
-    const date = new Date(`${monthAfter(today, base.months)}-01`).toLocaleDateString(LOCALES[lang], { month: 'short', year: 'numeric' });
+    const date = localDate(`${monthAfter(today, base.months)}-01`).toLocaleDateString(LOCALES[lang], { month: 'short', year: 'numeric' });
     return t('debtplan.previewFree', { date });
   }, [statuses, today, t, lang]);
 
@@ -199,7 +200,7 @@ export function DebtsScreen() {
       paymentsPerYear(account.paymentEvery, account.paymentEveryN),
     );
     const freeLabel = projection
-      ? new Date(`${projection.endMonth}-01`).toLocaleDateString(LOCALES[lang], { month: 'short', year: 'numeric' })
+      ? localDate(`${projection.endMonth}-01`).toLocaleDateString(LOCALES[lang], { month: 'short', year: 'numeric' })
       : null;
     const subParts = [
       account.originalCents ? t('budgets.of', { amount: owed(account.originalCents) }) : null,

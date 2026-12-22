@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { localDate } from '@/domain/periods';
 import { useQuery } from '@/db/useQuery';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { LOCALES, useLang } from '@/i18n';
@@ -146,7 +147,7 @@ export function DebtDetailScreen() {
               {projection && (
                 <span data-testid="debtdetail-projection">
                   {t('debts.projection', {
-                    date: new Date(`${projection.endMonth}-01`).toLocaleDateString(LOCALES[lang], { month: 'long', year: 'numeric' }),
+                    date: localDate(`${projection.endMonth}-01`).toLocaleDateString(LOCALES[lang], { month: 'long', year: 'numeric' }),
                     interest: money(projection.totalInterestCents),
                   })}
                 </span>

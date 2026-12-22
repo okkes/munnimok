@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { localDate } from '@/domain/periods';
 import { useData } from '@/app/data';
 import { appendNotification, notificationTitle } from './notifications';
 import { spaceNotifyOn } from './spaceNotifications';
@@ -236,7 +237,7 @@ async function remindDueRecurrings(store: StorageBackend, registration: ServiceW
     const key = `recNotified_${rec.id}_${next}`;
     if (await store.metaGet(key)) continue;
     await store.metaPut(key, Date.now());
-    const date = new Date(next).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
+    const date = localDate(next).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
     // #551: the row and the notification say which space, and open its recurring costs
     await appendNotification(store, 'recurringDue', { name: rec.name, date, spaceId: rec.spaceId }, key);
     // #549: the OS outlet only where that space's notifications are on

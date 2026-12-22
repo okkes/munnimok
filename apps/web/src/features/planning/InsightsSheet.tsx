@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import type { PlanningModel } from '@/application/planning';
 import { MultiLine } from '@/ui/charts/MultiLine';
@@ -19,7 +20,7 @@ export function InsightsSheet({
     return plans.map((plan) => {
       const views = model.viewsOf(plan);
       return {
-        label: new Date(plan.periodStart!).toLocaleDateString(LOCALES[lang], { month: 'short' }),
+        label: localDate(plan.periodStart!).toLocaleDateString(LOCALES[lang], { month: 'short' }),
         setAside: views.reduce((sum, v) => sum + v.fundedCents, 0),
         spent: views.reduce((sum, v) => sum + v.realizedCents, 0),
       };
