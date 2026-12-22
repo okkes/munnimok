@@ -365,9 +365,10 @@ public static class Camt053Parser
 
         if (Math.Abs(expected - closing.Amount.Value) > Reconciliation.ToleranceMinorUnits)
         {
+            // no balance in the detail: it is logged, kept on the job and sent back to the caller
             throw ConnectorException.ProviderChanged(
                 $"{provider}: statement '{statementId}' does not reconcile - " +
-                $"OPBD {opening.Amount.Value} plus {transactions.Count} entries gives {expected}, CLBD states {closing.Amount.Value}");
+                $"the opening balance plus {transactions.Count} entries is not the closing balance it states");
         }
     }
 

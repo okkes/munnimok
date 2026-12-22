@@ -187,6 +187,8 @@ public sealed class Camt053DefensiveTests
 
         Assert.Contains("does not reconcile", error.Detail, StringComparison.Ordinal);
         Assert.Contains("4 entries", error.Detail, StringComparison.Ordinal);
+        // a detail is logged and kept on the job: it says that the sum is off, never what anybody has
+        Assert.EndsWith("- the opening balance plus 4 entries is not the closing balance it states", error.Detail, StringComparison.Ordinal);
     }
 
     [Fact]
