@@ -326,6 +326,31 @@ public class ReceiptReadEndpointsTests
         Assert.Null(ReceiptReadCheck.Normalize(new ReadReceipt("Shop", null, null, 100, []), Catalog));
     }
 
+    /// <summary>bottles handed in and a product brought back lower the receipt: turned into a charge, the lines would
+    /// add up to more than was paid.</summary>
+    [Fact]
+    public void What_the_shop_hands_back_stays_below_zero()
+    {
+        var checkedReceipt = ReceiptReadCheck.Normalize(
+            new ReadReceipt("Buurtsuper", "2026-11-12", "EUR", 325,
+            [
+                new ReadLine("Melk", null, null, 125, "item", "category", "groceryDairy"),
+                new ReadLine("Statiegeld retour", 6, 25, -150, "deposit", "not_applicable"),
+                new ReadLine("Pan retour", null, null, -1000, "item", "category", "groceryDairy"),
+                new ReadLine("Pan", null, null, 1250, "item", "category", "groceryDairy"),
+                new ReadLine("Bezorgkosten retour", null, null, -200, "fee", "not_applicable"),
+                new ReadLine("Bezorgkosten", null, null, 400, "fee", "not_applicable"),
+                new ReadLine("Korting", null, null, -100, "discount", "not_applicable"),
+            ]),
+            Catalog)!;
+
+        Assert.Equal([125, -150, -1000, 1250, -200, 400, -100], checkedReceipt.Lines.Select(l => l.TotalCents).ToArray());
+        // a price per piece is a price, whichever way the line went
+        Assert.Equal(25, checkedReceipt.Lines[1].UnitCents);
+        Assert.Equal(1000, checkedReceipt.Lines[2].UnitCents);
+        Assert.True(checkedReceipt.Reconciled);
+    }
+
     /// <summary>a weight or a volume says its unit; a count, and a quantity the reader did not give, say none.</summary>
     [Fact]
     public void A_quantity_keeps_its_unit_only_when_the_reader_gave_both()

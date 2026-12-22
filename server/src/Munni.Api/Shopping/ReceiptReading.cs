@@ -181,8 +181,9 @@ public static class ReceiptReadCheck
         var name = Text(line.Name, MaxNameLength);
         if (name is null || line.TotalCents is not { } total) return null;
         var kind = Kinds.Contains(line.Kind) ? line.Kind! : Item;
-        // a discount takes off, whatever sign the reader gave it; the rest is never negative
-        var cents = kind == Discount ? -Math.Abs(total) : Math.Abs(total);
+        // a discount takes off, whatever sign the reader gave it; any other line keeps the receipt's own sign, since
+        // bottles handed in or a product brought back lower what was paid
+        var cents = kind == Discount ? -Math.Abs(total) : total;
         var said = line.Quantity is > 0 and < 10_000;
         var quantity = said ? line.Quantity!.Value : 1m;
         var unit = line.UnitCents is { } u and > 0 ? u : (int)Math.Round(Math.Abs(cents) / quantity, MidpointRounding.AwayFromZero);
