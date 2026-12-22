@@ -297,15 +297,40 @@ public class EventClaimTests : IClassFixture<SyncApiFactory>
         SyncOpDto[] refused =
         [
             Keyed(w, "tx-5", "EUR", 1250, 125000, "000000204-0000-devA"),
-            Keyed(w, "tx-6", "JPY", 1234, 1234, "000000205-0000-devA"),
+            Marked(Keyed(w, "tx-6", "JPY", 1234, 1234, "000000205-0000-devA"), 0),
             Keyed(w, "tx-7", "JPY", 1234, 123500, "000000206-0000-devA"),
-            Keyed(w, "tx-8", "KWD", 1234, 1234, "000000207-0000-devA"),
+            Marked(Keyed(w, "tx-8", "KWD", 1234, 1234, "000000207-0000-devA"), 3),
             Keyed(w, "tx-9", "KWD", 1234, 124, "000000208-0000-devA"),
         ];
 
         Assert.Equal(taken.Length, (await Pushed(w.Alice, w.Scope, [.. taken, .. refused])).Accepted);
         foreach (var op in taken) Assert.NotNull(await RowAsync(w.Scope, EventScopes.TxEntity, op.EntityId));
         foreach (var op in refused) Assert.Null(await RowAsync(w.Scope, EventScopes.TxEntity, op.EntityId));
+    }
+
+    private static SyncOpDto Marked(SyncOpDto op, int decimals)
+    {
+        op.Fields["minorUnits"] = J(decimals);
+        return op;
+    }
+
+    [Fact]
+    public async Task A_change_queued_before_amounts_moved_to_their_own_units_is_taken_and_the_rescale_that_follows_it_wins()
+    {
+        var w = await SharedEventAsync(Tag());
+        // made by a build that kept hundredths for every currency and first sent after the update: the key's digits, no mark
+        var queued = Keyed(w, "tx-1", "JPY", 123400, 123400, "000000200-0000-devA");
+        var rescale = Op(w.Scope, EventScopes.TxEntity, queued.EntityId, "000000200-0000-devA~1", new()
+        {
+            ["txAbsCents"] = J(1234), ["absCents"] = J(1234), ["spentCents"] = J(1234), ["amountCents"] = J(-1234), ["minorUnits"] = J(0),
+        });
+
+        Assert.Equal(2, (await Pushed(w.Alice, w.Scope, queued, rescale)).Accepted);
+
+        var row = EventScopes.Parse((await RowAsync(w.Scope, EventScopes.TxEntity, queued.EntityId))!.DataJson);
+        Assert.Equal(1234, row["absCents"].GetInt64());
+        Assert.Equal(0, row["minorUnits"].GetInt32());
+        Assert.Equal("123400#0", row["key"].GetString());
     }
 
     [Fact]

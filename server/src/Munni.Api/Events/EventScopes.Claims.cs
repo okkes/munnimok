@@ -91,7 +91,12 @@ public static partial class EventScopes
             !fields.TryGetValue(AbsCentsField, out var cents)
             || (cents.ValueKind == JsonValueKind.Number && cents.TryGetInt64(out var value)
                 && long.TryParse(keyCents, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var keyed)
-                && Keys(value, keyed, currency));
+                && (Keys(value, keyed, currency) || HundredthsStill(fields, value, keyed, currency)));
+
+        // a change queued by a build that kept hundredths for every currency states the key's digits and no mark; the
+        // device's own rescale of the row follows it and wins
+        private static bool HundredthsStill(Dictionary<string, JsonElement> fields, long value, long keyCents, string? currency) =>
+            value == keyCents && value is >= 0 and <= MaxKeyedMinor && CurrencyMinorUnits.Of(currency) != 2 && !fields.ContainsKey(MinorUnitFields.Marker);
 
         // keys hold hundredths of the major unit for good; a no-decimal amount rescaled from them was rounded, so its key's
         // hundredths, rescaled the same way, give the amount
