@@ -151,13 +151,18 @@ export const getProtocolIssue = (): ProtocolIssue | null => (refusedAsOutdated ?
 /** false until /health has answered: an empty answer from getApiCapabilities then means "could not ask", not "offers nothing" */
 export const apiCapabilitiesKnown = (): boolean => capabilities !== null;
 
+// the start of the app must not hang on a server that is away; a sync round gets what each of its requests gets,
+// or a slow line ends every round at this question while the sync itself would have gone through
+const START_HEALTH_LIMIT_MS = 3000;
+const ROUND_HEALTH_LIMIT_MS = 30_000;
+
 /** null: the question got no answer, and nothing is cached — the next caller asks again */
-async function askHealth(): Promise<ApiCapabilities | null> {
+async function askHealth(limitMs = START_HEALTH_LIMIT_MS): Promise<ApiCapabilities | null> {
   const identity = readSessionIdentity();
   // offline identities ask no server anything, and nothing is kept in case a user signs in later
   if (identity && identity.kind !== 'user') return null;
   try {
-    const res = await fetch(`${config.apiUrl}/health`, { signal: AbortSignal.timeout(3000) });
+    const res = await fetch(`${config.apiUrl}/health`, { signal: AbortSignal.timeout(limitMs) });
     const body = (await res.json()) as {
       capabilities?: ApiCapabilities;
       protocol: number;
@@ -181,5 +186,5 @@ export async function getApiCapabilities(): Promise<ApiCapabilities> {
 export async function refreshApiCapabilities(): Promise<ApiCapabilities | null> {
   capabilities = null;
   protocolIssue = null;
-  return askHealth();
+  return askHealth(ROUND_HEALTH_LIMIT_MS);
 }

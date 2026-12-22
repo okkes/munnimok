@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiFetch, getApiCapabilities } from './api';
+import { apiFetch, getApiCapabilities, refreshApiCapabilities, resetApiCapabilitiesCache } from './api';
 import { reportWarning } from './report';
 
 vi.mock('./report', () => ({ reportError: vi.fn(), reportWarning: vi.fn() }));
@@ -87,6 +87,26 @@ describe('getApiCapabilities', () => {
     expect(first.logos).toBe(true);
     expect(second).toBe(first);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the version question of a sync round', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    resetApiCapabilitiesCache();
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('gets as long as a sync request, while the start of the app still waits three seconds at most', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({ capabilities: {}, protocol: 1, minClientProtocol: 0 }));
+    const limit = vi.spyOn(AbortSignal, 'timeout');
+
+    await refreshApiCapabilities();
+    expect(limit).toHaveBeenLastCalledWith(30_000);
+
+    resetApiCapabilitiesCache();
+    await getApiCapabilities();
+    expect(limit).toHaveBeenLastCalledWith(3000);
   });
 });
 
