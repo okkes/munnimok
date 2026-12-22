@@ -74,6 +74,20 @@ describe('loans v2 balance coupling', () => {
     expect(again).toBe(false);
     expect(await shown(store, 'loan1')).toBe(-40_000);
   });
+
+  it('counting a payment in twice from the same screen state, or on two devices, moves the loan once', async () => {
+    const { store, repo } = await seeded();
+    await repo.upsert('transaction', SPACE, 't2', {
+      accountId: 'main', date: '2026-05-20', amountCents: -8_000, currency: 'EUR', merchant: 'Pay', needsReview: 0,
+    });
+    await writeTxTransform(repo, { ...(await store.get('transaction', 't2'))!, feedSpaceId: undefined } as never, { linkedAccountId: 'loan1' });
+    expect(await shown(store, 'loan1')).toBe(-50_000);
+    const stale = { ...(await store.get('transaction', 't2'))!, feedSpaceId: undefined };
+    const tap = () => countPreAnchorTx(store, repo, stale as never, () => writeTxTransform(repo, stale as never, { loanCounted: 1 }));
+    await Promise.all([tap(), tap()]);
+    await tap();
+    expect(await shown(store, 'loan1')).toBe(-42_000);
+  });
 });
 
 describe('#693: a loan paid back beyond what it owed', () => {
