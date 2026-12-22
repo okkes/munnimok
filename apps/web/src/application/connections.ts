@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { localToday } from './recurring';
 import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
 import { readSessionIdentity } from '@/app/session';
@@ -423,7 +424,7 @@ export function useConnectionOps(): ConnectionOps {
       kind: manifest.kind,
       displayName,
       providerAccountHash,
-      connectedAt: new Date().toISOString().slice(0, 10),
+      connectedAt: localToday(),
       status: 'ok',
     });
     // a connection is the person's, not a space's: nothing joins a space by itself; a shop's spaces are picked after naming,

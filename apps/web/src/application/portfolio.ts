@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
+import { localToday } from './recurring';
 import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
 import { readSessionIdentity } from '@/app/session';
@@ -159,7 +160,7 @@ export function usePortfolioOps(): PortfolioOps {
         await repo.upsert('lot', spaceId, openKey, {
           holdingId: parsed.key,
           kind: 'buy',
-          date: new Date().toISOString().slice(0, 10),
+          date: localToday(),
           quantity: parsed.quantity,
           totalCents: 0,
         });

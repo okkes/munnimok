@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { localToday } from '@/application/recurring';
 import { useLang } from '@/i18n';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
@@ -7,7 +8,8 @@ import type { MoneyFmt } from './SegmentSection';
 /** funding past the pool asks once a day: the mark is per space, on this device */
 const key = (spaceId: string) => `munni_plan_overbudget_${spaceId}`;
 
-export const todayKey = (): string => new Date().toISOString().slice(0, 10);
+/** the person's own day: the UTC day turns at 01:00 or 02:00 in the Netherlands */
+export const todayKey = (): string => localToday();
 
 export function ackedToday(spaceId: string): boolean {
   try {
