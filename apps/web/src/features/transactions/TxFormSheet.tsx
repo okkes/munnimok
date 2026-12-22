@@ -8,7 +8,8 @@ import { AppBar, IconButton } from '@/ui/AppBar';
 import { useDiscardGuard } from '@/ui/DiscardGuard';
 import { REIMBURSED_ID, UNCATEGORIZED_ID, autoSubFor, isMovementCat, specialCatType, stampMovementSub } from '@/domain/categories';
 import { canCountInBalance } from '@/domain/entryMatch';
-import { scaleCatsTo } from '@/domain/txSlices';
+import { resizeSplits, scaleCatsTo } from '@/domain/txSlices';
+import { writeTxTransform } from '@/db/joined';
 import { accountStamp, familyForCounter, movementCatFor } from '@/domain/txType';
 import { defaultFamilyFor } from '@/domain/defaultAccounts';
 import { useLang } from '@/i18n';
@@ -953,6 +954,9 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
         ...(extended ? { story: { notes, eventId: adjustment ? null : eventId } } : {}),
       });
       await repo.upsert('transaction', spaceId, rowId, { ...fields, ...entryFieldsFor(onBank, tx, canCount && countIn, bank?.apart) });
+      // the parts of an entry taken apart add up to it: a corrected amount is shared out over them as they stood
+      const resized = resizeSplits(tx?.splits, Math.abs(signed));
+      if (resized) await writeTxTransform(repo, { id: rowId, spaceId, feedSpaceId: undefined, needsReview: 0 }, { splits: resized });
       await linkSavedEntry(store, repo, spaceId, rowId, bank?.link);
       reimb.write({ ...fields, id: rowId, spaceId, deleted: 0, needsReview: 0 } as unknown as SpaceTx);
       // also with the same counterparty: a new amount, day or account of the payment is taken over by its own leg

@@ -217,6 +217,58 @@ describe('TxFormSheet (demo identity)', () => {
     db.close();
   }, 30_000);
 
+  it('a corrected amount is shared out over the entry’s parts, and a transfer’s other side follows it', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }, { localToday }, { mirrorTxId }] = await Promise.all([
+      import('@/db/schema'),
+      import('@/db/backend'),
+      import('@/db/repo'),
+      import('@/sync/hlc'),
+      import('@/application/recurring'),
+      import('@/domain/feedIds'),
+    ]);
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('ed'), { trackOutbox: false });
+    const base = { accountId: 'demo_main', date: localToday(), currency: 'EUR', needsReview: 0 as const };
+    await repo.upsert('transaction', 'demo_space', 'apart667', {
+      ...base, amountCents: -10_000, merchant: 'Taken apart', catId: 'groceries',
+      splits: [{ id: 'p1', catId: 'groceries', amountCents: 6_000 }, { id: 'p2', catId: 'restaurants', amountCents: 4_000 }],
+    });
+    const leg = mirrorTxId('moved667');
+    await repo.upsert('transaction', 'demo_space', 'moved667', {
+      ...base, amountCents: -10_000, merchant: 'Set aside', catId: 'savingDeposit', linkedAccountId: 'demo_save', transferPeerId: leg,
+    });
+    await repo.upsert('transaction', 'demo_space', leg, {
+      ...base, accountId: 'demo_save', amountCents: 10_000, merchant: 'Set aside', catId: 'savingDeposit', linkedAccountId: 'demo_main', transferPeerId: 'moved667',
+    });
+    const potBefore = (await db.accounts.get('demo_save'))!.balanceCents;
+
+    const correct = async (id: string, amount: string) => {
+      cleanup();
+      renderApp(`/transactions/${id}`);
+      fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+      await screen.findByTestId('txform-save');
+      fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: amount } });
+      fireEvent.click(screen.getByTestId('txform-save'));
+    };
+
+    await correct('apart667', '80,00');
+    await waitFor(async () => {
+      const row = await db.transactions.get('apart667');
+      expect(row?.amountCents).toBe(-8_000);
+      expect(row?.splits?.map((part) => [part.id, part.amountCents])).toEqual([['p1', 4_800], ['p2', 3_200]]);
+    }, { timeout: 8000 });
+
+    await correct('moved667', '150,00');
+    await waitFor(async () => {
+      expect((await db.transactions.get('moved667'))?.amountCents).toBe(-15_000);
+      expect((await db.transactions.get(leg))?.amountCents).toBe(15_000);
+      expect((await db.accounts.get('demo_save'))?.balanceCents).toBe(potBefore + 5_000);
+    }, { timeout: 8000 });
+    db.close();
+  }, 40_000);
+
   it('#228: a lone ◆ pick in the editor becomes the FORM\'s counterparty; save mints the row-key leg', async () => {
     await openForm();
     fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '50,00' } });

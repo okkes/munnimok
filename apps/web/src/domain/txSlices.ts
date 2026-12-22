@@ -126,6 +126,28 @@ export function scaleSplitsTo(source: readonly TxSplit[], targetAbsCents: number
   });
 }
 
+/** The parts of a payment whose amount changed, shared out over the new amount as they stood: ids, links, events and
+ *  notes stay (the generated rows of linked parts follow by their ids). What was paid back keeps its amount while the
+ *  rest has room for it. Null when the parts already add up or there is nothing to share out. */
+export function resizeSplits(source: readonly TxSplit[] | undefined, targetAbsCents: number): TxSplit[] | null {
+  const parts = source ?? [];
+  const total = parts.reduce((sum, s) => sum + Math.abs(s.amountCents), 0);
+  if (parts.length === 0 || total <= 0 || targetAbsCents <= 0 || total === targetAbsCents) return null;
+  const settled = parts.reduce((sum, s) => sum + (s.catId === REIMBURSED_ID ? Math.abs(s.amountCents) : 0), 0);
+  const keepSettled = settled > 0 && settled < targetAbsCents && total > settled;
+  const scaled = keepSettled ? parts.filter((s) => s.catId !== REIMBURSED_ID) : parts;
+  const weight = keepSettled ? total - settled : total;
+  const target = keepSettled ? targetAbsCents - settled : targetAbsCents;
+  const partition = largestRemainder(scaled.map((s) => Math.abs(s.amountCents)), weight, target);
+  const sized = new Map(scaled.map((s, i) => [s, partition[i]]));
+  return parts.map((s) => {
+    const amountCents = sized.get(s);
+    if (amountCents === undefined) return s;
+    const cats = s.cats?.length ? scaleCatsTo(s.cats, amountCents) : undefined;
+    return { ...s, amountCents, ...(cats ? { cats } : {}) };
+  });
+}
+
 export function scaleCatsTo(cats: NonNullable<TxSplit['cats']>, partCents: number): TxSplit['cats'] {
   const total = cats.reduce((sum, c) => sum + Math.abs(c.amountCents), 0);
   if (total <= 0) return undefined;
