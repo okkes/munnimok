@@ -4,6 +4,7 @@ import { loanOverpaidCents, loanRemainingCents, loanStandingCents, overpayingSte
 import type { LoanStep } from '@/domain/debts';
 import { remainingCents } from '@/domain/reimbursement';
 import { isMintedLeg, txMetaId } from '@/domain/feedIds';
+import { movesStoredBalance } from './storedBalance';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import type { AccountRow, TxReimbursement } from '@/db/types';
@@ -133,6 +134,20 @@ async function legSource(store: StorageBackend, spaceId: string, sourceId: strin
   if (raw.spaceId === spaceId) return { id: raw.id, spaceId, needsReview: raw.needsReview, loanCounted: raw.loanCounted };
   const meta = await store.get('txMeta', txMetaId(spaceId, raw.id));
   return { id: raw.id, spaceId, feedSpaceId: raw.spaceId, needsReview: meta?.needsReview ?? raw.needsReview, loanCounted: meta?.loanCounted };
+}
+
+/** whether a row on a hand-kept account moved its balance when it was written: a loan's generated leg did only when its
+ *  payment counted toward the loan, so taking the leg away gives back no more than linking it took */
+export async function rowMovedStoredBalance(
+  store: StorageBackend,
+  account: Pick<AccountRow, 'source' | 'type' | 'spaceId' | 'balanceAsOf'>,
+  row: { id: string; date: string; transferPeerId?: string },
+): Promise<boolean> {
+  if (!movesStoredBalance(account)) return false;
+  if (!isLiability(account.type) || !isMintedLeg(row)) return true;
+  // a part's leg points at "row:part" — parts carry no marker, their date decides
+  const source = row.transferPeerId!.includes(':') ? null : await legSource(store, account.spaceId, row.transferPeerId!);
+  return countsTowardLoan(account, { amountCents: 0, date: row.date, ...(source?.loanCounted === 1 ? { loanCounted: 1 as const } : {}) });
 }
 
 // #509: a pristine manual loan with a cut-off date (made before the rule) counts in the payments the date left out, drops it

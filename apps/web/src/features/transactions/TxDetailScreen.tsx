@@ -21,8 +21,8 @@ import type { TFunc } from '@/i18n';
 import { useData } from '@/app/data';
 import { logActivity } from '@/application/activity';
 import { settleSpaceReimbursements } from '@/application/catalogMaintenance';
-import { cameBackInFull, countPreAnchorTx, overpaidByPayment } from '@/application/loanBalance';
-import { moveStoredBalance, movesStoredBalance } from '@/application/storedBalance';
+import { cameBackInFull, countPreAnchorTx, overpaidByPayment, rowMovedStoredBalance } from '@/application/loanBalance';
+import { moveStoredBalance } from '@/application/storedBalance';
 import { MoneyMovement } from './MoneyMovement';
 import { isLiability } from '@/features/accounts/accountTypes';
 import { catName, catParts, useCategories } from '@/features/categories/useCategories';
@@ -302,7 +302,7 @@ async function deleteManualTxRow(
   // a row already gone has given its money back
   if ((await store.get('transaction', tx.id))?.deleted !== 0) return;
   await removeMirrorForDeletedSource(store, repo, tx, tx.linkedAccountId).catch(() => undefined);
-  if (account && movesStoredBalance(account)) await moveStoredBalance(store, repo, account.id, -tx.amountCents);
+  if (account && (await rowMovedStoredBalance(store, account, tx))) await moveStoredBalance(store, repo, account.id, -tx.amountCents);
   await repo.remove('transaction', tx.spaceId, tx.id);
   // #617: what it reimbursed, or was reimbursed by, stops reading as settled now — not at the next start
   await settleSpaceReimbursements(store, repo, spaceId).catch(() => undefined);

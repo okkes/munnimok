@@ -206,6 +206,38 @@ describe('TxDetailScreen (demo identity)', () => {
     db.close();
   }, 20_000);
 
+  it('deleting a loan leg whose payment the loan\'s known balance already held leaves the loan as linking it did', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('loanleg'), { trackOutbox: false });
+    await seedRepo.upsert('account', DEMO_SPACE_ID, 'held-loan', {
+      name: 'Held loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -1_000_000, balanceAsOf: '2026-06-01',
+    });
+    const leg = mirrorTxId('early-pay');
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'early-pay', {
+      accountId: 'demo_main', date: '2026-05-15', amountCents: -50_000, currency: 'EUR',
+      merchant: 'Loan payment', catId: 'debtPayment', needsReview: 0, linkedAccountId: 'held-loan', transferPeerId: leg,
+    });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, leg, {
+      accountId: 'held-loan', date: '2026-05-15', amountCents: 50_000, currency: 'EUR',
+      merchant: 'Loan payment', catId: 'debtPayment', needsReview: 0, linkedAccountId: 'demo_main', transferPeerId: 'early-pay',
+    });
+    seed.close();
+    cleanup();
+    renderApp(`/transactions/${leg}`);
+    await screen.findByTestId('screen-tx-detail');
+
+    fireEvent.click(await screen.findByTestId('tx-detail-delete'));
+    fireEvent.click(await screen.findByTestId('tx-delete-confirm'));
+
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect((await db.transactions.get(leg))?.deleted).toBe(1), { timeout: 8000 });
+    expect((await db.accounts.get('held-loan'))?.balanceCents).toBe(-1_000_000);
+    db.close();
+  }, 20_000);
+
   it('#228: deleting a manual row retires its row-key mint with its money', async () => {
     renderApp('/transactions/dm6');
     await screen.findByTestId('screen-tx-detail');
