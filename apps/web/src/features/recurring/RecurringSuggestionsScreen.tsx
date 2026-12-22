@@ -106,7 +106,7 @@ export function RecurringSuggestionsScreen() {
                 data-testid={`recurring-accept-${s.merchantKey}`}
                 className="flex-1"
                 size="sm"
-                onClick={() => setFormInitial(formFromSuggestion(s))}
+                onClick={() => setFormInitial(formFromSuggestion(s, currency))}
               >
                 {t('recurring.addThis')}
               </Button>

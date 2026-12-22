@@ -7,6 +7,7 @@ import { txTitle } from '@/lib/text';
 import { setDebtHandoff } from '@/features/debts/handoff';
 import { DebtHandoffInterstitial } from '@/features/debts/DebtHandoffInterstitial';
 import { useData } from '@/app/data';
+import { useQuery } from '@/db/useQuery';
 import { propagateRecurringCategory, useRecurringOps } from '@/application/recurring';
 import { useSpaceAccounts } from '@/application/transactions';
 import { specialCatType } from '@/domain/categories';
@@ -75,20 +76,21 @@ export const emptyForm = (): FormState => ({
   active: true,
 });
 
-export const formFromTx = (tx: { merchant: string; titleOverride?: string; amountCents: number; date: string }): FormState => ({
+export const formFromTx = (tx: { merchant: string; titleOverride?: string; amountCents: number; currency: string; date: string }): FormState => ({
   ...emptyForm(),
   name: txTitle(tx),
-  amount: centsToInput(Math.abs(tx.amountCents), '.'),
+  amount: centsToInput(Math.abs(tx.amountCents), '.', tx.currency),
   firstDue: tx.date,
   dueDay: Math.min(28, Number(tx.date.slice(8, 10)) || 1),
   dueMonth: Number(tx.date.slice(5, 7)) || 1,
 });
 
-export const formFromRec = (rec: RecurringRow): FormState => ({
+/** a recurring cost is kept in its space's currency */
+export const formFromRec = (rec: RecurringRow, currency: string): FormState => ({
   id: rec.id,
   name: rec.name,
   kind: rec.kind,
-  amount: centsToInput(rec.amountCents, '.'),
+  amount: centsToInput(rec.amountCents, '.', currency),
   logo: rec.logo || undefined,
   icon: ownIcon(rec),
   every: rec.every,
@@ -105,11 +107,11 @@ export const formFromRec = (rec: RecurringRow): FormState => ({
   linkedAccountId: rec.linkedAccountId,
 });
 
-export const formFromSuggestion = (s: RecurringSuggestion): FormState => ({
+export const formFromSuggestion = (s: RecurringSuggestion, currency: string): FormState => ({
   ...emptyForm(),
   name: s.name,
   kind: s.every === 'year' ? 'fixed' : 'subscription',
-  amount: centsToInput(s.amountCents, '.'),
+  amount: centsToInput(s.amountCents, '.', currency),
   every: s.every,
   dueDay: s.dueDay,
   merchantKey: s.merchantKey,
@@ -126,12 +128,12 @@ const faceIconColor = (icon: string | undefined): string => (icon ? 'var(--m-acc
 const switchTrack = (on: boolean): string => (on ? 'justify-end bg-accent' : 'justify-start bg-bg-2');
 
 // what Save will write: a zero or a lone comma is no amount, and the form says so where Save refused in silence
-const amountMissing = (form: FormState): boolean => (parseCents(form.amount) ?? 0) <= 0;
+const amountMissing = (form: FormState, currency: string): boolean => (parseCents(form.amount, currency) ?? 0) <= 0;
 
-const blockerKeyFor = (form: FormState | null): 'form.needName' | 'form.needAmount' | 'form.needDate' | null => {
+const blockerKeyFor = (form: FormState | null, currency: string): 'form.needName' | 'form.needAmount' | 'form.needDate' | null => {
   if (form === null) return null;
   if (!form.name.trim()) return 'form.needName';
-  if (amountMissing(form)) return 'form.needAmount';
+  if (amountMissing(form, currency)) return 'form.needAmount';
   if (form.custom && !form.firstDue) return 'form.needDate';
   return null;
 };
@@ -158,9 +160,9 @@ async function refileIfMoved(
   );
 }
 
-function recformRings(attempted: boolean, form: FormState | null) {
+function recformRings(attempted: boolean, form: FormState | null, currency: string) {
   if (!attempted || form === null) return { nameBad: false, amountBad: false, dateBad: false };
-  return { nameBad: !form.name.trim(), amountBad: amountMissing(form), dateBad: !form.firstDue };
+  return { nameBad: !form.name.trim(), amountBad: amountMissing(form, currency), dateBad: !form.firstDue };
 }
 
 // custom cadences anchor on the first due date; presets leave `since` unset so a cost added mid-period
@@ -195,8 +197,8 @@ interface RecurringFormSheetProps {
 }
 
 /** the recurring's amount and rhythm are the loan's PAYMENT plan, not its original size; #190: the due day rides along */
-function debtHandoffFrom(form: FormState) {
-  const cents = parseCents(form.amount) ?? Number.NaN;
+function debtHandoffFrom(form: FormState, currency: string) {
+  const cents = parseCents(form.amount, currency) ?? Number.NaN;
   return {
     name: form.name.trim() || undefined,
     paymentCents: Number.isFinite(cents) && cents > 0 ? cents : undefined,
@@ -220,6 +222,8 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
   const ops = useRecurringOps();
   const navigate = useNavigate();
   const { store, repo, spaceId } = useData();
+  const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
+  const currency = space?.currency ?? 'EUR';
   const cats = useCategories();
   const accounts = useSpaceAccounts();
   const [form, setForm] = useState<FormState | null>(null);
@@ -258,17 +262,17 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
   }, [seedKey]);
   const baselineRef = useRef('');
   const dirty = formDirty(form, baselineRef.current);
-  const blockerKey = blockerKeyFor(form);
+  const blockerKey = blockerKeyFor(form, currency);
   const counterChoices = counterChoicesFor(form?.catId, accounts);
-  const { nameBad, amountBad, dateBad } = recformRings(attempted, form);
+  const { nameBad, amountBad, dateBad } = recformRings(attempted, form, currency);
 
   // the sheet stays up until the write is through: a second tap would write a second cost
   const once = useSingleFlight();
   const save = () => once(write);
 
   const write = async () => {
-    if (form === null || blockerKeyFor(form) !== null) return;
-    const amountCents = parseCents(form.amount) ?? Number.NaN;
+    if (form === null || blockerKeyFor(form, currency) !== null) return;
+    const amountCents = parseCents(form.amount, currency) ?? Number.NaN;
     if (!Number.isFinite(amountCents) || amountCents <= 0) return;
     const fromSuggestion = form.id === null && !!form.merchantKey;
     const cadence = cadenceFieldsFor(form);
@@ -641,7 +645,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
         <DebtHandoffInterstitial
           onStay={() => setDebtIntent(false)}
           onContinue={() => {
-            setDebtHandoff(debtHandoffFrom(form));
+            setDebtHandoff(debtHandoffFrom(form, currency));
             setDebtIntent(false);
             onClose();
             void navigate({ to: '/debts' });
