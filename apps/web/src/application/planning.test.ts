@@ -26,6 +26,8 @@ async function fixture() {
 }
 
 const modelOf = async (store: DexieBackend) => buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+// a command's history line lands on its own after the command: only the plan's own queued changes are counted
+const planOpsQueued = async (store: DexieBackend) => (await store.outboxAll()).filter((op) => op.entity !== 'activity').length;
 
 describe('planning ops (#128)', () => {
   const stores: DexieBackend[] = [];
@@ -54,6 +56,44 @@ describe('planning ops (#128)', () => {
     expect(after.subjectsOf(after.plan!).map((row) => row.id)).toEqual([rent]);
     expect(after.subjectsOf(after.sandbox!).map((row) => row.id)).toEqual(before.subjectsOf(before.sandbox!).map((row) => row.id));
     expect(await store.outboxAll()).toHaveLength(queued);
+  });
+
+  it('starting a plan stands or falls whole: a write failing half-way leaves the period without a plan and nothing queued', async () => {
+    const { store } = await fixture();
+    stores.push(store);
+    const repo = new Repo(store, new HlcClock('ops-queued'), { trackOutbox: true });
+    const ops = buildOps(store, repo, SPACE, TODAY);
+    const queued = await planOpsQueued(store);
+
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(async (entity) => {
+      if (entity === 'plan') throw new Error('storage full');
+    });
+    await expect(ops.startPlan(MARCH, { kind: 'empty' })).rejects.toThrow('storage full');
+    failing.mockRestore();
+    expect(await store.get('plan', march)).toBeUndefined();
+    expect((await modelOf(store)).plan).toBeNull();
+    expect(await planOpsQueued(store)).toBe(queued);
+  });
+
+  it('starting over stands or falls whole: a write failing half-way leaves the plan with its subjects and nothing queued', async () => {
+    const { store } = await fixture();
+    stores.push(store);
+    const repo = new Repo(store, new HlcClock('ops-queued'), { trackOutbox: true });
+    const ops = buildOps(store, repo, SPACE, TODAY);
+    await ops.startPlan(MARCH, { kind: 'empty' });
+    const rent = await ops.addMirrored(march, 'recurring', { id: 'rent', name: 'Rent' });
+    const queued = await planOpsQueued(store);
+
+    const remove = Repo.prototype.remove;
+    const failing = vi.spyOn(Repo.prototype, 'remove').mockImplementation(function (this: Repo, ...args: Parameters<typeof remove>) {
+      return args[0] === 'plan' ? Promise.reject(new Error('storage full')) : remove.apply(this, args);
+    });
+    await expect(ops.clearPlan((await modelOf(store)).plan!)).rejects.toThrow('storage full');
+    failing.mockRestore();
+    const after = await modelOf(store);
+    expect(after.plan?.id).toBe(march);
+    expect(after.subjectsOf(after.plan!).map((row) => row.id)).toEqual([rent]);
+    expect(await planOpsQueued(store)).toBe(queued);
   });
 
   it('a mirrored subject removed by Start over and added again starts clean: not skipped, nothing funded (user 2026-10-09)', async () => {

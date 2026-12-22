@@ -211,7 +211,7 @@ type Act = (kind: string, detail?: string, figures?: ActivityFigures) => void;
 
 export function buildOps(store: StorageBackend, repo: Repo, spaceId: string, today?: string): PlanningOps {
   const act: Act = (kind, detail, figures) => void logActivity(store, repo, spaceId, kind, detail, figures);
-  // a command that swaps or drops a plan's subjects is one set: cut short, the plan and its sandbox stay as they were.
+  // a command that lays out, swaps or drops a plan's subjects is one set: cut short, the plan and its sandbox stay as they were.
   // Its history line follows once the set landed
   const inOneSet =
     <A extends unknown[], R>(pick: (inner: PlanningOps) => (...args: A) => Promise<R>) =>
@@ -224,6 +224,8 @@ export function buildOps(store: StorageBackend, repo: Repo, spaceId: string, tod
     };
   return {
     ...opsOn(store, repo, spaceId, today, act),
+    startPlan: inOneSet((inner) => inner.startPlan),
+    clearPlan: inOneSet((inner) => inner.clearPlan),
     createSandbox: inOneSet((inner) => inner.createSandbox),
     resetSandbox: inOneSet((inner) => inner.resetSandbox),
     finalizeSandbox: inOneSet((inner) => inner.finalizeSandbox),
