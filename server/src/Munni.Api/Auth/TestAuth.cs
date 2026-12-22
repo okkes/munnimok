@@ -96,7 +96,7 @@ public static class UserResolution
                     await db.SaveChangesAsync();
                     http.RequestServices.GetRequiredService<FirstSignIns>().Note(sub);
                 }
-                catch (DbUpdateException)
+                catch (DbUpdateException ex) when (Sync.SyncWriter.IsUniqueViolation(ex))
                 {
                     // a fresh launch fires parallel requests that all JIT-provision the same sub:
                     // the unique index (IX_Users_Sub) lets one insert win, the losers adopt that row
@@ -146,7 +146,7 @@ public static class UserResolution
                 SessionUid = grant?.SessionUid,
             });
             try { await db.SaveChangesAsync(); }
-            catch (DbUpdateException) { db.ChangeTracker.Clear(); } // concurrent first requests — one wins
+            catch (DbUpdateException ex) when (Sync.SyncWriter.IsUniqueViolation(ex)) { db.ChangeTracker.Clear(); } // concurrent first requests — one wins
         }
         else if (Stamp(device, grant, now))
         {

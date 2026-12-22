@@ -214,6 +214,75 @@ public class SharedGrantFactory : GrantsApiFactory
     protected override void ConfigureDb(DbContextOptionsBuilder options) => options.UseInMemoryDatabase(DatabaseName).AddInterceptors(Barrier);
 }
 
+/// fails the save that adds a device with the given exception, as PostgreSQL would answer it
+public sealed class DeviceSaveFailure : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+{
+    public Func<DbUpdateException>? Next { get; set; }
+
+    public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+        Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData,
+        Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+        CancellationToken cancellationToken = default)
+    {
+        if (Next is { } failure && eventData.Context!.ChangeTracker.Entries<UserDevice>().Any(e => e.State == EntityState.Added))
+        {
+            Next = null;
+            throw failure();
+        }
+        return ValueTask.FromResult(result);
+    }
+}
+
+public class FailingDeviceSaveFactory : DevicesApiFactory
+{
+    public DeviceSaveFailure Failure { get; } = new();
+
+    protected override string DatabaseName { get; } = $"device-failing-{Guid.NewGuid():N}";
+
+    protected override void ConfigureDb(DbContextOptionsBuilder options) => options.UseInMemoryDatabase(DatabaseName).AddInterceptors(Failure);
+}
+
+// only a duplicate key is the race of parallel first requests; any other failed save is a fault that reports
+public class DeviceSaveFailureTests : IClassFixture<FailingDeviceSaveFactory>
+{
+    private readonly FailingDeviceSaveFactory _factory;
+
+    public DeviceSaveFailureTests(FailingDeviceSaveFactory factory) => _factory = factory;
+
+    private HttpClient NewDevice()
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-User-Sub", $"dev_{Guid.NewGuid():N}");
+        client.DefaultRequestHeaders.Add("X-Munni-Device", "phone-race");
+        return client;
+    }
+
+    private static DbUpdateException Postgres(string sqlState) =>
+        new("An error occurred while saving the entity changes.", new Npgsql.PostgresException("save refused", "ERROR", "ERROR", sqlState));
+
+    [Fact]
+    public async Task A_duplicate_key_on_the_first_device_insert_is_the_handled_race()
+    {
+        var client = NewDevice();
+        _factory.Failure.Next = () => Postgres(Npgsql.PostgresErrorCodes.UniqueViolation);
+
+        using var answer = await client.GetAsync("/me/devices");
+
+        Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+    }
+
+    [Fact]
+    public async Task Any_other_failure_of_the_device_insert_is_not_swallowed()
+    {
+        var client = NewDevice();
+        _factory.Failure.Next = () => Postgres(Npgsql.PostgresErrorCodes.DeadlockDetected);
+
+        using var answer = await client.GetAsync("/me/devices");
+
+        Assert.Equal(HttpStatusCode.InternalServerError, answer.StatusCode);
+    }
+}
+
 public class RequiredGrantFactory : DevicesApiFactory
 {
     // the moment the claim was first seen is stored: this host must not find another fixture's

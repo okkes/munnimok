@@ -64,19 +64,30 @@ public static class AccountEndpoints
         if (named is null ? !isAccount : named != personal && named != shared)
             return Results.BadRequest(new { error = "the feed id is not one this account reference names for the caller" });
 
-        var feedId = shared is not null && await MayImportIntoAsync(db, me, shared) ? shared : personal;
-        var existing = await db.FeedSpaces.FindAsync(feedId);
-        if (existing is not null) return Results.Ok(new RegisterFeedResponse(feedId, true));
-
-        await AddFeedAsync(db, me, feedId, isAccount ? accountRef : request.AccountRef);
-        // only a statement import registers a bank account's feed, and into a feed it creates it writes the account's first row
-        if (isAccount)
+        for (var attempt = 1; ; attempt++)
         {
-            var account = feedId == shared ? ImportIds.AccountId(accountRef) : ImportIds.ForkAccountId(accountRef, feedId);
-            await AccountSourceBook.RecordFileAsync(db, feedId, account, me, DateTimeOffset.UtcNow, http.RequestAborted);
+            var feedId = shared is not null && await MayImportIntoAsync(db, me, shared) ? shared : personal;
+            var existing = await db.FeedSpaces.FindAsync(feedId);
+            if (existing is not null) return Results.Ok(new RegisterFeedResponse(feedId, true));
+
+            await AddFeedAsync(db, me, feedId, isAccount ? accountRef : request.AccountRef);
+            // only a statement import registers a bank account's feed, and into a feed it creates it writes the account's first row
+            if (isAccount)
+            {
+                var account = feedId == shared ? ImportIds.AccountId(accountRef) : ImportIds.ForkAccountId(accountRef, feedId);
+                await AccountSourceBook.RecordFileAsync(db, feedId, account, me, DateTimeOffset.UtcNow, http.RequestAborted);
+            }
+            try
+            {
+                await db.SaveChangesAsync();
+                return Results.Ok(new RegisterFeedResponse(feedId, true));
+            }
+            catch (DbUpdateException ex) when (attempt == 1 && SyncWriter.IsUniqueViolation(ex))
+            {
+                // a double-tapped import raced this insert on the feed's key: the second pass decides again with the winner's rows in view
+                db.ChangeTracker.Clear();
+            }
         }
-        await db.SaveChangesAsync();
-        return Results.Ok(new RegisterFeedResponse(feedId, true));
     }
 
     private static async Task AddFeedAsync(AppDbContext db, Guid me, string feedId, string accountRef)
@@ -176,7 +187,7 @@ public static class AccountEndpoints
         {
             await db.SaveChangesAsync();
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (SyncWriter.IsUniqueViolation(ex))
         {
             // two attaches raced the check-then-insert (double-tapped import, 23505): adopt the winner's row instead of a 500
             db.Entry(link).State = Microsoft.EntityFrameworkCore.EntityState.Detached;

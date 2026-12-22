@@ -9,7 +9,7 @@ namespace Munni.Api;
 // yet EF logs the loser at Error; only the exact raced tables are muted, every other database failure keeps reporting
 public static class SentryNoise
 {
-    private static readonly string[] RacedTables = ["\"Users\"", "\"UserDevices\"", "\"SpaceAccountLinks\""];
+    private static readonly string[] RacedTables = ["\"Users\"", "\"UserDevices\"", "\"SpaceAccountLinks\"", "\"FeedSpaces\""];
 
     public static void Configure(SentryAspNetCoreOptions options, IConfiguration configuration)
     {
@@ -37,24 +37,17 @@ public static class SentryNoise
 
     public static bool IsHandledRace(SentryEvent sentryEvent)
     {
-        foreach (var ex in sentryEvent.SentryExceptions ?? [])
-        {
-            if (ex.Type?.Contains("PostgresException") == true &&
-                ex.Value?.Contains(PostgresErrorCodes.UniqueViolation) == true &&
-                RacedTables.Any(t => ex.Value.Contains(t.Trim('"'))))
-            {
-                return true;
-            }
-        }
+        if (IsUniqueViolationOn(sentryEvent, RacedTables)) return true;
 
         if (sentryEvent.Logger?.StartsWith("Microsoft.EntityFrameworkCore") == true)
         {
             var text = sentryEvent.Message?.Formatted ?? sentryEvent.Message?.Message ?? string.Empty;
             if (text.Contains("INSERT INTO") && RacedTables.Concat(RetriedTables).Any(text.Contains)) return true;
-            // DbUpdateException log line carries no command text — the
-            // paired CommandError right before it already told the story
+            // the save-failed line names no table: only its attached duplicate key on a retried table marks it as a
+            // handled attempt, any other save failure reports
             if (sentryEvent.Logger.StartsWith("Microsoft.EntityFrameworkCore.Update") &&
-                text.Contains("An error occurred while saving the entity changes"))
+                text.Contains("An error occurred while saving the entity changes") &&
+                IsUniqueViolationOn(sentryEvent, RetriedTables))
             {
                 return true;
             }
@@ -62,6 +55,12 @@ public static class SentryNoise
 
         return false;
     }
+
+    private static bool IsUniqueViolationOn(SentryEvent sentryEvent, string[] tables) =>
+        (sentryEvent.SentryExceptions ?? []).Any(ex =>
+            ex.Type?.Contains("PostgresException") == true &&
+            ex.Value?.Contains(PostgresErrorCodes.UniqueViolation) == true &&
+            tables.Any(t => ex.Value.Contains(t.Trim('"'))));
 
     public static SentryEvent? Quiet(SentryEvent sentryEvent)
     {
