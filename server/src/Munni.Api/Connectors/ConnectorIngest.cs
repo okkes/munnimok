@@ -1012,8 +1012,8 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
     private static readonly HashSet<string> ReceiptFieldsKeptApart = new(StringComparer.Ordinal) { ReceiptFileSplit.DocumentsField, "reconciled" };
     private static readonly HashSet<string> NoFieldsKeptApart = new(StringComparer.Ordinal);
 
-    // a stored row is changed by what munni keeps from the source, not by the connector's hash, which leaves fields out;
-    // a field a person wrote is theirs: it is neither a change nor overwritten by one
+    // a stored row is changed by what munni keeps from the source, not by the connector's hash, which leaves fields out,
+    // and a field a person wrote is theirs: it is neither a change nor overwritten by one
     private async Task<List<SyncOpDto>> ChangedAsync(Space feed, List<SyncOpDto> ops, HashSet<string> keptApart, CancellationToken ct)
     {
         var changed = new List<SyncOpDto>();
