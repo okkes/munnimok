@@ -55,6 +55,54 @@ public sealed class CurrencyMinorUnitsTests
         Assert.Equal(Dec(expected), CurrencyMinorUnits.ToMajor(minor, currency));
 
     [Theory]
+    [InlineData(1000L, "EUR", "USD", "1", "1.0850", 1085L)]
+    [InlineData(1000L, "EUR", "JPY", "1", "162.35", 1624L)]
+    [InlineData(-1000L, "EUR", "JPY", "1", "162.35", -1624L)]
+    [InlineData(1624L, "JPY", "EUR", "162.35", "1", 1000L)]
+    [InlineData(1000L, "EUR", "KWD", "1", "0.3345", 3345L)]
+    [InlineData(3345L, "KWD", "JPY", "0.3345", "162.35", 1624L)]
+    [InlineData(100000L, "EUR", "CLF", "1", "0.0281", 281000L)]
+    [InlineData(281000L, "CLF", "EUR", "0.0281", "1", 100000L)]
+    [InlineData(1000L, "XXX", "EUR", "1", "1", 1000L)]
+    public void An_amount_converts_at_the_rates_into_the_minor_units_of_the_other_currency(
+        long minor, string from, string to, string ratePerEurFrom, string ratePerEurTo, long expected) =>
+        Assert.Equal(expected, CurrencyMinorUnits.ConvertMinor(minor, from, to, Dec(ratePerEurFrom), Dec(ratePerEurTo)));
+
+    [Theory]
+    [InlineData(1L, "EUR", "USD", "1", "1.5", 2L)]
+    [InlineData(-1L, "EUR", "USD", "1", "1.5", -2L)]
+    [InlineData(1L, "EUR", "USD", "1", "1.4999", 1L)]
+    [InlineData(-1L, "EUR", "USD", "1", "1.5001", -2L)]
+    [InlineData(3L, "USD", "EUR", "6", "1", 1L)]
+    [InlineData(-3L, "USD", "EUR", "6", "1", -1L)]
+    [InlineData(1L, "USD", "EUR", "3", "1", 0L)]
+    [InlineData(250L, "EUR", "JPY", "1", "1", 3L)]
+    [InlineData(-250L, "EUR", "JPY", "1", "1", -3L)]
+    [InlineData(249L, "EUR", "JPY", "1", "1", 2L)]
+    [InlineData(5L, "JPY", "EUR", "1", "1", 500L)]
+    [InlineData(1235L, "KWD", "EUR", "1", "1", 124L)]
+    [InlineData(-1235L, "KWD", "EUR", "1", "1", -124L)]
+    [InlineData(1234L, "KWD", "EUR", "1", "1", 123L)]
+    [InlineData(12350L, "CLF", "EUR", "1", "1", 124L)]
+    [InlineData(12349L, "CLF", "EUR", "1", "1", 123L)]
+    [InlineData(5L, "EUR", "CLF", "1", "1", 500L)]
+    public void A_conversion_rounds_half_away_from_zero_once_on_the_exact_result(
+        long minor, string from, string to, string ratePerEurFrom, string ratePerEurTo, long expected) =>
+        Assert.Equal(expected, CurrencyMinorUnits.ConvertMinor(minor, from, to, Dec(ratePerEurFrom), Dec(ratePerEurTo)));
+
+    [Fact]
+    public void A_conversion_beyond_the_range_of_an_amount_is_refused() =>
+        Assert.Throws<OverflowException>(() => CurrencyMinorUnits.ConvertMinor(long.MaxValue, "JPY", "EUR", 1m, 1m));
+
+    [Theory]
+    [InlineData("0", "1")]
+    [InlineData("1", "0")]
+    [InlineData("-1", "1")]
+    public void A_rate_that_is_not_positive_is_refused(string ratePerEurFrom, string ratePerEurTo) =>
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => CurrencyMinorUnits.ConvertMinor(100L, "EUR", "USD", Dec(ratePerEurFrom), Dec(ratePerEurTo)));
+
+    [Theory]
     [InlineData("1.234", MoneyFormat.Machine, "KWD", 1234L)]
     [InlineData("1.234,5", MoneyFormat.DecimalComma, "KWD", 1234500L)]
     [InlineData("-0,005", MoneyFormat.DecimalComma, "KWD", -5L)]

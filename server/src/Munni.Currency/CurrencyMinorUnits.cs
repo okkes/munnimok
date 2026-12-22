@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Numerics;
 
 namespace Munni.Currency;
 
@@ -30,4 +31,35 @@ public static class CurrencyMinorUnits
 
     /// <summary>Minor units as an exact major amount.</summary>
     public static decimal ToMajor(long minor, string? currency) => minor / Factor(currency);
+
+    /// <summary>
+    /// An amount in the minor units of another currency, each rate counting its currency per euro; a direct rate r from one
+    /// currency to the other is the pair (1, r). Exact, with one rounding half away from zero at the end.
+    /// </summary>
+    public static long ConvertMinor(long minor, string? from, string? to, decimal ratePerEurFrom, decimal ratePerEurTo)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(ratePerEurFrom);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(ratePerEurTo);
+
+        // a decimal quotient of two rates is cut at 28 digits, which can move a result that sits on a half
+        var (fromUnits, fromScale) = Unscaled(ratePerEurFrom);
+        var (toUnits, toScale) = Unscaled(ratePerEurTo);
+        var numerator = minor * toUnits * BigInteger.Pow(10, fromScale + Of(to));
+        var denominator = fromUnits * BigInteger.Pow(10, toScale + Of(from));
+        return (long)DivideHalfAwayFromZero(numerator, denominator);
+    }
+
+    private static (BigInteger Units, int Scale) Unscaled(decimal positive)
+    {
+        Span<int> bits = stackalloc int[4];
+        decimal.GetBits(positive, bits);
+        var units = new BigInteger((uint)bits[0]) | (new BigInteger((uint)bits[1]) << 32) | (new BigInteger((uint)bits[2]) << 64);
+        return (units, positive.Scale);
+    }
+
+    private static BigInteger DivideHalfAwayFromZero(BigInteger numerator, BigInteger positiveDenominator)
+    {
+        var quotient = BigInteger.DivRem(numerator, positiveDenominator, out var remainder);
+        return BigInteger.Abs(remainder) * 2 >= positiveDenominator ? quotient + numerator.Sign : quotient;
+    }
 }
