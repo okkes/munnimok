@@ -87,7 +87,11 @@ export function forgetDeviceId(keep: NativeKeep | null = nativeKeep()): void {
 /** The one clock for this device. Persisted so restarts never reissue stamps. */
 export function getClock(): HlcClock {
   clock ??= new HlcClock(getDeviceId(), readHlcState(), Date.now, (state) => {
-    localStorage.setItem(HLC_KEY, JSON.stringify(state));
+    try {
+      localStorage.setItem(HLC_KEY, JSON.stringify(state));
+    } catch {
+      // full or blocked storage must not fail every write and pull: the wall clock still moves the next start forward
+    }
   });
   return clock;
 }
