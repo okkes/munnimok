@@ -24,6 +24,10 @@ public class CatalogEndpointsTests : IClassFixture<AdminApiFactory>
     }
 
     private static readonly string[] AhPatterns = ["albert heijn", "AH to go"];
+    private static readonly string[] ShippedAh = ["albert\\s*heijn", "\\bah\\b"];
+    private static readonly string[] ShippedBol = ["bol\\.com", "\\bbol\\b"];
+    private static readonly string[] ShippedMediaMarkt = ["media\\s*markt"];
+    private static readonly string[] ShippedAmazon = ["amazon", "\\bamzn\\b"];
 
     private static object Category(string id = "groceries") =>
         new { id, names = new { en = "Groceries", nl = "Boodschappen", tr = "Market" }, icon = "cart-outline", txTypes = new[] { "expense" } };
@@ -180,12 +184,14 @@ public class CatalogEndpointsTests : IClassFixture<AdminApiFactory>
             JsonSerializer.SerializeToElement(keywords ?? Array.Empty<object>()),
             JsonSerializer.SerializeToElement(stores ?? Array.Empty<object>()));
 
-    private static object Stores(params string[] patterns) => new[] { new { id = "ah", patterns } };
+    private static object[] Stores(params string[] patterns) => [new { id = "ah", patterns }];
+
+    private static readonly string[] Padel = ["padel"];
 
     [Fact]
     public void Every_entry_kind_is_checked_for_what_the_app_needs()
     {
-        Assert.Null(Problem(new[] { Category() }, new[] { new { catId = "hobby", keywords = new[] { "padel" } } }, Stores("albert heijn")));
+        Assert.Null(Problem(new[] { Category() }, new[] { new { catId = "hobby", keywords = Padel } }, Stores("albert heijn")));
 
         Assert.Contains("needs names in en, nl and tr", Problem(new[] { new { id = "groceries", icon = "cart" } }));
         Assert.Contains("needs a name in tr", Problem(new[] { new { id = "groceries", names = new { en = "Groceries", nl = "Boodschappen" }, icon = "cart" } }));
@@ -196,7 +202,7 @@ public class CatalogEndpointsTests : IClassFixture<AdminApiFactory>
         Assert.Contains("deleted", Problem(new[] { new { id = "groceries", names = new { en = "G", nl = "B", tr = "M" }, icon = "cart", deleted = "yes" } }));
 
         Assert.Contains("needs a list of keywords", Problem(keywords: new[] { new { catId = "hobby" } }));
-        Assert.Contains("needs a catId", Problem(keywords: new[] { new { keywords = new[] { "padel" } } }));
+        Assert.Contains("needs a catId", Problem(keywords: new[] { new { keywords = Padel } }));
 
         Assert.Equal("store \"ah\" is listed twice", Problem(stores: new[] { new { id = "ah", patterns = AhPatterns }, new { id = "ah", patterns = AhPatterns } }));
         Assert.Contains("not a valid regular expression", Problem(stores: Stores("albert (heijn")));
@@ -235,10 +241,10 @@ public class CatalogEndpointsTests : IClassFixture<AdminApiFactory>
         // the merchant fingerprints the app ships (apps/web/src/domain/storeReceipts.ts)
         var stores = JsonSerializer.SerializeToElement(new[]
         {
-            new { id = "ah", patterns = new[] { "albert\\s*heijn", "\\bah\\b" } },
-            new { id = "bol", patterns = new[] { "bol\\.com", "\\bbol\\b" } },
-            new { id = "mediamarkt-nl", patterns = new[] { "media\\s*markt" } },
-            new { id = "amazon-nl", patterns = new[] { "amazon", "\\bamzn\\b" } },
+            new { id = "ah", patterns = ShippedAh },
+            new { id = "bol", patterns = ShippedBol },
+            new { id = "mediamarkt-nl", patterns = ShippedMediaMarkt },
+            new { id = "amazon-nl", patterns = ShippedAmazon },
         });
 
         Assert.Null(CatalogValidation.Problem(bundled.GetProperty("categories"), bundled.GetProperty("keywords"), stores));

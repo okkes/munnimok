@@ -61,33 +61,39 @@ public static class AccountEndpoints
         var isAccount = AccountSourceBook.IsAccountFeed(accountRef);
         var shared = isAccount ? ImportIds.FeedSpaceId(accountRef) : null;
         var named = request.FeedSpaceId;
-        if (named is null ? !isAccount : named != personal && named != shared)
-            return Results.BadRequest(new { error = "the feed id is not one this account reference names for the caller" });
+        var namesOwnFeed = named is null ? isAccount : named == personal || named == shared;
+        if (!namesOwnFeed) return Results.BadRequest(new { error = "the feed id is not one this account reference names for the caller" });
 
-        for (var attempt = 1; ; attempt++)
+        var target = new FeedTarget(me, personal, shared, isAccount ? accountRef : request.AccountRef, isAccount ? accountRef : null);
+        try
         {
-            var feedId = shared is not null && await MayImportIntoAsync(db, me, shared) ? shared : personal;
-            var existing = await db.FeedSpaces.FindAsync(feedId);
-            if (existing is not null) return Results.Ok(new RegisterFeedResponse(feedId, true));
-
-            await AddFeedAsync(db, me, feedId, isAccount ? accountRef : request.AccountRef);
-            // only a statement import registers a bank account's feed, and into a feed it creates it writes the account's first row
-            if (isAccount)
-            {
-                var account = feedId == shared ? ImportIds.AccountId(accountRef) : ImportIds.ForkAccountId(accountRef, feedId);
-                await AccountSourceBook.RecordFileAsync(db, feedId, account, me, DateTimeOffset.UtcNow, http.RequestAborted);
-            }
-            try
-            {
-                await db.SaveChangesAsync();
-                return Results.Ok(new RegisterFeedResponse(feedId, true));
-            }
-            catch (DbUpdateException ex) when (attempt == 1 && SyncWriter.IsUniqueViolation(ex))
-            {
-                // a double-tapped import raced this insert on the feed's key: the second pass decides again with the winner's rows in view
-                db.ChangeTracker.Clear();
-            }
+            return await RegisterOnceAsync(db, target, http.RequestAborted);
         }
+        catch (DbUpdateException ex) when (SyncWriter.IsUniqueViolation(ex))
+        {
+            // a double-tapped import raced this insert on the feed's key: the second pass decides again with the winner's rows in view
+            db.ChangeTracker.Clear();
+            return await RegisterOnceAsync(db, target, http.RequestAborted);
+        }
+    }
+
+    /// <summary>What one registration works with; <c>AccountRef</c> is set only for a bank account's feed.</summary>
+    private sealed record FeedTarget(Guid Me, string Personal, string? Shared, string StoredRef, string? AccountRef);
+
+    private static async Task<IResult> RegisterOnceAsync(AppDbContext db, FeedTarget target, CancellationToken ct)
+    {
+        var feedId = target.Shared is not null && await MayImportIntoAsync(db, target.Me, target.Shared) ? target.Shared : target.Personal;
+        if (await db.FeedSpaces.FindAsync(feedId) is not null) return Results.Ok(new RegisterFeedResponse(feedId, true));
+
+        await AddFeedAsync(db, target.Me, feedId, target.StoredRef);
+        // only a statement import registers a bank account's feed, and into a feed it creates it writes the account's first row
+        if (target.AccountRef is { } accountRef)
+        {
+            var account = feedId == target.Shared ? ImportIds.AccountId(accountRef) : ImportIds.ForkAccountId(accountRef, feedId);
+            await AccountSourceBook.RecordFileAsync(db, feedId, account, target.Me, DateTimeOffset.UtcNow, ct);
+        }
+        await db.SaveChangesAsync();
+        return Results.Ok(new RegisterFeedResponse(feedId, true));
     }
 
     private static async Task AddFeedAsync(AppDbContext db, Guid me, string feedId, string accountRef)
