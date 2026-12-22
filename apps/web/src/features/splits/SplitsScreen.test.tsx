@@ -1206,4 +1206,28 @@ describe('Splits: entering an expense', () => {
     expect(sent('entry')[0]).toMatchObject({ amountCents: 10_135, originalCurrency: 'CHF', originalCents: 5000, receipt: 'data:image/jpeg;base64,ZmFrZQ==' });
     await waitFor(() => expect(text('split-entries')).toMatch(/Raclette.*CHF.*€101\.35/));
   }, 15_000);
+
+  it('an expense in another currency that is opened again keeps what it counts as, until what was paid there changes', async () => {
+    const rates = vi.fn(() => ({ date: '2026-11-10', base: 'EUR', rates: { EUR: 1, CHF: 0.5 } }));
+    const changed: unknown[] = [];
+    const { api } = server({ entries: [entry('e-souvenirs', 'Souvenirs', 5120, ME, [[ME, 2560], [ANNA, 2560]], { originalCurrency: 'CHF', originalCents: 4900 })] });
+    renderAppAsUser(`/splits/${ID}`, { api: { ...api, 'GET /rates': rates, [`PUT /splits/${ID}/entries/e-souvenirs`]: (body) => void changed.push(body) } });
+    const counts = () => (screen.getByTestId('split-entry-amount') as HTMLInputElement).value;
+
+    fireEvent.click(await screen.findByTestId('split-entry-open-e-souvenirs'));
+    await screen.findByTestId('splitentry-form');
+    // nothing happens is the point: a rate asked for would be the conversion on its way
+    await waitFor(() => expect(rates).toHaveBeenCalled(), { timeout: 500 }).catch(() => undefined);
+    expect(rates).not.toHaveBeenCalled();
+    expect(counts()).toBe('51,20');
+    type('split-entry-desc', 'Souvenirs, Bern');
+    fireEvent.click(screen.getByTestId('split-entry-save'));
+    await waitFor(() => expect(changed).toHaveLength(1));
+    expect(changed[0]).toMatchObject({ description: 'Souvenirs, Bern', amountCents: 5120, originalCurrency: 'CHF', originalCents: 4900 });
+
+    fireEvent.click(await screen.findByTestId('split-entry-open-e-souvenirs'));
+    await screen.findByTestId('splitentry-form');
+    type('splitentry-foreign-amount', '50,00');
+    await waitFor(() => expect(counts()).toBe('100,00'));
+  }, 15_000);
 });

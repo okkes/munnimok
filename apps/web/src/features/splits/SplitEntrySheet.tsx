@@ -41,9 +41,13 @@ interface Draft {
   included: ReadonlySet<string>;
   values: Readonly<Record<string, string>>;
   foreign: { currency: string; amount: string } | null;
+  /** what was paid elsewhere, and when, that the amount stands for: a stored entry's own, so opening it converts nothing */
+  countedFor: string | null;
   /** undefined = as it was; a picture = new; '' = taken off */
   receipt: string | undefined;
 }
+
+const paidElsewhere = (currency: string, cents: number, date: string) => `${currency} ${cents} ${date}`;
 
 function startDraft(entry: SplitEntry | undefined, seed: EntrySeed | undefined, members: readonly SplitMember[], currency: string): Draft {
   const me = members.find((member) => member.isMe)?.userId ?? members[0]?.userId ?? '';
@@ -59,6 +63,7 @@ function startDraft(entry: SplitEntry | undefined, seed: EntrySeed | undefined, 
       included: new Set(entry.shares.map((share) => share.userId)),
       values: Object.fromEntries(entry.shares.map((share) => [share.userId, exact ? centsToInput(share.cents) : String(share.pct ?? '').replace('.', ',')])),
       foreign: entry.originalCurrency && entry.originalCents ? { currency: entry.originalCurrency, amount: centsToInput(entry.originalCents) } : null,
+      countedFor: entry.originalCurrency && entry.originalCents ? paidElsewhere(entry.originalCurrency, entry.originalCents, entry.date) : null,
       receipt: undefined,
     };
   }
@@ -72,6 +77,7 @@ function startDraft(entry: SplitEntry | undefined, seed: EntrySeed | undefined, 
     included: everyone,
     values: {},
     foreign,
+    countedFor: null,
     receipt: undefined,
   };
 }
@@ -176,15 +182,17 @@ function ForeignAmount({
   const original = foreign ? parseCents(foreign.amount) : null;
   const foreignCurrency = foreign?.currency;
 
+  const paid = foreignCurrency && original ? paidElsewhere(foreignCurrency, original, draft.date) : null;
+
   // the day's reference rate fills in what it counts as; typing over it afterwards stands until the original changes
   useEffect(() => {
-    if (!foreignCurrency || !original || identity?.kind !== 'user') return;
+    if (!foreignCurrency || !original || identity?.kind !== 'user' || paid === draft.countedFor) return;
     let stale = false;
     void (async () => {
       await ensureRates(store, [draft.date]).catch(() => undefined);
       const day = (await readRatesCache(store)).days[draft.date];
       const counted = convertCents(original, foreignCurrency, currency, day);
-      if (!stale && counted !== null) onChange({ amount: centsToInput(counted) });
+      if (!stale && counted !== null) onChange({ amount: centsToInput(counted), countedFor: paid });
     })();
     return () => {
       stale = true;
@@ -200,7 +208,7 @@ function ForeignAmount({
           type="checkbox"
           data-testid="splitentry-foreign-toggle"
           checked={foreign !== null}
-          onChange={() => onChange({ foreign: foreign ? null : { currency: others[0], amount: '' } })}
+          onChange={() => onChange({ foreign: foreign ? null : { currency: others[0], amount: '' }, countedFor: null })}
           className="h-5 w-5 accent-[var(--m-accent-deep)]"
         />
         {t('splits.entry.foreign')}
