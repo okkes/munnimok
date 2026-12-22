@@ -60,6 +60,20 @@ describe('percentage splits', () => {
     expect(resolveSplitsFor(-1000, [split('a', 400), split('b', 600)])).toEqual([split('a', 400), split('b', 600)]);
   });
 
+  it('a percent with decimals lands on its own cent, and whole percents come out as they always did', () => {
+    // 1.13 % of 100.00 is 1.13: counted as a fraction it came to 1.12 and the cent went to the other part
+    expect(resolveSplitsFor(-10_000, [pct('a', 1.13), pct('b', 98.87)]).map((s) => s.amountCents)).toEqual([113, 9887]);
+    expect(resolveSplitsFor(-10_000, [pct('a', 0.57), pct('b', 99.43)]).map((s) => s.amountCents)).toEqual([57, 9943]);
+    expect(resolveSplitsFor(-10_000, [pct('a', 33.33), pct('b', 33.33), pct('c', 33.34)]).map((s) => s.amountCents)).toEqual([3333, 3333, 3334]);
+    // pinned: zero, one cent, an odd amount, a very large one, money in and money out alike
+    expect(resolveSplitsFor(0, [pct('a', 50), pct('b', 50)]).map((s) => s.amountCents)).toEqual([0, 0]);
+    expect(resolveSplitsFor(-1, [pct('a', 50), pct('b', 50)]).map((s) => s.amountCents)).toEqual([1, 0]);
+    expect(resolveSplitsFor(-1001, [pct('a', 50), pct('b', 50)]).map((s) => s.amountCents)).toEqual([501, 500]);
+    expect(resolveSplitsFor(1001, [pct('a', 50), pct('b', 50)]).map((s) => s.amountCents)).toEqual([501, 500]);
+    expect(resolveSplitsFor(-1000, [pct('a', 34), pct('b', 33), pct('c', 33)]).map((s) => s.amountCents)).toEqual([340, 330, 330]);
+    expect(resolveSplitsFor(-99_999_999_999, [pct('a', 34), pct('b', 33), pct('c', 33)]).map((s) => s.amountCents)).toEqual([34_000_000_000, 33_000_000_000, 32_999_999_999]);
+  });
+
   it('validates pct: 2+, positive, unique, exactly 100', () => {
     expect(validatePctSplits([pct('a', 100)])).toBe('tooFew');
     expect(validatePctSplits([pct('a', 100), pct('b', 0)])).toBe('emptyAmount');

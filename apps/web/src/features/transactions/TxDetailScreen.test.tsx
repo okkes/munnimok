@@ -1545,6 +1545,50 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
     db.close();
   }, 30_000);
 
+  it('amounts switched to percent and back are the same amounts, to the cent', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-thirds'), { trackOutbox: false });
+    const row = { accountId: 'demo_main', date: '2020-04-05', currency: 'EUR', merchant: 'Made-up dinner for three', catId: 'groceries', needsReview: 0 as const };
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'thirds', {
+      ...row,
+      amountCents: -10_000,
+      splits: [{ id: 'p1', catId: 'groceries', amountCents: 3333 }, { id: 'p2', catId: 'restaurants', amountCents: 3333 }, { id: 'p3', catId: 'clothing', amountCents: 3334 }],
+    });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'odd-thirds', {
+      ...row,
+      amountCents: -9999,
+      splits: [{ id: 'p1', catId: 'groceries', amountCents: 3333 }, { id: 'p2', catId: 'restaurants', amountCents: 3333 }, { id: 'p3', catId: 'clothing', amountCents: 3333 }],
+    });
+    cleanup();
+    const shown = () => [0, 1, 2].map((i) => (screen.getByTestId(`split-amount-${i}`) as HTMLInputElement).value);
+
+    renderApp('/transactions/thirds');
+    fireEvent.click(await screen.findByTestId('tx-detail-manage-splits'));
+    await waitFor(() => expect(shown()).toEqual(['33,33', '33,33', '33,34']));
+    fireEvent.click(screen.getByTestId('split-mode-pct'));
+    expect(shown()).toEqual(['33,33', '33,33', '33,34']);
+    expect(screen.queryByTestId('split-remainder')).toBeNull();
+    // a change in percent and back again: the amounts follow the percentages, still to the cent
+    fireEvent.change(screen.getByTestId('split-amount-0'), { target: { value: '33,34' } });
+    fireEvent.change(screen.getByTestId('split-amount-2'), { target: { value: '33,33' } });
+    fireEvent.click(screen.getByTestId('split-mode-amount'));
+    expect(shown()).toEqual(['33,34', '33,33', '33,33']);
+    cleanup();
+
+    // thirds of an amount that is no round number: no percentages give these cents back, the amounts themselves do
+    renderApp('/transactions/odd-thirds');
+    fireEvent.click(await screen.findByTestId('tx-detail-manage-splits'));
+    await waitFor(() => expect(shown()).toEqual(['33,33', '33,33', '33,33']));
+    fireEvent.click(screen.getByTestId('split-mode-pct'));
+    expect(screen.queryByTestId('split-remainder')).toBeNull();
+    fireEvent.click(screen.getByTestId('split-mode-amount'));
+    expect(shown()).toEqual(['33,33', '33,33', '33,33']);
+    expect(screen.queryByTestId('split-remainder')).toBeNull();
+    db.close();
+  }, 30_000);
+
   it('percentage mode balances to 100 and stores materialized euro amounts', async () => {
     renderApp('/transactions/dm6');
     await screen.findByTestId('screen-tx-detail');

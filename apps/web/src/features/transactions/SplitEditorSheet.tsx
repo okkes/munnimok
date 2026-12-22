@@ -7,7 +7,7 @@ import { nextAmountEntry } from '@/lib/amountRegister';
 import type { AmountEntryMode } from '@/lib/amountRegister';
 import { txTitle } from '@/lib/text';
 import { balanceTargetIndex, pctRemainder, splitRemainderCents, splitsArePct, validatePctSplits, validateSplits } from '@/domain/splits';
-import { resolvePctParts } from '@/domain/txSlices';
+import { centsAsPcts, resolvePctParts } from '@/domain/txSlices';
 import { REIMBURSED_ID, UNCATEGORIZED_ID } from '@/domain/categories';
 import type { TxSplit, TxType } from '@/db/types';
 import { Button } from '@/ui/Button';
@@ -290,21 +290,28 @@ export function SplitEditorSheet({
 
   const addBlocked = rows.some((r) => rowValue(r) <= 0);
 
+  // the amounts as they stood when percent took over: no percentage gives every amount back to the cent, so
+  // switching back without a change returns the amounts themselves
+  const asAmounts = useRef<{ rows: Row[]; shown: Row[] } | null>(null);
+
   const switchMode = (next: 'amount' | 'pct') => {
     if (next === mode) return;
     setMode(next);
     const abs = Math.abs(referenceCents);
     if (next === 'pct') {
-      setRows((r) =>
-        r.map((row) => {
-          // the part as a whole: its spread rides along as weights and is shared out again when the amounts come back
-          const part = rowToSplit(row);
-          const pctSpread = part.cats && part.cats.length > 1 ? part.cats : undefined;
-          return { ...row, amount: abs > 0 ? toPctText(Math.round((part.amountCents / abs) * 100)) : '0', extraCats: [], pctSpread };
-        }),
-      );
+      // the part as a whole: its spread rides along as weights and is shared out again when the amounts come back
+      const parts = rows.map(rowToSplit);
+      const pcts = centsAsPcts(parts.map((part) => part.amountCents), abs);
+      const shown = rows.map((row, i) => {
+        const spread = parts[i].cats;
+        return { ...row, amount: toPctText(pcts[i]), extraCats: [], pctSpread: spread && spread.length > 1 ? spread : undefined };
+      });
+      asAmounts.current = { rows, shown };
+      setRows(shown);
     } else {
-      setRows((r) => pctRowsAsAmounts(r, abs));
+      const kept = asAmounts.current;
+      asAmounts.current = null;
+      setRows(kept?.shown === rows ? kept.rows : pctRowsAsAmounts(rows, abs));
     }
   };
 

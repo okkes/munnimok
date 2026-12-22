@@ -8,6 +8,7 @@ import { defaultFamilyFor } from '@/domain/defaultAccounts';
 import { counterTypesFor, movementCatFor, movementCatsForCounter } from '@/domain/txType';
 import { kindOf } from '@/domain/txKind';
 import { pctLeft, resolveSplitsFor } from '@/domain/splits';
+import { centsAsPcts } from '@/domain/txSlices';
 import { useSpaceAccounts } from '@/application/transactions';
 import type { DefaultFamily } from '@/application/defaultAccounts';
 import { catParts, useCategories } from '@/features/categories/useCategories';
@@ -318,23 +319,27 @@ export function CatsSheet({
   const patchEntry = (index: number, patch: Partial<CatEntry>) =>
     setEntries((rows) => rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
 
+  // the amounts as they stood when percent took over: switching back without a change returns them to the cent
+  const asAmounts = useRef<{ entries: CatEntry[]; shown: CatEntry[] } | null>(null);
+
   const switchMode = (next: 'amount' | 'pct') => {
     if (next === mode) return;
     setMode(next);
     if (next === 'pct') {
-      setEntries((rows) =>
-        rows.map((row) => {
-          const cents = parseCents(row.amount) ?? 0;
-          return { ...row, amount: refCents > 0 ? toPctText(Math.round((cents / refCents) * 100)) : '0' };
-        }),
-      );
-    } else {
-      setEntries((rows) => {
-        const pctSplits = rows.map((row) => ({ catId: row.catId, amountCents: 0, pct: parsePct(row.amount) }));
-        const resolved = resolveSplitsFor(refCents, pctSplits);
-        return rows.map((row, i) => ({ ...row, amount: centsToInput(Math.abs(resolved[i]?.amountCents ?? 0)) }));
-      });
+      const pcts = centsAsPcts(entries.map((row) => parseCents(row.amount) ?? 0), refCents);
+      const shown = entries.map((row, i) => ({ ...row, amount: toPctText(pcts[i]) }));
+      asAmounts.current = { entries, shown };
+      setEntries(shown);
+      return;
     }
+    const kept = asAmounts.current;
+    asAmounts.current = null;
+    if (kept?.shown === entries) {
+      setEntries(kept.entries);
+      return;
+    }
+    const resolved = resolveSplitsFor(refCents, entries.map((row) => ({ catId: row.catId, amountCents: 0, pct: parsePct(row.amount) })));
+    setEntries(entries.map((row, i) => ({ ...row, amount: centsToInput(Math.abs(resolved[i]?.amountCents ?? 0)) })));
   };
 
   const onAmount = (index: number, raw: string) => {

@@ -149,6 +149,15 @@ export function resizeSplits(source: readonly TxSplit[] | undefined, targetAbsCe
   });
 }
 
+/** Amounts as percentages of their total. Amounts that add up come out to the hundredth and as exactly 100 %: rounding
+ *  each to a whole percent turned 33.33 / 33.33 / 33.34 into three times 33 and lost the cents on the way back.
+ *  Amounts that do not add up yet are a draft, and each stays its nearest whole percent. */
+export function centsAsPcts(cents: readonly number[], totalCents: number): number[] {
+  if (totalCents <= 0) return cents.map(() => 0);
+  if (cents.reduce((sum, c) => sum + c, 0) !== totalCents) return cents.map((c) => Math.round((c / totalCents) * 100));
+  return largestRemainder(cents, totalCents, 10_000).map((hundredths) => hundredths / 100);
+}
+
 /** A decision's parts for another payment: percent parts take that payment's amounts, and a part's own spread is
  *  shared out again over what the part comes to there. What was paid back is the first payment's alone. */
 export function partsForSibling(amountCents: number, parts: readonly TxSplit[]): TxSplit[] {

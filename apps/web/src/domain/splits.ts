@@ -47,7 +47,8 @@ export const splitsArePct = (splits: readonly TxSplit[] | undefined): boolean =>
 export function resolveSplitsFor(amountCents: number, splits: readonly TxSplit[]): TxSplit[] {
   if (!splitsArePct(splits)) return [...splits];
   const abs = Math.abs(amountCents);
-  const out = splits.map((s) => ({ ...s, amountCents: Math.floor((abs * s.pct!) / 100) }));
+  // in whole hundredths of a percent: as a fraction 1.13 % of 100.00 came to 1.12
+  const out = splits.map((s) => ({ ...s, amountCents: Math.floor((abs * Math.round(s.pct! * 100)) / 10_000) }));
   let leftover = abs - out.reduce((sum, s) => sum + s.amountCents, 0);
   const bySize = [...out].sort((a, b) => b.pct! - a.pct!);
   for (const slice of bySize) {

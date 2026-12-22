@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { catsAtAmount, hasSliceOfType, partsForSibling, resizeSplits, resolvePctParts, scaleSplitsTo, txSliceViews } from './txSlices';
+import { catsAtAmount, centsAsPcts, hasSliceOfType, partsForSibling, resizeSplits, resolvePctParts, scaleSplitsTo, txSliceViews } from './txSlices';
 import { resolveSplitsFor } from './splits';
 import type { TransactionRow, TxSplit } from '@/db/types';
 
@@ -355,6 +355,23 @@ describe('partsForSibling: a decision\'s parts for another payment', () => {
       { id: 'p2', catId: 'e', amountCents: 2500 },
     ];
     expect(partsForSibling(-5000, exact)).toEqual(exact);
+  });
+});
+
+describe('centsAsPcts: amounts as percentages of their total', () => {
+  it('amounts that add up come out as exactly a hundred percent, to the hundredth', () => {
+    expect(centsAsPcts([3333, 3333, 3334], 10_000)).toEqual([33.33, 33.33, 33.34]);
+    expect(centsAsPcts([6000, 4000], 10_000)).toEqual([60, 40]);
+    for (const [cents, total] of [[[3333, 3333, 3333], 9999], [[1, 1, 1], 3], [[999_999_999_98, 1], 999_999_999_99], [[1, 9998], 9999]] as const) {
+      expect(centsAsPcts(cents, total).reduce((sum, p) => sum + Math.round(p * 100), 0)).toBe(10_000);
+    }
+  });
+
+  it('amounts that do not add up yet are each their nearest whole percent, and a total of nothing is nothing', () => {
+    expect(centsAsPcts([2500, 2500], 10_000)).toEqual([25, 25]);
+    expect(centsAsPcts([3333, 0], 10_000)).toEqual([33, 0]);
+    expect(centsAsPcts([3145, 0], 5240)).toEqual([60, 0]);
+    expect(centsAsPcts([500, 500], 0)).toEqual([0, 0]);
   });
 });
 
