@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { localDate } from '@/domain/periods';
 import { useQuery } from '@/db/useQuery';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { LOCALES, useLang } from '@/i18n';
@@ -33,7 +34,7 @@ const FROM = 'from:';
 function OtherPaymentRow({ claim, spaceName, onOpen }: Readonly<{ claim: EventTxRow; spaceName: string; onOpen: () => void }>) {
   const { lang } = useLang();
   const { fmt } = useDisplayMoney();
-  const day = new Date(claim.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
+  const day = localDate(claim.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
   return (
     <button
       type="button"
@@ -242,8 +243,8 @@ export function EventDetailScreen() {
   const spaceNameOf = (id: string): string => eventSpaces?.find((one) => one.spaceId === id)?.name ?? t('events.share.anotherSpace');
   const drillLabel = fromSpace ? t('events.other.from', { space: spaceNameOf(fromSpace) }) : catName(cats.byId(drillSub ?? drillMain ?? undefined), t);
 
-  const fmtDate = (iso: string) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
-  const fmtDay = (iso: string) => new Intl.DateTimeFormat(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(iso));
+  const fmtDate = (iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
+  const fmtDay = (iso: string) => new Intl.DateTimeFormat(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'short' }).format(localDate(iso));
   const units = eventListUnits(filteredList);
   const hasLinked = units.some((unit) => unit.rows.length > 1);
   const days = unitsByDay(units);

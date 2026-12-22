@@ -1,3 +1,4 @@
+import { localDate } from '@/domain/periods';
 import { LOCALES } from '@/i18n';
 import type { Lang, TranslationKey, useLang } from '@/i18n';
 import type { SyncReport } from './connectorSync';
@@ -7,7 +8,7 @@ import type { JobLogLine, ProviderKind } from './types';
 
 export type Translate = ReturnType<typeof useLang>['t'];
 
-export const fmtDay = (iso: string, lang: Lang) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
+export const fmtDay = (iso: string, lang: Lang) => localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
 
 /** what a finished sync says of the older history: it follows by itself, or it waits below a day */
 export function olderAfter(report: SyncReport, t: Translate, lang: Lang): string {

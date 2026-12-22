@@ -11,7 +11,6 @@ import {
   expenseSeries,
   finishedAverage,
   incomeSpikes,
-  localDate,
   median,
   netWorthSeries,
   periodBalanceRange,
@@ -445,10 +444,5 @@ describe('trendLabels (the period axis respects the period dates)', () => {
     expect(trendLabels(twelve, 'week', 1, 'en-GB')[11]).toBe('1 Dec');
     expect(periodLabel(twelve[2], 'month', 1, 'en-GB')).toBe('Mar');
     expect(periodLabel(twelve[2], 'biweekly', 1, 'en-GB')).toBe('1 Mar');
-  });
-
-  it('localDate parses a yyyy-mm-dd as a local calendar day', () => {
-    const d = localDate('2026-03-05');
-    expect([d.getFullYear(), d.getMonth(), d.getDate()]).toEqual([2026, 2, 5]);
   });
 });

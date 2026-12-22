@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
+import { localDate } from '@/domain/periods';
 import { useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import { LOCALES, useLang } from '@/i18n';
@@ -451,7 +452,7 @@ export function ReimburseLinkPicker({
       {tx && (
         <div className="shrink-0 border-b border-line-2 px-5 pb-2 text-[12px] text-ink-3" data-testid="reimb-link-anchor">
           {/* #744: the day is what the rows below are read against */}
-          {cleanBankText(tx.merchant)} · {new Date(tx.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' })} ·{' '}
+          {cleanBankText(tx.merchant)} · {localDate(tx.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' })} ·{' '}
           {fmtCents(tx.amountCents, tx.currency, lang, { sign: true })}
         </div>
       )}

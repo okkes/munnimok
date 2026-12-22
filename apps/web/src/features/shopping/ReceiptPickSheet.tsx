@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import { linkAsEntry } from '@/application/receiptLinks';
 import { catName, useCategories } from '@/features/categories/useCategories';
@@ -57,7 +58,7 @@ type Lang = ReturnType<typeof useLang>['lang'];
 
 /** a receipt's day as the picker shows it — with the year, since the whole history is listed */
 const fmtReceiptDay = (iso: string, lang: Lang): string =>
-  new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
+  localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
 
 const sourceIcon = (receipt: Pick<ReceiptRow, 'source'>): string => (receipt.source === 'photo' ? 'camera-outline' : 'storefront-outline');
 

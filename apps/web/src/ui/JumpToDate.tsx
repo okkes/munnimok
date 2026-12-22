@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
+import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import { nearestDateIndex } from '@/domain/dateJump';
 import { Icon } from './Icon';
 
 export function JumpToDateButton({ date, onJump, testId }: Readonly<{ date: string; onJump: () => void; testId: string }>) {
   const { t, lang } = useLang();
-  const day = new Date(date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
+  const day = localDate(date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
   return (
     <button
       type="button"

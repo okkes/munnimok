@@ -1,3 +1,4 @@
+import { localDate } from '@/domain/periods';
 import { ownPicture } from '@/lib/image';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@/db/useQuery';
@@ -36,7 +37,7 @@ function paceLineOf(
   if (state.reached) return t('goals.reached');
   if (state.pace === null || state.periods === null || !goal.targetDate) return null;
   const unit = t(periodUnitKey(state.periodType));
-  const date = new Date(goal.targetDate).toLocaleDateString(LOCALES[format.lang], { month: 'short', year: 'numeric' });
+  const date = localDate(goal.targetDate).toLocaleDateString(LOCALES[format.lang], { month: 'short', year: 'numeric' });
   return state.periods > 1
     ? t('goals.paceLong', { amount: format.money(state.pace), unit, n: state.periods, date })
     : t('goals.paceLongOnce', { amount: format.money(state.pace), unit, date });

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { eventViewSpace } from '@/application/eventStore';
@@ -114,7 +115,7 @@ function EventPickRow({
   held?: string;
 }>) {
   const { t, lang } = useLang();
-  const day = (iso: string) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
+  const day = (iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
   const range = event.from && event.to ? `${day(event.from)} – ${day(event.to)}` : t('events.undated');
   const archived = event.archived === 1;
   return (

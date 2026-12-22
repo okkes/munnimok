@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from '@tanstack/react-router';
+import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import { usePortfolio, usePortfolioOps } from '@/application/portfolio';
 import { useData } from '@/app/data';
@@ -57,7 +58,7 @@ export function HoldingDetailScreen() {
 
   const money = (cents: number) => fmtCents(cents, 'EUR', lang);
   const worth = (cents: number, opts?: { sign?: boolean }) => fmtSensitive(cents, 'EUR', { ...opts, asRecorded: true });
-  const fmtDate =(iso: string) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
+  const fmtDate =(iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
 
   const saveLot = async () => {
     const quantity = parseDecimal(qty) ?? Number.NaN;

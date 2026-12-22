@@ -6,6 +6,7 @@ import { REIMBURSED_ID, mainCatOf } from './categories';
 import { addDays, occurrencesBetween } from './recurring';
 import { netAmountCents } from './reimbursement';
 import { txSliceViews } from './txSlices';
+import { localDate } from './periods';
 import type { Period } from './periods';
 
 // reimbursements count NET (consistent with every list); pending rows are the bank's reservation noise and stay out
@@ -368,11 +369,6 @@ export function balanceProjection(
   return out;
 }
 
-/** a yyyy-mm-dd as a LOCAL date — `new Date(iso)` is UTC midnight, a day short west of Greenwich */
-export function localDate(iso: string): Date {
-  const [y, m, d] = iso.split('-').map(Number);
-  return new Date(y, m - 1, d);
-}
 
 // a period not starting on the 1st (a periodDay, a weekly rhythm) is named by its START date ("21 Sep")
 // periods on the 1st read as a month

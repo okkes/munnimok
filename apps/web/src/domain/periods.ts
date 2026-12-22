@@ -55,16 +55,18 @@ export function nextPeriod(periodType: SpacePeriodType, periodDay: number, now =
 
 export const inPeriod = (date: string, period: Period): boolean => date >= period.start && date <= period.end;
 
-/** a yyyy-mm-dd as a local date (a bare `new Date(iso)` is UTC midnight — the day before, west of Greenwich) */
-const localDay = (iso: string): Date => {
+/** a yyyy-mm-dd as a local date (a bare `new Date(iso)` is UTC midnight — the day before, west of Greenwich); a
+ *  full timestamp is a moment and is read as one */
+export function localDate(iso: string): Date {
+  if (iso.length > 10) return new Date(iso);
   const [y, m, d] = iso.split('-').map(Number);
-  return new Date(y, m - 1, d);
-};
+  return new Date(y, m - 1, d || 1);
+}
 
 /** #511: a period on a months axis: the month when it is one calendar month, else the months it spans ("Jul–Aug") */
 export function periodMonthsLabel(period: Period, locale: string): string {
-  const from = localDay(period.start).toLocaleDateString(locale, { month: 'short' });
-  const to = localDay(period.end).toLocaleDateString(locale, { month: 'short' });
+  const from = localDate(period.start).toLocaleDateString(locale, { month: 'short' });
+  const to = localDate(period.end).toLocaleDateString(locale, { month: 'short' });
   return from === to ? from : `${from}–${to}`;
 }
 

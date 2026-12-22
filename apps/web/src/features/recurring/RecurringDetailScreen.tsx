@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { localDate } from '@/domain/periods';
 import { useQuery } from '@/db/useQuery';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { LOCALES, useLang } from '@/i18n';
@@ -69,7 +70,7 @@ export function RecurringDetailScreen() {
     return <div className="h-full" data-testid="screen-recurring-detail" />;
 
   const nextDue = nextDueDate(rec, localToday());
-  const fmtDate = (iso: string) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
+  const fmtDate = (iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
 
   return (
     <div className="m-fade flex h-full flex-col" data-testid="screen-recurring-detail">

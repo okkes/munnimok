@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import { useAttachableReceipts } from '@/application/connections';
 import { useProposedMatches, useTxReceiptEntry } from '@/application/receiptLinks';
@@ -91,7 +92,7 @@ function ReceiptQueueStep({
       </div>
       <p className="truncate text-[13px] font-medium text-ink">{txTitle(tx)}</p>
       <p className="text-[12px] text-ink-3">
-        {new Date(tx.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' })}
+        {localDate(tx.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' })}
         {' · '}
         {fmtCents(tx.amountCents, tx.currency, lang, { sign: true })}
       </p>

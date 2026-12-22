@@ -1,6 +1,6 @@
 import { LOCALES } from '@/i18n';
 import type { Lang } from '@/i18n';
-import { localDate } from '@/domain/trends';
+import { localDate } from '@/domain/periods';
 import type { Period } from '@/domain/periods';
 
 /** the money locales (lib/money's choice: en-IE spells the euro the Irish way) */

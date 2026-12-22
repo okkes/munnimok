@@ -10,9 +10,8 @@ import { useQuery } from '@/db/useQuery';
 import { goalCashOutsIn } from '@/domain/goals';
 import { OVERVIEW_KINDS, overviewSummarySeries } from '@/domain/overview';
 import type { OverviewKind } from '@/domain/overview';
-import { periodHistoryCovering, periodMonthsLabel } from '@/domain/periods';
+import { localDate, periodHistoryCovering, periodMonthsLabel } from '@/domain/periods';
 import type { Period } from '@/domain/periods';
-import { localDate } from '@/domain/trends';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { compactMoney } from '@/features/trends/format';
 import { HelpButton } from '@/features/help/HelpButton';
@@ -105,7 +104,7 @@ export function PeriodsScreen() {
   const selected = periods[index];
   const select = (i: number) => setSelectedStart(i >= last ? null : periods[Math.max(0, i)].start);
 
-  const fmtShort = (iso: string) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
+  const fmtShort = (iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
   const money = (cents: number) => fmt(cents, currency);
   // #530: what comes in and what is put aside stay hidden here too, the deltas included
   const privateMoney = (cents: number) => fmtSensitive(cents, currency);

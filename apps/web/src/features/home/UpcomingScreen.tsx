@@ -1,4 +1,5 @@
 import { useNavigate } from '@tanstack/react-router';
+import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import { localToday, useRecurrings } from '@/application/recurring';
 import { useSpaceAccounts } from '@/application/transactions';
@@ -50,7 +51,7 @@ export function UpcomingScreen() {
   const loans = upcomingLoanPayments(accounts ?? [], today, horizon);
 
   const fmtShort = (iso: string) =>
-    new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
+    localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
   const dueLabel = (iso: string) => `${fmtShort(iso)} · ${dueInWords(daysUntil(iso, today), t)}`;
 
   return (

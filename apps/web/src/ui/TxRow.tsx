@@ -1,3 +1,4 @@
+import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import { txTitle } from '@/lib/text';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
@@ -159,7 +160,7 @@ export function TxRow({
           <span className="min-w-0 truncate">
             {showDate && (
               <span className="text-ink-4">
-                {new Date(tx.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' })}
+                {localDate(tx.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' })}
                 {!hideCategory && ' · '}
               </span>
             )}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
+import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import type { TFunc, TranslationKey } from '@/i18n';
 import { useData } from '@/app/data';
@@ -180,7 +181,7 @@ function Reimbursements({ lines, currency }: Readonly<{ lines: readonly CardReim
           <Icon name="cash-refund" size={20} color="var(--m-accent)" />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[14px] text-ink">{line.label}</span>
-            {line.date && <span className="block text-[11px] text-ink-4">{new Date(line.date).toLocaleDateString(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'short' })}</span>}
+            {line.date && <span className="block text-[11px] text-ink-4">{localDate(line.date).toLocaleDateString(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'short' })}</span>}
           </span>
           <span className={`m-num text-[14px] font-semibold ${line.cents > 0 ? 'text-accent-deep' : 'text-ink'}`}>
             {line.cents > 0 ? '+' : ''}
@@ -222,7 +223,7 @@ function Receipt({ receipt, index, currency, pictures, onPicture }: Readonly<{ r
         <Icon name={receipt.merchant ? 'storefront-outline' : 'camera-outline'} size={15} color="var(--m-ink-3)" />
         <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink">
           {receipt.merchant ?? t('receipt.sourcePhoto')}
-          {receipt.date && ` · ${new Date(receipt.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' })}`}
+          {receipt.date && ` · ${localDate(receipt.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' })}`}
         </span>
         {receipt.totalCents !== undefined && <span className="m-num text-[12px] font-semibold text-ink">{fmtCents(receipt.totalCents, currency, lang)}</span>}
       </div>
@@ -332,7 +333,7 @@ export function EventPaymentScreen() {
           <div className="m-num text-4xl text-ink" data-testid="eventpay-amount">
             {fmt(claim.amountCents, claim.currency, { sign: true, date: claim.date })}
           </div>
-          <div className="mt-1 text-sm text-ink-3">{new Date(claim.date).toLocaleDateString(LOCALES[lang], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div>
+          <div className="mt-1 text-sm text-ink-3">{localDate(claim.date).toLocaleDateString(LOCALES[lang], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div>
           <Pill className="mt-2" testId="eventpay-space">
             {spaceName}
           </Pill>

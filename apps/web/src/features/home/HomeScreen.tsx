@@ -6,7 +6,7 @@ import { useReviewedSettle } from '@/features/review/useReviewedSettle';
 import { localToday, useRecurrings } from '@/application/recurring';
 import { OVERVIEW_KINDS, overviewSummary } from '@/domain/overview';
 import type { OverviewKind } from '@/domain/overview';
-import { periodHistory } from '@/domain/periods';
+import { localDate, periodHistory } from '@/domain/periods';
 import { TILE_META, tileValueClass } from '@/features/overview/tileMeta';
 import { addDays, nextDueDate } from '@/domain/recurring';
 import {
@@ -292,7 +292,7 @@ export function HomeScreen() {
     return overviewSummary(allTxs ?? [], accountsById, period, cashedOut);
   }, [allTxs, accounts, period, cashedOut]);
   const fmtShort = (iso: string) =>
-    new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
+    localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
 
   // recurring costs due within a week; the tab has the rest
   // #361: the cached hook renders the last rows instantly on a tab return

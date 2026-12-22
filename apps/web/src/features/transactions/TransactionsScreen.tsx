@@ -1,3 +1,4 @@
+import { localDate } from '@/domain/periods';
 import { ScrollRow } from '@/ui/ScrollRow';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MoreRows, PAGE_ROWS } from '@/ui/MoreRows';
@@ -342,7 +343,7 @@ export function TransactionsScreen() {
 
   const fmtDay = (iso: string) =>
     new Intl.DateTimeFormat(DATE_FMT[lang], { weekday: 'short', day: 'numeric', month: 'short' }).format(
-      new Date(iso),
+      localDate(iso),
     );
 
   const catIds = useMemo(() => {

@@ -1,3 +1,4 @@
+import { localDate } from '@/domain/periods';
 import { ScrollRow } from '@/ui/ScrollRow';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { attachScrollMemory } from '@/lib/scrollMemory';
@@ -338,7 +339,7 @@ export function EventsScreen() {
 
   const fmtRange = (event: EventRow) => {
     if (!event.from) return null;
-    const f = (iso: string) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
+    const f = (iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
     return event.to ? `${f(event.from)} – ${f(event.to)}` : f(event.from);
   };
 

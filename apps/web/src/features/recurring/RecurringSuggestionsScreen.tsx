@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import { useSpaceAccounts, useSpaceHistoryTransactions } from '@/application/transactions';
 import { localToday, useDismissedKeys, useRecurringOps, useRecurrings } from '@/application/recurring';
@@ -39,7 +40,7 @@ export function RecurringSuggestionsScreen() {
   const money = (cents: number) => fmt(cents, currency);
   const accountName = (id?: string) => (id ? (accounts ?? []).find((a) => a.id === id)?.name : undefined);
   const fmtDate = (iso: string) =>
-    new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
+    localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
 
   const suggestions = useMemo(() => {
     if (!txs || !recs || !dismissed) return [];

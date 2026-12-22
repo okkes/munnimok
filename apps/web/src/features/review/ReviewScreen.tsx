@@ -1,3 +1,4 @@
+import { localDate } from '@/domain/periods';
 import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
@@ -1291,7 +1292,7 @@ function BulkTxPeek({ tx }: Readonly<{ tx: SpaceTx }>) {
         {fmtCents(tx.amountCents, tx.currency, lang, { sign: true })}
       </div>
       <p className="text-center text-[12px] text-ink-4">
-        {new Date(tx.date).toLocaleDateString(LOCALES[lang], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+        {localDate(tx.date).toLocaleDateString(LOCALES[lang], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
       </p>
       <div className="overflow-hidden rounded-card border border-line bg-surface">
         {factRow(t('screen.categories'), catParts(cat, cats, t).name, cat.icon, catColor)}
@@ -2331,7 +2332,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         >
           <div className="px-4 pt-3 pb-2.5">
             <div className="text-[11px] text-ink-4" data-testid="review-card-meta">
-              {new Intl.DateTimeFormat(LOCALES[lang], { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(tx.date))}
+              {new Intl.DateTimeFormat(LOCALES[lang], { weekday: 'long', day: 'numeric', month: 'long' }).format(localDate(tx.date))}
               {cardAccount && <span> · {cardAccount.name}</span>}
             </div>
             {/* the title wraps instead of truncating; the amount stays aligned to the first line (#339) */}

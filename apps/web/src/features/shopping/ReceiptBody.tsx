@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import type { TFunc, TranslationKey } from '@/i18n';
 import { receiptImageIds, useReceiptFile, useReceiptPictures } from '@/application/receiptFiles';
@@ -121,7 +122,7 @@ export function ReceiptBody({
   const id = (suffix: string): string => `${testIdPrefix}-${suffix}`;
   const pictures = useReceiptPictures(receiptImageIds(receipt)) ?? NO_PICTURES;
   const money = (cents: number) => fmtCents(cents, currency, lang);
-  const fmtDate = (iso: string) => new Date(iso).toLocaleDateString(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
+  const fmtDate = (iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
 
   return (
     <>

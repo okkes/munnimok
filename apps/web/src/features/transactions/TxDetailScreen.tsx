@@ -1,3 +1,4 @@
+import { localDate } from '@/domain/periods';
 import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -1213,7 +1214,7 @@ function PartDetailBody({
   };
   const rowDayOf = (id: string) => {
     const row = allTxs?.find((item) => item.id === id);
-    return row ? new Date(row.date).toLocaleDateString(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'short' }) : '';
+    return row ? localDate(row.date).toLocaleDateString(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'short' }) : '';
   };
 
   // no restriction on a split beyond the amounts; a deliberate edit here IS the review (#260)
@@ -1261,7 +1262,7 @@ function PartDetailBody({
           {fmtCents(sign * partNetCents(part), tx.currency, lang, { sign: true })}
         </div>
         <div className="mt-1 text-sm text-ink-3">
-          {fmtDay.format(new Date(tx.date))}
+          {fmtDay.format(localDate(tx.date))}
           {tx.time ? ` · ${tx.time}` : ''}
         </div>
         <div className="mt-1 text-[12px] text-ink-4">{txTitle(tx)}</div>
@@ -2333,7 +2334,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
             {headlineAmount}
           </div>
           <div className="mt-1 text-sm text-ink-3">
-            {fmtDay.format(new Date(tx.date))}
+            {fmtDay.format(localDate(tx.date))}
             {tx.time ? ` · ${tx.time}` : ''}
           </div>
           {/* the recorded truth stays one line below the converted headline: a detail screen must never hide it */}

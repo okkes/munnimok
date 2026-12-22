@@ -1,3 +1,4 @@
+import { localDate } from '@/domain/periods';
 import type { AttachableReceipts } from '@/application/connections';
 import type { ReceiptEntry } from '@/application/receiptLinks';
 import type { ReceiptOps } from '@/application/receipts';
@@ -82,7 +83,7 @@ export function describeTxFor(
   return (txId) => {
     const tx = txs?.find((row) => row.id === txId);
     if (!tx) return undefined;
-    const day = new Date(tx.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
+    const day = localDate(tx.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
     return `${day} · ${txTitle(tx)} · ${fmtCents(tx.amountCents, tx.currency || currency, lang)}`;
   };
 }

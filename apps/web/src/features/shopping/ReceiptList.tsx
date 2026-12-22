@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
+import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import { partyName } from '@/features/connectors/logos';
 import { fmtCents } from '@/lib/money';
@@ -68,7 +69,7 @@ export function ReceiptList({
   }, [all, query, source, unlinkedOnly]);
 
   const fmtDay = (iso: string) =>
-    new Intl.DateTimeFormat(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(iso));
+    new Intl.DateTimeFormat(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).format(localDate(iso));
   const pick = (next: string) => setSource((current) => (current === next ? null : next));
 
   const renderRow = ({ receipt, txIds, scope }: ReceiptListItem) => {

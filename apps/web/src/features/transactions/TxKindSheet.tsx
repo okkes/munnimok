@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { localDate } from '@/domain/periods';
 import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactions';
 import { useRecurrings } from '@/application/recurring';
 import { useData } from '@/app/data';
@@ -365,7 +366,7 @@ export function CounterMatchSheet({
   const anchorRow = rows.find((row) => row.id === anchor.id);
   const anchorLine = [
     anchorRow && txTitle(anchorRow),
-    new Date(anchor.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' }),
+    localDate(anchor.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' }),
     anchorRow && fmtCents(anchor.amountCents, anchorRow.currency, lang, { sign: true }),
   ]
     .filter(Boolean)
@@ -429,7 +430,7 @@ export function CounterMatchSheet({
               </div>
               <p className="truncate text-[13px] font-medium text-ink">{txTitle(contextRow)}</p>
               <p className="text-[12px] text-ink-3">
-                {new Date(contextRow.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' })}
+                {localDate(contextRow.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' })}
                 {' · '}
                 {fmtCents(contextRow.amountCents, contextRow.currency, lang, { sign: true })}
               </p>

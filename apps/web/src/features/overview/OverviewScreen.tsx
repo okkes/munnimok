@@ -8,7 +8,7 @@ import { useData } from '@/app/data';
 import { goalCashOutsIn } from '@/domain/goals';
 import { categoryBreakdown, contributionCents, txsForKind } from '@/domain/overview';
 import type { OverviewKind } from '@/domain/overview';
-import { periodHistory, periodMonthsLabel } from '@/domain/periods';
+import { localDate, periodHistory, periodMonthsLabel } from '@/domain/periods';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import { recallExpanded, recallPeriod, recallScroll, rememberExpanded, rememberPeriod, rememberScroll } from './periodMemory';
 import { LOCALES, useLang } from '@/i18n';
@@ -113,7 +113,7 @@ export function OverviewScreen() {
   const fmt = SENSITIVE_KINDS.has(kind) ? fmtSensitive : fmtAny;
 
   const colorOf =(catId: string, i: number) => cats.byId(catId).color ?? FALLBACK_COLORS[i % FALLBACK_COLORS.length];
-  const periodLabel = `${new Date(period.start).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' })} – ${new Date(period.end).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' })}`;
+  const periodLabel = `${localDate(period.start).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' })} – ${localDate(period.end).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' })}`;
 
   return (
     <div className="m-fade flex h-full flex-col" data-testid="screen-overview">

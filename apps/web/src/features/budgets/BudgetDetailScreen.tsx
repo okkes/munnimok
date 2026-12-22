@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { localDate } from '@/domain/periods';
 import { useQuery } from '@/db/useQuery';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { LOCALES, useLang } from '@/i18n';
@@ -75,7 +76,7 @@ export function BudgetDetailScreen() {
   const color = budgetColor(ratio);
   const currency = space?.currency ?? 'EUR';
   const money = (cents: number) => fmt(cents, currency);
-  const fmtDate = (iso: string) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
+  const fmtDate = (iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
 
   return (
     <div className="m-fade flex h-full flex-col" data-testid="screen-budget-detail">

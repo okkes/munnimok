@@ -15,7 +15,7 @@ import { detectPriceChange, priceUpdateWaits, yearlyCents } from '@/domain/recur
 import { detectRecurring } from '@/domain/detectRecurring';
 import type { RecurringRow } from '@/db/types';
 import { looksLikeDebtCreditor } from '@/domain/detectDebts';
-import { nextPeriod, periodHistory } from '@/domain/periods';
+import { localDate, nextPeriod, periodHistory } from '@/domain/periods';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { compactMoney } from '@/features/trends/format';
 import { RecurringFormSheet, emptyForm } from './RecurringFormSheet';
@@ -66,7 +66,7 @@ export function RecurringScreen() {
   const currency = space?.currency ?? 'EUR';
   const { fmt } = useDisplayMoney();
   const money = (cents: number) => fmt(cents, currency);
-  const fmtDate = (iso: string) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
+  const fmtDate = (iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
 
   const period = useMemo(
     () => periodHistory(space?.periodType ?? 'month', space?.periodDay || 1, 1)[0],
@@ -145,8 +145,8 @@ export function RecurringScreen() {
       r.start.slice(8) === '01' &&
       r.end.slice(0, 7) === r.start.slice(0, 7) &&
       Number(r.end.slice(8)) === new Date(y, m, 0).getDate();
-    if (fullMonth) return new Date(r.start).toLocaleDateString(LOCALES[lang], { month: 'long' });
-    const fmtShort = (iso: string) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
+    if (fullMonth) return localDate(r.start).toLocaleDateString(LOCALES[lang], { month: 'long' });
+    const fmtShort = (iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
     return `${fmtShort(r.start)} – ${fmtShort(r.end)}`;
   };
 

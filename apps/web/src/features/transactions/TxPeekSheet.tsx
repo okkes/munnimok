@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import type { SpaceTx } from '@/application/transactions';
 import { useSpaceAccount } from '@/application/transactions';
@@ -59,7 +60,7 @@ function TxPeekBody({ tx, part }: Readonly<{ tx: SpaceTx; part?: TxSplit }>) {
         {fmt(amountCents, tx.currency, { sign: true, date: tx.date })}
       </div>
       <p className="text-center text-[12px] text-ink-4">
-        {new Date(tx.date).toLocaleDateString(LOCALES[lang], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+        {localDate(tx.date).toLocaleDateString(LOCALES[lang], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
       </p>
       <div className="overflow-hidden rounded-card border border-line bg-surface">
         {factRow(t('screen.categories'), catParts(cat, cats, t).name, cat.icon, catColor)}

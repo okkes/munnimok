@@ -6,7 +6,7 @@ import { useCashOutSet } from '@/application/goals';
 import { useData } from '@/app/data';
 import { categoryContributionCents, txsForCategory } from '@/domain/overview';
 import type { OverviewKind } from '@/domain/overview';
-import { periodHistory, periodMonthsLabel } from '@/domain/periods';
+import { localDate, periodHistory, periodMonthsLabel } from '@/domain/periods';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import { recallDrillLinked, recallDrillPeriod, rememberDrillLinked, rememberDrillPeriod } from './periodMemory';
 import { LOCALES, useLang } from '@/i18n';
@@ -102,7 +102,7 @@ export function CategoryDrillScreen() {
   const { fmt, fmtSensitive } = useDisplayMoney();
   const cat = cats.byId(catId);
   const color = cat.color ?? cats.byId(cat.parentId)?.color ?? KIND_ACCENT[kind];
-  const periodLabel = `${new Date(period.start).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' })} – ${new Date(period.end).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' })}`;
+  const periodLabel = `${localDate(period.start).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' })} – ${localDate(period.end).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' })}`;
 
   return (
     <div className="m-fade flex h-full flex-col" data-testid="screen-category-drill">
