@@ -53,7 +53,7 @@ public static partial class EventClaimCard
         ("eventId", AnId), ("txId", AnId), ("key", AnId), ("claimSpaceId", AnId), ("home", AnId),
         ("txAbsCents", AValue), ("absCents", AValue), ("at", AValue), ("title", AValue), ("date", AValue),
         ("amountCents", AValue), ("currency", AValue), ("txType", AValue), ("spentCents", AValue), ("receivedCents", AValue),
-        ("card", Card));
+        ("minorUnits", AValue), ("card", Card));
 
     /// <summary>The claim as the other spaces may read it: fields outside its shape left out, account numbers masked.</summary>
     public static SyncOpDto Cleaned(SyncOpDto op)

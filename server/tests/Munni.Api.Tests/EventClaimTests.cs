@@ -339,6 +339,24 @@ public class EventClaimTests : IClassFixture<SyncApiFactory>
     }
 
     [Fact]
+    public async Task A_claim_keeps_the_decimals_its_amounts_are_stored_in_for_the_other_spaces()
+    {
+        var w = await SharedEventAsync(Tag());
+        var yen = Keyed(w, "tx-1", "JPY", 1234, 123400, "000000200-0000-devA");
+        yen.Fields["minorUnits"] = J(0);
+        var dinar = Keyed(w, "tx-2", "KWD", 1234, 123, "000000201-0000-devA");
+        dinar.Fields["minorUnits"] = J(3);
+        var euro = Keyed(w, "tx-3", "EUR", 1250, 1250, "000000202-0000-devA");
+
+        Assert.Equal(3, (await Pushed(w.Alice, w.Scope, yen, dinar, euro)).Accepted);
+
+        async Task<Dictionary<string, JsonElement>> Stored(SyncOpDto op) => EventScopes.Parse((await RowAsync(w.Scope, EventScopes.TxEntity, op.EntityId))!.DataJson);
+        Assert.Equal(0, (await Stored(yen))["minorUnits"].GetInt32());
+        Assert.Equal(3, (await Stored(dinar))["minorUnits"].GetInt32());
+        Assert.False((await Stored(euro)).ContainsKey("minorUnits"));
+    }
+
+    [Fact]
     public async Task The_other_space_reads_the_claim_its_card_and_its_picture_while_it_is_in_the_event_and_nothing_of_them_once_it_left()
     {
         var w = await SharedEventAsync(Tag());
