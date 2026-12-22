@@ -267,7 +267,7 @@ internal static class JumboReceipts
         }
 
         return raw.Contains("card", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("pin", StringComparison.OrdinalIgnoreCase) ||
+               PaymentWords.Starts(raw, "pin") ||
                raw.Contains("maestro", StringComparison.OrdinalIgnoreCase) ||
                raw.Contains("visa", StringComparison.OrdinalIgnoreCase) ||
                raw.Contains("mastercard", StringComparison.OrdinalIgnoreCase)

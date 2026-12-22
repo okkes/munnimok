@@ -143,7 +143,8 @@ internal static class LidlPlusTicketParser
         if (string.IsNullOrWhiteSpace(raw)) return null;
 
         if (raw.Contains("cash", StringComparison.OrdinalIgnoreCase) ||
-            raw.Contains("bar", StringComparison.OrdinalIgnoreCase))
+            PaymentWords.Has(raw, "bar") ||
+            PaymentWords.Has(raw, "bargeld"))
         {
             return "cash";
         }
@@ -151,7 +152,7 @@ internal static class LidlPlusTicketParser
         return raw.Contains("card", StringComparison.OrdinalIgnoreCase) ||
                raw.Contains("maestro", StringComparison.OrdinalIgnoreCase) ||
                raw.Contains("visa", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("pin", StringComparison.OrdinalIgnoreCase)
+               PaymentWords.Starts(raw, "pin")
             ? "card"
             : "other";
     }

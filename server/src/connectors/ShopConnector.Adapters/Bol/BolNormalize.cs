@@ -1,4 +1,5 @@
 using Connector.Kit.Normalization;
+using ShopConnector.Adapters.Support;
 
 namespace ShopConnector.Adapters.Bol;
 
@@ -38,7 +39,7 @@ internal static class BolNormalize
                raw.Contains("visa", StringComparison.OrdinalIgnoreCase) ||
                raw.Contains("mastercard", StringComparison.OrdinalIgnoreCase) ||
                raw.Contains("maestro", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("pin", StringComparison.OrdinalIgnoreCase)
+               PaymentWords.Starts(raw, "pin")
             ? "card"
             : "other";
     }

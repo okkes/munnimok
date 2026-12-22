@@ -229,7 +229,7 @@ internal static class AlbertHeijnReceiptParser
         if (raw.Contains("ideal", StringComparison.OrdinalIgnoreCase)) return "ideal";
 
         return raw.Contains("card", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("pin", StringComparison.OrdinalIgnoreCase) ||
+               PaymentWords.Starts(raw, "pin") ||
                raw.Contains("maestro", StringComparison.OrdinalIgnoreCase)
             ? "card"
             : "other";

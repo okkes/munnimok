@@ -186,7 +186,7 @@ internal static partial class LidlPrintedReceipt
         }
 
         return raw.Contains("bankpas", StringComparison.OrdinalIgnoreCase)
-               || raw.Contains("pin", StringComparison.OrdinalIgnoreCase)
+               || PaymentWords.Starts(raw, "pin")
                || raw.Contains("card", StringComparison.OrdinalIgnoreCase)
                || raw.Contains("kaart", StringComparison.OrdinalIgnoreCase)
                || raw.Contains("maestro", StringComparison.OrdinalIgnoreCase)
