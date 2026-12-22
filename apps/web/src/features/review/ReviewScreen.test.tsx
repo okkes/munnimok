@@ -9,6 +9,8 @@ import { HlcClock } from '@/sync/hlc';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
+import { writeTxTransform } from '@/db/joined';
+import { mirrorTxId, partMirrorSourceId } from '@/domain/feedIds';
 import { lineMark } from '@/domain/receiptLineCats';
 import { saveEvent } from '@/application/eventStore';
 import { setReviewReturn } from './reviewReturn';
@@ -2407,4 +2409,36 @@ describe('reimbursements on the review card', () => {
     }, { timeout: 8000 });
     db.close();
   }, 25_000);
+});
+
+describe('a split confirmed on the review card: the pot holds what the parts say', () => {
+  it('a -100.00 payment linked to the pot, confirmed as 60.00 to the pot and 40.00 groceries, leaves the pot exactly +60.00', async () => {
+    const dbName = 'munni_f412_review';
+    indexedDB.deleteDatabase(dbName);
+    const db = new MunniDB(dbName);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('f412r'), { trackOutbox: false });
+    await repo.upsert('space', 'priv', 'priv', { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await repo.upsert('account', 'priv', 'chk', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', 'priv', 'pot', { name: 'Pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('transaction', 'priv', 'rv', {
+      accountId: 'chk', date: '2026-08-01', amountCents: -10_000, currency: 'EUR', merchant: 'To the pot', catId: 'savingDeposit', needsReview: 1,
+    });
+    const tx = { id: 'rv', spaceId: 'priv', feedSpaceId: undefined, needsReview: 1 as const };
+    await writeTxTransform(repo, tx, { linkedAccountId: 'pot' });
+    expect((await db.accounts.get('pot'))?.balanceCents).toBe(10_000);
+
+    // the card's draft keeps the row's counter account beside the parts, and Confirm writes both
+    await writeTxTransform(repo, tx, {
+      catId: 'savingDeposit', needsReview: 0, cats: null as never, linkedAccountId: 'pot',
+      splits: [
+        { id: 'rp1', catId: 'savingDeposit', amountCents: 6000, txType: 'saving', linkedAccountId: 'pot' },
+        { id: 'rp2', catId: 'groceries', amountCents: 4000 },
+      ],
+    });
+    const legs = (await db.transactions.toArray()).filter((row) => row.deleted === 0 && row.accountId === 'pot');
+    expect(legs.map((row) => [row.id, row.amountCents])).toEqual([[mirrorTxId(partMirrorSourceId('rv', 'rp1')), 6000]]);
+    expect((await db.accounts.get('pot'))?.balanceCents).toBe(6000);
+    expect((await db.transactions.get('rv'))?.linkedAccountId ?? undefined).toBeUndefined();
+    db.close();
+  });
 });

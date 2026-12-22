@@ -2508,3 +2508,53 @@ describe('detail sections customize (user request)', () => {
     db.close();
   }, 25_000);
 });
+
+/** a made-up book: checking, a hand-kept savings pot, one -100.00 payment linked to the pot (its leg minted) */
+async function linkedPaymentBook(dbName: string) {
+  indexedDB.deleteDatabase(dbName);
+  const db = new MunniDB(dbName);
+  const repo = new Repo(new DexieBackend(db), new HlcClock('f412'), { trackOutbox: false });
+  await repo.upsert('space', 'priv', 'priv', { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+  await repo.upsert('account', 'priv', 'chk', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
+  await repo.upsert('account', 'priv', 'pot', { name: 'Pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0 });
+  await repo.upsert('transaction', 'priv', 'pay', {
+    accountId: 'chk', date: '2026-08-01', amountCents: -10_000, currency: 'EUR', merchant: 'To the pot', catId: 'savingDeposit', needsReview: 0,
+  });
+  const { writeTxTransform } = await import('@/db/joined');
+  const tx = { id: 'pay', spaceId: 'priv', feedSpaceId: undefined, needsReview: 0 as const };
+  await writeTxTransform(repo, tx, { linkedAccountId: 'pot' });
+  expect(await db.transactions.get(mirrorTxId('pay'))).toMatchObject({ accountId: 'pot', amountCents: 10_000 });
+  expect((await db.accounts.get('pot'))?.balanceCents).toBe(10_000);
+  return { db, repo, tx, writeTxTransform };
+}
+
+/** every live leg munni keeps on the pot, and the pot's stored balance */
+async function potLegs(db: MunniDB) {
+  const legs = (await db.transactions.toArray()).filter((row) => row.deleted === 0 && row.accountId === 'pot');
+  return { amounts: legs.map((row) => row.amountCents).sort((a, b) => a - b), balance: (await db.accounts.get('pot'))?.balanceCents };
+}
+
+describe('a split of a linked payment: the pot holds what the parts say', () => {
+  it('splitting -100.00 into 60.00 to the pot and 40.00 groceries leaves the pot exactly +60.00', async () => {
+    const { db, repo, tx, writeTxTransform } = await linkedPaymentBook('munni_f412_detail');
+    const splitStage = [
+      { id: 'sp1', catId: 'savingDeposit', amountCents: 6000, txType: 'saving' as const, linkedAccountId: 'pot' },
+      { id: 'sp2', catId: 'groceries', amountCents: 4000 },
+    ];
+    // the fields the detail's Apply lands in one write
+    await writeTxTransform(repo, tx, { splits: splitStage, catId: 'savingDeposit', cats: null as never, needsReview: 0 });
+
+    expect(await potLegs(db)).toEqual({ amounts: [6000], balance: 6000 });
+    const row = await db.transactions.get('pay');
+    expect(row?.linkedAccountId ?? undefined).toBeUndefined();
+    expect(row?.transferPeerId ?? undefined).toBeUndefined();
+    expect(row?.splits?.[0]).toMatchObject({ linkedAccountId: 'pot', transferPeerId: mirrorTxId(partMirrorSourceId('pay', 'sp1')) });
+
+    // the way back: without parts the row is a plain payment again, linked to nothing until the person links it
+    await writeTxTransform(repo, tx, { splits: null as never, catId: 'groceries' });
+    expect((await db.transactions.get('pay'))?.linkedAccountId ?? undefined).toBeUndefined();
+    await writeTxTransform(repo, tx, { linkedAccountId: 'pot' });
+    expect(await db.transactions.get(mirrorTxId('pay'))).toMatchObject({ deleted: 0, accountId: 'pot', amountCents: 10_000 });
+    db.close();
+  });
+});

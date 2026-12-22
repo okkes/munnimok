@@ -72,3 +72,19 @@ export const pctLeft = (pcts: readonly number[]): number =>
   (10_000 - pcts.reduce((sum, pct) => sum + Math.round(pct * 100), 0)) / 100;
 
 export const pctRemainder = (splits: readonly TxSplit[]): number => pctLeft(splits.map((s) => s.pct ?? 0));
+
+type RowLink = { linkedAccountId?: string | null; transferPeerId?: string | null };
+
+/** a split container owns no counterparty of its own, its parts do: a write that lands parts gives up the row's link
+ *  and peer in the same write, so the mirror plans retire the row's own leg. Nothing is carried onto a part by guess */
+export function containerLinkFields<F extends RowLink & { splits?: readonly TxSplit[] | null }>(fields: F, stored: RowLink): F {
+  if (!fields.splits?.length) return fields;
+  const out: RowLink = { ...fields };
+  if (stored.linkedAccountId || fields.linkedAccountId) out.linkedAccountId = null;
+  if (stored.transferPeerId || fields.transferPeerId) out.transferPeerId = null;
+  return out as F;
+}
+
+/** a stored container that still carries a row-level link or peer */
+export const containerHoldsLink = (row: RowLink & { splits?: readonly TxSplit[] | null }): boolean =>
+  !!row.splits?.length && (!!row.linkedAccountId || !!row.transferPeerId);

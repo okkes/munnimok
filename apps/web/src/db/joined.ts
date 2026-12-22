@@ -3,6 +3,7 @@ import { txMetaId } from '@/domain/feedIds';
 import { isIncomeBuiltin, isIncomeFamily } from '@/domain/categories';
 import { accountStamp } from '@/domain/txType';
 import { deriveTxType } from '@/domain/txDerive';
+import { containerLinkFields } from '@/domain/splits';
 import type { StorageBackend } from './backend';
 import type { Repo } from './repo';
 import type { AccountLinkRow, AccountRow, AccountType, TransactionRow, TxMetaRow, TxSplitCat, TxType, TxView } from './types';
@@ -351,6 +352,14 @@ const mergedField = <K extends 'linkedAccountId' | 'transferPeerId' | 'loanCount
   key: K,
 ): TransactionRow[K] => (feed ? (meta?.[key] as TransactionRow[K]) : raw[key]);
 
+async function storedRowLink(repo: Repo, tx: TransformTx): Promise<Pick<TransactionRow, 'linkedAccountId' | 'transferPeerId'>> {
+  const raw = await repo.store.get('transaction', tx.id);
+  if (!raw) return {};
+  const feed = !!tx.feedSpaceId;
+  const meta = feed ? await repo.store.get('txMeta', txMetaId(tx.spaceId, tx.id)) : undefined;
+  return { linkedAccountId: mergedField(feed, raw, meta, 'linkedAccountId'), transferPeerId: mergedField(feed, raw, meta, 'transferPeerId') };
+}
+
 // planned off fresh merged state: the caller's snapshot may hold a stale transferPeerId or miss a just-written loanCounted
 // a loanCounted in the SAME write gates this link's mint (match sheet's count-it-in chip): fields overlay the stored value
 async function planLinkChange(
@@ -505,7 +514,9 @@ async function diffPartPlans(
 
 // single write path for transformation edits: feed rows get their overlay (deterministic id), own rows write in place
 // mirror minting lives here: every linkedAccountId writer mints or retires the manual counter leg once, per row and per part
-export async function writeTxTransform(repo: Repo, tx: TransformTx, fields: TxTransformFields): Promise<void> {
+export async function writeTxTransform(repo: Repo, tx: TransformTx, given: TxTransformFields): Promise<void> {
+  // judged off the stored row: the caller's snapshot may miss a link another device wrote
+  const fields = given.splits?.length ? containerLinkFields(given, await storedRowLink(repo, tx)) : given;
   const plan =
     Object.hasOwn(fields, 'linkedAccountId') || Object.hasOwn(fields, 'reimbursements') ? await planLinkChange(repo, tx, fields) : null;
   const partPlan = Object.hasOwn(fields, 'splits') ? await planPartLinkChanges(repo, tx, fields) : null;
