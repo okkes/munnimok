@@ -311,6 +311,39 @@ describe('TxFormSheet (demo identity)', () => {
     db.close();
   }, 30_000);
 
+  it('an entry moved away from an archived hand-kept account gives that account its money back', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }, { localToday }] = await Promise.all([
+      import('@/db/schema'),
+      import('@/db/backend'),
+      import('@/db/repo'),
+      import('@/sync/hlc'),
+      import('@/application/recurring'),
+    ]);
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('jar'), { trackOutbox: false });
+    await repo.upsert('account', 'demo_space', 'old-jar', {
+      name: 'Old jar', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 20_000, archived: 1,
+    });
+    await repo.upsert('transaction', 'demo_space', 'jar-spend', {
+      accountId: 'old-jar', date: localToday(), currency: 'EUR', needsReview: 0, amountCents: -2_000, merchant: 'Bakery', catId: 'groceries',
+    });
+    const mainBefore = (await db.accounts.get('demo_main'))!.balanceCents;
+    cleanup();
+
+    renderApp('/transactions/jar-spend');
+    fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+    await screen.findByTestId('txform-save');
+    fireEvent.click(await screen.findByTestId('txform-account'));
+    fireEvent.click(await screen.findByTestId('txform-account-demo_main'));
+    fireEvent.click(screen.getByTestId('txform-save'));
+
+    await waitFor(async () => expect((await db.accounts.get('demo_main'))?.balanceCents).toBe(mainBefore - 2_000), { timeout: 8000 });
+    expect((await db.accounts.get('old-jar'))?.balanceCents).toBe(20_000 + 2_000);
+    db.close();
+  }, 30_000);
+
   it('an entry paid back from elsewhere while its form was open is still saved, with what was paid back', async () => {
     renderApp('/transactions');
     await screen.findByTestId('tx-list');

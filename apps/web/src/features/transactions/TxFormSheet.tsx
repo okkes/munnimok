@@ -963,7 +963,8 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     const rowId = tx?.id ?? repo.newId();
     // Q8: a stamped row naming a counterparty is a movement: the category is forced from the special account's own side
     const forcedCat = ownStamp && (linkedAccountId || catId === UNCATEGORIZED_ID) ? stampMovementSub(ownStamp, signed) : undefined;
-    const balanceDeltas = manualBalanceDeltas(accounts, tx, effectiveAccount, signed);
+    // archived accounts too: a row moved away from one gives it back what the row took
+    const balanceDeltas = manualBalanceDeltas(allAccounts, tx, effectiveAccount, signed);
     const prevLinked = tx?.linkedAccountId ?? undefined;
     const nextLinked = (adjustment ? null : linkedAccountId) ?? undefined; // mirrors manualTxFields' write
     // the form writes the raw row, not through writeTxTransform, so the mirror-mint lifecycle must ride here too
