@@ -10,7 +10,9 @@ internal static class MoneyReader
 {
     public static Money Read(JsonElement element, MoneyUnit unit, string currency, string field) => element.ValueKind switch
     {
-        JsonValueKind.Number => new Money(MoneyParser.ToMinor(element.GetDecimal(), unit), currency),
+        JsonValueKind.Number => element.TryGetDecimal(out var number)
+            ? new Money(MoneyParser.ToMinor(number, unit), currency)
+            : throw ConnectorException.ProviderChanged($"{field}: a number no amount can hold"),
         JsonValueKind.String => new Money(MoneyParser.ToMinor(element.GetString(), unit, field), currency),
         _ => throw ConnectorException.ProviderChanged($"{field}: expected a money value, got {element.ValueKind}"),
     };
