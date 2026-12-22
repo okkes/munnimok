@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { OFFLINE_TEST_SPACE, USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
 import { DEMO_SPACE_ID, isoDaysAgo } from '@/db/seed';
 import { accountLinkId, mirrorTxId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
@@ -813,6 +813,55 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
     }, { timeout: 8000 });
     expect(await db.transactions.get(mirrorTxId('dm6'))).toBeUndefined();
     expect((await shownBalance(db, 'ms1'))).toBe(potBalance);
+    db.close();
+  }, 20_000);
+
+  it('picking the existing row pairs both sides or neither: the picked row failing to be written leaves the row as it was', async () => {
+    renderApp('/transactions/dm6');
+    await screen.findByTestId('screen-tx-detail');
+    const seed = new MunniDB('munni_demo');
+    await waitFor(() => expect((globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain).toBeTruthy());
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('fork-half'), { trackOutbox: false });
+    await seedRepo.upsert('account', DEMO_SPACE_ID, 'ms1', {
+      name: 'Cash pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 10_000, openingCents: 10_000,
+    });
+    const dm6seed = await seed.transactions.get('dm6');
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'dup1', {
+      accountId: 'ms1', date: dm6seed!.date, amountCents: -dm6seed!.amountCents, currency: 'EUR',
+      merchant: 'Moved in', catId: 'uncategorized', needsReview: 0,
+    });
+    seed.close();
+
+    fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId('catpicker-savingDeposit'));
+    await screen.findByTestId('counter-accounts');
+    fireEvent.click(await screen.findByTestId('counter-pick-ms1'));
+    await screen.findByTestId('counter-fork');
+    fireEvent.click((await screen.findByTestId('counter-dup-dup1')).querySelector('button')!);
+    await waitFor(() => expect(screen.getAllByTestId('part-cats-editor').at(-1)!.getAttribute('data-counter')).toBe('ms1'));
+
+    const db = new MunniDB('munni_demo');
+    const upsert = Repo.prototype.upsert;
+    let refused = 0;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      if (args[2] !== 'dup1') return upsert.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof upsert);
+    try {
+      fireEvent.click(screen.getByTestId('part-cat-save'));
+      await waitFor(() => expect(refused).toBe(1), { timeout: 8000 });
+      // a write of its own takes its turn after the pairing's
+      await db.transaction('rw', db.transactions, async () => undefined);
+    } finally {
+      failing.mockRestore();
+    }
+    const src = await db.transactions.get('dm6');
+    expect(src?.linkedAccountId ?? null).toBe(dm6seed!.linkedAccountId ?? null);
+    expect(src?.transferPeerId ?? null).toBeNull();
+    expect((await db.transactions.get('dup1'))?.transferPeerId ?? null).toBeNull();
     db.close();
   }, 20_000);
 

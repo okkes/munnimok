@@ -59,6 +59,8 @@ import { kindOf } from '@/domain/txKind';
 import { mintMirrorForExistingLink, removeMirrorForDeletedSource } from '@/application/mirrorMint';
 import { pairWithExistingRow, releasePeerLeg } from '@/application/counterPair';
 import { asSpaceAccount, writeTxTransform } from '@/db/joined';
+import { reportError } from '@/lib/report';
+import type { TxTransformFields } from '@/db/joined';
 import { accountStamp, counterTypesFor, movementCatFor } from '@/domain/txType';
 import {
   catBulkTargets,
@@ -753,22 +755,24 @@ async function writeRowSingleEntry(deps: RowEntryDeps, entry: CatsApplyEntry): P
   // a re-link away from a peered leg, or a re-pick onto a new peer, releases the old pair first:
   // a stale peer keeps collapsing the pair in the list
   const unpeer = (linkChanged || !!foreignPeer) && !!tx.transferPeerId;
-  if (unpeer) void releasePeerLeg(deps.store, deps.repo, deps.spaceId, tx, deps.allTxs);
   let peerField: { transferPeerId?: string | null } = {};
   if (foreignPeer) peerField = { transferPeerId: foreignPeer };
   else if (unpeer) peerField = { transferPeerId: null };
-  await deps.transform(
-    tx,
-    {
-      catId: entry.catId,
-      needsReview: 0,
-      ...deps.singleCatFields(entry.catId),
-      ...(linkChanged ? { linkedAccountId: (entry.linkedAccountId ?? null) as never } : {}),
-      ...(peerField as Record<string, never>),
-    },
-    'txCategory',
-  );
-  if (foreignPeer) await pairWithExistingRow(deps.store, deps.repo, deps.spaceId, tx, foreignPeer, deps.allTxs);
+  const fields: TxTransformFields = {
+    catId: entry.catId,
+    needsReview: 0,
+    ...deps.singleCatFields(entry.catId),
+    ...(linkChanged ? { linkedAccountId: (entry.linkedAccountId ?? null) as never } : {}),
+    ...(peerField as Record<string, never>),
+  };
+  // the old pair let go, the row and the row it now pairs with: one set, so neither side ever names a peer that does not
+  // name it back
+  await deps.repo.atomic(async (set) => {
+    if (unpeer) await releasePeerLeg(set.store, set, deps.spaceId, tx, deps.allTxs);
+    await writeTxTransform(set, tx, fields);
+    if (foreignPeer) await pairWithExistingRow(set.store, set, deps.spaceId, tx, foreignPeer, deps.allTxs);
+  });
+  void logActivity(deps.store, deps.repo, deps.spaceId, 'txCategory', txTitle(tx));
   // reaches EVERYTHING of this merchant, reviewed included; never the settlement category nor the Uncategorized placeholder
   const similar =
     entry.catId === REIMBURSED_ID || entry.catId === UNCATEGORIZED_ID
@@ -2091,7 +2095,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
         setSplitBulk, setCatsBulk, setBulkOffer, setBulkSelected,
       },
       entry,
-    );
+    ).catch((err: unknown) => reportError('tx-category', err));
 
   // the account's KIND names the category (bijection re-pick rule: doors overwrite deliberately);
   // a stamped row forces its movement sub (#228)
