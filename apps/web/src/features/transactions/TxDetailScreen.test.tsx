@@ -1909,6 +1909,53 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
     expect((screen.getByTestId('part-cat-amount-1') as HTMLInputElement).value).toBe('40');
   });
 
+  it('a new split part starts and fills in the currency of the payment: yen, euro and dinar', async () => {
+    const cases = [
+      { currency: 'JPY', whole: '1234', zero: '0', typed: '5' },
+      { currency: 'EUR', whole: '12,34', zero: '0,00', typed: '0,05' },
+      { currency: 'KWD', whole: '1,234', zero: '0,000', typed: '0,005' },
+    ];
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('split-currency'), { trackOutbox: false });
+    for (const { currency } of cases) {
+      await seedRepo.upsert('account', DEMO_SPACE_ID, `sp-acc-${currency}`, { name: `Pot ${currency}`, type: 'checking', source: 'manual', balanceCents: 0, currency });
+      await seedRepo.upsert('transaction', DEMO_SPACE_ID, `sp-${currency}`, {
+        accountId: `sp-acc-${currency}`, date: isoDaysAgo(1), currency, needsReview: 0, amountCents: -1234, merchant: 'Corner shop', catId: 'groceries',
+      });
+    }
+    seed.close();
+    for (const { currency, whole, zero, typed } of cases) {
+      cleanup();
+      renderApp(`/transactions/sp-${currency}`);
+      fireEvent.click(await screen.findByTestId('tx-detail-split-row'));
+      fireEvent.click(await screen.findByTestId('split-reset-continue'));
+      const first = (await screen.findByTestId('split-amount-0')) as HTMLInputElement;
+      expect(first.value, currency).toBe(whole);
+      fireEvent.click(screen.getByTestId('split-add-row'));
+      const second = (await screen.findByTestId('split-amount-1')) as HTMLInputElement;
+      expect(second.value, currency).toBe(zero);
+      fireEvent.focus(second);
+      await waitFor(() => expect(second.value).toBe(''));
+      fireEvent.change(second, { target: { value: '5' } });
+      expect(second.value, currency).toBe(typed);
+
+      cleanup();
+      renderApp(`/transactions/sp-${currency}`);
+      fireEvent.click(await screen.findByTestId('tx-detail-category-row'));
+      await screen.findByTestId('part-cats-editor');
+      fireEvent.click(screen.getByTestId('part-cat-add'));
+      fireEvent.click(screen.getByTestId('part-cat-1'));
+      fireEvent.click(await screen.findByTestId('catpicker-restaurants'));
+      const part = (await screen.findByTestId('part-cat-amount-1')) as HTMLInputElement;
+      fireEvent.focus(part);
+      await waitFor(() => expect(part.value).toBe(''));
+      fireEvent.change(part, { target: { value: '5' } });
+      expect(part.value, currency).toBe(typed);
+    }
+  }, 40_000);
+
   it('the detail split flow is drafted until complete, then lands in ONE write (#126 r4/r7)', async () => {
     renderApp('/transactions/dm6');
     // splitting resets the row's own note (r7)
