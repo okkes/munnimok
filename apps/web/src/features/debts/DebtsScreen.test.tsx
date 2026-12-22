@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderApp } from '@/test/harness';
 import { MunniDB } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
@@ -506,6 +506,24 @@ describe('Debts (demo identity)', () => {
     });
     expect(archived.className).toContain('opacity-60');
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  }, 15_000);
+
+  it('marking a loan paid off that the device cannot store says so and leaves the loan open', async () => {
+    renderApp('/debts');
+    await screen.findByTestId('screen-debts');
+    fireEvent.click(await createLoan('Boat loan', '3000'));
+    await screen.findByTestId('debtdetail-hero');
+    const upsert = Repo.prototype.upsert;
+    const refused = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<Repo['upsert']>) {
+      if (args[0] === 'account' && 'archived' in args[3]) return Promise.reject(new Error('storage full'));
+      return upsert.apply(this, args);
+    } as Repo['upsert']);
+
+    fireEvent.click(screen.getByTestId('debtdetail-archive'));
+
+    expect(await screen.findByTestId('debtdetail-archive-failed')).toBeTruthy();
+    refused.mockRestore();
+    expect(screen.getByTestId('debtdetail-archive').textContent).not.toContain('Reopen');
   }, 15_000);
 
   it('#697: a loan paid off in an earlier year is gone from the list; this year’s wait behind the fold, open loans stay', async () => {

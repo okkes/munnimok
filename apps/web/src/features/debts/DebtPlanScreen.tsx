@@ -338,8 +338,9 @@ interface DebtCardProps {
   debt: PlanDebt;
   extraCents: number;
   onExtra: (cents: number) => void;
-  /** write the raised payment to the loan — absent where the space is read-only (#505) */
-  onApply?: (paymentCents: number) => void;
+  /** write the raised payment to the loan, false when the device could not store it — absent where the space is
+   *  read-only (#505) */
+  onApply?: (paymentCents: number) => Promise<boolean>;
   today: string;
   money: Money;
   /** the chart scale's short amounts */
@@ -358,6 +359,7 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
   const owed = sensitive(money);
   const [text, setText] = useState(() => eurosText(extraCents));
   const [confirming, setConfirming] = useState(false);
+  const [applyFailed, setApplyFailed] = useState(false);
   const alone = useMemo(() => simulateDebtAlone(debt, extraCents), [debt, extraCents]);
   const minimum = useMemo(() => simulateDebtAlone(debt, 0), [debt]);
   const chart = useMemo(() => chartModel(alone.balances, alone.months, minimum.balances, minimum.months, today, lang), [alone, minimum, today, lang]);
@@ -383,9 +385,16 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
     if (extra !== null) setAmount(extra);
   };
   const raised = raisedPayment(account, extraCents);
-  const apply = () => {
-    onApply?.(raised.paymentCents);
+  const apply = async () => {
+    if (!onApply) return;
+    setApplyFailed(false);
+    const stored = await onApply(raised.paymentCents);
     setConfirming(false);
+    // not stored, the extra stays for another try
+    if (!stored) {
+      setApplyFailed(true);
+      return;
+    }
     // the extra IS the payment now: the card starts over from the raised minimum
     pick(0);
   };
@@ -470,6 +479,11 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
           {t('debtplan.apply')}
         </Button>
       )}
+      {applyFailed && (
+        <p className="mt-1 px-1 text-[12px] leading-snug text-negative" role="alert" data-testid={`debtplan-apply-failed-${outcome.id}`}>
+          {t('acct.saveFailed')}
+        </p>
+      )}
       {ownerNote}
       {stress}
       {/* a raised payment is undone on the loan's edit sheet: no cooldown, the sheet is the pause */}
@@ -479,7 +493,7 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
         title={t('debtplan.applyTitle', { name: account.name })}
         body={applyBody(t, account, extraCents, raised, money)}
         confirmLabel={t('debtplan.applyConfirm')}
-        onConfirm={apply}
+        onConfirm={() => void apply()}
         testId={`debtplan-apply-${outcome.id}`}
         cooldown={0}
       />
@@ -495,7 +509,7 @@ interface PayoffOrderProps {
   extraByDebt: Record<string, number>;
   onExtra: (id: string, cents: number) => void;
   /** #505: Apply and the weights write the loan — both absent where the space is read-only */
-  onApply?: (id: string, paymentCents: number) => void;
+  onApply?: (id: string, paymentCents: number) => Promise<boolean>;
   onStress?: (id: string, level: DebtStress) => void;
   /** false for a loan whose own row is another member's to change */
   writable: (account: AccountRow) => boolean;
@@ -711,18 +725,31 @@ export function DebtPlanScreen() {
   };
 
   const accountOf = (debtId: string) => statuses?.find((s) => s.account.id === debtId)?.account;
-  const setStress = (debtId: string, value: DebtStress) => {
+  const setStress = async (debtId: string, value: DebtStress) => {
     const account = accountOf(debtId);
     if (!account) return;
-    // un-ticking writes null: JSON drops an undefined field, so the clear would never sync
-    void repo.upsert('account', account.spaceId, account.id, { debtStress: account.debtStress === value ? (null as never) : value });
+    try {
+      // un-ticking writes null: JSON drops an undefined field, so the clear would never sync
+      await repo.upsert('account', account.spaceId, account.id, { debtStress: account.debtStress === value ? (null as never) : value });
+    } catch {
+      // the weights read from the loan's row: one that was not stored simply stays as it was, and no history line claims it
+      return;
+    }
     void logActivity(store, repo, account.spaceId, 'accountEdit', account.name);
   };
-  const applyPayment = (debtId: string, paymentCents: number) => {
+  const applyPayment = async (debtId: string, paymentCents: number): Promise<boolean> => {
     const account = accountOf(debtId);
-    if (!account) return;
-    void repo.upsert('account', account.spaceId, account.id, { paymentCents });
-    void logActivity(store, repo, account.spaceId, 'accountEdit', account.name);
+    if (!account) return false;
+    try {
+      await repo.upsert('account', account.spaceId, account.id, { paymentCents });
+    } catch {
+      return false;
+    }
+    void logActivity(store, repo, account.spaceId, 'debtPayment', account.name, {
+      fromCents: account.paymentCents ?? 0,
+      amountCents: paymentCents,
+    });
+    return true;
   };
 
   return (
@@ -893,7 +920,7 @@ export function DebtPlanScreen() {
               extraByDebt={inputs.extraByDebt}
               onExtra={setDebtExtra}
               onApply={canEdit ? applyPayment : undefined}
-              onStress={canEdit ? setStress : undefined}
+              onStress={canEdit ? (id, level) => void setStress(id, level) : undefined}
               writable={loanWritable}
               today={today}
               money={money}

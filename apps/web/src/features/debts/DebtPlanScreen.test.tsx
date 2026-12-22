@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderApp } from '@/test/harness';
 import { MunniDB } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
@@ -226,7 +226,13 @@ describe('Payoff planner (#413)', () => {
     const db = new MunniDB('munni_demo');
     try {
       await waitFor(async () => expect((await db.accounts.get('loan-card'))?.paymentCents).toBe(35_000));
-      await waitFor(async () => expect((await db.activities.toArray()).some((row) => row.kind === 'accountEdit' && row.detail === 'Credit card')).toBe(true));
+      await waitFor(async () =>
+        expect(await db.activities.filter((row) => row.kind === 'debtPayment').first()).toMatchObject({
+          detail: 'Credit card',
+          fromCents: 15_000,
+          amountCents: 35_000,
+        }),
+      );
     } finally {
       db.close();
     }
@@ -248,6 +254,33 @@ describe('Payoff planner (#413)', () => {
       expect((await after.accounts.get('loan-week'))?.paymentEvery).toBe('week');
     } finally {
       after.close();
+    }
+  }, 20_000);
+
+  it('a raised payment the device cannot store says so on the card and keeps the extra for another try', async () => {
+    renderApp('/debts/plan');
+    await screen.findByTestId('screen-debtplan');
+    await seedLoans();
+    await screen.findByTestId('debtplan-order-loan-card');
+    const upsert = Repo.prototype.upsert;
+    const refused = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<Repo['upsert']>) {
+      if (args[0] === 'account' && 'paymentCents' in args[3]) return Promise.reject(new Error('storage full'));
+      return upsert.apply(this, args);
+    } as Repo['upsert']);
+    fireEvent.change(screen.getByTestId('debtplan-debt-slider-loan-card'), { target: { value: '20000' } });
+    await waitFor(() => expect((screen.getByTestId('debtplan-debt-apply-loan-card') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('debtplan-debt-apply-loan-card'));
+    fireEvent.click(await screen.findByTestId('debtplan-apply-loan-card-confirm'));
+
+    expect(await screen.findByTestId('debtplan-apply-failed-loan-card')).toBeTruthy();
+    refused.mockRestore();
+    expect((screen.getByTestId('debtplan-debt-slider-loan-card') as HTMLInputElement).value).toBe('20000');
+    const db = new MunniDB('munni_demo');
+    try {
+      expect((await db.accounts.get('loan-card'))?.paymentCents).toBe(15_000);
+      expect(await db.activities.filter((row) => row.kind === 'debtPayment').count()).toBe(0);
+    } finally {
+      db.close();
     }
   }, 20_000);
 

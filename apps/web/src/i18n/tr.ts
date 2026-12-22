@@ -725,6 +725,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'act.entryUnlink': '{actor} bir kaydı banka işleminden ayırdı: {detail}',
   'act.debtAdd': '{actor}, {detail} borcunu ekledi',
   'act.debtEdit': '{actor}, {detail} borcunu güncelledi',
+  'act.debtPayment': '{actor}, {detail} ödemesini {from} tutarından {amount} tutarına değiştirdi',
   'act.debtRemove': '{actor}, {detail} borcunu sildi',
   'act.holdingAdd': '{actor}, {detail} yatırımını ekledi',
   'act.holdingEdit': '{actor}, {detail} yatırımını güncelledi',

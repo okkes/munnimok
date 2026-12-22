@@ -37,6 +37,7 @@ export function DebtDetailScreen() {
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
   const [editing, setEditing] = useState<AccountRow | null>(null);
   const [matchOpen, setMatchOpen] = useState(false);
+  const [wayOutFailed, setWayOutFailed] = useState(false);
   const canEdit = useCanEdit(); // #505
   const loanWritable = useLoanWritable();
 
@@ -68,9 +69,15 @@ export function DebtDetailScreen() {
 
   // a paid-off loan archives (history kept); a credit card just stops tracking, it is still a live account
   const isCredit = account.type === 'credit';
-  const wayOut = () => {
+  const wayOut = async () => {
     const fields = isCredit ? { trackAsDebt: 0 as const } : { archived: account.archived === 1 ? (0 as const) : (1 as const) };
-    void repo.upsert('account', account.spaceId, account.id, fields);
+    setWayOutFailed(false);
+    try {
+      await repo.upsert('account', account.spaceId, account.id, fields);
+    } catch {
+      setWayOutFailed(true);
+      return;
+    }
     void logActivity(store, repo, account.spaceId, 'accountEdit', account.name);
   };
   const wayOutLabel = () => {
@@ -197,9 +204,14 @@ export function DebtDetailScreen() {
         )}
 
         {canChange && (
-          <Button variant="outline" className="mt-5 w-full" data-testid="debtdetail-archive" onClick={wayOut}>
+          <Button variant="outline" className="mt-5 w-full" data-testid="debtdetail-archive" onClick={() => void wayOut()}>
             <Icon name={isCredit ? 'eye-off-outline' : 'flag-checkered'} size={16} /> {wayOutLabel()}
           </Button>
+        )}
+        {wayOutFailed && (
+          <p className="mt-2 px-1 text-[12px] leading-snug text-negative" role="alert" data-testid="debtdetail-archive-failed">
+            {t('acct.saveFailed')}
+          </p>
         )}
         {canEdit && !canChange && <OthersLoanNote account={account} testId="debtdetail-owner-note" className="mt-5 px-1 text-center" />}
       </div>

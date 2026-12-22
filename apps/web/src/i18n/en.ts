@@ -723,6 +723,7 @@ export const en = {
   'act.entryUnlink': '{actor} took an entry and its bank transaction apart: {detail}',
   'act.debtAdd': '{actor} added debt {detail}',
   'act.debtEdit': '{actor} updated debt {detail}',
+  'act.debtPayment': '{actor} changed the payment of {detail} from {from} to {amount}',
   'act.debtRemove': '{actor} deleted debt {detail}',
   'act.holdingAdd': '{actor} added holding {detail}',
   'act.holdingEdit': '{actor} updated holding {detail}',

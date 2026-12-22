@@ -949,6 +949,33 @@ describe('AccountsScreen (demo identity)', () => {
     db.close();
   }, 15_000);
 
+  it('a new account the device cannot store keeps the form open, says so and records no history line', async () => {
+    renderApp('/accounts');
+    await screen.findByTestId('accounts-space-head-demo_space');
+    fireEvent.click(screen.getByTestId('accounts-add'));
+    fireEvent.click(await screen.findByTestId('chooser-manual-door'));
+    fireEvent.click(await screen.findByTestId('space-accounts-add'));
+    fireEvent.click(await screen.findByTestId('chooser-manual'));
+    fireEvent.click(await screen.findByTestId('chooser-accttype-cash'));
+    fireEvent.change(screen.getByTestId('chooser-acctform-name'), { target: { value: 'Jar 7' } });
+    fireEvent.change(screen.getByTestId('chooser-acctform-balance'), { target: { value: '40' } });
+    const { Repo } = await import('@/db/repo');
+    const upsert = Repo.prototype.upsert;
+    const refused = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: InstanceType<typeof Repo>, ...args: Parameters<InstanceType<typeof Repo>['upsert']>) {
+      if (args[0] === 'account' && (args[3] as { name?: string }).name === 'Jar 7') return Promise.reject(new Error('storage full'));
+      return upsert.apply(this, args);
+    } as InstanceType<typeof Repo>['upsert']);
+    fireEvent.click(screen.getByTestId('chooser-acctform-save'));
+
+    expect(await screen.findByTestId('chooser-acctform-save-failed')).toBeTruthy();
+    refused.mockRestore();
+    expect(screen.getByTestId('chooser-acctform-name')).toBeTruthy();
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    expect(await db.activities.filter((a) => a.kind === 'accountAdd' && a.detail === 'Jar 7').count()).toBe(0);
+    db.close();
+  }, 15_000);
+
   it('the side of zero a form states: the switch, or a minus typed in the field', () => {
     expect(statedBalance(25_000, false)).toBe(25_000);
     expect(statedBalance(25_000, true)).toBe(-25_000);

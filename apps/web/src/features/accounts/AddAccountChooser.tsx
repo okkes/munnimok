@@ -125,6 +125,7 @@ export function AddAccountChooser({
   const [noPlan, setNoPlan] = useState(false);
   const [note, setNote] = useState('');
   const [attempted, setAttempted] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   const effectiveCurrency = currency ?? space?.currency ?? 'EUR';
 
   const close = (next: boolean) => {
@@ -146,6 +147,7 @@ export function AddAccountChooser({
       setNoPlan(false);
       setNote('');
       setAttempted(false);
+      setSaveFailed(false);
     }
   };
 
@@ -200,23 +202,29 @@ export function AddAccountChooser({
     };
   };
 
-  const createManual = () => {
+  const createManual = async () => {
     // #342: funding pots always start at zero — the field is not shown
     const cents = newType === 'funding' ? 0 : parseCents(balance || '0');
     if (!newType || saveDisabled || cents === null) return;
     const id = repo.newId();
     const balanceCents = statedBalance(cents, negative);
     const story: Partial<AccountRow> = isLiability(newType) ? liabilityFields() : {};
-    void repo.upsert('account', spaceId, id, {
-      name: name.trim(),
-      type: newType,
-      source: 'manual',
-      currency: effectiveCurrency,
-      balanceCents,
-      // #509: a loan typed at its original amount holds no payment yet: no cut-off date, every linked payment counts
-      ...(isPristineLoan({ originalCents: story.originalCents, balanceCents }) ? {} : { balanceAsOf: manualBalanceDate() }),
-      ...story,
-    });
+    setSaveFailed(false);
+    try {
+      await repo.upsert('account', spaceId, id, {
+        name: name.trim(),
+        type: newType,
+        source: 'manual',
+        currency: effectiveCurrency,
+        balanceCents,
+        // #509: a loan typed at its original amount holds no payment yet: no cut-off date, every linked payment counts
+        ...(isPristineLoan({ originalCents: story.originalCents, balanceCents }) ? {} : { balanceAsOf: manualBalanceDate() }),
+        ...story,
+      });
+    } catch {
+      setSaveFailed(true);
+      return;
+    }
     void logActivity(store, repo, spaceId, 'accountAdd', name.trim());
     onCreated?.({ id, type: newType });
     close(false);
@@ -435,6 +443,11 @@ export function AddAccountChooser({
                   />
                 </>
               )}
+              {saveFailed && (
+                <p className="px-1 text-[12px] leading-snug text-negative" role="alert" data-testid="chooser-acctform-save-failed">
+                  {t('acct.saveFailed')}
+                </p>
+              )}
               <Button
                 data-testid="chooser-acctform-save"
                 onClick={() => {
@@ -442,7 +455,7 @@ export function AddAccountChooser({
                     setAttempted(true);
                     return;
                   }
-                  createManual();
+                  void createManual();
                 }}
               >
                 {t('action.add')}

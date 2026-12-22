@@ -90,6 +90,7 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string; bare?: Tra
   entryUnlink: { key: 'act.entryUnlink', icon: 'link-variant-off' },
   debtAdd: { key: 'act.debtAdd', icon: 'scale-balance' },
   debtEdit: { key: 'act.debtEdit', icon: 'scale-balance' },
+  debtPayment: { key: 'act.debtPayment', icon: 'scale-balance' },
   debtRemove: { key: 'act.debtRemove', icon: 'scale-balance' },
   planStart: { key: 'act.planStart', icon: 'clipboard-text-outline' },
   planFund: { key: 'act.planFund', icon: 'clipboard-text-outline' },

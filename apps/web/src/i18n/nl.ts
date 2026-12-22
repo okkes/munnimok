@@ -725,6 +725,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'act.entryUnlink': '{actor} ontkoppelde invoer en banktransactie: {detail}',
   'act.debtAdd': '{actor} voegde schuld {detail} toe',
   'act.debtEdit': '{actor} wijzigde schuld {detail}',
+  'act.debtPayment': '{actor} wijzigde de aflossing van {detail} van {from} naar {amount}',
   'act.debtRemove': '{actor} verwijderde schuld {detail}',
   'act.holdingAdd': '{actor} voegde belegging {detail} toe',
   'act.holdingEdit': '{actor} wijzigde belegging {detail}',
