@@ -136,6 +136,31 @@ describe('service-worker background sync', () => {
     db.close();
   });
 
+  it('a push-woken pull of a space also brings the feeds it reads, a feed linked in that very pull included', async () => {
+    const link = (id: string, feedSpaceId: string): Op => ({
+      opId: `op-${id}`,
+      spaceId: 'sp1',
+      entity: 'accountLink',
+      entityId: id,
+      fields: { feedSpaceId, accountId: `acc-${feedSpaceId}` },
+      hlc: '000000100-0000-srv',
+    });
+    const backend = new FakeBackend();
+    backend.ops.sp1 = [spaceOp('sp1', 'Home'), link('l1', 'feed-1'), link('l2', 'feed-gone')];
+    backend.ops.sp1.push({ ...link('l2', 'feed-gone'), opId: 'op-l2-off', fields: {}, deleted: true, hlc: '000000200-0000-srv' });
+    backend.ops['feed-1'] = [categoryOp('feed-1', 1)];
+    backend.ops['feed-gone'] = [categoryOp('feed-gone', 1)];
+    backend.ops.sp2 = [spaceOp('sp2', 'Work')];
+
+    await backgroundPull('sp1', { backend, session: SESSION });
+
+    const db = new MunniDB(identityDbName(SESSION.identityKey));
+    expect((await db.meta.get('syncCursor_feed-1'))?.value).toBe(1);
+    expect(await db.meta.get('syncCursor_feed-gone')).toBeUndefined();
+    expect(await db.meta.get('syncCursor_sp2')).toBeUndefined();
+    db.close();
+  });
+
   it('a missing session is a quiet no-op, never a throw', async () => {
     expect(await backgroundPull(undefined, { session: null })).toBe(0);
     expect(await flushOutbox({ session: null })).toBe(0);

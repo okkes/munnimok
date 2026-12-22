@@ -92,8 +92,32 @@ export async function backgroundPull(spaceId?: string, deps: SwSyncDeps = {}): P
       applied += await drainPull(store, repo, backend, id, { deadline, now });
       if (now() >= deadline) break;
     }
+    // read after the space's own pull, which may have brought a new link
+    if (spaceId && now() < deadline) applied += await pullFeeds(store, repo, backend, await feedsOf(store, spaceId), { deadline, now });
   } finally {
     store.close();
+  }
+  return applied;
+}
+
+// a space holds only its view of bank rows and receipts: the rows themselves live in the feeds it reads, and the alerts
+// that follow the pull count them
+async function feedsOf(store: DexieBackend, spaceId: string): Promise<string[]> {
+  const links = [...(await store.bySpace('accountLink', spaceId)), ...(await store.bySpace('storeConnLink', spaceId))];
+  const feeds = links.filter((link) => link.deleted === 0 && link.feedSpaceId && link.feedSpaceId !== spaceId).map((link) => link.feedSpaceId as string);
+  return [...new Set(feeds)];
+}
+
+// a feed the server no longer lets this identity read is the app's to settle: the wake goes on with the rest
+async function pullFeeds(store: DexieBackend, repo: Repo, backend: SyncBackend, feeds: readonly string[], budget: { deadline: number; now: () => number }): Promise<number> {
+  let applied = 0;
+  for (const feed of feeds) {
+    try {
+      applied += await drainPull(store, repo, backend, feed, budget);
+    } catch {
+      continue;
+    }
+    if (budget.now() >= budget.deadline) break;
   }
   return applied;
 }
