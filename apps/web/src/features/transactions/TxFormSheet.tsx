@@ -26,6 +26,7 @@ import { catName, catParts, useCategories } from '@/features/categories/useCateg
 import { localToday, useRecurrings } from '@/application/recurring';
 import { fmtCents, parseCents } from '@/lib/money';
 import { loanOwedOf, wouldOverpayCents } from '@/application/loanBalance';
+import { moveStoredBalance } from '@/application/storedBalance';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { Chip } from '@/ui/primitives';
 import { focusEntryMode, nextAmountEntry } from '@/lib/amountRegister';
@@ -62,7 +63,7 @@ const formFingerprint = (state: Record<string, unknown>): string =>
     state.adjustment, state.linkedAccountId, state.recurringId, state.cats, state.notes, state.eventId,
   ]);
 
-type BalanceAccount = { id: string; source: string; balanceCents: number };
+type BalanceAccount = { id: string; source: string };
 
 // manual accounts keep a live balance: every manual write adjusts the touched accounts; bank balances stay the bank's
 function manualBalanceDeltas(
@@ -83,14 +84,8 @@ function manualBalanceDeltas(
   return out;
 }
 
-function applyManualBalanceDeltas(
-  repo: { upsert: (entity: 'account', spaceId: string, id: string, fields: { balanceCents: number }) => Promise<unknown> },
-  spaceId: string,
-  entries: ReturnType<typeof manualBalanceDeltas>,
-): void {
-  for (const { account, delta } of entries) {
-    void repo.upsert('account', spaceId, account.id, { balanceCents: account.balanceCents + delta }).catch(() => undefined);
-  }
+function applyManualBalanceDeltas(store: StorageBackend, repo: Repo, entries: ReturnType<typeof manualBalanceDeltas>): void {
+  for (const { account, delta } of entries) void moveStoredBalance(store, repo, account.id, delta).catch(() => undefined);
 }
 
 function CounterAdjustRows({
@@ -936,7 +931,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     const rowId = tx?.id ?? repo.newId();
     // Q8: a stamped row naming a counterparty is a movement: the category is forced from the special account's own side
     const forcedCat = ownStamp && (linkedAccountId || catId === UNCATEGORIZED_ID) ? stampMovementSub(ownStamp, signed) : undefined;
-    applyManualBalanceDeltas(repo, spaceId, manualBalanceDeltas(accounts, tx, effectiveAccount, signed));
+    applyManualBalanceDeltas(store, repo, manualBalanceDeltas(accounts, tx, effectiveAccount, signed));
     const prevLinked = tx?.linkedAccountId ?? undefined;
     const nextLinked = (adjustment ? null : linkedAccountId) ?? undefined; // mirrors manualTxFields' write
     void logActivity(store, repo, spaceId, tx ? 'txEdit' : 'txAdd', merchant.trim());
@@ -960,7 +955,8 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
       await repo.upsert('transaction', spaceId, rowId, { ...fields, ...entryFieldsFor(onBank, tx, canCount && countIn, bank?.apart) });
       await linkSavedEntry(store, repo, spaceId, rowId, bank?.link);
       reimb.write({ ...fields, id: rowId, spaceId, deleted: 0, needsReview: 0 } as unknown as SpaceTx);
-      if (prevLinked !== nextLinked) {
+      // also with the same counterparty: a new amount, day or account of the payment is taken over by its own leg
+      if (prevLinked || nextLinked) {
         const { planMirrorChange } = await import('@/application/mirrorMint');
         const plan = await planMirrorChange(
           store,

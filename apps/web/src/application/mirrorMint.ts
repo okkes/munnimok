@@ -4,6 +4,7 @@ import { accountStamp, movementCatFor } from '@/domain/txType';
 import { remainingCents } from '@/domain/reimbursement';
 import { isLiability } from '@/features/accounts/accountTypes';
 import { countsTowardLoan } from './loanBalance';
+import { moveStoredBalance } from './storedBalance';
 import { asSpaceAccount } from '@/db/joined';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
@@ -46,6 +47,18 @@ export async function loanLetsGo(
   return accountStamp((await store.get('account', linkedAccountId))?.type) === 'debtPayment';
 }
 
+/** the category a leg is born with: its own account's kind first, else the kind of the account the money came from, as
+ *  the leg's space reads that account (#536: an attached account's type) */
+async function mintedCatId(store: StorageBackend, account: AccountRow, source: MirrorSource, mirrorAmount: number) {
+  const stamp = accountStamp(account.type);
+  const sourceType = (await asSpaceAccount(store, account.spaceId, await store.get('account', source.accountId)))?.type;
+  return (
+    (stamp ? stampMovementSub(stamp, mirrorAmount) : undefined) ??
+    (sourceType ? movementCatFor(sourceType, mirrorAmount) : autoSubFor('transfer', mirrorAmount))
+  );
+}
+
+// the leg is the payment seen from the other account: what the payment's edit changed, the leg takes over
 async function planResizeStep(
   store: StorageBackend,
   source: MirrorSource,
@@ -54,19 +67,25 @@ async function planResizeStep(
 ): Promise<((repo: Repo) => Promise<void>) | null> {
   const account = await mintableCounter(store, linkedId);
   const mirror = await store.get('transaction', mid);
+  if (!account || mirror?.deleted !== 0 || mirror.accountId !== account.id) return null;
   const mirrorAmount = -source.amountCents;
-  if (!account || mirror?.deleted !== 0 || mirror.accountId !== account.id || mirror.amountCents === mirrorAmount) {
-    return null;
-  }
-  const delta = mirrorAmount - mirror.amountCents;
+  const turned = mirror.amountCents * mirrorAmount < 0;
+  // a category somebody gave the leg stays; the one it was born with turns around with the money
+  const bornCat = turned && mirror.catId === (await mintedCatId(store, account, source, mirror.amountCents));
+  const fields = {
+    ...(mirror.amountCents === mirrorAmount ? {} : { amountCents: mirrorAmount }),
+    ...(mirror.date === source.date ? {} : { date: source.date }),
+    ...(mirror.merchant === source.merchant ? {} : { merchant: source.merchant }),
+    ...(mirror.linkedAccountId === source.accountId ? {} : { linkedAccountId: source.accountId }),
+    ...(bornCat ? { catId: await mintedCatId(store, account, source, mirrorAmount) } : {}),
+  };
+  if (Object.keys(fields).length === 0) return null;
+  // a loan's balance holds a leg only from the day after it was stated: what the leg held where it stood, and holds now
+  const held = balanceMoves(account, { ...source, date: mirror.date }) ? mirror.amountCents : 0;
+  const holds = balanceMoves(account, source) ? mirrorAmount : 0;
   return async (repo) => {
-    await repo.upsert('transaction', account.spaceId, mid, { amountCents: mirrorAmount });
-    if (balanceMoves(account, source)) {
-      const fresh = await store.get('account', account.id);
-      if (fresh?.deleted === 0) {
-        await repo.upsert('account', fresh.spaceId, fresh.id, { balanceCents: fresh.balanceCents + delta });
-      }
-    }
+    await repo.upsert('transaction', account.spaceId, mid, fields);
+    await moveStoredBalance(store, repo, account.id, holds - held);
   };
 }
 
@@ -95,14 +114,7 @@ export async function planMirrorChange(
     if (prevAccount && mirror?.deleted === 0 && mirror.accountId === prevAccount.id) {
       steps.push(async (repo) => {
         await repo.remove('transaction', prevAccount.spaceId, mid);
-        if (balanceMoves(prevAccount, source)) {
-          const fresh = await store.get('account', prevAccount.id);
-          if (fresh?.deleted === 0) {
-            await repo.upsert('account', fresh.spaceId, fresh.id, {
-              balanceCents: fresh.balanceCents - -source.amountCents,
-            });
-          }
-        }
+        if (balanceMoves(prevAccount, source)) await moveStoredBalance(store, repo, prevAccount.id, source.amountCents);
       });
       sourceFields.transferPeerId = null;
     }
@@ -120,10 +132,8 @@ export async function planMirrorChange(
     const existing = await store.get('transaction', mid);
     const alreadyMinted = existing?.deleted === 0 && existing.accountId === nextAccount?.id;
     if (nextAccount && (currentPeerId === undefined || currentPeerId === mid || sourceFields.transferPeerId === null)) {
-      const stamp = accountStamp(nextAccount.type);
-      // #133 r5: an unstamped mirror files by its counter's kind, as the mint's space reads it (#536: an attached account's type)
-      const sourceType = (await asSpaceAccount(store, nextAccount.spaceId, await store.get('account', source.accountId)))?.type;
       const mirrorAmount = -source.amountCents;
+      const catId = await mintedCatId(store, nextAccount, source, mirrorAmount);
       steps.push(async (repo) => {
         if (!alreadyMinted) {
           await repo.upsert('transaction', nextAccount.spaceId, mid, {
@@ -133,22 +143,13 @@ export async function planMirrorChange(
             amountCents: mirrorAmount,
             currency: source.currency,
             merchant: source.merchant,
-            catId:
-              (stamp ? stampMovementSub(stamp, mirrorAmount) : undefined) ??
-              (sourceType ? movementCatFor(sourceType, mirrorAmount) : autoSubFor('transfer', mirrorAmount)),
+            catId,
             // born reviewed: no bank row, nobody predicted it; the source row is what the deck reviews
             needsReview: 0 as const,
             linkedAccountId: source.accountId,
             transferPeerId: source.id,
           });
-          if (balanceMoves(nextAccount, source)) {
-            const fresh = await store.get('account', nextAccount.id);
-            if (fresh?.deleted === 0) {
-              await repo.upsert('account', fresh.spaceId, fresh.id, {
-                balanceCents: fresh.balanceCents + mirrorAmount,
-              });
-            }
-          }
+          if (balanceMoves(nextAccount, source)) await moveStoredBalance(store, repo, nextAccount.id, mirrorAmount);
         }
         // balanceAsOf is deliberately not stamped: a link consequence is no balance declaration
       });

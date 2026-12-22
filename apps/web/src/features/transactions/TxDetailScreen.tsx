@@ -21,6 +21,7 @@ import { useData } from '@/app/data';
 import { logActivity } from '@/application/activity';
 import { settleSpaceReimbursements } from '@/application/catalogMaintenance';
 import { cameBackInFull, countPreAnchorTx, overpaidByPayment } from '@/application/loanBalance';
+import { moveStoredBalance } from '@/application/storedBalance';
 import { MoneyMovement } from './MoneyMovement';
 import { isLiability } from '@/features/accounts/accountTypes';
 import { catName, catParts, useCategories } from '@/features/categories/useCategories';
@@ -278,12 +279,7 @@ async function deleteManualTxRow(
   account: AccountRow | undefined,
 ): Promise<void> {
   await removeMirrorForDeletedSource(store, repo, tx, tx.linkedAccountId).catch(() => undefined);
-  if (account && account.source !== 'connector') {
-    const fresh = await store.get('account', account.id);
-    if (fresh?.deleted === 0) {
-      await repo.upsert('account', tx.spaceId, fresh.id, { balanceCents: fresh.balanceCents - tx.amountCents });
-    }
-  }
+  if (account && account.source !== 'connector') await moveStoredBalance(store, repo, account.id, -tx.amountCents);
   await repo.remove('transaction', tx.spaceId, tx.id);
   // #617: what it reimbursed, or was reimbursed by, stops reading as settled now — not at the next start
   await settleSpaceReimbursements(store, repo, spaceId).catch(() => undefined);

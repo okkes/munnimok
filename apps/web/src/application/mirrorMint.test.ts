@@ -71,6 +71,56 @@ describe('mirror mint lifecycle (typed-splits v2)', () => {
     expect(await db.transactions.get(mirrorTxId('fsrc'))).toMatchObject({ accountId: 'wallet', amountCents: 10_000, catId: 'savingWithdraw' });
   });
 
+  it('an edit of a linked payment carries onto its own leg: amount, sign, day, name and account; the balance follows', async () => {
+    await (await planMirrorChange(store, sourceTx(), undefined, 'pot', undefined, undefined)).execute(repo);
+    await repo.upsert('account', 'priv', 'cash', { name: 'Cash', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0 });
+
+    const edited = sourceTx({ amountCents: -15_000, date: '2026-08-03', merchant: 'To the pot, corrected', accountId: 'cash' });
+    const resize = await planMirrorChange(store, edited, 'pot', 'pot', mirrorTxId('src'), undefined);
+    expect(Object.hasOwn(resize.sourceFields, 'transferPeerId')).toBe(false);
+    await resize.execute(repo);
+
+    expect(await db.transactions.get(mirrorTxId('src'))).toMatchObject({
+      accountId: 'pot', amountCents: 15_000, date: '2026-08-03', merchant: 'To the pot, corrected', linkedAccountId: 'cash', catId: 'savingDeposit',
+    });
+    expect((await db.accounts.get('pot'))?.balanceCents).toBe(15_000);
+
+    // money out became money in: the leg turns with it, and so does the category it was born with
+    await (await planMirrorChange(store, { ...edited, amountCents: 2_000 }, 'pot', 'pot', mirrorTxId('src'), undefined)).execute(repo);
+    expect(await db.transactions.get(mirrorTxId('src'))).toMatchObject({ amountCents: -2_000, catId: 'savingWithdraw' });
+    expect((await db.accounts.get('pot'))?.balanceCents).toBe(-2_000);
+
+    // nothing changed: nothing is written
+    const same = await planMirrorChange(store, { ...edited, amountCents: 2_000 }, 'pot', 'pot', mirrorTxId('src'), undefined);
+    const before = await db.transactions.get(mirrorTxId('src'));
+    await same.execute(repo);
+    expect(await db.transactions.get(mirrorTxId('src'))).toEqual(before);
+  });
+
+  it('a category the leg was given by hand stays when the payment turns around', async () => {
+    await (await planMirrorChange(store, sourceTx(), undefined, 'pot', undefined, undefined)).execute(repo);
+    await repo.upsert('transaction', 'priv', mirrorTxId('src'), { catId: 'savingInterest' });
+    await (await planMirrorChange(store, sourceTx({ amountCents: 2_000 }), 'pot', 'pot', mirrorTxId('src'), undefined)).execute(repo);
+    expect(await db.transactions.get(mirrorTxId('src'))).toMatchObject({ amountCents: -2_000, catId: 'savingInterest' });
+  });
+
+  it('a leg on a loan follows its payment across the day the loan’s balance was stated', async () => {
+    await (await planMirrorChange(store, sourceTx(), undefined, 'loan', undefined, undefined)).execute(repo);
+    expect((await db.accounts.get('loan'))?.balanceCents).toBe(-40_000);
+
+    // moved to before the stated balance: it is inside that number, so what the leg added comes off again
+    const early = sourceTx({ date: '2026-07-01' });
+    await (await planMirrorChange(store, early, 'loan', 'loan', mirrorTxId('src'), undefined)).execute(repo);
+    expect((await db.accounts.get('loan'))?.balanceCents).toBe(-50_000);
+
+    await (await planMirrorChange(store, { ...early, amountCents: -12_000 }, 'loan', 'loan', mirrorTxId('src'), undefined)).execute(repo);
+    expect((await db.accounts.get('loan'))?.balanceCents).toBe(-50_000);
+
+    await (await planMirrorChange(store, sourceTx({ amountCents: -12_000, date: '2026-08-02' }), 'loan', 'loan', mirrorTxId('src'), undefined)).execute(repo);
+    expect((await db.accounts.get('loan'))?.balanceCents).toBe(-38_000);
+    expect(await db.transactions.get(mirrorTxId('src'))).toMatchObject({ amountCents: 12_000, date: '2026-08-02' });
+  });
+
   it('unlink retires the mint and refunds; a picked existing peer mints nothing', async () => {
     const link = await planMirrorChange(store, sourceTx(), undefined, 'pot', undefined, undefined);
     await link.execute(repo);
