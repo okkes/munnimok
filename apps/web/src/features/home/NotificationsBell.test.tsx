@@ -200,6 +200,27 @@ describe('NotificationsBell (user identity)', () => {
     await screen.findByTestId('screen-accounts', {}, { timeout: 5000 });
   }, 15_000);
 
+  it('payments a recurring cost filed under its category again are named in the bell with the cost and their count', async () => {
+    const store = new DexieBackend(new MunniDB(USER_TEST_DB));
+    await appendNotification(store, 'recurringRefiled', { spaceId: 's-user', name: 'Gym', n: '2' }, 's-user:rec1:2026-12-01');
+    await store.metaPut('whatsNewSeenVersion', latestWhatsNewVersion());
+    await store.metaPut('activeSpaceId', 's-user');
+    const [entry] = await readInbox(store);
+    store.close();
+
+    renderAppAsUser('/home', {
+      spaces: [{ id: 's-user', name: 'Personal' }],
+      api: {
+        'GET /friends': () => ({ friends: [], sentPending: [], receivedPending: [] }),
+        'GET /me/invites': () => [],
+      },
+    });
+    await screen.findByTestId('screen-home');
+    fireEvent.click(await screen.findByTestId('home-notifications'));
+    const row = await screen.findByTestId(`notif-inbox-${entry.id}`, {}, { timeout: 5000 });
+    expect(row.textContent).toContain('“Gym”: its category was put back on 2 of its payments');
+  }, 15_000);
+
   it('#640: a failed sync is in the bell with the party and the reason, and opens the screen its connection is on', async () => {
     const store = new DexieBackend(new MunniDB(USER_TEST_DB));
     const failed = { code: 'provider_changed', messageKey: 'connect.error.provider_changed', userAction: 'none' };

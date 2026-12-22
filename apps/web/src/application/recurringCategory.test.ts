@@ -6,6 +6,7 @@ import { MunniDB } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { propagateRecurringCategory, realignRecurringCategories, unlinkIncomeFromRecurrings } from './recurring';
+import { readInbox } from './notifications';
 
 const SPACE = 'sp1';
 
@@ -48,6 +49,24 @@ describe('recurring category propagation (the recurring owns the category)', () 
     expect((await store.get('transaction', 'expecting'))?.catId).toBe('expenseReimburse');
     expect((await store.get('transaction', 'other'))?.catId).toBe('groceries');
     expect(await realignRecurringCategories(store, repo)).toBe(0);
+  });
+
+  it('a boot heal that re-files payments says so in the notification list, once, naming the cost and its space', async () => {
+    const { store, repo } = await seed();
+    await repo.upsert('recurring', SPACE, 'rec1', { name: 'Gym', catId: 'sport', active: 1 });
+    await realignRecurringCategories(store, repo);
+    const told = (await readInbox(store)).filter((entry) => entry.kind === 'recurringRefiled');
+    expect(told).toHaveLength(1);
+    expect(told[0].payload).toMatchObject({ spaceId: SPACE, name: 'Gym', n: '1' });
+    await realignRecurringCategories(store, repo);
+    expect((await readInbox(store)).filter((entry) => entry.kind === 'recurringRefiled')).toHaveLength(1);
+  });
+
+  it('a boot heal with nothing to re-file adds nothing to the notification list', async () => {
+    const { store, repo } = await seed();
+    await repo.upsert('recurring', SPACE, 'rec2', { name: 'Shop', catId: 'groceries', active: 1 });
+    expect(await realignRecurringCategories(store, repo)).toBe(0);
+    expect(await readInbox(store)).toEqual([]);
   });
 
   it('#649: money that came in lets go of its recurring cost and keeps its category; what went out stays linked', async () => {

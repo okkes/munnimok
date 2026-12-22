@@ -683,6 +683,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'notif.tabActivity': 'Activiteit',
   'notif.whatsnewRow': 'Wat is er nieuw in v{version} — bekijk de wijzigingen',
   'notif.recurringDueRow': '“{name}” vervalt rond {date}',
+  'notif.recurringRefiledRow': '“{name}”: de categorie is teruggezet op {n} van de betalingen',
   'act.empty': 'Nog geen activiteit. Acties van ruimteleden verschijnen hier.',
   'act.someone': 'Iemand',
   'act.you': 'Jij',

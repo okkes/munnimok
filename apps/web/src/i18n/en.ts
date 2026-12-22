@@ -681,6 +681,7 @@ export const en = {
   'notif.tabActivity': 'Activity',
   'notif.whatsnewRow': 'What’s new in v{version} — see the changes',
   'notif.recurringDueRow': '“{name}” is due around {date}',
+  'notif.recurringRefiledRow': '“{name}”: its category was put back on {n} of its payments',
   'act.empty': 'No activity yet. Actions by space members show up here.',
   'act.someone': 'Someone',
   'act.you': 'You',

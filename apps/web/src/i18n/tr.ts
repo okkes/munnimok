@@ -683,6 +683,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'notif.tabActivity': 'Etkinlik',
   'notif.whatsnewRow': 'v{version} sürümünde neler yeni — değişikliklere bak',
   'notif.recurringDueRow': '“{name}” yaklaşık {date} tarihinde ödenecek',
+  'notif.recurringRefiledRow': '“{name}”: kategorisi {n} ödemesine geri verildi',
   'act.empty': 'Henüz etkinlik yok. Alan üyelerinin eylemleri burada görünür.',
   'act.someone': 'Birisi',
   'act.you': 'Sen',

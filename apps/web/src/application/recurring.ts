@@ -74,16 +74,27 @@ export async function realignRecurringCategories(store: StorageBackend, repo: Re
   const byId = new Map(recs.map((r) => [r.id, r]));
   let touched = 0;
   for (const space of (await store.allRows('space')).filter((s) => s.deleted === 0)) {
-    for (const tx of await visibleTransactions(store, space.id)) {
-      const rec = tx.recurringId ? byId.get(tx.recurringId) : undefined;
-      if (!rec?.catId || tx.deleted !== 0 || tx.splits?.length || tx.cats?.length) continue;
-      if (tx.catId === rec.catId || tx.catId === 'reimbursed' || tx.catId === 'expenseReimburse') continue;
-      // an automatic heal never takes a row out of the review
-      await writeTxTransform(repo, tx, { catId: rec.catId });
-      touched++;
+    const refiled = await realignSpace(store, repo, space.id, byId);
+    for (const [rec, n] of refiled) {
+      // the category may have been the person's own pick: the list says where it changed, once a day per cost
+      await appendNotification(store, 'recurringRefiled', { spaceId: space.id, name: rec.name, n: String(n) }, `${space.id}:${rec.id}:${localToday()}`);
+      touched += n;
     }
   }
   return touched;
+}
+
+async function realignSpace(store: StorageBackend, repo: Repo, spaceId: string, byId: ReadonlyMap<string, RecurringRow>): Promise<Map<RecurringRow, number>> {
+  const refiled = new Map<RecurringRow, number>();
+  for (const tx of await visibleTransactions(store, spaceId)) {
+    const rec = tx.recurringId ? byId.get(tx.recurringId) : undefined;
+    if (!rec?.catId || tx.deleted !== 0 || tx.splits?.length || tx.cats?.length) continue;
+    if (tx.catId === rec.catId || tx.catId === 'reimbursed' || tx.catId === 'expenseReimburse') continue;
+    // an automatic heal never takes a row out of the review
+    await writeTxTransform(repo, tx, { catId: rec.catId });
+    refiled.set(rec, (refiled.get(rec) ?? 0) + 1);
+  }
+  return refiled;
 }
 
 /** every boot (#649): money that came in lets go of the recurring cost it was linked to — the review offered one for a

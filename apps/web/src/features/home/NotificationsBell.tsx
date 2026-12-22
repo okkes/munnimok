@@ -168,6 +168,7 @@ const GENERIC_VISUAL: { key: TranslationKey; icon: string } = { key: 'act.generi
 const INBOX_VISUAL: Record<InboxKind, { icon: string; to?: '/recurring' | '/debts' | '/insights' | '/planning' | '/connections' | '/accounts' }> = {
   whatsnew: { icon: 'bullhorn-variant-outline' },
   recurringDue: { icon: 'autorenew', to: '/recurring' },
+  recurringRefiled: { icon: 'autorenew', to: '/recurring' },
   debtRate: { icon: 'scale-balance', to: '/debts' },
   digest: { icon: 'lightbulb-on-outline', to: '/insights' },
   planOverspent: { icon: 'clipboard-alert-outline', to: '/planning' },
@@ -217,6 +218,7 @@ function inboxLine(t: TFunc, entry: InboxEntry): string {
   const p = entry.payload ?? {};
   if (entry.kind === 'whatsnew') return t('notif.whatsnewRow', { version: p.version ?? '' });
   if (entry.kind === 'recurringDue') return t('notif.recurringDueRow', { name: p.name ?? '', date: p.date ?? '' });
+  if (entry.kind === 'recurringRefiled') return t('notif.recurringRefiledRow', { name: p.name ?? '', n: p.n ?? '' });
   if (entry.kind === 'debtRate') return t('debts.rateReminderBody', { name: p.name ?? '' });
   if (entry.kind === 'planOverspent') return t('notif.planOverspentRow', { names: p.names ?? '' });
   if (entry.kind === 'syncFailed') return t('notif.syncFailedRow', { name: p.name ?? '', what: t(errorKey(p.code)) });
