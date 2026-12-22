@@ -27,7 +27,7 @@ internal static class MoneyReader
     }
 
     // for a figure that only informs (a unit price, a tender's size): one that cannot be read with certainty is left out, so
-    // the receipt still imports with it missing rather than guessed. An amount the receipt adds up is read with Require
+    // the receipt still imports with it missing rather than guessed. An amount the receipt adds up never comes through here
     public static Money? IfReadable(
         JsonElement parent, MoneyUnit unit, MoneyFormat format, string currency, string field, params string[] names)
     {
