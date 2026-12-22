@@ -14,12 +14,4 @@
     <InternalsVisibleTo Include="BankConnector.Adapters.Tests" />
   </ItemGroup>
 
-  <ItemGroup>
-    <!-- embedded, not copied: a working-directory dependency passes locally and fails in CI -->
-    <EmbeddedResource Include="Parsing/Fixtures/*.xml" />
-    <EmbeddedResource Include="Parsing/Fixtures/*.csv" />
-    <!-- ING is read as JSON, not as a download: its fixtures are the API's payloads -->
-    <EmbeddedResource Include="Ing/Fixtures/*.json" />
-  </ItemGroup>
-
 </Project>

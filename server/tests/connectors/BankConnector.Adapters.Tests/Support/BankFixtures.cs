@@ -1,9 +1,7 @@
-using System.Reflection;
+namespace BankConnector.Adapters.Tests;
 
-namespace BankConnector.Adapters.Parsing;
-
-// every adapter ships its provider's export shape as a fixture: it catches a bank changing its export without a live account
-public static class BankFixtures
+// every adapter has its provider's export shape as a fixture: it catches a bank changing its export without a live account
+internal static class BankFixtures
 {
     public const string Camt053IngSavings = "camt053-ing-savings.xml";
 

@@ -20,6 +20,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- embedded, not copied: a working-directory dependency passes locally and fails in CI -->
+    <EmbeddedResource Include="Fixtures/*.xml" />
+    <EmbeddedResource Include="Fixtures/*.csv" />
+    <EmbeddedResource Include="Fixtures/*.json" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Include="../../../../docs/connectors/camt053-fixtures/*" LinkBase="Camt053Fixtures" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
