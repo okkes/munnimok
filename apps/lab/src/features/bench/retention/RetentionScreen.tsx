@@ -64,8 +64,9 @@ export function RetentionScreen({ call, busy }: Readonly<ScreenProps>) {
   const agent = agents.find((a) => a.id === agentId);
   // a slot the lab holds may be wiped by a test; one a person holds only by the Agents screen's take-back
   const slot = slots.find((s) => s.agent.id === agentId);
-  const heldBy = agent?.hosted && agent.bound && !agent.lab ? (slot ? slotHolder(slot).label : 'somebody') : null;
-  const refusal = heldBy ? `held by ${heldBy}: a test may not release it` : null;
+  const held = Boolean(agent?.hosted && agent.bound && !agent.lab);
+  const holder = slot ? slotHolder(slot).label : 'somebody';
+  const refusal = held ? `held by ${holder}: a test may not release it` : null;
   const nameOf = (id: string | null | undefined) => (id ? (parties.find((p) => p.id === id)?.name ?? id) : '—');
 
   const start = async () => {

@@ -65,7 +65,8 @@ async function releaseStep(ctx: DriverContext): Promise<void> {
   const released = await ctx.call(`/lab/bench/retention/runs/${encodeURIComponent(ctx.run.id)}/release`, { method: 'POST' }).catch(() => null);
   if (!released?.ok) {
     const reason = released ? ((await released.json().catch(() => null)) as { error?: string } | null)?.error : undefined;
-    await ctx.write({ name: 'release', state: 'fail', detail: `the release was refused${reason ? `: ${reason}` : ''} (HTTP ${released?.status ?? 'network'})` });
+    const why = reason ? `: ${reason}` : '';
+    await ctx.write({ name: 'release', state: 'fail', detail: `the release was refused${why} (HTTP ${released?.status ?? 'network'})` });
     return;
   }
   const deadline = Date.now() + retentionTuning.wipeTimeoutMs;
