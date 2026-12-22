@@ -5,7 +5,7 @@ import type { SyncEnvelope } from '@/sync/merge';
 import { REIMBURSED_ID } from './categories';
 import { cardFileIds, maskAccountNumbers, sameCard } from './eventCard';
 import type { EventTxCard } from './eventCard';
-import { eventTxId, unitKey } from './eventIds';
+import { eventTxId, unitKey, unitKeyCents } from './eventIds';
 import type { EventTotals } from './events';
 
 export { maskAccountNumbers } from './eventCard';
@@ -16,8 +16,9 @@ export { maskAccountNumbers } from './eventCard';
 
 /** what can be attached to an event: an unsplit payment, or one part of a split payment */
 export interface Unit {
-  /** absolute cents "#" index among the payment's units of that amount */
+  /** see `unitKey`: the amount in hundredths of the major unit "#" index among the payment's units of that key amount */
   key: string;
+  /** minor units of the payment's currency */
   absCents: number;
   /** the event the space stored on the unit */
   eventId?: string;
@@ -25,7 +26,8 @@ export interface Unit {
   partIndex?: number;
 }
 
-type UnitSource = Pick<TransactionRow, 'amountCents' | 'eventId' | 'splits'>;
+// the currency decides the keys of a currency without two decimals; a source that names none is read as two decimals
+type UnitSource = Pick<TransactionRow, 'amountCents' | 'eventId' | 'splits'> & Partial<Pick<TransactionRow, 'currency'>>;
 
 // the parts a person picks: a settled slice is never attached on its own
 const pickableParts = (tx: Pick<TransactionRow, 'splits'>): { part: TxSplit; index: number }[] =>
@@ -37,15 +39,17 @@ export function unitsOf(tx: UnitSource): Unit[] {
   if (parts.length <= 1) {
     const absCents = Math.abs(tx.amountCents);
     const eventId = parts.length === 1 ? (parts[0].part.eventId ?? tx.eventId) : tx.eventId;
-    return [{ key: unitKey(absCents, 0), absCents, ...(eventId ? { eventId } : {}) }];
+    return [{ key: unitKey(unitKeyCents(absCents, tx.currency), 0), absCents, ...(eventId ? { eventId } : {}) }];
   }
+  // counted by the key's own amount: two parts a third decimal apart would otherwise share a key
   const seen = new Map<number, number>();
   return parts.map(({ part, index }) => {
     const absCents = Math.abs(part.amountCents);
-    const n = seen.get(absCents) ?? 0;
-    seen.set(absCents, n + 1);
+    const keyCents = unitKeyCents(absCents, tx.currency);
+    const n = seen.get(keyCents) ?? 0;
+    seen.set(keyCents, n + 1);
     const eventId = part.eventId ?? tx.eventId;
-    return { key: unitKey(absCents, n), absCents, partIndex: index, ...(eventId ? { eventId } : {}) };
+    return { key: unitKey(keyCents, n), absCents, partIndex: index, ...(eventId ? { eventId } : {}) };
   });
 }
 

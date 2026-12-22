@@ -108,6 +108,28 @@ describe('units: what can be attached', () => {
     ];
     expect([...unitRefsIn(txs, E)]).toEqual(['t1|500#0']);
   });
+
+  it('a unit’s key holds its amount in hundredths of the major unit, whatever the decimals of its currency', () => {
+    // two decimals: the keys are what they always were
+    expect(unitsOf({ amountCents: -10_000, currency: 'EUR' })[0].key).toBe('10000#0');
+    expect(unitsOf({ amountCents: 1_250, currency: 'GBP' })[0].key).toBe('1250#0');
+    const usd = { amountCents: -6_000, currency: 'USD', splits: [{ id: 'a', catId: 'restaurants', amountCents: 3_000 }, { id: 'b', catId: 'groceries', amountCents: 3_000 }] };
+    expect(unitsOf(usd).map((one) => one.key)).toEqual(['3000#0', '3000#1']);
+    // 1234 yen: the key its claims were made of when yen were kept in hundredths
+    expect(unitsOf({ amountCents: -1_234, currency: 'JPY', eventId: E })).toEqual([{ key: '123400#0', absCents: 1_234, eventId: E }]);
+    expect(withUnitEvent({ amountCents: -1_234, currency: 'JPY' }, '123400#0', E)).toEqual({ eventId: E });
+    // 1.234 dinar
+    expect(unitsOf({ amountCents: -1_234, currency: 'KWD' })).toEqual([{ key: '123#0', absCents: 1_234 }]);
+  });
+
+  it('parts that differ only in the third decimal share the key’s amount and are told apart by the count', () => {
+    const tx = { amountCents: -2_465, currency: 'KWD', splits: [{ id: 'a', catId: 'restaurants', amountCents: 1_231 }, { id: 'b', catId: 'groceries', amountCents: 1_234 }] };
+    expect(unitsOf(tx)).toEqual([
+      { key: '123#0', absCents: 1_231, partIndex: 0 },
+      { key: '123#1', absCents: 1_234, partIndex: 1 },
+    ]);
+    expect(withUnitEvent(tx, '123#1', E).splits?.map((part) => part.eventId)).toEqual([undefined, E]);
+  });
 });
 
 describe('which claims count: the first attach wins', () => {
@@ -217,6 +239,16 @@ describe('the follow plan of one space in one shared event', () => {
     const mine = claim('home', 'tx-boat', '10000#0', 1);
     const theirs = claim('family', 'tx-boat', '10000#0', 2);
     expect(planFollow(input({ units: [unit('10000#0', E, 1)], claims: [mine, theirs] }))).toEqual([]);
+  });
+
+  it('a claim of 1234 yen made when its key was 123400 still backs its unit: nothing is ended or written anew', () => {
+    const yen = { absCents: 1_234, txAbsCents: 1_234, amountCents: -1_234, spentCents: 1_234, currency: 'JPY' };
+    const units = unitsOf({ amountCents: -1_234, currency: 'JPY', eventId: E }).map((one): FollowUnit => ({
+      ...one, txId: 'tx-ramen', stamp: at(1, 'own'), facts: { ...facts('tx-ramen', one.absCents), ...yen },
+    }));
+    const mine = claim('home', 'tx-ramen', '123400#0', 1, yen);
+    const theirs = claim('family', 'tx-ramen', '123400#0', 2, yen);
+    expect(planFollow(input({ units, claims: [mine, theirs] }))).toEqual([]);
   });
 });
 

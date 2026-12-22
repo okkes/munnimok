@@ -165,7 +165,8 @@ async function stamped(repo: Repo, spaceId: string, entity: EntityName, entityId
 async function writeUnits(repo: Repo, side: SpaceSide, tx: SpaceTx, writes: readonly Extract<FollowWrite, { kind: 'unit' }>[]): Promise<number> {
   const stored = storedOf(side, tx);
   const live = stored?.deleted === 0;
-  const fields = withUnitEvents({ amountCents: tx.amountCents, eventId: live ? stored.eventId : undefined, splits: live ? stored.splits : undefined }, new Map(writes.map((w) => [w.key, w.eventId])));
+  const source = { amountCents: tx.amountCents, currency: tx.currency, eventId: live ? stored.eventId : undefined, splits: live ? stored.splits : undefined };
+  const fields = withUnitEvents(source, new Map(writes.map((w) => [w.key, w.eventId])));
   if (Object.keys(fields).length === 0) return 0;
   const after = [...writes.flatMap((w) => w.after), ...Object.keys(fields).map((field) => stored?.fieldVersions?.[field]), stored?.fieldVersions?.[DELETED_FIELD]];
   if (!tx.feedSpaceId) return stamped(repo, side.space.id, 'transaction', tx.id, fields, false, after);
