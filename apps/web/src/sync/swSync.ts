@@ -9,11 +9,10 @@ import { drainPull } from './drain';
 import { evictedKey, pushChunks } from './push';
 import { scopesLast } from './scopes';
 import { readSpaceRoles } from './spaceAccess';
+import { kvGet } from '@/lib/swBridge';
 
 // a Web Push wakes the worker to pull into the app's IndexedDB; Android Background Sync also flushes the outbox
 // the worker cannot read localStorage: the app mirrors url, identity and token + expiry into munni_sw; expired = skip
-
-const SW_DB = 'munni_sw';
 
 export interface SwSession {
   apiUrl: string;
@@ -22,30 +21,6 @@ export interface SwSession {
   bearer?: string;
   expiresAt?: number;
   testSub?: string;
-}
-
-function kvGet(key: string): Promise<unknown> {
-  return new Promise((resolve) => {
-    try {
-      const open = indexedDB.open(SW_DB, 1);
-      open.onupgradeneeded = () => open.result.createObjectStore('kv');
-      open.onerror = () => resolve(undefined);
-      open.onsuccess = () => {
-        try {
-          const get = open.result.transaction('kv', 'readonly').objectStore('kv').get(key);
-          get.onsuccess = () => {
-            open.result.close();
-            resolve(get.result);
-          };
-          get.onerror = () => resolve(undefined);
-        } catch {
-          resolve(undefined);
-        }
-      };
-    } catch {
-      resolve(undefined);
-    }
-  });
 }
 
 export async function readSwSession(now = Date.now()): Promise<SwSession | null> {

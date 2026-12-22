@@ -1,5 +1,6 @@
 // extracted so the logic is unit-testable (sw.ts only runs in a real worker)
 // the app language is mirrored into a tiny IDB store because push workers boot cold and lose module state
+import { kvGet } from '@/lib/swBridge';
 
 export interface PushPayload {
   type?: string;
@@ -289,19 +290,7 @@ export function buildNotification(payload: PushPayload, lang: string): WorkerNot
 }
 
 /** the app language mirrored into the worker's kv store ('en' fallback) */
-export function readWorkerLang(): Promise<string> {
-  return new Promise((resolve) => {
-    const open = indexedDB.open('munni_sw', 1);
-    open.onupgradeneeded = () => open.result.createObjectStore('kv');
-    open.onerror = () => resolve('en');
-    open.onsuccess = () => {
-      try {
-        const get = open.result.transaction('kv', 'readonly').objectStore('kv').get('lang');
-        get.onsuccess = () => resolve(typeof get.result === 'string' ? get.result : 'en');
-        get.onerror = () => resolve('en');
-      } catch {
-        resolve('en');
-      }
-    };
-  });
+export async function readWorkerLang(): Promise<string> {
+  const lang = await kvGet('lang');
+  return typeof lang === 'string' ? lang : 'en';
 }
