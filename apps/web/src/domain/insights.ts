@@ -17,7 +17,7 @@ export type { Insight, InsightInputs, InsightKind, InsightParam, InsightSeverity
 // #516: a detector below its threshold stays silent
 // ids encode the subject so a dismissed insight returns only when the situation changes
 
-/** a subscription that SUSTAINABLY charges more than it used to (min €0.50/mo); fixed costs answer to billChanged */
+/** a subscription that SUSTAINABLY charges more than it used to (half a unit a month at least); fixed costs answer to billChanged */
 export function priceCreep(inputs: InsightInputs): Insight[] {
   const out: Insight[] = [];
   for (const rec of inputs.recurrings) {
