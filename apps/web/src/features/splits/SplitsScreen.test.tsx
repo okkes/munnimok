@@ -556,6 +556,32 @@ describe('Splits', () => {
     expect(sent('leave')).toHaveLength(1);
   }, 25_000);
 
+  it('an action that did not go through says so, and leaving stays on the split until the server has let the person go', async () => {
+    const { api } = server({ split: { role: 'contributor' }, members: [member(ME, 'Me'), member(ANNA, 'Anna', 'owner')], requests: null, friendInvites: null });
+    let down = true;
+    const leaves: number[] = [];
+    renderAppAsUser(`/splits/${ID}`, {
+      api: {
+        ...api,
+        [`POST /splits/${ID}/leave`]: (body) => {
+          leaves.push(1);
+          return down ? new Response('{}', { status: 503 }) : api[`POST /splits/${ID}/leave`](body, new URL('http://x'));
+        },
+      },
+    });
+    fireEvent.click(await screen.findByTestId('split-leave'));
+    fireEvent.click(await screen.findByTestId('split-ask-confirm'));
+    expect((await screen.findByTestId('split-action-failed')).textContent).toContain('did not go through');
+    expect(screen.getByTestId('screen-split-detail')).toBeTruthy();
+    expect(screen.queryByTestId('screen-splits')).toBeNull();
+
+    down = false;
+    fireEvent.click(screen.getByTestId('split-leave'));
+    fireEvent.click(await screen.findByTestId('split-ask-confirm'));
+    await screen.findByTestId('screen-splits');
+    expect(leaves.length).toBeGreaterThanOrEqual(2);
+  }, 20_000);
+
   it('a contributor sees the split and its people but none of an owner’s doors; taken out, the split leaves the list and its page says it is gone', async () => {
     const { api, state } = server({ split: { role: 'contributor' }, members: [member(ME, 'Me'), member(ANNA, 'Anna', 'owner')], requests: null, friendInvites: null });
     renderAppAsUser(`/splits/${ID}`, { api });
