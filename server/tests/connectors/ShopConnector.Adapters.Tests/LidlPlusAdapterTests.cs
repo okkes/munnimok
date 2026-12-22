@@ -68,6 +68,24 @@ public sealed class LidlPlusAdapterTests
         // discount on one of them rather than a fourth item.
         Assert.Equal(3, receipt.Items.Count);
         Assert.True(receipt.Reconciled);
+    }
+
+    // the detail's total only repeats the list's: one that cannot be read leaves the list's standing and the receipt imports
+    [Fact]
+    public async Task A_detail_total_that_cannot_be_read_leaves_the_list_total_standing()
+    {
+        var handler = new StubHttpHandler((request, attempt) => request.Path.StartsWith("/api/v3/", StringComparison.Ordinal)
+            ? Stub.Json(Adapters.Fixtures.FixtureCatalog.Read("lidl/ticket-detail.json")
+                .Replace("\"totalAmount\": 3.76", "\"totalAmount\": \"3.76\"", StringComparison.Ordinal))
+            : Route(request, attempt));
+        using var ctx = Context(handler);
+
+        var result = await Adapter().FetchAsync(
+            ctx, Requests.Receipts(since: Requests.Day(2026, 7, 10)), CancellationToken.None);
+
+        var receipt = Assert.Single(result.Receipts);
+        Assert.Equal(1427, receipt.Total.Value);
+        Assert.Equal(3, receipt.Items.Count);
         Assert.Equal("4321", receipt.Payment?.CardLast4);
         Assert.True(result.Complete);
         Assert.Equal("tickets-v2", result.Via);
