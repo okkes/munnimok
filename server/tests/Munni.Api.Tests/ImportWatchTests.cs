@@ -43,6 +43,69 @@ public class CamtParserTests
         Assert.ThrowsAny<Exception>(() => CamtParser.Parse("<html>nope</html>"));
         Assert.ThrowsAny<Exception>(() => CamtParser.Parse("not xml at all"));
     }
+
+    [Theory]
+    [InlineData("JPY", "1234", 1234)]
+    [InlineData("JPY", "12.5", 13)]
+    [InlineData("EUR", "12.34", 1234)]
+    [InlineData("EUR", "0.125", 13)]
+    [InlineData("KWD", "1.234", 1234)]
+    [InlineData("KWD", "0.0005", 1)]
+    public void An_amount_is_read_in_minor_units_of_its_own_currency(string currency, string amount, long minor)
+    {
+        var statement = Assert.Single(CamtParser.Parse(CamtXml.Statement(currency, amount, amount)));
+
+        Assert.Equal(-minor, Assert.Single(statement.Entries).AmountCents);
+        Assert.Equal(minor, (long?)statement.ClosingBalanceCents);
+    }
+
+    [Fact]
+    public void An_entry_in_another_currency_than_its_account_is_scaled_by_its_own()
+    {
+        var statement = Assert.Single(CamtParser.Parse(CamtXml.Statement("EUR", "1234", "10.00", entryCurrency: "JPY")));
+
+        var entry = Assert.Single(statement.Entries);
+        Assert.Equal("JPY", entry.Currency);
+        Assert.Equal(-1234, entry.AmountCents);
+    }
+
+    // references as earlier builds made them: a statement read again must find its own rows
+    [Theory]
+    [InlineData("JPY", "1234", "2026-03-02:123400::Made-up shop")]
+    [InlineData("EUR", "12.34", "2026-03-02:1234::Made-up shop")]
+    [InlineData("KWD", "1.234", "2026-03-02:123::Made-up shop")]
+    public void A_fallback_reference_keeps_the_hundredths_it_was_made_from(string currency, string amount, string reference)
+    {
+        var statement = Assert.Single(CamtParser.Parse(CamtXml.Statement(currency, amount, amount)));
+
+        Assert.Equal(reference, Assert.Single(statement.Entries).Ref);
+    }
+}
+
+internal static class CamtXml
+{
+    public static string Statement(string currency, string entryAmount, string closingAmount, string? entryCurrency = null) =>
+        $"""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02">
+          <BkToCstmrStmt>
+            <Stmt>
+              <Acct><Id><IBAN>NL00TEST0000000{currency}</IBAN></Id><Ccy>{currency}</Ccy></Acct>
+              <Bal>
+                <Tp><CdOrPrtry><Cd>CLBD</Cd></CdOrPrtry></Tp>
+                <Amt Ccy="{currency}">{closingAmount}</Amt><CdtDbtInd>CRDT</CdtDbtInd>
+                <Dt><Dt>2026-03-02</Dt></Dt>
+              </Bal>
+              <Ntry>
+                <Amt Ccy="{entryCurrency ?? currency}">{entryAmount}</Amt>
+                <CdtDbtInd>DBIT</CdtDbtInd>
+                <BookgDt><Dt>2026-03-02</Dt></BookgDt>
+                <AddtlNtryInf>Made-up shop</AddtlNtryInf>
+              </Ntry>
+            </Stmt>
+          </BkToCstmrStmt>
+        </Document>
+        """;
 }
 
 // the reading all three CAMT.053 readers are held to: docs/connectors/camt053.md
@@ -106,6 +169,28 @@ public class WatchFolderServiceTests
 
         var (again, _) = await WatchFolderService.IngestFileAsync(db, "watch-owner", Fixture);
         Assert.Equal(0, again);
+    }
+
+    [Theory]
+    [InlineData("JPY", "1234", 1234, 0)]
+    [InlineData("EUR", "12.34", 1234, null)]
+    [InlineData("KWD", "1.234", 1234, 3)]
+    public async Task Rows_say_their_minor_units_when_their_currency_has_other_than_two_decimals(string currency, string amount, long minor, int? digits)
+    {
+        using var db = Db($"watch-{Guid.NewGuid():N}");
+        await WatchFolderService.IngestFileAsync(db, "watch-owner", CamtXml.Statement(currency, amount, amount));
+
+        var iban = $"NL00TEST0000000{currency}";
+        var feedId = ImportIds.FeedSpaceId(iban);
+        var tx = await db.EntityRows.SingleAsync(r => r.SpaceId == feedId && r.Entity == "transaction");
+        var account = await db.EntityRows.FindAsync(feedId, "account", ImportIds.AccountId(iban));
+        Assert.Contains($"\"amountCents\":{-minor}", tx.DataJson);
+        Assert.Contains($"\"balanceCents\":{minor}", account!.DataJson);
+        foreach (var row in new[] { tx.DataJson, account.DataJson })
+        {
+            if (digits is { } d) Assert.Contains($"\"minorUnits\":{d}", row);
+            else Assert.DoesNotContain("minorUnits", row);
+        }
     }
 
     [Fact]

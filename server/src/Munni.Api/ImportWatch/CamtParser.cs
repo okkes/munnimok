@@ -1,11 +1,12 @@
 using System.Globalization;
 using System.Xml.Linq;
+using Munni.Currency;
 
 namespace Munni.Api.ImportWatch;
 
 /// <summary>One statement entry — the C# twin of apps/web/src/lib/camt053/parse.ts.</summary>
 public sealed record CamtEntry(
-    int AmountCents, // signed; DBIT = negative
+    long AmountCents, // minor units of Currency, signed; DBIT = negative
     string Currency,
     string Date, // yyyy-mm-dd booking date
     string? CounterpartyName,
@@ -16,7 +17,7 @@ public sealed record CamtEntry(
 public sealed record CamtStatement(
     string Iban,
     string Currency,
-    int? ClosingBalanceCents,
+    long? ClosingBalanceCents,
     string? BalanceAsOf,
     IReadOnlyList<CamtEntry> Entries);
 
@@ -43,19 +44,20 @@ public static class CamtParser
             .Where(entry => entry is not null)
             .Select(entry => entry!)
             .ToList();
-        var closing = ParseClosingBalance(stmt);
+        var closing = ParseClosingBalance(stmt, currency);
         return new CamtStatement(iban, currency, closing?.Cents, closing?.Date, entries);
     }
 
-    private sealed record Closing(int Cents, string? Date);
+    private sealed record Closing(long Cents, string? Date);
 
-    private static Closing? ParseClosingBalance(XElement stmt)
+    private static Closing? ParseClosingBalance(XElement stmt, string currency)
     {
         Closing? closing = null;
         foreach (var bal in Children(stmt, "Bal"))
         {
             if (Text(bal, "Tp", "CdOrPrtry", "Cd") != "CLBD") continue;
-            var cents = ToCents(Text(bal, "Amt"));
+            var amt = Child(bal, "Amt");
+            var cents = ToMinor(amt?.Value.Trim(), amt?.Attribute("Ccy")?.Value ?? currency);
             if (cents is null) continue;
             var date = Text(bal, "Dt", "Dt") ?? Text(bal, "Dt", "DtTm")?[..10];
             closing = new Closing(Text(bal, "CdtDbtInd") == "DBIT" ? -cents.Value : cents.Value, date);
@@ -66,7 +68,8 @@ public static class CamtParser
     private static CamtEntry? ParseEntry(XElement ntry, string statementCurrency)
     {
         var amtEl = Children(ntry, "Amt").FirstOrDefault();
-        var cents = ToCents(amtEl?.Value.Trim());
+        var currency = amtEl?.Attribute("Ccy")?.Value ?? statementCurrency;
+        var cents = ToMinor(amtEl?.Value.Trim(), currency);
         if (cents is null) return null;
         var debit = Text(ntry, "CdtDbtInd") == "DBIT";
         var date = Text(ntry, "BookgDt", "Dt") ?? Text(ntry, "ValDt", "Dt") ?? "";
@@ -101,11 +104,11 @@ public static class CamtParser
             Text(txDtls, "Refs", "EndToEndId") ??
             Text(ntry, "NtryRef") ??
             Text(txDtls, "Refs", "TxId") ??
-            $"{date}:{cents}:{counterpartyName ?? ""}:{Truncate(description, 40)}";
+            $"{date}:{CurrencyMinorUnits.LegacyHundredths(cents.Value, currency)}:{counterpartyName ?? ""}:{Truncate(description, 40)}";
 
         return new CamtEntry(
             debit ? -cents.Value : cents.Value,
-            amtEl?.Attribute("Ccy")?.Value ?? statementCurrency,
+            currency,
             date,
             counterpartyName,
             counterpartyIban,
@@ -115,11 +118,11 @@ public static class CamtParser
 
     private static string Truncate(string value, int max) => value.Length <= max ? value : value[..max];
 
-    private static int? ToCents(string? amount)
+    private static long? ToMinor(string? amount, string currency)
     {
         if (string.IsNullOrEmpty(amount)) return null;
         return decimal.TryParse(amount, NumberStyles.Number, CultureInfo.InvariantCulture, out var value)
-            ? (int)Math.Round(value * 100)
+            ? CurrencyMinorUnits.ToMinor(value, currency)
             : null;
     }
 

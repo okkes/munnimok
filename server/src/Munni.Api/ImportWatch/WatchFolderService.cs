@@ -1,8 +1,10 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Munni.Api.Accounts;
 using Munni.Api.Data;
 using Munni.Api.Sync;
+using Munni.Currency;
 
 namespace Munni.Api.ImportWatch;
 
@@ -156,9 +158,11 @@ public sealed class WatchFolderService(IServiceScopeFactory scopeFactory, IConfi
             if (stmt.BalanceAsOf is not null) fields["balanceAsOf"] = Json(stmt.BalanceAsOf);
         }
         fields["lastSyncedAt"] = Json(DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"));
+        MarkMinorUnits(fields, stmt.Currency);
         // per-statement seed: a newer statement's balance must not be
         // dropped as an "idempotent retry" of the previous file's op
-        var seed = $"camtacct:{iban}:{stmt.BalanceAsOf ?? stmt.ClosingBalanceCents?.ToString() ?? "none"}";
+        var hundredths = stmt.ClosingBalanceCents is { } closing ? CurrencyMinorUnits.LegacyHundredths(closing, stmt.Currency).ToString(CultureInfo.InvariantCulture) : null;
+        var seed = $"camtacct:{iban}:{stmt.BalanceAsOf ?? hundredths ?? "none"}";
         return new SyncOpDto(ImportIds.OpId(seed), feedId, "account", ImportIds.AccountId(iban), fields, hlc);
     }
 
@@ -177,11 +181,18 @@ public sealed class WatchFolderService(IServiceScopeFactory scopeFactory, IConfi
         };
         if (!string.IsNullOrWhiteSpace(entry.CounterpartyIban))
             fields["counterIban"] = Json(ImportIds.Normalize(entry.CounterpartyIban));
+        MarkMinorUnits(fields, entry.Currency);
         // deterministic op id: re-dropping the same file is a no-op
         return new SyncOpDto(ImportIds.OpId($"camt:{entityId}"), feedId, "transaction", entityId, fields, hlc);
     }
 
     private static string Truncate(string value, int max) => value.Length <= max ? value : value[..max];
+
+    // the device's and the server's migration pass rescale a row of such a currency that lacks it, so a new row says it is done
+    private static void MarkMinorUnits(Dictionary<string, JsonElement> fields, string currency)
+    {
+        if (CurrencyMinorUnits.Of(currency) is var digits and not 2) fields["minorUnits"] = Json(digits);
+    }
 
     private static JsonElement Json(object value) => JsonSerializer.SerializeToElement(value);
 }
