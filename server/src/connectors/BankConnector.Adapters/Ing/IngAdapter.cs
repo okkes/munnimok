@@ -1167,7 +1167,7 @@ public sealed class IngAdapter : IProviderAdapter
         }
     }
 
-    private DateOnly Today() => DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime);
+    private DateOnly Today() => DutchClock.Today(_time);
 
     private static async Task<string> Showing(IIngPortal portal, CancellationToken ct)
     {

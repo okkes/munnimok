@@ -167,7 +167,7 @@ internal sealed class AsnAdapter(AsnOptions? options = null, TimeProvider? time 
     private async Task<FetchResult> ReadAsync(
         IJobContext ctx, IAsnPortal portal, ResourceRequest request, CancellationToken ct)
     {
-        var window = BankWindow.Resolve(request, Manifest, DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime));
+        var window = BankWindow.Resolve(request, Manifest, DutchClock.Today(_time));
         var listing = string.Equals(request.ResourceId, BankResources.Accounts, StringComparison.Ordinal);
 
         // the account list is read from the same export: its rows are counted by the pass that asks for them, not twice
