@@ -9,6 +9,7 @@ import type { SpaceTx } from '@/application/transactions';
 import type { SpaceAccount } from '@/db/joined';
 import type { RecurringRow, SpaceRow } from '@/db/types';
 import { useQuery } from '@/db/useQuery';
+import { minorOfMajor } from '@/domain/currency';
 import { safeToSpend } from '@/domain/safeToSpend';
 import type { SafeToSpend } from '@/domain/safeToSpend';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
@@ -39,13 +40,13 @@ export function forecastSafeToSpend({ accounts, txs, recurrings, space, planning
 }
 
 /**
- * The figure's colour on Home's block and on its screen: red below zero, amber under €10 a day — and none where
+ * The figure's colour on Home's block and on its screen: red below zero, amber under 10 a day — and none where
  * the stars hide the figure (#530). Here, not in the screen's file: Home would pull the whole screen into its chunk.
  */
-export function safeToSpendColor(forecast: SafeToSpend, hidden: boolean): string {
+export function safeToSpendColor(forecast: SafeToSpend, hidden: boolean, currency: string): string {
   if (forecast.accounts.length === 0 || hidden) return 'var(--m-ink-3)';
   if (forecast.cents < 0) return 'var(--m-negative)';
-  return forecast.perDayCents < 1000 ? 'var(--m-warning)' : 'var(--m-accent-deep)';
+  return forecast.perDayCents < minorOfMajor(10, currency) ? 'var(--m-warning)' : 'var(--m-accent-deep)';
 }
 
 export function useSafeToSpend(): { forecast: SafeToSpend | null; accounts: SpaceAccount[] | undefined; space: SpaceRow | undefined; currency: string } {

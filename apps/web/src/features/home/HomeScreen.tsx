@@ -733,7 +733,7 @@ export function HomeScreen() {
   function renderCashflowBlock() {
     if (!forecast) return null; // no account money is spent from — never guess
     const empty = forecast.accounts.length === 0;
-    const color = safeToSpendColor(forecast, hideSensitive);
+    const color = safeToSpendColor(forecast, hideSensitive, currency);
     return (
       <>
         <div className="m-cap mt-5 mb-1 px-1">{t('cashflow.title')}</div>

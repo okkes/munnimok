@@ -7,9 +7,11 @@ import { Repo } from '@/db/repo';
 import { MunniDB } from '@/db/schema';
 import { DEMO_SPACE_ID } from '@/db/seed';
 import { cashWalletId } from '@/domain/defaultAccounts';
+import type { SafeToSpend } from '@/domain/safeToSpend';
 import { planId } from '@/domain/planning';
 import { HlcClock } from '@/sync/hlc';
 import { renderApp } from '@/test/harness';
+import { safeToSpendColor } from './useSafeToSpend';
 
 /**
  * Safe to spend (#541) on the lean demo: checking €3,420.55, savings
@@ -113,4 +115,15 @@ describe('safe to spend (#541)', () => {
     expect(screen.getByTestId('cashflow-setaside-goals').getAttribute('aria-checked')).toBe('true');
     expect(screen.getByTestId('cashflow-setasides-total').textContent).toMatch(/€[1-9]/);
   }, 20_000);
+
+  it('the figure turns amber under ten a day in the space’s own currency', () => {
+    const perDay = (perDayCents: number) => ({ accounts: [{ id: 'a1' }], cents: perDayCents * 10, perDayCents }) as unknown as SafeToSpend;
+    const amber = 'var(--m-warning)';
+    expect(safeToSpendColor(perDay(999), false, 'EUR')).toBe(amber);
+    expect(safeToSpendColor(perDay(1000), false, 'EUR')).not.toBe(amber);
+    expect(safeToSpendColor(perDay(9), false, 'JPY')).toBe(amber);
+    expect(safeToSpendColor(perDay(10), false, 'JPY')).not.toBe(amber);
+    expect(safeToSpendColor(perDay(9_999), false, 'KWD')).toBe(amber);
+    expect(safeToSpendColor(perDay(10_000), false, 'KWD')).not.toBe(amber);
+  });
 });

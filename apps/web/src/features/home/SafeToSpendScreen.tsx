@@ -105,7 +105,7 @@ function Breakdown({
   const { fmt, fmtSensitive } = useDisplayMoney();
   const end = fmtDate(forecast.period.end);
   const empty = forecast.accounts.length === 0;
-  const color = safeToSpendColor(forecast, hidden);
+  const color = safeToSpendColor(forecast, hidden, currency);
   return (
     <div className="flex flex-col pt-1" data-testid="cashflow-breakdown">
       <HeroCard
