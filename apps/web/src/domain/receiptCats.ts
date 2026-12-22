@@ -22,26 +22,12 @@ export interface ReceiptLine {
 /** a discount the shop states on a line is that line's alone */
 const ownCents = (item: ReceiptItem): number => Math.max(0, item.totalCents + Math.min(0, item.discountCents ?? 0));
 
-// floor, then a cent each to the largest remainders, ties to the earlier line. Whole numbers throughout: a float's
-// remainder can rank an exact tie against the earlier line
-function shareOut(weights: readonly number[], target: number): number[] {
-  const total = weights.reduce((sum, weight) => sum + weight, 0);
-  const shares = weights.map((weight) => Math.floor((weight * target) / total));
-  const rests = weights.map((weight, at) => weight * target - shares[at] * total);
-  let left = target - shares.reduce((sum, share) => sum + share, 0);
-  for (const at of [...weights.keys()].sort((a, b) => rests[b] - rests[a] || a - b)) {
-    if (left <= 0) break;
-    shares[at] += 1;
-    left -= 1;
-  }
-  return shares;
-}
-
 /** takes up to `cents` off the lines at `at`, by what is left of each; answers what it took */
 function takeOff(left: number[], at: readonly number[], cents: number): number {
   const take = Math.min(cents, at.reduce((sum, line) => sum + left[line], 0));
   if (take <= 0) return 0;
-  const shares = shareOut(at.map((line) => left[line]), take);
+  const weights = at.map((line) => left[line]);
+  const shares = largestRemainder(weights, weights.reduce((sum, weight) => sum + weight, 0), take);
   at.forEach((line, n) => {
     left[line] -= shares[n];
   });
