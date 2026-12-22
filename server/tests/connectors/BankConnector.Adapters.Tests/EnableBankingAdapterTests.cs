@@ -377,6 +377,41 @@ public sealed class EnableBankingAdapterTests
         Assert.Contains("session expired", expired.Detail);
     }
 
+    [Theory]
+    [InlineData("transactions", """{"continuation_key":null}""")]
+    [InlineData("transactions", """{"transactions":[{"entry_reference":"r1","credit_debit_indicator":"CRDT","booking_date":"2026-09-20"}]}""")]
+    [InlineData("transactions", """{"transactions":[{"entry_reference":"r1","transaction_amount":{"amount":"1.00"},"booking_date":"2026-09-20"}]}""")]
+    [InlineData("transactions", "<html><body>Please wait</body></html>")]
+    [InlineData("accounts", """{"balances":null}""")]
+    [InlineData("accounts", """{"balances":[{"balance_type":"CLBD"}]}""")]
+    [InlineData("accounts", "<html><body>Please wait</body></html>")]
+    public async Task An_answer_in_another_shape_is_a_change_at_the_party_not_a_failure_to_retry(string resource, string body)
+    {
+        var path = resource == "transactions" ? "/accounts/u1/transactions" : "/accounts/u1/balances";
+        var changed = Wire(req => req.Path == path ? Stub.Json(body) : null);
+        using var ctx = new FakeJobContext(changed) { Material = Consent() };
+
+        var error = await Assert.ThrowsAsync<ConnectorException>(() =>
+            Adapter().FetchAsync(ctx, new ResourceRequest { ResourceId = resource, Since = new DateOnly(2026, 9, 10) }, CancellationToken.None));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+    }
+
+    // the operator's key, not the party: nothing was sent, and no answer from the party can mend it
+    [Fact]
+    public async Task An_application_key_that_cannot_be_read_says_so_before_anything_is_sent()
+    {
+        var wire = Wire();
+        var adapter = new EnableBankingAdapter(Options with { PrivateKeyPem = "-----BEGIN PRIVATE KEY-----\\nnot-a-key\\n-----END PRIVATE KEY-----" }, new FixedTime(Now));
+        using var ctx = new FakeJobContext(wire) { Material = Consent() };
+
+        var error = await Assert.ThrowsAsync<ConnectorException>(() =>
+            adapter.FetchAsync(ctx, new ResourceRequest { ResourceId = "accounts" }, CancellationToken.None));
+
+        Assert.Equal(ErrorCode.ProviderUnavailable, error.Code);
+        Assert.Empty(wire.Requests);
+    }
+
     private static byte[] Base64Url(string text)
     {
         var padded = text.Replace('-', '+').Replace('_', '/');
