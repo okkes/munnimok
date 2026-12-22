@@ -24,10 +24,8 @@ import { ExportSheet } from './ExportSheet';
 import { HideSensitiveRow } from '@/features/privacy/HideSensitiveRow';
 import {
   biometricAvailable,
-  hashPin,
-  randomSalt,
   readLockConfig,
-  registerBiometric,
+  setUpLock,
   validPin,
   writeLockConfig,
 } from '@/features/lock/lock';
@@ -191,17 +189,7 @@ export function GlobalSettingsScreen() {
       setLockError(t('lock.pinMismatch'));
       return;
     }
-    // biometrics are best-effort: cancelled/unsupported leaves PIN-only
-    const biometric = lockBioAvailable ? await registerBiometric() : null;
-    const pinSalt = randomSalt();
-    writeLockConfig({
-      enabled: true,
-      credentialId: biometric?.credentialId,
-      biometricKind: biometric?.kind,
-      pinSalt,
-      pinHash: await hashPin(lockPin, pinSalt),
-      timeoutSec: lockTimeout,
-    });
+    await setUpLock(lockPin, { tryBiometric: lockBioAvailable, timeoutSec: lockTimeout });
     setLockOn(true);
     setLockSheetOpen(false);
   };

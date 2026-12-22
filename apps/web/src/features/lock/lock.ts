@@ -119,6 +119,21 @@ async function registerWebauthn(): Promise<string | null> {
   }
 }
 
+/** the one place a PIN lock is switched on, so onboarding and settings store the same shape; biometrics are
+ *  best-effort and a cancelled or missing one leaves PIN only */
+export async function setUpLock(pin: string, options: { tryBiometric: boolean; timeoutSec: number }): Promise<void> {
+  const biometric = options.tryBiometric ? await registerBiometric() : null;
+  const pinSalt = randomSalt();
+  writeLockConfig({
+    enabled: true,
+    credentialId: biometric?.credentialId,
+    biometricKind: biometric?.kind,
+    pinSalt,
+    pinHash: await hashPin(pin, pinSalt),
+    timeoutSec: options.timeoutSec,
+  });
+}
+
 /** #202: the signal lets the PIN pad dismiss an in-flight passkey sheet once the user starts typing */
 export async function verifyBiometric(
   config: Pick<LockConfig, 'credentialId' | 'biometricKind'>,
