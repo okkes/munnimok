@@ -70,7 +70,8 @@ export class HlcClock {
   observe(remoteEncoded: string): void {
     const remote = decodeHlc(remoteEncoded);
     const wall = this.wallClock();
-    if (remote.wallMs > this.state.lastWallMs && remote.wallMs > wall) {
+    // a seen stamp in this very millisecond counts too: the next stamp's wall would only tie it, and the counter must win
+    if (remote.wallMs > this.state.lastWallMs && remote.wallMs >= wall) {
       this.state = { lastWallMs: remote.wallMs, counter: remote.counter + 1 };
     } else if (remote.wallMs === this.state.lastWallMs && remote.counter >= this.state.counter) {
       this.state = { lastWallMs: this.state.lastWallMs, counter: remote.counter + 1 };

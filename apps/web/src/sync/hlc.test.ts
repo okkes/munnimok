@@ -46,6 +46,13 @@ describe('HlcClock', () => {
     expect(compareHlc(remote, next)).toBe(-1);
   });
 
+  it('a stamp taken in the millisecond of a seen one outranks it', () => {
+    const clock = new HlcClock('aaa', undefined, () => 1000);
+    const remote = encodeHlc({ wallMs: 1000, counter: 5, deviceId: 'zzz' });
+    clock.observe(remote);
+    expect(compareHlc(remote, clock.now())).toBe(-1);
+  });
+
   it('observe() of an older remote stamp does not move the clock backwards', () => {
     let wall = 50000;
     const clock = new HlcClock('local', undefined, () => wall);
