@@ -25,8 +25,7 @@ export function catParts(cat: Cat, cats: Pick<Catalog, 'byId'>, t: TFunc): { nam
   return isOtherSub(cat) ? { name: main } : { name: catName(cat, t), main };
 }
 
-// categories created in a personal space are user-scoped (visible in all the user's personal spaces);
-// those created in a shared space belong to that space only
+// a custom category belongs to the space it was made in; another space gets a copy, never the same row (#387, #390)
 export function useCategories(): Catalog {
   const { store, spaceId } = useData();
 
