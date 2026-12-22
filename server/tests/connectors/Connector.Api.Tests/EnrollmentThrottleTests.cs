@@ -8,13 +8,15 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Connector.Api.Tests.Infrastructure;
 
 namespace Connector.Api.Tests;
 
 /// POST /agent/v1/enroll takes nothing but a code: wrong ones are counted per caller, by the address the environment's
-/// own proxy saw, and for every caller together
+/// own proxy saw; every caller together is only watched
 [Collection(ShopApiCollection.Name)]
 public sealed class EnrollmentThrottleTests(ShopApiFactory factory)
 {
@@ -75,22 +77,25 @@ public sealed class EnrollmentThrottleTests(ShopApiFactory factory)
             await EnrollAsync(host, "AGNT-WRNG-0011", Proxy, "198.51.100.22, 198.51.100.21"));
     }
 
+    // a ceiling for every caller together would let anyone's guessing refuse every agent's enrollment
     [Fact]
-    public async Task Many_callers_guessing_together_meet_one_ceiling()
+    public async Task Many_callers_guessing_together_are_reported_and_a_right_code_is_still_taken()
     {
+        var logger = new Recorded();
         var throttle = new EnrollmentThrottle(
             Options.Create(new ConnectorOptions { EnrollmentFailuresPerWindow = 10, EnrollmentFailuresPerWindowEveryone = 3 }),
-            new MovableClock(DateTimeOffset.UtcNow));
+            new MovableClock(DateTimeOffset.UtcNow),
+            logger);
 
-        for (var i = 1; i <= 3; i++)
+        for (var i = 1; i <= 4; i++)
         {
-            await Assert.ThrowsAsync<ConnectorException>(() => throttle.RedeemAsync<string>(
+            var wrong = await Assert.ThrowsAsync<ConnectorException>(() => throttle.RedeemAsync<string>(
                 IPAddress.Parse($"198.51.100.{30 + i}"), () => throw ConnectorException.InvalidRequest("unknown code")));
+            Assert.Equal(ErrorCode.InvalidRequest, wrong.Code);
         }
 
-        var refused = await Assert.ThrowsAsync<ConnectorException>(
-            () => throttle.RedeemAsync(IPAddress.Parse("198.51.100.40"), () => Task.FromResult("right code")));
-        Assert.Equal(ErrorCode.RateLimited, refused.Code);
+        Assert.Equal("right code", await throttle.RedeemAsync(IPAddress.Parse("198.51.100.40"), () => Task.FromResult("right code")));
+        Assert.Equal(1, logger.Warnings);
     }
 
     [Fact]
@@ -123,7 +128,7 @@ public sealed class EnrollmentThrottleTests(ShopApiFactory factory)
     }
 
     private static EnrollmentThrottle Throttle(int failures, TimeProvider clock) =>
-        new(Options.Create(new ConnectorOptions { EnrollmentFailuresPerWindow = failures }), clock);
+        new(Options.Create(new ConnectorOptions { EnrollmentFailuresPerWindow = failures }), clock, NullLogger<EnrollmentThrottle>.Instance);
 
     private WebApplicationFactory<Program> Behind(string proxy, EnrollmentThrottle throttle) =>
         factory.WithWebHostBuilder(builder =>
@@ -180,6 +185,20 @@ public sealed class EnrollmentThrottleTests(ShopApiFactory factory)
             });
             next(app);
         };
+    }
+
+    private sealed class Recorded : ILogger<EnrollmentThrottle>
+    {
+        public int Warnings { get; private set; }
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning) Warnings++;
+        }
     }
 
     private sealed class MovableClock(DateTimeOffset start) : TimeProvider

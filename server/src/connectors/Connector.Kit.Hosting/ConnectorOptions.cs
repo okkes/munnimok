@@ -34,7 +34,7 @@ public sealed class ConnectorOptions
     /// wrong enrollment codes taken per window from one caller (by the address the environment's proxy saw)
     public int EnrollmentFailuresPerWindow { get; set; } = 10;
 
-    /// and from every caller together: many addresses guessing at once still meet this ceiling
+    /// from every caller together: past it the operator is warned, nobody is refused (a right code must not wait on others)
     public int EnrollmentFailuresPerWindowEveryone { get; set; } = 60;
 
     /// subjects whose agents are the operator's fleet and serve every user; every other agent serves only who enrolled it
