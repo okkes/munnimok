@@ -33,7 +33,7 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Pill } from '@/ui/primitives';
 import { Sheet, hasOpenSheet } from '@/ui/Sheet';
-import { givenCents, partNetCents, reimbursedInCats, rowNetCents, totalReimbursedCents } from '@/domain/reimbursement';
+import { catsAroundSettled, givenCents, partNetCents, reimbursedInCats, rowNetCents, totalReimbursedCents } from '@/domain/reimbursement';
 import { EXPECTED_REIMBURSE_ID, REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType, stampMovementSub } from '@/domain/categories';
 import { cashWalletId, defaultFamilyFor } from '@/domain/defaultAccounts';
 import { isEventMoney } from '@/domain/events';
@@ -716,9 +716,8 @@ function singleCatPartitionFields(
 ): Partial<{ cats: never; splits: never }> {
   if (multiPart) return {};
   if (settledCents > 0) {
-    const rest = Math.max(0, Math.abs(tx.amountCents) - settledCents);
     return {
-      cats: [...(rest > 0 ? [{ catId, amountCents: rest }] : []), { catId: REIMBURSED_ID, amountCents: settledCents }] as never,
+      cats: catsAroundSettled(tx.amountCents, settledCents, catId) as never,
       ...(tx.splits?.length ? { splits: null as never } : {}),
     };
   }
@@ -1016,9 +1015,8 @@ function writeUnsplit(
   // #260: un-splitting is a deliberate category decision — reviewed
   if (settledCents > 0) {
     // the parts' settled bookkeeping folds back into the row's own cats (#228)
-    const rest = Math.max(0, Math.abs(tx.amountCents) - settledCents);
     void transform(tx, {
-      cats: [...(rest > 0 ? [{ catId: cat, amountCents: rest }] : []), { catId: REIMBURSED_ID, amountCents: settledCents }],
+      cats: catsAroundSettled(tx.amountCents, settledCents, cat),
       splits: null as never,
       catId: cat,
       needsReview: 0,

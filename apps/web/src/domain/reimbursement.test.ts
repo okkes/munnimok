@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  catsAroundSettled,
   clampReimbursement,
   creditPartGivenCents,
   creditRemainingCents,
@@ -256,6 +257,19 @@ describe('settledCats (redesign: gross slices + explicit reimbursed)', () => {
         splits: [{ id: 'p1', catId: 'food', amountCents: 60 }, { id: 'p2', catId: 'fun', amountCents: 40 }],
       }),
     ).toBe(false);
+  });
+});
+
+describe('catsAroundSettled', () => {
+  it('gives the pick what was not paid back and keeps the paid-back slice', () => {
+    expect(catsAroundSettled(-10_000, 4_000, 'food')).toEqual([
+      { catId: 'food', amountCents: 6_000 },
+      { catId: 'reimbursed', amountCents: 4_000 },
+    ]);
+  });
+
+  it('leaves no empty entry for the pick when everything was paid back', () => {
+    expect(catsAroundSettled(-4_000, 4_000, 'food')).toEqual([{ catId: 'reimbursed', amountCents: 4_000 }]);
   });
 });
 

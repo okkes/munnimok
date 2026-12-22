@@ -110,6 +110,13 @@ export function settledCats(
   return settlePartition(seeded, primary, grossAbs, reimbursedCents, nameOf);
 }
 
+/** One category picked for a whole row or part that was partly paid back: the pick holds the rest, the paid-back slice
+ *  keeps its amount. Fully paid back leaves no rest entry, as settledCats does. */
+export function catsAroundSettled(amountCents: number, settledCents: number, catId: string): TxSplitCat[] {
+  const rest = Math.max(0, Math.abs(amountCents) - settledCents);
+  return [...(rest > 0 ? [{ catId, amountCents: rest }] : []), { catId: REIMBURSED_ID, amountCents: settledCents }];
+}
+
 function settlePartition<T extends { catId: string; amountCents: number }>(
   slices: (T | { catId: string; amountCents: number })[],
   primary: string,
