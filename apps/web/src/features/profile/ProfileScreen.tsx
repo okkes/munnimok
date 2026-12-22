@@ -113,6 +113,8 @@ async function loadProfileState(
 }
 
 // signed-in: name + avatar are shared with friends/space members; demo and offline identities stay on the device
+const savedLabel = (state: ProfileSaveState | null) => (state === 'local' ? 'profile.savedLocally' : 'profile.saved');
+
 export function ProfileScreen() {
   const { t, lang } = useLang();
   const { store } = useData();
@@ -409,7 +411,7 @@ export function ProfileScreen() {
             void save();
           }}
         >
-          {justSaved ? t(saveState === 'local' ? 'profile.savedLocally' : 'profile.saved') : t('action.save')}
+          {t(justSaved ? savedLabel(saveState) : 'action.save')}
         </Button>
         {saveState === 'local' && (
           <p className="mt-2 px-1 text-[12px] text-ink-3" data-testid="profile-save-local">

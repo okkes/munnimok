@@ -82,24 +82,32 @@ export function takeOverDeviceSettings(): void {
   takenOver = true;
   const device = RECEIPT_SETTINGS.map((setting) => ({ ...setting, value: localStorage.getItem(setting.name) }));
   if (device.every((setting) => setting.value === null)) return;
+  for (const sub of accountsOnDevice()) takeOverFor(sub, device);
+  for (const { name } of RECEIPT_SETTINGS) localStorage.removeItem(name);
+}
+
+type DeviceSetting = (typeof RECEIPT_SETTINGS)[number] & { value: string | null };
+
+function accountsOnDevice(): string[] {
   const prefix = accountSettingsStateKey('');
   const subs: string[] = [];
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i);
     if (key?.startsWith(prefix)) subs.push(key.slice(prefix.length));
   }
-  for (const sub of subs) {
-    const state = readState(sub);
-    if (!state) continue;
-    const identity: Identity = { kind: 'user', sub };
-    for (const { key, name, value } of device) {
-      const confirmed = state.adopted === true && !state.pending?.includes(key) && state.known?.[key] === value;
-      if (value !== null && confirmed && localStorage.getItem(ownedKey(name, identity)) === null) localStorage.setItem(ownedKey(name, identity), value);
-      else if (!confirmed && state.known?.[key] !== null) forgetKnown(state, key);
-    }
-    localStorage.setItem(accountSettingsStateKey(sub), JSON.stringify(state));
+  return subs;
+}
+
+function takeOverFor(sub: string, device: readonly DeviceSetting[]): void {
+  const state = readState(sub);
+  if (!state) return;
+  const identity: Identity = { kind: 'user', sub };
+  for (const { key, name, value } of device) {
+    const confirmed = state.adopted === true && !state.pending?.includes(key) && state.known?.[key] === value;
+    if (value !== null && confirmed && localStorage.getItem(ownedKey(name, identity)) === null) localStorage.setItem(ownedKey(name, identity), value);
+    else if (!confirmed && state.known?.[key] !== null) forgetKnown(state, key);
   }
-  for (const { name } of RECEIPT_SETTINGS) localStorage.removeItem(name);
+  localStorage.setItem(accountSettingsStateKey(sub), JSON.stringify(state));
 }
 
 /** a person who leaves the device takes their consent along: a later sign-in gets it back from the account */
