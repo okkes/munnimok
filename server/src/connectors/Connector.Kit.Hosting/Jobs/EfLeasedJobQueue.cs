@@ -94,11 +94,11 @@ public sealed class EfLeasedJobQueue(
             + "really a waiting list");
     }
 
-    // platform work (no trigger) meets only the whole queue's ceiling
+    // the operator's own runs (lab, canary) and platform work meet only the whole queue's ceiling
     private async Task RefuseIfPastShareAsync(NewJob job, CancellationToken ct)
     {
         var share = options.Value.MaxQueuedJobsPerSubject;
-        if (share <= 0 || job.Trigger is null) return;
+        if (share <= 0 || job.Trigger is not (JobRow.UserTrigger or JobRow.ScheduleTrigger or JobRow.BackfillTrigger)) return;
 
         var subject = await db.Sessions
             .Where(s => s.Id == job.SessionId)

@@ -133,6 +133,11 @@ public sealed class QueueDepthTests(ShopApiFactory factory)
             var queued = await WithQueueAsync(
                 factory, q => q.EnqueueAsync(Job(JobKind.Login) with { SessionId = other, Trigger = JobRow.UserTrigger }, CancellationToken.None));
             Assert.Equal(JobState.Queued, queued.State);
+
+            // the operator's probe borrows a person's connection and is no part of their share
+            var probe = await WithQueueAsync(
+                factory, q => q.EnqueueAsync(Job(JobKind.Fetch) with { SessionId = busy, Trigger = JobRow.CanaryTrigger }, CancellationToken.None));
+            Assert.Equal(JobState.Queued, probe.State);
         }
         finally
         {
