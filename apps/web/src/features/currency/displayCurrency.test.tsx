@@ -49,6 +49,7 @@ describe('display currency lens (demo identity, manual rates)', () => {
     fireEvent.click(await screen.findByTestId('band-lens-TRY'));
 
     await waitFor(() => expect(screen.getByTestId('band-display-toggle').textContent).toContain('TRY'));
+    expect((await screen.findByTestId('band-display-save')).textContent).toBe('Saved');
     const { MunniDB } = await import('@/db/schema');
     const db = new MunniDB('munni_demo');
     await waitFor(async () => {

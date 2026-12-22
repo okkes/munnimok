@@ -66,6 +66,7 @@ import { fmtCents } from '@/lib/money';
 import { inSpaceLens, sumCents } from '@/lib/rates';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { setDisplayCurrency } from '@/features/currency/displayCurrencyPref';
+import type { ProfileSaveState } from '@/application/profileSync';
 import { CURRENCIES } from '@/domain/countries';
 import { AppBar } from '@/ui/AppBar';
 import { Icon } from '@/ui/Icon';
@@ -87,6 +88,14 @@ const tileCorners = (i: number, len: number): string =>
     .join(' ');
 
 /** #313: a sparse desktop home keeps ONE centered column (~720px) */
+// the profile's own three answers: on the account, on this device and sent again by itself, or not kept at all
+const LENS_SAVE_KEYS: Record<ProfileSaveState, TranslationKey> = {
+  saved: 'profile.saved',
+  local: 'profile.savedLocallyNote',
+  refused: 'profile.saveRefused',
+  failed: 'profile.saveFailed',
+};
+
 const SINGLE_COLUMN_LG = 'lg:mx-auto lg:max-w-[720px]';
 // #665: in two columns every block is one card that holds its own header; loose headers between cards made the
 // columns read as one long unordered list. They are CSS columns: the browser balances their heights, where a split
@@ -266,6 +275,12 @@ export function HomeScreen() {
   // the band total is convert-then-sum: into the display currency when set, else the ledger currency; conversions say ≈
   const { display, fmt, displayCurrency, fmtSensitive, hideSensitive } = useDisplayMoney();
   const [lensOpen, setLensOpen] = useState(false);
+  const [lensSave, setLensSave] = useState<ProfileSaveState | null>(null);
+  const pickLens = (currency: string | null) => {
+    setLensSave(null);
+    void setDisplayCurrency(store, identity?.kind, currency).then(setLensSave);
+    setLensOpen(false);
+  };
   const bandCurrency = display?.currency ?? currency;
   // the band's meaning is a per-space choice: net worth (default), liquid cash, safe-to-spend, or picked accounts
   const bandMode = bandModeOf(space);
@@ -583,6 +598,11 @@ export function HomeScreen() {
                     <span className="flex-1">{t('profile.displayCurrency')}</span>
                     <span className="font-mono font-semibold">{displayCurrency ?? t('profile.displayCurrencyAsRecorded')}</span>
                   </button>
+                  {lensSave && (
+                    <p data-testid="band-display-save" className="mt-1 text-[11px] opacity-80">
+                      {t(LENS_SAVE_KEYS[lensSave])}
+                    </p>
+                  )}
                 </>
               )}
             </div>
@@ -619,8 +639,7 @@ export function HomeScreen() {
           <button
             data-testid="band-lens-off"
             onClick={() => {
-              void setDisplayCurrency(store, identity?.kind, null);
-              setLensOpen(false);
+              pickLens(null);
             }}
             className="m-tap flex items-center gap-3 border-b border-line-2 border-none bg-transparent px-1 py-3 text-left text-[14px] text-ink"
           >
@@ -632,8 +651,7 @@ export function HomeScreen() {
               key={c}
               data-testid={`band-lens-${c}`}
               onClick={() => {
-                void setDisplayCurrency(store, identity?.kind, c);
-                setLensOpen(false);
+                pickLens(c);
               }}
               className="m-tap flex items-center gap-3 border-none bg-transparent px-1 py-3 text-left text-[14px] text-ink"
             >

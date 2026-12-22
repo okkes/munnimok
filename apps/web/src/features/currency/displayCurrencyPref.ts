@@ -1,34 +1,20 @@
-import { apiFetch } from '@/lib/api';
+import { PROFILE_META_KEY, saveProfile, type LocalProfile, type ProfileSaveState } from '@/application/profileSync';
 
-interface ProfileMeta {
-  name?: string;
-  picture?: string;
-  country?: string;
-  displayCurrency?: string;
-}
+type MetaStore = Parameters<typeof saveProfile>[0];
 
-interface MetaStore {
-  metaGet(key: string): Promise<{ key: string; value: unknown } | undefined>;
-  metaPut(key: string, value: unknown): Promise<void>;
-}
-
-// the meta copy applies instantly on this device; signed-in users also push to /me
-// a failed push is fine: the next profile save carries it
+// the profile's own save: applies on this device at once, and for a signed-in person it is queued and sent again until
+// the account has it. /me needs a display name: without one the choice stays here
 export async function setDisplayCurrency(
   store: MetaStore,
   identityKind: string | undefined,
   currency: string | null,
-): Promise<void> {
-  const profile = ((await store.metaGet('profile'))?.value ?? {}) as ProfileMeta;
-  await store.metaPut('profile', { ...profile, displayCurrency: currency ?? undefined });
-  if (identityKind !== 'user' || !profile.name) return; // /me needs a display name
-  await apiFetch('/me', {
-    method: 'PUT',
-    body: JSON.stringify({
-      displayName: profile.name,
-      picture: profile.picture,
-      country: profile.country,
-      displayCurrency: currency ?? '', // '' = the server's clear sentinel
-    }),
-  }).catch(() => undefined);
+): Promise<ProfileSaveState> {
+  const profile = ((await store.metaGet(PROFILE_META_KEY))?.value ?? {}) as LocalProfile;
+  const send = identityKind === 'user' && !!profile.name;
+  return saveProfile(
+    store,
+    // '' = the server's clear sentinel
+    { displayName: profile.name ?? '', picture: profile.picture, country: profile.country, displayCurrency: currency ?? '' },
+    { send, waitMs: 4_000 },
+  );
 }
