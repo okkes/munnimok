@@ -60,6 +60,20 @@ public sealed partial class BkrParsingTests
         Assert.Equal(99_600, small.Amount.Value);        // EUR 996,00
     }
 
+    // the register states euros, but an amount is scaled by whichever currency the connector is told it is in
+    [Theory]
+    [InlineData("JPY", 2_000L, 0)]
+    [InlineData("EUR", 200_000L, null)]
+    [InlineData("KWD", 2_000_000L, 3)]
+    public void An_amount_is_read_in_the_minor_units_of_the_stated_currency(string currency, long minor, int? decimals)
+    {
+        var credits = BkrCreditParser.Parse(Overview(), Options with { Currency = currency }, "ses_test");
+
+        var revolving = Assert.Single(credits, c => c.ExternalId == "R10000001");
+
+        Assert.Equal(new Money(minor, currency, decimals), revolving.Amount);
+    }
+
     [Fact]
     public void Dutch_credit_types_are_mapped_and_the_registers_own_words_ride_along()
     {

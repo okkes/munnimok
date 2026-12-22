@@ -144,7 +144,11 @@ internal static partial class BkrCreditParser
 
         // the kit's refusal names field and shape only, never the value: notes are logged, stored on the job row and returned
         var minor = MoneyParser.ToMinor(
-            raw, MoneyUnit.MajorString, $"{ProviderId}: a credit's '{options.AmountLabel}'", MoneyFormat.DecimalComma);
+            raw,
+            MoneyUnit.MajorString,
+            $"{ProviderId}: a credit's '{options.AmountLabel}'",
+            MoneyFormat.DecimalComma,
+            currency: options.Currency);
 
         return new Money(minor, options.Currency);
     }

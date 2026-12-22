@@ -172,7 +172,7 @@ internal static class DuoDebtReader
                     $"cannot read as an amount: {field.Value.GetRawText()}");
             }
 
-            var minor = MoneyParser.ToMinor(amount, options.AmountUnit);
+            var minor = MoneyParser.ToMinor(amount, options.AmountUnit, options.Currency);
             total += minor;
 
             // zeroes are dropped from the breakdown: DUO publishes all eight for everybody
@@ -471,7 +471,7 @@ internal static class DuoDebtReader
 
     private static Money? Amount(JsonElement owner, string name, DuoOptions options) =>
         owner.Decimal(name) is { } value
-            ? new Money(MoneyParser.ToMinor(value, options.AmountUnit), options.Currency)
+            ? new Money(MoneyParser.ToMinor(value, options.AmountUnit, options.Currency), options.Currency)
             : null;
 
     private static int? Holiday(string? json)
