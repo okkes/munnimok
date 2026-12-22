@@ -723,7 +723,6 @@ interface RowEntryDeps {
   store: ReturnType<typeof useData>['store'];
   repo: ReturnType<typeof useData>['repo'];
   spaceId: string;
-  transform: ReturnType<typeof useTxTransform>;
   allTxs: SpaceTx[] | undefined;
   reimbNow: number;
   bulkArmedReimbRef: { current: number };
@@ -2091,7 +2090,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   const applySingleEntry = (entry: CatsApplyEntry) =>
     void writeRowSingleEntry(
       {
-        tx, cats, store, repo, spaceId, transform, allTxs, reimbNow, bulkArmedReimbRef, singleCatFields,
+        tx, cats, store, repo, spaceId, allTxs, reimbNow, bulkArmedReimbRef, singleCatFields,
         setSplitBulk, setCatsBulk, setBulkOffer, setBulkSelected,
       },
       entry,
