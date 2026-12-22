@@ -1024,8 +1024,8 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         foreach (var op in ops)
         {
             var row = stored.GetValueOrDefault((op.Entity, op.EntityId));
-            // a new or a removed row keeps the op id the record's content hash gave it, the one an earlier fetch wrote;
-            // a removal has no fields to compare and passes as it is
+            // a new or a removed row keeps the op id the record's content hash gave it, the one an earlier fetch wrote.
+            // A removal has no fields to compare and passes as it is
             if (row is null || row.Deleted || op.Deleted)
             {
                 changed.Add(op);

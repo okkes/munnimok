@@ -634,13 +634,6 @@ public sealed class EfLeasedJobQueue(
         return job;
     }
 
-    // a terminal job holding a credential is a credential at rest with no reason to exist
-    private static void ClearSecrets(JobRow job)
-    {
-        job.InputsJson = null;
-        job.MaterialJson = null;
-    }
-
     private async Task<HashSet<string>> PausedProvidersAsync(CancellationToken ct)
     {
         var rows = await db.ProviderStatuses.AsNoTracking().ToListAsync(ct);
