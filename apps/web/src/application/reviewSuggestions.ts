@@ -3,6 +3,7 @@ import { useData } from '@/app/data';
 import type { StorageBackend } from '@/db/backend';
 import { spaceAccountLinks, txRederiver, visibleAccounts } from '@/db/joined';
 import type { SpaceTx } from '@/db/joined';
+import { fnv1a } from '@/db/repo';
 import { useQuery } from '@/db/useQuery';
 import { opinionBeforeFill, stillOwnFill } from '@/domain/autoFill';
 import type { Opinion } from '@/domain/autoFill';
@@ -392,21 +393,12 @@ async function fingerprints(store: StorageBackend): Promise<{ inputs: string; ro
 const BALANCE_FIELDS: ReadonlySet<string> = new Set(['balanceCents', 'balanceAsOf']);
 const NO_FIELDS: ReadonlySet<string> = new Set();
 
-function hash32(text: string): number {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.codePointAt(i) ?? 0;
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return hash;
-}
-
 /** the rows' field stamps folded order-free: any write to any field — a tombstone too — moves it */
 function stampOf(rows: readonly (SyncEnvelope & { id: string })[], skip: ReadonlySet<string> = NO_FIELDS): string {
   let digest = 0;
   for (const row of rows) {
     for (const [field, version] of Object.entries(row.fieldVersions ?? {})) {
-      if (!skip.has(field)) digest ^= hash32(`${row.id}|${field}|${version}`);
+      if (!skip.has(field)) digest ^= fnv1a(`${row.id}|${field}|${version}`);
     }
   }
   return (digest >>> 0).toString(36);

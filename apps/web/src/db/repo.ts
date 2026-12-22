@@ -31,14 +31,17 @@ const DERIVED_NS = '0b7c9d2e-6a41-4f6e-9c3b-2e8f5a7d1c64';
 /** below every stamp a device writes: a field nobody wrote yet is replaced from here */
 const FLOOR_STAMP = encodeHlc({ wallMs: 0, counter: 0, deviceId: 'derived' });
 
-function fingerprint(text: string): string {
+/** FNV-1a over the text's code points, as a signed 32-bit number */
+export function fnv1a(text: string): number {
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {
     hash ^= text.codePointAt(i) ?? 0;
     hash = Math.imul(hash, 0x01000193);
   }
-  return (hash >>> 0).toString(36).padStart(7, '0');
+  return hash;
 }
+
+const fingerprint = (text: string): string => (fnv1a(text) >>> 0).toString(36).padStart(7, '0');
 
 /** right behind the newest of the given stamps: ahead of what was seen, behind any later edit; the content's fingerprint
  *  orders two different writes from the same state alike on every device */

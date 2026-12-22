@@ -370,3 +370,10 @@ describe('Repo', () => {
     });
   });
 });
+
+describe('derived stamps', () => {
+  it('a derived stamp sits right behind the newest one it replaces, with a fingerprint of what it writes', () => {
+    expect(derivedStamp({ note: '000000123-0000-devA' }, { note: 'x', n: 1 }, false)).toBe('000000123-0000-devA~1c3xji1');
+    expect(derivedStamp({ name: '000000123-0000-devA~1c3xji1' }, { name: 'Caf\u00e9 \u20ac' }, true)).toBe('000000123-0000-devA~~07its79');
+  });
+});
