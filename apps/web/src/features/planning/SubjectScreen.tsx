@@ -55,7 +55,7 @@ function useOpenSource() {
   };
 }
 
-const centsText = (cents: number | null): string => (cents === null ? '' : centsToInput(cents, '.'));
+const centsText = (cents: number | null, currency: string): string => (cents === null ? '' : centsToInput(cents, '.', currency));
 
 /** the sign a currency is written with ("€"); its code where the locale knows none */
 function currencySign(currency: string, locale: string): string {
@@ -71,9 +71,9 @@ function EventTotal({ view, model, ops, fmt, currency }: Readonly<{ view: Subjec
   const { t } = useLang();
   const event = model.data.events.find((e) => e.id === view.subject.sourceId);
   const own = view.subject.targetCents ?? null;
-  const [draft, setDraft] = useState(centsText(own));
-  useEffect(() => setDraft(centsText(own)), [own]);
-  const typed = draft.trim() ? parseCents(draft) : null;
+  const [draft, setDraft] = useState(centsText(own, currency));
+  useEffect(() => setDraft(centsText(own, currency)), [own, currency]);
+  const typed = draft.trim() ? parseCents(draft, currency) : null;
   const valid = draft.trim() === '' || (typed !== null && typed >= 0);
   const estimate = event?.budgetCents ?? null;
   let note = t('plan.event.noEstimate');
@@ -87,7 +87,7 @@ function EventTotal({ view, model, ops, fmt, currency }: Readonly<{ view: Subjec
           data-testid="plan-event-total-input"
           inputMode="decimal"
           value={draft}
-          placeholder={estimate === null ? '0.00' : centsText(estimate)}
+          placeholder={estimate === null ? '0.00' : centsText(estimate, currency)}
           onChange={(e) => setDraft(e.target.value)}
           className="h-11 min-w-0 flex-1 rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
         />
@@ -358,17 +358,17 @@ export function SubjectScreen({
   const poolMoney = useDisplayMoney().sensitive(fmt);
   const { subject } = view;
   const savedPace = paceOf(subject);
-  const [draft, setDraft] = useState(() => centsText(view.fundedCents));
+  const [draft, setDraft] = useState(() => centsText(view.fundedCents, currency));
   const [pace, setPace] = useState<PlanPace>(savedPace);
   const [coverOpen, setCoverOpen] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
-  useEffect(() => setDraft(centsText(view.fundedCents)), [subject.id, view.fundedCents]);
+  useEffect(() => setDraft(centsText(view.fundedCents, currency)), [subject.id, view.fundedCents, currency]);
   useEffect(() => setPace(savedPace), [subject.id, savedPace]);
 
   const canMove = editability !== 'readOnly';
   const canEdit = editability === 'full';
   const money: Money = (cents) => fmt(cents, currency);
-  const typed = parseCents(draft);
+  const typed = parseCents(draft, currency);
   const amount = typed ?? view.fundedCents;
   // only where the money leaves in a later period: due in this one, all of it is wanted now and there is nothing to choose
   const offers = view.orphaned || view.inPool ? null : paceOffers(view.setAside);
@@ -444,7 +444,7 @@ export function SubjectScreen({
                 className="m-num min-w-0 flex-1 border-none bg-transparent p-0 text-[28px] leading-tight font-semibold text-ink outline-none"
               />
             </label>
-            {canMove && <AmountChips view={view} model={model} fmt={fmt} currency={currency} selectedCents={typed} onPick={(cents) => setDraft(centsText(cents))} />}
+            {canMove && <AmountChips view={view} model={model} fmt={fmt} currency={currency} selectedCents={typed} onPick={(cents) => setDraft(centsText(cents, currency))} />}
             <div className="mt-3 flex items-center justify-between gap-3 px-1 text-[13px]">
               <span className="flex items-center gap-2 text-ink-3">
                 <Icon name="wallet-outline" size={18} />
@@ -479,13 +479,13 @@ export function SubjectScreen({
 
           {canMove && (
             <div className="flex gap-2">
-              <ActionTile icon="undo-variant" label={t('plan.fund.empty')} testId="plan-fund-empty" disabled={amount === 0} onClick={() => setDraft(centsText(0))} />
+              <ActionTile icon="undo-variant" label={t('plan.fund.empty')} testId="plan-fund-empty" disabled={amount === 0} onClick={() => setDraft(centsText(0, currency))} />
               <ActionTile
                 icon={fillToSpent ? 'cash-minus' : 'bullseye'}
                 label={t(fillToSpent ? 'plan.fund.fillSpent' : 'plan.fund.fill')}
                 testId="plan-fund-fill"
                 disabled={fillTo === null || fillTo <= 0 || amount === fillTo}
-                onClick={() => setDraft(centsText(fillTo))}
+                onClick={() => setDraft(centsText(fillTo, currency))}
               />
               {/* while the pool still has money the pool pays: taking from another subject is for when it is empty */}
               <ActionTile icon="swap-horizontal" label={t('plan.cover.title')} testId="plan-fund-cover" disabled={toAllocate > 0 || !needsMoney} onClick={() => setCoverOpen(true)} />

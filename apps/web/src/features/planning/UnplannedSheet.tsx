@@ -50,9 +50,9 @@ function OneOffFunding({
   const { spaceId } = useData();
   const overBudget = useOverBudgetGuard(spaceId);
   const funded = row.fundedCents ?? 0;
-  const [draft, setDraft] = useState(centsToInput(funded, '.'));
-  useEffect(() => setDraft(centsToInput(funded, '.')), [funded]);
-  const typed = parseCents(draft);
+  const [draft, setDraft] = useState(centsToInput(funded, '.', currency));
+  useEffect(() => setDraft(centsToInput(funded, '.', currency)), [funded, currency]);
+  const typed = parseCents(draft, currency);
   const dirty = typed !== null && typed >= 0 && typed !== funded;
   const save = () => {
     if (typed === null) return;
@@ -92,7 +92,7 @@ function OneOffFunding({
         currency={currency}
         testIdPrefix="plan-oneoff-chip"
         selectedCents={typed}
-        onPick={(cents) => setDraft(centsToInput(cents, '.'))}
+        onPick={(cents) => setDraft(centsToInput(cents, '.', currency))}
       />
       <p className="px-1 text-[11px] text-ink-4" data-testid="plan-oneoff-hint">
         {t('plan.oneOff.hint')}

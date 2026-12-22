@@ -43,7 +43,7 @@ export interface EditorPreset {
   targetCents: number;
 }
 
-const draftOf = (subject: PlanSubjectRow | null, preset: EditorPreset | null): Draft => {
+const draftOf = (subject: PlanSubjectRow | null, preset: EditorPreset | null, currency: string): Draft => {
   const seed = subject ?? preset;
   return {
     name: seed?.name ?? '',
@@ -51,7 +51,7 @@ const draftOf = (subject: PlanSubjectRow | null, preset: EditorPreset | null): D
     color: seed?.color ?? SUBJECT_COLORS[0],
     catIds: new Set(seed?.catIds ?? []),
     excludeIds: new Set(subject?.excludeCatIds ?? []),
-    target: seed?.targetCents == null ? '' : centsToInput(seed.targetCents, '.'),
+    target: seed?.targetCents == null ? '' : centsToInput(seed.targetCents, '.', currency),
   };
 };
 
@@ -225,7 +225,7 @@ export function SubjectEditor({
   currency: string;
 }>) {
   const { t } = useLang();
-  const [draft, setDraft] = useState<Draft>(() => draftOf(subject, preset));
+  const [draft, setDraft] = useState<Draft>(() => draftOf(subject, preset, currency));
   const [iconQuery, setIconQuery] = useState('');
   const [attempted, setAttempted] = useState(false);
   const patch = (fields: Partial<Draft>) => setDraft((prev) => ({ ...prev, ...fields }));
@@ -233,7 +233,7 @@ export function SubjectEditor({
   const family = useMemo(() => subjectFamily({ catIds: [...draft.catIds], excludeCatIds: [...draft.excludeIds] }, model.data.catalog), [draft.catIds, draft.excludeIds, model]);
   const conflicts = useMemo(() => reservationConflicts(family, model.reservationsOf(plan), subject?.id), [family, model, plan, subject?.id]);
   const estimate = useMemo(() => model.estimate(family), [family, model]);
-  const target = parseCents(draft.target);
+  const target = parseCents(draft.target, currency);
   const blocker = blockerOf(draft, target);
   // first come keeps its place (#535): a category another subject — an expense or a budget — holds blocks the save
   const anyConflict = conflicts.size > 0;
@@ -344,7 +344,7 @@ export function SubjectEditor({
           currency={currency}
           testIdPrefix="plan-editor-chip"
           selectedCents={target}
-          onPick={(cents) => patch({ target: centsToInput(cents, '.') })}
+          onPick={(cents) => patch({ target: centsToInput(cents, '.', currency) })}
         />
         <p className="px-1 text-[11px] text-ink-4">{t('plan.targetHint')}</p>
       </div>
