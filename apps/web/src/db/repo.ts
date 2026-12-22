@@ -53,12 +53,18 @@ export function stampBehind(stamps: readonly (string | undefined)[], content: un
   return `${clock}${behind}~${fingerprint(JSON.stringify(content))}`;
 }
 
-/** right behind the newest stamp among what the write replaces (its fields and the row's tombstone; a removal replaces
- *  the whole row) */
-export function derivedStamp(fieldVersions: Readonly<Record<string, string>> | undefined, fields: Record<string, unknown>, deleted: boolean): string {
+/** the stamps a write replaces: its fields and the row's tombstone; a removal replaces the whole row */
+function replacedStamps(fieldVersions: Readonly<Record<string, string>> | undefined, fields: Record<string, unknown>, deleted: boolean): (string | undefined)[] {
   const keys = deleted ? Object.keys(fieldVersions ?? {}) : [...Object.keys(fields), DELETED_FIELD];
-  return stampBehind(keys.map((field) => fieldVersions?.[field]), [fields, deleted]);
+  return keys.map((field) => fieldVersions?.[field]);
 }
+
+/** right behind the newest stamp among what the write replaces */
+export function derivedStamp(fieldVersions: Readonly<Record<string, string>> | undefined, fields: Record<string, unknown>, deleted: boolean): string {
+  return stampBehind(replacedStamps(fieldVersions, fields, deleted), [fields, deleted]);
+}
+
+type LocalRow = Record<string, unknown> & SyncEnvelope;
 
 /** the longest stamp the server takes */
 export const STAMP_ROOM = 64;
@@ -156,9 +162,11 @@ export class Repo {
     // a refused write refuses the whole set before any of it lands
     const admitted = writes.filter((w) => this.admits(w.spaceId));
     if (admitted.length === 0) return;
-    const ops = admitted.map((w) => this.opFor(entity, w.spaceId, w.entityId, w.fields, false));
     await this.store.transact([entity, 'outbox'], async (tx) => {
-      for (const op of ops) await this.mergeLocal(tx, op, false);
+      for (const w of admitted) {
+        const local = await this.localRow(tx, entity, w.entityId);
+        await this.mergeLocal(tx, local, this.clockedOp(local, entity, w.spaceId, w.entityId, w.fields, false), false);
+      }
     });
     this.options.onWrite?.([entity]);
   }
@@ -175,7 +183,7 @@ export class Repo {
     const ops = writes.map((w) => ({ ...this.opFor(w.entity, spaceId, w.entityId, w.fields, w.deleted === true, w.hlc), ...(w.opId ? { opId: w.opId } : {}) }));
     let changed = 0;
     await this.store.transact([...new Set(writes.map((w) => w.entity)), 'outbox'], async (tx) => {
-      for (const op of ops) if (await this.mergeLocal(tx, op, op.deleted === true)) changed += 1;
+      for (const op of ops) if (await this.mergeLocal(tx, await this.localRow(tx, op.entity, op.entityId), op, op.deleted === true)) changed += 1;
     });
     if (changed > 0) this.options.onWrite?.([...new Set(writes.map((w) => w.entity))]);
     return changed;
@@ -203,25 +211,33 @@ export class Repo {
     if (!this.admits(spaceId)) return;
     let changed = true;
     await this.store.transact([entity, 'outbox'], async (tx) => {
-      const op = this.options.derive ? await this.derivedOp(tx, entity, spaceId, entityId, fields, deleted) : this.opFor(entity, spaceId, entityId, fields, deleted);
-      changed = await this.mergeLocal(tx, op, deleted);
+      const local = await this.localRow(tx, entity, entityId);
+      const op = this.options.derive ? this.derivedOp(local, entity, spaceId, entityId, fields, deleted) : this.clockedOp(local, entity, spaceId, entityId, fields, deleted);
+      changed = await this.mergeLocal(tx, local, op, deleted);
     });
     if (changed) this.options.onWrite?.([entity]);
   }
 
-  private async derivedOp(store: StorageBackend, entity: EntityName, spaceId: string, entityId: string, fields: Record<string, unknown>, deleted: boolean): Promise<OutboxRow> {
-    const local = (await store.get(entity, entityId)) as SyncEnvelope | undefined;
+  private async localRow(store: StorageBackend, entity: EntityName, entityId: string): Promise<LocalRow | null> {
+    return ((await store.get(entity, entityId)) ?? null) as LocalRow | null;
+  }
+
+  // another tab or the service worker may have merged a stamp this clock never saw: the edit must still outrank it
+  private clockedOp(local: LocalRow | null, entity: EntityName, spaceId: string, entityId: string, fields: Record<string, unknown>, deleted: boolean): OutboxRow {
+    const newest = replacedStamps(local?.fieldVersions, fields, deleted).reduce<string>((max, stamp) => (stamp && stamp > max ? stamp : max), '');
+    if (newest) this.clock.observe(newest);
+    return this.opFor(entity, spaceId, entityId, fields, deleted);
+  }
+
+  private derivedOp(local: LocalRow | null, entity: EntityName, spaceId: string, entityId: string, fields: Record<string, unknown>, deleted: boolean): OutboxRow {
     const hlc = derivedStamp(local?.fieldVersions, fields, deleted);
     // no room left behind that stamp: a refused op would hold up everything queued after it, so it is written as the
     // ordinary edit it then is
-    if (hlc.length > STAMP_ROOM) return this.opFor(entity, spaceId, entityId, fields, deleted);
+    if (hlc.length > STAMP_ROOM) return this.clockedOp(local, entity, spaceId, entityId, fields, deleted);
     return { ...this.opFor(entity, spaceId, entityId, fields, deleted, hlc), opId: derivedOpId(spaceId, entity, entityId, hlc) };
   }
 
-  private async mergeLocal(store: StorageBackend, op: OutboxRow, deleted: boolean): Promise<boolean> {
-    const local = ((await store.get(op.entity, op.entityId)) ?? null) as
-      | (Record<string, unknown> & SyncEnvelope)
-      | null;
+  private async mergeLocal(store: StorageBackend, local: LocalRow | null, op: OutboxRow, deleted: boolean): Promise<boolean> {
     const { row, changed } = applyOp(local, op);
     if (!changed) return false;
     // invariants on the MERGED row: a violation blocks the write and lands in GlitchTip (a screen's validation leaked);

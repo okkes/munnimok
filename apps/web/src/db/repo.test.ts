@@ -208,6 +208,26 @@ describe('Repo', () => {
     expect(row.color).toBe('#123456');
   });
 
+  it('a local edit outranks what the device holds, even a stamp this clock never saw', async () => {
+    const repo = makeRepo('devA', db, () => ++wallMs);
+    // another tab or the service worker merged these through a clock of its own
+    const elsewhere = makeRepo('sw', db, () => wallMs, false);
+    const ahead = new HlcClock('devB', undefined, () => 9_000_000);
+    const planted = ['a1', 'a2', 'a3'].map((entityId) => ({ opId: `op-${entityId}`, spaceId: 's1', entity: 'account', entityId, fields: { name: 'Theirs', balanceCents: 5 }, hlc: ahead.now() }));
+    await elsewhere.applyRemoteOps(planted);
+
+    await repo.upsert('account', 's1', 'a1', { name: 'Mine' });
+    await repo.upsertMany('account', [{ spaceId: 's1', entityId: 'a2', fields: { name: 'Mine too' } }]);
+    await repo.remove('account', 's1', 'a3');
+
+    expect(await db.accounts.get('a1')).toMatchObject({ name: 'Mine', balanceCents: 5 });
+    expect(await db.accounts.get('a2')).toMatchObject({ name: 'Mine too' });
+    expect(await db.accounts.get('a3')).toMatchObject({ deleted: 1 });
+    const ops = await db.outbox.toArray();
+    expect(ops.map((o) => o.entityId)).toEqual(['a1', 'a2', 'a3']);
+    ops.forEach((op, i) => expect(compareHlc(op.hlc, planted[i].hlc)).toBe(1));
+  });
+
   it('two repos (devices) converge through exchanged ops regardless of order', async () => {
     const dbA = new MunniDB(`test_conv_a_${dbCounter}`);
     const dbB = new MunniDB(`test_conv_b_${dbCounter}`);
