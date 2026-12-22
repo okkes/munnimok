@@ -2,11 +2,11 @@ import { MunniDB, identityDbName } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import type { OutboxRow } from '@/db/types';
-import { HlcClock } from './hlc';
+import { HlcClock, compareHlc } from './hlc';
 import { ApiSyncBackend, SPACE_UNBORN, SyncHttpError } from './backend';
 import type { SyncBackend } from './backend';
 import { drainPull } from './drain';
-import { evictedKey } from './push';
+import { evictedKey, pushChunks } from './push';
 import { scopesLast } from './scopes';
 import { readSpaceRoles } from './spaceAccess';
 
@@ -165,14 +165,22 @@ async function flushSpace(store: DexieBackend, backend: SyncBackend, spaceId: st
     await store.outboxDelete(ops.map((o) => o.opId));
     return 0;
   }
-  ops.sort((a, b) => a.hlc.localeCompare(b.hlc));
-  try {
-    await backend.push(spaceId, 'sw-bgsync', ops);
-  } catch (err) {
-    // a scope whose link names a space the server has not seen yet: its ops wait for the app's next round
-    if (err instanceof SyncHttpError && err.status === 409 && err.reason === SPACE_UNBORN) return 0;
-    throw err;
+  ops.sort((a, b) => compareHlc(a.hlc, b.hlc));
+  let pushed = 0;
+  for (const chunk of pushChunks(ops)) {
+    try {
+      await backend.push(spaceId, 'sw-bgsync', chunk);
+    } catch (err) {
+      if (leftForApp(err)) return pushed;
+      throw err;
+    }
+    await store.outboxDelete(chunk.map((o) => o.opId));
+    pushed += chunk.length;
   }
-  await store.outboxDelete(ops.map((o) => o.opId));
-  return ops.length;
+  return pushed;
 }
+
+// what is left waits for the app's next round: a scope whose link names a space the server has not seen yet, and a
+// change the server turns down, which only the app's push finds within its chunk and sets aside
+const leftForApp = (err: unknown): boolean =>
+  err instanceof SyncHttpError && ((err.status === 409 && err.reason === SPACE_UNBORN) || err.status === 400 || err.status === 413);
