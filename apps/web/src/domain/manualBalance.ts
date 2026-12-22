@@ -81,3 +81,12 @@ export function openingMove(account: StoredManual, liability: boolean, rows: rea
     fields: { openingCents: openingToKeep(kept, rows, account.balanceCents), ...(openingDate ? { openingDate } : {}) },
   };
 }
+
+type ShownAccount = { id: string; source: string; balanceCents: number; openingCents?: number | null; openingDate?: string | null };
+
+/** what an account holds: a hand-kept one its opening plus its own rows, one the move has not reached yet its stored
+ *  total; any other account's balance is its source's */
+export function shownBalanceCents(account: ShownAccount, rows: readonly BalanceRow[]): number {
+  if (account.source !== 'manual' || account.openingCents === undefined || account.openingCents === null) return account.balanceCents;
+  return manualBalanceCents({ id: account.id, openingCents: account.openingCents, openingDate: account.openingDate ?? undefined }, rows);
+}

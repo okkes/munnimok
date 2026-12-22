@@ -102,6 +102,9 @@ export async function seedDemoIfNeeded(repo: Repo): Promise<void> {
     const { seedRichDemo } = await import('./demo-rich');
     await seedRichDemo(repo);
   }
+  // the demo's hand-kept accounts were seeded as stored totals: each gets its opening before the first screen reads it
+  const { moveManualOpenings } = await import('@/application/manualOpenings');
+  await moveManualOpenings(repo.store, repo);
 
   await repo.store.metaPut(SEED_FLAG, Date.now());
 }

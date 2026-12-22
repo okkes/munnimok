@@ -168,6 +168,11 @@ async function followNow(store: StorageBackend, upkeep: Repo): Promise<boolean> 
   return followEventsNow(store, upkeep);
 }
 
+async function moveOpenings(store: StorageBackend, repo: Repo): Promise<number> {
+  const { moveManualOpenings } = await loadCode(() => import('@/application/manualOpenings'), 'manualOpenings');
+  return moveManualOpenings(store, repo);
+}
+
 async function moveOldEvents(store: StorageBackend, repo: Repo): Promise<number> {
   const { moveEventScopes } = await loadCode(() => import('@/application/eventMove'), 'eventMove');
   return moveEventScopes(store, repo);
@@ -175,10 +180,6 @@ async function moveOldEvents(store: StorageBackend, repo: Repo): Promise<number>
 
 /** the every-boot heals, in order; the one-way folds only on a copy the server confirmed in this boot */
 async function bootHeals(store: StorageBackend, upkeep: Repo, confirmed: boolean): Promise<void> {
-  // first, on any copy: a heal below may add a row to a hand-kept account, and read before its opening it would vanish
-  // into the old total
-  const { moveManualOpenings } = await import('@/application/manualOpenings');
-  await moveManualOpenings(store, upkeep);
   // #228: reimbursement on a split transaction stays on the split
   const { normalizeReimbursements } = await import('@/application/catalogMaintenance');
   await normalizeReimbursements(store, upkeep);
@@ -435,6 +436,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
       follow = followTrigger(() => followNow(store, upkeep));
       // events live in scopes of their own: a store still in the old shape moves before the first screen, offline too
       await measure('app.boot.events', () => moveOldEvents(store, repo), undefined, { parent: boot }).catch((err: unknown) => reportError('eventMove', err));
+      // before the first round, the first screen and every heal, on any copy: a row added to a hand-kept account before
+      // its opening is written would vanish into the old total
+      await measure('app.boot.openings', () => moveOpenings(store, upkeep), undefined, { parent: boot }).catch((err: unknown) => reportError('manualOpenings', err));
       // a conversion to an offline profile left half-way: no round and no account check may run before it is finished
       if (syncing && !pendingConversion(identity)) {
         // neither holds the first screen

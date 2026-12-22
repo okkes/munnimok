@@ -20,7 +20,9 @@
 // when its own question got no answer, and an outdated one then skipped rows of kinds it did not know
 // v12 (#795): a shop connection that was disconnected stays as an ended record with its receipts — a v11 client shows
 // it as connected and, where it still holds the sign-in, goes on importing
-export const CLIENT_PROTOCOL = 12;
+// v13 (#793): a hand-kept account's balance is its opening plus its own rows — a v12 client still moves a stored total
+// that nothing reads, and shows that total
+export const CLIENT_PROTOCOL = 13;
 /** how every request names the build's protocol; the server answers a sync request without a current one 426 */
 export const PROTOCOL_HEADER = 'X-Munni-Protocol';
 /** the word of that 426 — and of the handshake's own verdict */

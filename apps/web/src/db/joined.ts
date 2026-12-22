@@ -4,6 +4,7 @@ import { isIncomeBuiltin, isIncomeFamily } from '@/domain/categories';
 import { accountStamp } from '@/domain/txType';
 import { deriveTxType } from '@/domain/txDerive';
 import { containerLinkFields } from '@/domain/splits';
+import { shownBalanceCents } from '@/domain/manualBalance';
 import type { StorageBackend } from './backend';
 import type { Repo } from './repo';
 import type { AccountLinkRow, AccountRow, AccountType, TransactionRow, TxMetaRow, TxSplitCat, TxType, TxView } from './types';
@@ -278,6 +279,21 @@ export interface SpaceAccount extends AccountRow {
   bankBalanceCents?: number;
 }
 
+/** the rows a hand-kept account's balance reads: an account of this space keeps them here, one attached from elsewhere
+ *  (a bank account taken over by hand) may hold them in any space */
+async function manualRowsFor(store: StorageBackend, spaceId: string, accounts: readonly AccountRow[], spaceRows: () => Promise<TransactionRow[]>): Promise<TransactionRow[]> {
+  const manual = accounts.filter((a) => a.source === 'manual');
+  if (manual.length === 0) return [];
+  return manual.some((a) => a.spaceId !== spaceId) ? store.allRows('transaction') : spaceRows();
+}
+
+/** a hand-kept account as it stands: its opening plus its own rows, never the stored total */
+export async function withManualBalance<A extends AccountRow>(store: StorageBackend, account: A): Promise<A> {
+  if (account.source !== 'manual') return account;
+  const rows = await manualRowsFor(store, account.spaceId, [account], () => store.bySpace('transaction', account.spaceId));
+  return { ...account, balanceCents: shownBalanceCents(account, rows) };
+}
+
 // #547: entries change the balance only inside this space: bank number + counting entries, in the join, never stored
 async function withEntries(store: StorageBackend, account: SpaceAccount, entries: readonly TransactionRow[]): Promise<SpaceAccount> {
   if (account.source === 'manual') return account;
@@ -303,9 +319,12 @@ export async function visibleAccounts(store: StorageBackend, spaceId: string): P
       out.push({ ...account, name: link.displayName || account.name, type: linkEffectiveType(link, account), link });
     }
   }
-  const entries = (await store.bySpace('transaction', spaceId)).filter((row) => row.deleted === 0 && row.inBalance === 1 && !!row.enteredAt);
-  if (entries.length === 0) return out;
-  return Promise.all(out.map((account) => withEntries(store, account, entries)));
+  const spaceRows = await store.bySpace('transaction', spaceId);
+  const manualRows = await manualRowsFor(store, spaceId, out, async () => spaceRows);
+  const shown = manualRows.length === 0 ? out : out.map((account) => ({ ...account, balanceCents: shownBalanceCents(account, manualRows) }));
+  const entries = spaceRows.filter((row) => row.deleted === 0 && row.inBalance === 1 && !!row.enteredAt);
+  if (entries.length === 0) return shown;
+  return Promise.all(shown.map((account) => withEntries(store, account, entries)));
 }
 
 /** #545: visibleAccounts' name and type for an attached account; a row the space does not attach keeps its own */
@@ -314,9 +333,11 @@ export async function asSpaceAccount(
   spaceId: string,
   account: AccountRow | undefined,
 ): Promise<SpaceAccount | undefined> {
-  if (!account || account.spaceId === spaceId) return account;
+  if (!account) return account;
+  const shown = await withManualBalance(store, account);
+  if (account.spaceId === spaceId) return shown;
   const link = (await spaceAccountLinks(store, spaceId)).find((l) => l.accountId === account.id);
-  return link ? { ...account, name: link.displayName || account.name, type: linkEffectiveType(link, account), link } : account;
+  return link ? { ...shown, name: link.displayName || account.name, type: linkEffectiveType(link, account), link } : shown;
 }
 
 export type TxTransformFields = Partial<

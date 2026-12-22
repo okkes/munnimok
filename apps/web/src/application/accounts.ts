@@ -2,6 +2,7 @@ import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
 import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
+import { shownBalanceCents } from '@/domain/manualBalance';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import type { AccountLinkRow, AccountRow, AccountType } from '@/db/types';
@@ -51,7 +52,9 @@ export function useGlobalAccounts(myFeedIds: ReadonlySet<string> | undefined): G
       store.allRows('accountLink'),
     ]);
     const spaces = allSpaces.filter((s) => s.deleted === 0);
-    const accounts = allAccounts.filter((a) => a.deleted === 0);
+    const live = allAccounts.filter((a) => a.deleted === 0);
+    const manualRows = live.some((a) => a.source === 'manual') ? await store.allRows('transaction') : [];
+    const accounts = live.map((a) => (a.source === 'manual' ? { ...a, balanceCents: shownBalanceCents(a, manualRows) } : a));
     const links = allLinks.filter((l) => l.deleted === 0);
     const spaceNames = new Map(spaces.map((s) => [s.id, s.name]));
     const memberSpaceIds = new Set(spaces.map((s) => s.id));

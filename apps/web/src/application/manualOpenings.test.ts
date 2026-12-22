@@ -5,7 +5,8 @@ import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
-import { moveManualOpenings, shownBalanceCents } from './manualOpenings';
+import { shownBalanceCents } from '@/domain/manualBalance';
+import { moveManualOpenings } from './manualOpenings';
 
 const SPACE = 'space-fixture';
 // the same fixture as domain/manualBalance.test.ts and the server's ManualOpeningFoldTests

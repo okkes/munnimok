@@ -4,6 +4,7 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
 import { saveEvent } from '@/application/eventStore';
+import { setShownBalance, shownBalance } from '@/test/balances';
 
 /** the ask is answered with `pot`, or walked away from with null (#348) */
 const pickMovement = async (catId: string, pot: string | null) => {
@@ -242,7 +243,7 @@ describe('TxFormSheet (demo identity)', () => {
     await repo.upsert('transaction', 'demo_space', leg, {
       ...base, accountId: 'demo_save', amountCents: 10_000, merchant: 'Set aside', catId: 'savingDeposit', linkedAccountId: 'demo_main', transferPeerId: 'moved667',
     });
-    const potBefore = (await db.accounts.get('demo_save'))!.balanceCents;
+    const potBefore = (await shownBalance(db, 'demo_save'))!;
 
     const correct = async (id: string, amount: string) => {
       cleanup();
@@ -264,7 +265,7 @@ describe('TxFormSheet (demo identity)', () => {
     await waitFor(async () => {
       expect((await db.transactions.get('moved667'))?.amountCents).toBe(-15_000);
       expect((await db.transactions.get(leg))?.amountCents).toBe(15_000);
-      expect((await db.accounts.get('demo_save'))?.balanceCents).toBe(potBefore + 5_000);
+      expect((await shownBalance(db, 'demo_save'))).toBe(potBefore + 5_000);
     }, { timeout: 8000 });
     db.close();
   }, 40_000);
@@ -329,7 +330,7 @@ describe('TxFormSheet (demo identity)', () => {
     await repo.upsert('transaction', 'demo_space', 'jar-spend', {
       accountId: 'old-jar', date: localToday(), currency: 'EUR', needsReview: 0, amountCents: -2_000, merchant: 'Bakery', catId: 'groceries',
     });
-    const mainBefore = (await db.accounts.get('demo_main'))!.balanceCents;
+    const mainBefore = (await shownBalance(db, 'demo_main'))!;
     cleanup();
 
     renderApp('/transactions/jar-spend');
@@ -339,8 +340,8 @@ describe('TxFormSheet (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('txform-account-demo_main'));
     fireEvent.click(screen.getByTestId('txform-save'));
 
-    await waitFor(async () => expect((await db.accounts.get('demo_main'))?.balanceCents).toBe(mainBefore - 2_000), { timeout: 8000 });
-    expect((await db.accounts.get('old-jar'))?.balanceCents).toBe(20_000 + 2_000);
+    await waitFor(async () => expect((await shownBalance(db, 'demo_main'))).toBe(mainBefore - 2_000), { timeout: 8000 });
+    expect((await shownBalance(db, 'old-jar'))).toBe(20_000 + 2_000);
     db.close();
   }, 30_000);
 
@@ -430,7 +431,7 @@ describe('TxFormSheet (demo identity)', () => {
     await openForm();
     const [{ MunniDB }, { Repo }] = await Promise.all([import('@/db/schema'), import('@/db/repo')]);
     const db = new MunniDB('munni_demo');
-    const before = (await db.accounts.get('demo_main'))!.balanceCents;
+    const before = (await shownBalance(db, 'demo_main'))!;
     const logged = await db.activities.count();
     const write = Repo.prototype.upsert;
     let refused = 0;
@@ -451,7 +452,7 @@ describe('TxFormSheet (demo identity)', () => {
       spy.mockRestore();
     }
 
-    expect((await db.accounts.get('demo_main'))!.balanceCents).toBe(before);
+    expect((await shownBalance(db, 'demo_main'))!).toBe(before);
     expect(await db.activities.count()).toBe(logged);
     expect((await db.transactions.toArray()).some((row) => row.merchant === 'Never written')).toBe(false);
     db.close();
@@ -461,14 +462,14 @@ describe('TxFormSheet (demo identity)', () => {
     await openForm();
     const { MunniDB } = await import('@/db/schema');
     const db = new MunniDB('munni_demo');
-    const before = (await db.accounts.get('demo_main'))!.balanceCents;
+    const before = (await shownBalance(db, 'demo_main'))!;
 
     fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '50,00' } });
     fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Markt' } });
     fireEvent.click(screen.getByTestId('txform-save'));
 
     await waitFor(async () => {
-      expect((await db.accounts.get('demo_main'))!.balanceCents).toBe(before - 5000);
+      expect((await shownBalance(db, 'demo_main'))!).toBe(before - 5000);
     }, { timeout: 5000 });
     db.close();
   }, 15_000);
@@ -477,7 +478,7 @@ describe('TxFormSheet (demo identity)', () => {
     await openForm();
     const { MunniDB } = await import('@/db/schema');
     const db = new MunniDB('munni_demo');
-    const before = (await db.accounts.get('demo_main'))!.balanceCents;
+    const before = (await shownBalance(db, 'demo_main'))!;
 
     fireEvent.click(screen.getByTestId('txform-adjustment'));
     await screen.findByTestId('txform-adjust-panel');
@@ -492,7 +493,7 @@ describe('TxFormSheet (demo identity)', () => {
       const row = (await db.transactions.toArray()).find((r) => r.merchant === 'Fix saldo');
       expect(row?.amountCents).toBe(5000 - before);
       expect(row?.catId).toBe('balanceAdjustment');
-      expect((await db.accounts.get('demo_main'))!.balanceCents).toBe(5000);
+      expect((await shownBalance(db, 'demo_main'))!).toBe(5000);
     }, { timeout: 5000 });
     db.close();
   }, 15_000);
@@ -501,7 +502,7 @@ describe('TxFormSheet (demo identity)', () => {
     await openForm();
     const { MunniDB } = await import('@/db/schema');
     const db = new MunniDB('munni_demo');
-    const before = (await db.accounts.get('demo_main'))!.balanceCents;
+    const before = (await shownBalance(db, 'demo_main'))!;
     expect(before).not.toBe(0);
 
     fireEvent.click(screen.getByTestId('txform-adjustment'));
@@ -518,7 +519,7 @@ describe('TxFormSheet (demo identity)', () => {
     await waitFor(async () => {
       const row = (await db.transactions.toArray()).find((r) => r.merchant === 'Leeg');
       expect(row?.amountCents).toBe(-before);
-      expect((await db.accounts.get('demo_main'))!.balanceCents).toBe(0);
+      expect((await shownBalance(db, 'demo_main'))!).toBe(0);
     }, { timeout: 5000 });
     db.close();
   }, 15_000);
@@ -527,7 +528,7 @@ describe('TxFormSheet (demo identity)', () => {
     await openForm();
     const { MunniDB } = await import('@/db/schema');
     const db = new MunniDB('munni_demo');
-    await db.accounts.update('demo_main', { balanceCents: -20_000 });
+    await setShownBalance(db, 'demo_main', -20_000);
 
     fireEvent.click(screen.getByTestId('txform-adjustment'));
     await screen.findByTestId('txform-adjust-panel');
@@ -541,7 +542,7 @@ describe('TxFormSheet (demo identity)', () => {
     await waitFor(async () => {
       const row = (await db.transactions.toArray()).find((r) => r.merchant === 'Kaart');
       expect(row?.amountCents).toBe(5000);
-      expect((await db.accounts.get('demo_main'))!.balanceCents).toBe(-15_000);
+      expect((await shownBalance(db, 'demo_main'))!).toBe(-15_000);
     }, { timeout: 5000 });
     db.close();
   }, 15_000);
@@ -562,7 +563,7 @@ describe('TxFormSheet (demo identity)', () => {
       accountId: 'demo_main', date: localToday(), currency: 'EUR', needsReview: 0 as const,
       amountCents: 2000, merchant: 'Old fix', catId: 'balanceAdjustment', adjustment: 1 as const,
     });
-    await db.accounts.update('demo_main', { balanceCents: 10_000 });
+    await setShownBalance(db, 'demo_main', 10_000);
     cleanup();
 
     renderApp('/transactions/fix408');
@@ -575,7 +576,7 @@ describe('TxFormSheet (demo identity)', () => {
     fireEvent.click(screen.getByTestId('txform-save'));
     await waitFor(async () => {
       expect((await db.transactions.get('fix408'))?.amountCents).toBe(7000);
-      expect((await db.accounts.get('demo_main'))!.balanceCents).toBe(15_000);
+      expect((await shownBalance(db, 'demo_main'))!).toBe(15_000);
     }, { timeout: 8000 });
     db.close();
   }, 30_000);

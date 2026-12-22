@@ -1,7 +1,6 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import type { AccountRow, TransactionRow } from '@/db/types';
-import { manualBalanceCents, openingMove } from '@/domain/manualBalance';
+import { openingMove } from '@/domain/manualBalance';
 import { isLiability } from '@/features/accounts/accountTypes';
 
 // a hand-kept account moves from its stored total to an opening once, as the server's ManualOpeningFold does: the same
@@ -23,11 +22,3 @@ export async function moveManualOpenings(store: StorageBackend, repo: Repo): Pro
   return moved;
 }
 
-type Rows = readonly Pick<TransactionRow, 'id' | 'accountId' | 'date' | 'amountCents' | 'deleted' | 'replacedBy' | 'loanCounted'>[];
-
-/** what a hand-kept account holds: its opening plus its own rows; one the move has not reached yet still shows its
- *  stored total. Any other account's balance is its source's */
-export function shownBalanceCents(account: Pick<AccountRow, 'id' | 'source' | 'balanceCents' | 'openingCents' | 'openingDate'>, rows: Rows): number {
-  if (account.source !== 'manual' || account.openingCents === undefined) return account.balanceCents;
-  return manualBalanceCents({ id: account.id, openingCents: account.openingCents, openingDate: account.openingDate }, rows);
-}

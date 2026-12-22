@@ -21,8 +21,10 @@ public static class ApiProtocol
     // v10: a receipt keeps the reader's answer per line, one for every space, asked a receipt at a time
     // v11 (#752): the app names its protocol on every request and the sync routes check it
     // v12 (#795): a disconnected shop connection stays as an ended record with its receipts
-    public const int Version = 12;
-    /// <summary>oldest client protocol this server still speaks — v12: a v11 client shows an ended shop connection as
-    /// connected and, where it still holds the sign-in, goes on importing after the person disconnected it</summary>
-    public const int MinClient = 12;
+    // v13 (#793): a hand-kept account's balance is its opening plus its own rows, never a stored total
+    public const int Version = 13;
+    /// <summary>oldest client protocol this server still speaks — v13: a v12
+    /// client moves a hand-kept account's stored total, which nothing reads any
+    /// more, and shows that total instead of the opening plus the rows</summary>
+    public const int MinClient = 13;
 }

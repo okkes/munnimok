@@ -8,6 +8,7 @@ import { MunniDB } from '@/db/schema';
 import { DEMO_SPACE_ID } from '@/db/seed';
 import { HlcClock } from '@/sync/hlc';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
+import { setShownBalance } from '@/test/balances';
 
 async function createGoal(name: string, target: string) {
   fireEvent.click(await screen.findByTestId('goals-add'));
@@ -135,7 +136,7 @@ describe('Goals (demo identity)', () => {
     await fund('goaldetail-fund', '8000', /€8[.,]000[.,]00/);
     const { MunniDB } = await import('@/db/schema');
     const db = new MunniDB('munni_demo');
-    await db.accounts.update('demo_save', { balanceCents: 500_000 });
+    await setShownBalance(db, 'demo_save', 500_000);
     db.close();
 
     cleanup();
@@ -153,7 +154,7 @@ describe('Goals (demo identity)', () => {
     await fund('goaldetail-fund', '8000', /€8[.,]000[.,]00/);
     const { MunniDB } = await import('@/db/schema');
     const db = new MunniDB('munni_demo');
-    await db.accounts.update('demo_save', { balanceCents: 200_000 });
+    await setShownBalance(db, 'demo_save', 200_000);
     db.close();
 
     cleanup();

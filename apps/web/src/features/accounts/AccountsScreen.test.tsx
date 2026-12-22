@@ -1150,7 +1150,8 @@ describe('AccountsScreen (demo identity)', () => {
     });
     db.close();
 
-    // a rate that was cleared comes back as an empty field, not as the word for nothing
+    // a rate that was cleared comes back as an empty field, not as the word for nothing (once the list holds the save)
+    await waitFor(() => expect(screen.getByTestId('account-row-slip-loan').textContent).toMatch(/4[.,]400/), { timeout: 5000 });
     fireEvent.click(await screen.findByTestId('account-row-slip-loan'));
     expect(((await screen.findByTestId('acctedit-apr')) as HTMLInputElement).value).toBe('');
   }, 20_000);

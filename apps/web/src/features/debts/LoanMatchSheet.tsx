@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
+import { withManualBalance } from '@/db/joined';
 import { useSpaceHistoryTransactions, useTxTransform } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import { countsTowardLoan } from '@/application/loanBalance';
@@ -284,7 +285,14 @@ export function LoanMatchSheet({ accountId, onClose }: Readonly<{ accountId: str
   const { store } = useData();
   const transform = useTxTransform();
   const txs = useSpaceHistoryTransactions();
-  const account = useQuery(store, async () => (accountId ? store.get('account', accountId) : undefined), [accountId]);
+  const account = useQuery(
+    store,
+    async () => {
+      const row = accountId ? await store.get('account', accountId) : undefined;
+      return row ? withManualBalance(store, row) : undefined;
+    },
+    [accountId],
+  );
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [counted, setCounted] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);

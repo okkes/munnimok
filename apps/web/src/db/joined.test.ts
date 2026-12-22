@@ -285,6 +285,22 @@ describe('feature B join layer', () => {
     expect(await visibleTransactions(store, OTHER_SPACE)).toEqual([]);
   });
 
+  it('a hand-kept account shows its opening plus its own rows, whatever total is stored; one not moved yet its stored total', async () => {
+    const base = { type: 'savings', source: 'manual', currency: 'EUR' } as const;
+    await repo.upsert('account', SPACE, 'pot', { ...base, name: 'Pot', balanceCents: 999_999, openingCents: 10_000, openingDate: '2026-06-01' });
+    await repo.upsert('account', SPACE, 'jar', { ...base, name: 'Jar', balanceCents: 4_200 });
+    const row = { currency: 'EUR', merchant: 'Move' };
+    await repo.upsert('transaction', SPACE, 'in1', { ...row, accountId: 'pot', date: '2026-06-01', amountCents: 2_500 });
+    await repo.upsert('transaction', SPACE, 'old1', { ...row, accountId: 'pot', date: '2026-05-31', amountCents: 7_000 });
+    await repo.upsert('transaction', SPACE, 'jar1', { ...row, accountId: 'jar', date: '2026-06-02', amountCents: 300 });
+    const store = new DexieBackend(db);
+
+    const accounts = await visibleAccounts(store, SPACE);
+    expect(accounts.find((a) => a.id === 'pot')?.balanceCents).toBe(12_500);
+    expect(accounts.find((a) => a.id === 'jar')?.balanceCents).toBe(4_200);
+    expect((await asSpaceAccount(store, SPACE, await store.get('account', 'pot')))?.balanceCents).toBe(12_500);
+  });
+
   it('#239: a space-level display name wins in its space and NOWHERE else', async () => {
     await seedFeed();
     await repo.upsert('accountLink', SPACE, accountLinkId(SPACE, FEED), { displayName: 'Our groceries card' });
