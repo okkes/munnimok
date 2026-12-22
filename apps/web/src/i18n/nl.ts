@@ -1991,6 +1991,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'recurring.ends': 'stopt {date}',
   'recurring.add': 'Nieuwe terugkerende kosten',
   'recurring.edit': 'Terugkerende kosten bewerken',
+  'recurring.refileFailed': 'De kosten zijn bewaard, maar de betalingen konden niet naar de nieuwe categorie. Bewaar opnieuw om het nog eens te proberen.',
   'recurring.name': 'Naam (bijv. Netflix, Huur)',
   'recurring.kindFixed': 'Vaste last',
   'recurring.kindSub': 'Abonnement',

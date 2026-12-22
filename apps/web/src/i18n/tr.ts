@@ -1991,6 +1991,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'recurring.ends': 'bitiş {date}',
   'recurring.add': 'Yeni düzenli ödeme',
   'recurring.edit': 'Düzenli ödemeyi düzenle',
+  'recurring.refileFailed': 'Ödeme kaydedildi, ancak ödemeleri yeni kategoriye taşınamadı. Tekrar denemek için yeniden kaydet.',
   'recurring.name': 'Ad (örn. Netflix, Kira)',
   'recurring.kindFixed': 'Sabit gider',
   'recurring.kindSub': 'Abonelik',

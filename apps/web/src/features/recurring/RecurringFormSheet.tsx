@@ -18,6 +18,8 @@ import { LoanFace } from '@/features/home/UpcomingScreen';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import type { RecurringSuggestion } from '@/domain/detectRecurring';
 import type { RecurringEvery, RecurringKind, RecurringRow } from '@/db/types';
+import type { StorageBackend } from '@/db/backend';
+import type { Repo } from '@/db/repo';
 import { BrandIconPicker } from './BrandIconPicker';
 import { KIND_ICON, RECURRING_ICONS, ownIcon } from './RecurringVisual';
 import { useSingleFlight } from '@/lib/useSingleFlight';
@@ -139,6 +141,23 @@ const formDirty = (form: FormState | null, baseline: string): boolean =>
 
 const seedKeyOf = (initial: FormState | null): string | null => (initial === null ? null : (initial.id ?? 'new'));
 
+/** the recurring owns its payments' category and counterparty: a change re-files them. False when that failed; the
+ *  failure is reported, and the cost itself is saved either way */
+async function refileIfMoved(
+  deps: { store: StorageBackend; repo: Repo; spaceId: string },
+  form: FormState,
+  initial: { catId?: string; linkedAccountId?: string },
+): Promise<boolean> {
+  if (!form.id || (form.catId === initial.catId && form.linkedAccountId === initial.linkedAccountId)) return true;
+  return propagateRecurringCategory(deps.store, deps.repo, deps.spaceId, form.id, form.catId, form.linkedAccountId || undefined).then(
+    () => true,
+    (err: unknown) => {
+      reportError('recurring-refile', err);
+      return false;
+    },
+  );
+}
+
 function recformRings(attempted: boolean, form: FormState | null) {
   if (!attempted || form === null) return { nameBad: false, amountBad: false, dateBad: false };
   return { nameBad: !form.name.trim(), amountBad: amountMissing(form), dateBad: !form.firstDue };
@@ -217,6 +236,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
   const [dueDayText, setDueDayText] = useState('1');
   const [everyNText, setEveryNText] = useState('1');
   const [attempted, setAttempted] = useState(false);
+  const [refileFailed, setRefileFailed] = useState(false);
 
   // seed on open or when the RECORD changes, never on object identity: callers rebuild `initial` per render and
   // the native SQL backend re-emits fresh objects every sync, which overwrote mid-typing edits
@@ -232,6 +252,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
     setEveryNText(String(initial?.everyN ?? 1));
     setConfirmDelete(false);
     setAttempted(false);
+    setRefileFailed(false);
     baselineRef.current = JSON.stringify(initial);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seedKey]);
@@ -267,12 +288,10 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
       linkedAccountId: form.linkedAccountId ?? '', // #274 — same clear rule
     });
     // the recurring OWNS its transactions' category: a change re-files every linked tx; #274: a changed counterparty rides along
-    if (form.id && (form.catId !== initialCatIdRef.current || form.linkedAccountId !== initialLinkRef.current)) {
-      // the cost itself is saved: a re-filing that failed is reported, and the next change of the cost files them again
-      await propagateRecurringCategory(store, repo, spaceId, form.id, form.catId, form.linkedAccountId || undefined).catch(
-        (err: unknown) => reportError('recurring-refile', err),
-      );
-    }
+    const refiled = await refileIfMoved({ store, repo, spaceId }, form, { catId: initialCatIdRef.current, linkedAccountId: initialLinkRef.current });
+    // the cost is saved but its payments are not: the sheet stays, says so, and Save tries them again
+    setRefileFailed(!refiled);
+    if (!refiled) return;
     onSaved?.(savedId);
     onClose();
     // an accepted suggestion owns its past payments at once: hosts with an occurrence review (#257) take over, others reconcile
@@ -521,6 +540,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
             )}
 
             <FormBlockerNote show={attempted && blockerKey !== null} text={blockerKey ? t(blockerKey) : ''} testId="recform-save-blocker" />
+            <FormBlockerNote show={refileFailed} text={t('recurring.refileFailed')} testId="recform-refile-failed" />
             <Button
               data-testid="recform-save"
               onClick={() => {

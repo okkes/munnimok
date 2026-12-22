@@ -1989,6 +1989,7 @@ export const en = {
   'recurring.ends': 'ends {date}',
   'recurring.add': 'New recurring cost',
   'recurring.edit': 'Edit recurring cost',
+  'recurring.refileFailed': 'The cost is saved, but its payments could not be moved to the new category. Save again to try once more.',
   'recurring.name': 'Name (e.g. Netflix, Rent)',
   'recurring.kindFixed': 'Fixed cost',
   'recurring.kindSub': 'Subscription',

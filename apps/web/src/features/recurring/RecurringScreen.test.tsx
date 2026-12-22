@@ -22,6 +22,11 @@ import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 
+vi.mock('@/application/recurring', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/application/recurring')>();
+  return { ...real, propagateRecurringCategory: vi.fn(real.propagateRecurringCategory) };
+});
+
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const monthsAgo = (n: number, day = 7) => {
   const now = new Date();
@@ -513,6 +518,32 @@ describe('RecurringScreen editing (demo identity)', () => {
     indexedDB.deleteDatabase('munni_demo');
     clearRecurringView(); // #168 r5: the tab memory outlives renderApp by design
   });
+
+  it('a cost whose payments could not take its new category stays open and says so; Save tries them again', async () => {
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+    fireEvent.click(screen.getByTestId('recurring-add'));
+    fireEvent.change(await screen.findByTestId('recform-name'), { target: { value: 'Gym' } });
+    fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: '25' } });
+    fireEvent.click(screen.getByTestId('recform-save'));
+    const row = await screen.findByText('Gym', {}, { timeout: 5000 });
+
+    fireEvent.click(row.closest('button')!);
+    fireEvent.click(await screen.findByTestId('recdetail-edit'));
+    fireEvent.click(await screen.findByTestId('recform-cat'));
+    fireEvent.click(await screen.findByTestId('catpicker-savingDeposit'));
+    await waitFor(() => expect(screen.getByTestId('recform-counter')).toBeTruthy());
+    const refile = vi.mocked(propagateRecurringCategory);
+    refile.mockClear();
+    refile.mockRejectedValueOnce(new Error('store busy'));
+    fireEvent.click(screen.getByTestId('recform-save'));
+
+    const note = await screen.findByTestId('recform-refile-failed', {}, { timeout: 5000 });
+    expect(note.textContent).toContain('could not be moved');
+    fireEvent.click(screen.getByTestId('recform-save'));
+    await waitFor(() => expect(screen.queryByTestId('recform-save')).toBeNull(), { timeout: 5000 });
+    expect(refile).toHaveBeenCalledTimes(2);
+  }, 15_000);
 
   it('year view multiplies, editing toggles active, delete needs a second tap', async () => {
     renderApp('/recurring');
