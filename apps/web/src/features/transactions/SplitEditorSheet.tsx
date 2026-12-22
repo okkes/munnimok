@@ -6,7 +6,8 @@ import { centsToInput, evalAmountCents, fmtCents, parseCents, parsePct } from '@
 import { nextAmountEntry } from '@/lib/amountRegister';
 import type { AmountEntryMode } from '@/lib/amountRegister';
 import { txTitle } from '@/lib/text';
-import { balanceTargetIndex, pctRemainder, resolveSplitsFor, splitRemainderCents, splitsArePct, validatePctSplits, validateSplits } from '@/domain/splits';
+import { balanceTargetIndex, pctRemainder, splitRemainderCents, splitsArePct, validatePctSplits, validateSplits } from '@/domain/splits';
+import { resolvePctParts } from '@/domain/txSlices';
 import { REIMBURSED_ID, UNCATEGORIZED_ID } from '@/domain/categories';
 import type { TxSplit, TxType } from '@/db/types';
 import { Button } from '@/ui/Button';
@@ -52,6 +53,8 @@ interface Row {
   transferPeerId?: string;
   eventId?: string;
   extraCats: EntryDraft[];
+  /** percent mode: the part's whole spread of categories; its amounts are weights, shared out over what the part comes to */
+  pctSpread?: NonNullable<TxSplit['cats']>;
 }
 
 let rowCounter = 0;
@@ -240,7 +243,8 @@ export function SplitEditorSheet({
             linkedAccountId: s.linkedAccountId,
             transferPeerId: s.transferPeerId,
             eventId: s.eventId,
-            extraCats: (spread?.slice(1) ?? []).map((c) => ({ key: newKey(), catId: c.catId, amount: centsToInput(c.amountCents) })),
+            extraCats: pctMode ? [] : (spread?.slice(1) ?? []).map((c) => ({ key: newKey(), catId: c.catId, amount: centsToInput(c.amountCents) })),
+            pctSpread: pctMode && spread && spread.length > 1 ? spread : undefined,
           });
         }),
       );
@@ -263,7 +267,7 @@ export function SplitEditorSheet({
   };
   const splits: TxSplit[] =
     mode === 'pct'
-      ? rows.map((r) => ({ catId: r.catId, amountCents: 0, pct: parsePct(r.amount), ...partFields(r) }))
+      ? rows.map((r) => ({ catId: r.catId, amountCents: 0, pct: parsePct(r.amount), ...partFields(r), ...(r.pctSpread ? { cats: r.pctSpread } : {}) }))
       : rows.map((r) => rowToSplit(r));
   const remainder = mode === 'pct' ? pctRemainder(splits) : splitRemainderCents(referenceCents, splits);
   const error = sheetError({ mode, referenceCents, splits });
@@ -277,17 +281,27 @@ export function SplitEditorSheet({
     if (next === 'pct') {
       setRows((r) =>
         r.map((row) => {
-          const cents = parseCents(row.amount) ?? 0;
-          return { ...row, amount: abs > 0 ? toPctText(Math.round((cents / abs) * 100)) : '0' };
+          // the part as a whole: its spread rides along as weights and is shared out again when the amounts come back
+          const part = rowToSplit(row);
+          const pctSpread = part.cats && part.cats.length > 1 ? part.cats : undefined;
+          return { ...row, amount: abs > 0 ? toPctText(Math.round((part.amountCents / abs) * 100)) : '0', extraCats: [], pctSpread };
         }),
       );
     } else {
       // pct to euros must land exactly on the total: rounding each row alone left a ±1 cent remainder;
       // resolveSplitsFor is the partition save stores
       setRows((r) => {
-        const pctSplits = r.map((row) => ({ catId: row.catId, amountCents: 0, pct: parsePct(row.amount) }));
-        const resolved = resolveSplitsFor(abs, pctSplits);
-        return r.map((row, i) => ({ ...row, amount: centsToInput(Math.abs(resolved[i]?.amountCents ?? 0)) }));
+        const pctSplits = r.map((row) => ({ catId: row.catId, amountCents: 0, pct: parsePct(row.amount), ...(row.pctSpread ? { cats: row.pctSpread } : {}) }));
+        const resolved = resolvePctParts(abs, pctSplits);
+        return r.map((row, i) => {
+          const [main, ...rest] = resolved[i]?.cats ?? [{ catId: row.catId, amountCents: Math.abs(resolved[i]?.amountCents ?? 0) }];
+          return {
+            ...row,
+            amount: centsToInput(main.amountCents),
+            extraCats: rest.map((c) => ({ key: newKey(), catId: c.catId, amount: centsToInput(c.amountCents) })),
+            pctSpread: undefined,
+          };
+        });
       });
     }
   };
@@ -301,7 +315,7 @@ export function SplitEditorSheet({
     }
     // pct splits keep percentages AND a materialized partition for every reader; needsReview stays untouched so a
     // mid-review save keeps the card on screen; parts get a stable id at save (mint engine, per-part events, device convergence)
-    const stored = (mode === 'pct' ? resolveSplitsFor(referenceCents, splits) : splits).map((s) => ({
+    const stored = (mode === 'pct' ? resolvePctParts(referenceCents, splits) : splits).map((s) => ({
       ...s,
       id: s.id ?? repo.newId(),
     }));

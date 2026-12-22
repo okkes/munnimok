@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { hasSliceOfType, resizeSplits, scaleSplitsTo, txSliceViews } from './txSlices';
+import { hasSliceOfType, resizeSplits, resolvePctParts, scaleSplitsTo, txSliceViews } from './txSlices';
+import { resolveSplitsFor } from './splits';
 import type { TransactionRow, TxSplit } from '@/db/types';
 
 const row = (over: Partial<TransactionRow>): Parameters<typeof txSliceViews>[0] =>
@@ -148,6 +149,45 @@ describe('txSliceViews (typed-splits v2 canonical fan-out)', () => {
     expect(hasSliceOfType(split, 'debtPayment')).toBe(true);
     expect(hasSliceOfType(split, 'saving')).toBe(false);
     expect(hasSliceOfType(row({}), 'expense')).toBe(true);
+  });
+});
+
+describe('resolvePctParts: percent parts turned into amounts, each with its own spread', () => {
+  const spread = (a: number, b: number) => [{ catId: 'groceries', amountCents: a }, { catId: 'household', amountCents: b }];
+  const parts = (cats?: TxSplit['cats']): TxSplit[] => [
+    { id: 'p1', catId: 'groceries', amountCents: 0, pct: 60, ...(cats ? { cats } : {}) },
+    { id: 'p2', catId: 'restaurants', amountCents: 0, pct: 40, label: 'Lunch' },
+  ];
+
+  it('a part without a spread comes out as the plain percent rule gives it, for every amount', () => {
+    for (const amount of [0, 1, -1, 99, 100, -10_000, 12_345, 9_999_999_999_99]) {
+      expect(resolvePctParts(amount, parts())).toEqual(resolveSplitsFor(amount, parts()));
+    }
+  });
+
+  it('a spread that fits its part is kept as it is', () => {
+    const [first, second] = resolvePctParts(-10_000, parts(spread(4000, 2000)));
+    expect(first).toMatchObject({ id: 'p1', amountCents: 6000, pct: 60, catId: 'groceries', cats: spread(4000, 2000) });
+    expect(second).toEqual({ id: 'p2', catId: 'restaurants', amountCents: 4000, pct: 40, label: 'Lunch' });
+  });
+
+  it('a spread is shared out again over what the part comes to, to the cent, and the larger side names the part', () => {
+    // 60 % of 100.01 comes to 60.01: the odd cent goes to the side with the larger claim on it
+    const [odd] = resolvePctParts(10_001, parts(spread(4000, 2000)));
+    expect(odd.amountCents).toBe(6001);
+    expect(odd.cats).toEqual(spread(4001, 2000));
+
+    const [flipped] = resolvePctParts(10_000, parts(spread(1000, 5000)));
+    expect(flipped.catId).toBe('household');
+    expect(flipped.cats!.reduce((sum, c) => sum + c.amountCents, 0)).toBe(6000);
+
+    const [large] = resolvePctParts(9_999_999_999_99, parts(spread(1, 2)));
+    expect(large.cats!.reduce((sum, c) => sum + c.amountCents, 0)).toBe(large.amountCents);
+  });
+
+  it('a part that comes to nothing, or a spread of nothing, holds no spread', () => {
+    expect(resolvePctParts(0, parts(spread(4000, 2000)))[0].cats).toBeUndefined();
+    expect(resolvePctParts(10_000, parts(spread(0, 0)))[0]).toEqual({ id: 'p1', catId: 'groceries', amountCents: 6000, pct: 60 });
   });
 });
 

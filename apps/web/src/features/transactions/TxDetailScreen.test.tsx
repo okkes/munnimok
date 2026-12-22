@@ -1504,6 +1504,47 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
     db.close();
   }, 15_000);
 
+  it('a percent split saved again keeps a part’s own spread of categories', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-pctspread'), { trackOutbox: false });
+    const spread = [{ catId: 'groceries', amountCents: 4000 }, { catId: 'restaurants', amountCents: 2000 }];
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'pct413', {
+      accountId: 'demo_main', date: '2020-04-03', amountCents: -10_000, currency: 'EUR', merchant: 'Market hall', catId: 'groceries', needsReview: 0,
+      splits: [
+        { id: 'p1', catId: 'groceries', amountCents: 6000, pct: 60, cats: spread },
+        { id: 'p2', catId: 'clothing', amountCents: 4000, pct: 40 },
+      ],
+    });
+    cleanup();
+
+    renderApp('/transactions/pct413');
+    fireEvent.click(await screen.findByTestId('tx-detail-manage-splits'));
+    await waitFor(() => expect((screen.getByTestId('split-amount-0') as HTMLInputElement).value).toBe('60'));
+    fireEvent.change(screen.getByTestId('split-label-1'), { target: { value: 'Shirt' } });
+    fireEvent.click(screen.getByTestId('split-save'));
+    fireEvent.click(await screen.findByTestId('split-apply'));
+    await waitFor(async () => expect((await db.transactions.get('pct413'))?.splits?.[1]?.label).toBe('Shirt'), { timeout: 5000 });
+    expect((await db.transactions.get('pct413'))?.splits?.[0]).toMatchObject({ id: 'p1', amountCents: 6000, pct: 60, cats: spread });
+
+    // to amounts and back to percent: the spread rides along both ways
+    fireEvent.click(await screen.findByTestId('tx-detail-manage-splits'));
+    await waitFor(() => expect((screen.getByTestId('split-amount-0') as HTMLInputElement).value).toBe('60'));
+    fireEvent.click(screen.getByTestId('split-mode-amount'));
+    expect((screen.getByTestId('split-amount-0') as HTMLInputElement).value).toBe('40,00');
+    // 40,00 with the 20,00 beside it and the other part's 40,00: nothing is left over
+    expect(screen.queryByTestId('split-remainder')).toBeNull();
+    fireEvent.click(screen.getByTestId('split-mode-pct'));
+    expect((screen.getByTestId('split-amount-0') as HTMLInputElement).value).toBe('60');
+    fireEvent.change(screen.getByTestId('split-label-1'), { target: { value: 'Shirts' } });
+    fireEvent.click(screen.getByTestId('split-save'));
+    fireEvent.click(await screen.findByTestId('split-apply'));
+    await waitFor(async () => expect((await db.transactions.get('pct413'))?.splits?.[1]?.label).toBe('Shirts'), { timeout: 5000 });
+    expect((await db.transactions.get('pct413'))?.splits?.[0]).toMatchObject({ amountCents: 6000, pct: 60, cats: spread });
+    db.close();
+  }, 30_000);
+
   it('percentage mode balances to 100 and stores materialized euro amounts', async () => {
     renderApp('/transactions/dm6');
     await screen.findByTestId('screen-tx-detail');

@@ -1,5 +1,6 @@
 import type { TxSplit, TxType, TxView } from '@/db/types';
 import { REIMBURSED_ID } from './categories';
+import { resolveSplitsFor } from './splits';
 
 // every category/type/event aggregate walks a row's parts through this: a split row is only its parts (R4),
 // amounts come out signed
@@ -145,6 +146,20 @@ export function resizeSplits(source: readonly TxSplit[] | undefined, targetAbsCe
     if (amountCents === undefined) return s;
     const cats = s.cats?.length ? scaleCatsTo(s.cats, amountCents) : undefined;
     return { ...s, amountCents, ...(cats ? { cats } : {}) };
+  });
+}
+
+/** Percent parts turned into amounts, like resolveSplitsFor, where a part keeps its own spread of categories: shared
+ *  out again over what the part comes to, the largest side naming the part. Without this a part saved in percent
+ *  fell back to one category for its whole amount. */
+export function resolvePctParts(amountCents: number, parts: readonly TxSplit[]): TxSplit[] {
+  return resolveSplitsFor(amountCents, parts).map((part) => {
+    if (!part.cats) return part;
+    const { cats: weights, ...plain } = part;
+    const cats = weights.length > 1 ? scaleCatsTo(weights, plain.amountCents) : undefined;
+    if (!cats || plain.amountCents <= 0) return plain;
+    const main = cats.reduce((best, c) => (c.amountCents > best.amountCents ? c : best), cats[0]);
+    return { ...plain, catId: main.catId, cats };
   });
 }
 
