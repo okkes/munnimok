@@ -129,7 +129,8 @@ public sealed class EfLeasedJobQueue(
 
         var paused = await PausedProvidersAsync(ct);
 
-        // own machine is read off the agent's row, not capabilities.Class, which a heartbeat could set to byo.
+        // own machine needs both: an owner scope (the agent serves only who enrolled it) and a row that says byo. The row's
+        // class is the agent's own word, written by its heartbeat, so the owner scope is the guard and the class a narrowing.
         // the pooled fleet once leased DUO's DigiD login (Logius scores those sign-ins, on the citizen)
         // an owner named in FleetSubjects asks with no owner scope = serves everybody, not somebody's own machine
         var ownMachine = ownerSubject is not null
