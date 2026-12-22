@@ -3,6 +3,7 @@ using Connector.Kit.Errors;
 using Connector.Kit.Hosting.Data;
 using Connector.Kit.Hosting.Infrastructure;
 using Connector.Kit.Hosting.Tickets;
+using Connector.Kit.Jobs;
 using Connector.Kit.Manifests;
 using Connector.Kit.Security;
 using Connector.Kit.Sessions;
@@ -252,6 +253,10 @@ public sealed class SessionService(
 
         tickets.RevokeSession(session.Id);
 
+        // the session's runs end before anything is cleared: a result that lands after the purge finds its job over and
+        // keeps nothing, and one that landed first is cleared below
+        await EndRunsAsync(session.Id, ct);
+
         await db.Results.Where(r => r.SessionId == session.Id).ExecuteDeleteAsync(ct);
         await db.Jobs.Where(j => j.SessionId == session.Id)
             .ExecuteUpdateAsync(s => s
@@ -269,6 +274,26 @@ public sealed class SessionService(
         session.PendingCredentialBundle = null;
 
         await TransitionOrTerminateAsync(session, SessionState.Disabled, ct);
+    }
+
+    private async Task EndRunsAsync(string sessionId, CancellationToken ct)
+    {
+        var running = db.Jobs.Where(j => j.SessionId == sessionId
+                                          && (j.State == JobState.Queued || j.State == JobState.Leased
+                                              || j.State == JobState.Running || j.State == JobState.AwaitingInput));
+        var ids = await running.Select(j => j.Id).ToListAsync(ct);
+        if (ids.Count == 0) return;
+
+        var now = time.GetUtcNow();
+        await running.ExecuteUpdateAsync(s => s
+            .SetProperty(j => j.State, JobState.Failed)
+            .SetProperty(j => j.ErrorCode, ErrorCode.InvalidRequest)
+            .SetProperty(j => j.ErrorDetail, "the connection was removed")
+            .SetProperty(j => j.LeaseOwner, (string?)null)
+            .SetProperty(j => j.LeaseExpiresAt, (DateTimeOffset?)null)
+            .SetProperty(j => j.UpdatedAt, now), ct);
+
+        foreach (var id in ids) signals.Signal(ConnectorSignals.Job(id));
     }
 
     public int TtlSecondsFor(ProviderManifest manifest, DeviceClass deviceClass)

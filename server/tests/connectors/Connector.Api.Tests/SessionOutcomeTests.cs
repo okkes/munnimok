@@ -196,7 +196,7 @@ public sealed class SessionOutcomeTests(ShopApiFactory factory)
     [Fact]
     public async Task A_result_that_lands_after_a_cancel_leaves_the_cancelled_sign_in_cancelled()
     {
-        var (sessionId, jobId, agentId) = await LeasedLoginAsync("cancel-first");
+        var (sessionId, jobId, agentId) = await LeasedLoginAsync(Flows.NewSubject("cancel-first"));
 
         // the result's request holds the job and the session as they stood when it came in
         using var result = factory.Services.CreateScope();
@@ -223,7 +223,7 @@ public sealed class SessionOutcomeTests(ShopApiFactory factory)
     [Fact]
     public async Task A_cancel_that_lands_after_the_result_leaves_the_finished_sign_in_finished()
     {
-        var (sessionId, jobId, agentId) = await LeasedLoginAsync("result-first");
+        var (sessionId, jobId, agentId) = await LeasedLoginAsync(Flows.NewSubject("result-first"));
 
         using var cancel = factory.Services.CreateScope();
         var held = cancel.ServiceProvider.GetRequiredService<ConnectorDbContext>();
@@ -247,9 +247,34 @@ public sealed class SessionOutcomeTests(ShopApiFactory factory)
     }
 
     [Fact]
+    public async Task A_disconnect_ends_the_running_sign_in_and_its_late_result_keeps_nothing()
+    {
+        var subject = Flows.NewSubject("gone");
+        var (sessionId, jobId, agentId) = await LeasedLoginAsync(subject);
+
+        using (var http = factory.CreateAuthorizedClient())
+        {
+            http.ActAs(subject);
+            using var disconnect = await http.DeleteAsync($"/v1/{PooledStoreAdapter.ProviderId}/sessions/{sessionId}");
+            Assert.Equal(HttpStatusCode.OK, disconnect.StatusCode);
+        }
+
+        Assert.Equal(JobState.Failed, Db.Read(factory, db => db.Jobs.Single(j => j.Id == jobId).State));
+
+        using var result = factory.Services.CreateScope();
+        await Assert.ThrowsAsync<ConnectorException>(() => result.ServiceProvider.GetRequiredService<JobOutcomeService>().SucceedAsync(
+            jobId, agentId, new JobResultRequest { SessionMaterial = new SessionMaterial { AccessToken = "token" } }, CancellationToken.None));
+
+        var session = Db.Read(factory, db => db.Sessions.Single(s => s.Id == sessionId));
+        Assert.True(SessionStateMachine.IsTerminal(session.State), $"the disconnected session reads {session.State}");
+        Assert.Null(session.PendingBundle);
+        Assert.Equal(0, Db.StagedRows(factory, sessionId));
+    }
+
+    [Fact]
     public async Task A_second_answer_to_one_question_keeps_the_first()
     {
-        var (_, jobId, _) = await LeasedLoginAsync("two-answers");
+        var (_, jobId, _) = await LeasedLoginAsync(Flows.NewSubject("two-answers"));
         ChallengeRow challenge;
         using (var agent = factory.Services.CreateScope())
         {
@@ -279,10 +304,9 @@ public sealed class SessionOutcomeTests(ShopApiFactory factory)
     }
 
     // a sign-in whose job a fleet agent holds
-    private async Task<(string SessionId, string JobId, string AgentId)> LeasedLoginAsync(string label)
+    private async Task<(string SessionId, string JobId, string AgentId)> LeasedLoginAsync(string subject)
     {
         using var http = factory.CreateAuthorizedClient();
-        var subject = Flows.NewSubject(label);
         http.ActAs(subject);
         using var request = Wire.Post($"/v1/{PooledStoreAdapter.ProviderId}/login", new
         {
