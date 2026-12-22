@@ -72,20 +72,22 @@ internal static partial class AmazonMoney
         || text.Contains('−', StringComparison.Ordinal)     // minus sign
         || (text.Contains('(', StringComparison.Ordinal) && text.Contains(')', StringComparison.Ordinal));
 
-    // judged from the token and the char just before it, never the whole line: "Btw-bedrag" would read as a credit
+    // judged from the token and the char just before it, never the whole line: "Btw-bedrag" would read as a credit.
+    // A minus must touch the digits or the currency sign: "Verzendkosten - EUR 4,99" is a label, a dash and a charge
     private static bool IsNegativeAt(string text, Match match)
     {
-        if (IsNegative(match.Value)) return true;
+        if (MinusOnDigits.IsMatch(match.Value)) return true;
+        if (match.Index > 0 && text[match.Index - 1] is '-' or '−') return true;
 
         var i = match.Index - 1;
         while (i >= 0 && char.IsWhiteSpace(text[i])) i--;
 
-        if (i < 0) return false;
-        if (text[i] is '-' or '−') return true;
-
         var after = text.AsSpan(match.Index + match.Length).TrimStart();
-        return text[i] == '(' && after.Length > 0 && after[0] == ')';
+        return i >= 0 && text[i] == '(' && after.Length > 0 && after[0] == ')';
     }
+
+    [GeneratedRegex(@"[-−][0-9]")]
+    private static partial Regex MinusOnDigits { get; }
 
     // refuses tokens outside CurrencyTokens so a non-euro order is never recorded as euros; a symbol never names a currency
     private static string StripCurrency(string text, string field, AmazonOptions options)

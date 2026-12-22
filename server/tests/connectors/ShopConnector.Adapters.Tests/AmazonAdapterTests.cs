@@ -181,6 +181,23 @@ public sealed class AmazonAdapterTests
         Assert.Equal("Actie-korting", discount.Label);
     }
 
+    // a dash standing apart between label and amount separates them; only a minus touching the amount makes a credit
+    [Theory]
+    [InlineData("Verzendkosten - EUR 4,99", 499)]
+    [InlineData("Verzendkosten – € 4,99", 499)]
+    [InlineData("Verzendkosten -EUR 4,99", -499)]
+    [InlineData("Verzendkosten EUR -4,99", -499)]
+    [InlineData("Verzendkosten (€ 4,99)", -499)]
+    public void A_dash_between_label_and_amount_is_a_separator_and_not_a_minus(string row, long expected)
+    {
+        var (label, amount) = AmazonMoney.Row(row, MoneyUnit.MajorString, "EUR", "t", Options);
+
+        Assert.Equal(expected, amount?.Value);
+        Assert.Equal("Verzendkosten", label.TrimEnd('–', ' ', '('));
+        Assert.Equal(-499, AmazonMoney.Find("-€ 4,99", MoneyUnit.MajorString, "EUR", "t", Options)?.Value);
+        Assert.Equal(499, AmazonMoney.Find("tot - € 4,99", MoneyUnit.MajorString, "EUR", "t", Options)?.Value);
+    }
+
     [Fact]
     public void A_dutch_month_name_is_read_and_carries_a_real_amsterdam_offset()
     {
