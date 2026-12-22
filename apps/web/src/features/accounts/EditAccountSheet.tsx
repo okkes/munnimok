@@ -25,7 +25,7 @@ import { Chip } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { sourceKeyFor, sourceParamsFor } from './AttachSheet';
 import { AccountTypeRow } from './AccountTypeRow';
-import { isLiability, manualBalanceDate, typeDef } from './accountTypes';
+import { isLiability, manualBalanceDate, statedBalance, typeDef } from './accountTypes';
 import { isCustomCadence, LoanCadenceControl, offersNoPlan, parsedDueDay } from './LoanCadenceControl';
 import { DecimalInput } from '@/ui/DecimalInput';
 
@@ -50,7 +50,7 @@ function paymentPlanChanges(plan: { whenever: boolean; payment: string; every: R
 const balanceDelta = (account: AccountRow, balance: string, negative: boolean): number | null => {
   const cents = parseCents(balance || '');
   if (cents === null) return null;
-  const signed = negative ? -Math.abs(cents) : Math.abs(cents);
+  const signed = statedBalance(cents, negative);
   return signed === account.balanceCents ? null : signed - account.balanceCents;
 };
 

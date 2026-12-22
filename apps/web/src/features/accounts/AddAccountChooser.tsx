@@ -15,7 +15,7 @@ import { isPristineLoan } from '@/application/loanBalance';
 import { CURRENCIES } from '@/domain/countries';
 import { centsToInput, evalAmountCents, parseCents, parseDecimal } from '@/lib/money';
 import type { AccountRow, AccountType, RecurringEvery } from '@/db/types';
-import { ACCOUNT_TYPES, isLiability, manualBalanceDate, typeDef } from './accountTypes';
+import { ACCOUNT_TYPES, isLiability, manualBalanceDate, statedBalance, typeDef } from './accountTypes';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { Chip } from '@/ui/primitives';
@@ -205,7 +205,7 @@ export function AddAccountChooser({
     const cents = newType === 'funding' ? 0 : parseCents(balance || '0');
     if (!newType || saveDisabled || cents === null) return;
     const id = repo.newId();
-    const balanceCents = negative ? -Math.abs(cents) : Math.abs(cents);
+    const balanceCents = statedBalance(cents, negative);
     const story: Partial<AccountRow> = isLiability(newType) ? liabilityFields() : {};
     void repo.upsert('account', spaceId, id, {
       name: name.trim(),

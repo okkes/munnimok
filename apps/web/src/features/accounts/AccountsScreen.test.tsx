@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CAMT_FIXTURE } from '@/test/camt-fixture';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
 import { etaSecondsLeft, newEtaState } from './StatementImportFlow';
+import { statedBalance } from './accountTypes';
 
 // a minimal real-shape PayPal export: columns are looked up by header name, so the short header parses
 const PAYPAL_CSV = [
@@ -887,6 +888,38 @@ describe('AccountsScreen (demo identity)', () => {
     fireEvent.click(screen.getByTestId('chooser-acctform-save'));
     await waitFor(() => expect(screen.getByText('Wallet')).toBeTruthy());
   }, 15_000);
+
+  it('a minus typed in the balance of a new account counts: an overdrawn account is not stored as money in the bank', async () => {
+    renderApp('/accounts');
+    await screen.findByTestId('accounts-space-head-demo_space');
+    fireEvent.click(screen.getByTestId('accounts-add'));
+    fireEvent.click(await screen.findByTestId('chooser-manual-door'));
+    fireEvent.click(await screen.findByTestId('space-accounts-add'));
+    fireEvent.click(await screen.findByTestId('chooser-manual'));
+    fireEvent.click(await screen.findByTestId('chooser-accttype-checking'));
+    fireEvent.change(screen.getByTestId('chooser-acctform-name'), { target: { value: 'Overdrawn 205' } });
+    fireEvent.change(screen.getByTestId('chooser-acctform-balance'), { target: { value: '-250' } });
+    fireEvent.click(screen.getByTestId('chooser-acctform-save'));
+    await waitFor(() => expect(screen.getByText('Overdrawn 205')).toBeTruthy());
+
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => {
+      expect((await db.accounts.filter((a) => a.name === 'Overdrawn 205').first())?.balanceCents).toBe(-25_000);
+    });
+    db.close();
+  }, 15_000);
+
+  it('the side of zero a form states: the switch, or a minus typed in the field', () => {
+    expect(statedBalance(25_000, false)).toBe(25_000);
+    expect(statedBalance(25_000, true)).toBe(-25_000);
+    expect(statedBalance(-25_000, false)).toBe(-25_000);
+    expect(statedBalance(-25_000, true)).toBe(-25_000);
+    expect(statedBalance(0, true)).toBe(0);
+    expect(statedBalance(0, false)).toBe(0);
+    expect(statedBalance(-1, false)).toBe(-1);
+    expect(statedBalance(9_999_999_999_99, true)).toBe(-9_999_999_999_99);
+  });
 
   it('a credit card account stores its balance as a liability, listed under its space', async () => {
     renderApp('/accounts');
