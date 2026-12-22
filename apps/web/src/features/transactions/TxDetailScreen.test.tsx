@@ -925,6 +925,61 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
     db.close();
   }, 25_000);
 
+  it('the per-sibling counter queue pairs each sibling with its pick or not at all', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('queue-half'), { trackOutbox: false });
+    await seedRepo.upsert('account', DEMO_SPACE_ID, 'qs1', {
+      name: 'Queue pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 10_000, openingCents: 10_000,
+    });
+    const shop = { accountId: 'demo_main', amountCents: -500, currency: 'EUR', merchant: 'Queue Shop', catId: 'uncategorized', needsReview: 0 as const };
+    const pot = { accountId: 'qs1', amountCents: 500, currency: 'EUR', catId: 'uncategorized', needsReview: 0 as const };
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'dt1', { ...shop, date: '2026-02-01' });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'dt2', { ...shop, date: '2026-02-02' });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'qc1', { ...pot, date: '2026-02-01', merchant: 'Pot in one' });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'qc2', { ...pot, date: '2026-02-02', merchant: 'Pot in two' });
+    seed.close();
+    cleanup();
+    renderApp('/transactions/dt1');
+    await screen.findByTestId('screen-tx-detail');
+    fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId('catpicker-savingDeposit'));
+    await screen.findByTestId('counter-accounts');
+    fireEvent.click(await screen.findByTestId('counter-pick-qs1'));
+    await screen.findByTestId('counter-fork');
+    fireEvent.click((await screen.findByTestId('counter-dup-qc1')).querySelector('button')!);
+    await waitFor(() => expect(screen.getAllByTestId('part-cats-editor').at(-1)!.getAttribute('data-counter')).toBe('qs1'));
+    fireEvent.click(screen.getByTestId('part-cat-save'));
+    fireEvent.click(await screen.findByTestId('tx-detail-bulk-apply'));
+    await screen.findByTestId('counter-queue-context');
+
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect((await db.transactions.get('dt1'))?.transferPeerId).toBe('qc1'), { timeout: 8000 });
+    const upsert = Repo.prototype.upsert;
+    let refused = 0;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      if (args[2] !== 'qc2') return upsert.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof upsert);
+    try {
+      fireEvent.click((await screen.findByTestId('counter-dup-qc2')).querySelector('button')!);
+      await waitFor(() => expect(refused).toBe(1), { timeout: 8000 });
+      // a write of its own takes its turn after the pairing's
+      await db.transaction('rw', db.transactions, async () => undefined);
+    } finally {
+      failing.mockRestore();
+    }
+    const sibling = await db.transactions.get('dt2');
+    expect(sibling?.transferPeerId ?? null).toBeNull();
+    expect(sibling?.linkedAccountId ?? null).toBeNull();
+    expect((await db.transactions.get('qc2'))?.transferPeerId ?? null).toBeNull();
+    db.close();
+  }, 25_000);
+
   it('#133 B: the fork can also CREATE the counterpart — the mint, as always', async () => {
     renderApp('/transactions/dm6');
     await screen.findByTestId('screen-tx-detail');

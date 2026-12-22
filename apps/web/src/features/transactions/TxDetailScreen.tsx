@@ -2209,18 +2209,18 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
 
   const resolveCounterBulk = async (item: SpaceTx, peerId: string | null) => {
     if (!counterBulk) return;
-    if (item.transferPeerId) void releasePeerLeg(store, repo, spaceId, item, allTxs);
-    await transform(
-      item,
-      {
-        catId: counterBulk.catId,
-        needsReview: 0,
-        linkedAccountId: counterBulk.accountId as never,
-        ...(peerId ? { transferPeerId: peerId } : {}),
-      },
-      null,
-    );
-    if (peerId) await pairWithExistingRow(store, repo, spaceId, item, peerId, allTxs);
+    const fields: TxTransformFields = {
+      catId: counterBulk.catId,
+      needsReview: 0,
+      linkedAccountId: counterBulk.accountId as never,
+      ...(peerId ? { transferPeerId: peerId } : {}),
+    };
+    // the sibling, the pair it lets go and the row it now pairs with: one set
+    await repo.atomic(async (set) => {
+      if (item.transferPeerId) await releasePeerLeg(set.store, set, spaceId, item, allTxs);
+      await writeTxTransform(set, item, fields);
+      if (peerId) await pairWithExistingRow(set.store, set, spaceId, item, peerId, allTxs);
+    });
     counterSettled.current.add(item.id);
   };
   const saveNotes = (notes: string) => {
@@ -2518,7 +2518,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
           queue={counterBulk.items}
           target={{ id: counterBulk.accountId, name: linkedAccount?.id === counterBulk.accountId ? linkedAccount.name : '' }}
           rows={allTxs ?? []}
-          onResolve={(item, peerId) => void resolveCounterBulk(item as SpaceTx, peerId)}
+          onResolve={(item, peerId) => void resolveCounterBulk(item as SpaceTx, peerId).catch((err: unknown) => reportError('tx-pair', err))}
           onDone={(resolved) => {
             if (resolved > 0) void logActivity(store, repo, spaceId, 'txCategory', `${txTitle(tx)} +${resolved}`);
             setCounterBulk(null);
