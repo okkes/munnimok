@@ -460,8 +460,8 @@ public sealed class EfLeasedJobQueue(
                 // a report without a count leaves the last count standing
                 .SetProperty(j => j.Found, j => report.Found ?? j.Found)
                 .SetProperty(j => j.StepsDoneJson,
-                    report.StepsDone.Count > 0 ? ConnectorJson.Serialize(report.StepsDone) : job.StepsDoneJson)
-                .SetProperty(j => j.LogJson, report.Log.Count > 0 ? ConnectorJson.Serialize(report.Log) : job.LogJson)
+                    report.StepsDone.Count > 0 ? ConnectorJson.Serialize(report.StepsDone.Distinct().ToList()) : job.StepsDoneJson)
+                .SetProperty(j => j.LogJson, report.Log.Count > 0 ? ConnectorJson.Serialize(JobLog.Bounded(report.Log)) : job.LogJson)
                 .SetProperty(j => j.UpdatedAt, time.GetUtcNow()), ct);
 
         // nothing applied: the run reached its outcome first, which already woke the waiters

@@ -88,6 +88,37 @@ public sealed class FetchCountTests(ShopApiFactory factory)
         Assert.Equal(12, log[2].GetProperty("count").GetInt32());
     }
 
+    // every report carries every line so far and is stored whole: the agent's own bounds hold for what is kept too
+    [Fact]
+    public async Task A_report_keeps_no_more_lines_steps_or_account_characters_than_an_agent_writes()
+    {
+        var subject = Flows.NewSubject("fetch-log-bound");
+        var (_, jobId) = Seed(subject, JobState.Leased, "agent-verbose");
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var queue = scope.ServiceProvider.GetRequiredService<ILeasedJobQueue>();
+            await queue.ProgressAsync(jobId, "agent-verbose", new ProgressReport
+            {
+                Step = JobStep.Downloading,
+                StepsDone = [.. Enumerable.Repeat(JobStep.Authenticating, 500), JobStep.Downloading],
+                Log = [.. Enumerable.Range(0, JobLog.MaximumLines * 3)
+                    .Select(i => new JobLogLine { Kind = JobLogKind.Fetched, Account = $"000000{i:D4}", Count = i })],
+            }, CancellationToken.None);
+        }
+
+        using var http = factory.CreateAuthorizedClient().ActAs(subject);
+        using var view = await http.GetAsync($"/v1/{Provider}/jobs/{jobId}");
+
+        var log = (await view.JsonAsync()).GetProperty("progress").GetProperty("log").EnumerateArray().ToList();
+        Assert.Equal(JobLog.MaximumLines, log.Count);
+        Assert.Equal("0000", log[0].Text("account"));
+        Assert.Equal(0, log[0].GetProperty("count").GetInt32());
+
+        var steps = Db.Read(factory, db => db.Jobs.Single(j => j.Id == jobId).StepsDoneJson);
+        Assert.Equal(2, System.Text.Json.JsonDocument.Parse(steps).RootElement.GetArrayLength());
+    }
+
     [Fact]
     public async Task A_job_that_never_counted_shows_no_count()
     {

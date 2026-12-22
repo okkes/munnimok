@@ -107,6 +107,16 @@ public sealed class JobLog
         if (_lines.Count < MaximumLines) _lines.Add(line);
     }
 
+    /// what the control plane keeps of an agent's report: the bounds this class writes by, whatever the agent sent
+    public static IReadOnlyList<JobLogLine> Bounded(IReadOnlyList<JobLogLine> lines)
+    {
+        ArgumentNullException.ThrowIfNull(lines);
+
+        return [.. lines.Take(MaximumLines).Select(line => line.Account is { Length: > TailLength } account
+            ? line with { Account = account[^TailLength..] }
+            : line)];
+    }
+
     // a savings pot or a loan often has no number: unnamed, its line read as "all accounts", once per such account
     private static AccountType? Unnumbered(Account? account) => account is not null && Tail(account) is null ? account.Type : null;
 
