@@ -30,8 +30,7 @@ import { Picture } from '@/ui/Picture';
 import { SearchField } from '@/ui/SearchField';
 import { Sheet } from '@/ui/Sheet';
 import { partyName } from '@/features/connectors/logos';
-
-const daysSince = (iso: string): number => Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
+import { daysSince } from '@/domain/daysSince';
 
 // #300: ETA from rows/second over a ROLLING window, spoken only once honest: >=2s in, a window wide enough
 // to smooth burst noise, and real forward progress

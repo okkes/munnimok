@@ -5,6 +5,7 @@ import type { GlobalAccount, SharedVia, SpaceScopedAccounts } from '@/applicatio
 import { SharedSpaceBadge } from '@/features/spaces/SpaceSwitcher';
 import { useSession } from '@/app/session';
 import { relinkSpace } from '@/application/linkPasses';
+import { daysSince } from '@/domain/daysSince';
 import { fetchKnownFeedIds, fetchMyFeedIds } from './feedGateway';
 import { AttachSheet, fetchesItself } from './AttachSheet';
 import { AccountConnections } from './AccountConnections';
@@ -38,10 +39,6 @@ import { Picture } from '@/ui/Picture';
 import { Sheet } from '@/ui/Sheet';
 
 import { typeDef } from './accountTypes';
-
-/** whole days between a yyyy-mm-dd date and now; 0 when absent */
-const daysSince = (date?: string | null): number =>
-  date ? Math.floor((Date.now() - new Date(date).getTime()) / 86_400_000) : 0;
 
 /** #227 r2: matches the m-row-flash animation in styles.css */
 const FLASH_MS = 1600;
