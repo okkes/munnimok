@@ -26,7 +26,7 @@ describe('#556 what a counterparty account is regularly paid', () => {
   });
 
   it('the number\'s last four tell two look-alike accounts apart', () => {
-    expect(accountTail({ iban: 'NL10 INGB 0025 4186 90' })).toBe('8690');
+    expect(accountTail({ iban: 'NL00 TEST 0000 0086 90' })).toBe('8690');
     expect(accountTail({ maskedNumber: '5248********7201' })).toBe('7201');
     expect(accountTail({})).toBeUndefined();
   });
