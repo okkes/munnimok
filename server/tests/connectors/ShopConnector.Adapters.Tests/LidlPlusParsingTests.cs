@@ -293,6 +293,26 @@ public sealed class LidlPlusParsingTests
         Assert.Equal(ErrorCode.ProviderChanged, error.Code);
     }
 
+    // a markdown and a coupon can both stand under one article: the second replacing the first leaves the items
+    // short of the ticket's total
+    [Fact]
+    public void Two_discount_lines_under_one_article_both_count()
+    {
+        const string printed =
+            """
+            <span id="purchase_list_line_3" class="article" data-art-id="0002222" data-art-description="Halfvolle melk" data-unit-price="1,15" data-tax-type="B" >Halfvolle melk</span><span id="purchase_list_line_3" class="article" data-art-id="0002222" data-art-description="Halfvolle melk" data-unit-price="1,15" data-tax-type="B" >1,15</span>
+            <span id="purchase_list_line_4">In prijs verlaagd</span><span id="purchase_list_line_4">   </span><span id="purchase_list_line_4">-0,10</span>
+            <span id="purchase_list_line_5">Lidl Plus korting</span><span id="purchase_list_line_5">   </span><span id="purchase_list_line_5">-0,50</span>
+            """;
+
+        var milk = Assert.Single(LidlPrintedReceipt.Items(printed, Options, "EUR"));
+
+        Assert.Equal(115, milk.Total.Value);
+        Assert.Equal(-60, milk.Discount?.Amount.Value);
+        // the first label names the discount, as on a ticket read from the JSON
+        Assert.Equal("In prijs verlaagd", milk.Discount?.Label);
+    }
+
     // headers, separators and the totals block share the markup: taking any line with a number would emit "Totaal" as a purchase
     [Fact]
     public void Only_lines_carrying_an_article_id_become_items()

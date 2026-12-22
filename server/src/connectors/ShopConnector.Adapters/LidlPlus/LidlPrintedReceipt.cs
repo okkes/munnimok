@@ -155,13 +155,15 @@ internal static partial class LidlPrintedReceipt
 
         var label = Amount.Replace(line.Text, string.Empty).Trim();
         var last = items[^1];
+        var off = new Money(Minor(value, options), currency);
 
         items[^1] = last with
         {
+            // a second line under the same article adds to the first, which keeps its label
             Discount = new ReceiptDiscount
             {
-                Amount = new Money(Minor(value, options), currency),
-                Label = string.IsNullOrWhiteSpace(label) ? null : label,
+                Amount = last.Discount is { } before ? before.Amount + off : off,
+                Label = last.Discount?.Label ?? (string.IsNullOrWhiteSpace(label) ? null : label),
             },
 
             // the printed line total is BEFORE this markdown and items plus discounts must equal the total, so the discount carries it
