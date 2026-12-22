@@ -35,6 +35,7 @@ import { clearQueryCache } from '@/db/useQuery';
 import { forgetNavCache } from '@/features/navigation/navCache';
 import { forgetReceiptSettings } from '@/features/shopping/receiptConsent';
 import { adoptedStoreKeys } from '@/features/auth/offlineProfiles';
+import { pendingConversion } from '@/features/auth/goOfflineProgress';
 import { markDeviceDisconnected } from '@/features/auth/deviceDisconnected';
 import { watchDeviceStanding } from './deviceStanding';
 import { identityKey, signOutToLogin, useSession } from './session';
@@ -430,7 +431,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       follow = followTrigger(() => followNow(store, upkeep));
       // events live in scopes of their own: a store still in the old shape moves before the first screen, offline too
       await measure('app.boot.events', () => moveOldEvents(store, repo), undefined, { parent: boot }).catch((err: unknown) => reportError('eventMove', err));
-      if (syncing) {
+      // a conversion to an offline profile left half-way: no round and no account check may run before it is finished
+      if (syncing && !pendingConversion(identity)) {
         // neither holds the first screen
         void refreshOperatorCatalog(store, upkeep).catch(() => undefined);
         void hydrateProfile(store).catch(() => undefined);

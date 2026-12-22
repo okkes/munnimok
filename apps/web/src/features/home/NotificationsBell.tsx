@@ -142,6 +142,7 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string; bare?: Tra
   syncResend: { key: 'act.syncResend', icon: 'cloud-upload-outline' },
   syncDismiss: { key: 'act.syncDismiss', icon: 'cloud-off-outline' },
   backupOpened: { key: 'act.backupOpened', icon: 'file-lock-open-outline' },
+  goOffline: { key: 'act.goOffline', icon: 'cloud-off-outline' },
   reconcile: { key: 'act.reconcile', icon: 'bank-check' },
   rowsReplaced: { key: 'act.rowsReplaced', icon: 'source-merge' },
   rowsRestored: { key: 'act.rowsRestored', icon: 'call-split' },

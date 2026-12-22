@@ -17,6 +17,7 @@ import { ScreenPending, lazyScreen, withScreens } from './lazyScreen';
 import type { LazyScreen } from './lazyScreen';
 import { LoginScreen } from '@/features/auth/LoginScreen';
 import { OnboardingScreen } from '@/features/auth/OnboardingScreen';
+import { pendingConversion } from '@/features/auth/goOfflineProgress';
 import { HomeScreen } from '@/features/home/HomeScreen';
 import { UpdateGate } from '@/app/UpdateGate';
 
@@ -128,7 +129,10 @@ const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: 'app',
   beforeLoad: ({ location }) => {
-    if (readSessionIdentity()) return;
+    const identity = readSessionIdentity();
+    // an interrupted conversion to an offline profile is finished before anything else opens
+    if (pendingConversion(identity) && location.pathname !== '/settings/go-offline') throw redirect({ to: '/settings/go-offline' });
+    if (identity) return;
     rememberAfterLogin(location.pathname);
     throw redirect({ to: '/login' });
   },

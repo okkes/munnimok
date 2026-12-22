@@ -1,3 +1,4 @@
+import { logActivityAs } from '@/application/activity';
 import { entriesOnTopOf } from '@/application/entryLink';
 import { dropUnlinkedScopes } from '@/application/eventStore';
 import { forgetSpacesNotifyOff } from '@/application/spaceNotifications';
@@ -8,27 +9,29 @@ import type { Identity } from '@/app/session';
 import { getClock } from '@/db/device';
 import { Repo } from '@/db/repo';
 import type { StorageBackend } from '@/db/backend';
-import type { AccountRow } from '@/db/types';
-import { adoptOfflineProfile } from './offlineProfiles';
+import { purgeSpaceData } from '@/sync/purge';
+import { adoptOfflineProfile, listOfflineProfiles } from './offlineProfiles';
+import { clearConversion, pendingConversion, saveConversion } from './goOfflineProgress';
+import type { GoOfflineOptions, GoOfflineProgress, GoOfflineStep } from './goOfflineProgress';
+
+export type { GoOfflineOptions, GoOfflineStep } from './goOfflineProgress';
 
 // an identity REBIND, not a data migration (local-first): the offline profile adopts the existing store;
-// bank-linked accounts flip to manual, shared spaces are kept as snapshot or purged, server data is deleted outright;
-// every server call is best-effort. The server exit cannot be undone, so it comes last: what can fail fails before it
+// bank-linked accounts flip to manual, shared spaces are kept as snapshot or purged, server data is deleted outright.
+// The server's deletion is confirmed before the device changes: the device steps need no network and are finished
+// from the step kept in storage, so neither side is ever believed gone while it stands
 export interface GoOfflineContext {
   store: StorageBackend;
-  engine: { catchUp: () => Promise<boolean>; purgeSpace: (spaceId: string) => Promise<void>; halt: () => Promise<void>; resume: () => void } | null;
+  engine: { catchUp: () => Promise<boolean>; halt: () => Promise<void>; resume: () => void } | null;
   identity: Identity;
 }
 
-/** how long the conversion waits for the server's answer: its exit also ends bank consents, and a hung request must not hold the person online */
-export const SERVER_EXIT_WAIT_MS = 15_000;
-
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-export interface GoOfflineOptions {
-  dropSpaceIds: readonly string[];
-  profileName: string;
-  profilePicture?: string;
+/** nothing was changed: the device has no connection, and the server's deletion needs one */
+export class NoConnectionError extends Error {
+  constructor() {
+    super('going offline needs a connection');
+    this.name = 'NoConnectionError';
+  }
 }
 
 /** nothing was changed: the device could not fetch what the server holds, so the server's copy stays */
@@ -39,33 +42,93 @@ export class NotCaughtUpError extends Error {
   }
 }
 
-export async function convertToOffline(ctx: GoOfflineContext, opts: GoOfflineOptions): Promise<string | null> {
-  if (ctx.identity.kind !== 'user') return null;
+/** the server answered and kept the account: nothing was changed anywhere */
+export class ServerKeptError extends Error {
+  constructor() {
+    super('the server kept the account');
+    this.name = 'ServerKeptError';
+  }
+}
 
-  // the server's copy is deleted at the end: what another device wrote since
+/** no answer arrived: the deletion may have happened, so the step stays and is asked again */
+export class ServerUnconfirmedError extends Error {
+  constructor() {
+    super('the server did not confirm the deletion');
+    this.name = 'ServerUnconfirmedError';
+  }
+}
+
+/** starts the conversion, or continues the one this login left unfinished (its options are the stored ones) */
+export async function convertToOffline(
+  ctx: GoOfflineContext,
+  opts: GoOfflineOptions,
+  onStep?: (step: GoOfflineStep) => void,
+): Promise<string | null> {
+  if (ctx.identity.kind !== 'user') return null;
+  let progress = pendingConversion(ctx.identity) ?? (await begin(ctx, ctx.identity.sub, opts));
+  if (progress.step === 'server') {
+    onStep?.('server');
+    progress = await deleteServerCopy(ctx, progress);
+  }
+  onStep?.('device');
+  const profileId = await convertDevice(ctx, progress);
+  clearConversion();
+  return profileId;
+}
+
+async function begin(ctx: GoOfflineContext, sub: string, opts: GoOfflineOptions): Promise<GoOfflineProgress> {
+  if (!navigator.onLine) throw new NoConnectionError();
+  // the server's copy is deleted next: what another device wrote since
   // this one's last round would go with it, so it is fetched first — or nothing happens
   if (ctx.engine && !(await ctx.engine.catchUp())) throw new NotCaughtUpError();
-
   // no round may run across the conversion: it would pull a dropped space
   // back, or read the ended memberships as evictions and purge what stays
   await ctx.engine?.halt();
-
-  let profileId: string;
-  let bankFed: AccountRow[];
+  const progress: GoOfflineProgress = { ...opts, dropSpaceIds: [...opts.dropSpaceIds], sub, storeKey: identityKey(ctx.identity), step: 'server' };
   try {
-    for (const spaceId of opts.dropSpaceIds) {
-      await ctx.engine?.purgeSpace(spaceId);
-    }
-    // an event goes with the spaces it was in; one a kept space holds stays whole. Nothing is sent from here on
-    await dropUnlinkedScopes(ctx.store, { keepQueued: false });
-    bankFed = (await ctx.store.allRows('account')).filter((a) => a.deleted === 0 && a.source === 'connector');
-    // last of the steps that can fail, so a profile is never left half-made
-    profileId = adoptOfflineProfile(opts.profileName, opts.profilePicture, identityKey(ctx.identity)).id;
+    saveConversion(progress);
   } catch (err) {
-    // still a member everywhere: sync goes on and pulls a purged space back
     ctx.engine?.resume();
     throw err;
   }
+  return progress;
+}
+
+async function deleteServerCopy(ctx: GoOfflineContext, progress: GoOfflineProgress): Promise<GoOfflineProgress> {
+  if (!navigator.onLine) throw new NoConnectionError();
+  const askedBefore = progress.asked === true;
+  saveConversion({ ...progress, asked: true });
+  let res: Response;
+  try {
+    // keepIdentity spares the Logto login (shared by every environment); other devices find the account gone and wipe themselves
+    res = await apiFetch('/me?keepIdentity=true', { method: 'DELETE' }, { expectStatuses: [404] });
+  } catch {
+    throw new ServerUnconfirmedError();
+  }
+  // 404: no account stands for this login any more — an earlier request of this conversion took it
+  if (res.ok || res.status === 404) {
+    const next: GoOfflineProgress = { ...progress, asked: true, step: 'device' };
+    saveConversion(next);
+    return next;
+  }
+  // after a lost answer the account may be gone already: only a first refusal proves it still stands
+  if (askedBefore) throw new ServerUnconfirmedError();
+  clearConversion();
+  ctx.engine?.resume();
+  throw new ServerKeptError();
+}
+
+async function convertDevice(ctx: Pick<GoOfflineContext, 'store'>, opts: GoOfflineProgress): Promise<string> {
+  // an interruption after the profile took the store: the login already opens a fresh one, so this store is not touched
+  const adopted = listOfflineProfiles().find((p) => p.storeKey === opts.storeKey);
+  if (adopted) return adopted.id;
+
+  for (const spaceId of opts.dropSpaceIds) {
+    await purgeSpaceData(ctx.store, spaceId);
+  }
+  // an event goes with the spaces it was in; one a kept space holds stays whole. Nothing is sent from here on
+  await dropUnlinkedScopes(ctx.store, { keepQueued: false });
+  const bankFed = (await ctx.store.allRows('account')).filter((a) => a.deleted === 0 && a.source === 'connector');
 
   // party-fed accounts → manual tier, another member's attached account included: no role
   // guard and no outbox — every space is the profile's own now and nothing syncs any more
@@ -80,10 +143,14 @@ export async function convertToOffline(ctx: GoOfflineContext, opts: GoOfflineOpt
   }
   // the account's muted spaces would stay muted in the profile, where no switch reaches them
   await forgetSpacesNotifyOff(ctx.store).catch((err: unknown) => reportError('goOffline', err));
+  await logConversion(ctx.store, local, opts.dropSpaceIds);
+  // last: once a profile holds the store, no signed-in identity opens it again
+  return adoptOfflineProfile(opts.profileName, opts.profilePicture, opts.storeKey).id;
+}
 
-  // server exit, best-effort: going offline always deletes the server data. keepIdentity spares the Logto login
-  // (shared by every environment); other devices detect the dead account via the /me binding check and wipe themselves
-  await Promise.race([apiFetch('/me?keepIdentity=true', { method: 'DELETE' }).catch(() => undefined), wait(SERVER_EXIT_WAIT_MS)]);
-
-  return profileId;
+/** one line in the profile's own space, under an id a finished interruption writes again rather than twice */
+async function logConversion(store: StorageBackend, local: Repo, dropped: readonly string[]): Promise<void> {
+  const kept = (await store.allRows('space')).filter((s) => s.deleted === 0 && !dropped.includes(s.id));
+  const home = kept.find((s) => s.kind !== 'shared') ?? kept[0];
+  if (home) await logActivityAs(store, local, home.id, `goOffline-${home.id}`, 'goOffline');
 }
