@@ -34,23 +34,28 @@ export async function linkEntry(store: StorageBackend, repo: Repo, spaceId: stri
   const held = await storyIn(store, spaceId, bank.raw);
   const needsReview = auto ? 1 : (held?.needsReview ?? 1);
   const viewed = await visibleTransactions(store, spaceId);
-  const { before } = await carry(store, repo, spaceId, { from: entry, to: bank.raw }, viewed, { story: storyOf(entry), needsReview });
-  const bankBefore: EntryBankBefore = { ...storyOf(before), needsReview: before.needsReview ?? 1 };
-  await repo.upsert('transaction', spaceId, entry.id, { bankTxId: bank.raw.id, bankBefore });
+  // the story's move and the entry's mark stand or fall together: half of a link shows the payment twice, or nowhere
+  await repo.together(async (set) => {
+    const { before } = await carry(set.store, set, spaceId, { from: entry, to: bank.raw }, viewed, { story: storyOf(entry), needsReview });
+    const bankBefore: EntryBankBefore = { ...storyOf(before), needsReview: before.needsReview ?? 1 };
+    await set.upsert('transaction', spaceId, entry.id, { bankTxId: bank.raw.id, bankBefore });
+  });
 }
 
 // the story goes back to the entry as it stands, the bank's row to its pre-link state; the pair is never remade without asking
 export async function unlinkEntry(repo: Repo, spaceId: string, entry: TransactionRow, bank: BankRowRef | undefined): Promise<void> {
   const bankId = entry.bankTxId;
   if (!bankId) return;
-  if (bank) {
-    const before: StoryState = { ...entry.bankBefore, needsReview: entry.bankBefore?.needsReview ?? 1 };
-    await uncarry(repo.store, repo, { spaceId, fromId: entry.id, toId: bank.raw.id, before, wrote: [...STORY_KEYS, 'needsReview'] });
-  }
-  await repo.upsert('transaction', spaceId, entry.id, {
-    bankTxId: null,
-    bankBefore: null,
-    noBankTxIds: [...new Set([...(entry.noBankTxIds ?? []), bankId])],
+  await repo.together(async (set) => {
+    if (bank) {
+      const before: StoryState = { ...entry.bankBefore, needsReview: entry.bankBefore?.needsReview ?? 1 };
+      await uncarry(set.store, set, { spaceId, fromId: entry.id, toId: bank.raw.id, before, wrote: [...STORY_KEYS, 'needsReview'] });
+    }
+    await set.upsert('transaction', spaceId, entry.id, {
+      bankTxId: null,
+      bankBefore: null,
+      noBankTxIds: [...new Set([...(entry.noBankTxIds ?? []), bankId])],
+    });
   });
 }
 

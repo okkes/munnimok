@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MunniDB } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
@@ -90,6 +90,31 @@ describe('your entry and the bank’s transaction read as one', () => {
     expect(mine).toMatchObject({ id: 'e1', amountCents: -1250, date: '2026-11-10', merchant: 'Lunch', catId: 'coffee', notes: 'on the way' });
     expect(await rowOf('e1')).toMatchObject({ bankTxId: null, noBankTxIds: ['b1'] });
     expect(await linkEntries(store, repo)).toBe(0);
+  });
+
+  it('linking and taking apart each stand or fall whole: the entry’s own write failing leaves both rows as they were', async () => {
+    await feedRow('b1', '2026-11-11', -1250, 'BAGELS & BEANS');
+    await entry('e1', '2026-11-10', -1250, 'Lunch', { catId: 'restaurants', notes: 'with Sam' });
+    const upsert = Repo.prototype.upsert;
+    const failEntryWrite = () =>
+      vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+        return args[2] === 'e1' && Object.hasOwn(args[3], 'bankTxId') ? Promise.reject(new Error('storage full')) : upsert.apply(this, args);
+      } as typeof upsert);
+
+    const apart = await viewed();
+    let failing = failEntryWrite();
+    await expect(linkEntry(store, repo, SPACE, await rowOf('e1'), await bankRef('b1'), false)).rejects.toThrow('storage full');
+    failing.mockRestore();
+    expect(await viewed()).toEqual(apart);
+    expect(await metaOf('b1')).toBeUndefined();
+
+    await linkEntry(store, repo, SPACE, await rowOf('e1'), await bankRef('b1'), false);
+    const linked = await viewed();
+    failing = failEntryWrite();
+    await expect(unlinkEntry(repo, SPACE, await rowOf('e1'), await bankRef('b1'))).rejects.toThrow('storage full');
+    failing.mockRestore();
+    expect(await viewed()).toEqual(linked);
+    expect(await rowOf('e1')).toMatchObject({ bankTxId: 'b1' });
   });
 
   it('a different amount: the split is resized to what the bank booked, and comes back sized to what was typed', async () => {
