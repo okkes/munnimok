@@ -1026,6 +1026,43 @@ describe('ReviewScreen (demo identity)', () => {
     db.close();
   }, 15_000);
 
+  it('a split in percent with a part spread over two categories is filed on a similar payment of another amount too', async () => {
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-pct'), { trackOutbox: false });
+    const row = { accountId: 'demo_main', currency: 'EUR', merchant: 'MADE-UP GARDEN CENTRE', needsReview: 1 as const };
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'pct-card', {
+      ...row,
+      date: '2020-03-01',
+      amountCents: -5000,
+      catId: 'groceries',
+      splits: [
+        { id: 'p1', catId: 'groceries', amountCents: 2500, pct: 50, cats: [{ catId: 'groceries', amountCents: 1500 }, { catId: 'coffee', amountCents: 1000 }] },
+        { id: 'p2', catId: 'entertainment', amountCents: 2500, pct: 50 },
+      ],
+    });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'pct-similar', { ...row, date: '2020-03-02', amountCents: -8000, catId: 'groceries' });
+    await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('MADE-UP GARDEN CENTRE'), { timeout: 10_000 });
+    await screen.findByTestId('review-bulk');
+    fireEvent.click(screen.getByTestId('review-bulk-toggle'));
+    await waitFor(() => expect(screen.getByTestId('review-bulk').textContent).toContain('Also apply to 1 similar'), { timeout: 10_000 });
+
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+    await waitFor(async () => expect((await db.transactions.get('pct-similar'))?.needsReview).toBe(0), { timeout: 8000 });
+    const similar = await db.transactions.get('pct-similar');
+    expect(similar?.splits?.map((part) => [part.amountCents, part.pct])).toEqual([
+      [4000, 50],
+      [4000, 50],
+    ]);
+    expect(similar?.splits?.[0].cats).toEqual([
+      { catId: 'groceries', amountCents: 2400 },
+      { catId: 'coffee', amountCents: 1600 },
+    ]);
+    expect((await db.transactions.get('pct-card'))?.needsReview).toBe(0);
+    db.close();
+  }, 20_000);
+
   it('#325, #732: nothing ticked reads as the short none-selected line, never a zero count; a tick and an untick move between them', async () => {
     renderApp('/review');
     await screen.findByTestId('review-card');

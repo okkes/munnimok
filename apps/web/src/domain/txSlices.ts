@@ -149,6 +149,20 @@ export function resizeSplits(source: readonly TxSplit[] | undefined, targetAbsCe
   });
 }
 
+/** A decision's parts for another payment: percent parts take that payment's amounts, and a part's own spread is
+ *  shared out again over what the part comes to there. What was paid back is the first payment's alone. */
+export function partsForSibling(amountCents: number, parts: readonly TxSplit[]): TxSplit[] {
+  return resolveSplitsFor(amountCents, parts).map((part) => {
+    if (!part.cats) return part;
+    const { cats: own, ...plain } = part;
+    const open = own.filter((c) => c.catId !== REIMBURSED_ID);
+    if (open.length === 0 || plain.amountCents <= 0) return plain;
+    const fits = open.length === own.length && open.reduce((sum, c) => sum + c.amountCents, 0) === plain.amountCents;
+    const cats = fits ? own : scaleCatsTo(open, plain.amountCents);
+    return cats ? { ...plain, cats } : plain;
+  });
+}
+
 /** Percent parts turned into amounts, like resolveSplitsFor, where a part keeps its own spread of categories: shared
  *  out again over what the part comes to, the largest side naming the part. Without this a part saved in percent
  *  fell back to one category for its whole amount. */

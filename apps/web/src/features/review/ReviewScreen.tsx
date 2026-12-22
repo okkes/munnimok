@@ -46,6 +46,7 @@ import type { DraftCatalog, ReviewDraft } from '@/domain/reviewDraft';
 import type { AccountType, EventRow, LinkedReceipt, ReceiptRow, RecurringEvery, RecurringRow, TxSplit, TxSplitCat, TxType } from '@/db/types';
 import { setChooserLoanPrefill } from '@/features/accounts/AddAccountChooser';
 import { resolveSplitsFor, splitsArePct } from '@/domain/splits';
+import { partsForSibling } from '@/domain/txSlices';
 import { cardRowGates } from './cardRows';
 import { canBeRecurringCost } from '@/domain/recurring';
 import { LOCALES, useLang } from '@/i18n';
@@ -527,7 +528,7 @@ function catsForSibling(item: SpaceTx, entries: TxSplitCat[]): TxSplitCat[] | un
 function bulkFieldsFor(item: SpaceTx, draft: ReviewDraft, recurringId: string | undefined, eventId: string | undefined, note?: string) {
   // a sibling's copy must never point at the same existing row (#237)
   const splits = draft.splits?.length
-    ? resolveSplitsFor(item.amountCents, draft.splits).map((s) => ({ ...s, transferPeerId: undefined }))
+    ? partsForSibling(item.amountCents, draft.splits).map((s) => ({ ...s, transferPeerId: undefined }))
     : undefined;
   const catEntries = !splits && draft.cats?.length ? catsForSibling(item, draft.cats) : undefined;
   const linkedId = draft.linkedAccountId;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { catsAtAmount, hasSliceOfType, resizeSplits, resolvePctParts, scaleSplitsTo, txSliceViews } from './txSlices';
+import { catsAtAmount, hasSliceOfType, partsForSibling, resizeSplits, resolvePctParts, scaleSplitsTo, txSliceViews } from './txSlices';
 import { resolveSplitsFor } from './splits';
 import type { TransactionRow, TxSplit } from '@/db/types';
 
@@ -300,6 +300,61 @@ describe('catsAtAmount: a spread of categories at a corrected amount', () => {
       { catId: 'reimbursed', amountCents: 5000 },
     ]);
     expect(catsAtAmount([paidBack], 'coffee', 0)).toEqual([{ catId: 'reimbursed', amountCents: 0 }]);
+  });
+});
+
+describe('partsForSibling: a decision\'s parts for another payment', () => {
+  const spread = [
+    { catId: 'g', amountCents: 1500 },
+    { catId: 'h', amountCents: 1000 },
+  ];
+  const halves: TxSplit[] = [
+    { id: 'p1', catId: 'g', amountCents: 2500, pct: 50, cats: spread },
+    { id: 'p2', catId: 'e', amountCents: 2500, pct: 50 },
+  ];
+  const addsUp = (parts: TxSplit[]) => parts.every((p) => !p.cats || p.cats.reduce((sum, c) => sum + c.amountCents, 0) === p.amountCents);
+
+  it('percent parts take the other payment\'s amounts, and a part\'s own spread is shared out over what it comes to there', () => {
+    const parts = partsForSibling(-8000, halves);
+    expect(parts.map((p) => [p.id, p.amountCents, p.pct])).toEqual([
+      ['p1', 4000, 50],
+      ['p2', 4000, 50],
+    ]);
+    expect(parts[0].cats).toEqual([
+      { catId: 'g', amountCents: 2400 },
+      { catId: 'h', amountCents: 1600 },
+    ]);
+    expect(parts[1].cats).toBeUndefined();
+  });
+
+  it('adds up at every amount: one cent, an odd cent, a very large amount, and a part of nothing', () => {
+    for (const amount of [-1, -3, -101, -999_999_999_99, 7777]) expect(addsUp(partsForSibling(amount, halves))).toBe(true);
+    // one cent over two halves: one part is nothing and carries no spread
+    const tiny = partsForSibling(-1, halves);
+    expect(tiny.map((p) => p.amountCents).sort()).toEqual([0, 1]);
+    expect(tiny.find((p) => p.amountCents === 0)?.cats).toBeUndefined();
+    expect(partsForSibling(0, halves).every((p) => p.amountCents === 0 && !p.cats)).toBe(true);
+  });
+
+  it('what was paid back is the first payment\'s alone: the other payment\'s part is open for its whole amount', () => {
+    const settled: TxSplit[] = [
+      { id: 'p1', catId: 'g', amountCents: 2500, pct: 50, cats: [{ catId: 'g', amountCents: 1500 }, { catId: 'h', amountCents: 500 }, { catId: 'reimbursed', amountCents: 500 }] },
+      { id: 'p2', catId: 'e', amountCents: 2500, pct: 50, cats: [{ catId: 'reimbursed', amountCents: 2500 }] },
+    ];
+    const parts = partsForSibling(-8000, settled);
+    expect(parts[0].cats).toEqual([
+      { catId: 'g', amountCents: 3000 },
+      { catId: 'h', amountCents: 1000 },
+    ]);
+    expect(parts[1]).toEqual({ id: 'p2', catId: 'e', amountCents: 4000, pct: 50 });
+  });
+
+  it('parts in amounts travel as they are, with a spread that already fits', () => {
+    const exact: TxSplit[] = [
+      { id: 'p1', catId: 'g', amountCents: 2500, cats: spread },
+      { id: 'p2', catId: 'e', amountCents: 2500 },
+    ];
+    expect(partsForSibling(-5000, exact)).toEqual(exact);
   });
 });
 
