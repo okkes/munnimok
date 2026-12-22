@@ -297,6 +297,25 @@ public sealed class IngReaderTests
         Assert.Equal(Agreement, account.AgreementId);
     }
 
+    [Theory]
+    [InlineData("JPY", -1_730L, 0)]
+    [InlineData("EUR", -173_000L, null)]
+    [InlineData("KWD", -1_730_000L, 3)]
+    public void A_current_account_s_balance_is_read_in_the_minor_units_of_its_own_currency(
+        string currency, long minor, int? decimals)
+    {
+        var answer = BankFixtures.Read(BankFixtures.IngCurrentAccounts)
+            .Replace("\"-1730.01\"", "\"-1730\"", StringComparison.Ordinal)
+            .Replace("\"EUR\"", $"\"{currency}\"", StringComparison.Ordinal);
+
+        using var document = JsonDocument.Parse(answer);
+
+        var account = Assert.Single(IngAccounts.ReadCurrent(document, SessionId, AsOf));
+
+        Assert.Equal(currency, account.Record.Currency);
+        Assert.Equal(new Money(minor, currency, decimals), account.Record.Balance?.Amount);
+    }
+
     // 8.2 on purpose: (long)(GetDouble() * 100) answers 819; MoneyParser rounds, and 820 cents is the claim
     [Fact]
     public void A_savings_balance_of_eight_euros_twenty_is_eight_hundred_and_twenty_cents()
