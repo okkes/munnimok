@@ -33,6 +33,9 @@ public sealed record CsvSchema
     // 03-04-2026 is a real date under both readings and nothing in the file resolves it:
     // the schema declares the order, the reader never infers it
     public CsvDateOrder DateOrder { get; init; } = CsvDateOrder.DayFirst;
+
+    // Unstated for exports whose decimal mark varies between providers; a schema that knows its bank's mark states it
+    public MoneyFormat AmountFormat { get; init; } = MoneyFormat.Unstated;
 }
 
 // columns resolve by ALIAS, never by position: after a bank inserts a column, positions silently write wrong data into the
@@ -373,10 +376,10 @@ public sealed class CsvRow
         Text(key) ?? throw ConnectorException.ProviderChanged(
             $"{_schema.Name}: row {LineNumber} has no value for required column '{key}'");
 
-    // the kit's parser accepts both decimal separators and refuses the ambiguous.
-    // the unit is declared, never inferred from the value's shape
+    // the schema's format governs; with none stated either mark is the decimal point and a value that reads two ways
+    // ("1.234") is refused. The unit is declared, never inferred from the value's shape
     public long MinorUnits(string key, MoneyUnit unit = MoneyUnit.MajorString) =>
-        MoneyParser.ToMinor(Require(key), unit, $"{_schema.Name}: row {LineNumber} column '{key}'");
+        MoneyParser.ToMinor(Require(key), unit, $"{_schema.Name}: row {LineNumber} column '{key}'", _schema.AmountFormat);
 
     public long? MinorUnitsOrNull(string key, MoneyUnit unit = MoneyUnit.MajorString) =>
         Text(key) is null ? null : MinorUnits(key, unit);

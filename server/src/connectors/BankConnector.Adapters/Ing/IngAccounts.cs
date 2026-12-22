@@ -334,7 +334,7 @@ internal static class IngAccounts
     private static Balance? Balance(string? stated, string currency, DateOnly asOf) =>
         string.IsNullOrWhiteSpace(stated)
             ? null
-            : Stamp(MoneyParser.ToMinor(stated, MoneyUnit.MajorString, "balance"), currency, asOf);
+            : Stamp(MoneyParser.ToMinor(stated, MoneyUnit.MajorString, "balance", MoneyFormat.Machine), currency, asOf);
 
     private static Balance? Balance(decimal? stated, string currency, DateOnly asOf) =>
         stated is not { } value

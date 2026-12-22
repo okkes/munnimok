@@ -89,7 +89,7 @@ internal static class IngLoan
     {
         if (value.Decimal() is { } number) return MoneyParser.ToMinor(number, MoneyUnit.MajorDecimal);
 
-        return value.Text() is { } text ? MoneyParser.ToMinor(text, MoneyUnit.MajorString, "loan amount") : 0;
+        return value.Text() is { } text ? MoneyParser.ToMinor(text, MoneyUnit.MajorString, "loan amount", MoneyFormat.Machine) : 0;
     }
 
     private static DateOnly? Day(string? stated)

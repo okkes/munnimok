@@ -172,7 +172,7 @@ public static class Camt053Parser
 
         // the currency lives on the amount; per-entry currencies occur on card statements
         var currency = amountElement.Attr("Ccy") ?? statementCurrency;
-        var magnitude = MoneyParser.ToMinor(amountElement.Text(), MoneyUnit.MajorString, $"{provider}: Ntry/Amt");
+        var magnitude = MoneyParser.ToMinor(amountElement.Text(), MoneyUnit.MajorString, $"{provider}: Ntry/Amt", MoneyFormat.Machine);
 
         var sign = DebitCreditSign(entry.Child("CdtDbtInd").Text(), provider, "Ntry/CdtDbtInd");
         var amount = new Money(magnitude * sign, currency);
@@ -329,7 +329,7 @@ public static class Camt053Parser
                 var currency = amount.Attr("Ccy")
                                ?? throw ConnectorException.ProviderChanged($"{provider}: Bal '{code}' Amt without Ccy");
 
-                var minor = MoneyParser.ToMinor(amount.Text(), MoneyUnit.MajorString, $"{provider}: Bal[{code}]/Amt");
+                var minor = MoneyParser.ToMinor(amount.Text(), MoneyUnit.MajorString, $"{provider}: Bal[{code}]/Amt", MoneyFormat.Machine);
                 var sign = DebitCreditSign(balance.Child("CdtDbtInd").Text(), provider, $"Bal[{code}]/CdtDbtInd");
 
                 // A balance without a date is not a balance - a consumer

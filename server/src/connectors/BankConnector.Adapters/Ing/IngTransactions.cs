@@ -221,7 +221,7 @@ internal static partial class IngTransactions
                     ?? throw ConnectorException.ProviderChanged(
                         $"{IngAdapter.ProviderId}: a transaction on {bookedAt:yyyy-MM-dd} states no amount");
 
-        var money = new Money(MoneyParser.ToMinor(value, Unit, "amount"), currency);
+        var money = new Money(MoneyParser.ToMinor(value, Unit, "amount", MoneyFormat.Machine), currency);
         var id = stated ?? DerivedId(accountKey, bookedAt, money, row, seen);
 
         var ending = row.Child("endingBalance");
@@ -240,7 +240,7 @@ internal static partial class IngTransactions
             Kind = Kind(row, money),
             ResultingBalance = ending.Text("value") is { } balance
                 ? new Money(
-                    MoneyParser.ToMinor(balance, Unit, "balance"),
+                    MoneyParser.ToMinor(balance, Unit, "balance", MoneyFormat.Machine),
                     ending.Text("currency")?.ToUpperInvariant() ?? currency)
                 : null,
         });
