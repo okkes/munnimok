@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Mail;
 using System.Text.RegularExpressions;
 using FluentValidation;
@@ -47,7 +48,10 @@ public sealed class AttachAccountRequestValidator : AbstractValidator<AttachAcco
         RuleFor(r => r.FeedSpaceId).NotEmpty().MaximumLength(64);
         RuleFor(r => r.AccountId).NotEmpty().MaximumLength(64);
         // every attachment carries its history gate — never silently unlimited
-        RuleFor(r => r.HistoryFrom).NotEmpty().Matches(@"^\d{4}-\d{2}-\d{2}$").WithMessage("historyFrom must be yyyy-mm-dd");
+        // a day that does not exist would still compare as text against every transaction date
+        RuleFor(r => r.HistoryFrom).NotEmpty().Matches(@"^\d{4}-\d{2}-\d{2}$").WithMessage("historyFrom must be yyyy-mm-dd")
+            .Must(day => DateOnly.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+            .WithMessage("historyFrom must be a real day");
         // the space's pick for the account; absent = the account row's own type
         RuleFor(r => r.Type).Must(t => AccountTypes.All.Contains(t!)).When(r => r.Type is not null)
             .WithMessage("type must be one of " + string.Join(", ", AccountTypes.All));

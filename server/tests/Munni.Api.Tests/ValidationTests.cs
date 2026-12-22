@@ -60,6 +60,10 @@ public class ValidationTests
     [InlineData("2026-01-01", "savings", true)]
     [InlineData("", null, false)]
     [InlineData("01-01-2026", null, false)]
+    [InlineData("2024-02-29", null, true)]
+    [InlineData("2026-13-45", null, false)]
+    [InlineData("2026-02-29", null, false)]
+    [InlineData("0000-00-00", null, false)]
     [InlineData("2026-01-01", "sock", false)]
     public void Attach_requires_a_dated_gate_and_a_known_type(string historyFrom, string? type, bool valid)
     {
