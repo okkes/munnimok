@@ -8,6 +8,7 @@ import { Row } from '@/ui/primitives';
 import { useSession } from '@/app/session';
 import { deleteOfflineProfile, getOfflineProfile, updateOfflineProfile } from '@/features/auth/offlineProfiles';
 import { forgetLastAccount } from '@/features/auth/lastAccount';
+import { markPendingWipe, settlePendingWipe } from '@/features/auth/pendingWipe';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { useLang } from '@/i18n';
 import { apiFetch } from '@/lib/api';
@@ -164,16 +165,9 @@ export function ProfileScreen() {
     forgetLastAccount();
     // the server erased the account with its devices: only this device's own registration is left to end
     void disablePush({ server: false }).catch(() => undefined);
-    try {
-      await destroyIdentityData(current);
-    } catch (err) {
-      // #363: the server side is gone but the device copy is not: say so (the next sign-in's binding check wipes it)
-      console.error('local wipe failed', err);
-      setDeleteBusy(false);
-      setDeletePhase(null);
-      setDeleteError(true);
-      return;
-    }
+    // #363: the server side is gone and this screen with it: a copy that stays is cleared again by the sign-in screen
+    markPendingWipe(current);
+    await settlePendingWipe(destroyIdentityData);
     await navigate({ to: '/login' });
   };
 

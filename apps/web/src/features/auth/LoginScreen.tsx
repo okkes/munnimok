@@ -15,6 +15,7 @@ import { Sheet } from '@/ui/Sheet';
 import { callbackUri } from './logto';
 import { useStartSignIn } from './startSignIn';
 import { clearDeviceDisconnected, wasDeviceDisconnected } from './deviceDisconnected';
+import { settlePendingWipe } from './pendingWipe';
 import { addFilledProfile, addOfflineProfile, listOfflineProfiles } from './offlineProfiles';
 import type { OfflineProfile } from './offlineProfiles';
 import type { OpenedBackup, Progress } from '@/application/backupFile';
@@ -245,6 +246,10 @@ export function LoginScreen() {
   // a step on top of the profiles closes alone
   const onTop = useRef(false);
   onTop.current = restoring || profilesAsk;
+
+  useEffect(() => {
+    void import('@/app/data').then(({ destroyIdentityData }) => settlePendingWipe(destroyIdentityData));
+  }, []);
 
   useEffect(() => {
     if (!offlineView) return;

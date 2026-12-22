@@ -18,6 +18,21 @@ vi.mock('@/lib/image', async (importOriginal) => ({
   downscaleImage: vi.fn(async () => FAKE_PHOTO),
 }));
 
+const wipe = vi.hoisted(() => ({ fails: false }));
+vi.mock('@/app/data', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/app/data')>();
+  return {
+    ...actual,
+    destroyIdentityData: vi.fn(async (...args: Parameters<typeof actual.destroyIdentityData>) => {
+      if (wipe.fails) {
+        wipe.fails = false;
+        throw new Error('device copy stayed');
+      }
+      return actual.destroyIdentityData(...args);
+    }),
+  };
+});
+
 describe('ProfileScreen (demo identity)', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -111,6 +126,26 @@ describe('ProfileScreen (user identity, scripted server)', () => {
     sessionStorage.clear();
     indexedDB.deleteDatabase(USER_TEST_DB);
   });
+
+  it('an account the server deleted whose device copy could not be cleared at once is cleared by the sign-in screen', async () => {
+    renderAppAsUser('/profile', {
+      api: {
+        'GET /me': () => ({ userId: 'uid-123', displayName: 'Server Name', picture: null }),
+        'DELETE /me': () => ({ deleted: true }),
+      },
+    });
+    wipe.fails = true;
+    fireEvent.click(await screen.findByTestId('settings-delete-account'));
+    fireEvent.change(await screen.findByTestId('delete-account-input'), { target: { value: 'delete' } });
+    fireEvent.click(screen.getByTestId('delete-account-confirm'));
+
+    expect(await screen.findByTestId('screen-login')).toBeTruthy();
+    await waitFor(async () => {
+      const dbs = await indexedDB.databases();
+      expect(dbs.some((d) => d.name === USER_TEST_DB)).toBe(false);
+    });
+    expect(wipe.fails).toBe(false);
+  }, 15_000);
 
   it('loads the server profile, shows the copyable id, and PUTs on save', async () => {
     const puts: unknown[] = [];
