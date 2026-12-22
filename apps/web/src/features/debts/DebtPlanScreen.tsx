@@ -58,6 +58,7 @@ import { Icon } from '@/ui/Icon';
 import { Chip, HeroCard, Tile } from '@/ui/primitives';
 import { DecimalInput } from '@/ui/DecimalInput';
 import { MonthField } from '@/ui/MonthField';
+import { Switch } from '@/ui/Switch';
 
 type Translate = ReturnType<typeof useLang>['t'];
 type Money = (cents: number) => string;
@@ -208,22 +209,6 @@ function Fact({ label, value, sub, testId }: Readonly<{ label: string; value: st
         {sub ?? <>&nbsp;</>}
       </div>
     </div>
-  );
-}
-
-function Switch({ on, label, testId, onToggle }: Readonly<{ on: boolean; label: string; testId: string; onToggle: () => void }>) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      data-testid={testId}
-      onClick={onToggle}
-      className={`flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-none p-0.5 transition-colors ${on ? 'justify-end bg-accent' : 'justify-start bg-bg-2'}`}
-    >
-      <span className="h-4 w-4 rounded-full bg-surface shadow" />
-    </button>
   );
 }
 
