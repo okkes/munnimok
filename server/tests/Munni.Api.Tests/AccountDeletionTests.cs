@@ -118,6 +118,62 @@ public class AccountDeletionTests : IClassFixture<AdminApiFactory>
     }
 
     [Fact]
+    public async Task A_deletion_whose_identity_step_fails_is_picked_up_again_and_a_further_run_changes_nothing()
+    {
+        var (leaverId, _) = await SeedWorldAsync("retry-leaver", "retry-friend", "d7");
+        var logtoDown = new FakeLogtoHandler { ManagementAnswer = HttpStatusCode.InternalServerError };
+        var config = LogtoSettings();
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var deletion = new AccountDeletion(
+                db,
+                new LogtoManagement(new CountingHttpFactory(logtoDown), config, TimeProvider.System),
+                config,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<AccountDeletion>.Instance,
+                TimeProvider.System);
+
+            Assert.False(await deletion.DeleteUserAsync(await db.Users.SingleAsync(u => u.Id == leaverId)));
+        }
+
+        var waiting = ErasureOf(leaverId);
+        Assert.True(waiting.DataDone);
+        Assert.False(waiting.IdentityDone);
+        Assert.Null(waiting.FinishedAt);
+        Assert.True(waiting.NextAttemptAt > DateTimeOffset.UtcNow, "a failed step waits before it is tried again");
+        Assert.False(Read(db => db.Users.Any(u => u.Id == leaverId)), "the person's data does not wait for the identity");
+
+        Write(db => db.AccountErasures.Single(e => e.UserId == leaverId).NextAttemptAt = DateTimeOffset.UtcNow.AddMinutes(-1));
+        var retries = ActivatorUtilities.CreateInstance<AccountErasureService>(_factory.Services);
+        await retries.RunOnceAsync(CancellationToken.None);
+
+        var finished = ErasureOf(leaverId);
+        Assert.True(finished.IdentityDone);
+        Assert.NotNull(finished.FinishedAt);
+
+        await retries.RunOnceAsync(CancellationToken.None);
+        var again = ErasureOf(leaverId);
+        Assert.Equal(finished.FinishedAt, again.FinishedAt);
+        Assert.Equal(finished.Attempts, again.Attempts);
+    }
+
+    private AccountErasure ErasureOf(Guid userId) => Read(db => db.AccountErasures.AsNoTracking().Single(e => e.UserId == userId));
+
+    private T Read<T>(Func<AppDbContext, T> read)
+    {
+        using var scope = _factory.Services.CreateScope();
+        return read(scope.ServiceProvider.GetRequiredService<AppDbContext>());
+    }
+
+    private void Write(Action<AppDbContext> write)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        write(db);
+        db.SaveChanges();
+    }
+
+    [Fact]
     public async Task DeleteMe_ErasesSoloData_LeavesSharedBehindForOthers()
     {
         var (leaverId, friendId) = await SeedWorldAsync("del-user", "del-friend", "d1");

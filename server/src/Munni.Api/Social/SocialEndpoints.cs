@@ -105,8 +105,9 @@ public static class SocialEndpoints
         if (user is null) return Results.NotFound();
         // keepIdentity: the go-offline conversion; munni data dies, the Logto login survives (dev and prod share identities)
         // so a later sign-in provisions a fresh account
-        await deletion.DeleteUserAsync(user, !keepIdentity);
-        return Results.Ok(new { deleted = true });
+        // finished false: the account is gone for the person, a step outside is still being retried
+        var finished = await deletion.DeleteUserAsync(user, !keepIdentity);
+        return Results.Ok(new { deleted = true, finished });
     }
 
     private static async Task<IResult> UpdateMe(UpdateMeRequest request, AppDbContext db, HttpContext http)

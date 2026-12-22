@@ -54,7 +54,7 @@ public static class AdminEndpoints
         if (target is null) return Results.NotFound();
         var self = await db.Users.FindAsync(http.GetUserId());
         if (self?.Sub == sub) return Results.BadRequest(new { error = "cannot delete yourself here" });
-        await deletion.DeleteUserAsync(target);
-        return Results.Ok(new { deleted = sub });
+        var finished = await deletion.DeleteUserAsync(target);
+        return Results.Ok(new { deleted = sub, finished });
     }
 }

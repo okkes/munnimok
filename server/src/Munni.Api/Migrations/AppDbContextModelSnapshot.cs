@@ -1226,6 +1226,48 @@ namespace Munni.Api.Migrations
                     b.ToTable("ReceiptProvenance", (string)null);
                 });
 
+            modelBuilder.Entity("Munni.Api.Social.AccountErasure", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("ControlPlaneDone")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("DataDone")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("DeleteIdentity")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset?>("FinishedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IdentityDone")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Sub")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("AccountErasures");
+                });
+
             modelBuilder.Entity("Munni.Api.Social.Friendship", b =>
                 {
                     b.Property<Guid>("Id")

@@ -36,6 +36,7 @@ builder.Services.AddValidatorsFromAssemblyContaining<Program>(ServiceLifetime.Si
 builder.Services.AddSingleton<SpaceEventBroadcaster>();
 // the account's full cleanup, party-side consents first (its optional services resolve to null where absent)
 builder.Services.AddScoped<Munni.Api.Social.AccountDeletion>();
+builder.Services.AddHostedService<Munni.Api.Social.AccountErasureService>();
 
 builder.Services.AddOpenApi();
 
