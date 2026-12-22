@@ -92,6 +92,24 @@ public sealed class JumboAdapterTests
             c.Variables["transactionId"]!.GetValue<string>() == "90211-2026-07-20-0001");
     }
 
+    // the order is dated by its delivery and the till record by the evening before: the order belongs to a later window,
+    // and its till record must not stand in for it in this one
+    [Fact]
+    public async Task An_online_order_s_till_receipt_stays_out_when_the_order_falls_outside_the_window()
+    {
+        var page = FixtureCatalog.Read("jumbo/orders-and-receipts.json")
+            .Replace("\"deliveryDate\": \"2026-07-20\"", "\"deliveryDate\": \"2026-07-21\"", StringComparison.Ordinal);
+        var graphql = FakeJumboGraphQl.Recorded(page);
+        using var ctx = new FakeJobContext { Material = JumboFixtures.LiveSession };
+
+        var result = await Adapter(graphql).FetchAsync(
+            ctx, Requests.Receipts(since: Requests.Day(2026, 7, 1), until: Requests.Day(2026, 7, 20)), CancellationToken.None);
+
+        Assert.DoesNotContain(result.Receipts, r => r.ExternalId == "order-90211");
+        Assert.DoesNotContain(result.Receipts, r => r.ExternalId == "receipt-90211-2026-07-20-0001");
+        Assert.Contains(result.Receipts, r => r.ExternalId == "order-90118");
+    }
+
     [Fact]
     public async Task An_operator_can_turn_the_deduplication_off()
     {

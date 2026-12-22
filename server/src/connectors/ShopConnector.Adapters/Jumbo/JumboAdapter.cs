@@ -275,7 +275,6 @@ public sealed class JumboAdapter : IProviderAdapter
 
         var receipts = new List<Receipt>(walk.Orders.Count + walk.StoreReceipts.Count);
         var complete = walk.Complete;
-        var emitted = new HashSet<string>(StringComparer.Ordinal);
 
         // Keyed by the external id its receipt carries, which is how a consumer
         // pairs the two back up.
@@ -290,19 +289,17 @@ public sealed class JumboAdapter : IProviderAdapter
 
             receipts.Add(receipt);
             if (document is not null) raw[receipt.ExternalId] = document;
-
-            emitted.Add(order.OrderId);
         }
 
         foreach (var summary in walk.StoreReceipts)
         {
             ct.ThrowIfCancellationRequested();
 
-            // A till record of an online order carries that order's id in its
-            // transaction id. Emitting both would count one shop twice.
+            // A till record of an online order carries that order's id: emitting both counts one shop twice,
+            // and an order left out by the window or the cap is emitted by the pass that holds it
             if (_options.DeduplicateOnlineStoreReceipts &&
                 string.Equals(summary.Source, _options.OnlineReceiptSource, StringComparison.OrdinalIgnoreCase) &&
-                summary.OrderId is { } orderId && emitted.Contains(orderId))
+                summary.OrderId is { } orderId && walk.SeenOrderIds.Contains(orderId))
             {
                 continue;
             }
@@ -465,6 +462,9 @@ public sealed class JumboAdapter : IProviderAdapter
 
         public required List<JumboStoreReceiptSummary> StoreReceipts { get; init; }
 
+        // every order the walk met, in the window or not
+        public required IReadOnlySet<string> SeenOrderIds { get; init; }
+
         public required bool Complete { get; init; }
     }
 
@@ -536,6 +536,7 @@ public sealed class JumboAdapter : IProviderAdapter
         {
             Orders = selectedOrders,
             StoreReceipts = selectedReceipts,
+            SeenOrderIds = seenOrders,
             Complete = complete,
         };
     }
