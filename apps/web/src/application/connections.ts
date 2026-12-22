@@ -140,20 +140,6 @@ async function linkFacts(
   return { attachedTo, rejectedFor, heldTxIds };
 }
 
-const attachedTxIds = async (store: StorageBackend, spaceId: string): Promise<Map<string, string[]>> => (await linkFacts(store, spaceId)).attachedTo;
-
-export function useUnmatchedReceipts(): ReceiptRow[] | undefined {
-  const { store, spaceId } = useData();
-  return useQuery(
-    store,
-    async () => {
-      const linked = await attachedTxIds(store, spaceId);
-      return (await receiptsInSpace(store, spaceId)).filter((r) => !linked.has(r.id));
-    },
-    [spaceId],
-  );
-}
-
 /** a receipt attached elsewhere is still on offer and says where it is */
 export interface AttachableReceipts {
   rows: ReceiptRow[];
