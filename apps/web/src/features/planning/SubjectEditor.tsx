@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useLang } from '@/i18n';
 import type { PlanRow, PlanSubjectRow } from '@/db/types';
 import type { PlanningModel, PlanningOps } from '@/application/planning';
@@ -263,9 +263,12 @@ export function SubjectEditor({
     patch({ catIds, excludeIds });
   };
 
+  // the sheet stays up until the write is through: a second tap would add the subject twice
+  const saving = useRef(false);
   const save = async () => {
     setAttempted(true);
-    if (blocker || target === null || anyConflict) return;
+    if (blocker || target === null || anyConflict || saving.current) return;
+    saving.current = true;
     const fields = {
       name: draft.name.trim(),
       icon: draft.icon,
@@ -274,9 +277,13 @@ export function SubjectEditor({
       excludeCatIds: [...draft.excludeIds],
       targetCents: target,
     };
-    if (subject) await ops.updateSubject(subject.id, fields);
-    else await ops.addExpense(plan.id, fields);
-    onOpenChange(false);
+    try {
+      if (subject) await ops.updateSubject(subject.id, fields);
+      else await ops.addExpense(plan.id, fields);
+      onOpenChange(false);
+    } finally {
+      saving.current = false;
+    }
   };
 
   return (

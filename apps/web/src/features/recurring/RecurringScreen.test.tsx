@@ -193,6 +193,31 @@ describe('RecurringScreen (demo identity)', () => {
     expect(daysFromToday('2026-10-01', noon)).toBe(-4);
   });
 
+  it('Add tapped twice writes the cost once', async () => {
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+
+    fireEvent.click(screen.getByTestId('recurring-add'));
+    fireEvent.change(await screen.findByTestId('recform-name'), { target: { value: 'Double Tap Gym' } });
+    fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: '25' } });
+    const add = screen.getByTestId('recform-save');
+    // the sheet stays up until the write is through: a second tap lands on the same button
+    fireEvent.click(add);
+    fireEvent.click(add);
+
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    const written = await waitFor(async () => {
+      const rows = (await db.recurrings.toArray()).filter((row) => row.name === 'Double Tap Gym');
+      expect(rows.length).toBeGreaterThan(0);
+      return rows;
+    }, { timeout: 5000 });
+    await waitFor(() => expect(screen.queryByTestId('recform-save')).toBeNull(), { timeout: 5000 });
+    expect(written).toHaveLength(1);
+    expect((await db.recurrings.toArray()).filter((row) => row.name === 'Double Tap Gym')).toHaveLength(1);
+    db.close();
+  }, 15_000);
+
   it('luxury subscriptions show the badge and the luxury line', async () => {
     renderApp('/recurring');
     await screen.findByTestId('screen-recurring');

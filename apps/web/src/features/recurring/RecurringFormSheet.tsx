@@ -233,7 +233,19 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
   const counterChoices = counterChoicesFor(form?.catId, accounts);
   const { nameBad, amountBad, dateBad } = recformRings(attempted, form);
 
+  // the sheet stays up until the write is through: a second tap would write a second cost
+  const saving = useRef(false);
   const save = async () => {
+    if (saving.current) return;
+    saving.current = true;
+    try {
+      await write();
+    } finally {
+      saving.current = false;
+    }
+  };
+
+  const write = async () => {
     if (form === null || blockerKeyFor(form) !== null) return;
     const amountCents = parseCents(form.amount) ?? Number.NaN;
     if (!Number.isFinite(amountCents) || amountCents <= 0) return;
