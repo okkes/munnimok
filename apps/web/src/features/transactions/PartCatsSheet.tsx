@@ -159,7 +159,7 @@ export interface CatsSubject {
   transferPeerId?: string;
 }
 
-const seedEntries = (subject: CatsSubject, pctMode: boolean): CatEntry[] => {
+const seedEntries = (subject: CatsSubject, pctMode: boolean, currency: string): CatEntry[] => {
   const real = (subject.cats ?? []).filter((c) => c.catId !== REIMBURSED_ID);
   const base: TxSplitCat[] = real.length
     ? real
@@ -168,7 +168,7 @@ const seedEntries = (subject: CatsSubject, pctMode: boolean): CatEntry[] => {
   return base.map((entry) => ({
     key: newKey(),
     catId: entry.catId,
-    amount: pctMode && entry.pct !== undefined ? toPctText(entry.pct) : centsToInput(entry.amountCents),
+    amount: pctMode && entry.pct !== undefined ? toPctText(entry.pct) : centsToInput(entry.amountCents, ',', currency),
     ...(single ? { linkedAccountId: subject.linkedAccountId, transferPeerId: subject.transferPeerId } : {}),
   }));
 };
@@ -254,7 +254,7 @@ export function CatsSheet({
     if (!open || !subject) return;
     const pctMode = includePct && seedsAsPct(subject);
     setMode(pctMode ? 'pct' : 'amount');
-    setEntries(seedEntries(subject, pctMode));
+    setEntries(seedEntries(subject, pctMode, currency));
     setCounterFor(null);
     setAttempted(false);
     rollbackRef.current = null;
@@ -292,11 +292,11 @@ export function CatsSheet({
     }
     patchEntry(pickerFor, { catId, linkedAccountId: accountId, transferPeerId: undefined });
   };
-  const valueOf = (entry: CatEntry) => (mode === 'pct' ? parsePct(entry.amount) : (parseCents(entry.amount) ?? 0));
+  const valueOf = (entry: CatEntry) => (mode === 'pct' ? parsePct(entry.amount) : (parseCents(entry.amount, currency) ?? 0));
   const centsOf = (entry: CatEntry) => {
     if (entries.length === 1) return refCents;
     if (mode === 'pct') return Math.round((parsePct(entry.amount) / 100) * refCents);
-    return parseCents(entry.amount) ?? 0;
+    return parseCents(entry.amount, currency) ?? 0;
   };
   const remainder = mode === 'pct' ? pctLeft(entries.map(valueOf)) : refCents - entries.reduce((sum, entry) => sum + valueOf(entry), 0);
   const unpicked = entries.some((entry) => entry.catId === UNCATEGORIZED_ID);
@@ -326,7 +326,7 @@ export function CatsSheet({
     if (next === mode) return;
     setMode(next);
     if (next === 'pct') {
-      const pcts = centsAsPcts(entries.map((row) => parseCents(row.amount) ?? 0), refCents);
+      const pcts = centsAsPcts(entries.map((row) => parseCents(row.amount, currency) ?? 0), refCents);
       const shown = entries.map((row, i) => ({ ...row, amount: toPctText(pcts[i]) }));
       asAmounts.current = { entries, shown };
       setEntries(shown);
@@ -339,7 +339,7 @@ export function CatsSheet({
       return;
     }
     const resolved = resolveSplitsFor(refCents, entries.map((row) => ({ catId: row.catId, amountCents: 0, pct: parsePct(row.amount) })));
-    setEntries(entries.map((row, i) => ({ ...row, amount: centsToInput(Math.abs(resolved[i]?.amountCents ?? 0)) })));
+    setEntries(entries.map((row, i) => ({ ...row, amount: centsToInput(Math.abs(resolved[i]?.amountCents ?? 0), ',', currency) })));
   };
 
   const onAmount = (index: number, raw: string) => {
@@ -377,13 +377,13 @@ export function CatsSheet({
     const forced = pendingTarget.current;
     pendingTarget.current = null;
     setEntries((rows) => {
-      const values = rows.map((row) => (mode === 'pct' ? parsePct(row.amount) : (parseCents(row.amount) ?? 0)));
+      const values = rows.map((row) => (mode === 'pct' ? parsePct(row.amount) : (parseCents(row.amount, currency) ?? 0)));
       const firstEmpty = values.indexOf(0);
       const target = forced ?? (firstEmpty === -1 ? rows.length - 1 : firstEmpty);
       const others = values.reduce((sum, v, i) => (i === target ? sum : sum + v), 0);
       const open = Math.max(0, (mode === 'pct' ? 100 : refCents) - others);
       return rows.map((row, i) =>
-        i === target ? { ...row, amount: mode === 'pct' ? toPctText(open) : centsToInput(open) } : row,
+        i === target ? { ...row, amount: mode === 'pct' ? toPctText(open) : centsToInput(open, ',', currency) } : row,
       );
     });
   };
@@ -394,7 +394,7 @@ export function CatsSheet({
       {
         key: newKey(),
         catId: UNCATEGORIZED_ID,
-        amount: mode === 'pct' ? toPctText(Math.max(remainder, 0)) : centsToInput(Math.max(remainder, 0)),
+        amount: mode === 'pct' ? toPctText(Math.max(remainder, 0)) : centsToInput(Math.max(remainder, 0), ',', currency),
       },
     ]);
   const removeEntry = (index: number) => setEntries((rows) => rows.filter((_, i) => i !== index));
@@ -425,7 +425,7 @@ export function CatsSheet({
       );
       return;
     }
-    emit(entries.map((entry) => ({ catId: entry.catId, amountCents: parseCents(entry.amount) ?? 0 })));
+    emit(entries.map((entry) => ({ catId: entry.catId, amountCents: parseCents(entry.amount, currency) ?? 0 })));
   };
 
   const shownRemainder = mode === 'pct' ? `${remainder}%` : fmtCents(Math.abs(remainder), currency, lang);
@@ -482,7 +482,7 @@ export function CatsSheet({
                 <Icon name="lock-outline" size={13} color="var(--m-ink-4)" />
               </div>
               <div className="m-num flex h-11 w-24 items-center justify-end rounded-input border border-line bg-bg-2 px-3 text-right text-[14px] text-ink-3">
-                {centsToInput(entry.amountCents)}
+                {centsToInput(entry.amountCents, ',', currency)}
               </div>
             </div>
           ))}

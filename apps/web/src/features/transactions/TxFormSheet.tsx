@@ -163,7 +163,7 @@ function initialFormState(tx: TransactionRow | undefined, prefill?: TxFormSheetP
     };
   }
   return {
-    amount: centsToInput(Math.abs(tx.amountCents)),
+    amount: centsToInput(Math.abs(tx.amountCents), ',', tx.currency),
     isExpense: tx.amountCents < 0,
     merchant: tx.merchant,
     date: tx.date,
@@ -888,7 +888,8 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const effectiveAccount = accountId ?? soleAccountId(writable.filter((a) => a.source === 'manual'));
   const selectedAccount = writable.find((a) => a.id === effectiveAccount);
   const { onBank, futureOnBank, canCount } = bankEntryFacts(selectedAccount, date);
-  const cents = parseCents(amount);
+  const formCurrency = accounts?.find((a) => a.id === effectiveAccount)?.currency ?? 'EUR';
+  const cents = parseCents(amount, formCurrency);
   const linkedAccount = (accounts ?? []).find((a) => a.id === linkedAccountId);
   // the counterparty's row may load after the seed: the category is derived, never stored ahead of it
   const followed = catFromCounter ? counterCat(linkedAccount, isExpense) : null;
@@ -908,7 +909,6 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const loanOverNote = loanOverNoteFor(t, lang, { editing: !!tx, adjustment, isExpense, cents, date, loan: linkedAccount, rows: loanRows });
   const zeroCounts = landsOnBalance(adjustment, adjustTarget);
   const noAmount = amountMissing(cents, zeroCounts);
-  const formCurrency = accounts?.find((a) => a.id === effectiveAccount)?.currency ?? 'EUR';
   const reimb = useStagedReimbursements({
     extended,
     adjustment,
