@@ -22,9 +22,10 @@ public static class ApiProtocol
     // v11 (#752): the app names its protocol on every request and the sync routes check it
     // v12 (#795): a disconnected shop connection stays as an ended record with its receipts
     // v13 (#793): a hand-kept account's balance is its opening plus its own rows, never a stored total
-    public const int Version = 13;
-    /// <summary>oldest client protocol this server still speaks — v13: a v12
-    /// client moves a hand-kept account's stored total, which nothing reads any
-    /// more, and shows that total instead of the opening plus the rows</summary>
-    public const int MinClient = 13;
+    // v14 (#799): an amount is kept in the minor units of its own currency, a row in one without two decimals says so
+    public const int Version = 14;
+    /// <summary>oldest client protocol this server still speaks — v14: a v13
+    /// client writes hundredths of the major unit for every currency, which
+    /// in one without two decimals is no longer what the stored number means</summary>
+    public const int MinClient = 14;
 }
