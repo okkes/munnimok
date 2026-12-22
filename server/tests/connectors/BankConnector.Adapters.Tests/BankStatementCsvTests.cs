@@ -239,6 +239,27 @@ public sealed class BankStatementCsvTests
         Assert.Equal(ErrorCode.ProviderChanged, error.Code);
     }
 
+    // a whole-euro amount with no cents reads two ways; the bank's stated mark decides, and with none stated it is refused
+    [Theory]
+    [InlineData(MoneyFormat.DecimalComma, "Datum;Af Bij;Bedrag (EUR)\n02-06-2026;Af;1.250")]
+    [InlineData(MoneyFormat.DecimalPoint, "Datum;Af Bij;Bedrag (EUR)\n02-06-2026;Af;1,250")]
+    public void An_amount_is_read_by_the_decimal_mark_its_bank_states(MoneyFormat format, string export)
+    {
+        var row = Assert.Single(BankStatementCsv.ReadTransactions(export, Options() with { AmountFormat = format }));
+
+        Assert.Equal(-125_000, row.Amount.Value);
+    }
+
+    [Theory]
+    [InlineData("Datum;Af Bij;Bedrag (EUR)\n02-06-2026;Af;1.250")]
+    [InlineData("Datum;Af Bij;Bedrag (EUR)\n02-06-2026;Af;1,250")]
+    public void An_amount_that_reads_two_ways_is_refused_when_no_decimal_mark_is_stated(string export)
+    {
+        var error = Assert.Throws<ConnectorException>(() => BankStatementCsv.ReadTransactions(export, Options()));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+    }
+
     [Fact]
     public void An_export_with_no_account_column_and_no_adapter_supplied_account_is_refused()
     {

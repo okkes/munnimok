@@ -13,6 +13,7 @@ public sealed class IngStatementCsvTests
         SessionId = "ses_00000000000000000000000000000000",
         ProviderId = "ing",
         AccountExternalId = account,
+        AmountFormat = MoneyFormat.DecimalComma,
     };
 
     private static IReadOnlyList<Transaction> Read(string fixture) =>
@@ -60,6 +61,21 @@ public sealed class IngStatementCsvTests
     {
         Assert.True(Table(fixture).HasColumn(BankStatementCsv.ColumnCurrency));
         Assert.All(Read(fixture), t => Assert.Equal("EUR", t.Amount.Currency));
+    }
+
+    // ING writes a decimal comma in both languages, so a whole-euro "1.250" is twelve hundred and fifty euros
+    [Fact]
+    public void A_whole_euro_amount_in_an_ing_export_is_read_in_euros()
+    {
+        const string Export = """
+        "Date";"Description";"Account";"Debit/credit";"Amount";"Currency";"Resulting balance"
+        "01-03-2026";"Transfer";"V00000001";"Credit";"1.250";"EUR";"2.500"
+        """;
+
+        var transaction = Assert.Single(BankStatementCsv.ReadTransactions(Export, Options()));
+
+        Assert.Equal(125_000, transaction.Amount.Value);
+        Assert.Equal(250_000, transaction.ResultingBalance?.Value);
     }
 
     // inline, not a fixture: every ING account seen is EUR, so a fixture passes against a parser that hard-codes the

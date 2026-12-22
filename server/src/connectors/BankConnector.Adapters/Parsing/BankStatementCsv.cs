@@ -19,6 +19,10 @@ public sealed record BankStatementCsvOptions
     public string Currency { get; init; } = "EUR";
 
     public CsvDateOrder DateOrder { get; init; } = CsvDateOrder.DayFirst;
+
+    // one schema reads many banks' exports and the decimal mark is the bank's: the adapter states it, an export from an
+    // unnamed source refuses an amount that reads two ways
+    public MoneyFormat AmountFormat { get; init; } = MoneyFormat.Unstated;
 }
 
 // the alias lists are the accumulated knowledge of how banks spell columns; extending one is the normal repair
@@ -41,10 +45,12 @@ public static class BankStatementCsv
 
     public const string ColumnCurrency = "currency";
 
-    public static CsvSchema Schema(CsvDateOrder dateOrder = CsvDateOrder.DayFirst) => new()
+    public static CsvSchema Schema(
+        CsvDateOrder dateOrder = CsvDateOrder.DayFirst, MoneyFormat amountFormat = MoneyFormat.Unstated) => new()
     {
         Name = "bank-statement-csv",
         DateOrder = dateOrder,
+        AmountFormat = amountFormat,
         Columns =
         [
             new CsvColumnSpec
@@ -133,7 +139,7 @@ public static class BankStatementCsv
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        var schema = Schema(options.DateOrder);
+        var schema = Schema(options.DateOrder, options.AmountFormat);
         var table = LocaleTolerantCsv.Read(text, schema);
 
         var signed = !table.HasColumn(ColumnDirection);
