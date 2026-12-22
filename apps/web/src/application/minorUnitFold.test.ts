@@ -4,14 +4,18 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DexieBackend } from '@/db/backend';
+import type { StorageBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
+import { SqlStorageBackend } from '@/db/sqlBackend';
+import { initSqlSchema } from '@/db/sqlSchema';
 import type { EntityName, OutboxRow } from '@/db/types';
 import { minorUnitChange } from '@/domain/minorUnitFields';
 import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { sealFile } from '@/lib/sealedFile';
 import { applyOp } from '@/sync/merge';
 import { HlcClock } from '@/sync/hlc';
+import { sqlJs, sqlJsExecutor } from '@/test/sqlJsExecutor';
 import { openBackup } from './backupFile';
 import { foldMinorUnits } from './minorUnitFold';
 
@@ -36,10 +40,22 @@ const SPACE = VECTORS.spaceId;
 const SEED = '0mj4k2a00-0000-seed';
 
 const stores: DexieBackend[] = [];
+const closers: (() => void)[] = [];
 afterEach(async () => {
   vi.restoreAllMocks();
   for (const s of stores.splice(0)) await s.destroy();
+  for (const close of closers.splice(0)) close();
 });
+
+/** the phone's store, on sql.js in place of SQLCipher */
+async function phone() {
+  const sql = new (await sqlJs()).Database();
+  const executor = sqlJsExecutor(sql);
+  await initSqlSchema(executor);
+  const store = new SqlStorageBackend(executor);
+  closers.push(() => store.close());
+  return { store, repo: new Repo(store, new HlcClock('mu'), { trackOutbox: true }) };
+}
 
 function device() {
   const store = new DexieBackend(new MunniDB(`munni_minor_${Math.random().toString(36).slice(2)}`));
@@ -48,7 +64,7 @@ function device() {
 }
 
 /** a row as the copy holds it after a round: every field at the stamp that last wrote it */
-async function written(store: DexieBackend, entity: EntityName, id: string, row: Record<string, unknown>, stamps: Record<string, string>, deleted: 0 | 1 = 0): Promise<void> {
+async function written(store: StorageBackend, entity: EntityName, id: string, row: Record<string, unknown>, stamps: Record<string, string>, deleted: 0 | 1 = 0): Promise<void> {
   const fields = Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null && value !== undefined));
   const fieldVersions = Object.fromEntries(Object.entries(stamps).filter(([field]) => field in fields));
   await store.put(entity, { id, spaceId: SPACE, ...fields, fieldVersions, deleted });
@@ -56,8 +72,8 @@ async function written(store: DexieBackend, entity: EntityName, id: string, row:
 
 const sameStamp = (row: Record<string, unknown>, stamp = SEED): Record<string, string> => Object.fromEntries(Object.keys(row).map((field) => [field, stamp]));
 
-async function seededVectors() {
-  const { store, repo } = device();
+async function seededVectors(on: 'browser' | 'phone' = 'browser') {
+  const { store, repo } = on === 'phone' ? await phone() : device();
   for (const vector of VECTORS.cases) await written(store, vector.entity, vector.id, vector.row, vector.fieldVersions);
   return { store, repo };
 }
@@ -93,8 +109,8 @@ describe('minorUnitChange', () => {
 });
 
 describe('foldMinorUnits', () => {
-  it('rescales every vector row once under its pinned id and stamp; a second start writes nothing', async () => {
-    const { store, repo } = await seededVectors();
+  it.each(['browser', 'phone'] as const)('in the %s store: every vector row rescaled once under its pinned id and stamp; a second start writes nothing', async (on) => {
+    const { store, repo } = await seededVectors(on);
 
     expect(await foldMinorUnits(store, repo)).toBe(VECTORS.cases.length);
 
