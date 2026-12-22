@@ -10,6 +10,7 @@ import {
   dayIndexOf,
   expenseSeries,
   finishedAverage,
+  incomeSpikeFloor,
   incomeSpikes,
   median,
   netWorthSeries,
@@ -234,7 +235,7 @@ describe('money that came back', () => {
       tx({ date: '2026-06-10', amountCents: 90_000, txType: 'income', catId: 'reimbursed', merchant: 'Paid back' }),
       tx({ date: '2026-06-11', amountCents: 120_000, txType: 'income', merchant: 'Partly', cats: [{ catId: 'salary', amountCents: 70_000 }, { catId: 'reimbursed', amountCents: 50_000 }] }),
     ];
-    expect(incomeSpikes(txs, '2026-06-01', '2026-06-30')).toEqual([{ date: '2026-06-11', merchant: 'Partly', cents: 70_000 }]);
+    expect(incomeSpikes(txs, '2026-06-01', '2026-06-30', incomeSpikeFloor('EUR'))).toEqual([{ date: '2026-06-11', merchant: 'Partly', cents: 70_000 }]);
   });
 });
 
@@ -363,11 +364,19 @@ describe('incomeSpikes', () => {
       tx({ date: '2026-06-13', amountCents: 90_000, txType: 'transfer', merchant: 'From savings' }),
       tx({ date: '2026-07-02', amountCents: 220_000, txType: 'income', merchant: 'next month' }),
     ];
-    expect(incomeSpikes(txs, '2026-06-01', '2026-06-30')).toEqual([
+    expect(incomeSpikes(txs, '2026-06-01', '2026-06-30', incomeSpikeFloor('EUR'))).toEqual([
       { date: '2026-06-10', merchant: 'Side gig', cents: 55_000 },
       { date: '2026-06-25', merchant: 'Demo Corp BV', cents: 220_000 },
     ]);
     expect(incomeSpikes(txs, '2026-06-01', '2026-06-30', 100_000)).toHaveLength(1);
+  });
+
+  it('the floor is 500 of the space’s currency, in its own minor units', () => {
+    expect(incomeSpikeFloor('JPY')).toBe(500);
+    expect(incomeSpikeFloor('EUR')).toBe(50_000);
+    expect(incomeSpikeFloor('KWD')).toBe(500_000);
+    const yen = [tx({ date: '2026-06-10', amountCents: 499, txType: 'income', currency: 'JPY', merchant: 'Under' }), tx({ date: '2026-06-11', amountCents: 500, txType: 'income', currency: 'JPY', merchant: 'At' })];
+    expect(incomeSpikes(yen, '2026-06-01', '2026-06-30', incomeSpikeFloor('JPY')).map((spike) => spike.merchant)).toEqual(['At']);
   });
 });
 

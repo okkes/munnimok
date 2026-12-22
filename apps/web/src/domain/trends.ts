@@ -3,6 +3,7 @@ import { knownCents } from '@/lib/money';
 import { LIQUID_TYPES } from './balanceBand';
 import type { PaydayInfo } from './cashflow';
 import { REIMBURSED_ID, mainCatOf } from './categories';
+import { minorOfMajor } from './currency';
 import { addDays, occurrencesBetween } from './recurring';
 import { netAmountCents } from './reimbursement';
 import { txSliceViews } from './txSlices';
@@ -262,8 +263,11 @@ export interface IncomeSpike {
   cents: number;
 }
 
+/** a day's income marks the graph from 500 of the space's currency up */
+export const incomeSpikeFloor = (currency: string | undefined): number => minorOfMajor(500, currency);
+
 /** the largest credit of the day names it; income rows only, so a shuffle between own accounts never reads as salary */
-export function incomeSpikes(txs: readonly TxView[], from: string, to: string, minCents = 50_000, inSpace: InSpaceCurrency = AS_RECORDED): IncomeSpike[] {
+export function incomeSpikes(txs: readonly TxView[], from: string, to: string, minCents: number, inSpace: InSpaceCurrency = AS_RECORDED): IncomeSpike[] {
   const byDay = new Map<string, IncomeSpike>();
   for (const tx of txs) {
     if (tx.deleted !== 0 || tx.pending === 1 || tx.txType !== 'income' || tx.date < from || tx.date > to) continue;

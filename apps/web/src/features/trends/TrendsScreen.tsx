@@ -116,6 +116,7 @@ export function TrendsScreen() {
               today={today}
               fmt={fmtBalance}
               inSpace={inSpace}
+              currency={currency}
             />
           )}
 

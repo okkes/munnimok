@@ -9,6 +9,7 @@ import {
   balanceProjection,
   cashflowSeries,
   dailyBalanceSeries,
+  incomeSpikeFloor,
   incomeSpikes,
   median,
   minIso,
@@ -49,6 +50,8 @@ interface CardShared {
   today: string;
   fmt: (cents: number, opts?: { sign?: boolean }) => string;
   inSpace: InSpaceCurrency;
+  /** the space's, the one `inSpace` counts in */
+  currency: string;
 }
 
 /** the built-in card reads checking, savings and cash; a custom one (#531)
@@ -66,6 +69,7 @@ function CashflowCard({
   today,
   fmt,
   inSpace,
+  currency,
 }: Readonly<CardShared & { graphId: string; accountIds: string[] | null; header: ReactNode }>) {
   const { t, lang } = useLang();
   const [mode, setMode] = useState<Mode>('balance');
@@ -85,7 +89,7 @@ function CashflowCard({
   }, [allTxs, accountIds]);
   const recurrings = useMemo(() => (accountIds ? recurringsOnAccounts(allRecurrings, allTxs, accountIds) : allRecurrings), [allRecurrings, allTxs, accountIds]);
   const daily = useMemo(() => dailyBalanceSeries(accounts, txs, from, to, accountIds, inSpace), [accounts, txs, from, to, accountIds, inSpace]);
-  const spikes = useMemo(() => incomeSpikes(txs, from, to, undefined, inSpace), [txs, from, to, inSpace]);
+  const spikes = useMemo(() => incomeSpikes(txs, from, to, incomeSpikeFloor(currency), inSpace), [txs, from, to, currency, inSpace]);
   const projection = useMemo(() => {
     const last = daily.at(-1);
     if (!last) return [];
