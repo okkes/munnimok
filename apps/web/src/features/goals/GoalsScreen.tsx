@@ -50,6 +50,10 @@ export const GOAL_PICTURES = [
 export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow | 'new' | null; onClose: () => void }>) {
   const { t } = useLang();
   const ops = useGoalOps();
+  const { store, spaceId } = useData();
+  const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
+  // a goal's target is kept in its space's currency
+  const currency = space?.currency ?? 'EUR';
   const editing = initial !== 'new' && initial !== null ? initial : null;
   const [name, setName] = useState('');
   const [icon, setIcon] = useState<string>(GOAL_ICONS[0]);
@@ -67,11 +71,11 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
     setIcon(editing?.icon ?? GOAL_ICONS[0]);
     setIconQuery('');
     setPicture(editing?.picture ?? null);
-    setTarget(editing?.targetCents ? centsToInput(editing.targetCents, '.') : '');
+    setTarget(editing?.targetCents ? centsToInput(editing.targetCents, '.', currency) : '');
     setTargetDate(editing?.targetDate ?? '');
     setConfirmDelete(false);
     setAttempted(false);
-  }, [initial, editing]);
+  }, [initial, editing, currency]);
 
   const uploadRef = useRef<HTMLInputElement>(null);
   const webcamDoor = useWebcamDoor();
@@ -84,7 +88,7 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
 
   const { pick: pickPhoto, sheet: pictureSheet } = usePictureSource((file) => void onUpload(file), () => uploadRef.current?.click(), name.trim());
 
-  const targetCents = parseCents(target);
+  const targetCents = parseCents(target, currency);
   const nameMissing = name.trim().length === 0;
   const amountMissing = targetCents === null || targetCents <= 0;
   const valid = !nameMissing && !amountMissing;
@@ -117,7 +121,7 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
   const dirty =
     initial !== null &&
     (name !== (editing?.name ?? '') ||
-      target !== (editing?.targetCents ? centsToInput(editing.targetCents, '.') : '') ||
+      target !== (editing?.targetCents ? centsToInput(editing.targetCents, '.', currency) : '') ||
       targetDate !== (editing?.targetDate ?? ''));
 
   return (
