@@ -2009,8 +2009,12 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
     await transform(tx, { transferPeerId: null as never }, 'txLink');
   };
   const pairWithPicked = async (pickedTxId: string) => {
-    await transform(tx, { transferPeerId: pickedTxId }, 'txLink');
-    await pairWithExistingRow(store, repo, spaceId, tx, pickedTxId, allTxs);
+    // the row and the row picked name each other in one set, or neither does
+    await repo.atomic(async (set) => {
+      await writeTxTransform(set, tx, { transferPeerId: pickedTxId });
+      await pairWithExistingRow(set.store, set, spaceId, tx, pickedTxId, allTxs);
+    });
+    void logActivity(store, repo, spaceId, 'txLink', txTitle(tx));
     // a standing bulk offer upgrades: the anchor now points at a SPECIFIC row,
     // so applying must queue per-sibling counter picks (#268)
     setBulkOffer((offer) =>
@@ -2500,7 +2504,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
           target={{ id: linkedAccount.id, name: counterAccountFace(linkedAccount, spaceAccounts).name }}
           anchor={{ id: tx.id, amountCents: tx.amountCents, date: tx.date, accountId: tx.accountId }}
           rows={allTxs ?? []}
-          onPick={(pickedTxId) => void pairWithPicked(pickedTxId)}
+          onPick={(pickedTxId) => void pairWithPicked(pickedTxId).catch((err: unknown) => reportError('tx-pair', err))}
         />
       )}
       {counterBulk && (

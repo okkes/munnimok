@@ -2465,6 +2465,52 @@ describe('detail sections customize (user request)', () => {
     db.close();
   }, 25_000);
 
+  it('the pick door pairs both rows or neither: the picked row failing to be written leaves the row unpaired', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('wallet-half'), { trackOutbox: false });
+    await seedRepo.upsert('account', DEMO_SPACE_ID, 'wl', {
+      name: 'Wallet PayPal', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0,
+    });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'bank1', {
+      accountId: 'demo_main', date: '2026-07-14', amountCents: -799, currency: 'EUR',
+      merchant: 'PayPal top-up', catId: 'transferOut', needsReview: 0, linkedAccountId: 'wl',
+    });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'wp1', {
+      accountId: 'wl', date: '2026-07-14', amountCents: -799, currency: 'EUR',
+      merchant: 'Vueling', catId: 'holiday', needsReview: 0,
+    });
+    seed.close();
+    cleanup();
+    renderApp('/transactions/bank1');
+    await screen.findByTestId('screen-tx-detail');
+    await screen.findByTestId('tx-detail-awaiting');
+    fireEvent.click(await screen.findByTestId('tx-detail-pick-counter'));
+    await screen.findByTestId('counter-samesign-hint');
+
+    const db = new MunniDB('munni_demo');
+    const upsert = Repo.prototype.upsert;
+    let refused = 0;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      if (args[2] !== 'wp1') return upsert.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof upsert);
+    try {
+      fireEvent.click((await screen.findByTestId('counter-dup-wp1')).querySelector('button')!);
+      await waitFor(() => expect(refused).toBe(1), { timeout: 8000 });
+      // a write of its own takes its turn after the pairing's
+      await db.transaction('rw', db.transactions, async () => undefined);
+    } finally {
+      failing.mockRestore();
+    }
+    expect((await db.transactions.get('bank1'))?.transferPeerId ?? null).toBeNull();
+    expect((await db.transactions.get('wp1'))?.transferPeerId ?? null).toBeNull();
+    db.close();
+  }, 25_000);
+
   it('#237 r2: picking a FEED-JOINED row writes the reciprocal into the OVERLAY, never the raw row', async () => {
     // pairWithExistingRow resolved the picked row via store.get (the raw feed row): the reciprocal landed on ignored data
     renderApp('/home');
