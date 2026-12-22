@@ -165,6 +165,12 @@ describe('scrubbing (routes, never rows)', () => {
     expect(scrubUrl('/assets/index-DQmR3b1x9a2f8c7e.js')).toBe('/assets/index-DQmR3b1x9a2f8c7e.js'); // a file keeps its name
     expect(scrubUrl('/periods/2026-10')).toBe('/periods/2026-10');
     expect(scrubUrl('/ops/123456')).toBe('/ops/:id');
+    // a link's token holds no digit at times: after join and invites a long one is an id whatever it holds
+    expect(scrubUrl('https://app.example/#/splits/join/abcdefghijklmnopQRSTUVWX_-yz')).toBe('https://app.example/#/splits/join/:id');
+    expect(scrubUrl('/splits/invites/abcdefghijklmnopQRSTUVWX/accept')).toBe('/splits/invites/:id/accept');
+    expect(scrubUrl('/splits/invites/accept-everyone-now')).toBe('/splits/invites/:id');
+    expect(scrubUrl('/splits/join/short')).toBe('/splits/join/short');
+    expect(scrubUrl('/connections/receipts/overview')).toBe('/connections/receipts/overview');
   });
 
   it('scrubs the event url, the trace data, breadcrumbs and every span', () => {
