@@ -13,7 +13,7 @@ import { loanOverpaidOf } from '@/application/loanBalance';
 import { useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransactions, useTxTransform } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import { localToday, useDismissedKeys, useRecurringOps, useRecurrings } from '@/application/recurring';
-import { hasNoFixedPayment, monthlyPaymentCents } from '@/domain/debts';
+import { debtsOverview, hasNoFixedPayment } from '@/domain/debts';
 import { loanPayoff, monthAfter, simulateBaseline, toPlanDebts } from '@/domain/debtPlan';
 import { detectRecurring } from '@/domain/detectRecurring';
 import type { RecurringSuggestion } from '@/domain/detectRecurring';
@@ -171,9 +171,8 @@ export function DebtsScreen() {
   const thisYear = Number(today.slice(0, 4));
   const paidOff = (statuses ?? []).filter((s) => s.account.archived === 1 && (s.paidOffYear ?? thisYear) === thisYear);
   const [showPaidOff, setShowPaidOff] = useState(false);
-  const totalOwed = active.reduce((sum, s) => sum + s.remainingCents, 0);
   // cadence-normalized (arc 3): a weekly €100 reads as ~€433 here
-  const totalMonthly = active.reduce((sum, s) => sum + monthlyPaymentCents(s.account), 0);
+  const { totalOwedCents: totalOwed, totalMonthlyCents: totalMonthly } = debtsOverview(active.map((s) => s.account));
   // planner teaser: where the minimums alone land; one cheap walk, reads as a tool's promise rather than another loan's figure
   const planPreview = useMemo(() => {
     const debts = toPlanDebts(statuses ?? []);
