@@ -162,17 +162,19 @@ public static class MinorUnitFold
         await foreach (var row in rows.WithCancellation(ct))
         {
             if (JsonNode.Parse(row.DataJson) is not JsonObject data) continue;
-            var currency = rule.From switch
-            {
-                MinorUnitFields.CurrencyFrom.Transaction => Text(data, "txId") is { } txId ? parents[rule.From].GetValueOrDefault(txId) : null,
-                MinorUnitFields.CurrencyFrom.Holding => Text(data, "holdingId") is { } holdingId ? parents[rule.From].GetValueOrDefault(holdingId) : null,
-                _ => Text(data, "currency"),
-            };
+            var currency = CurrencyOf(rule.From, data, parents);
             if (currency is null || CurrencyMinorUnits.Of(currency) == 2) continue;
             var stamps = JsonSerializer.Deserialize<Dictionary<string, string>>(row.FieldVersionsJson) ?? [];
             if (ChangeOf(row.SpaceId, entity, row.EntityId, data, stamps, currency) is { } change) changes.Add(change);
         }
         return changes;
+    }
+
+    private static string? CurrencyOf(MinorUnitFields.CurrencyFrom from, JsonObject data, Dictionary<MinorUnitFields.CurrencyFrom, Dictionary<string, string>> parents)
+    {
+        if (from == MinorUnitFields.CurrencyFrom.Own) return Text(data, "currency");
+        var parentId = Text(data, from == MinorUnitFields.CurrencyFrom.Transaction ? "txId" : "holdingId");
+        return parentId is null ? null : parents[from].GetValueOrDefault(parentId);
     }
 
     /// the split tables' amounts moved in the migration (MinorUnitSplits); the shares inside an entry move here, and keep
