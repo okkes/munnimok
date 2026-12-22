@@ -305,6 +305,16 @@ test('the api and the control plane believe a forwarded address only from the en
   }
 });
 
+test('the connector service reports the build number its image was made with, not the channel it was pulled from', () => {
+  fx.writeEnv('nas', { env: 'staging', slot: 1, channel: 'dev', features: { android: true, connectors: true } });
+  try {
+    const nas = render('munni-nas-staging').compose;
+    assert.equal(envOf(block(nas, 'connector-staging')).BUILD_NUMBER, undefined);
+  } finally {
+    fx.writeEnv('nas', { env: 'staging', slot: 1, channel: 'dev', features: { android: true } });
+  }
+});
+
 test('environment stack: features.inviteOnly reaches the api as Auth__InviteOnly — the policy itself lives in Logto (Bootstrap), the api only reports it (user 2026-10-07)', () => {
   fx.writeEnv('nas', { env: 'staging', slot: 1, channel: 'dev', features: { android: true, inviteOnly: true } });
   try {

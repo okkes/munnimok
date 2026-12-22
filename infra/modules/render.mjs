@@ -747,7 +747,7 @@ function connectorService(s) {
       # crash reports (2026-10-05): the connector project of this environment, shared with its agents
       Sentry__Dsn: \${CONNECTOR_SENTRY_DSN:-}
       Sentry__TracesSampleRate: "${s.tracing.sampleRate}"
-      BUILD_NUMBER: \${TAG}${trustedProxyLines(s)}
+      # BUILD_NUMBER is baked into the image at build time; the channel tag here would hide it${trustedProxyLines(s)}
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/v1/health >/dev/null || exit 1"]
       interval: 10s
