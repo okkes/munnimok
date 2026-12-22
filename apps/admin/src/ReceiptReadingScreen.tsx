@@ -17,12 +17,13 @@ export interface ReceiptReadingSettings {
   model: string | null;
 }
 
-/** the models offered by name; what each costs is the operator's call, so both ends of the range are named */
+/** the models offered by name; prices change at the provider, so the screen links its price page instead of naming figures */
 const MODELS: { id: string; label: string }[] = [
-  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5 — reads best, roughly 3 cents a receipt' },
-  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 — in between, roughly 1.5 cents a receipt' },
-  { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 — cheapest, roughly a tenth of a cent a receipt' },
+  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5 — reads best, costs most' },
+  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 — in between' },
+  { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 — cheapest' },
 ];
+const PRICES_URL = 'https://www.anthropic.com/pricing';
 
 const limitText = (limit: number | null): string => (limit === null ? '' : String(limit));
 
@@ -80,7 +81,11 @@ export function ReceiptReadingScreen({
           <strong>Model</strong>
         </label>
         <p className="hint" style={{ marginTop: 4 }}>
-          Every read is paid for through the API key. The figures are estimates for one photo.
+          Every read is paid for through the API key. What a model costs is on the{' '}
+          <a data-testid="receipt-reading-prices" href={PRICES_URL} target="_blank" rel="noopener noreferrer">
+            provider’s price page
+          </a>
+          .
         </p>
         <select id="receipt-reading-model" data-testid="receipt-reading-model" value={model} onChange={(e) => setDraft({ ...draft, model: e.target.value })}>
           <option value="">Default ({doc.defaultModel ?? 'the provider’s own'})</option>

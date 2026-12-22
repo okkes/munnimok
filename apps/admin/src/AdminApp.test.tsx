@@ -828,6 +828,10 @@ describe('AdminApp (receipt reading, #567)', () => {
     expect((screen.getByTestId('receipt-reading-daily') as HTMLInputElement).value).toBe('20');
     const save = screen.getByTestId('receipt-reading-save') as HTMLButtonElement;
     expect(save.disabled).toBe(true);
+    // prices change at the provider: the screen points there instead of naming figures
+    const offered = [...(screen.getByTestId('receipt-reading-model') as HTMLSelectElement).options].map((o) => o.textContent ?? '');
+    expect(offered.filter((t) => /cent/.test(t))).toEqual([]);
+    expect(screen.getByTestId('receipt-reading-prices').getAttribute('href')).toBe('https://www.anthropic.com/pricing');
 
     fireEvent.change(screen.getByTestId('receipt-reading-model'), { target: { value: 'claude-haiku-5-5' } });
     fireEvent.change(screen.getByTestId('receipt-reading-daily'), { target: { value: 'many' } });
