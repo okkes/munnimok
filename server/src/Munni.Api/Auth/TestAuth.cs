@@ -7,6 +7,24 @@ using Munni.Api.Data;
 
 namespace Munni.Api.Auth;
 
+/// header identities are for a stack that holds nobody's data. Every hosted api is given a sign-in audience, so the two
+/// together mean a test setting reached a real environment: the api then does not start
+public static class TestAuthMode
+{
+    public static bool Enabled(IConfiguration config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        if (!config.GetValue<bool>("Auth:TestMode")) return false;
+        if (!string.IsNullOrWhiteSpace(config["Auth:Audience"]))
+        {
+            throw new InvalidOperationException(
+                "Auth:TestMode takes every identity from request headers and cannot run beside Auth:Audience: remove one of the two");
+        }
+
+        return true;
+    }
+}
+
 // CI/e2e only (Auth:TestMode): X-User-Sub is the subject, X-User-Scope the `scope` claim ("admin" for operator routes),
 // X-User-Client the `client_id` claim (equal to the subject for a machine), X-User-Grant / X-User-Session / X-User-Issued
 // the sign-in grant, its session and `iat`. never enabled in production

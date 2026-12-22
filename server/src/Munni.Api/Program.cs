@@ -142,7 +142,8 @@ if (imageSearchEnabled)
         .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 }
 
-if (builder.Configuration.GetValue<bool>("Auth:TestMode"))
+var headerIdentities = TestAuthMode.Enabled(builder.Configuration);
+if (headerIdentities)
 {
     builder.Services
         .AddAuthentication(TestAuthHandler.SchemeName)
@@ -192,6 +193,7 @@ builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
 builder.Services.AddApiRateLimits(builder.Configuration);
 
 var app = builder.Build();
+if (headerIdentities) app.Logger.LogWarning("Auth:TestMode is on: every identity comes from request headers and no rate limit applies");
 
 if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
 {
