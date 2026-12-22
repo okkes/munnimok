@@ -1,3 +1,4 @@
+import type { StorageBackend } from '@/db/backend';
 import type { MunniDB } from '@/db/schema';
 import { manualBalanceCents, shownBalanceCents } from '@/domain/manualBalance';
 
@@ -18,4 +19,11 @@ export async function setShownBalance(db: MunniDB, accountId: string, cents: num
   const rows = await db.transactions.toArray();
   const opening = { id: accountId, openingCents: 0, openingDate: account.openingDate };
   await db.accounts.update(accountId, { balanceCents: cents, openingCents: cents - manualBalanceCents(opening, rows) });
+}
+
+/** the same, read through a storage backend */
+export async function shownBalanceIn(store: Pick<StorageBackend, 'get' | 'allRows'>, accountId: string): Promise<number | undefined> {
+  const account = await store.get('account', accountId);
+  if (!account) return undefined;
+  return shownBalanceCents(account, await store.allRows('transaction'));
 }

@@ -7,6 +7,7 @@ import { CAMT_FIXTURE } from '@/test/camt-fixture';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
 import { etaSecondsLeft, newEtaState } from './StatementImportFlow';
 import { statedBalance } from './accountTypes';
+import { shownBalance } from '@/test/balances';
 
 // a minimal real-shape PayPal export: columns are looked up by header name, so the short header parses
 const PAYPAL_CSV = [
@@ -880,7 +881,7 @@ describe('AccountsScreen (demo identity)', () => {
       type: 'cash',
       source: 'manual',
       currency: 'EUR',
-      balanceCents: 1200,
+      balanceCents: 1200, openingCents: 1200,
     });
     db.close();
     first.unmount();
@@ -1116,7 +1117,7 @@ describe('AccountsScreen (demo identity)', () => {
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('slip-loan'), { trackOutbox: false });
     await repo.upsert('account', 'demo_space', 'slip-loan', {
-      name: 'Car loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -450_000,
+      name: 'Car loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -450_000, openingCents: -450_000,
       interestPctYear: 7.4, originalCents: 500_000, paymentCents: 12_345, paymentEvery: 'month', paymentDay: 24,
     });
 
@@ -1139,13 +1140,14 @@ describe('AccountsScreen (demo identity)', () => {
     fireEvent.change(screen.getByTestId('acctedit-balance'), { target: { value: '4500 or so' } });
     fireEvent.click(screen.getByTestId('acctedit-save'));
     expect(screen.getByTestId('acctedit-balance').getAttribute('aria-invalid')).toBe('true');
-    expect((await db.accounts.get('slip-loan'))?.balanceCents).toBe(-450_000);
+    expect((await shownBalance(db, 'slip-loan'))).toBe(-450_000);
 
     fireEvent.change(screen.getByTestId('acctedit-balance'), { target: { value: '4400' } });
     fireEvent.click(screen.getByTestId('acctedit-save'));
     await waitFor(async () => {
       const saved = await db.accounts.get('slip-loan');
-      expect(saved).toMatchObject({ paymentCents: 15_000, balanceCents: -440_000 });
+      expect(saved).toMatchObject({ paymentCents: 15_000 });
+      expect(await shownBalance(db, 'slip-loan')).toBe(-440_000);
       expect(saved?.interestPctYear ?? null).toBeNull();
     });
     db.close();
@@ -1238,7 +1240,7 @@ describe('AccountsScreen (demo identity)', () => {
     const { MunniDB } = await import('@/db/schema');
     const db = new MunniDB('munni_demo');
     await waitFor(async () => {
-      expect((await db.accounts.get('defaultacct_cash_demo_space'))?.balanceCents).toBe(2500);
+      expect((await shownBalance(db, 'defaultacct_cash_demo_space'))).toBe(2500);
       const adjustment = await db.transactions
         .filter((t) => t.accountId === 'defaultacct_cash_demo_space' && t.catId === 'balanceAdjustment')
         .first();
@@ -1500,7 +1502,7 @@ describe('AccountsScreen (demo identity)', () => {
       type: 'checking',
       source: 'manual',
       currency: 'EUR',
-      balanceCents: 0,
+      balanceCents: 0, openingCents: 0,
       defaultFor: 'transfer',
     });
     await repo.remove('space', 'dead-space', 'dead-space');
@@ -1561,7 +1563,7 @@ describe('AccountsScreen (demo identity)', () => {
     const { MunniDB } = await import('@/db/schema');
     const db = new MunniDB('munni_demo');
     await waitFor(async () => {
-      expect((await db.accounts.get('demo_save'))?.balanceCents).toBe(820_000);
+      expect((await shownBalance(db, 'demo_save'))).toBe(820_000);
       const adjustment = await db.transactions
         .filter((t) => t.accountId === 'demo_save' && t.catId === 'balanceAdjustment')
         .first();

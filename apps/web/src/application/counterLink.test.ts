@@ -7,6 +7,7 @@ import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { linkAllCounterparties } from './counterLink';
 import { mirrorTxId } from '@/domain/feedIds';
+import { shownBalance } from '@/test/balances';
 
 // connecting a credit card after months of checking history links every old top-up (matching counter-IBAN) to it;
 // deliberate types and existing links survive
@@ -61,7 +62,7 @@ describe('linkAllCounterparties', () => {
       accountId: 'acct-main', currency: 'EUR', needsReview: 0, date: '2026-07-01',
       amountCents: -10000, merchant: 'TO SAVINGS', counterIban: 'NL02SAVE0000000002',
     });
-    await repo.upsert('account', 's1', 'acct-save', { name: 'Buffer', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, iban: 'NL02 SAVE 0000 0000 02' });
+    await repo.upsert('account', 's1', 'acct-save', { name: 'Buffer', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0, iban: 'NL02 SAVE 0000 0000 02' });
     await linkAllCounterparties(new DexieBackend(db), repo, 's1');
     // the counter's kind names the family: the source leg reads "Set aside", never a blanket Transfer out
     const source = await db.transactions.get('tx-save');
@@ -69,13 +70,13 @@ describe('linkAllCounterparties', () => {
     expect(source?.transferPeerId).toBe(mirrorTxId('tx-save'));
     const mirror = await db.transactions.get(mirrorTxId('tx-save'));
     expect(mirror).toMatchObject({ accountId: 'acct-save', amountCents: 10000, catId: 'savingDeposit', transferPeerId: 'tx-save' });
-    expect((await db.accounts.get('acct-save'))?.balanceCents).toBe(10000);
+    expect((await shownBalance(db, 'acct-save'))).toBe(10000);
     db.close();
   });
 
   it('#663: a savings account’s own rows read from the pot’s side: money leaving it was taken out, money arriving was set aside', async () => {
     const { db, repo } = await setup();
-    await repo.upsert('account', 's1', 'acct-save', { name: 'Piggy', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, iban: 'NL02SAVE0000000002' });
+    await repo.upsert('account', 's1', 'acct-save', { name: 'Piggy', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0, iban: 'NL02SAVE0000000002' });
     const row = { accountId: 'acct-save', currency: 'EUR', needsReview: 1 as const, merchant: 'Checking', counterIban: 'NL01MAIN0000000001' };
     await repo.upsert('transaction', 's1', 'tx-out', { ...row, date: '2026-09-24', amountCents: -5000 });
     await repo.upsert('transaction', 's1', 'tx-in', { ...row, date: '2026-09-25', amountCents: 2500 });

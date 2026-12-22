@@ -8,6 +8,7 @@ import { HlcClock } from '@/sync/hlc';
 import { writeTxTransform } from '@/db/joined';
 import { accountLinkId, mirrorTxId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
 import { carryReservedOpinions, carryReservedOpinionsWhenDue } from './reservedCarry';
+import { shownBalanceIn } from '@/test/balances';
 
 const SPACE = 'space_carry';
 const FEED = 'feed_carry';
@@ -55,7 +56,7 @@ describe('a reserved charge hands its story to the booked row (#533)', () => {
   it('what pointed at the hold points at the booked row — the other leg and a receipt', async () => {
     await feedRow('hold', '2026-10-06', -1300, 'PAY.nl*X TU DELFT', true);
     await opinion('hold', { catId: 'restaurants', transferPeerId: 'leg' });
-    await repo.upsert('account', SPACE, 'wallet', { name: 'Wallet', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', SPACE, 'wallet', { name: 'Wallet', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
     await repo.upsert('transaction', SPACE, 'leg', {
       accountId: 'wallet', date: '2026-10-06', amountCents: -1300, currency: 'EUR', merchant: 'TU Delft', needsReview: 0, transferPeerId: 'hold',
     });
@@ -113,7 +114,7 @@ describe('a reserved charge hands its story to the booked row (#533)', () => {
   });
 
   const splitWithCashBack = async () => {
-    await repo.upsert('account', SPACE, 'wallet', { name: 'Cash wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', SPACE, 'wallet', { name: 'Cash wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
     await feedRow('hold', '2026-10-06', -5000, 'Albert Heijn 1842', true);
     await writeTxTransform(repo, { id: 'hold', spaceId: SPACE, feedSpaceId: FEED, needsReview: 1 }, {
       splits: [
@@ -121,7 +122,7 @@ describe('a reserved charge hands its story to the booked row (#533)', () => {
         { id: 'p2', catId: 'cashWithdraw', amountCents: 2000, linkedAccountId: 'wallet' },
       ],
     });
-    expect((await store.get('account', 'wallet'))?.balanceCents).toBe(2000);
+    expect((await shownBalanceIn(store, 'wallet'))).toBe(2000);
   };
   const partLeg = (txId: string) => mirrorTxId(partMirrorSourceId(txId, 'p2'));
 
@@ -134,7 +135,7 @@ describe('a reserved charge hands its story to the booked row (#533)', () => {
     expect((await metaOf('booked'))?.splits?.find((part) => part.id === 'p2')).toMatchObject({ linkedAccountId: 'wallet', transferPeerId: partLeg('booked') });
     expect(await store.get('transaction', partLeg('booked'))).toMatchObject({ accountId: 'wallet', amountCents: 2000, deleted: 0 });
     expect((await store.get('transaction', partLeg('hold')))?.deleted).toBe(1);
-    expect((await store.get('account', 'wallet'))?.balanceCents).toBe(2000);
+    expect((await shownBalanceIn(store, 'wallet'))).toBe(2000);
   });
 
   it('and that leg follows the part when the bank books another amount', async () => {
@@ -144,7 +145,7 @@ describe('a reserved charge hands its story to the booked row (#533)', () => {
 
     await carryReservedOpinions(store, repo);
     expect(await store.get('transaction', partLeg('booked'))).toMatchObject({ accountId: 'wallet', amountCents: 1800, deleted: 0 });
-    expect((await store.get('account', 'wallet'))?.balanceCents).toBe(1800);
+    expect((await shownBalanceIn(store, 'wallet'))).toBe(1800);
   });
 
   it('a booked row the review already filed keeps the person’s own decision', async () => {

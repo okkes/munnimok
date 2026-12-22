@@ -29,7 +29,7 @@ import { ReadOnlyNote } from './ReadOnlyNote';
 import { SharedSpaceBadge } from './SpaceSwitcher';
 import { takeSpaceAddAccountIntent } from './spaceAccountsHandoff';
 import { DEFAULT_HISTORY_MONTHS, isoMonthsAgo } from './spaceDefaults';
-import { linkEffectiveType, partyTypeOf, visibleAccounts } from '@/db/joined';
+import { linkEffectiveType, partyTypeOf, visibleAccounts, withManualBalance } from '@/db/joined';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import type { AccountLinkRow, AccountRow, AccountType } from '@/db/types';
 import { fmtTimeAgo } from '@/lib/text';
@@ -184,7 +184,8 @@ export function SpaceAccountsScreen() {
       store.bySpace('account', spaceId),
       store.bySpace('accountLink', spaceId),
     ]).catch(() => [[], []] as const);
-    const ownAccounts = allAccounts.filter((a) => a.deleted === 0);
+    // the edit sheet starts from the balance shown, and a hand-kept one's is its opening plus its rows
+    const ownAccounts = await Promise.all(allAccounts.filter((a) => a.deleted === 0).map((a) => withManualBalance(store, a))).catch(() => []);
     const links = allLinks.filter((l) => l.deleted === 0);
     const feedAccounts = new Map<string, AccountRow>();
     const linkedIds = new Set(links.map((l) => l.accountId));

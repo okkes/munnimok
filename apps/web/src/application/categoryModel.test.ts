@@ -8,6 +8,7 @@ import { writeTxTransform } from '@/db/joined';
 import { HlcClock } from '@/sync/hlc';
 import { cashWalletId, defaultAccountId, ensureCashWallet, retireDefaultAccounts, walletForAutoLink } from './defaultAccounts';
 import { migrateBareSpecialRows, refileCashTransfers, refileStampedMovements } from './categoryModel';
+import { shownBalanceIn } from '@/test/balances';
 
 const SPACE = 's1';
 
@@ -30,7 +31,7 @@ describe('the cash wallet + the bare-row migration', () => {
     const id = await ensureCashWallet(store, repo, SPACE);
     expect(id).toBe(cashWalletId(SPACE));
     const minted = await store.get('account', id);
-    expect(minted).toMatchObject({ type: 'cash', source: 'manual', defaultFor: 'cash', balanceCents: 0, currency: 'EUR' });
+    expect(minted).toMatchObject({ type: 'cash', source: 'manual', defaultFor: 'cash', balanceCents: 0, openingCents: 0, currency: 'EUR' });
     expect(await ensureCashWallet(store, repo, SPACE)).toBe(id);
     // #348: the person deleted it — automatic links leave it deleted, an explicit pick revives it
     await repo.remove('account', SPACE, id);
@@ -43,10 +44,10 @@ describe('the cash wallet + the bare-row migration', () => {
   it('#546: a bare pot movement links the account of its kind its text names — no clue, it stays bare; value stories untouched', async () => {
     const { store, repo } = fresh();
     await repo.upsert('space', SPACE, SPACE, { name: 'Home', currency: 'EUR' });
-    await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 100_000 });
-    await repo.upsert('account', SPACE, 'pot', { name: 'Holiday pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 100_000, openingCents: 100_000 });
+    await repo.upsert('account', SPACE, 'pot', { name: 'Holiday pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
     // a checking account named in the text is the wrong kind for a set-aside
-    await repo.upsert('account', SPACE, 'other', { name: 'Holiday current', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', SPACE, 'other', { name: 'Holiday current', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
     await repo.upsert('transaction', SPACE, 'bare1', {
       accountId: 'main', date: '2026-07-01', amountCents: -5000, currency: 'EUR',
       merchant: 'To Holiday', catId: 'savingDeposit', needsReview: 0,
@@ -92,7 +93,7 @@ describe('the cash wallet + the bare-row migration', () => {
   it('the ATM pair links the CASH wallet; #228 r3: a clueless transfer stands down; #546: a clueless funding stays bare', async () => {
     const { store, repo } = fresh();
     await repo.upsert('space', SPACE, SPACE, { name: 'Home', currency: 'EUR' });
-    await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 100_000 });
+    await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 100_000, openingCents: 100_000 });
     await repo.upsert('transaction', SPACE, 'atm1', {
       accountId: 'main', date: '2026-07-10', amountCents: -100, currency: 'EUR',
       merchant: 'Geldmaat', catId: 'cashWithdraw', needsReview: 1,
@@ -113,7 +114,7 @@ describe('the cash wallet + the bare-row migration', () => {
     expect(atm?.needsReview).toBe(1); // healing is not reviewing
     const atmMirror = await store.get('transaction', atm!.transferPeerId!);
     expect(atmMirror).toMatchObject({ accountId: cashWalletId(SPACE), amountCents: 100, catId: 'transferIn' });
-    expect((await store.get('account', cashWalletId(SPACE)))?.balanceCents).toBe(100);
+    expect(await shownBalanceIn(store, cashWalletId(SPACE))).toBe(100);
 
     // #228 r3: "Moved out" names no tracked account, so the transfer stands down to Uncategorized and back to review
     const tout = await store.get('transaction', 'tout1');
@@ -130,7 +131,7 @@ describe('the cash wallet + the bare-row migration', () => {
   it('#348: a cash wallet the person deleted is never revived by the ATM fold — the row stays bare', async () => {
     const { store, repo } = fresh();
     await repo.upsert('space', SPACE, SPACE, { name: 'Home', currency: 'EUR' });
-    await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
     await ensureCashWallet(store, repo, SPACE);
     await repo.remove('account', SPACE, cashWalletId(SPACE));
     await repo.upsert('transaction', SPACE, 'atm2', {
@@ -145,9 +146,9 @@ describe('the cash wallet + the bare-row migration', () => {
   it('#228 r3: a bare transfer whose text names a tracked account links IT — the bijection refiles the category', async () => {
     const { store, repo } = fresh();
     await repo.upsert('space', SPACE, SPACE, { name: 'Home', currency: 'EUR' });
-    await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 100_000 });
+    await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 100_000, openingCents: 100_000 });
     await repo.upsert('account', SPACE, 'pp', { name: 'PayPal v.oorbeeld@example.nl', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0 });
-    await repo.upsert('account', SPACE, 'vak', { name: 'Vakantiepot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', SPACE, 'vak', { name: 'Vakantiepot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
     await repo.upsert('transaction', SPACE, 'pp1', {
       accountId: 'main', date: '2026-07-14', amountCents: -799, currency: 'EUR',
       merchant: 'PayPal Europe S.a.r.l. et Cie S.C.A', catId: 'transferOut', needsReview: 0,
@@ -170,7 +171,7 @@ describe('the cash wallet + the bare-row migration', () => {
     expect(vak?.linkedAccountId).toBe('vak');
     expect(vak?.catId).toBe('savingDeposit');
     expect(vak?.transferPeerId).toBeTruthy();
-    expect((await store.get('account', 'vak'))?.balanceCents).toBe(12_000);
+    expect((await shownBalanceIn(store, 'vak'))).toBe(12_000);
 
     expect(await migrateBareSpecialRows(store, repo)).toBe(0);
   });
@@ -178,7 +179,7 @@ describe('the cash wallet + the bare-row migration', () => {
   it('#228 r3: bare transfer PARTS resolve the same way — matched parts link, clueless parts go uncategorized and the container returns to review', async () => {
     const { store, repo } = fresh();
     await repo.upsert('space', SPACE, SPACE, { name: 'Home', currency: 'EUR' });
-    await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
     await repo.upsert('account', SPACE, 'pp', { name: 'PayPal v.oorbeeld@example.nl', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0 });
     await repo.upsert('transaction', SPACE, 'split1', {
       accountId: 'main', date: '2026-07-16', amountCents: -3000, currency: 'EUR',
@@ -214,10 +215,10 @@ describe('the cash wallet + the bare-row migration', () => {
   it('a transfer whose account left the space keeps its category while it waits in the review, row and part alike — a clue still links, a prediction nobody filed still stands down', async () => {
     const { store, repo } = fresh();
     await repo.upsert('space', SPACE, SPACE, { name: 'Home', kind: 'personal', currency: 'EUR' });
-    await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
     await repo.upsert('account', SPACE, 'pp', { name: 'PayPal v.oorbeeld@example.nl', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0 });
     const bank = defaultAccountId(SPACE, 'transfer');
-    await repo.upsert('account', SPACE, bank, { name: 'Default bank account', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, defaultFor: 'transfer' });
+    await repo.upsert('account', SPACE, bank, { name: 'Default bank account', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0, defaultFor: 'transfer' });
     await repo.upsert('transaction', SPACE, 'filed', {
       accountId: 'main', date: '2026-07-01', amountCents: -2500, currency: 'EUR', merchant: 'Overboeking', catId: 'transferOut', needsReview: 0,
     });
@@ -250,8 +251,8 @@ describe('the cash wallet + the bare-row migration', () => {
   it('migrates bare movement PARTS of a split through the part-mirror machinery — a clueless part stays as it is', async () => {
     const { store, repo } = fresh();
     await repo.upsert('space', SPACE, SPACE, { name: 'Home', currency: 'EUR' });
-    await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 100_000 });
-    await repo.upsert('account', SPACE, 'dev', { name: 'Devicepot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 100_000, openingCents: 100_000 });
+    await repo.upsert('account', SPACE, 'dev', { name: 'Devicepot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
     await repo.upsert('transaction', SPACE, 'split1', {
       accountId: 'main', date: '2026-07-05', amountCents: -6500, currency: 'EUR',
       merchant: 'Phone bill + Devicepot', catId: 'telecom', needsReview: 0,
@@ -307,9 +308,9 @@ describe('#574: a cash counter means the ATM pair', () => {
     stores.push(store);
     const repo = new Repo(store, new HlcClock('cashrefile'), { trackOutbox: false });
     await repo.upsert('space', SPACE, SPACE, { name: 'Home', kind: 'personal', currency: 'EUR' });
-    await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
-    await repo.upsert('account', SPACE, 'other', { name: 'Other bank', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
-    await repo.upsert('account', SPACE, 'wallet', { name: 'Cash wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0, defaultFor: 'cash' });
+    await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
+    await repo.upsert('account', SPACE, 'other', { name: 'Other bank', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
+    await repo.upsert('account', SPACE, 'wallet', { name: 'Cash wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0, defaultFor: 'cash' });
     await repo.upsert('transaction', SPACE, 'out1', {
       accountId: 'main', date: '2026-07-01', amountCents: -5000, currency: 'EUR', merchant: 'ATM', catId: 'transferOut', linkedAccountId: 'wallet', needsReview: 0,
     });
@@ -351,7 +352,7 @@ describe('#663: a pot’s own ledger reads a movement from its own side', () => 
     stores.push(store);
     const repo = new Repo(store, new HlcClock('stamprefile'), { trackOutbox: false });
     await repo.upsert('space', SPACE, SPACE, { name: 'Home', kind: 'personal', currency: 'EUR' });
-    const acct = { source: 'manual' as const, currency: 'EUR', balanceCents: 0 };
+    const acct = { source: 'manual' as const, currency: 'EUR', balanceCents: 0, openingCents: 0 };
     await repo.upsert('account', SPACE, 'main', { ...acct, name: 'Checking', type: 'checking' });
     await repo.upsert('account', SPACE, 'pot', { ...acct, name: 'Piggy', type: 'savings' });
     await repo.upsert('account', SPACE, 'loan', { ...acct, name: 'Loan', type: 'loan' });

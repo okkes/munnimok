@@ -7,6 +7,7 @@ import { MunniDB } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { HlcClock, encodeHlc } from '@/sync/hlc';
+import { shownBalance } from '@/test/balances';
 
 async function createLoan(name: string, current: string, apr?: string, payment?: string, original?: string) {
   fireEvent.click(await screen.findByTestId('debts-add'));
@@ -58,14 +59,14 @@ describe('Debts (demo identity)', () => {
     const seed = new MunniDB('munni_demo');
     const repo = demoRepo(seed);
     // borrowed 800, then paid back 750 twice on one day: the loan stands 700 above zero
-    await repo.upsert('account', 'demo_space', 'loan693', { name: 'Loan from a friend', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 70_000, originalCents: 80_000 });
+    await repo.upsert('account', 'demo_space', 'loan693', { name: 'Loan from a friend', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 70_000, openingCents: 70_000, originalCents: 80_000 });
     const leg = (id: string, date: string, cents: number) =>
       repo.upsert('transaction', 'demo_space', id, { accountId: 'loan693', date, amountCents: cents, currency: 'EUR', merchant: 'A friend', needsReview: 0, catId: 'uncategorized' });
     await leg('borrow693', isoDayOffset(-14), -80_000);
     await leg('pay693a', isoDayOffset(-2), 75_000);
     await leg('pay693b', isoDayOffset(-2), 75_000);
     // created owing nothing: what it borrowed by the day it was made never moved its balance, the repayments after did
-    await repo.upsert('account', 'demo_space', 'even693', { name: 'Loan from family', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 120_000, balanceAsOf: isoDayOffset(-10) });
+    await repo.upsert('account', 'demo_space', 'even693', { name: 'Loan from family', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 120_000, openingCents: 120_000, balanceAsOf: isoDayOffset(-10) });
     const evenLeg = (id: string, date: string, cents: number) =>
       repo.upsert('transaction', 'demo_space', id, { accountId: 'even693', date, amountCents: cents, currency: 'EUR', merchant: 'Family', needsReview: 0, catId: 'uncategorized' });
     await evenLeg('even-borrow-a', isoDayOffset(-12), -70_000);
@@ -142,7 +143,7 @@ describe('Debts (demo identity)', () => {
       expect(account).toMatchObject({
         type: 'loan',
         source: 'manual',
-        balanceCents: -1_000_000,
+        balanceCents: -1_000_000, openingCents: -1_000_000,
         iban: 'NL77LOAN0000000077',
         originalCents: 1_200_000,
         interestPctYear: 12,
@@ -290,7 +291,7 @@ describe('Debts (demo identity)', () => {
     await repo.upsert('transaction', 'demo_space', 'pay2', { ...base, date: '2026-05-01', amountCents: -25_000, merchant: 'Termijn' });
     await repo.upsert('transaction', 'demo_space', 'pay3', { ...base, date: '2026-06-01', amountCents: -25_000, merchant: 'Termijn' });
     // the balance was typed a while ago: a payment of today moves it (one of the very day it was typed would not)
-    await repo.upsert('account', 'demo_space', accountId, { balanceAsOf: '2026-01-01' });
+    await repo.upsert('account', 'demo_space', accountId, { balanceAsOf: '2026-01-01', openingDate: '2026-01-02' });
 
     // the list card dates the payoff from the same estimate as the loan's page
     await waitFor(() => expect(screen.getByTestId(`debt-card-${accountId}`).textContent).toMatch(/free by/));
@@ -436,13 +437,13 @@ describe('Debts (demo identity)', () => {
       expect((await db.transactions.get('oldpay'))?.linkedAccountId).toBe(accountId);
     }, { timeout: 5000 });
     // linked but NOT counted: the typed balance already contained it
-    expect((await db.accounts.get(accountId))?.balanceCents).toBe(-500_000);
+    expect((await shownBalance(db, accountId))).toBe(-500_000);
 
     cleanup();
     renderApp('/transactions/oldpay');
     fireEvent.click(await screen.findByTestId('tx-detail-loan-count', {}, { timeout: 5000 }));
     await waitFor(async () => {
-      expect((await db.accounts.get(accountId))?.balanceCents).toBe(-485_000);
+      expect((await shownBalance(db, accountId))).toBe(-485_000);
     }, { timeout: 5000 });
     expect((await db.transactions.get('oldpay'))?.loanCounted).toBe(1);
     db.close();
@@ -477,7 +478,7 @@ describe('Debts (demo identity)', () => {
     await waitFor(async () => {
       expect((await db.transactions.get('oldpay2'))?.loanCounted).toBe(1);
       // counted: the pre-anchor payment lowers the loan (−5000 → −4850)
-      expect((await db.accounts.get(accountId))?.balanceCents).toBe(-485_000);
+      expect((await shownBalance(db, accountId))).toBe(-485_000);
     }, { timeout: 5000 });
     db.close();
   }, 20_000);
@@ -532,7 +533,7 @@ describe('Debts (demo identity)', () => {
     await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
     const db = new MunniDB('munni_demo');
     const repo = demoRepo(db);
-    const loan = { type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 0 } as const;
+    const loan = { type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 } as const;
     const at = (iso: string) => encodeHlc({ wallMs: new Date(iso).getTime(), counter: 0, deviceId: 't' });
     const lastYear = `${new Date().getFullYear() - 1}-06-15T12:00:00`;
     await repo.upsert('account', 'demo_space', 'loan-open', { ...loan, name: 'Open loan', balanceCents: -50_000 });
@@ -643,7 +644,7 @@ describe('Debts (demo identity)', () => {
     fireEvent.click(screen.getByTestId('loanmatch-apply'));
     await waitFor(async () => {
       expect((await db.transactions.get('auto1'))?.linkedAccountId).toBe(accountId);
-      expect((await db.accounts.get(accountId))?.balanceCents).toBe(-485_000);
+      expect((await shownBalance(db, accountId))).toBe(-485_000);
     }, { timeout: 5000 });
     // #509: a loan typed at its original amount carries no balance date — every payment counts by itself
     expect((await db.accounts.get(accountId))?.balanceAsOf ?? undefined).toBeUndefined();

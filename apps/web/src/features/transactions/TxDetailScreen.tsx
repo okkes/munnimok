@@ -21,8 +21,7 @@ import type { TFunc } from '@/i18n';
 import { useData } from '@/app/data';
 import { logActivity } from '@/application/activity';
 import { settleSpaceReimbursements } from '@/application/catalogMaintenance';
-import { cameBackInFull, countPreAnchorTx, overpaidByPayment, rowMovedStoredBalance } from '@/application/loanBalance';
-import { moveStoredBalance } from '@/application/storedBalance';
+import { cameBackInFull, countPreAnchorTx, overpaidByPayment } from '@/application/loanBalance';
 import { MoneyMovement } from './MoneyMovement';
 import { isLiability } from '@/features/accounts/accountTypes';
 import { catName, catParts, useCategories } from '@/features/categories/useCategories';
@@ -290,19 +289,16 @@ async function oncePerRow(key: string, run: () => Promise<void>): Promise<void> 
   }
 }
 
-// deleting takes the mint along: the manual counter's mirror is tombstoned and its balance comes back; a bank's or a
-// statement's balance stays theirs, as it did when the row was added
+// deleting takes the mint along: the manual counter's mirror is tombstoned, and a hand-kept account reads both rows gone
 async function deleteManualTxRow(
   store: ReturnType<typeof useData>['store'],
   repo: ReturnType<typeof useData>['repo'],
   spaceId: string,
   tx: SpaceTx,
-  account: AccountRow | undefined,
 ): Promise<void> {
-  // a row already gone has given its money back
+  // a row already gone is told in the history once
   if ((await store.get('transaction', tx.id))?.deleted !== 0) return;
   await removeMirrorForDeletedSource(store, repo, tx, tx.linkedAccountId).catch(() => undefined);
-  if (account && (await rowMovedStoredBalance(store, account, tx))) await moveStoredBalance(store, repo, account.id, -tx.amountCents);
   await repo.remove('transaction', tx.spaceId, tx.id);
   // #617: what it reimbursed, or was reimbursed by, stops reading as settled now — not at the next start
   await settleSpaceReimbursements(store, repo, spaceId).catch(() => undefined);
@@ -2285,7 +2281,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   };
 
   const deleteManualTx = async () => {
-    await oncePerRow(`delete:${tx.id}`, () => deleteManualTxRow(store, repo, spaceId, tx, account));
+    await oncePerRow(`delete:${tx.id}`, () => deleteManualTxRow(store, repo, spaceId, tx));
     void navigate({ to: backTo });
   };
 

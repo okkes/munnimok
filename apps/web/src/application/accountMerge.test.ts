@@ -23,6 +23,7 @@ import {
   takePairApart,
 } from './accountMerge';
 import type { MergeSide } from './accountMerge';
+import { shownBalanceIn } from '@/test/balances';
 
 // the server's attachments, as the merge leaves them for the next start to read
 const server = vi.hoisted(() => ({ links: [] as (ServerSpaceLink & { spaceId: string })[], down: false }));
@@ -67,8 +68,8 @@ async function sameFeed() {
   await seeder.upsert('space', SPACE, SPACE, { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month', balanceBandAccounts: ['IA', 'SAV'], trendGraphs: [{ id: 'g', name: 'G', catIds: [], accountIds: ['IA', 'BA'] }] } as never);
   await seeder.upsert('account', FEED, 'BA', { name: 'Bank', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0, iban: 'NL00TEST0123456789' });
   await seeder.upsert('account', FEED, 'IA', { name: 'Import', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0, iban: 'NL00TEST0123456789' });
-  await seeder.upsert('account', SPACE, 'SAV', { name: 'Savings', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 100_000 });
-  await seeder.upsert('account', SPACE, 'WAL', { name: 'Wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0 });
+  await seeder.upsert('account', SPACE, 'SAV', { name: 'Savings', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 100_000, openingCents: 100_000 });
+  await seeder.upsert('account', SPACE, 'WAL', { name: 'Wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
   const bank = { accountId: 'BA', currency: 'EUR', needsReview: 1 as const };
   const imp = { ...bank, accountId: 'IA' };
   await seeder.upsert('transaction', FEED, 'ML0', { ...bank, date: '2026-06-01', amountCents: -100, merchant: 'X', importRef: 'REF-M0' });
@@ -150,7 +151,7 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
     expect(await store.get('txMeta', txMetaId(SPACE, 'ML5'))).toMatchObject({ linkedAccountId: 'SAV', transferPeerId: mirrorTxId('ML5') });
     expect(await store.get('transaction', mirrorTxId('ML5'))).toMatchObject({ accountId: 'SAV', linkedAccountId: 'BA', deleted: 0 });
     expect((await store.get('transaction', mirrorTxId('MI5')))?.deleted).toBe(1);
-    expect((await store.get('account', 'SAV'))?.balanceCents).toBe(105_700);
+    expect((await shownBalanceIn(store, 'SAV'))).toBe(105_700);
     // the history row keeps its pair, whose leg now names the staying account
     expect(await store.get('transaction', mirrorTxId('MI3'))).toMatchObject({ linkedAccountId: 'BA', transferPeerId: 'MI3', deleted: 0 });
     expect((await store.get('transaction', 'R1'))?.linkedAccountId).toBe('BA');

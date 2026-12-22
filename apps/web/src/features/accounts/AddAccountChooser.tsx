@@ -12,6 +12,7 @@ import { useSession } from '@/app/session';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { logActivity } from '@/application/activity';
 import { isPristineLoan } from '@/application/loanBalance';
+import { openingDateOf } from '@/domain/manualBalance';
 import { CURRENCIES } from '@/domain/countries';
 import { centsToInput, evalAmountCents, parseCents, parseDecimal } from '@/lib/money';
 import type { AccountRow, AccountType, RecurringEvery } from '@/db/types';
@@ -209,16 +210,21 @@ export function AddAccountChooser({
     const id = repo.newId();
     const balanceCents = statedBalance(cents, negative);
     const story: Partial<AccountRow> = isLiability(newType) ? liabilityFields() : {};
+    // #509: a loan typed at its original amount holds no payment yet: no date, every linked payment counts
+    const asOf = isPristineLoan({ originalCents: story.originalCents, balanceCents }) ? undefined : manualBalanceDate();
+    const openingDate = asOf ? openingDateOf({ balanceAsOf: asOf }, isLiability(newType)) : undefined;
     setSaveFailed(false);
     try {
+      // the typed balance is the opening its rows add to from that day on
       await repo.upsert('account', spaceId, id, {
         name: name.trim(),
         type: newType,
         source: 'manual',
         currency: effectiveCurrency,
         balanceCents,
-        // #509: a loan typed at its original amount holds no payment yet: no cut-off date, every linked payment counts
-        ...(isPristineLoan({ originalCents: story.originalCents, balanceCents }) ? {} : { balanceAsOf: manualBalanceDate() }),
+        openingCents: balanceCents,
+        ...(asOf ? { balanceAsOf: asOf } : {}),
+        ...(openingDate ? { openingDate } : {}),
         ...story,
       });
     } catch {

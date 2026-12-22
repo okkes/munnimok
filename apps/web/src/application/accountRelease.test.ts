@@ -9,6 +9,7 @@ import { accountLinkId, mirrorTxId, txMetaId } from '@/domain/feedIds';
 import { HlcClock } from '@/sync/hlc';
 import { releaseAccountReferences, repairDanglingCounterparties } from './accountRelease';
 import { removeManualAccount } from './accountPurge';
+import { shownBalanceIn } from '@/test/balances';
 
 const SPACE = 's1';
 const FEED = 'feed1';
@@ -24,7 +25,7 @@ describe('#544: an account leaving a space takes its counterparty references wit
     stores.push(store);
     const repo = new Repo(store, new HlcClock('release'), { trackOutbox: false });
     await repo.upsert('space', SPACE, SPACE, { name: 'Home', kind: 'personal', currency: 'EUR' });
-    await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
     return { store, repo };
   }
 
@@ -41,7 +42,7 @@ describe('#544: an account leaving a space takes its counterparty references wit
   it('a detached feed account: the rows naming it keep their category, lose the link and go back to the review', async () => {
     const { store, repo } = await fresh();
     await attachedFeed(repo);
-    await repo.upsert('account', SPACE, 'pot', { name: 'Holiday pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', SPACE, 'pot', { name: 'Holiday pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
     await repo.upsert('transaction', SPACE, 'bankRow', {
       accountId: 'main', date: '2026-10-13', amountCents: -2999, currency: 'EUR', merchant: 'PayPal (Europe)', catId: 'transferOut', needsReview: 0,
     });
@@ -51,7 +52,7 @@ describe('#544: an account leaving a space takes its counterparty references wit
     await writeTxTransform(repo, { id: 'ppRow2', spaceId: SPACE, feedSpaceId: FEED, needsReview: 1 }, { linkedAccountId: 'pot', catId: 'savingDeposit' });
     const leg = mirrorTxId('ppRow2');
     expect((await store.get('transaction', leg))?.accountId).toBe('pot');
-    expect((await store.get('account', 'pot'))?.balanceCents).toBe(1000);
+    expect((await shownBalanceIn(store, 'pot'))).toBe(1000);
     await repo.upsert('recurring', SPACE, 'rec1', { name: 'PayPal top-up', catId: 'transferOut', amountCents: -2999, every: 'month', dueDay: 13, active: 1, linkedAccountId: 'pp' });
 
     await repo.remove('accountLink', SPACE, accountLinkId(SPACE, FEED));
@@ -65,7 +66,7 @@ describe('#544: an account leaving a space takes its counterparty references wit
     const kept = await store.get('transaction', leg);
     expect(kept).toMatchObject({ deleted: 0, accountId: 'pot', needsReview: 1 });
     expect(kept?.linkedAccountId ?? undefined).toBeUndefined();
-    expect((await store.get('account', 'pot'))?.balanceCents).toBe(1000);
+    expect((await shownBalanceIn(store, 'pot'))).toBe(1000);
     // the leaving account's own overlays forget the space's links (a later re-attach starts without half pairs)
     const ppMeta = await store.get('txMeta', txMetaId(SPACE, 'ppRow'));
     expect(ppMeta?.catId).toBe('transferIn');
@@ -76,7 +77,7 @@ describe('#544: an account leaving a space takes its counterparty references wit
 
   it('a deleted manual account: its generated legs retire with the links, a part lets go on its own, recorded rows stay', async () => {
     const { store, repo } = await fresh();
-    await repo.upsert('account', SPACE, 'loan', { name: 'ING Loan 1', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -1_000_000 });
+    await repo.upsert('account', SPACE, 'loan', { name: 'ING Loan 1', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -1_000_000, openingCents: -1_000_000 });
     await repo.upsert('transaction', SPACE, 'pay1', {
       accountId: 'main', date: '2026-10-01', amountCents: -6324, currency: 'EUR', merchant: 'Incasso lening', catId: 'loanRepayment', needsReview: 0,
     });
@@ -118,7 +119,7 @@ describe('#544: an account leaving a space takes its counterparty references wit
   it('repairs what earlier detaches and deletes left behind — and leaves an account it does not know alone', async () => {
     const { store, repo } = await fresh();
     await attachedFeed(repo);
-    await repo.upsert('account', SPACE, 'old', { name: 'Old loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -5000 });
+    await repo.upsert('account', SPACE, 'old', { name: 'Old loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -5000, openingCents: -5000 });
     await repo.upsert('transaction', SPACE, 'toFeed', {
       accountId: 'main', date: '2026-10-13', amountCents: -2999, currency: 'EUR', merchant: 'PayPal', catId: 'transferOut', needsReview: 0, linkedAccountId: 'pp',
     });

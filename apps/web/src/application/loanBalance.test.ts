@@ -7,7 +7,6 @@ import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
 import { writeTxTransform } from '@/db/joined';
 import {
-  applyLoanLinkDelta,
   countPreAnchorTx,
   countsTowardLoan,
   isPristineLoan,
@@ -15,13 +14,17 @@ import {
   loanOwedOf,
   loanStepOf,
   overpaidByPayment,
-  rowMovedStoredBalance,
   settlePristineLoans,
   wouldOverpayCents,
 } from './loanBalance';
 import { mirrorTxId } from '@/domain/feedIds';
+import { shownBalanceCents } from '@/domain/manualBalance';
+import type { StorageBackend } from '@/db/backend';
 
 const SPACE = 's1';
+
+const shown = async (store: StorageBackend, id: string): Promise<number> =>
+  shownBalanceCents((await store.get('account', id))!, await store.allRows('transaction'));
 
 describe('loans v2 balance coupling', () => {
   const stores: DexieBackend[] = [];
@@ -35,59 +38,26 @@ describe('loans v2 balance coupling', () => {
     const repo = new Repo(store, new HlcClock('lb'), { trackOutbox: false });
     await repo.upsert('account', SPACE, 'loan1', {
       name: 'Car loan', type: 'loan', source: 'manual', currency: 'EUR',
-      balanceCents: -50_000, balanceAsOf: '2026-06-01',
-    });
-    await repo.upsert('account', SPACE, 'bankloan', {
-      name: 'Bank loan', type: 'loan', source: 'connector', currency: 'EUR', balanceCents: -90_000,
+      balanceCents: -50_000, balanceAsOf: '2026-06-01', openingCents: -50_000, openingDate: '2026-06-02',
     });
     return { store, repo };
   }
 
-  it('linking a payment pays the loan down; unlinking gives it back; draws deepen it', async () => {
-    const { store, repo } = await seeded();
-    const payment = { amountCents: -10_000, date: '2026-07-01' };
-    await applyLoanLinkDelta(store, repo, payment, undefined, 'loan1');
-    expect((await store.get('account', 'loan1'))?.balanceCents).toBe(-40_000);
-    await applyLoanLinkDelta(store, repo, payment, 'loan1', undefined);
-    expect((await store.get('account', 'loan1'))?.balanceCents).toBe(-50_000);
-    await applyLoanLinkDelta(store, repo, { amountCents: 5_000, date: '2026-07-02' }, undefined, 'loan1');
-    expect((await store.get('account', 'loan1'))?.balanceCents).toBe(-55_000);
-  });
-
-  it('bank-fed loans and mirrored pairs never move', async () => {
-    const { store, repo } = await seeded();
-    await applyLoanLinkDelta(store, repo, { amountCents: -10_000, date: '2026-07-01' }, undefined, 'bankloan');
-    expect((await store.get('account', 'bankloan'))?.balanceCents).toBe(-90_000);
-    await applyLoanLinkDelta(store, repo, { amountCents: -10_000, date: '2026-07-01', transferPeerId: 'peer' }, undefined, 'loan1');
-    expect((await store.get('account', 'loan1'))?.balanceCents).toBe(-50_000);
-  });
-
-  it('a loan leg moved the loan when its payment counted toward it; a hand entry always; a bank-fed loan never', async () => {
-    const { store, repo } = await seeded();
-    const loan = (await store.get('account', 'loan1'))!;
-    const legOf = (sourceId: string, date: string) => ({ id: mirrorTxId(sourceId), date, transferPeerId: sourceId });
-    await repo.upsert('transaction', SPACE, 'held', { accountId: 'bank', date: '2026-05-15', amountCents: -500, currency: 'EUR', merchant: 'Pay', needsReview: 0 });
-    await repo.upsert('transaction', SPACE, 'counted', {
-      accountId: 'bank', date: '2026-05-15', amountCents: -500, currency: 'EUR', merchant: 'Pay', needsReview: 0, loanCounted: 1,
-    });
-    expect(await rowMovedStoredBalance(store, loan, legOf('held', '2026-05-15'))).toBe(false);
-    expect(await rowMovedStoredBalance(store, loan, legOf('counted', '2026-05-15'))).toBe(true);
-    expect(await rowMovedStoredBalance(store, loan, legOf('later', '2026-06-02'))).toBe(true);
-    expect(await rowMovedStoredBalance(store, loan, { id: 'hand', date: '2026-05-15' })).toBe(true);
-    expect(await rowMovedStoredBalance(store, (await store.get('account', 'bankloan'))!, { id: 'hand', date: '2026-07-01' })).toBe(false);
-  });
-
-  it('pre-anchor rows are presumed baked into the typed balance — unless deliberately counted', async () => {
-    const { store, repo } = await seeded();
-    const old = { amountCents: -10_000, date: '2026-05-15' }; // before balanceAsOf
+  it('pre-anchor rows are presumed baked into the typed balance — unless deliberately counted', () => {
+    const old = { amountCents: -10_000, date: '2026-05-15' };
     expect(countsTowardLoan({ balanceAsOf: '2026-06-01' }, old)).toBe(false);
-    await applyLoanLinkDelta(store, repo, old, undefined, 'loan1');
-    expect((await store.get('account', 'loan1'))?.balanceCents).toBe(-50_000);
     expect(countsTowardLoan({ balanceAsOf: '2026-06-01' }, { ...old, loanCounted: 1 })).toBe(true);
+    // an opening decides once the loan has one: its own day counts
+    expect(countsTowardLoan({ openingCents: 0, openingDate: '2026-06-02' }, { ...old, date: '2026-06-02' })).toBe(true);
+    expect(countsTowardLoan({ openingCents: 0, openingDate: '2026-06-02' }, { ...old, date: '2026-06-01' })).toBe(false);
   });
 
-  it('countPreAnchorTx applies once and stamps the marker through the callback', async () => {
+  it('countPreAnchorTx marks the payment and its leg once, and the loan then counts the leg', async () => {
     const { store, repo } = await seeded();
+    await repo.upsert('transaction', SPACE, mirrorTxId('t1'), {
+      accountId: 'loan1', date: '2026-05-15', amountCents: 10_000, currency: 'EUR', merchant: 'Pay', needsReview: 0, transferPeerId: 't1',
+    });
+    expect(await shown(store, 'loan1')).toBe(-50_000);
     let marked = false;
     const tx = {
       id: 't1', spaceId: SPACE, amountCents: -10_000, date: '2026-05-15',
@@ -98,10 +68,11 @@ describe('loans v2 balance coupling', () => {
     });
     expect(applied).toBe(true);
     expect(marked).toBe(true);
-    expect((await store.get('account', 'loan1'))?.balanceCents).toBe(-40_000);
+    expect((await store.get('transaction', mirrorTxId('t1')))?.loanCounted).toBe(1);
+    expect(await shown(store, 'loan1')).toBe(-40_000);
     const again = await countPreAnchorTx(store, repo, { ...tx, loanCounted: 1 } as never, async () => undefined);
     expect(again).toBe(false);
-    expect((await store.get('account', 'loan1'))?.balanceCents).toBe(-40_000);
+    expect(await shown(store, 'loan1')).toBe(-40_000);
   });
 });
 
@@ -193,7 +164,7 @@ describe('#693: a loan created owing nothing, borrowed on its first day and repa
     const repo = new Repo(store, new HlcClock('l693'), { trackOutbox: false });
     try {
       await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
-      await repo.upsert('account', SPACE, 'loan9', { name: 'Loan from a friend', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 0, balanceAsOf: '2026-11-01' });
+      await repo.upsert('account', SPACE, 'loan9', { name: 'Loan from a friend', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 0, balanceAsOf: '2026-11-01', openingCents: 0, openingDate: '2026-11-02' });
       const linked = async (id: string, date: string, amountCents: number) => {
         const catId = amountCents > 0 ? 'debtBorrowed' : 'loanRepayment';
         await repo.upsert('transaction', SPACE, id, { accountId: 'main', date, amountCents, currency: 'EUR', merchant: 'A friend', catId, needsReview: 0 });
@@ -201,14 +172,14 @@ describe('#693: a loan created owing nothing, borrowed on its first day and repa
       };
       await linked('borrow-a', '2026-10-28', 70_000);
       await linked('borrow-b', '2026-11-01', 50_000);
-      expect((await store.get('account', 'loan9'))?.balanceCents).toBe(0);
+      expect(await shown(store, 'loan9')).toBe(0);
       await linked('repay-a', '2026-11-10', -60_000);
       await linked('repay-b', '2026-11-24', -60_000);
-      const stored = await store.get('account', 'loan9');
-      expect(stored?.balanceCents).toBe(120_000);
+      const stored = { ...(await store.get('account', 'loan9'))!, balanceCents: await shown(store, 'loan9') };
+      expect(stored.balanceCents).toBe(120_000);
       const txs = (await store.bySpace('transaction', SPACE)).filter((t) => t.deleted === 0);
-      expect(loanOverpaidOf(stored!, txs)).toBe(0);
-      expect(overpaidByPayment(stored!, txs).size).toBe(0);
+      expect(loanOverpaidOf(stored, txs)).toBe(0);
+      expect(overpaidByPayment(stored, txs).size).toBe(0);
     } finally {
       await store.destroy();
     }
@@ -242,42 +213,45 @@ describe('#509: a loan typed at its original amount counts every payment linked 
 
   it('a pristine loan without a cut-off date: a payment from before its creation moves the balance', async () => {
     const { store, repo } = await fresh();
-    await repo.upsert('account', SPACE, 'loan', { name: 'ING Loan 1', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -1_000_000, originalCents: 1_000_000 });
+    await repo.upsert('account', SPACE, 'loan', { name: 'ING Loan 1', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -1_000_000, originalCents: 1_000_000, openingCents: -1_000_000 });
     await pay(repo, 'old', '2025-01-24', -6324);
     await link(repo, 'old');
-    expect((await store.get('account', 'loan'))?.balanceCents).toBe(-993_676);
+    expect(await shown(store, 'loan')).toBe(-993_676);
   });
 
   it('a loan created pristine before the rule settles: its uncounted payments count in and the date goes', async () => {
     const { store, repo } = await fresh();
     await repo.upsert('account', SPACE, 'loan', {
       name: 'ING Loan 1', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -1_000_000, originalCents: 1_000_000, balanceAsOf: '2026-10-01',
+      openingCents: -1_000_000, openingDate: '2026-10-02',
     });
     await pay(repo, 'p1', '2026-08-24', -6324);
     await pay(repo, 'p2', '2026-09-24', -6324);
     await link(repo, 'p1');
     await link(repo, 'p2');
-    expect((await store.get('account', 'loan'))?.balanceCents).toBe(-1_000_000);
+    expect(await shown(store, 'loan')).toBe(-1_000_000);
 
     expect(await settlePristineLoans(store, repo)).toBe(1);
     const loan = await store.get('account', 'loan');
-    expect(loan?.balanceCents).toBe(-987_352);
+    expect(await shown(store, 'loan')).toBe(-987_352);
     expect(loan?.balanceAsOf ?? undefined).toBeUndefined();
-    expect((await store.get('transaction', 'p1'))?.loanCounted).toBe(1);
+    expect(loan?.openingDate ?? undefined).toBeUndefined();
     expect(await settlePristineLoans(store, repo)).toBe(0);
     await writeTxTransform(repo, { id: 'p2', spaceId: SPACE, feedSpaceId: undefined, needsReview: 0 }, { linkedAccountId: null as never });
-    expect((await store.get('account', 'loan'))?.balanceCents).toBe(-993_676);
+    expect(await shown(store, 'loan')).toBe(-993_676);
   });
 
   it('a loan typed BELOW its original, or with a balance typed by hand, keeps its date', async () => {
     const { store, repo } = await fresh();
     await repo.upsert('account', SPACE, 'loan', {
       name: 'Half paid', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -500_000, originalCents: 1_000_000, balanceAsOf: '2026-10-01',
+      openingCents: -500_000, openingDate: '2026-10-02',
     });
     await pay(repo, 'p1', '2026-08-24', -6324);
     await link(repo, 'p1');
     await repo.upsert('account', SPACE, 'typed', {
       name: 'Typed', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -1_000_000, originalCents: 1_000_000, balanceAsOf: '2026-10-01',
+      openingCents: -1_000_000, openingDate: '2026-10-02',
     });
     await repo.upsert('transaction', SPACE, 'adj', {
       accountId: 'typed', date: '2026-10-01', amountCents: 500, currency: 'EUR', merchant: 'Balance adjustment', catId: 'balanceAdjustment', adjustment: 1, needsReview: 0,

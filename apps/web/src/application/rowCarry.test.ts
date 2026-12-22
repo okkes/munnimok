@@ -10,6 +10,7 @@ import type { TxTransformFields } from '@/db/joined';
 import { accountLinkId, mirrorTxId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
 import { carry, uncarry } from './rowCarry';
 import type { CarryOptions } from './rowCarry';
+import { shownBalanceIn } from '@/test/balances';
 
 const SPACE = 'space_row_carry';
 const FEED = 'feed_row_carry';
@@ -30,7 +31,7 @@ const opinion = (txId: string, fields: TxTransformFields, needsReview: 0 | 1 = 1
 
 const rowOf = async (id: string) => (await store.get('transaction', id))!;
 const metaOf = (txId: string) => store.get('txMeta', txMetaId(SPACE, txId));
-const balance = async () => (await store.get('account', 'wallet'))?.balanceCents;
+const balance = async () => (await shownBalanceIn(store, 'wallet'));
 const partLeg = (txId: string, partId: string) => mirrorTxId(partMirrorSourceId(txId, partId));
 
 const carryBetween = async (fromId: string, toId: string, options?: CarryOptions) =>
@@ -52,7 +53,7 @@ describe('one carry moves a person’s work onto the row that takes its place, a
     await repo.upsert('space', SPACE, SPACE, { name: 'Home', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 } as never);
     await repo.upsert('account', FEED, ACCOUNT, { name: 'Bank · 0001', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
     await repo.upsert('accountLink', SPACE, accountLinkId(SPACE, FEED), { feedSpaceId: FEED, accountId: ACCOUNT });
-    await repo.upsert('account', SPACE, 'wallet', { name: 'Wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', SPACE, 'wallet', { name: 'Wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
     await repo.upsert('event', SPACE, 'ev', { name: 'Study trip' });
     await feedRow('old', '2026-06-10', -5000, 'Bakery');
     await feedRow('new', '2026-06-11', -5000, 'BAKERY');

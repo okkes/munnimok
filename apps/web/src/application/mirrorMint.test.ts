@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MunniDB } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
-import { writeTxTransform } from '@/db/joined';
+import { visibleAccounts, writeTxTransform } from '@/db/joined';
 import { mirrorTxId, partMirrorSourceId } from '@/domain/feedIds';
 import { mintMirrorForExistingLink, planMirrorChange } from './mirrorMint';
+import { shownBalance } from '@/test/balances';
 
 describe('mirror mint lifecycle (typed-splits v2)', () => {
   const DB = 'munni_mirror_mint';
@@ -31,10 +32,10 @@ describe('mirror mint lifecycle (typed-splits v2)', () => {
     store = new DexieBackend(db);
     repo = new Repo(store, new HlcClock('mm'), { trackOutbox: false });
     await repo.upsert('space', 'priv', 'priv', { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
-    await repo.upsert('account', 'priv', 'checking', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
-    await repo.upsert('account', 'priv', 'pot', { name: 'Pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', 'priv', 'checking', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
+    await repo.upsert('account', 'priv', 'pot', { name: 'Pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
     await repo.upsert('account', 'priv', 'loan', {
-      name: 'Loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -50_000, balanceAsOf: '2026-07-15',
+      name: 'Loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -50_000, openingCents: -50_000, openingDate: '2026-07-16', balanceAsOf: '2026-07-15',
     });
     await repo.upsert('transaction', 'priv', 'src', {
       accountId: 'checking', date: '2026-08-01', amountCents: -10_000, currency: 'EUR',
@@ -49,22 +50,22 @@ describe('mirror mint lifecycle (typed-splits v2)', () => {
     expect(await db.transactions.get(mirrorTxId('src'))).toMatchObject({
       accountId: 'pot', amountCents: 10_000, catId: 'savingDeposit', transferPeerId: 'src', needsReview: 0,
     });
-    expect((await db.accounts.get('pot'))?.balanceCents).toBe(10_000);
+    expect((await shownBalance(db, 'pot'))).toBe(10_000);
 
     const move = await planMirrorChange(store, sourceTx(), 'pot', 'loan', mirrorTxId('src'), undefined);
     expect(move.sourceFields.transferPeerId).toBe(mirrorTxId('src'));
     await move.execute(repo);
     expect((await db.transactions.get(mirrorTxId('src')))?.deleted === 0 || true).toBe(true);
     expect(await db.transactions.get(mirrorTxId('src'))).toMatchObject({ accountId: 'loan', catId: 'loanRepayment' });
-    expect((await db.accounts.get('pot'))?.balanceCents).toBe(0);
-    expect((await db.accounts.get('loan'))?.balanceCents).toBe(-40_000);
+    expect((await shownBalance(db, 'pot'))).toBe(0);
+    expect((await shownBalance(db, 'loan'))).toBe(-40_000);
   });
 
   it('#536: an attached source files the mint by the SPACE\'s reading of it — never the global row\'s type', async () => {
     // the global row says checking; this space attached it as its savings
     await repo.upsert('account', 'feedS', 'fsav', { name: 'Spaarrekening', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
     await repo.upsert('accountLink', 'priv', 'link-sav', { feedSpaceId: 'feedS', accountId: 'fsav', type: 'savings' });
-    await repo.upsert('account', 'priv', 'wallet', { name: 'Wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', 'priv', 'wallet', { name: 'Wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
     const plan = await planMirrorChange(store, sourceTx({ id: 'fsrc', accountId: 'fsav' }), undefined, 'wallet', undefined, undefined);
     await plan.execute(repo);
     // money taken out of savings into the wallet: "Take out", not a plain transfer in
@@ -73,7 +74,7 @@ describe('mirror mint lifecycle (typed-splits v2)', () => {
 
   it('an edit of a linked payment carries onto its own leg: amount, sign, day, name and account; the balance follows', async () => {
     await (await planMirrorChange(store, sourceTx(), undefined, 'pot', undefined, undefined)).execute(repo);
-    await repo.upsert('account', 'priv', 'cash', { name: 'Cash', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', 'priv', 'cash', { name: 'Cash', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
 
     const edited = sourceTx({ amountCents: -15_000, date: '2026-08-03', merchant: 'To the pot, corrected', accountId: 'cash' });
     const resize = await planMirrorChange(store, edited, 'pot', 'pot', mirrorTxId('src'), undefined);
@@ -83,12 +84,12 @@ describe('mirror mint lifecycle (typed-splits v2)', () => {
     expect(await db.transactions.get(mirrorTxId('src'))).toMatchObject({
       accountId: 'pot', amountCents: 15_000, date: '2026-08-03', merchant: 'To the pot, corrected', linkedAccountId: 'cash', catId: 'savingDeposit',
     });
-    expect((await db.accounts.get('pot'))?.balanceCents).toBe(15_000);
+    expect((await shownBalance(db, 'pot'))).toBe(15_000);
 
     // money out became money in: the leg turns with it, and so does the category it was born with
     await (await planMirrorChange(store, { ...edited, amountCents: 2_000 }, 'pot', 'pot', mirrorTxId('src'), undefined)).execute(repo);
     expect(await db.transactions.get(mirrorTxId('src'))).toMatchObject({ amountCents: -2_000, catId: 'savingWithdraw' });
-    expect((await db.accounts.get('pot'))?.balanceCents).toBe(-2_000);
+    expect((await shownBalance(db, 'pot'))).toBe(-2_000);
 
     // nothing changed: nothing is written
     const same = await planMirrorChange(store, { ...edited, amountCents: 2_000 }, 'pot', 'pot', mirrorTxId('src'), undefined);
@@ -106,18 +107,18 @@ describe('mirror mint lifecycle (typed-splits v2)', () => {
 
   it('a leg on a loan follows its payment across the day the loan’s balance was stated', async () => {
     await (await planMirrorChange(store, sourceTx(), undefined, 'loan', undefined, undefined)).execute(repo);
-    expect((await db.accounts.get('loan'))?.balanceCents).toBe(-40_000);
+    expect((await shownBalance(db, 'loan'))).toBe(-40_000);
 
     // moved to before the stated balance: it is inside that number, so what the leg added comes off again
     const early = sourceTx({ date: '2026-07-01' });
     await (await planMirrorChange(store, early, 'loan', 'loan', mirrorTxId('src'), undefined)).execute(repo);
-    expect((await db.accounts.get('loan'))?.balanceCents).toBe(-50_000);
+    expect((await shownBalance(db, 'loan'))).toBe(-50_000);
 
     await (await planMirrorChange(store, { ...early, amountCents: -12_000 }, 'loan', 'loan', mirrorTxId('src'), undefined)).execute(repo);
-    expect((await db.accounts.get('loan'))?.balanceCents).toBe(-50_000);
+    expect((await shownBalance(db, 'loan'))).toBe(-50_000);
 
     await (await planMirrorChange(store, sourceTx({ amountCents: -12_000, date: '2026-08-02' }), 'loan', 'loan', mirrorTxId('src'), undefined)).execute(repo);
-    expect((await db.accounts.get('loan'))?.balanceCents).toBe(-38_000);
+    expect((await shownBalance(db, 'loan'))).toBe(-38_000);
     expect(await db.transactions.get(mirrorTxId('src'))).toMatchObject({ amountCents: 12_000, date: '2026-08-02' });
   });
 
@@ -128,12 +129,12 @@ describe('mirror mint lifecycle (typed-splits v2)', () => {
     expect(unlink.sourceFields.transferPeerId).toBeNull();
     await unlink.execute(repo);
     expect((await db.transactions.get(mirrorTxId('src')))?.deleted).toBe(1);
-    expect((await db.accounts.get('pot'))?.balanceCents).toBe(0);
+    expect((await shownBalance(db, 'pot'))).toBe(0);
 
     const picked = await planMirrorChange(store, sourceTx(), undefined, 'pot', undefined, 'existing-row');
     expect(Object.hasOwn(picked.sourceFields, 'transferPeerId')).toBe(false);
     await picked.execute(repo);
-    expect((await db.accounts.get('pot'))?.balanceCents).toBe(0);
+    expect((await shownBalance(db, 'pot'))).toBe(0);
   });
 
   it('a pre-anchor liability link mints WITHOUT moving the balance — unless counted in', async () => {
@@ -141,7 +142,7 @@ describe('mirror mint lifecycle (typed-splits v2)', () => {
     const gated = await planMirrorChange(store, old, undefined, 'loan', undefined, undefined);
     await gated.execute(repo);
     expect(await db.transactions.get(mirrorTxId('src'))).toMatchObject({ accountId: 'loan' });
-    expect((await db.accounts.get('loan'))?.balanceCents).toBe(-50_000); // presumed inside the typed number
+    expect((await shownBalance(db, 'loan'))).toBe(-50_000); // presumed inside the typed number
 
     await repo.upsert('transaction', 'priv', 'src2', {
       accountId: 'checking', date: '2026-07-01', amountCents: -10_000, currency: 'EUR',
@@ -149,12 +150,12 @@ describe('mirror mint lifecycle (typed-splits v2)', () => {
     });
     const src2 = (await db.transactions.get('src2'))!;
     await writeTxTransform(repo, { ...src2, feedSpaceId: undefined }, { linkedAccountId: 'loan', loanCounted: 1 });
-    expect((await db.accounts.get('loan'))?.balanceCents).toBe(-40_000);
+    expect((await shownBalance(db, 'loan'))).toBe(-40_000);
     expect((await db.transactions.get('src2'))?.transferPeerId).toBe(mirrorTxId('src2'));
   });
 
   const own = async (id: string) => ({ ...(await db.transactions.get(id))!, feedSpaceId: undefined });
-  const owed = async () => (await db.accounts.get('loan'))?.balanceCents;
+  const owed = async () => (await shownBalance(db, 'loan'));
   const back = (amountCents: number) => ({ reimbursements: [{ txId: 'credit', amountCents }] });
 
   it('#775: a loan payment that came back in full loses its leg on the loan; the undone link brings it back', async () => {
@@ -187,14 +188,14 @@ describe('mirror mint lifecycle (typed-splits v2)', () => {
     expect(await owed()).toBe(-40_000);
     await writeTxTransform(repo, await own('src'), { linkedAccountId: 'pot' });
     expect(await owed()).toBe(-50_000);
-    expect((await db.accounts.get('pot'))?.balanceCents).toBe(10_000);
+    expect((await shownBalance(db, 'pot'))).toBe(10_000);
   });
 
   it('#775: money set aside stays on its account, whoever paid it back', async () => {
     await writeTxTransform(repo, await own('src'), { linkedAccountId: 'pot' });
     await writeTxTransform(repo, await own('src'), back(10_000));
     expect((await db.transactions.get(mirrorTxId('src')))?.deleted).toBe(0);
-    expect((await db.accounts.get('pot'))?.balanceCents).toBe(10_000);
+    expect((await shownBalance(db, 'pot'))).toBe(10_000);
   });
 
   it('a PART with a counterparty mints its own leg; dropping the part retires it (typed-splits v2)', async () => {
@@ -209,7 +210,7 @@ describe('mirror mint lifecycle (typed-splits v2)', () => {
     expect(await db.transactions.get(mid)).toMatchObject({
       accountId: 'loan', amountCents: 5_000, catId: 'loanRepayment',
     });
-    expect((await db.accounts.get('loan'))?.balanceCents).toBe(-45_000);
+    expect((await shownBalance(db, 'loan'))).toBe(-45_000);
     const stored = (await db.transactions.get('src'))!.splits!;
     expect(stored.find((p) => p.id === 'p2')?.transferPeerId).toBe(mid);
 
@@ -218,7 +219,7 @@ describe('mirror mint lifecycle (typed-splits v2)', () => {
       splits: [{ id: 'p1', catId: 'telecom', amountCents: 10_000 }],
     });
     expect((await db.transactions.get(mid))?.deleted).toBe(1);
-    expect((await db.accounts.get('loan'))?.balanceCents).toBe(-50_000);
+    expect((await shownBalance(db, 'loan'))).toBe(-50_000);
   });
 
   it('#228: a part arriving with a FOREIGN peer is a picked real row — it rides, nothing mints', async () => {
@@ -234,8 +235,61 @@ describe('mirror mint lifecycle (typed-splits v2)', () => {
       ],
     });
     expect(await db.transactions.get(mirrorTxId(partMirrorSourceId('src', 'p2')))).toBeUndefined();
-    expect((await db.accounts.get('pot'))?.balanceCents).toBe(0);
+    expect((await shownBalance(db, 'pot'))).toBe(5_000); // the picked row alone, nothing minted beside it
     const stored = (await db.transactions.get('src'))!.splits!;
     expect(stored.find((p) => p.id === 'p2')?.transferPeerId).toBe('potrow');
+  });
+});
+
+describe('a hand-kept account reads the legs its links mint', () => {
+  const SEED = '0001700000000000-0000-seed';
+  const stores: DexieBackend[] = [];
+
+  async function device(name: string) {
+    const store = new DexieBackend(new MunniDB(`munni_legs_${name}_${Math.random().toString(36).slice(2)}`));
+    stores.push(store);
+    const repo = new Repo(store, new HlcClock(name), { trackOutbox: true });
+    const row = { accountId: 'bank', currency: 'EUR', merchant: 'To the pot', catId: 'savingDeposit', needsReview: 0 };
+    await repo.upsertStamped('s', [
+      { entity: 'account', entityId: 'bank', hlc: SEED, fields: { name: 'Bank', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 } },
+      {
+        entity: 'account',
+        entityId: 'pot',
+        hlc: SEED,
+        fields: { name: 'Holiday pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 50_000, openingCents: 50_000, openingDate: '2026-12-22' },
+      },
+      { entity: 'transaction', entityId: 'p1', hlc: SEED, fields: { ...row, date: '2026-12-23', amountCents: -5_000 } },
+      { entity: 'transaction', entityId: 'p2', hlc: SEED, fields: { ...row, date: '2026-12-23', amountCents: -3_000 } },
+      { entity: 'transaction', entityId: 'old1', hlc: SEED, fields: { ...row, date: '2026-12-01', amountCents: -10_000 } },
+    ]);
+    await store.outboxDelete((await store.outboxAll()).map((op) => op.opId));
+    return { store, repo };
+  }
+
+  const link = (repo: Repo, id: string) => writeTxTransform(repo, { id, spaceId: 's', feedSpaceId: undefined, needsReview: 0 }, { linkedAccountId: 'pot' });
+  const potOn = async (store: DexieBackend) => (await visibleAccounts(store, 's')).find((a) => a.id === 'pot')?.balanceCents;
+
+  afterEach(async () => {
+    for (const s of stores.splice(0)) await s.destroy();
+  });
+
+  it('two devices linking payments to one pot at the same time keep both once their changes meet', async () => {
+    const [a, b] = [await device('a'), await device('b')];
+    await link(a.repo, 'p1');
+    await link(b.repo, 'p2');
+    for (const [from, to] of [[a, b], [b, a]] as const) {
+      for (const op of await from.store.outboxAll()) {
+        await to.repo.upsertStamped(op.spaceId, [{ entity: op.entity, entityId: op.entityId, fields: op.fields, hlc: op.hlc, opId: op.opId, deleted: op.deleted }]);
+      }
+    }
+    expect(await potOn(a.store)).toBe(58_000);
+    expect(await potOn(b.store)).toBe(58_000);
+  });
+
+  it('a payment from before the pot’s opening date gets its leg but leaves the balance the person stated', async () => {
+    const { store, repo } = await device('c');
+    await link(repo, 'old1');
+    expect((await store.get('transaction', mirrorTxId('old1')))?.deleted).toBe(0);
+    expect(await potOn(store)).toBe(50_000);
   });
 });

@@ -22,6 +22,7 @@ import { wasDeviceDisconnected } from '@/features/auth/deviceDisconnected';
 import { mirrorTxId } from '@/domain/feedIds';
 import type { Op } from '@/sync/merge';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
+import { shownBalance } from '@/test/balances';
 
 // logto stays unconfigured whatever .env.local says: the real TokenBridge would overwrite the setOidcSignIn spy
 vi.mock('@/app/config', async (importOriginal) => ({
@@ -380,15 +381,15 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
 
   async function seedSpace(repo: Repo) {
     await repo.upsert('space', SPACE, SPACE, { name: 'Personal', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
-    await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
   }
 
   it('a device that starts offline keeps its default accounts, so the review made on another device survives the next sync', async () => {
     const other = otherDevice();
     const pot = defaultAccountId(SPACE, 'saving');
     await seedSpace(other.repo);
-    await other.repo.upsert('account', SPACE, 'real', { name: 'ASN Sparen', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0 });
-    await other.repo.upsert('account', SPACE, pot, { name: 'Default savings', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, defaultFor: 'saving' });
+    await other.repo.upsert('account', SPACE, 'real', { name: 'ASN Sparen', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
+    await other.repo.upsert('account', SPACE, pot, { name: 'Default savings', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0, defaultFor: 'saving' });
     await other.repo.upsert('transaction', SPACE, 'aside1', {
       accountId: 'main', date: '2026-07-01', amountCents: -5000, currency: 'EUR', merchant: 'Set aside', catId: 'savingDeposit', needsReview: 0,
     });
@@ -410,7 +411,7 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
       await waitFor(async () => expect((await db.transactions.get('aside1'))?.linkedAccountId).toBe('real'), { timeout: 5000 });
       expect((await db.transactions.get('aside1'))?.needsReview).toBe(0);
       expect(await db.transactions.get(mirrorTxId('aside1'))).toMatchObject({ deleted: 0, accountId: 'real' });
-      expect((await db.accounts.get('real'))?.balanceCents).toBe(5000);
+      expect((await shownBalance(db, 'real'))).toBe(5000);
       expect(server.state.pushed.filter((op) => op.entityId === 'aside1' || op.entityId === mirrorTxId('aside1'))).toEqual([]);
     } finally {
       db.close();
@@ -422,7 +423,7 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
     const other = otherDevice();
     await seedSpace(other.repo);
     await other.repo.upsert('account', SPACE, 'loan', {
-      name: 'ING Loan 1', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -1_000_000, originalCents: 1_000_000, balanceAsOf: '2026-10-01',
+      name: 'ING Loan 1', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -1_000_000, openingCents: -1_000_000, originalCents: 1_000_000, balanceAsOf: '2026-10-01',
     });
     for (const [id, date] of [['p1', '2026-08-24'], ['p2', '2026-09-24'], ['p3', '2026-07-24']] as const) {
       await other.repo.upsert('transaction', SPACE, id, {
@@ -447,7 +448,7 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
       await waitFor(async () => expect((await db.transactions.get(mirrorTxId('p3')))?.deleted).toBe(0), { timeout: 5000 });
       const legs = (await db.transactions.toArray()).filter((t) => t.deleted === 0 && t.accountId === 'loan');
       expect(legs).toHaveLength(3);
-      expect((await db.accounts.get('loan'))?.balanceCents).toBe(-1_000_000 + 3 * 6324);
+      expect((await shownBalance(db, 'loan'))).toBe(-1_000_000 + 3 * 6324);
       // only the move to an opening, which every writer derives alike, leaves the device for the loan
       const loanOps = server.state.pushed.filter((op) => op.entityId === 'loan');
       expect(loanOps.every((op) => Object.keys(op.fields).every((field) => field === 'openingCents' || field === 'openingDate'))).toBe(true);
@@ -460,8 +461,8 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
   it('a device that starts offline links no bare movement from its old copy, so the account picked on another device stays the counterparty', async () => {
     const other = otherDevice();
     await seedSpace(other.repo);
-    await other.repo.upsert('account', SPACE, 'vak', { name: 'Vakantiepot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0 });
-    await other.repo.upsert('account', SPACE, 'real', { name: 'ASN Sparen', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await other.repo.upsert('account', SPACE, 'vak', { name: 'Vakantiepot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
+    await other.repo.upsert('account', SPACE, 'real', { name: 'ASN Sparen', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
     await other.repo.upsert('transaction', SPACE, 'move1', {
       accountId: 'main', date: '2026-07-15', amountCents: -12_000, currency: 'EUR', merchant: 'Overboeking naar Vakantiepot', catId: 'transferOut', needsReview: 1,
     });
@@ -475,13 +476,13 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
     const db = new MunniDB(USER_TEST_DB);
     try {
       expect((await db.transactions.get('move1'))?.linkedAccountId ?? undefined).toBeUndefined();
-      expect((await db.accounts.get('vak'))?.balanceCents).toBe(0);
+      expect((await shownBalance(db, 'vak'))).toBe(0);
 
       server.reach();
       await waitFor(async () => expect((await db.transactions.get('move1'))?.linkedAccountId).toBe('real'), { timeout: 5000 });
       expect(await db.transactions.get(mirrorTxId('move1'))).toMatchObject({ deleted: 0, accountId: 'real' });
-      expect((await db.accounts.get('real'))?.balanceCents).toBe(12_000);
-      expect((await db.accounts.get('vak'))?.balanceCents).toBe(0);
+      expect((await shownBalance(db, 'real'))).toBe(12_000);
+      expect((await shownBalance(db, 'vak'))).toBe(0);
       expect(server.state.pushed.filter((op) => op.entityId === 'move1' || op.entityId === mirrorTxId('move1'))).toEqual([]);
     } finally {
       db.close();
@@ -519,7 +520,7 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
     const other = otherDevice();
     const pot = defaultAccountId(SPACE, 'saving');
     await seedSpace(other.repo);
-    await other.repo.upsert('account', SPACE, pot, { name: 'Default savings', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, defaultFor: 'saving' });
+    await other.repo.upsert('account', SPACE, pot, { name: 'Default savings', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0, defaultFor: 'saving' });
     await other.repo.upsert('transaction', SPACE, 'aside1', {
       accountId: 'main', date: '2026-07-01', amountCents: -5000, currency: 'EUR', merchant: 'Set aside', catId: 'savingDeposit', needsReview: 0,
     });

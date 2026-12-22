@@ -10,6 +10,7 @@ import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { normalizeReimbursements } from '@/application/catalogMaintenance';
+import { shownBalance } from '@/test/balances';
 
 /** #348: the add screen asks the category first; Set aside names its pot (the demo savings) */
 async function pickSetAsideOnForm() {
@@ -162,7 +163,7 @@ describe('TxDetailScreen (demo identity)', () => {
     await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
     const db = new MunniDB('munni_demo');
     const row = (await db.transactions.get('dm6'))!;
-    const before = (await db.accounts.get(row.accountId))!.balanceCents;
+    const before = (await shownBalance(db, row.accountId))!;
     const told = async () => (await db.activities.toArray()).filter((entry) => entry.kind === 'txDelete').length;
     const toldBefore = await told();
 
@@ -174,7 +175,7 @@ describe('TxDetailScreen (demo identity)', () => {
     await waitFor(async () => expect((await db.transactions.get('dm6'))?.deleted).toBe(1), { timeout: 8000 });
     await waitFor(async () => expect(await told()).toBeGreaterThan(toldBefore), { timeout: 8000 });
     await new Promise((resolve) => setTimeout(resolve, 300));
-    expect((await db.accounts.get(row.accountId))!.balanceCents).toBe(before - row.amountCents);
+    expect((await shownBalance(db, row.accountId))!).toBe(before - row.amountCents);
     expect(await told()).toBe(toldBefore + 1);
     db.close();
   }, 20_000);
@@ -202,7 +203,7 @@ describe('TxDetailScreen (demo identity)', () => {
 
     const db = new MunniDB('munni_demo');
     await waitFor(async () => expect((await db.transactions.get('hand-entry'))?.deleted).toBe(1), { timeout: 8000 });
-    expect((await db.accounts.get('stmt-acct'))?.balanceCents).toBe(100_000);
+    expect((await shownBalance(db, 'stmt-acct'))).toBe(100_000);
     db.close();
   }, 20_000);
 
@@ -213,7 +214,7 @@ describe('TxDetailScreen (demo identity)', () => {
     const seed = new MunniDB('munni_demo');
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('loanleg'), { trackOutbox: false });
     await seedRepo.upsert('account', DEMO_SPACE_ID, 'held-loan', {
-      name: 'Held loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -1_000_000, balanceAsOf: '2026-06-01',
+      name: 'Held loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -1_000_000, openingCents: -1_000_000, balanceAsOf: '2026-06-01',
     });
     const leg = mirrorTxId('early-pay');
     await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'early-pay', {
@@ -234,7 +235,7 @@ describe('TxDetailScreen (demo identity)', () => {
 
     const db = new MunniDB('munni_demo');
     await waitFor(async () => expect((await db.transactions.get(leg))?.deleted).toBe(1), { timeout: 8000 });
-    expect((await db.accounts.get('held-loan'))?.balanceCents).toBe(-1_000_000);
+    expect((await shownBalance(db, 'held-loan'))).toBe(-1_000_000);
     db.close();
   }, 20_000);
 
@@ -265,7 +266,7 @@ describe('TxDetailScreen (demo identity)', () => {
     const mid = mirrorTxId('dm6');
     await waitFor(async () => {
       expect((await db.transactions.get(mid))?.deleted).toBe(0);
-      expect((await db.accounts.get('demo_save'))?.balanceCents).toBe(potBase + 5240);
+      expect((await shownBalance(db, 'demo_save'))).toBe(potBase + 5240);
     }, { timeout: 8000 });
 
     fireEvent.click(await screen.findByTestId('tx-detail-delete'));
@@ -273,7 +274,7 @@ describe('TxDetailScreen (demo identity)', () => {
     await waitFor(async () => {
       expect((await db.transactions.get('dm6'))?.deleted).toBe(1);
       expect((await db.transactions.get(mid))?.deleted).toBe(1);
-      expect((await db.accounts.get('demo_save'))?.balanceCents).toBe(potBase);
+      expect((await shownBalance(db, 'demo_save'))).toBe(potBase);
     }, { timeout: 8000 });
     db.close();
   }, 20_000);
@@ -285,7 +286,7 @@ describe('TxDetailScreen (demo identity)', () => {
     const seed = new MunniDB('munni_demo');
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('legcount'), { trackOutbox: false });
     await seedRepo.upsert('account', DEMO_SPACE_ID, 'loan509', {
-      name: 'Car loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -500_000, balanceAsOf: '2026-06-01',
+      name: 'Car loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -500_000, openingCents: -500_000, balanceAsOf: '2026-06-01',
     });
     // a payment from before the loan's balance date: its leg moved nothing
     await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'pay509', {
@@ -300,7 +301,7 @@ describe('TxDetailScreen (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('tx-detail-loan-count', {}, { timeout: 8000 }));
     const db = new MunniDB('munni_demo');
     await waitFor(async () => {
-      expect((await db.accounts.get('loan509'))?.balanceCents).toBe(-490_000);
+      expect((await shownBalance(db, 'loan509'))).toBe(-490_000);
       expect((await db.transactions.get('pay509'))?.loanCounted).toBe(1);
     }, { timeout: 8000 });
     await waitFor(() => expect(screen.queryByTestId('tx-detail-loan-count')).toBeNull());
@@ -330,7 +331,7 @@ describe('TxDetailScreen (demo identity)', () => {
       expect(tx?.catId).toBe('savingDeposit');
       expect(tx?.linkedAccountId).toBe('demo_save');
       expect(tx?.transferPeerId).toBe(mirrorTxId('dm6'));
-      expect((await db.accounts.get('demo_save'))?.balanceCents).toBe(potBase + 5240);
+      expect((await shownBalance(db, 'demo_save'))).toBe(potBase + 5240);
     }, { timeout: 8000 });
     await waitFor(() => expect(screen.getByTestId('tx-detail-counter-row').textContent).toContain('Demo Savings'));
     // #696: with an account on the other side it is drawn as a movement — money left this account (From, the green
@@ -368,7 +369,7 @@ describe('TxDetailScreen (demo identity)', () => {
       expect(tx?.catId).toBe('uncategorized');
       expect(tx?.linkedAccountId ?? undefined).toBeUndefined();
       expect((await db.transactions.get(mirrorTxId('dm6')))?.deleted).toBe(1);
-      expect((await db.accounts.get('demo_save'))?.balanceCents).toBe(potBase);
+      expect((await shownBalance(db, 'demo_save'))).toBe(potBase);
     }, { timeout: 8000 });
     db.close();
   }, 20_000);
@@ -739,7 +740,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
     const seed = new MunniDB('munni_demo');
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('loanpick'), { trackOutbox: false });
     await seedRepo.upsert('account', DEMO_SPACE_ID, 'lp_loan', {
-      name: 'Phone plan loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -30_000,
+      name: 'Phone plan loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -30_000, openingCents: -30_000,
     });
     seed.close();
 
@@ -776,7 +777,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
     await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('fork-seed'), { trackOutbox: false });
     await seedRepo.upsert('account', DEMO_SPACE_ID, 'ms1', {
-      name: 'Cash pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 10_000,
+      name: 'Cash pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 10_000, openingCents: 10_000,
     });
     const dm6seed = await seed.transactions.get('dm6');
     // the other leg already lives on the pot: same size, same day, +sign
@@ -784,7 +785,8 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
       accountId: 'ms1', date: dm6seed!.date, amountCents: -dm6seed!.amountCents, currency: 'EUR',
       merchant: 'Moved in', catId: 'uncategorized', needsReview: 0,
     });
-    const potBalance = 10_000;
+    // the row already on the pot is part of what it holds
+    const potBalance = 10_000 - dm6seed!.amountCents;
     seed.close();
 
     fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));
@@ -810,7 +812,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
       expect(picked?.catId).toBe('savingDeposit'); // the pot's stamp, by its sign
     }, { timeout: 8000 });
     expect(await db.transactions.get(mirrorTxId('dm6'))).toBeUndefined();
-    expect((await db.accounts.get('ms1'))?.balanceCents).toBe(potBalance);
+    expect((await shownBalance(db, 'ms1'))).toBe(potBalance);
     db.close();
   }, 20_000);
 
@@ -821,7 +823,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
     const seed = new MunniDB('munni_demo');
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('queue-seed'), { trackOutbox: false });
     await seedRepo.upsert('account', DEMO_SPACE_ID, 'qs1', {
-      name: 'Queue pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 10_000,
+      name: 'Queue pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 10_000, openingCents: 10_000,
     });
     // two same-merchant expenses + one pot twin EACH
     await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'dt1', {
@@ -880,7 +882,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
     const seed = new MunniDB('munni_demo');
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('fork-mint'), { trackOutbox: false });
     await seedRepo.upsert('account', DEMO_SPACE_ID, 'ms2', {
-      name: 'Second pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0,
+      name: 'Second pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0,
     });
     const dm6seed = await seed.transactions.get('dm6');
     await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'dup2', {
@@ -917,7 +919,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
     await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('match-search'), { trackOutbox: false });
     await seedRepo.upsert('account', DEMO_SPACE_ID, 'ms9', {
-      name: 'Search pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0,
+      name: 'Search pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0,
     });
     const dm6seed = await seed.transactions.get('dm6');
     await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'sr1', {
@@ -984,7 +986,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
     await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('fund-seed'), { trackOutbox: false });
     await seedRepo.upsert('account', DEMO_SPACE_ID, 'fund1', {
-      name: 'Family pot', type: 'funding', source: 'manual', currency: 'EUR', balanceCents: 0,
+      name: 'Family pot', type: 'funding', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0,
     });
     seed.close();
 
@@ -2279,7 +2281,7 @@ describe('detail sections customize (user request)', () => {
       expect(rows).toHaveLength(2);
       outId = rows.find((r) => r.amountCents < 0)!.id;
       mirrorId = rows.find((r) => r.amountCents > 0)!.id;
-      expect((await db.accounts.get('demo_save'))?.balanceCents).toBe(potBefore + 6100);
+      expect((await shownBalance(db, 'demo_save'))).toBe(potBefore + 6100);
     }, { timeout: 5000 });
 
     cleanup();
@@ -2289,7 +2291,7 @@ describe('detail sections customize (user request)', () => {
     fireEvent.click(await screen.findByTestId('tx-unpair-remove'));
     await waitFor(async () => {
       expect((await db.transactions.get(mirrorId))?.deleted).toBe(1);
-      expect((await db.accounts.get('demo_save'))?.balanceCents).toBe(potBefore);
+      expect((await shownBalance(db, 'demo_save'))).toBe(potBefore);
       const src = await db.transactions.get(outId);
       expect(src?.transferPeerId).toBeFalsy();
       expect(src?.linkedAccountId).toBe('demo_save');
@@ -2305,7 +2307,7 @@ describe('detail sections customize (user request)', () => {
     const db = new MunniDB('munni_demo');
     const seedRepo = new Repo(new DexieBackend(db), new HlcClock('paidback'), { trackOutbox: false });
     await seedRepo.upsert('account', DEMO_SPACE_ID, 'ln775', {
-      name: 'Later betalen', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -6_000,
+      name: 'Later betalen', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -6_000, openingCents: -10_000,
     });
     const row = { date: '2026-07-20', currency: 'EUR', needsReview: 0 as const };
     await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'in775', {
@@ -2325,7 +2327,7 @@ describe('detail sections customize (user request)', () => {
     await screen.findByTestId('tx-detail-paid-back');
     await waitFor(async () => {
       expect((await db.transactions.get(mirrorTxId('out775')))?.deleted).toBe(1);
-      expect((await db.accounts.get('ln775'))?.balanceCents).toBe(-10_000);
+      expect((await shownBalance(db, 'ln775'))).toBe(-10_000);
     }, { timeout: 5000 });
     db.close();
   }, 20_000);
@@ -2574,8 +2576,8 @@ async function linkedPaymentBook(dbName: string) {
   const db = new MunniDB(dbName);
   const repo = new Repo(new DexieBackend(db), new HlcClock('f412'), { trackOutbox: false });
   await repo.upsert('space', 'priv', 'priv', { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
-  await repo.upsert('account', 'priv', 'chk', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
-  await repo.upsert('account', 'priv', 'pot', { name: 'Pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0 });
+  await repo.upsert('account', 'priv', 'chk', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
+  await repo.upsert('account', 'priv', 'pot', { name: 'Pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
   await repo.upsert('transaction', 'priv', 'pay', {
     accountId: 'chk', date: '2026-08-01', amountCents: -10_000, currency: 'EUR', merchant: 'To the pot', catId: 'savingDeposit', needsReview: 0,
   });
@@ -2583,14 +2585,14 @@ async function linkedPaymentBook(dbName: string) {
   const tx = { id: 'pay', spaceId: 'priv', feedSpaceId: undefined, needsReview: 0 as const };
   await writeTxTransform(repo, tx, { linkedAccountId: 'pot' });
   expect(await db.transactions.get(mirrorTxId('pay'))).toMatchObject({ accountId: 'pot', amountCents: 10_000 });
-  expect((await db.accounts.get('pot'))?.balanceCents).toBe(10_000);
+  expect((await shownBalance(db, 'pot'))).toBe(10_000);
   return { db, repo, tx, writeTxTransform };
 }
 
 /** every live leg munni keeps on the pot, and the pot's stored balance */
 async function potLegs(db: MunniDB) {
   const legs = (await db.transactions.toArray()).filter((row) => row.deleted === 0 && row.accountId === 'pot');
-  return { amounts: legs.map((row) => row.amountCents).sort((a, b) => a - b), balance: (await db.accounts.get('pot'))?.balanceCents };
+  return { amounts: legs.map((row) => row.amountCents).sort((a, b) => a - b), balance: (await shownBalance(db, 'pot')) };
 }
 
 describe('a split of a linked payment: the pot holds what the parts say', () => {

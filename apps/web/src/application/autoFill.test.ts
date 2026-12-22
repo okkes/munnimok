@@ -14,6 +14,7 @@ import type { LineCat, ReceiptItem } from '@/db/types';
 import { RATES_META_KEY } from '@/lib/rates';
 import { autoFillSpace, autoFillSpaces } from './autoFill';
 import { prepareReviewSuggestions, spacesWithNewReceipts } from './reviewSuggestions';
+import { shownBalanceIn } from '@/test/balances';
 
 const SPACE = 's1';
 const stores: DexieBackend[] = [];
@@ -26,8 +27,8 @@ async function fixture(readOnly = false) {
   stores.push(store);
   const seed = new Repo(store, new HlcClock('seed'), { trackOutbox: false });
   await seed.upsert('space', SPACE, SPACE, { name: 'Home', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
-  await seed.upsert('account', SPACE, 'main', { name: 'Main', type: 'checking', currency: 'EUR', balanceCents: 500_000, source: 'manual', iban: 'NL11TEST0000000001' });
-  await seed.upsert('account', SPACE, 'pot', { name: 'Pot', type: 'savings', currency: 'EUR', balanceCents: 100_000, source: 'manual', iban: 'NL22TEST0000000002' });
+  await seed.upsert('account', SPACE, 'main', { name: 'Main', type: 'checking', currency: 'EUR', balanceCents: 500_000, openingCents: 500_000, source: 'manual', iban: 'NL11TEST0000000001' });
+  await seed.upsert('account', SPACE, 'pot', { name: 'Pot', type: 'savings', currency: 'EUR', balanceCents: 100_000, openingCents: 100_000, source: 'manual', iban: 'NL22TEST0000000002' });
   // the space's memory: this shop was filed under groceries before
   await seed.upsert('transaction', SPACE, 'past', { accountId: 'main', date: '2026-10-02', amountCents: -1250, currency: 'EUR', merchant: 'Corner Market', catId: 'groceries', needsReview: 0 });
   const repo = new Repo(store, new HlcClock('dev'), { trackOutbox: false, readOnly: readOnly ? () => true : undefined });
@@ -65,12 +66,12 @@ describe('#565: a transaction is filled with what munni works out the moment it 
     expect(readMark(filled.autoFill)?.parts).toContain('l');
     const leg = await store.get('transaction', mirrorTxId('t2'));
     expect(leg).toMatchObject({ accountId: 'pot', amountCents: 5000, deleted: 0 });
-    expect((await store.get('account', 'pot'))?.balanceCents).toBe(105_000);
+    expect((await shownBalanceIn(store, 'pot'))).toBe(105_000);
 
     // the person decides it is no transfer: the leg goes and the pot is back where it was
     await writeTxTransform(repo, await row('t2'), { catId: 'groceries', linkedAccountId: null as never, needsReview: 0 });
     expect((await store.get('transaction', mirrorTxId('t2')))?.deleted).toBe(1);
-    expect((await store.get('account', 'pot'))?.balanceCents).toBe(100_000);
+    expect((await shownBalanceIn(store, 'pot'))).toBe(100_000);
     expect((await row('t2')).linkedAccountId ?? null).toBeNull();
   });
 

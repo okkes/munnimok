@@ -1,5 +1,6 @@
 import { logActivityAs } from '@/application/activity';
 import { entriesOnTopOf } from '@/application/entryLink';
+import { openingToKeep } from '@/domain/manualBalance';
 import { dropUnlinkedScopes } from '@/application/eventStore';
 import { forgetSpacesNotifyOff } from '@/application/spaceNotifications';
 import { apiFetch } from '@/lib/api';
@@ -133,12 +134,16 @@ async function convertDevice(ctx: Pick<GoOfflineContext, 'store'>, opts: GoOffli
   // party-fed accounts → manual tier, another member's attached account included: no role
   // guard and no outbox — every space is the profile's own now and nothing syncs any more
   const local = new Repo(ctx.store, getClock(), { trackOutbox: false });
+  const rows = bankFed.length > 0 ? await ctx.store.allRows('transaction') : [];
   for (const account of bankFed) {
     // #547: entries typed by hand that still counted on top of the bank's number become part of the balance —
     // no bank number is coming any more that could contain them
     const onTop = await entriesOnTopOf(ctx.store, account).catch(() => 0);
+    const balanceCents = account.balanceCents + onTop;
+    // taken over by hand, its balance is an opening plus its own rows: the opening under which they add up to it
+    const openingCents = openingToKeep({ id: account.id }, rows, balanceCents);
     await local
-      .upsert('account', account.spaceId, account.id, { source: 'manual', ...(onTop === 0 ? {} : { balanceCents: account.balanceCents + onTop }) })
+      .upsert('account', account.spaceId, account.id, { source: 'manual', balanceCents, openingCents })
       .catch((err: unknown) => reportError('goOffline', err));
   }
   // the account's muted spaces would stay muted in the profile, where no switch reaches them

@@ -2,17 +2,14 @@ import { autoSubFor, stampMovementSub } from '@/domain/categories';
 import { mirrorTxId } from '@/domain/feedIds';
 import { accountStamp, movementCatFor } from '@/domain/txType';
 import { remainingCents } from '@/domain/reimbursement';
-import { isLiability } from '@/features/accounts/accountTypes';
-import { countsTowardLoan } from './loanBalance';
-import { moveStoredBalance } from './storedBalance';
 import { asSpaceAccount } from '@/db/joined';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import type { AccountRow, TransactionRow } from '@/db/types';
 
-// mint-on-link: linking a MANUAL account as counterparty mints the mirror row on it; its lifecycle carries the balance.
-// Bank-fed counterparts mint nothing: their real row arrives and the pair matcher links it. The mirror id is
-// deterministic (mirrorTxId), so devices converge via LWW; liability balances keep the loans-v2 balanceAsOf cutoff.
+// mint-on-link: linking a MANUAL account as counterparty mints the mirror row on it; the account's balance reads the
+// leg like any of its rows, so nothing else is written. Bank-fed counterparts mint nothing: their real row arrives and
+// the pair matcher links it. The mirror id is deterministic (mirrorTxId), so devices converge via LWW.
 
 export interface MirrorSource {
   id: string;
@@ -32,9 +29,6 @@ async function mintableCounter(store: StorageBackend, accountId: string | undefi
   if (account?.deleted !== 0 || account.source !== 'manual' || account.type === 'funding') return null;
   return account;
 }
-
-const balanceMoves = (account: AccountRow, source: MirrorSource): boolean =>
-  !isLiability(account.type) || countsTowardLoan(account, source);
 
 /** #775: a loan payment that came back in full paid nothing off, so munni keeps no leg of its own for it. Savings and
  *  the like keep theirs: whoever paid it back, the money still stands on that account */
@@ -80,12 +74,8 @@ async function planResizeStep(
     ...(bornCat ? { catId: await mintedCatId(store, account, source, mirrorAmount) } : {}),
   };
   if (Object.keys(fields).length === 0) return null;
-  // a loan's balance holds a leg only from the day after it was stated: what the leg held where it stood, and holds now
-  const held = balanceMoves(account, { ...source, date: mirror.date }) ? mirror.amountCents : 0;
-  const holds = balanceMoves(account, source) ? mirrorAmount : 0;
   return async (repo) => {
     await repo.upsert('transaction', account.spaceId, mid, fields);
-    await moveStoredBalance(store, repo, account.id, holds - held);
   };
 }
 
@@ -114,7 +104,6 @@ export async function planMirrorChange(
     if (prevAccount && mirror?.deleted === 0 && mirror.accountId === prevAccount.id) {
       steps.push(async (repo) => {
         await repo.remove('transaction', prevAccount.spaceId, mid);
-        if (balanceMoves(prevAccount, source)) await moveStoredBalance(store, repo, prevAccount.id, source.amountCents);
       });
       sourceFields.transferPeerId = null;
     }
@@ -148,10 +137,10 @@ export async function planMirrorChange(
             needsReview: 0 as const,
             linkedAccountId: source.accountId,
             transferPeerId: source.id,
+            // a payment counted in from before a loan's known balance counts on the loan whatever its date
+            ...(source.loanCounted === 1 ? { loanCounted: 1 as const } : {}),
           });
-          if (balanceMoves(nextAccount, source)) await moveStoredBalance(store, repo, nextAccount.id, mirrorAmount);
         }
-        // balanceAsOf is deliberately not stamped: a link consequence is no balance declaration
       });
       sourceFields.transferPeerId = mid;
     }

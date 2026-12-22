@@ -11,6 +11,7 @@ import { accountLinkId, mirrorTxId, txMetaId } from '@/domain/feedIds';
 import { cursorKey } from '@/sync/drain';
 import { readInbox } from './notifications';
 import { deleteReplacedRows, replaceFrom, settleReplacedRows, settleReplacedRowsAfterSync, takeApart } from './rowReplace';
+import { shownBalanceIn } from '@/test/balances';
 
 const SPACE = 'space_replace';
 const READER = 'space_reader';
@@ -41,7 +42,7 @@ async function seed({ store, seeder: repo }: Device) {
   }
   await repo.upsert('account', FILE_FEED, FILE, { name: 'File · 0001', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0 });
   await repo.upsert('account', BANK_FEED, BANK, { name: 'Bank · 0001', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
-  await repo.upsert('account', SPACE, 'wallet', { name: 'Wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0 });
+  await repo.upsert('account', SPACE, 'wallet', { name: 'Wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
   for (const space of [SPACE, READER]) {
     for (const [feed, account] of [[FILE_FEED, FILE], [BANK_FEED, BANK]]) {
       await repo.upsert('accountLink', space, accountLinkId(space, feed), { feedSpaceId: feed, accountId: account, historyFrom: '2026-01-01' });
@@ -102,7 +103,7 @@ describe('a row another source replaced: hidden once, carried per space, taken a
     expect(await metaOf(a.store, SPACE, 'B1')).toMatchObject({ catId: 'groceries', notes: 'bank note', linkedAccountId: 'wallet', needsReview: 0, carriedFrom: 'F1' });
     expect((await metaOf(a.store, SPACE, 'F1'))?.deleted).toBe(1);
     expect((await a.store.get('transaction', mirrorTxId('F1')))?.deleted).toBe(1);
-    expect((await a.store.get('account', 'wallet'))?.balanceCents).toBe(2500);
+    expect((await shownBalanceIn(a.store, 'wallet'))).toBe(2500);
     expect((await a.store.get('receiptLink', 'rcpt'))?.txId).toBe('B1');
 
     // a space the person only reads is left to its writers: hidden there too, its work not moved
@@ -140,7 +141,7 @@ describe('a row another source replaced: hidden once, carried per space, taken a
     expect(bank?.linkedAccountId ?? null).toBeNull();
     expect((await again.store.get('transaction', mirrorTxId('F1')))?.deleted).toBe(0);
     expect((await again.store.get('transaction', mirrorTxId('B1')))?.deleted).toBe(1);
-    expect((await again.store.get('account', 'wallet'))?.balanceCents).toBe(2500);
+    expect((await shownBalanceIn(again.store, 'wallet'))).toBe(2500);
     expect((await again.store.get('receiptLink', 'rcpt'))?.txId).toBe('F1');
     // and nothing is carried again while the pair stays apart
     expect(await settleReplacedRows(again.store, again.repo)).toMatchObject({ carried: 0, released: 0 });

@@ -6,7 +6,7 @@ import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useQuery } from '@/db/useQuery';
 import { logActivity } from '@/application/activity';
 import { removeManualAccount } from '@/application/accountPurge';
-import { isPristineLoan, settlePristineLoan } from '@/application/loanBalance';
+import { settlePristineLoan } from '@/application/loanBalance';
 import { newestTxDate } from '@/application/accounts';
 import { useMyFeedIds } from '@/application/connections';
 import { ownsFeed } from '@/domain/accountCoverage';
@@ -61,7 +61,7 @@ function paymentPlanChanges(plan: { whenever: boolean; payment: string; every: R
   };
 }
 
-/** #269: the signed cents a save would add to the stored balance; null while unparseable or unchanged */
+/** #269: the signed cents the adjustment row of a save holds; null while unparseable or unchanged */
 const balanceDelta = (account: AccountRow, balance: string, negative: boolean): number | null => {
   const cents = parseCents(balance || '');
   if (cents === null) return null;
@@ -244,18 +244,11 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
     }
     const changes: Partial<AccountRow> = { name: name.trim() };
     const story = liability ? storyChanges() : {};
+    // a hand-kept balance is its opening plus its rows: a typed balance is reached by an adjustment row, nothing else
     const delta = manual ? balanceDelta(account, balance, negative) : null;
-    if (delta !== null) {
-      changes.balanceCents = account.balanceCents + delta;
-      // #509: typed back to its original amount, a loan holds no payment: no cut-off date, every linked payment counts
-      const originalCents = liability ? (story.originalCents ?? undefined) : account.originalCents;
-      changes.balanceAsOf = isPristineLoan({ originalCents, balanceCents: changes.balanceCents })
-        ? (null as never)
-        : manualBalanceDate();
-    }
     setSaveFailed(false);
     try {
-      // #269: the adjustment row explains the jump, so the balance and its row stand or fall together
+      // the account's own changes and the adjustment row stand or fall together
       await repo.atomic(async (tx) => {
         if (delta !== null) {
           await tx.upsert('transaction', account.spaceId, tx.newId(), {

@@ -11,6 +11,7 @@ import { MunniDB } from '@/db/schema';
 import { saveEvent } from '@/application/eventStore';
 import { receiptLinkId } from '@/domain/feedIds';
 import { lineMark } from '@/domain/receiptLineCats';
+import { shownBalance } from '@/test/balances';
 
 describe('the review card: prepared suggestions and every row standing', () => {
   beforeEach(() => {
@@ -165,8 +166,8 @@ describe('the review card: prepared suggestions and every row standing', () => {
 
   it('#693: a payment larger than what its loan still owes is said on the card before it is confirmed', async () => {
     await land(async (repo) => {
-      await repo.upsert('account', DEMO_SPACE_ID, 'loan-a', { type: 'loan', source: 'manual', currency: 'EUR', name: 'ING Loan 1', balanceCents: -43792 });
-      await repo.upsert('account', DEMO_SPACE_ID, 'loan-b', { type: 'loan', source: 'manual', currency: 'EUR', name: 'ING Loan 2', balanceCents: -274631 });
+      await repo.upsert('account', DEMO_SPACE_ID, 'loan-a', { type: 'loan', source: 'manual', currency: 'EUR', name: 'ING Loan 1', balanceCents: -43792, openingCents: -43792 });
+      await repo.upsert('account', DEMO_SPACE_ID, 'loan-b', { type: 'loan', source: 'manual', currency: 'EUR', name: 'ING Loan 2', balanceCents: -274631, openingCents: -274631 });
       await repo.upsert('transaction', DEMO_SPACE_ID, 'repay-big', { ...flagged, date: '2026-01-01', amountCents: -60000, merchant: 'ING BANK NV', catId: 'loanRepayment' });
     });
     await openReview('ING BANK NV');
@@ -184,7 +185,7 @@ describe('the review card: prepared suggestions and every row standing', () => {
   it('#565: a payment munni linked to its loan when it landed has moved the loan — the card says what went beyond', async () => {
     await land(async (repo) => {
       // its plan is €600 a month, so a €600 payment is this loan's
-      await repo.upsert('account', DEMO_SPACE_ID, 'loan-a', { type: 'loan', source: 'manual', currency: 'EUR', name: 'ING Loan 1', balanceCents: -43792, balanceAsOf: '2025-12-01', paymentCents: 60000, paymentEvery: 'month' });
+      await repo.upsert('account', DEMO_SPACE_ID, 'loan-a', { type: 'loan', source: 'manual', currency: 'EUR', name: 'ING Loan 1', balanceCents: -43792, openingCents: -43792, balanceAsOf: '2025-12-01', paymentCents: 60000, paymentEvery: 'month' });
       await repo.upsert('transaction', DEMO_SPACE_ID, 'repay-big', { ...flagged, date: '2026-01-01', amountCents: -60000, merchant: 'ING BANK NV', catId: 'loanRepayment' });
     });
     await openReview('ING BANK NV');
@@ -194,7 +195,7 @@ describe('the review card: prepared suggestions and every row standing', () => {
     await waitFor(() => expect(screen.getByTestId('review-loan-over').textContent).toBe('€162.08 of this went beyond what ING Loan 1 still owed'), { timeout: 8000 });
     const db = new MunniDB('munni_demo');
     expect(await db.transactions.get('repay-big')).toMatchObject({ linkedAccountId: 'loan-a', needsReview: 1 });
-    expect((await db.accounts.get('loan-a'))?.balanceCents).toBe(16208);
+    expect((await shownBalance(db, 'loan-a'))).toBe(16208);
     db.close();
   }, 30_000);
 

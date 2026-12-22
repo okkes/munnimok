@@ -15,6 +15,7 @@ import { mirrorTxId, partMirrorSourceId } from '@/domain/feedIds';
 import { lineMark } from '@/domain/receiptLineCats';
 import { saveEvent } from '@/application/eventStore';
 import { setReviewReturn } from './reviewReturn';
+import { shownBalance } from '@/test/balances';
 
 /** #786: a receipt on the row is shown first; the list is behind Change receipt on its sheet */
 async function openReceiptList(): Promise<void> {
@@ -192,7 +193,7 @@ describe('ReviewScreen (demo identity)', () => {
     await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
     const seed = new MunniDB('munni_demo');
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revauto'), { trackOutbox: false });
-    await seedRepo.upsert('account', DEMO_SPACE_ID, 'demo_wallet', { name: 'PayPal', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await seedRepo.upsert('account', DEMO_SPACE_ID, 'demo_wallet', { name: 'PayPal', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
     for (const [id, row] of Object.entries(rows)) {
       await seedRepo.upsert('transaction', DEMO_SPACE_ID, id, {
         accountId: row.accountId, date: row.date, amountCents: -1234, currency: 'EUR', merchant: row.merchant,
@@ -2423,14 +2424,14 @@ describe('a split confirmed on the review card: the pot holds what the parts say
     const db = new MunniDB(dbName);
     const repo = new Repo(new DexieBackend(db), new HlcClock('f412r'), { trackOutbox: false });
     await repo.upsert('space', 'priv', 'priv', { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
-    await repo.upsert('account', 'priv', 'chk', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
-    await repo.upsert('account', 'priv', 'pot', { name: 'Pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', 'priv', 'chk', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
+    await repo.upsert('account', 'priv', 'pot', { name: 'Pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
     await repo.upsert('transaction', 'priv', 'rv', {
       accountId: 'chk', date: '2026-08-01', amountCents: -10_000, currency: 'EUR', merchant: 'To the pot', catId: 'savingDeposit', needsReview: 1,
     });
     const tx = { id: 'rv', spaceId: 'priv', feedSpaceId: undefined, needsReview: 1 as const };
     await writeTxTransform(repo, tx, { linkedAccountId: 'pot' });
-    expect((await db.accounts.get('pot'))?.balanceCents).toBe(10_000);
+    expect((await shownBalance(db, 'pot'))).toBe(10_000);
 
     // the card's draft keeps the row's counter account beside the parts, and Confirm writes both
     await writeTxTransform(repo, tx, {
@@ -2442,7 +2443,7 @@ describe('a split confirmed on the review card: the pot holds what the parts say
     });
     const legs = (await db.transactions.toArray()).filter((row) => row.deleted === 0 && row.accountId === 'pot');
     expect(legs.map((row) => [row.id, row.amountCents])).toEqual([[mirrorTxId(partMirrorSourceId('rv', 'rp1')), 6000]]);
-    expect((await db.accounts.get('pot'))?.balanceCents).toBe(6000);
+    expect((await shownBalance(db, 'pot'))).toBe(6000);
     expect((await db.transactions.get('rv'))?.linkedAccountId ?? undefined).toBeUndefined();
     db.close();
   });

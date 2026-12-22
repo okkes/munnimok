@@ -16,6 +16,7 @@ import {
 import { visibleTransactions } from '@/db/joined';
 import type { CamtStatement } from '@/lib/camt053/parse';
 import { importCamtStatements, rollbackImportBatch, statementCoverageEnd } from './importCamt';
+import { shownBalanceIn } from '@/test/balances';
 import { importRoutesFor } from './importRoutes';
 
 let counter = 0;
@@ -600,6 +601,16 @@ describe('taking an import back', () => {
     expect((await store.get('transaction', 'B1a'))?.deleted).toBe(1);
     expect((await store.get('transaction', 'B1b'))?.deleted).toBe(1);
     expect((await store.get('transaction', 'B2a'))?.deleted).toBe(0);
+  });
+
+  it('on a hand-kept account the balance goes back with the rows: there is no stored total left to put back', async () => {
+    const { store, repo } = await imported();
+    await repo.upsert('account', 'sp', 'acct-1', {
+      name: 'Kept by hand', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 1_000, openingDate: '2026-06-01',
+    });
+    expect(await shownBalanceIn(store, 'acct-1')).toBe(400);
+    await rollbackImportBatch(repo, 'sp', 'batch-1');
+    expect(await shownBalanceIn(store, 'acct-1')).toBe(700);
   });
 
   it('a removal failing half-way leaves the whole batch and the queue as they were', async () => {

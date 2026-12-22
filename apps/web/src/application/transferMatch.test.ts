@@ -9,6 +9,7 @@ import { matchTransferPairs } from '@/domain/transferMatch';
 import { linkTransferPairs } from './transferMatch';
 import { mintMirrorForExistingLink } from './mirrorMint';
 import { mirrorTxId } from '@/domain/feedIds';
+import { shownBalance } from '@/test/balances';
 
 describe('matchTransferPairs (domain rules)', () => {
   const leg = (id: string, accountId: string, amountCents: number, date: string, extra: object = {}) => ({
@@ -131,9 +132,9 @@ describe('linkTransferPairs (application, per space)', () => {
     ] as const) {
       await repo.upsert('space', id, id, { name, kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
     }
-    await repo.upsert('account', 'priv', 'checking', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
-    await repo.upsert('account', 'priv', 'pot', { name: 'Pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0 });
-    await repo.upsert('account', 'fam', 'joint', { name: 'Joint', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', 'priv', 'checking', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
+    await repo.upsert('account', 'priv', 'pot', { name: 'Pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
+    await repo.upsert('account', 'fam', 'joint', { name: 'Joint', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
   });
 
   it('pairs typed legs within one space; never ACROSS spaces (funding covers that)', async () => {
@@ -254,9 +255,9 @@ describe('linkTransferPairs (application, per space)', () => {
       transferPeerId: 'out',
       needsReview: 0,
     });
-    expect((await db.accounts.get('pot'))?.balanceCents).toBe(10000);
+    expect((await shownBalance(db, 'pot'))).toBe(10000);
     expect(await mintMirrorForExistingLink(store, repo, { ...out }, 'pot', mirrorId!)).toBe(mirrorId);
-    expect((await db.accounts.get('pot'))?.balanceCents).toBe(10000);
+    expect((await shownBalance(db, 'pot'))).toBe(10000);
   });
 
   it('an ambiguous raw twin stays untouched', async () => {

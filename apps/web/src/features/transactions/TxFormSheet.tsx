@@ -29,7 +29,6 @@ import { localToday, useRecurrings } from '@/application/recurring';
 import { centsToInput, fmtCents, parseCents } from '@/lib/money';
 import { reportError } from '@/lib/report';
 import { loanOwedOf, wouldOverpayCents } from '@/application/loanBalance';
-import { moveStoredBalance, movesStoredBalance } from '@/application/storedBalance';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { Chip } from '@/ui/primitives';
 import { focusEntryMode, nextAmountEntry } from '@/lib/amountRegister';
@@ -66,27 +65,6 @@ const formFingerprint = (state: Record<string, unknown>): string =>
     state.adjustment, state.linkedAccountId, state.recurringId, state.cats, state.notes, state.eventId,
   ]);
 
-type BalanceAccount = { id: string; source: string };
-
-// manual accounts keep a live balance: every manual write adjusts the touched accounts; bank balances stay the bank's
-function manualBalanceDeltas(
-  accounts: readonly BalanceAccount[] | undefined,
-  tx: TransactionRow | undefined,
-  targetId: string,
-  signed: number,
-): Array<{ account: BalanceAccount; delta: number }> {
-  const deltas = new Map<string, number>();
-  if (tx) deltas.set(tx.accountId, -tx.amountCents);
-  deltas.set(targetId, (deltas.get(targetId) ?? 0) + signed);
-
-  const out: Array<{ account: BalanceAccount; delta: number }> = [];
-  for (const [id, delta] of deltas) {
-    const account = accounts?.find((a) => a.id === id);
-    if (account && movesStoredBalance(account) && delta !== 0) out.push({ account, delta });
-  }
-  return out;
-}
-
 /** an edited row's own amount is taken back out: it is replaced, so the balance it changes is the one without it */
 const balanceWithout = (account: { id: string; balanceCents?: number | null } | undefined, tx: TransactionRow | undefined): number =>
   (account?.balanceCents ?? 0) - (tx && tx.accountId === account?.id ? tx.amountCents : 0);
@@ -104,10 +82,6 @@ async function followCounterLeg(
     await data.repo.upsert('transaction', data.spaceId, row.id, { transferPeerId: (plan.sourceFields.transferPeerId ?? null) as never });
   }
   await plan.execute(data.repo);
-}
-
-async function applyManualBalanceDeltas(store: StorageBackend, repo: Repo, entries: ReturnType<typeof manualBalanceDeltas>): Promise<void> {
-  for (const { account, delta } of entries) await moveStoredBalance(store, repo, account.id, delta);
 }
 
 function CounterAdjustRows({
@@ -963,8 +937,6 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     const rowId = tx?.id ?? repo.newId();
     // Q8: a stamped row naming a counterparty is a movement: the category is forced from the special account's own side
     const forcedCat = ownStamp && (linkedAccountId || catId === UNCATEGORIZED_ID) ? stampMovementSub(ownStamp, signed) : undefined;
-    // archived accounts too: a row moved away from one gives it back what the row took
-    const balanceDeltas = manualBalanceDeltas(allAccounts, tx, effectiveAccount, signed);
     const prevLinked = tx?.linkedAccountId ?? undefined;
     const nextLinked = (adjustment ? null : linkedAccountId) ?? undefined; // mirrors manualTxFields' write
     // the form writes the raw row, not through writeTxTransform, so the mirror-mint lifecycle must ride here too
@@ -987,8 +959,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
         ...(extended ? { story: { notes, eventId: adjustment ? null : eventId } } : {}),
       });
       await repo.upsert('transaction', spaceId, rowId, { ...fields, ...entryFieldsFor(onBank, tx, canCount && countIn, bank?.apart) });
-      // after the row: an entry that could not be written moves no balance and is not told in the history
-      await applyManualBalanceDeltas(store, repo, balanceDeltas);
+      // after the row: an entry that could not be written is not told in the history
       void logActivity(store, repo, spaceId, tx ? 'txEdit' : 'txAdd', merchant.trim());
       // the parts of an entry taken apart add up to it: a corrected amount is shared out over them as they stood
       const resized = resizeSplits(tx?.splits, Math.abs(signed));
