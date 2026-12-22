@@ -6,7 +6,7 @@ import { reservationConflicts, subjectFamily } from '@/domain/planning';
 import type { Reservation } from '@/domain/planning';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import type { Cat } from '@/features/categories/useCategories';
-import { centsToInput, parseCents } from '@/lib/money';
+import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
 import { useSingleFlight } from '@/lib/useSingleFlight';
 import { Button } from '@/ui/Button';
 import { ColorPicker } from '@/ui/ColorPicker';
@@ -328,7 +328,7 @@ export function SubjectEditor({
           inputMode="decimal"
           value={draft.target}
           onChange={(e) => patch({ target: e.target.value })}
-          placeholder="0.00"
+          placeholder={amountPlaceholder(currency, '.')}
           className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && blocker === 'target')}`}
         />
         {/* the note keeps its room: when it went away the field jumped under the caret */}

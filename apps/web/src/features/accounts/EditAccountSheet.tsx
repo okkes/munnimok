@@ -13,7 +13,7 @@ import { ownsFeed } from '@/domain/accountCoverage';
 import { useReconnectReader } from '@/features/connectors/useReconnect';
 import { ReconnectNote } from './ReconnectNote';
 import { hasNoFixedPayment, isDebtTracked } from '@/domain/debts';
-import { centsToInput, parseCents, parseDecimal } from '@/lib/money';
+import { amountPlaceholder, centsToInput, parseCents, parseDecimal } from '@/lib/money';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import type { AccountRow, RecurringEvery } from '@/db/types';
 import { BrandIconPicker } from '@/features/recurring/BrandIconPicker';
@@ -390,7 +390,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                     min="0"
                     value={original}
                     onChange={(e) => setOriginal(e.target.value)}
-                    placeholder="0.00"
+                    placeholder={amountPlaceholder(account?.currency ?? 'EUR', '.')}
                     className="mt-1 h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
                   />
                 </label>
@@ -426,7 +426,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                       aria-invalid={unread.marked.payment}
                       value={payment}
                       onValue={setPayment}
-                      placeholder="0.00"
+                      placeholder={amountPlaceholder(account?.currency ?? 'EUR', '.')}
                       className={`mt-1 h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4${blockerRing(unread.marked.payment)}`}
                     />
                   </label>

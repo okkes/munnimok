@@ -10,7 +10,7 @@ import { canSkipPeriod, coverCandidates, offerTargetCents, paceOf, paceOffers, p
 import { useData } from '@/app/data';
 import { catName } from '@/features/categories/useCategories';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
-import { centsToInput, parseCents } from '@/lib/money';
+import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
 import { useSingleFlight } from '@/lib/useSingleFlight';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
@@ -87,7 +87,7 @@ function EventTotal({ view, model, ops, fmt, currency }: Readonly<{ view: Subjec
           data-testid="plan-event-total-input"
           inputMode="decimal"
           value={draft}
-          placeholder={estimate === null ? '0.00' : centsText(estimate, currency)}
+          placeholder={estimate === null ? amountPlaceholder(currency, '.') : centsText(estimate, currency)}
           onChange={(e) => setDraft(e.target.value)}
           className="h-11 min-w-0 flex-1 rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
         />

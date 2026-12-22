@@ -15,7 +15,7 @@ import { goalOverview, goalProgress, paceCentsPerPeriod, periodUnitKey, periodsL
 import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import type { GoalRow, SpaceRow } from '@/db/types';
-import { parseCents } from '@/lib/money';
+import { amountPlaceholder, parseCents } from '@/lib/money';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { useSingleFlight } from '@/lib/useSingleFlight';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -324,7 +324,7 @@ export function GoalDetailScreen() {
             data-testid="goalfund-amount"
             value={amount}
             onValue={setAmount}
-            placeholder="0.00"
+            placeholder={amountPlaceholder(currency, '.')}
             aria-invalid={attempted && fundBad}
             className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && fundBad)}`}
           />

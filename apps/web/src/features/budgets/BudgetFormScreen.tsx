@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { centsToInput, parseCents } from '@/lib/money';
+import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
 import { useQuery } from '@/db/useQuery';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { useLang } from '@/i18n';
@@ -270,7 +270,7 @@ export function BudgetFormScreen() {
             data-testid="budgetform-amount"
             value={amount}
             onValue={setAmount}
-            placeholder="0.00"
+            placeholder={amountPlaceholder(currency, '.')}
             className="h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-4"
           />
           <FormBlockerNote show={blockerField === 'amount'} text={blockerText} testId="budgetform-blocker" />
@@ -417,7 +417,7 @@ export function BudgetFormScreen() {
                   data-testid="budgetform-carrycap"
                   value={carryCap}
                   onValue={setCarryCap}
-                  placeholder="0.00"
+                  placeholder={amountPlaceholder(currency, '.')}
                   className="h-10 w-28 rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
                 />
               )}

@@ -1084,7 +1084,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
                 setAmount(next.text);
               }}
               inputMode="decimal"
-              placeholder={`${t('txform.amount')} (EUR)`}
+              placeholder={`${t('txform.amount')} (${formCurrency})`}
               aria-invalid={attempted && noAmount}
               className={`h-12 min-w-0 flex-1 rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && noAmount)}`}
             />

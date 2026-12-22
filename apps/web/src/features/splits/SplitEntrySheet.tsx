@@ -7,7 +7,7 @@ import { localToday } from '@/application/recurring';
 import type { SplitEntry, SplitEntryDraft, SplitMember, SplitShareMode, SplitsApi } from '@/application/splitsApi';
 import { CURRENCIES } from '@/domain/countries';
 import { downscaleImage } from '@/lib/image';
-import { centsToInput, fmtCents, parseCents, parsePct } from '@/lib/money';
+import { amountPlaceholder, centsToInput, fmtCents, parseCents, parsePct } from '@/lib/money';
 import { convertCents, ensureRates, readRatesCache } from '@/lib/rates';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote } from '@/ui/FormBlockerNote';
@@ -156,7 +156,7 @@ function SharesEditor({
               <input
                 data-testid={`splitentry-value-${member.userId}`}
                 inputMode="decimal"
-                placeholder={draft.mode === 'percent' ? '%' : '0,00'}
+                placeholder={draft.mode === 'percent' ? '%' : amountPlaceholder(currency, ',')}
                 value={draft.values[member.userId] ?? ''}
                 onChange={(e) => onChange({ values: { ...draft.values, [member.userId]: e.target.value } })}
                 className={SMALL_INPUT}
@@ -413,7 +413,7 @@ export function SplitEntrySheet({
         <div className="flex items-end gap-2">
           <label className="min-w-0 flex-1 text-[12px] text-ink-3">
             {draft.foreign ? t('splits.entry.counts', { currency }) : `${t('splits.entry.amount')} (${currency})`}
-            <input data-testid="split-entry-amount" inputMode="decimal" placeholder="0,00" value={draft.amount} onChange={(e) => patch({ amount: e.target.value })} className={`${INPUT} m-num mt-1`} />
+            <input data-testid="split-entry-amount" inputMode="decimal" placeholder={amountPlaceholder(currency, ',')} value={draft.amount} onChange={(e) => patch({ amount: e.target.value })} className={`${INPUT} m-num mt-1`} />
           </label>
           <label className="min-w-0 flex-1 text-[12px] text-ink-3">
             {t('splits.entry.date')}

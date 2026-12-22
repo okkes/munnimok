@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { centsToInput, evalAmountCents, parseDecimal, parsePct } from './money';
+import { amountPlaceholder, centsToInput, evalAmountCents, parseDecimal, parsePct } from './money';
 
 describe('evalAmountCents (little arithmetic in amount fields)', () => {
   it('evaluates + − * / with precedence and parentheses', () => {
@@ -210,6 +210,17 @@ describe('amounts in a currency without two decimals (ISO 4217 minor units)', ()
       expect(parseCents(centsToInput(cents, ',', currency), currency)).toBe(cents);
       expect(parseCents(centsToInput(cents, '.', currency), currency)).toBe(cents);
     }
+  });
+});
+
+describe('amountPlaceholder (the hint of an empty amount field)', () => {
+  it('shows zero with the currency decimals in the mark asked for', () => {
+    expect(amountPlaceholder('JPY', ',')).toBe('0');
+    expect(amountPlaceholder('JPY', '.')).toBe('0');
+    expect(amountPlaceholder('EUR', ',')).toBe('0,00');
+    expect(amountPlaceholder('EUR', '.')).toBe('0.00');
+    expect(amountPlaceholder('KWD', ',')).toBe('0,000');
+    expect(amountPlaceholder('KWD', '.')).toBe('0.000');
   });
 });
 

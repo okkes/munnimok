@@ -20,7 +20,7 @@ import type { ImageFocus } from '@/lib/imageFocus';
 import { ImageFocusFrame } from '@/ui/ImageFocusFrame';
 import { downscaleImage, ownPicture } from '@/lib/image';
 import { usePictureSource } from '@/ui/PictureSource';
-import { centsToInput, parseCents } from '@/lib/money';
+import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { inSpaceLens } from '@/lib/rates';
 import { HelpButton } from '@/features/help/HelpButton';
@@ -281,7 +281,7 @@ export function EventFormSheet({
             data-testid="eventform-budget"
             value={estimate}
             onValue={setEstimate}
-            placeholder="0.00"
+            placeholder={amountPlaceholder(currency, '.')}
             className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
           />
         </label>

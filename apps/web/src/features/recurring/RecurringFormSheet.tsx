@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { centsToInput, parseCents } from '@/lib/money';
+import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
 import { useNavigate } from '@tanstack/react-router';
 import { LOCALES, useLang, type TFunc } from '@/i18n';
 import { reportError } from '@/lib/report';
@@ -379,7 +379,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
               data-testid="recform-amount"
               value={form.amount}
               onValue={(typed) => setForm({ ...form, amount: typed })}
-              placeholder="0.00"
+              placeholder={amountPlaceholder(currency, '.')}
               aria-invalid={amountBad}
               className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(amountBad)}`}
             />

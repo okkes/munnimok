@@ -77,6 +77,9 @@ export function parsePct(input: string): number {
 export const centsToInput = (cents: number, mark: ',' | '.' = ',', currency?: string): string =>
   Number.isFinite(cents) ? fromMinor(cents, currency).replace('.', mark) : String(cents);
 
+/** the hint of an empty amount field, so it shows the decimals the currency takes: "0" yen, "0,00" euro, "0,000" dinar */
+export const amountPlaceholder = (currency: string, mark: ',' | '.'): string => centsToInput(0, mark, currency);
+
 /** n / d with d above zero: the sum is worked on whole digits, so 0,1 + 0,2 is 0,3 and no float rounds a half */
 interface Ratio {
   readonly n: bigint;

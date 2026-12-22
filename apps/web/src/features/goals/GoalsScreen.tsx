@@ -17,7 +17,7 @@ import { localToday } from '@/application/recurring';
 import { goalOverview, goalProgress, monthsLeft, paceCentsPerPeriod, periodUnitKey, poolAccounts } from '@/domain/goals';
 import type { GoalRow, SpaceRow } from '@/db/types';
 import type { SpaceAccount } from '@/db/joined';
-import { centsToInput, parseCents } from '@/lib/money';
+import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { HelpButton } from '@/features/help/HelpButton';
 import { IntroCard } from '@/features/help/IntroCard';
@@ -193,7 +193,7 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
           data-testid="goalform-target"
           value={target}
           onValue={setTarget}
-          placeholder="0.00"
+          placeholder={amountPlaceholder(currency, '.')}
           aria-invalid={attempted && amountMissing}
           className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && amountMissing)}`}
         />

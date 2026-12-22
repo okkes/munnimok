@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useLang } from '@/i18n';
 import { localToday } from '@/application/recurring';
 import type { ReceiptRow } from '@/db/types';
-import { centsToInput, parseCents } from '@/lib/money';
+import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
 import { Button } from '@/ui/Button';
 import { Field } from '@/ui/primitives';
 
@@ -50,7 +50,7 @@ export function ReceiptFacts({
             id="receipt-facts-amount"
             data-testid="receipt-facts-amount"
             inputMode="decimal"
-            placeholder="0,00"
+            placeholder={amountPlaceholder(currency, ',')}
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
             className={`${INPUT} m-num`}

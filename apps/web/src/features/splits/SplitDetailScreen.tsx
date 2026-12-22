@@ -9,7 +9,7 @@ import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import type { SplitRef } from '@/db/types';
 import { netPositions } from '@/domain/splitLedger';
 import { EVENT_PICTURES } from '@/features/events/EventsScreen';
-import { centsToInput, fmtCents, parseCents } from '@/lib/money';
+import { amountPlaceholder, centsToInput, fmtCents, parseCents } from '@/lib/money';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
@@ -287,7 +287,7 @@ function PaymentSheet({
         <input
           data-testid="split-payment-amount"
           inputMode="decimal"
-          placeholder="0,00"
+          placeholder={amountPlaceholder(detail.split.currency, ',')}
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
           className="m-num h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none"

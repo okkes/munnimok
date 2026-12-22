@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useLang } from '@/i18n';
 import type { PlanStart, PlanningModel, PlanningOps } from '@/application/planning';
 import { catName, useCategories } from '@/features/categories/useCategories';
-import { parseCents } from '@/lib/money';
+import { amountPlaceholder, parseCents } from '@/lib/money';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Row } from '@/ui/primitives';
@@ -66,7 +66,7 @@ export function StartPlanCard({ model, ops, currency }: Readonly<{ model: Planni
           inputMode="decimal"
           value={income}
           onChange={(e) => setIncome(e.target.value)}
-          placeholder="0.00"
+          placeholder={amountPlaceholder(currency, '.')}
           className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
         />
         <p className="mt-1 px-1 text-[11px] text-ink-4">{t('plan.start.incomeHint')}</p>

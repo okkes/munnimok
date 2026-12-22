@@ -14,7 +14,7 @@ import { logActivity } from '@/application/activity';
 import { isPristineLoan } from '@/application/loanBalance';
 import { openingDateOf } from '@/domain/manualBalance';
 import { CURRENCIES } from '@/domain/countries';
-import { centsToInput, evalAmountCents, parseCents, parseDecimal } from '@/lib/money';
+import { amountPlaceholder, centsToInput, evalAmountCents, parseCents, parseDecimal } from '@/lib/money';
 import type { AccountRow, AccountType, RecurringEvery } from '@/db/types';
 import { ACCOUNT_TYPES, isLiability, manualBalanceDate, statedBalance, typeDef } from './accountTypes';
 import { Button } from '@/ui/Button';
@@ -395,7 +395,7 @@ export function AddAccountChooser({
                         value={original}
                         onChange={(e) => setOriginal(e.target.value)}
                         onBlur={() => evalField(original, setOriginal)}
-                        placeholder="0.00"
+                        placeholder={amountPlaceholder(effectiveCurrency, '.')}
                         className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
                       />
                     </label>
@@ -431,7 +431,7 @@ export function AddAccountChooser({
                           value={payment}
                           onChange={(e) => setPayment(e.target.value)}
                           onBlur={() => evalField(payment, setPayment)}
-                          placeholder="0.00"
+                          placeholder={amountPlaceholder(effectiveCurrency, '.')}
                           className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
                         />
                       </label>

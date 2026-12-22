@@ -337,6 +337,7 @@ describe('TxFormSheet (demo identity)', () => {
       await screen.findByTestId('txform-save');
       const amount = screen.getByTestId('txform-amount') as HTMLInputElement;
       expect(amount.value, currency).toBe(shown);
+      expect(amount.placeholder).toBe(`Amount (${currency})`);
       fireEvent.focus(amount);
       fireEvent.change(amount, { target: { value: `${shown}5` } });
       expect(amount.value, currency).toBe(next);

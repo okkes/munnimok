@@ -10,7 +10,7 @@ import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import type { AssetClass, HoldingRow } from '@/db/types';
 import { apiFetch } from '@/lib/api';
-import { centsToInput, fmtSignedPct, parseCents } from '@/lib/money';
+import { amountPlaceholder, centsToInput, fmtSignedPct, parseCents } from '@/lib/money';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { MASK } from '@/features/privacy/sensitive';
 import { HelpButton } from '@/features/help/HelpButton';
@@ -212,7 +212,7 @@ export function HoldingFormSheet({
               data-testid="pf-manual-price"
               value={manualPrice}
               onValue={setManualPrice}
-              placeholder="0.00"
+              placeholder={amountPlaceholder(editing?.currency ?? currency, '.')}
               className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
             />
           </label>
