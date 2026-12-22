@@ -1,7 +1,9 @@
 using Connector.Kit.Errors;
+using Connector.Kit.Hosting;
 using Connector.Kit.Hosting.Data;
 using Connector.Kit.Hosting.Jobs;
 using Connector.Kit.Jobs;
+using Connector.Kit.Sessions;
 using Microsoft.Extensions.DependencyInjection;
 using Connector.Api.Tests.Infrastructure;
 
@@ -92,6 +94,66 @@ public sealed class QueueDepthTests(ShopApiFactory factory)
             Drain(factory);
         }
     }
+
+    // the queue's ceiling is everybody's: one person's backlog must leave room for another person's sign-in
+    [Fact]
+    public async Task One_person_past_their_share_is_refused_while_another_is_still_taken()
+    {
+        const string busy = "ses_share0busy0123456789abcdef012";
+        const string other = "ses_share0othr0123456789abcdef012";
+        Db.Write(factory, db =>
+        {
+            db.Sessions.Add(Session(busy, "sub-share-busy"));
+            db.Sessions.Add(Session(other, "sub-share-other"));
+            for (var i = 0; i < new ConnectorOptions().MaxQueuedJobsPerSubject; i++)
+            {
+                db.Jobs.Add(new JobRow
+                {
+                    Id = $"job_share{i:D28}",
+                    SessionId = busy,
+                    ProviderId = "mock-store-simple",
+                    Kind = JobKind.Fetch,
+                    State = JobState.Queued,
+                    Step = JobStep.Queued,
+                    ParamsJson = "{}",
+                    StepsDoneJson = "[]",
+                    ConfigJson = "{}",
+                    CreatedAt = DateTimeOffset.UtcNow,
+                    UpdatedAt = DateTimeOffset.UtcNow,
+                });
+            }
+        });
+
+        try
+        {
+            var refused = await Assert.ThrowsAsync<ConnectorException>(
+                () => WithQueueAsync(factory, q => q.EnqueueAsync(Job(JobKind.Fetch) with { SessionId = busy, Trigger = JobRow.UserTrigger }, CancellationToken.None)));
+            Assert.Equal(ErrorCode.RateLimited, refused.Code);
+
+            var queued = await WithQueueAsync(
+                factory, q => q.EnqueueAsync(Job(JobKind.Login) with { SessionId = other, Trigger = JobRow.UserTrigger }, CancellationToken.None));
+            Assert.Equal(JobState.Queued, queued.State);
+        }
+        finally
+        {
+            Db.Write(factory, db =>
+            {
+                db.Jobs.RemoveRange(db.Jobs.Where(j => j.SessionId == busy || j.SessionId == other));
+                db.Sessions.RemoveRange(db.Sessions.Where(x => x.Id == busy || x.Id == other));
+            });
+        }
+    }
+
+    private static SessionRow Session(string id, string subject) => new()
+    {
+        Id = id,
+        ProviderId = "mock-store-simple",
+        Subject = subject,
+        State = SessionState.Active,
+        ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
+        CreatedAt = DateTimeOffset.UtcNow,
+        UpdatedAt = DateTimeOffset.UtcNow,
+    };
 
     [Fact]
     public async Task An_ordinary_queue_still_takes_work()

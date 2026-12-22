@@ -77,8 +77,12 @@ public sealed class EfLeasedJobQueue(
     // counted, not reserved: a backstop against pile-up; rate_limited carries user_action wait
     private async Task RefuseIfSwampedAsync(NewJob job, CancellationToken ct)
     {
+        if (job.Kind == JobKind.Logout) return;
+
+        await RefuseIfPastShareAsync(job, ct);
+
         var cap = options.Value.MaxQueuedJobs;
-        if (cap <= 0 || job.Kind == JobKind.Logout) return;
+        if (cap <= 0) return;
 
         var waiting = await db.Jobs.CountAsync(j => j.State == JobState.Queued, ct);
         if (waiting < cap) return;
@@ -88,6 +92,27 @@ public sealed class EfLeasedJobQueue(
             $"{waiting} job(s) are already waiting, which is more than this fleet can drain. This was "
             + "refused rather than queued behind them, so nobody is left watching a spinner that is "
             + "really a waiting list");
+    }
+
+    // platform work (no trigger) meets only the whole queue's ceiling
+    private async Task RefuseIfPastShareAsync(NewJob job, CancellationToken ct)
+    {
+        var share = options.Value.MaxQueuedJobsPerSubject;
+        if (share <= 0 || job.Trigger is null) return;
+
+        var subject = await db.Sessions
+            .Where(s => s.Id == job.SessionId)
+            .Select(s => s.Subject)
+            .FirstOrDefaultAsync(ct);
+        if (subject is null) return;
+
+        var waiting = await db.Jobs.CountAsync(
+            j => j.State == JobState.Queued && db.Sessions.Any(s => s.Id == j.SessionId && s.Subject == subject), ct);
+        if (waiting < share) return;
+
+        throw new ConnectorException(
+            ErrorCode.RateLimited,
+            $"{waiting} job(s) of this person are already waiting; more would crowd out everybody else's");
     }
 
     public async Task<LeasedJob?> TryLeaseAsync(

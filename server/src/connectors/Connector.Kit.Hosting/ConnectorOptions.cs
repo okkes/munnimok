@@ -21,6 +21,10 @@ public sealed class ConnectorOptions
     /// 50 is generous for a two-agent fleet: a backstop, not a throttle; per-session concurrency is already one
     public int MaxQueuedJobs { get; set; } = 50;
 
+    /// one person's share of those, for work a person or their schedule asked for: well under the whole, so one person's
+    /// backlog leaves room for everybody else's sign-in
+    public int MaxQueuedJobsPerSubject { get; set; } = 20;
+
     /// largest decoded failed-run screenshot (#441 L1); a larger picture is dropped and its digest kept
     public int MaxArtifactBytes { get; set; } = 1_048_576;
 
