@@ -26,6 +26,7 @@ export interface RepoOptions {
   derive?: boolean;
 }
 
+
 const DERIVED_NS = '0b7c9d2e-6a41-4f6e-9c3b-2e8f5a7d1c64';
 /** below every stamp a device writes: a field nobody wrote yet is replaced from here */
 const FLOOR_STAMP = encodeHlc({ wallMs: 0, counter: 0, deviceId: 'derived' });
@@ -107,9 +108,26 @@ export class Repo {
   }
 
   // writes inside fn are one burst: live queries hold their re-run until it ends, so a confirm's several writes
-  // reach screens as ONE update; each write still commits on its own
+  // reach screens as ONE update; each write still commits on its own (`atomic` is the one that stands or falls whole)
   batch<T>(fn: () => Promise<T>): Promise<T> {
     return this.store.burst ? this.store.burst(fn) : fn();
+  }
+
+  /**
+   * A set of writes that stands or falls together: everything `fn` writes through the Repo it is handed commits in
+   * one storage transaction, queued ops included, and a throw leaves none of it. Read through `tx.store` to see the
+   * set's own writes. Inside `fn`: no network and no timers (IndexedDB ends a transaction left idle), and never a write
+   * through the Repo outside: on a phone that one waits for this set to end, so awaiting it would wait for ever.
+   */
+  async atomic<T>(fn: (tx: Repo) => Promise<T>): Promise<T> {
+    const written = new Set<EntityName>();
+    let result!: T;
+    await this.store.transact([...ENTITY_NAMES, 'outbox', 'meta'], async (store) => {
+      const inner = new Repo(store, this.clock, { ...this.options, onWrite: (entities) => entities.forEach((entity) => written.add(entity)) });
+      result = await fn(inner);
+    });
+    if (written.size > 0) this.options.onWrite?.([...written]);
+    return result;
   }
 
   async upsert<E extends EntityName>(
@@ -136,8 +154,8 @@ export class Repo {
     const admitted = writes.filter((w) => this.admits(w.spaceId));
     if (admitted.length === 0) return;
     const ops = admitted.map((w) => this.opFor(entity, w.spaceId, w.entityId, w.fields, false));
-    await this.store.transact([entity, 'outbox'], async () => {
-      for (const op of ops) await this.mergeLocal(op, false);
+    await this.store.transact([entity, 'outbox'], async (tx) => {
+      for (const op of ops) await this.mergeLocal(tx, op, false);
     });
     this.options.onWrite?.([entity]);
   }
@@ -153,8 +171,8 @@ export class Repo {
     if (writes.length === 0 || !this.admits(spaceId)) return 0;
     const ops = writes.map((w) => ({ ...this.opFor(w.entity, spaceId, w.entityId, w.fields, w.deleted === true, w.hlc), ...(w.opId ? { opId: w.opId } : {}) }));
     let changed = 0;
-    await this.store.transact([...new Set(writes.map((w) => w.entity)), 'outbox'], async () => {
-      for (const op of ops) if (await this.mergeLocal(op, op.deleted === true)) changed += 1;
+    await this.store.transact([...new Set(writes.map((w) => w.entity)), 'outbox'], async (tx) => {
+      for (const op of ops) if (await this.mergeLocal(tx, op, op.deleted === true)) changed += 1;
     });
     if (changed > 0) this.options.onWrite?.([...new Set(writes.map((w) => w.entity))]);
     return changed;
@@ -181,15 +199,15 @@ export class Repo {
   ): Promise<void> {
     if (!this.admits(spaceId)) return;
     let changed = true;
-    await this.store.transact([entity, 'outbox'], async () => {
-      const op = this.options.derive ? await this.derivedOp(entity, spaceId, entityId, fields, deleted) : this.opFor(entity, spaceId, entityId, fields, deleted);
-      changed = await this.mergeLocal(op, deleted);
+    await this.store.transact([entity, 'outbox'], async (tx) => {
+      const op = this.options.derive ? await this.derivedOp(tx, entity, spaceId, entityId, fields, deleted) : this.opFor(entity, spaceId, entityId, fields, deleted);
+      changed = await this.mergeLocal(tx, op, deleted);
     });
     if (changed) this.options.onWrite?.([entity]);
   }
 
-  private async derivedOp(entity: EntityName, spaceId: string, entityId: string, fields: Record<string, unknown>, deleted: boolean): Promise<OutboxRow> {
-    const local = (await this.store.get(entity, entityId)) as SyncEnvelope | undefined;
+  private async derivedOp(store: StorageBackend, entity: EntityName, spaceId: string, entityId: string, fields: Record<string, unknown>, deleted: boolean): Promise<OutboxRow> {
+    const local = (await store.get(entity, entityId)) as SyncEnvelope | undefined;
     const hlc = derivedStamp(local?.fieldVersions, fields, deleted);
     // no room left behind that stamp: a refused op would hold up everything queued after it, so it is written as the
     // ordinary edit it then is
@@ -197,8 +215,8 @@ export class Repo {
     return { ...this.opFor(entity, spaceId, entityId, fields, deleted, hlc), opId: derivedOpId(spaceId, entity, entityId, hlc) };
   }
 
-  private async mergeLocal(op: OutboxRow, deleted: boolean): Promise<boolean> {
-    const local = ((await this.store.get(op.entity, op.entityId)) ?? null) as
+  private async mergeLocal(store: StorageBackend, op: OutboxRow, deleted: boolean): Promise<boolean> {
+    const local = ((await store.get(op.entity, op.entityId)) ?? null) as
       | (Record<string, unknown> & SyncEnvelope)
       | null;
     const { row, changed } = applyOp(local, op);
@@ -212,8 +230,8 @@ export class Repo {
       reportError('invariant', violation);
       throw violation;
     }
-    await this.store.put(op.entity, merged);
-    if (this.options.trackOutbox) await this.store.outboxAdd(op);
+    await store.put(op.entity, merged);
+    if (this.options.trackOutbox) await store.outboxAdd(op);
     return true;
   }
 
@@ -230,17 +248,17 @@ export class Repo {
     if (skipped.length > 0) await noteSkippedKinds(this.store, skipped);
     if (ops.length === 0) return;
     const entities = [...new Set(ops.map((op) => op.entity as EntityName))];
-    await this.store.transact(entities, async () => {
+    await this.store.transact(entities, async (tx) => {
       // one read and one write per KIND of row: every store call is a trip into native code on a phone (#594)
-      for (const entity of entities) await this.mergeInto(entity, ops.filter((op) => op.entity === entity));
+      for (const entity of entities) await this.mergeInto(tx, entity, ops.filter((op) => op.entity === entity));
     });
     for (const op of ops) this.clock.observe(op.hlc);
   }
 
-  private async mergeInto(entity: EntityName, ops: Op[]): Promise<void> {
+  private async mergeInto(store: StorageBackend, entity: EntityName, ops: Op[]): Promise<void> {
     type Row = Record<string, unknown> & SyncEnvelope & { id: string };
     const ids = [...new Set(ops.map((op) => op.entityId))];
-    const rows = new Map(((await this.store.getMany(entity, ids)) as unknown as Row[]).map((row) => [row.id, row]));
+    const rows = new Map(((await store.getMany(entity, ids)) as unknown as Row[]).map((row) => [row.id, row]));
     const written = new Set<string>();
     for (const op of ops) {
       const { row, changed } = applyOp(rows.get(op.entityId) ?? null, op);
@@ -248,6 +266,6 @@ export class Repo {
       rows.set(op.entityId, { ...row, id: op.entityId, spaceId: op.spaceId });
       written.add(op.entityId);
     }
-    await this.store.putMany(entity, [...written].map((id) => rows.get(id) as Row));
+    await store.putMany(entity, [...written].map((id) => rows.get(id) as Row));
   }
 }

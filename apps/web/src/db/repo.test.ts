@@ -122,6 +122,32 @@ describe('Repo', () => {
     expect(await db.outbox.count()).toBe(0);
   });
 
+  it('atomic: screens hear of the set once, after it landed, and never of one that failed', async () => {
+    const heard: string[][] = [];
+    const repo = new Repo(new DexieBackend(db), new HlcClock('devA', undefined, () => ++wallMs), {
+      trackOutbox: true,
+      onWrite: (entities) => heard.push([...entities].sort((a, b) => a.localeCompare(b))),
+    });
+    await repo.atomic(async (tx) => {
+      await tx.upsert('account', 's1', 'a1', { name: 'Cash' });
+      await tx.upsert('category', 's1', 'c1', { name: 'Padel', icon: 'tennis', color: '#123', txType: 'expense', sortOrder: 1, builtin: 0 });
+      await tx.upsert('account', 's1', 'a2', { name: 'Savings' });
+      expect(heard).toEqual([]);
+    });
+    expect(heard).toEqual([['account', 'category']]);
+    expect(await db.outbox.count()).toBe(3);
+
+    await expect(
+      repo.atomic(async (tx) => {
+        await tx.remove('account', 's1', 'a1');
+        throw new Error('cut short');
+      }),
+    ).rejects.toThrow('cut short');
+    expect(heard).toHaveLength(1);
+    expect((await db.accounts.get('a1'))?.deleted).toBe(0);
+    expect(await db.outbox.count()).toBe(3);
+  });
+
   it('upsertMany lands many rows in one transaction, each merged and queued like an upsert', async () => {
     const store = new DexieBackend(db);
     let transactions = 0;

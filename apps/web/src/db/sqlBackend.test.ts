@@ -151,10 +151,10 @@ describe('SqlStorageBackend parity with DexieBackend', () => {
       await store.outboxDelete(ops.map((o) => o.opId));
       expect((await store.outboxAll()).length, name).toBe(0);
 
-      await store.transact(['category', 'space', 'meta'], async () => {
-        await store.deleteBySpace('category', SPACE);
-        await store.deleteRow('space', SPACE);
-        await store.metaDelete('cursor');
+      await store.transact(['category', 'space', 'meta'], async (tx) => {
+        await tx.deleteBySpace('category', SPACE);
+        await tx.deleteRow('space', SPACE);
+        await tx.metaDelete('cursor');
       });
       expect(await store.get('space', SPACE), name).toBeUndefined();
       expect((await store.bySpace('category', SPACE)).length, name).toBe(0);
@@ -226,12 +226,41 @@ describe('SqlStorageBackend parity with DexieBackend', () => {
   it('a failed transaction leaves nothing behind (atomicity)', async () => {
     for (const { name, store } of await bothBackends()) {
       await expect(
-        store.transact(['event', 'outbox'], async () => {
-          await store.put('event', { id: 'e1', spaceId: SPACE, name: 'Trip' });
+        store.transact(['event', 'outbox'], async (tx) => {
+          await tx.put('event', { id: 'e1', spaceId: SPACE, name: 'Trip' });
           throw new Error('boom');
         }),
       ).rejects.toThrow('boom');
       expect(await store.get('event', 'e1'), name).toBeUndefined();
+    }
+  });
+
+  it('an atomic set of Repo writes lands whole with its queued changes, or not at all', async () => {
+    for (const { name, store, repo } of await bothBackends()) {
+      const total = await repo.atomic(async (tx) => {
+        await tx.upsert('event', SPACE, 'e1', { name: 'Trip' });
+        await tx.upsert('event', SPACE, 'e2', { name: 'Fair' });
+        return (await tx.store.bySpace('event', SPACE)).length;
+      });
+      expect(total, name).toBe(2);
+      expect((await store.outboxAll()).length, name).toBe(2);
+
+      await expect(
+        repo.atomic(async (tx) => {
+          await tx.upsert('event', SPACE, 'e3', { name: 'Camp' });
+          await tx.remove('event', SPACE, 'e1');
+          await tx.atomic((nested) => nested.derived().upsert('event', SPACE, 'e2', { name: 'Market' }));
+          expect((await tx.store.get('event', 'e3'))?.name, name).toBe('Camp');
+          throw new Error('cut short');
+        }),
+      ).rejects.toThrow('cut short');
+      expect(await store.get('event', 'e3'), name).toBeUndefined();
+      expect((await store.get('event', 'e1'))?.deleted, name).toBe(0);
+      expect((await store.get('event', 'e2'))?.name, name).toBe('Fair');
+      expect((await store.outboxAll()).length, name).toBe(2);
+
+      await repo.upsert('event', SPACE, 'e4', { name: 'Walk' });
+      expect((await store.outboxAll()).length, name).toBe(3);
     }
   });
 });
@@ -316,8 +345,8 @@ describe('SqlStorageBackend live queries', () => {
     await untilSeen(seen, 0);
     await sleep(LIVE_QUERY_QUIET_MS * 2);
     await expect(
-      store.transact(['event'], async () => {
-        await store.put('event', { id: 'e1', spaceId: SPACE, name: 'Trip' });
+      store.transact(['event'], async (tx) => {
+        await tx.put('event', { id: 'e1', spaceId: SPACE, name: 'Trip' });
         throw new Error('boom');
       }),
     ).rejects.toThrow('boom');
@@ -337,8 +366,8 @@ describe('transaction serialization (SQLCipher regression)', () => {
     // a manual tx + its balance delta fired without awaiting: BEGIN inside BEGIN on SQLCipher
     const backend = (await bothBackends())[1].store;
     const writes = Array.from({ length: 6 }, (_, i) =>
-      backend.transact(['account'], async () => {
-        await backend.put('account', { id: `acc-${i}`, spaceId: 's1', name: `A${i}`, deleted: 0, fieldVersions: {} } as never);
+      backend.transact(['account'], async (tx) => {
+        await tx.put('account', { id: `acc-${i}`, spaceId: 's1', name: `A${i}`, deleted: 0, fieldVersions: {} } as never);
       }),
     );
     await Promise.all(writes);
@@ -353,10 +382,33 @@ describe('transaction serialization (SQLCipher regression)', () => {
         throw new Error('boom');
       }),
     ).rejects.toThrow('boom');
-    await backend.transact(['account'], async () => {
-      await backend.put('account', { id: 'after', spaceId: 's1', name: 'After', deleted: 0, fieldVersions: {} } as never);
+    await backend.transact(['account'], async (tx) => {
+      await tx.put('account', { id: 'after', spaceId: 's1', name: 'After', deleted: 0, fieldVersions: {} } as never);
     });
     expect((await backend.bySpace('account', 's1')).map((r) => r.id)).toContain('after');
+  });
+
+  it('a write made while a transaction is open waits for it, and stays when that one fails', async () => {
+    const backend = (await bothBackends())[1].store;
+    const account = (id: string) => ({ id, spaceId: 's1', name: id, deleted: 0, fieldVersions: {} }) as never;
+    let entered!: () => void;
+    let release!: () => void;
+    const inside = new Promise<void>((resolve) => (entered = resolve));
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const failing = backend.transact(['account'], async (tx) => {
+      await tx.put('account', account('inside'));
+      entered();
+      await gate;
+      throw new Error('boom');
+    });
+    await inside;
+    const first = backend.put('account', account('first'));
+    const second = backend.deleteRow('account', 'first');
+    const third = backend.put('account', account('third'));
+    release();
+    await expect(failing).rejects.toThrow('boom');
+    await Promise.all([first, second, third]);
+    expect((await backend.bySpace('account', 's1')).map((r) => r.id)).toEqual(['third']);
   });
 });
 

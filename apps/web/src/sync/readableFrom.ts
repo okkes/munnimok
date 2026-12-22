@@ -62,17 +62,17 @@ async function followOne(store: StorageBackend, spaceId: string, { was, now, fir
 }
 
 async function fetchAgain(store: StorageBackend, spaceId: string): Promise<void> {
-  await store.transact(['meta'], async () => {
-    await store.metaDelete(cursorKey(spaceId));
-    await store.metaDelete(snapshotKey(spaceId));
+  await store.transact(['meta'], async (tx) => {
+    await tx.metaDelete(cursorKey(spaceId));
+    await tx.metaDelete(snapshotKey(spaceId));
   });
 }
 
 async function dropBefore(store: StorageBackend, spaceId: string, date: string): Promise<number> {
   const older = (await store.bySpace('transaction', spaceId)).filter((t) => !!t.date && t.date < date);
   if (older.length === 0) return 0;
-  await store.transact(['transaction'], async () => {
-    for (const row of older) await store.deleteRow('transaction', row.id);
+  await store.transact(['transaction'], async (tx) => {
+    for (const row of older) await tx.deleteRow('transaction', row.id);
   });
   return older.length;
 }

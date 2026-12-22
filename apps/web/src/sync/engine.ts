@@ -538,21 +538,21 @@ export class SyncEngine {
     const space = await this.store.get('space', spaceId);
     // a feed has no space row: the notice names the account another member shares through it
     const accountName = space ? undefined : (await this.store.bySpace('account', spaceId)).find((a) => a.deleted === 0)?.name;
-    await this.store.transact([...entitiesOf(rows), 'outbox', 'meta'], async () => {
+    await this.store.transact([...entitiesOf(rows), 'outbox', 'meta'], async (tx) => {
       for (const key of rows) {
         const [entity, entityId] = splitRowKey(key);
-        const row = (await this.store.get(entity, entityId)) as (Record<string, unknown> & SyncEnvelope & { id: string }) | undefined;
-        if (row) await this.store.put(entity, unstampWrites(row, own));
+        const row = (await tx.get(entity, entityId)) as (Record<string, unknown> & SyncEnvelope & { id: string }) | undefined;
+        if (row) await tx.put(entity, unstampWrites(row, own));
       }
-      await this.store.outboxDelete(queued.map((o) => o.opId));
-      await this.store.metaDelete(parkedKey(spaceId));
-      await this.store.metaDelete(cursorKey(spaceId));
+      await tx.outboxDelete(queued.map((o) => o.opId));
+      await tx.metaDelete(parkedKey(spaceId));
+      await tx.metaDelete(cursorKey(spaceId));
       // a snapshot cut short would go on at the page it stopped: the rows before it would keep their unstamped fields
-      await this.store.metaDelete(snapshotKey(spaceId));
-      await this.store.metaPut(undoKey(spaceId), [...new Set([...pending, ...rows])]);
+      await tx.metaDelete(snapshotKey(spaceId));
+      await tx.metaPut(undoKey(spaceId), [...new Set([...pending, ...rows])]);
       // counted by row: one change of the person is several ops, and the app's own passes queued ops too
       if (rows.length > 0) {
-        await noteUnsavedUndone(this.store, { spaceId, spaceName: space?.name ?? '', ...(accountName ? { accountName } : {}), count: rows.length });
+        await noteUnsavedUndone(tx, { spaceId, spaceName: space?.name ?? '', ...(accountName ? { accountName } : {}), count: rows.length });
       }
     });
     return true;
@@ -562,16 +562,16 @@ export class SyncEngine {
   private async settleUndo(spaceId: string): Promise<void> {
     const rows = (await this.store.metaGet(undoKey(spaceId)))?.value as string[] | undefined;
     if (!rows) return;
-    await this.store.transact([...entitiesOf(rows), 'meta'], async () => {
+    await this.store.transact([...entitiesOf(rows), 'meta'], async (tx) => {
       for (const key of rows) {
         const [entity, entityId] = splitRowKey(key);
-        const row = (await this.store.get(entity, entityId)) as (Record<string, unknown> & SyncEnvelope & { id: string }) | undefined;
+        const row = (await tx.get(entity, entityId)) as (Record<string, unknown> & SyncEnvelope & { id: string }) | undefined;
         if (!row) continue;
         const kept = dropUnstamped(row);
-        if (kept) await this.store.put(entity, kept);
-        else await this.store.deleteRow(entity, entityId);
+        if (kept) await tx.put(entity, kept);
+        else await tx.deleteRow(entity, entityId);
       }
-      await this.store.metaDelete(undoKey(spaceId));
+      await tx.metaDelete(undoKey(spaceId));
     });
   }
 
