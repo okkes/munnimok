@@ -1,4 +1,5 @@
 import { titleLikeness } from './entryMatch';
+import { daysApart } from './rowMatch';
 import { parseCents } from '@/lib/money';
 import type { ReceiptItem, ReceiptPayment, TxView } from '@/db/types';
 
@@ -49,8 +50,6 @@ export type AccountTailOf = (tx: TxView) => string | undefined;
 
 /** cents of one currency in another at a given day's rate; null when no rate is known */
 export type ConvertOnDay = (cents: number, from: string, to: string, date: string) => number | null;
-
-const dayDiff = (a: string, b: string): number => Math.abs(Math.round((Date.parse(a) - Date.parse(b)) / 86_400_000));
 
 const AMOUNT_SLACK_CENTS = 2;
 /** days between a receipt and the payment the matcher proposes it for */
@@ -165,7 +164,7 @@ function candidatesBy(receipt: MatchableReceipt, txs: readonly TxView[], askIn: 
         tx.deleted === 0 &&
         tx.txType === 'expense' &&
         within(askIn(tx.currency), -tx.amountCents) &&
-        dayDiff(tx.date, receipt.date) <= MATCH_DAYS,
+        daysApart(tx.date, receipt.date) <= MATCH_DAYS,
     )
     .sort((a, b) => scoreOf(receipt, b, askIn) - scoreOf(receipt, a, askIn));
   return applyPaymentFilter(receipt, base, tailOf);
@@ -261,7 +260,7 @@ export const receiptFit = (
   const cost = Math.abs(tx.amountCents);
   return {
     gapCents: ask ? Math.abs(ask.cents - cost) : UNKNOWN_GAP,
-    days: dayDiff(tx.date, receipt.date),
+    days: daysApart(tx.date, receipt.date),
     party: receiptParty(receipt, tx),
     fits: settles(ask, cost),
     converted: !!ask?.converted,
@@ -284,7 +283,7 @@ const isExact = (ask: ReceiptAsk | null, tx: TxView): boolean => !!ask && !ask.c
 function scoreOf(receipt: MatchableReceipt, tx: TxView, askIn: AskIn): number {
   const merchant = merchantHit(receipt, tx) ? 2 : 0;
   const exact = isExact(askIn(tx.currency), tx) ? 1 : 0;
-  return merchant + exact + (2 - dayDiff(tx.date, receipt.date)) * 0.1;
+  return merchant + exact + (2 - daysApart(tx.date, receipt.date)) * 0.1;
 }
 
 // auto-attach only a rung-1 SINGLE (exact amount, date within 2 days, merchant fingerprint); the rest stays for a manual
