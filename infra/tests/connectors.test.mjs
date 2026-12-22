@@ -58,6 +58,7 @@ test('an environment that runs connectors gets the control plane beside its api:
     assert.equal(e.Connector__Auth__Authority, `https://munni-staging-nas-logto.${DOMAIN}/oidc`);
     assert.equal(e.Connector__Auth__Audience, `https://munni-staging-nas-connector.${DOMAIN}`);
     assert.equal(e.Connector__Auth__MetadataAddress, undefined, 'a nas control plane fetches the https authority itself');
+    assert.equal(e.Connector__Auth__RequiredScope, CONNECTOR_SCOPE, 'a token for the audience alone opens nothing: every route asks for the scope only the api is granted');
     assert.equal(e.Connector__Bundle__CurrentKid, 'k1');
     assert.equal(e.Connector__Bundle__Keys__k1, '${CONNECTOR_SEAL_KEY_K1}');
     assert.equal(e.Connector__EnrollmentHmacKey, '${CONNECTOR_ENROLLMENT_HMAC}');

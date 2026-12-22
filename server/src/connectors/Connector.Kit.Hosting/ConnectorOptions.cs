@@ -74,6 +74,14 @@ public sealed class ConnectorOptions
     public bool IsFleet(string? subject) =>
         subject is not null && EffectiveFleetSubjects.Contains(subject, StringComparer.Ordinal);
 
+    /// a subject that is nobody's: the fleet's, a free slot's. An agent enrolled for one is offered everybody's sign-ins,
+    /// so its code comes from the operator's configuration at start-up and no caller of the API may name it
+    public bool IsReserved(string? subject) =>
+        IsFleet(subject)
+        || string.Equals(subject, FleetSubject, StringComparison.Ordinal)
+        || string.Equals(subject, DevFleetSubject, StringComparison.Ordinal)
+        || string.Equals(subject, PrivateSlotSubject, StringComparison.Ordinal);
+
     public bool IsProduction => Mode == ConnectorMode.Production;
 }
 

@@ -64,6 +64,38 @@ public sealed class FleetEnrollmentTests(ShopApiFactory factory)
         Assert.Single(outcomes, redeemed => redeemed);
     }
 
+    // an agent of the fleet is offered everybody's sign-ins: its code comes from the operator's configuration alone
+    [Theory]
+    [InlineData(ConnectorOptions.FleetSubject)]
+    [InlineData(ConnectorOptions.DevFleetSubject)]
+    [InlineData(ConnectorOptions.PrivateSlotSubject)]
+    public async Task No_caller_mints_a_code_for_or_acts_as_a_subject_that_is_nobodys(string reserved)
+    {
+        using var caller = factory.CreateAuthorizedClient();
+        using var minted = await caller.SendAsync(Wire.Post("/v1/agents/enrollment", new { subject = reserved, name = "mine" }));
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, minted.StatusCode);
+
+        using var asReserved = factory.CreateAuthorizedClient().ActAs(reserved);
+        using var listed = await asReserved.GetAsync("/v1/agents");
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, listed.StatusCode);
+
+        var person = Flows.NewSubject("enrols");
+        using var own = await caller.SendAsync(Wire.Post("/v1/agents/enrollment", new { subject = person, name = "mine" }));
+        Assert.Equal(System.Net.HttpStatusCode.OK, own.StatusCode);
+    }
+
+    [Fact]
+    public void A_reserved_subject_is_the_fleets_a_free_slots_and_every_listed_one()
+    {
+        var options = new ConnectorOptions { FleetSubjects = ["ops"] };
+        Assert.True(options.IsReserved(ConnectorOptions.FleetSubject));
+        Assert.True(options.IsReserved(ConnectorOptions.DevFleetSubject));
+        Assert.True(options.IsReserved(ConnectorOptions.PrivateSlotSubject));
+        Assert.True(options.IsReserved("ops"));
+        Assert.False(options.IsReserved("u_3f9a"));
+        Assert.False(options.IsReserved(null));
+    }
+
     [Fact]
     public void The_fleet_codes_subject_is_the_fleet_without_being_listed()
     {

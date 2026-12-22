@@ -5,6 +5,7 @@ using Connector.Kit.Hosting.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Connector.Kit.Hosting.Endpoints;
 
@@ -81,9 +82,16 @@ public static class RequestContext
         ArgumentNullException.ThrowIfNull(http);
 
         var subject = http.Request.Headers[SubjectHeader].ToString().Trim();
-        return subject.Length == 0
-            ? throw ConnectorException.InvalidRequest($"{SubjectHeader} is required")
-            : subject;
+        if (subject.Length == 0) throw ConnectorException.InvalidRequest($"{SubjectHeader} is required");
+        RefuseReserved(http, subject);
+        return subject;
+    }
+
+    /// the fleet and a free slot are nobody: a caller naming one would list, enroll or end the machines that serve everybody
+    private static void RefuseReserved(HttpContext http, string subject)
+    {
+        var options = http.RequestServices.GetRequiredService<IOptions<ConnectorOptions>>().Value;
+        if (options.IsReserved(subject)) throw ConnectorException.InvalidRequest($"{SubjectHeader} names no person");
     }
 
     /// a body that names the subject may also carry the header; they must agree or the call is refused
@@ -96,6 +104,8 @@ public static class RequestContext
         {
             throw ConnectorException.InvalidRequest($"{SubjectHeader} does not name the subject in the body");
         }
+
+        RefuseReserved(http, bodySubject);
     }
 
     /// absent means a person: the historical default, never throttled by a provider's sync interval

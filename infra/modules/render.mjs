@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadStack, platformEnvStacks, stackServices } from './stack.mjs';
+import { CONNECTOR_SCOPE } from './logto.mjs';
 
 /** the docker network a platform's environment stacks share with its shared stack */
 export const sharedNet = (platform) => `munni-${platform}-shared-net`;
@@ -714,6 +715,8 @@ function connectorService(s) {
       Connector__Auth__MetadataAddress: http://logto:${s.ports.logto}/oidc/.well-known/openid-configuration
       Connector__Auth__RequireHttpsMetadata: "false"` : ''}
       Connector__Auth__Audience: ${s.urls.connector}
+      # the sign-in service hands a token for this audience to whoever asks for one: only the api's carries the scope
+      Connector__Auth__RequiredScope: ${CONNECTOR_SCOPE}
       Connector__Bundle__CurrentKid: k1
       Connector__Bundle__Keys__k1: \${CONNECTOR_SEAL_KEY_K1}
       Connector__EnrollmentHmacKey: \${CONNECTOR_ENROLLMENT_HMAC}
