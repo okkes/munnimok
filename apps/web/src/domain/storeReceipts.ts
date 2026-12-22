@@ -19,10 +19,12 @@ let catalogStorePatterns: Partial<Record<string, RegExp>> = {};
 
 export function setCatalogStorePatterns(rules: readonly { id: string; patterns: string[] }[]): void {
   const next: Partial<Record<string, RegExp>> = {};
-  for (const rule of rules) {
-    const parts = rule.patterns.map((p) => p.trim()).filter(Boolean);
-    if (parts.length === 0) continue;
+  // the document is whatever the operator published: a rule in another shape is skipped, it never stops the app's start
+  const listed: typeof rules = Array.isArray(rules) ? rules : [];
+  for (const rule of listed) {
     try {
+      const parts = rule.patterns.map((p) => p.trim()).filter(Boolean);
+      if (parts.length === 0) continue;
       next[rule.id] = new RegExp(parts.join('|'), 'i');
     } catch {
       // a broken operator pattern must never break matching

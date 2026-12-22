@@ -274,3 +274,13 @@ describe('OCR text parsing', () => {
     expect(parseReceiptText('welkom bij albert heijn\nfijne dag')).toEqual([]);
   });
 });
+
+describe('a published catalogue in a shape the app does not expect', () => {
+  it('is skipped rule by rule: the start of the app and the matching of receipts go on', () => {
+    const odd = [{ id: 'no-patterns' }, null, { id: 'not-text', patterns: [7, null] }, { id: 'bad', patterns: ['(('] }, { id: 'good', patterns: [' corner shop '] }];
+    expect(() => setCatalogStorePatterns(odd as never)).not.toThrow();
+    expect(() => setCatalogStorePatterns({ stores: 'none' } as never)).not.toThrow();
+    setCatalogStorePatterns([]);
+  });
+});
+
