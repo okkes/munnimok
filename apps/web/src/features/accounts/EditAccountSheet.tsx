@@ -35,10 +35,11 @@ const unreadable = (text: string, read: (text: string) => number | null): boolea
 
 /** the fields whose text reads as no number (a save past one would clear what is stored), and the ones to mark once
  *  a save was tried */
-function unreadFields(form: { manual: boolean; liability: boolean; whenever: boolean; attempted: boolean; balance: string; apr: string; payment: string }) {
-  const balance = form.manual && unreadable(form.balance, parseCents);
+function unreadFields(form: { manual: boolean; liability: boolean; whenever: boolean; attempted: boolean; balance: string; apr: string; payment: string; currency: string }) {
+  const readAmount = (text: string) => parseCents(text, form.currency);
+  const balance = form.manual && unreadable(form.balance, readAmount);
   const apr = form.liability && unreadable(form.apr, parseDecimal);
-  const payment = form.liability && !form.whenever && unreadable(form.payment, parseCents);
+  const payment = form.liability && !form.whenever && unreadable(form.payment, readAmount);
   const any = balance || apr || payment;
   const marked = (bad: boolean) => form.attempted && bad;
   return { any, marked: { balance: marked(balance), apr: marked(apr), payment: marked(payment), any: marked(any) } };
@@ -48,8 +49,8 @@ function unreadFields(form: { manual: boolean; liability: boolean; whenever: boo
 const orClear = <T,>(value: T | undefined): T | null => value ?? null;
 
 /** what the form says about paying: "whenever" is a payment of 0 with no rhythm (hasNoFixedPayment reads it) */
-function paymentPlanChanges(plan: { whenever: boolean; payment: string; every: RecurringEvery; everyN: number; day: string }): Partial<AccountRow> {
-  const paymentCents = parseCents(plan.payment);
+function paymentPlanChanges(plan: { whenever: boolean; payment: string; every: RecurringEvery; everyN: number; day: string; currency: string }): Partial<AccountRow> {
+  const paymentCents = parseCents(plan.payment, plan.currency);
   const hasPayment = !plan.whenever && !!paymentCents && paymentCents > 0;
   const amount = orClear(hasPayment ? paymentCents : undefined);
   return {
@@ -63,7 +64,7 @@ function paymentPlanChanges(plan: { whenever: boolean; payment: string; every: R
 
 /** #269: the signed cents the adjustment row of a save holds; null while unparseable or unchanged */
 const balanceDelta = (account: AccountRow, balance: string, negative: boolean): number | null => {
-  const cents = parseCents(balance || '');
+  const cents = parseCents(balance || '', account.currency);
   if (cents === null) return null;
   const signed = statedBalance(cents, negative);
   return signed === account.balanceCents ? null : signed - account.balanceCents;
@@ -71,16 +72,16 @@ const balanceDelta = (account: AccountRow, balance: string, negative: boolean): 
 
 const seedFrom = (account: AccountRow) => ({
   name: account.name,
-  balance: centsToInput(Math.abs(account.balanceCents), '.'),
+  balance: centsToInput(Math.abs(account.balanceCents), '.', account.currency),
   negative: account.balanceCents < 0 || (account.balanceCents === 0 && isLiability(account.type)),
   logo: account.logo || undefined,
   iban: account.iban ?? '',
-  original: account.originalCents ? centsToInput(account.originalCents, '.') : '',
+  original: account.originalCents ? centsToInput(account.originalCents, '.', account.currency) : '',
   // a cleared rate is stored as null
   apr: account.interestPctYear == null ? '' : String(account.interestPctYear),
   // #413: weight the payoff planner's tsunami order reads (0 = unranked)
   stress: account.debtStress ?? 0,
-  payment: account.paymentCents ? centsToInput(account.paymentCents, '.') : '',
+  payment: account.paymentCents ? centsToInput(account.paymentCents, '.', account.currency) : '',
   noPlan: offersNoPlan(account.type) && hasNoFixedPayment(account),
   payDay: account.paymentDay ? String(account.paymentDay) : '',
   payEvery: account.paymentEvery ?? ('month' as RecurringEvery),
@@ -219,22 +220,22 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
       liability,
     );
 
-  const storyChanges = (): Partial<AccountRow> => {
-    const originalCents = parseCents(original);
+  const storyChanges = (currency: string): Partial<AccountRow> => {
+    const originalCents = parseCents(original, currency);
     const aprNumber = parseDecimal(apr) ?? Number.NaN;
     return {
       ...(manual ? { iban: orClear(iban.trim() || undefined) as never } : {}),
       originalCents: orClear(originalCents && originalCents > 0 ? originalCents : undefined) as never,
       // 0% is a real answer; only the EMPTY field means "remind me"
       interestPctYear: orClear(Number.isFinite(aprNumber) && aprNumber >= 0 ? aprNumber : undefined) as never,
-      ...paymentPlanChanges({ whenever, payment, every: payEvery, everyN: payEveryN, day: payDay }),
+      ...paymentPlanChanges({ whenever, payment, every: payEvery, everyN: payEveryN, day: payDay, currency }),
       note: orClear(note.trim() || undefined) as never,
       trackAsDebt: track ? 1 : 0,
       debtStress: orClear(stress >= 1 && stress <= 5 ? (stress as 1 | 2 | 3 | 4 | 5) : undefined) as never,
     };
   };
 
-  const unread = unreadFields({ manual, liability, whenever, attempted, balance, apr, payment });
+  const unread = unreadFields({ manual, liability, whenever, attempted, balance, apr, payment, currency: account?.currency ?? 'EUR' });
 
   const save = async () => {
     if (!account || !name.trim()) return;
@@ -243,7 +244,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
       return;
     }
     const changes: Partial<AccountRow> = { name: name.trim() };
-    const story = liability ? storyChanges() : {};
+    const story = liability ? storyChanges(account.currency) : {};
     // a hand-kept balance is its opening plus its rows: a typed balance is reached by an adjustment row, nothing else
     const delta = manual ? balanceDelta(account, balance, negative) : null;
     setSaveFailed(false);

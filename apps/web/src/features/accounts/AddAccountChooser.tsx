@@ -44,7 +44,7 @@ export const setChooserLoanPrefill = (next: ChooserLoanPrefill | null): void => 
   stagedLoanPrefill = next;
 };
 
-const prefillPaymentText = (cents: number | undefined): string => (cents ? centsToInput(cents, '.') : '');
+const prefillPaymentText = (cents: number | undefined, currency: string): string => (cents ? centsToInput(cents, '.', currency) : '');
 const prefillPayDayText = (day: number | undefined): string => (day ? String(day) : '');
 
 // #683: a liability's form has many fields: it stands close to the top edge, the short steps before it do not
@@ -97,7 +97,7 @@ export function AddAccountChooser({
     if (!staged) return;
     if (staged.name) setName(staged.name);
     if (staged.currency) setCurrency(staged.currency);
-    if (staged.paymentCents) setPayment(prefillPaymentText(staged.paymentCents));
+    if (staged.paymentCents) setPayment(prefillPaymentText(staged.paymentCents, staged.currency ?? space?.currency ?? 'EUR'));
     if (staged.paymentDay) setPayDay(prefillPayDayText(staged.paymentDay));
     if (staged.paymentEvery) {
       setPayEvery(staged.paymentEvery);
@@ -117,7 +117,8 @@ export function AddAccountChooser({
   const [iban, setIban] = useState('');
   const [original, setOriginal] = useState('');
   const [apr, setApr] = useState('');
-  const [payment, setPayment] = useState(prefillPaymentText(prefill?.paymentCents));
+  // the account starts in the space's currency, and so does a payment handed to it
+  const [payment, setPayment] = useState(prefillPaymentText(prefill?.paymentCents, space?.currency ?? 'EUR'));
   // #190: the due day says which period a payment belongs to
   const [payDay, setPayDay] = useState(prefillPayDayText(prefill?.paymentDay));
   const [payEvery, setPayEvery] = useState<RecurringEvery>(prefill?.paymentEvery ?? 'month');
@@ -163,21 +164,21 @@ export function AddAccountChooser({
   // amount fields evaluate small arithmetic ("3*250+100") on blur
   const evalField = (raw: string, set: (next: string) => void) => {
     if (!/[+*/]|.-/.test(raw)) return; // plain numbers pass through
-    const cents = evalAmountCents(raw);
-    if (cents !== null) set(centsToInput(cents, '.'));
+    const cents = evalAmountCents(raw, effectiveCurrency);
+    if (cents !== null) set(centsToInput(cents, '.', effectiveCurrency));
   };
 
   // a loan/mortgage tracks what is owed: its current value is required, no zero default
   const balanceRequired = newType === 'loan' || newType === 'mortgage';
   const nameMissing = !name.trim();
-  const balanceMissing = balanceRequired && parseCents(balance) === null;
+  const balanceMissing = balanceRequired && parseCents(balance, effectiveCurrency) === null;
   const saveDisabled = nameMissing || balanceMissing;
   const { nameBad, balanceBad } = chooserRings(attempted, nameMissing, balanceMissing);
 
   const noPlanOffered = offersNoPlan(newType);
   const paymentPlanFields = (): Partial<AccountRow> => {
     if (noPlanOffered && noPlan) return { paymentCents: 0 };
-    const paymentCents = parseCents(payment);
+    const paymentCents = parseCents(payment, effectiveCurrency);
     if (!paymentCents || paymentCents <= 0) return {};
     return {
       paymentCents,
@@ -190,7 +191,7 @@ export function AddAccountChooser({
 
   /** the debt story a liability account carries; blank fields stay off the row */
   const liabilityFields = (): Partial<AccountRow> => {
-    const originalCents = parseCents(original);
+    const originalCents = parseCents(original, effectiveCurrency);
     const aprNumber = parseDecimal(apr) ?? Number.NaN;
     return {
       ...(iban.trim() ? { iban: iban.trim() } : {}),
@@ -205,7 +206,7 @@ export function AddAccountChooser({
 
   const createManual = async () => {
     // #342: funding pots always start at zero — the field is not shown
-    const cents = newType === 'funding' ? 0 : parseCents(balance || '0');
+    const cents = newType === 'funding' ? 0 : parseCents(balance || '0', effectiveCurrency);
     if (!newType || saveDisabled || cents === null) return;
     const id = repo.newId();
     const balanceCents = statedBalance(cents, negative);
