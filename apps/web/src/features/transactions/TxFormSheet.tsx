@@ -29,7 +29,7 @@ import { localToday, useRecurrings } from '@/application/recurring';
 import { centsToInput, fmtCents, parseCents } from '@/lib/money';
 import { reportError } from '@/lib/report';
 import { loanOwedOf, wouldOverpayCents } from '@/application/loanBalance';
-import { moveStoredBalance } from '@/application/storedBalance';
+import { moveStoredBalance, movesStoredBalance } from '@/application/storedBalance';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { Chip } from '@/ui/primitives';
 import { focusEntryMode, nextAmountEntry } from '@/lib/amountRegister';
@@ -82,7 +82,7 @@ function manualBalanceDeltas(
   const out: Array<{ account: BalanceAccount; delta: number }> = [];
   for (const [id, delta] of deltas) {
     const account = accounts?.find((a) => a.id === id);
-    if (account?.source === 'manual' && delta !== 0) out.push({ account, delta });
+    if (account && movesStoredBalance(account) && delta !== 0) out.push({ account, delta });
   }
   return out;
 }

@@ -179,6 +179,33 @@ describe('TxDetailScreen (demo identity)', () => {
     db.close();
   }, 20_000);
 
+  it('deleting a hand entry on a statement-imported account leaves the statement balance as it was, as adding it did', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('stmt'), { trackOutbox: false });
+    await seedRepo.upsert('account', DEMO_SPACE_ID, 'stmt-acct', {
+      name: 'Statement account', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 100_000,
+    });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'hand-entry', {
+      accountId: 'stmt-acct', date: '2026-07-14', amountCents: -5_000, currency: 'EUR',
+      merchant: 'Corner shop', catId: 'groceries', needsReview: 0,
+    });
+    seed.close();
+    cleanup();
+    renderApp('/transactions/hand-entry');
+    await screen.findByTestId('screen-tx-detail');
+
+    fireEvent.click(await screen.findByTestId('tx-detail-delete'));
+    fireEvent.click(await screen.findByTestId('tx-delete-confirm'));
+
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect((await db.transactions.get('hand-entry'))?.deleted).toBe(1), { timeout: 8000 });
+    expect((await db.accounts.get('stmt-acct'))?.balanceCents).toBe(100_000);
+    db.close();
+  }, 20_000);
+
   it('#228: deleting a manual row retires its row-key mint with its money', async () => {
     renderApp('/transactions/dm6');
     await screen.findByTestId('screen-tx-detail');
