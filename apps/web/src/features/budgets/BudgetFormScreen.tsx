@@ -79,11 +79,13 @@ export function BudgetFormScreen() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [loaded, setLoaded] = useState(false);
 
+  // a budget is kept in its space's currency: the form fills once the space is read
+  const currency = space?.currency ?? 'EUR';
   useEffect(() => {
-    if (!editing || loaded) return;
+    if (!editing || loaded || !space) return;
     setName(editing.name);
     setIcon(editing.icon ?? BUDGET_ICONS[0]);
-    setAmount(centsToInput(editing.amountCents, '.'));
+    setAmount(centsToInput(editing.amountCents, '.', currency));
     setEvery(editing.every);
     setAnchor(editing.anchor);
     setResetDayText(editing.resetDay ? String(editing.resetDay) : '');
@@ -93,10 +95,10 @@ export function BudgetFormScreen() {
     setCarryPeriods(editing.carryPeriods ?? 1);
     setCarryPeriodsText(String(editing.carryPeriods ?? 1));
     const periodMax = periodMaxOf(editing);
-    setCarryCap(periodMax === null ? '' : centsToInput(periodMax, '.'));
+    setCarryCap(periodMax === null ? '' : centsToInput(periodMax, '.', currency));
     setNotifyAtPct(editing.notifyAtPct ?? 0);
     setLoaded(true);
-  }, [editing, loaded]);
+  }, [editing, loaded, space, currency]);
 
   const otherBudgets = useMemo(
     () => (budgets ?? []).filter((b): b is BudgetRow => b.id !== budgetId),
@@ -139,9 +141,9 @@ export function BudgetFormScreen() {
     setCatIds((prev) => (allFree ? prev.filter((x) => !free.includes(x)) : [...new Set([...prev, ...free])]));
   };
 
-  const amountCents = parseCents(amount) ?? Number.NaN;
+  const amountCents = parseCents(amount, currency) ?? Number.NaN;
   // #534: the maximum is the most a period may hold — one that leaves nothing above the amount would pile nothing up
-  const periodMaxCents = parseCents(carryCap) ?? Number.NaN;
+  const periodMaxCents = parseCents(carryCap, currency) ?? Number.NaN;
   const capped = carryOver && carryMode === 'cap';
   const maxFits = !capped || (Number.isFinite(periodMaxCents) && periodMaxCents > amountCents);
   const valid = name.trim().length > 0 && Number.isFinite(amountCents) && amountCents > 0 && catIds.length > 0 && !!anchor && maxFits;
@@ -193,8 +195,6 @@ export function BudgetFormScreen() {
     await ops.remove(editing.id);
     await navigate({ to: '/budgets', replace: true });
   };
-
-  const currency = space?.currency ?? 'EUR';
 
   const renderCatRow = (id: string, indent: boolean) => {
     const cat = cats.byId(id);

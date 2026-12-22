@@ -101,6 +101,10 @@ export function EventFormSheet({
 }>) {
   const { t } = useLang();
   const ops = useEventOps();
+  const { store, spaceId } = useData();
+  const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
+  // an event's estimate is kept in its space's currency
+  const currency = space?.currency ?? 'EUR';
   const editing = initial !== 'new' && initial !== null ? initial : null;
   const openingRef = useRef(opening);
   openingRef.current = opening;
@@ -127,14 +131,14 @@ export function EventFormSheet({
 
   // seed keyed on the record's ID, never object identity (the iOS
   // reseed class: re-emitted rows must not wipe mid-typing edits)
-  const seedKey = initial === null ? null : (editing?.id ?? 'new');
+  const seedKey = initial === null || !space ? null : (editing?.id ?? 'new');
   useEffect(() => {
     setName(editing?.name ?? '');
     setPicture(editing?.picture ?? EVENT_PICTURES[0]);
     setFocus(editing?.pictureFocus ?? null);
     setFrom(editing?.from ?? '');
     setTo(editing?.to ?? '');
-    setEstimate(editing?.budgetCents ? centsToInput(editing.budgetCents, '.') : '');
+    setEstimate(editing?.budgetCents ? centsToInput(editing.budgetCents, '.', currency) : '');
     setNote(editing?.note ?? '');
     setConfirmDelete(false);
     setAttempted(false);
@@ -152,7 +156,7 @@ export function EventFormSheet({
 
   const save = async () => {
     if (!name.trim()) return;
-    const budgetCents = parseCents(estimate);
+    const budgetCents = parseCents(estimate, currency);
     // null, not undefined: JSON drops an undefined field, so a cleared value would come back from the person's other devices
     const cleared = editing ? (null as never) : undefined;
     const saving = ops.save(editing?.id ?? null, {
@@ -191,7 +195,7 @@ export function EventFormSheet({
     (name !== (editing?.name ?? '') ||
       from !== (editing?.from ?? '') ||
       to !== (editing?.to ?? '') ||
-      estimate !== (editing?.budgetCents ? centsToInput(editing.budgetCents, '.') : '') ||
+      estimate !== (editing?.budgetCents ? centsToInput(editing.budgetCents, '.', currency) : '') ||
       note !== (editing?.note ?? ''));
 
   return (

@@ -135,8 +135,8 @@ const CADENCE_COPY: Record<RecurringEvery, { one: TranslationKey; many: Translat
   year: { one: 'recurring.everyYear', many: 'recurring.everyNYears' },
 };
 
-const parseEuros = (text: string): number => {
-  const cents = parseCents(text);
+const parseEuros = (text: string, currency: string): number => {
+  const cents = parseCents(text, currency);
   return cents !== null && cents >= 0 ? cents : 0;
 };
 /** the extra fields take whole units of the plan's currency */
@@ -343,6 +343,7 @@ interface DebtCardProps {
   money: Money;
   /** the chart scale's short amounts */
   short: Money;
+  /** the plan's, which is the space's */
   currency: string;
   stress?: ReactNode;
   /** stands where Apply would: the loan is another member's to change */
@@ -452,7 +453,7 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
           onValue={(typed) => {
             setByDate(null);
             setText(typed);
-            onExtra(parseEuros(typed));
+            onExtra(parseEuros(typed, currency));
           }}
           placeholder="0"
           className={INPUT_CLASS}
@@ -827,7 +828,7 @@ export function DebtPlanScreen() {
                     onValue={(typed) => {
                       setFreeBy(null);
                       setExtraText(typed);
-                      update({ extraCents: parseEuros(typed) });
+                      update({ extraCents: parseEuros(typed, currency) });
                     }}
                     placeholder="0"
                     className={INPUT_CLASS}
@@ -841,7 +842,7 @@ export function DebtPlanScreen() {
                     onValue={(typed) => {
                       setFreeBy(null);
                       setLumpText(typed);
-                      update({ lumpCents: parseEuros(typed) });
+                      update({ lumpCents: parseEuros(typed, currency) });
                     }}
                     placeholder="0"
                     className={INPUT_CLASS}
