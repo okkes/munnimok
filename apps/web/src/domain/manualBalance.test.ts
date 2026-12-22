@@ -156,6 +156,14 @@ describe('openingMove', () => {
     expect(openingMove({ ...loan, fieldVersions: {} }, true, fixture).hlc).toBe('000000000-0000-derived~254dc303');
   });
 
+  it('leaves a row in another currency out of the opening, as the balance leaves it out: the same id, stamp and opening', () => {
+    const euro = { ...loan, currency: 'EUR' };
+    const rows: BalanceRow[] = [...fixture.map((row) => ({ ...row, currency: 'EUR' })), { id: 'r9', accountId: loan.id, date: '2026-07-03', amountCents: 4_000, currency: 'USD', deleted: 0 }];
+    const move = openingMove(euro, true, rows);
+    expect(move).toEqual(openingMove(loan, true, fixture));
+    expect(manualBalanceCents({ id: loan.id, currency: 'EUR', ...move.fields }, rows)).toBe(-1_000_000);
+  });
+
   it('writes under another id and stamp when the writer holds other rows, so the copies settle on one', () => {
     const fewer = openingMove(loan, true, fixture.filter((r) => r.id !== 'r6'));
     const all = openingMove(loan, true, fixture);

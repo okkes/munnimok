@@ -94,6 +94,27 @@ public class ManualOpeningFoldTests
     }
 
     [Fact]
+    public async Task A_row_in_another_currency_is_left_out_of_the_opening_as_the_balance_leaves_it_out()
+    {
+        using var db = Db();
+        var ct = CancellationToken.None;
+        var space = await SeededAsync(db);
+        await new SyncWriter(db).ApplyAsync(space, null,
+        [
+            Op("account", Loan, new() { ["currency"] = J("EUR") }, Stamp),
+            Row("r9", "2026-07-03", 4_000, extra: new() { ["currency"] = J("USD") }),
+        ]);
+        await db.SaveChangesAsync(ct);
+
+        Assert.Equal(1, await ManualOpeningFold.RunOnceAsync(db, NullLogger.Instance, ct));
+
+        Assert.Equal(-1_049_000, AccountData(db, Loan).GetProperty("openingCents").GetInt64());
+        var told = await db.SyncOps.Where(o => o.SpaceId == Space).OrderByDescending(o => o.Seq).FirstAsync(ct);
+        Assert.Equal("2245cc50-7c99-544d-baac-a52213d47fd9", told.OpId);
+        Assert.Equal($"{Stamp}~254dc303", told.Hlc);
+    }
+
+    [Fact]
     public void The_stamp_stands_behind_a_derived_one_too_and_stays_inside_the_room_for_a_stamp()
     {
         var clock = "0mxa00000-0000-" + new string('d', 36);

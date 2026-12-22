@@ -31,7 +31,7 @@ const counts = (account: Pick<ManualOpening, 'id' | 'openingDate'>, row: Balance
   row.accountId === account.id &&
   (row.loanCounted === 1 || !account.openingDate || row.date >= account.openingDate);
 
-// the move to an opening passes no currency, so it counts every row exactly as the server's fold does
+// the move to an opening counts by this rule too, exactly as the server's fold does
 const countedCents = (account: Pick<ManualOpening, 'id' | 'openingDate' | 'currency'>, rows: readonly BalanceRow[]): number =>
   rows.reduce((sum, row) => (counts(account, row) && inAccountCurrency(account, row) ? sum + knownCents(row.amountCents) : sum), 0);
 
@@ -86,16 +86,16 @@ export interface OpeningMove {
   fields: { openingCents: number; openingDate?: string };
 }
 
-type StoredManual = { id: string; balanceCents?: number; balanceAsOf?: string | null; fieldVersions?: Record<string, string> };
+type StoredManual = { id: string; currency?: string | null; balanceCents?: number; balanceAsOf?: string | null; fieldVersions?: Record<string, string> };
 
 /** the one change that moves a hand-kept account from its stored balance to an opening: the server and every device
  *  derive the same id and stamp from what they hold. The stamp sits right behind the stored balance's, so any later
  *  write wins; the counted rows' digest in it settles two writers that held different rows on one of them everywhere */
 export function openingMove(account: StoredManual, liability: boolean, rows: readonly BalanceRow[]): OpeningMove {
   const openingDate = openingDateOf(account, liability);
-  const kept = { id: account.id, openingDate };
+  const kept = { id: account.id, openingDate, currency: account.currency ?? undefined };
   const counted = rows
-    .filter((row) => counts(kept, row))
+    .filter((row) => counts(kept, row) && inAccountCurrency(kept, row))
     .map((row) => row.id)
     .sort((a, b) => (a < b ? -1 : Number(a > b)));
   const digest = importOpId(`opening-rows:${counted.join(',')}`).slice(0, 8);

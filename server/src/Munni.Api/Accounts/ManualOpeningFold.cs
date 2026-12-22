@@ -22,9 +22,9 @@ public static class ManualOpeningFold
     private const int StampRoom = 64;
     private const string FloorStamp = "000000000-0000-derived";
 
-    public sealed record CountedRow(string Id, string? Date, long AmountCents, bool Replaced, bool CountedIn);
+    public sealed record CountedRow(string Id, string? Date, long AmountCents, bool Replaced, bool CountedIn, string? Currency = null);
 
-    public sealed record ManualAccount(string Id, string SpaceId, string? Type, long BalanceCents, string? BalanceAsOf, string Stamp);
+    public sealed record ManualAccount(string Id, string SpaceId, string? Type, long BalanceCents, string? BalanceAsOf, string Stamp, string? Currency = null);
 
     public static async Task<int> RunOnceAsync(AppDbContext db, ILogger logger, CancellationToken ct)
     {
@@ -66,7 +66,7 @@ public static class ManualOpeningFold
         ArgumentNullException.ThrowIfNull(account);
         ArgumentNullException.ThrowIfNull(rows);
         var openingDate = OpeningDateOf(account.BalanceAsOf, account.Type is not null && Liabilities.Contains(account.Type));
-        var counted = rows.Where(r => Counts(r, openingDate)).ToList();
+        var counted = rows.Where(r => Counts(r, openingDate) && InAccountCurrency(account.Currency, r.Currency)).ToList();
         var ids = counted.Select(r => r.Id).OrderBy(id => id, StringComparer.Ordinal);
         var digest = ImportIds.OpId($"opening-rows:{string.Join(',', ids)}")[..8];
         var fields = new Dictionary<string, JsonElement>
@@ -106,6 +106,10 @@ public static class ManualOpeningFold
     private static bool Counts(CountedRow row, string? openingDate) =>
         !row.Replaced && (row.CountedIn || openingDate is null || (row.Date is not null && string.CompareOrdinal(row.Date, openingDate) >= 0));
 
+    // as the web's inAccountCurrency: a row in another currency is no part of the balance, one that states none is
+    private static bool InAccountCurrency(string? account, string? row) =>
+        string.IsNullOrEmpty(account) || string.IsNullOrEmpty(row) || string.Equals(account, row, StringComparison.Ordinal);
+
     private static async Task<List<ManualAccount>> PendingAccountsAsync(AppDbContext db, CancellationToken ct)
     {
         var rows = await db.EntityRows
@@ -125,7 +129,8 @@ public static class ManualOpeningFold
                 Text(root, "type"),
                 Cents(root, "balanceCents"),
                 Text(root, "balanceAsOf"),
-                stamps.TryGetValue("balanceCents", out var stamp) ? stamp : FloorStamp));
+                stamps.TryGetValue("balanceCents", out var stamp) ? stamp : FloorStamp,
+                Text(root, "currency")));
         }
         return accounts;
     }
@@ -149,7 +154,8 @@ public static class ManualOpeningFold
                 Text(root, "date"),
                 Cents(root, "amountCents"),
                 !string.IsNullOrEmpty(Text(root, "replacedBy")),
-                Cents(root, "loanCounted") == 1));
+                Cents(root, "loanCounted") == 1,
+                Text(root, "currency")));
         }
         return byAccount;
     }
