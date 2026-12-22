@@ -2304,6 +2304,53 @@ describe('detail sections customize (user request)', () => {
     db.close();
   }, 15_000);
 
+  it.each([
+    ['Keep', 'tx-unpair-keep'],
+    ['Remove', 'tx-unpair-remove'],
+  ])('unpairing stands or falls whole (%s): the row failing to be written leaves the pair and the generated leg as they were', async (_, button) => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('unpair-half'), { trackOutbox: false });
+    const leg = mirrorTxId('out-half');
+    const day = isoDaysAgo(1);
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'out-half', {
+      accountId: 'demo_main', date: day, amountCents: -4_000, currency: 'EUR',
+      merchant: 'Set aside', catId: 'savingDeposit', needsReview: 0, linkedAccountId: 'demo_save', transferPeerId: leg,
+    });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, leg, {
+      accountId: 'demo_save', date: day, amountCents: 4_000, currency: 'EUR',
+      merchant: 'Set aside', catId: 'savingDeposit', needsReview: 0, linkedAccountId: 'demo_main', transferPeerId: 'out-half',
+    });
+    seed.close();
+    cleanup();
+    renderApp('/transactions/out-half');
+    await screen.findByTestId('screen-tx-detail');
+    fireEvent.click(await screen.findByTestId('tx-detail-unpair'));
+    await screen.findByTestId(button);
+
+    const db = new MunniDB('munni_demo');
+    const upsert = Repo.prototype.upsert;
+    let refused = 0;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      if (args[2] !== 'out-half') return upsert.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof upsert);
+    try {
+      fireEvent.click(screen.getByTestId(button));
+      await waitFor(() => expect(refused).toBe(1), { timeout: 8000 });
+      // a write of its own takes its turn after the unpairing's
+      await db.transaction('rw', db.transactions, async () => undefined);
+    } finally {
+      failing.mockRestore();
+    }
+    expect(await db.transactions.get('out-half')).toMatchObject({ transferPeerId: leg, linkedAccountId: 'demo_save' });
+    expect(await db.transactions.get(leg)).toMatchObject({ deleted: 0, transferPeerId: 'out-half', linkedAccountId: 'demo_main' });
+    db.close();
+  }, 25_000);
+
   it('#237: Remove on the unpair question tombstones the generated leg and refunds its balance', async () => {
     renderApp('/transactions');
     await screen.findByTestId('tx-list');

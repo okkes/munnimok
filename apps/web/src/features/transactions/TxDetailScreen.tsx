@@ -60,6 +60,7 @@ import { mintMirrorForExistingLink, removeMirrorForDeletedSource } from '@/appli
 import { pairWithExistingRow, releasePeerLeg } from '@/application/counterPair';
 import { asSpaceAccount, writeTxTransform } from '@/db/joined';
 import { reportError } from '@/lib/report';
+import type { Repo } from '@/db/repo';
 import type { TxTransformFields } from '@/db/joined';
 import { accountStamp, counterTypesFor, movementCatFor } from '@/domain/txType';
 import {
@@ -1971,11 +1972,19 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   const ownStamp = accountStamp(account?.type);
   const pairState = transferPairState(tx, effectivePeerId, linkedAccount);
   // the peer is fetched from the STORE when the live snapshot hasn't emitted it (CI-only flake)
+  // letting a pair go is one set: neither row is left naming a peer that no longer names it back
+  const letPairGo = (release: (set: Repo) => Promise<void>): Promise<void> =>
+    repo
+      .atomic(async (set) => {
+        await release(set);
+        await writeTxTransform(set, tx, { transferPeerId: null as never });
+      })
+      .then(() => void logActivity(store, repo, spaceId, 'txLink', txTitle(tx)))
+      .catch((err: unknown) => reportError('tx-pair', err));
   // unpairing releases both legs; a reverse-only pair releases from this side by clearing the pointing side (#237)
   const releasePair = () => {
     if (tx.transferPeerId) {
-      void releasePeerLeg(store, repo, spaceId, tx, allTxs);
-      void transform(tx, { transferPeerId: null as never }, 'txLink');
+      void letPairGo((set) => releasePeerLeg(set.store, set, spaceId, tx, allTxs));
       return;
     }
     if (!reversePeer) return;
@@ -1997,17 +2006,14 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   };
   // the question decides the GENERATED row's fate; the source keeps its counterparty either way (#237)
   // Keep: the leg becomes an ordinary row, its balance effect stays; Remove: it tombstones and its balance refunds
-  const keepGeneratedLeg = async () => {
-    const mirror = await store.get('transaction', tx.transferPeerId!);
-    if (mirror?.deleted === 0) {
-      await writeTxTransform(repo, mirror, { linkedAccountId: null as never, transferPeerId: null as never });
-    }
-    await transform(tx, { transferPeerId: null as never }, 'txLink');
-  };
-  const removeGeneratedLeg = async () => {
-    await removeMirrorForDeletedSource(store, repo, tx, tx.linkedAccountId);
-    await transform(tx, { transferPeerId: null as never }, 'txLink');
-  };
+  const keepGeneratedLeg = () =>
+    letPairGo(async (set) => {
+      const mirror = await set.store.get('transaction', tx.transferPeerId!);
+      if (mirror?.deleted === 0) {
+        await writeTxTransform(set, mirror, { linkedAccountId: null as never, transferPeerId: null as never });
+      }
+    });
+  const removeGeneratedLeg = () => letPairGo((set) => removeMirrorForDeletedSource(set.store, set, tx, tx.linkedAccountId));
   const pairWithPicked = async (pickedTxId: string) => {
     // the row and the row picked name each other in one set, or neither does
     await repo.atomic(async (set) => {
