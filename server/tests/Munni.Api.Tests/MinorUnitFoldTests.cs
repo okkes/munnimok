@@ -17,7 +17,15 @@ public class MinorUnitFoldTests
     private const string Seed = "0mj4k2a00-0000-seed";
     private static readonly JsonObject Vectors = Load();
 
-    public static TheoryData<string> Cases => [.. CaseList().Select(c => c["id"]!.GetValue<string>())];
+    public static TheoryData<string> Cases
+    {
+        get
+        {
+            var data = new TheoryData<string>();
+            foreach (var one in CaseList()) data.Add(one["id"]!.GetValue<string>());
+            return data;
+        }
+    }
 
     private static JsonObject Load()
     {

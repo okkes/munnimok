@@ -14,6 +14,10 @@ public static class MinorUnitFields
     // what an amount stood in before minor units: hundredths of the major unit, read as a code without a minor unit of its own
     private const string LegacyScale = "XXX";
 
+    private const string Transaction = "transaction";
+    private const string AmountField = "amountCents";
+    private const string Parts = "splits";
+
     public enum CurrencyFrom
     {
         /// the row's own currency field
@@ -35,13 +39,13 @@ public static class MinorUnitFields
     public static readonly IReadOnlyDictionary<string, Rule> ByEntity = new Dictionary<string, Rule>(StringComparer.Ordinal)
     {
         ["account"] = new(CurrencyFrom.Own, ["balanceCents", "openingCents", "originalCents", "paymentCents", "bankTerms.originalCents", "bankTerms.paymentCents"]),
-        ["transaction"] = new(CurrencyFrom.Own, ["amountCents", "splits[].amountCents", "splits[].cats[].amountCents", "cats[].amountCents", "reimbursements[].amountCents"]),
+        [Transaction] = new(CurrencyFrom.Own, [AmountField, "splits[].amountCents", "splits[].cats[].amountCents", "cats[].amountCents", "reimbursements[].amountCents"]),
         ["txMeta"] = new(CurrencyFrom.Transaction, ["splits[].amountCents", "splits[].cats[].amountCents", "cats[].amountCents", "reimbursements[].amountCents"]),
         ["receipt"] = new(CurrencyFrom.Own, ["totalCents", "items[].unitCents", "items[].totalCents", "items[].discountCents"]),
         ["receiptLink"] = new(CurrencyFrom.Transaction, ["picks{}[].amountCents"]),
         ["eventTx"] = new(CurrencyFrom.Own,
         [
-            "txAbsCents", "absCents", "amountCents", "spentCents", "receivedCents",
+            "txAbsCents", "absCents", AmountField, "spentCents", "receivedCents",
             "card.parts[].absCents", "card.receipts[].totalCents", "card.receipts[].items[].cents", "card.reimbursements[].cents", "card.loan.cents",
         ]),
         ["holding"] = new(CurrencyFrom.Own, ["manualPriceCents"]),
@@ -49,7 +53,7 @@ public static class MinorUnitFields
     };
 
     /// the rows whose currency another row holds come first: their parent's marker is what says they still need it
-    public static readonly IReadOnlyList<string> Order = ["txMeta", "receiptLink", "lot", "account", "transaction", "receipt", "eventTx", "holding"];
+    public static readonly IReadOnlyList<string> Order = ["txMeta", "receiptLink", "lot", "account", Transaction, "receipt", "eventTx", "holding"];
 
     // the largest whole number a device holds exactly: past it a device leaves the amount as it is, so the server does too
     private const long Safe = 9_007_199_254_740_991;
@@ -78,19 +82,19 @@ public static class MinorUnitFields
     {
         ArgumentNullException.ThrowIfNull(before);
         ArgumentNullException.ThrowIfNull(after);
-        if (entity == "transaction")
+        if (entity == Transaction)
         {
-            var wholeBefore = Math.Abs(Amount(before["amountCents"]));
-            var whole = Math.Abs(Amount(after["amountCents"]));
+            var wholeBefore = Math.Abs(Amount(before[AmountField]));
+            var whole = Math.Abs(Amount(after[AmountField]));
             Fit(before["cats"] as JsonArray, after["cats"] as JsonArray, wholeBefore, whole);
-            Fit(before["splits"] as JsonArray, after["splits"] as JsonArray, wholeBefore, whole);
+            Fit(before[Parts] as JsonArray, after[Parts] as JsonArray, wholeBefore, whole);
         }
-        if (entity is not ("transaction" or "txMeta") || before["splits"] is not JsonArray partsBefore || after["splits"] is not JsonArray parts) return;
+        if (entity is not (Transaction or "txMeta") || before[Parts] is not JsonArray partsBefore || after[Parts] is not JsonArray parts) return;
         for (var i = 0; i < Math.Min(partsBefore.Count, parts.Count); i++)
         {
             if (partsBefore[i] is JsonObject partBefore && parts[i] is JsonObject part)
             {
-                Fit(partBefore["cats"] as JsonArray, part["cats"] as JsonArray, Amount(partBefore["amountCents"]), Amount(part["amountCents"]));
+                Fit(partBefore["cats"] as JsonArray, part["cats"] as JsonArray, Amount(partBefore[AmountField]), Amount(part[AmountField]));
             }
         }
     }
@@ -98,15 +102,15 @@ public static class MinorUnitFields
     private static void Fit(JsonArray? before, JsonArray? after, long wholeBefore, long whole)
     {
         if (before is null || after is null || after.Count == 0 || before.Count != after.Count) return;
-        if (before.Sum(p => Amount(p?["amountCents"])) != wholeBefore) return;
-        var gap = whole - after.Sum(p => Amount(p?["amountCents"]));
+        if (before.Sum(p => Amount(p?[AmountField])) != wholeBefore) return;
+        var gap = whole - after.Sum(p => Amount(p?[AmountField]));
         if (gap == 0) return;
         var at = 0;
         for (var i = 1; i < after.Count; i++)
         {
-            if (Amount(after[i]?["amountCents"]) > Amount(after[at]?["amountCents"])) at = i;
+            if (Amount(after[i]?[AmountField]) > Amount(after[at]?[AmountField])) at = i;
         }
-        if (after[at] is JsonObject largest) largest["amountCents"] = Amount(largest["amountCents"]) + gap;
+        if (after[at] is JsonObject largest) largest[AmountField] = Amount(largest[AmountField]) + gap;
     }
 
     private static long Amount(JsonNode? node) => Whole(node) ?? 0;
