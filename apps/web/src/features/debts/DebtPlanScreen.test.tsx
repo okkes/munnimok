@@ -91,8 +91,9 @@ describe('Payoff planner (#413)', () => {
     await screen.findByTestId('debtplan-hero');
     fireEvent.click(screen.getByTestId('debtplan-strategy-tsunami'));
     await screen.findByTestId('debtplan-stress-loan-car-5');
-    // unranked: both sit in the middle, the rate decides — the card first
-    expect(orderNames()[0]).toMatch(/Credit card/);
+    // unranked: both sit in the middle, the rate decides — the card first. Waited for: the car loan's chips can stand
+    // before the card's row is read
+    await waitFor(() => expect(orderNames()[0]).toMatch(/Credit card/));
     fireEvent.click(screen.getByTestId('debtplan-stress-loan-car-5'));
     await waitFor(() => expect(orderNames()[0]).toMatch(/Car loan/));
     expect(screen.getByTestId('debtplan-stress-loan-car-5').getAttribute('aria-pressed')).toBe('true');
