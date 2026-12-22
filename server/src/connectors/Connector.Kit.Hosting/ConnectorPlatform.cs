@@ -110,7 +110,6 @@ public static class ConnectorPlatform
         // what each party last said about its budget, and the logos a lookup vendors (#414)
         services.AddSingleton<ProviderQuotaService>();
         services.AddSingleton<FleetReadiness>();
-        services.AddMemoryCache();
         services.AddSingleton<LookupService>();
         if (platform.RunInlineJobs) services.AddHostedService<InlineJobPump>();
         if (platform.RunExpiryService) services.AddHostedService<ExpiryService>();
