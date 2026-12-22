@@ -49,6 +49,69 @@ describe('matchTransferPairs (domain rules)', () => {
     ]);
     expect(pairs.size).toBe(0);
   });
+
+  it('a row of the same transfer that lands a day later pairs in order, each leg with its own', () => {
+    const pairs = matchTransferPairs([
+      leg('out10', 'A', -5000, '2026-07-10'),
+      leg('out11', 'A', -5000, '2026-07-11'),
+      leg('out12', 'A', -5000, '2026-07-12'),
+      leg('in11', 'B', 5000, '2026-07-11'),
+      leg('in12', 'B', 5000, '2026-07-12'),
+      leg('in13', 'B', 5000, '2026-07-13'),
+    ]);
+    expect([...pairs]).toEqual([
+      ['out10', 'in11'],
+      ['out11', 'in12'],
+      ['out12', 'in13'],
+    ]);
+  });
+
+  it('pairs across a month end and a year end, a very large amount to the cent, and never a leg of nothing', () => {
+    const pairs = matchTransferPairs([
+      leg('feb', 'A', -1250, '2028-02-29'),
+      leg('mar', 'B', 1250, '2028-03-01'),
+      leg('dec', 'A', -999_999_999_99, '2026-12-31'),
+      leg('jan', 'B', 999_999_999_99, '2027-01-01'),
+      leg('cent', 'B', 999_999_999_98, '2027-01-01'),
+      leg('none-out', 'A', 0, '2026-07-01'),
+      leg('none-in', 'B', 0, '2026-07-01'),
+      leg('far-out', 'A', -300, '2026-07-01'),
+      leg('far-in', 'B', 300, '2026-07-04'),
+    ]);
+    expect([...pairs]).toEqual([
+      ['dec', 'jan'],
+      ['feb', 'mar'],
+    ]);
+  });
+
+  it('two alike legs out of one account and one leg in: the first of them pairs', () => {
+    const pairs = matchTransferPairs([leg('out-a', 'A', -700, '2026-07-20'), leg('out-b', 'A', -700, '2026-07-20'), leg('in', 'B', 700, '2026-07-20')]);
+    expect([...pairs]).toEqual([['out-a', 'in']]);
+  });
+
+  it('a leg that names the other account gets its twin, also when an earlier leg could have taken it', () => {
+    const pairs = matchTransferPairs([
+      leg('earlier', 'A', -5000, '2026-07-01'),
+      leg('named', 'B', -5000, '2026-07-02', { linkedAccountId: 'C' }),
+      leg('in', 'C', 5000, '2026-07-02'),
+    ]);
+    expect([...pairs]).toEqual([['named', 'in']]);
+  });
+
+  it('two accounts that could each have sent it, equally near: a person decides', () => {
+    const one = [leg('from-a', 'A', -5000, '2026-07-02'), leg('from-b', 'B', -5000, '2026-07-02'), leg('in', 'C', 5000, '2026-07-02')];
+    expect(matchTransferPairs(one).size).toBe(0);
+    // both name it: two deliberate links tie
+    expect(matchTransferPairs(one.map((l) => (l.amountCents < 0 ? { ...l, linkedAccountId: 'C' } : l))).size).toBe(0);
+    // a day apart is no tie: the earlier leg is the one that was under way
+    expect([...matchTransferPairs([one[0], { ...one[1], date: '2026-07-03' }, { ...one[2], date: '2026-07-03' }])]).toEqual([['from-a', 'in']]);
+  });
+
+  it('the same figure in two currencies is no transfer', () => {
+    const legs = (currency: string) => [leg('out', 'A', -10_000, '2026-07-01', { currency: 'EUR' }), leg('in', 'B', 10_000, '2026-07-02', { currency })];
+    expect(matchTransferPairs(legs('USD')).size).toBe(0);
+    expect([...matchTransferPairs(legs('EUR'))]).toEqual([['out', 'in']]);
+  });
 });
 
 describe('linkTransferPairs (application, per space)', () => {
@@ -218,5 +281,24 @@ describe('linkTransferPairs (application, per space)', () => {
     }
     expect(await linkTransferPairs(store, repo)).toBe(0);
     expect((await db.transactions.get('twin1'))?.transferPeerId).toBeUndefined();
+  });
+
+  it('the same figure in another currency is nobody\'s twin: neither a typed leg nor a raw income', async () => {
+    const row = (accountId: string, amountCents: number, currency: string, more: { catId?: string; linkedAccountId?: string; needsReview?: 0 | 1 } = {}) => ({
+      accountId,
+      date: '2026-07-25',
+      amountCents,
+      currency,
+      merchant: 'Made-up transfer',
+      needsReview: 0 as 0 | 1,
+      ...more,
+    });
+    await repo.upsert('transaction', 'priv', 'typed-out', row('checking', -10000, 'EUR', { catId: 'transferOut' }));
+    await repo.upsert('transaction', 'priv', 'typed-in', row('pot', 10000, 'USD', { catId: 'transferIn' }));
+    await repo.upsert('transaction', 'priv', 'named-out', row('checking', -2500, 'EUR', { catId: 'transferOut', linkedAccountId: 'pot' }));
+    await repo.upsert('transaction', 'priv', 'raw-in', row('pot', 2500, 'USD', { needsReview: 1 }));
+
+    expect(await linkTransferPairs(store, repo)).toBe(0);
+    for (const id of ['typed-out', 'typed-in', 'named-out', 'raw-in']) expect((await db.transactions.get(id))?.transferPeerId).toBeUndefined();
   });
 });

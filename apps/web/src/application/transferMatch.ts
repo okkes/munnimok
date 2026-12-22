@@ -32,6 +32,7 @@ async function linkSpacePairs(store: StorageBackend, repo: Repo, spaceId: string
     accountId: tx.accountId,
     amountCents: tx.amountCents,
     date: tx.date,
+    currency: tx.currency,
     linkedAccountId: tx.linkedAccountId,
     transferPeerId: tx.transferPeerId,
   });
@@ -53,6 +54,7 @@ async function linkSpacePairs(store: StorageBackend, repo: Repo, spaceId: string
       (inc) =>
         !paired.has(inc.id) &&
         inc.accountId === out.linkedAccountId &&
+        inc.currency === out.currency &&
         inc.amountCents === Math.abs(out.amountCents) &&
         Math.abs(Date.parse(inc.date) - Date.parse(out.date)) <= 2 * 86_400_000,
     );
