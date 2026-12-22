@@ -1,4 +1,6 @@
+using System.Text.Json;
 using Connector.Kit.AgentProtocol;
+using Connector.Kit.Hosting.Infrastructure;
 using Connector.Kit.Hosting.Staging;
 using Connector.Kit.Normalization;
 using Xunit;
@@ -85,6 +87,24 @@ public sealed class StagingCoverageTests
         };
 
         Assert.Equal(5, ResultService.Enumerate(result, Session).Count());
+    }
+
+    // an older agent counted hundredths in every currency and states no decimals: the stored copy must not gain the mark,
+    // or the api would read those hundredths as yen
+    [Theory]
+    [InlineData("{\"value\":-123400,\"currency\":\"JPY\"}")]
+    [InlineData("{\"value\":-123,\"currency\":\"KWD\"}")]
+    [InlineData("{\"value\":-1234,\"currency\":\"JPY\",\"minor_units\":0}")]
+    [InlineData("{\"value\":-1234,\"currency\":\"KWD\",\"minor_units\":3}")]
+    [InlineData("{\"value\":-1234,\"currency\":\"EUR\"}")]
+    public void A_staged_amount_keeps_exactly_the_decimals_its_agent_stated(string amount)
+    {
+        var wire = $$"""{"transactions":[{"id":"x","external_id":"t-1","account_id":"acc_x","booked_at":"2026-07-19","amount":{{amount}}}]}""";
+        var result = JsonSerializer.Deserialize<JobResultRequest>(wire, ConnectorJson.Options)!;
+
+        var staged = Assert.Single(ResultService.Enumerate(result, Session));
+
+        Assert.Contains($"\"amount\":{amount}", staged.PayloadJson, StringComparison.Ordinal);
     }
 
     private static StudentDebt Debt() => new()

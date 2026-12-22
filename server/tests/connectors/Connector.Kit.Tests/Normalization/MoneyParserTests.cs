@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Connector.Kit.Errors;
 using Connector.Kit.Normalization;
 using Xunit;
@@ -305,5 +306,32 @@ public sealed class MoneyParserTests
         Assert.Equal(Money.Eur(-1000), Money.Zero() - eur);
         Assert.Equal(Money.Eur(1000), Money.Eur(-1000).Abs());
         Assert.Equal(Money.Eur(-1000), eur.Negated());
+    }
+
+    // the api tells a value already in its currency's own minor units from an older agent's hundredths by this mark alone,
+    // so a euro amount writes exactly what it always wrote
+    [Theory]
+    [InlineData("EUR", "{\"value\":1234,\"currency\":\"EUR\"}")]
+    [InlineData("JPY", "{\"value\":1234,\"currency\":\"JPY\",\"minor_units\":0}")]
+    [InlineData("KWD", "{\"value\":1234,\"currency\":\"KWD\",\"minor_units\":3}")]
+    public void An_amount_states_its_decimals_only_when_they_are_not_two(string currency, string json)
+    {
+        var amount = new Money(1234, currency);
+
+        Assert.Equal(json, JsonSerializer.Serialize(amount, ConnectorWireJson.Options));
+        Assert.Equal(json, JsonSerializer.Serialize(amount.Negated().Abs() + new Money(0, currency), ConnectorWireJson.Options));
+    }
+
+    [Theory]
+    [InlineData("{\"value\":123400,\"currency\":\"JPY\"}")]
+    [InlineData("{\"value\":123,\"currency\":\"KWD\"}")]
+    [InlineData("{\"value\":1234,\"currency\":\"JPY\",\"minor_units\":0}")]
+    [InlineData("{\"value\":1234,\"currency\":\"KWD\",\"minor_units\":3}")]
+    [InlineData("{\"value\":1234,\"currency\":\"EUR\"}")]
+    public void An_amount_read_back_keeps_the_mark_it_was_written_with_and_gains_none(string json)
+    {
+        var read = JsonSerializer.Deserialize<Money>(json, ConnectorWireJson.Options);
+
+        Assert.Equal(json, JsonSerializer.Serialize(read, ConnectorWireJson.Options));
     }
 }

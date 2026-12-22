@@ -55,6 +55,13 @@ public sealed class ContentHashTests
         Assert.Equal(baseline, ContentHash.Of(Tx() with { ContentHash = "sha256:whatever" }));
     }
 
+    // pinned before amounts were scaled by their currency: a euro record keeps its hash, so nothing is written twice
+    [Fact]
+    public void A_euro_transaction_hashes_as_it_did_before_amounts_were_scaled_by_their_currency()
+    {
+        Assert.Equal("sha256:1526d51f9edcc39e725e8a9cdcb93eec12ae2c24fb3b0c6248d63cf4da0653f0", ContentHash.Of(Tx()));
+    }
+
     [Fact]
     public void Changes_when_the_amount_changes()
     {

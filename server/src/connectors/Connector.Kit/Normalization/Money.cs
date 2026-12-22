@@ -7,11 +7,20 @@ namespace Connector.Kit.Normalization;
 // minor units plus an ISO-4217 code; never a float, never a decimal that went through a locale
 public readonly record struct Money
 {
-    [JsonConstructor]
+    // an amount built in code is in its currency's own minor units, so it states their decimals where they are not two
     public Money(long value, string currency)
+        : this(value, currency, DecimalsOffTwo(currency))
+    {
+    }
+
+    // read back as written: an older agent's value counts hundredths in every currency and carries no mark, and inferring
+    // one here would make the api take those hundredths for yen
+    [JsonConstructor]
+    public Money(long value, string currency, int? minorUnits)
     {
         Value = value;
         Currency = currency;
+        MinorUnits = minorUnits;
     }
 
     /// <summary>Minor units. Negative means money left the account.</summary>
@@ -20,6 +29,13 @@ public readonly record struct Money
     /// <summary>ISO-4217, uppercase.</summary>
     public string Currency { get; init; }
 
+    /// <summary>
+    /// The decimals <see cref="Value"/> was scaled by, stated only when the currency has other than two (JPY 0, KWD 3).
+    /// Absent on a value from an agent that scaled every currency by a hundred.
+    /// </summary>
+    [JsonPropertyName("minor_units")]
+    public int? MinorUnits { get; init; }
+
     public static Money Eur(long minorUnits) => new(minorUnits, "EUR");
 
     public static Money Zero(string currency = "EUR") => new(0, currency);
@@ -27,6 +43,9 @@ public readonly record struct Money
     public Money Negated() => this with { Value = -Value };
 
     public Money Abs() => Value < 0 ? Negated() : this;
+
+    private static int? DecimalsOffTwo(string? currency) =>
+        CurrencyMinorUnits.Of(currency) is var digits && digits != 2 ? digits : null;
 
     public static Money operator +(Money a, Money b)
     {
