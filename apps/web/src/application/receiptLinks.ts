@@ -2,6 +2,7 @@ import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
 import { receiptLinkId } from '@/domain/feedIds';
 import { answeredItems } from '@/domain/receiptLineCats';
+import { deleteReceipt } from './receiptFiles';
 import type { Repo } from '@/db/repo';
 import type { StorageBackend } from '@/db/backend';
 import type { LinkedReceipt, ReceiptLinkRow, ReceiptPick, ReceiptRow, ShownReceipt, StoreConnLinkRow } from '@/db/types';
@@ -91,7 +92,7 @@ const withRejected = (link: Pick<ReceiptLinkRow, 'rejectedTxIds'>, txIds: readon
 export async function releaseLink(repo: Repo, spaceId: string, link: ReceiptLinkRow, txIds: readonly string[]): Promise<void> {
   if (isSpaceOwn(link)) {
     await repo.remove('receiptLink', spaceId, link.id);
-    await repo.remove('receipt', spaceId, link.receiptId);
+    await deleteReceipt(repo, { id: link.receiptId, spaceId });
     return;
   }
   await repo.upsert('receiptLink', spaceId, link.id, {

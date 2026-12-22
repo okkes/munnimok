@@ -7,7 +7,7 @@ import { DexieBackend } from '@/db/backend';
 import { HlcClock } from '@/sync/hlc';
 import { receiptFileId } from '@/domain/feedIds';
 import type { ReceiptLinkRow, ReceiptRow } from '@/db/types';
-import { IMAGE_SLOT, MAX_RECEIPT_PICTURES, documentSlot, readReceiptFile, receiptImageIds, splitReceiptFiles, writeReceiptPhoto, writeReceiptPhotos } from './receiptFiles';
+import { IMAGE_SLOT, MAX_RECEIPT_PICTURES, deleteReceipt, documentSlot, readReceiptFile, receiptImageIds, splitReceiptFiles, writeReceiptPhoto, writeReceiptPhotos } from './receiptFiles';
 import { spaceReceipts, writeReceiptLink } from './receiptLinks';
 
 const FEED = 'feed-stores';
@@ -53,6 +53,18 @@ describe('what a receipt holds is kept apart from it (#630)', () => {
     expect(linked.documents?.[1]).toMatchObject({ kind: 'invoice', mime: 'application/pdf', filename: 'factuur-1.pdf' });
     expect(await readReceiptFile(backend, linked.documents?.[1].fileId)).toBe(`${PDF}1`);
     expect(await backend.bySpace('receiptFile', SPACE)).toEqual([]);
+  });
+
+  it('a deleted receipt takes its photo and invoices along: emptied and removed, as changes every device and the server receive', async () => {
+    const receipt = await seedReceipt();
+    const fileIds = [receipt.imageId!, ...receipt.documents!.map((document) => document.fileId)];
+
+    await deleteReceipt(repo, receipt);
+
+    expect((await backend.get('receipt', receipt.id))?.deleted).toBe(1);
+    for (const fileId of fileIds) expect(await backend.get('receiptFile', fileId)).toMatchObject({ dataUrl: '', deleted: 1 });
+    const queued = (await backend.outboxAll()).filter((op) => op.entity === 'receiptFile' && fileIds.includes(op.entityId));
+    expect(new Set(queued.filter((op) => op.deleted).map((op) => op.entityId))).toEqual(new Set(fileIds));
   });
 });
 

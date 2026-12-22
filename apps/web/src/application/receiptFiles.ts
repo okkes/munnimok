@@ -8,7 +8,7 @@ import type { ReceiptDocument, ReceiptLinkRow, ReceiptRow } from '@/db/types';
 
 // #630: a receipt's photo and invoices are receiptFile rows of the receipt's own space (the feed it lives in), named by
 // the slot they fill; whoever reads the receipt reads them there (#648: a space keeps no copies).
-// A file is never removed with its row: an edit made elsewhere can bring a removed row back, and it finds its picture
+// A deleted receipt takes its files along (#795): a row an edit elsewhere brings back has no picture any more
 
 export const IMAGE_SLOT = 'image';
 export const documentSlot = (index: number): string => `doc:${index}`;
@@ -49,6 +49,24 @@ export async function writeReceiptPhotos(
 /** a receipt's pictures, in order */
 export const receiptImageIds = (receipt: Pick<ReceiptRow, 'imageId' | 'moreImageIds'> | null | undefined): string[] =>
   receipt ? [receipt.imageId, ...(receipt.moreImageIds ?? [])].filter((id): id is string => !!id) : [];
+
+/** emptied before they are removed: the rows shrink on every device, and the server drops the pictures from its log */
+export async function dropReceiptFiles(repo: Repo, spaceId: string, fileIds: readonly string[]): Promise<void> {
+  for (const fileId of fileIds) {
+    await repo.upsert('receiptFile', spaceId, fileId, { dataUrl: '' });
+    await repo.remove('receiptFile', spaceId, fileId);
+  }
+}
+
+/** the receipt is gone, and with it its pictures and invoices — where it lives, so for everyone who read it */
+export async function deleteReceipt(repo: Repo, receipt: Pick<ReceiptRow, 'id' | 'spaceId'>): Promise<void> {
+  const row = await repo.store.get('receipt', receipt.id);
+  const fileIds = [...receiptImageIds(row), ...(row?.documents ?? []).map((document) => document.fileId).filter((id) => !!id)];
+  await repo.batch(async () => {
+    await dropReceiptFiles(repo, receipt.spaceId, fileIds);
+    await repo.remove('receipt', receipt.spaceId, receipt.id);
+  });
+}
 
 /** what a file holds; null when it is not (yet) on this device */
 export async function readReceiptFile(store: StorageBackend, fileId: string | undefined): Promise<string | null> {

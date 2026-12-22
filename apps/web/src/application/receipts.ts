@@ -4,7 +4,7 @@ import { measure } from '@/lib/perf';
 import { receiptLinkId, txMetaId } from '@/domain/feedIds';
 import { txTitle } from '@/lib/text';
 import { completeActivity, logActivity, logActivityAs } from './activity';
-import { MAX_RECEIPT_PICTURES, receiptImageIds, writeReceiptPhotos } from './receiptFiles';
+import { MAX_RECEIPT_PICTURES, deleteReceipt, dropReceiptFiles, receiptImageIds, writeReceiptPhotos } from './receiptFiles';
 import { pictureHash, samePicture } from './receiptDuplicates';
 import { acceptProposal, attachReceiptTo, detachReceiptFrom, linkedTxIds, rejectProposal, releaseLink, removeLinksTo, writeReceiptLink } from './receiptLinks';
 import type { ReceiptRef } from './receiptLinks';
@@ -12,7 +12,6 @@ import { matchReceiptEverywhere } from './receiptMatching';
 import { localToday } from './recurring';
 import { ensureScansFeed, shareScansLocally } from './storeFeed';
 import type { ReceiptLinkRow, ReceiptPick, ReceiptRow } from '@/db/types';
-import type { Repo } from '@/db/repo';
 import type { SpaceTx } from '@/db/joined';
 
 // #648: a receipt lives once, where it was made — a photo taken on a payment in that payment's space, a scan in its
@@ -48,14 +47,6 @@ async function storedPictures(pictures: ReceiptPictures): Promise<string[]> {
   const out: string[] = [];
   for (const picture of pictureList(pictures).slice(0, MAX_RECEIPT_PICTURES)) out.push(await downscaleImage(picture, 2048, 0.8));
   return out;
-}
-
-/** emptied before they are removed: the rows shrink on every device, and the server drops the pictures from its log */
-async function dropFiles(repo: Repo, spaceId: string, fileIds: readonly string[]): Promise<void> {
-  for (const fileId of fileIds) {
-    await repo.upsert('receiptFile', spaceId, fileId, { dataUrl: '' });
-    await repo.remove('receiptFile', spaceId, fileId);
-  }
 }
 
 /** the parts after the first, as the receipt names them: one picture where there were several clears the field */
@@ -151,7 +142,7 @@ export function useReceiptOps(): ReceiptOps {
     await repo.batch(async () => {
       const fields = await writeReceiptPhotos(repo, receipt.spaceId, receipt.id, images, (index) => `image:${take}:${index}`);
       await repo.upsert('receipt', receipt.spaceId, receipt.id, { imageId: fields.imageId, ...morePictures(fields.moreImageIds, row.moreImageIds), ...(hash ? { pictureHash: hash } : {}) });
-      await dropFiles(repo, receipt.spaceId, before);
+      await dropReceiptFiles(repo, receipt.spaceId, before);
     });
     if (quiet) return;
     const link = await store.get('receiptLink', receiptLinkId(spaceId, receipt.id));
@@ -220,7 +211,7 @@ export function useReceiptOps(): ReceiptOps {
       if (fileIds.length === 0) return;
       await repo.batch(async () => {
         await repo.upsert('receipt', receipt.spaceId, receipt.id, { imageId: null as never, ...morePictures(undefined, row?.moreImageIds) });
-        await dropFiles(repo, receipt.spaceId, fileIds);
+        await dropReceiptFiles(repo, receipt.spaceId, fileIds);
       });
     },
     replacePhotos: async (receipt, pictures) => {
@@ -238,7 +229,7 @@ export function useReceiptOps(): ReceiptOps {
       }
       await removeLinksTo(repo, (row) => row.receiptId === copy.id);
       await repo.batch(async () => {
-        await dropFiles(repo, copy.spaceId, receiptImageIds(copy));
+        await dropReceiptFiles(repo, copy.spaceId, receiptImageIds(copy));
         await repo.remove('receipt', copy.spaceId, copy.id);
       });
       // one line per scan: the copy's own says what became of it
@@ -267,7 +258,7 @@ export function useReceiptOps(): ReceiptOps {
     },
     removeReceipt: async (receipt) => {
       const row = await store.get('receipt', receipt.id);
-      await repo.remove('receipt', receipt.spaceId, receipt.id);
+      await deleteReceipt(repo, receipt);
       await removeLinksTo(repo, (link) => link.receiptId === receipt.id);
       // gone from every payment it was on: the line names the shop
       void logActivity(store, repo, spaceId, 'receiptDelete', row?.merchant);

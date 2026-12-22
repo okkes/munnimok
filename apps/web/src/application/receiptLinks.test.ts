@@ -133,15 +133,16 @@ describe('one receipt, several transactions (user 2026-10-08)', () => {
     expect((await backend.get('receipt', photo.receiptId))?.deleted).toBe(1);
   });
 
-  it('a removed photo that an edit made elsewhere brings back still has its picture (#630)', async () => {
+  it('a deleted photo takes its picture along, also when an edit made elsewhere brings the row back', async () => {
     const photo = await seedOwnPhoto('pay-1');
     await releaseLink(repo, SPACE, (await backend.get('receiptLink', photo.linkId))!, ['pay-1']);
+    expect(await backend.get('receiptFile', photo.imageId)).toMatchObject({ deleted: 1, dataUrl: '' });
 
     // another device read the photo's lines while this one removed it: the later write wins, the row is back
     await repo.upsert('receipt', SPACE, photo.receiptId, { items: [{ name: 'Brood', totalCents: 1500 }] });
 
-    expect(await backend.get('receipt', photo.receiptId)).toMatchObject({ deleted: 0, imageId: photo.imageId });
-    expect(await backend.get('receiptFile', photo.imageId)).toMatchObject({ deleted: 0, dataUrl: 'data:image/jpeg;base64,ZmFrZQ==' });
+    expect((await backend.get('receipt', photo.receiptId))?.deleted).toBe(0);
+    expect(await backend.get('receiptFile', photo.imageId)).toMatchObject({ deleted: 1, dataUrl: '' });
   });
 
   it('the space own receipt and its link go with its last transaction, and remember no rejected ones on the way', async () => {
