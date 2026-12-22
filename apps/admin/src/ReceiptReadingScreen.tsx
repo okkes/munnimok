@@ -8,7 +8,8 @@ export interface ReceiptReadingDoc {
   model: string | null;
   dailyPerUser: number | null;
   monthlyCap: number | null;
-  readThisMonth: number;
+  /** absent when the API did not count: shown as unknown, never as none */
+  readThisMonth?: number | null;
 }
 
 export interface ReceiptReadingSettings {
@@ -72,7 +73,7 @@ export function ReceiptReadingScreen({
       )}
       {doc.enabled && (
         <p className="hint" data-testid="receipt-reading-month">
-          {doc.readThisMonth.toLocaleString()} receipts read this month
+          {doc.readThisMonth?.toLocaleString() ?? '—'} receipts read this month
           {doc.monthlyCap === null ? '' : ` of ${doc.monthlyCap.toLocaleString()}`} · provider: {doc.provider ?? 'unknown'}.
         </p>
       )}

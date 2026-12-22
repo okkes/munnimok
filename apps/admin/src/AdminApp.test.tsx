@@ -633,7 +633,7 @@ describe('AdminApp (bank connections)', () => {
     { ...SESSION, sessionId: 'ses_a1', userSub: 'sub-alice', userName: 'Alice', connectionId: 'conn-alive-1', state: 'active', keptBundle: true, stale: false, lastScheduleError: null },
     { ...SESSION, sessionId: 'ses_a2', userSub: 'sub-alice', userName: 'Alice', connectionId: 'conn-dead-1' },
     { ...SESSION, sessionId: 'ses_a3', userSub: 'sub-alice', userName: 'Alice', connectionId: 'conn-dead-2', state: 'failed' },
-    { ...SESSION, sessionId: 'ses_b1', userSub: 'sub-bob', userName: 'sub-bob', provider: 'enablebanking', state: 'active', keptBundle: true, stale: false, lastScheduleError: null },
+    { ...SESSION, sessionId: 'ses_b1', userSub: 'sub-bob', userName: 'sub-bob', provider: 'enablebanking', state: 'active', keptBundle: true, stale: false, lastScheduleError: null, accounts: undefined },
   ];
 
   it('lists every open-banking session per user with the stale ones marked; the toggle asks for every party; the filter narrows', async () => {
@@ -657,6 +657,8 @@ describe('AdminApp (bank connections)', () => {
     expect(screen.queryByTestId('session-stale-ses_a1')).toBeNull();
     expect(screen.getByTestId('bank-connections-user-sub-bob').textContent).toContain('Enable Banking');
     expect(screen.getByTestId('bank-connections-tiles').textContent).toContain('Stale');
+    expect(screen.getByTestId('session-accounts-ses_a1').textContent).toBe('2');
+    expect(screen.getByTestId('session-accounts-ses_b1').textContent).toBe('—');
 
     fireEvent.click(screen.getByTestId('bank-connections-all'));
     await waitFor(() => expect(asked).toContain('true'));
@@ -854,6 +856,14 @@ describe('AdminApp (receipt reading, #567)', () => {
     expect(screen.getByTestId('receipt-reading-off').textContent).toContain('no key for the receipt reader');
     expect(screen.queryByTestId('receipt-reading-month')).toBeNull();
     expect((screen.getByTestId('receipt-reading-model') as HTMLSelectElement).value).toBe('some-other-model');
+
+    cleanup();
+    scriptFetch({
+      ...HAPPY_ROUTES(),
+      'GET /admin/receipt-reading': () => ({ body: { enabled: true, provider: 'anthropic', defaultModel: null, model: null, dailyPerUser: null, monthlyCap: null } }),
+    });
+    await openReceiptReading();
+    expect(screen.getByTestId('receipt-reading-month').textContent).toBe('— receipts read this month · provider: anthropic.');
 
     cleanup();
     scriptFetch(HAPPY_ROUTES());
