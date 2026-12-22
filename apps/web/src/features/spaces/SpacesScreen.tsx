@@ -17,7 +17,7 @@ import { takeSpacesCreateIntent } from './spacesHandoff';
 import { useAttentionMap } from '@/application/spaceAttention';
 import { DEFAULT_HISTORY_MONTHS, SPACE_COLORS, SPACE_ICONS, isoMonthsAgo } from './spaceDefaults';
 import { PERIOD_KEYS, PeriodControls } from './PeriodSettingsScreen';
-import { CURRENCIES } from '@/domain/countries';
+import { LedgerCurrencySheet } from './LedgerCurrencySheet';
 import type { SpacePeriodType } from '@/db/types';
 import { HelpButton } from '@/features/help/HelpButton';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -25,7 +25,6 @@ import { Button } from '@/ui/Button';
 import { ColorPicker } from '@/ui/ColorPicker';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
-import { Chip } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { WebcamCaptureSheet, useWebcamDoor } from '@/ui/WebcamCaptureSheet';
 import { minaSuggestedSpaceName } from '@/features/mina/steps';
@@ -354,27 +353,13 @@ export function SpacesScreen() {
           />
         </div>
       </Sheet>
-      <Sheet open={currencyOpen} onOpenChange={setCurrencyOpen} title={t('space.ledgerCurrency')} size="form" dragHandle>
-        <div className="flex flex-col gap-3 pt-1">
-          <p className="text-[12px] text-ink-3">{t('space.ledgerCurrencyInfo')}</p>
-          <div className="flex flex-wrap gap-2">
-            {CURRENCIES.map((c) => (
-              <Chip
-                key={c}
-                className="font-mono"
-                testId={`space-create-currency-${c}`}
-                selected={currency === c}
-                onClick={() => {
-                  setCurrency(c);
-                  setCurrencyOpen(false);
-                }}
-              >
-                {c}
-              </Chip>
-            ))}
-          </div>
-        </div>
-      </Sheet>
+      <LedgerCurrencySheet
+        open={currencyOpen}
+        onOpenChange={setCurrencyOpen}
+        value={currency}
+        onPick={setCurrency}
+        testIdPrefix="space-create-currency"
+      />
       <Sheet open={historyOpen} onOpenChange={setHistoryOpen} title={t('space.historyStart')} size="form">
         <div className="flex flex-col gap-3 pt-1">
           <p className="text-[12px] text-ink-3">{t('space.historyStartSub')}</p>

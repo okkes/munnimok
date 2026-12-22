@@ -16,7 +16,7 @@ import { useSession } from '@/app/session';
 import { AppBar } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
-import { Chip, Row } from '@/ui/primitives';
+import { Row } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { useQuery } from '@/db/useQuery';
 import { SpacePicture } from '@/features/spaces/SpacePicture';
@@ -25,7 +25,7 @@ import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { SharedSpaceBadge } from '@/features/spaces/SpaceSwitcher';
 import { PERIOD_KEYS } from '@/features/spaces/PeriodSettingsScreen';
 import { DEFAULT_HISTORY_MONTHS, isoMonthsAgo } from '@/features/spaces/spaceDefaults';
-import { CURRENCIES } from '@/domain/countries';
+import { LedgerCurrencySheet } from '@/features/spaces/LedgerCurrencySheet';
 import { LAST_SYNC_KEY } from '@/sync/engine';
 import type { SyncStatus } from '@/sync/engine';
 import { readRefusedChanges } from '@/sync/refused';
@@ -345,30 +345,15 @@ export function SettingsScreen() {
       </div>
 
       {/* picking a value applies immediately (LWW makes it safe) */}
-      <Sheet open={currencyOpen} onOpenChange={setCurrencyOpen} title={t('space.ledgerCurrency')} size="form" dragHandle>
-        <div className="flex flex-col gap-3 pt-1">
-          {/* "ledger" is deliberate: it anchors budgets, goals and period totals for every member; display currency is on Profile */}
-          <p className="text-[12px] text-ink-3">{t('space.ledgerCurrencyInfo')}</p>
-          <ReadOnlyNote testId="space-currency-readonly-note" />
-          <div className="flex flex-wrap gap-2">
-            {CURRENCIES.map((c) => (
-              <Chip
-                key={c}
-                className="font-mono"
-                testId={`space-currency-${c}`}
-                disabled={readOnly}
-                selected={activeSpace?.currency === c}
-                onClick={() => {
-                  void updateSpace({ currency: c });
-                  setCurrencyOpen(false);
-                }}
-              >
-                {c}
-              </Chip>
-            ))}
-          </div>
-        </div>
-      </Sheet>
+      <LedgerCurrencySheet
+        open={currencyOpen}
+        onOpenChange={setCurrencyOpen}
+        value={activeSpace?.currency}
+        onPick={(c) => void updateSpace({ currency: c })}
+        testIdPrefix="space-currency"
+        disabled={readOnly}
+        note={<ReadOnlyNote testId="space-currency-readonly-note" />}
+      />
 
       <Sheet open={historyOpen} onOpenChange={closeHistory} title={t('space.historyStart')} size="form">
         <div className="flex flex-col gap-3 pt-1">
