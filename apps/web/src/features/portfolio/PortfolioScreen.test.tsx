@@ -138,6 +138,31 @@ describe('Portfolio (demo identity)', () => {
     }
   }, 40_000);
 
+  it('a holding\'s lots are shown in the holding\'s own currency: yen, dinar and euro side by side', async () => {
+    renderApp('/portfolio');
+    await screen.findByTestId('pf-empty');
+    const { MunniDB } = await import('@/db/schema');
+    const { DexieBackend } = await import('@/db/backend');
+    const { Repo } = await import('@/db/repo');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('pf-cur'), { trackOutbox: false });
+    for (const currency of ['JPY', 'KWD', 'EUR']) {
+      await repo.upsert('holding', 'demo_space', `h-${currency}`, { name: `Fund ${currency}`, assetClass: 'etf', currency, priceSource: 'manual' });
+      await repo.upsert('lot', 'demo_space', `lot-${currency}`, { holdingId: `h-${currency}`, kind: 'buy', date: '2026-06-02', quantity: 2, totalCents: -1234 });
+    }
+    db.close();
+
+    const lotText = async (currency: string) => {
+      cleanup();
+      renderApp(`/portfolio/h-${currency}`);
+      return (await screen.findByTestId(`pf-lot-lot-${currency}`, {}, { timeout: 5000 })).textContent;
+    };
+    expect(await lotText('JPY')).toContain('¥1,234');
+    expect(await lotText('KWD')).toMatch(/KWD\s1\.234/);
+    expect(await lotText('EUR')).toContain('€12.34');
+  }, 20_000);
+
   it('the DEGIRO transactions export imports idempotently', async () => {
     renderApp('/portfolio');
     await screen.findByTestId('screen-portfolio');

@@ -69,7 +69,7 @@ export function HoldingDetailScreen() {
     return <div className="h-full" data-testid="screen-holding-detail" />;
 
   const currency = model?.currency ?? 'EUR';
-  const money = (cents: number) => fmtCents(cents, currency, lang);
+  const money = (cents: number) => fmtCents(cents, view.holding.currency, lang);
   const worth = (cents: number, opts?: { sign?: boolean }) => fmtSensitive(cents, currency, { ...opts, asRecorded: true });
   const fmtDate =(iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
 
