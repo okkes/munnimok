@@ -328,7 +328,8 @@ const OCR_SKIP = /totaal|subtotaal|bonus|korting|te betalen|pinnen|betaald|wisse
 // lazy group's backtracking is bounded — not super-linear in practice
 const OCR_ITEM = /^(?:(\d{1,2})\s*[x×]\s*)?(.{2,40}?)\s+(\d{1,4}[.,]\d{2})\s*(-?)$/; // NOSONAR(S5852) bounded input
 
-export function parseReceiptText(text: string): ReceiptItem[] {
+// a receipt that states no currency is a Dutch till's, in euro
+export function parseReceiptText(text: string, currency = 'EUR'): ReceiptItem[] {
   const items: ReceiptItem[] = [];
   for (const raw of text.split('\n')) {
     const line = raw.trim().slice(0, 60);
@@ -336,7 +337,7 @@ export function parseReceiptText(text: string): ReceiptItem[] {
     const match = OCR_ITEM.exec(line);
     if (!match) continue;
     const [, qty, name, price, minus] = match;
-    const cents = parseCents(price) ?? 0;
+    const cents = parseCents(price, currency) ?? 0;
     if (cents <= 0) continue;
     // a Dutch register prints what it takes off with the minus behind the amount
     items.push({

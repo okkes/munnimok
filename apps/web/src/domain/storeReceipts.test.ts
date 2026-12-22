@@ -269,6 +269,14 @@ describe('OCR text parsing', () => {
     ]);
   });
 
+  it('reads the prices in the receipt currency: yen, euro and dinar', () => {
+    const text = ['BANANEN 1,89', 'KAAS 7,00'].join('\n');
+    const totals = (currency: string) => parseReceiptText(text, currency).map((item) => item.totalCents);
+    expect(totals('JPY')).toEqual([7]);
+    expect(totals('EUR')).toEqual([189, 700]);
+    expect(totals('KWD')).toEqual([1890, 7000]);
+  });
+
   it('garbage in, nothing out', () => {
     expect(parseReceiptText('')).toEqual([]);
     expect(parseReceiptText('welkom bij albert heijn\nfijne dag')).toEqual([]);
