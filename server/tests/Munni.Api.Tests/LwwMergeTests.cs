@@ -6,6 +6,19 @@ namespace Munni.Api.Tests;
 public class LwwMergeTests
 {
     [Fact]
+    public void Server_stamps_taken_inside_one_millisecond_each_outrank_the_one_before()
+    {
+        // a batch restarts its counter: two batches inside one millisecond once made the same stamps
+        var stamps = Enumerable.Range(0, 2000).Select(i => ServerHlc.Now(i % 3)).ToList();
+
+        for (var i = 1; i < stamps.Count; i++)
+        {
+            Assert.True(string.CompareOrdinal(stamps[i], stamps[i - 1]) > 0, $"{stamps[i]} does not outrank {stamps[i - 1]}");
+        }
+        Assert.All(stamps, stamp => Assert.Equal(ServerHlc.Floor.Length, stamp.Length));
+    }
+
+    [Fact]
     public void A_server_stamp_made_in_the_same_millisecond_passes_the_one_it_replaces()
     {
         var held = ServerHlc.Encode(1_000, 3);

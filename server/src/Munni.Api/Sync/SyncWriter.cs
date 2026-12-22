@@ -114,7 +114,32 @@ public static class ServerHlc
 {
     public const string DeviceId = "server";
 
-    public static string Now(int counter = 0) => Encode(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), counter);
+    private const int CounterRoom = 36 * 36 * 36 * 36;
+    private static readonly Lock Gate = new();
+    private static long lastWallMs;
+    private static int lastCounter;
+
+    /// Each stamp outranks every one this process gave before: a tie keeps the older value, so two writes of one field
+    /// inside a millisecond (or across a clock set back) would otherwise lose the later one. <paramref name="counter"/>
+    /// orders a batch's own writes and is the least the stamp's counter will be
+    public static string Now(int counter = 0)
+    {
+        var wallMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        lock (Gate)
+        {
+            if (wallMs > lastWallMs)
+            {
+                (lastWallMs, lastCounter) = (wallMs, counter);
+            }
+            else
+            {
+                lastCounter = Math.Max(lastCounter + 1, counter);
+            }
+            // the counter has four places: past them the stamp would sort wrong, so the wall moves on instead
+            if (lastCounter >= CounterRoom) (lastWallMs, lastCounter) = (lastWallMs + 1, 0);
+            return Encode(lastWallMs, lastCounter);
+        }
+    }
 
     /// the stamp that loses to every other: fills a field nobody set yet and never outranks an opinion
     /// a device holds or forms later
