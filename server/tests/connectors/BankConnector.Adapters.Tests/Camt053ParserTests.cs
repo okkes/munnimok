@@ -98,6 +98,24 @@ public sealed class Camt053ParserTests
         Assert.Equal(new DateOnly(2026, 6, 30), statement.Transactions[3].BookedAt);
     }
 
+    // a stamp is booked on the day it names where it was written: half past midnight in Amsterdam is still the
+    // day before in UTC
+    [Theory]
+    [InlineData("2026-06-02T00:30:00+02:00")]
+    [InlineData("2026-06-02T23:30:00-05:00")]
+    [InlineData("2026-06-02T00:30:00")]
+    public void A_booking_stamp_is_read_on_the_day_it_names(string stamp)
+    {
+        var xml = BankFixtures.Read(BankFixtures.Camt053AsnCurrent);
+        var stamped = new System.Text.RegularExpressions.Regex(@"<BookgDt>\s*<Dt>2026-06-02</Dt>")
+            .Replace(xml, $"<BookgDt><DtTm>{stamp}</DtTm>", 1);
+        Assert.NotEqual(xml, stamped);
+
+        var statement = Assert.Single(Camt053Parser.Parse(stamped, Options(AccountType.Current)));
+
+        Assert.Equal(new DateOnly(2026, 6, 2), statement.Transactions[0].BookedAt);
+    }
+
     [Fact]
     public void The_counterparty_is_the_creditor_on_a_debit_and_the_debtor_on_a_credit()
     {

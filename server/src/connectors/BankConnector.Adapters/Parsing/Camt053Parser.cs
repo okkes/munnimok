@@ -420,9 +420,10 @@ public static class Camt053Parser
         var timestamp = wrapper.Child("DtTm").Text();
         if (timestamp is not null)
         {
-            return DateTimeOffset.TryParse(timestamp, CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed)
-                ? DateOnly.FromDateTime(parsed.UtcDateTime)
+            // the day the stamp names in its own offset, as the bank booked it; in UTC a stamp just after midnight
+            // falls on the day before
+            return DateTimeOffset.TryParse(timestamp, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed)
+                ? DateOnly.FromDateTime(parsed.DateTime)
                 : throw ConnectorException.ProviderChanged($"{provider}: {where}/DtTm is not an ISO timestamp: '{timestamp}'");
         }
 
