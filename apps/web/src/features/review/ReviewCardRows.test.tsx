@@ -182,6 +182,23 @@ describe('the review card: prepared suggestions and every row standing', () => {
     expect(screen.queryByTestId('review-loan-over')).toBeNull();
   }, 30_000);
 
+  it.each([
+    ['JPY', '¥43,792 left'],
+    ['KWD', /KWD\s43\.792 left/],
+    ['EUR', '€437.92 left'],
+  ])('what a loan kept in %s still owes is said in its own currency', async (currency, owed) => {
+    await land(async (repo) => {
+      await repo.upsert('account', DEMO_SPACE_ID, 'loan-cur', { type: 'loan', source: 'manual', currency, name: 'Car fund', balanceCents: -43792, openingCents: -43792 });
+      // a second loan keeps the payment from being linked on its own as it lands
+      await repo.upsert('account', DEMO_SPACE_ID, 'loan-other', { type: 'loan', source: 'manual', currency: 'EUR', name: 'Other loan', balanceCents: -274631, openingCents: -274631 });
+      await repo.upsert('transaction', DEMO_SPACE_ID, 'repay-cur', { ...flagged, date: '2026-01-01', amountCents: -60000, merchant: 'Transfer 17', catId: 'loanRepayment' });
+    });
+    await openReview('Transfer 17');
+    fireEvent.click(screen.getByTestId('review-counter-row'));
+    fireEvent.click(await screen.findByTestId('counter-pick-loan-cur'));
+    expect((await screen.findByTestId('review-loan-over')).textContent).toMatch(owed);
+  }, 30_000);
+
   it('#565: a payment munni linked to its loan when it landed has moved the loan — the card says what went beyond', async () => {
     await land(async (repo) => {
       // its plan is €600 a month, so a €600 payment is this loan's

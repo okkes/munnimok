@@ -623,7 +623,7 @@ function sliceStory(
 function loanOverNote(
   t: TFunc,
   lang: Lang,
-  loan: Parameters<typeof wouldOverpayCents>[0] & { name: string } | undefined,
+  loan: Parameters<typeof wouldOverpayCents>[0] & { name: string; currency: string } | undefined,
   tx: Pick<SpaceTx, 'id' | 'amountCents' | 'date' | 'currency' | 'transferPeerId' | 'loanCounted' | 'linkedAccountId'>,
   draft: ReviewDraft | null,
   rows: readonly SpaceTx[] | undefined,
@@ -637,7 +637,7 @@ function loanOverNote(
   }
   const over = wouldOverpayCents(loan, tx, rows);
   if (over <= 0) return undefined;
-  return t('tx.loanWouldOverpay', { amount: fmtCents(over, tx.currency, lang), name: loan.name, owed: fmtCents(loanOwedOf(loan, rows), tx.currency, lang) });
+  return t('tx.loanWouldOverpay', { amount: fmtCents(over, tx.currency, lang), name: loan.name, owed: fmtCents(loanOwedOf(loan, rows), loan.currency, lang) });
 }
 
 /** rows that belong together, ruled off from what stands above them; a group without rows leaves no rule behind */
