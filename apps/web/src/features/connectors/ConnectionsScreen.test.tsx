@@ -961,6 +961,7 @@ describe('Connections hub (signed-in user)', () => {
 
     fireEvent.click(screen.getByTestId('conn-manage-c-dead'));
     fireEvent.click(await screen.findByTestId('conn-remove'));
+    fireEvent.click(await screen.findByTestId('conn-remove-delete'));
     await screen.findByTestId('conn-remove-body');
     fireEvent.click(screen.getByTestId('conn-remove-confirm'));
     await waitFor(() => expect(screen.queryByTestId('conn-card-c-dead')).toBeNull());
@@ -1012,6 +1013,7 @@ describe('Connections hub (signed-in user)', () => {
 
     fireEvent.click(screen.getByTestId('conn-manage-c-elsewhere'));
     fireEvent.click(await screen.findByTestId('conn-remove'));
+    fireEvent.click(await screen.findByTestId('conn-remove-delete'));
     await screen.findByTestId('conn-remove-body');
     fireEvent.click(screen.getByTestId('conn-remove-confirm'));
     await waitFor(() => expect(screen.queryByTestId('conn-card-c-elsewhere')).toBeNull());
@@ -1736,6 +1738,8 @@ describe('Connections hub: which spaces read a connection’s receipts (#648)', 
     });
     fireEvent.click(await screen.findByTestId('conn-manage-c-gone', {}, { timeout: 5000 }));
     fireEvent.click(await screen.findByTestId('conn-remove'));
+    expect((await screen.findByTestId('conn-remove-keep')).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByTestId('conn-remove-delete'));
     const body = await screen.findByTestId('conn-remove-body');
     expect(body.textContent).toMatch(/also from the transactions they are on\. 3 transactions lose their receipt\.$/);
     fireEvent.click(screen.getByTestId('conn-remove-confirm'));
@@ -1750,12 +1754,62 @@ describe('Connections hub: which spaces read a connection’s receipts (#648)', 
     db.close();
   }, 20_000);
 
+  it('removing a connection keeps its receipts by default: imports stop, the receipts and their files stay readable, and the connection shows as ended', async () => {
+    await seedConnection('c-kept', { lastSyncAt: new Date(Date.now() - 60_000).toISOString() });
+    const feed = await seedReceipts('c-kept');
+    await seedRows(async (repo) => {
+      await repo.upsert('receiptFile', feed, 'rfile-factuur-2', { ownerId: 'rcp2:mock:c-kept:2', dataUrl: 'data:application/pdf;base64,JVBERi0=' });
+      await repo.upsert('receiptLink', 's-user', receiptLinkId('s-user', 'rcp2:mock:c-kept:1'), { receiptId: 'rcp2:mock:c-kept:1', feedSpaceId: feed, txId: 'tx-1', auto: 0 });
+    });
+    renderAppAsUser('/connections', {
+      api: { ...catalogue, ...granting(feed), [`DELETE /connectors/${PROVIDER}/sessions/ses_1`]: () => ({ loggedOut: true }) },
+    });
+    fireEvent.click(await screen.findByTestId('conn-manage-c-kept', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('conn-remove'));
+    expect((await screen.findByTestId('conn-remove-body')).textContent).toBe('The party is signed out and nothing more is imported. Its receipts stay, also on the transactions they are on.');
+    fireEvent.click(screen.getByTestId('conn-remove-confirm'));
+    expect((await screen.findByTestId('conn-ended-c-kept', {}, { timeout: 5000 })).textContent).toContain('Disconnected');
+    const db = await userDb();
+    await waitFor(async () => expect((await db.storeConns.get('c-kept'))?.status).toBe('ended'));
+    expect((await db.receipts.toArray()).map((r) => r.deleted)).toEqual([0, 0]);
+    expect(await db.receiptFiles.get('rfile-factuur-2')).toMatchObject({ dataUrl: 'data:application/pdf;base64,JVBERi0=', deleted: 0 });
+    expect((await db.receiptLinks.toArray()).map((l) => l.deleted)).toEqual([0]);
+    expect(await db.connectorConns.get('c-kept')).toBeUndefined();
+    db.close();
+  }, 20_000);
+
+  it('a connection ended on another device is not imported here: this device forgets its sign-in, and its receipts can still be deleted', async () => {
+    await seedConnection('c-elsewhere');
+    const feed = await seedReceipts('c-elsewhere');
+    await seedRows(async (repo) => {
+      const { USER_TEST_SUB } = await import('@/test/harness');
+      const { storeFeedId } = await import('@/domain/feedIds');
+      await repo.upsert('storeConn', storeFeedId(USER_TEST_SUB), 'c-elsewhere', { status: 'ended' });
+    });
+    const synced = vi.fn(() => ({ sessionId: 'ses_1', state: 'active', ingested: NO_INGEST }));
+    renderAppAsUser('/connections', { api: { ...catalogue, ...granting(feed), [`POST /connectors/${PROVIDER}/sync`]: synced, [`DELETE /me/feeds/${feed}`]: () => ({}) } });
+    await screen.findByTestId('conn-ended-c-elsewhere', {}, { timeout: 5000 });
+    const db = await userDb();
+    await waitFor(async () => expect(await db.connectorConns.get('c-elsewhere')).toBeUndefined());
+    db.close();
+    expect(synced).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('conn-card-c-elsewhere')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('conn-ended-delete-c-elsewhere'));
+    fireEvent.click(await screen.findByTestId('conn-remove-confirm'));
+    await waitFor(() => expect(screen.queryByTestId('conn-ended-c-elsewhere')).toBeNull(), { timeout: 5000 });
+    const after = await userDb();
+    await waitFor(async () => expect((await after.receipts.toArray()).map((r) => r.deleted)).toEqual([1, 1]));
+    after.close();
+  }, 20_000);
+
   it('a connection whose receipts are on no transaction is removed without a count', async () => {
     await seedConnection('c-quiet', { lastSyncAt: new Date(Date.now() - 60_000).toISOString() });
     const feed = await seedReceipts('c-quiet');
     renderAppAsUser('/connections', { api: { ...catalogue, ...granting(feed) } });
     fireEvent.click(await screen.findByTestId('conn-manage-c-quiet', {}, { timeout: 5000 }));
     fireEvent.click(await screen.findByTestId('conn-remove'));
+    fireEvent.click(await screen.findByTestId('conn-remove-delete'));
     expect((await screen.findByTestId('conn-remove-body')).textContent).toBe(
       'The party is signed out. Its receipts are deleted with this connection, also from the transactions they are on.',
     );

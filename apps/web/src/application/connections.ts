@@ -42,9 +42,21 @@ export function useConnectorConns(): ConnectorConnRow[] | undefined {
   return useQuery(store, async () => store.connectorConnAll(), []);
 }
 
+export const isEnded = (meta: Pick<StoreConnRow, 'status'>): boolean => meta.status === 'ended';
+
+/** the connections that still import: an ended one only keeps its receipts */
+const liveMetas = async (store: StorageBackend): Promise<StoreConnRow[]> =>
+  (await store.allRows('storeConn')).filter((c) => c.deleted === 0 && !isEnded(c));
+
 export function useStoreConnMetas(): StoreConnRow[] | undefined {
   const { store } = useData();
-  return useQuery(store, async () => (await store.allRows('storeConn')).filter((c) => c.deleted === 0), []);
+  return useQuery(store, () => liveMetas(store), []);
+}
+
+/** shops disconnected with their receipts kept: those can still be deleted */
+export function useEndedConnections(): StoreConnRow[] | undefined {
+  const { store } = useData();
+  return useQuery(store, async () => (await store.allRows('storeConn')).filter((c) => c.deleted === 0 && isEnded(c)), []);
 }
 
 /** #445: the ids of the connections that still exist — what an account's `connectionId` is read against */
@@ -52,7 +64,7 @@ export function useLiveConnectionIds(): ReadonlySet<string> | undefined {
   const { store } = useData();
   return useQuery(
     store,
-    async () => new Set((await store.allRows('storeConn')).filter((c) => c.deleted === 0).map((c) => c.id)),
+    async () => new Set((await liveMetas(store)).map((c) => c.id)),
     [],
   );
 }
@@ -86,7 +98,7 @@ export function useConnections(): ConnectionView[] | undefined {
   return useQuery(
     store,
     async () => {
-      const metas = (await store.allRows('storeConn')).filter((c) => c.deleted === 0);
+      const metas = await liveMetas(store);
       const devices = new Map((await store.connectorConnAll()).map((d) => [d.id, d]));
       const views: ConnectionView[] = [];
       for (const meta of metas) {
@@ -285,8 +297,9 @@ export interface ConnectionOps {
   adopt: (args: AdoptArgs) => Promise<AdoptResult>;
   rename: (connectionId: string, displayName: string) => Promise<void>;
   setIcon: (connectionId: string, icon: string | null) => Promise<void>;
-  /** #648: its receipts go with it, from every payment they were on (the user's ruling: nothing is copied to survive) */
-  remove: (connectionId: string) => Promise<void>;
+  /** #648: its receipts go with it, from every payment they were on; with `keepReceipts` (#795) the connection only
+   *  ends and stops importing, its receipts stay where they are */
+  remove: (connectionId: string, options?: { keepReceipts?: boolean }) => Promise<void>;
   syncNow: (connectionId: string, options?: Pick<SyncOptions, 'onChallenge' | 'onProgress'>) => Promise<SyncReport>;
   /** server first: its grant is what lets a space's members read the connection's receipts — so it needs a network */
   setIncludedSpaces: (connectionId: string, spaceIds: string[]) => Promise<void>;
@@ -401,7 +414,7 @@ export function useConnectionOps(): ConnectionOps {
     }
     const feedId = await ensureStoreFeed(storage);
     if (!feedId) throw new Error('the store feed could not be registered');
-    const metas = (await storage.allRows('storeConn')).filter((c) => c.deleted === 0);
+    const metas = await liveMetas(storage);
     const externalId = view.providerAccount?.externalId;
     const providerAccountHash = externalId ? await hashIdentity(manifest.id, externalId) : undefined;
     const duplicateOf = providerAccountHash
@@ -444,7 +457,7 @@ export function useConnectionOps(): ConnectionOps {
       }
       void logActivity(storage, repo, spaceId, 'storeEdit', meta.displayName);
     },
-    remove: async (connectionId) => {
+    remove: async (connectionId, options) => {
       const device = await storage.connectorConnGet(connectionId);
       let relay: PendingRemoval['relay'];
       if (device?.sessionId) {
@@ -459,6 +472,11 @@ export function useConnectionOps(): ConnectionOps {
       // #648: the receipts live in the connection's own feed and go with it — off every payment they were on, in
       // every space; the server erases the feed and tells the other members' devices
       const meta = await metaOf(storage, connectionId);
+      if (options?.keepReceipts && meta) {
+        await endConnection(storage, repo, meta, relay);
+        void logActivity(storage, repo, spaceId, 'storeEnd', meta.displayName);
+        return;
+      }
       const feedId = myReceiptFeedId(connectionId);
       if (feedId) {
         await removeLinksTo(repo, (link) => link.feedSpaceId === feedId);
@@ -475,7 +493,7 @@ export function useConnectionOps(): ConnectionOps {
       void (engine?.syncAll() ?? Promise.resolve()).catch(() => undefined).then(() => sendRemovals(storage)).catch(() => undefined);
       await forgetConnection(storage, connectionId);
       void removeConnectionCipher(storage, connectionId).catch(() => undefined);
-      void logActivity(storage, repo, spaceId, 'storeRemove', meta?.displayName);
+      void logActivity(storage, repo, spaceId, (meta?.kind ?? 'store') === 'store' ? 'storeDelete' : 'storeRemove', meta?.displayName);
     },
     syncNow: (connectionId, options) => syncConnection(storage, repo, connectionId, { engine, ...options }),
     answerReport: async (connectionId, jobId, share) => {
@@ -518,7 +536,28 @@ const KEEP_ALIVE_MS = 12 * 60 * 60 * 1000;
 /** post-bank-sync receipt pull, at most once per connection per interval (R4) */
 const AUTO_SYNC_MS = 15 * 60 * 1000;
 
+// the connection stays in its feed as ended: its receipts stay readable through the spaces' links, nothing imports
+// it, and the sign-in is gone here; the relay's binding is ended as a removal's is
+async function endConnection(storage: StorageBackend, repo: Repo, meta: StoreConnRow, relay: PendingRemoval['relay']): Promise<void> {
+  await repo.upsert('storeConn', meta.spaceId, meta.id, { status: 'ended' });
+  if (relay) await queueRemoval(storage, { connectionId: meta.id, relay });
+  await forgetConnection(storage, meta.id);
+  void removeConnectionCipher(storage, meta.id).catch(() => undefined);
+  void sendRemovals(storage).catch(() => undefined);
+}
+
+/** a connection ended on another device: this one forgets its own sign-in for it */
+async function forgetEnded(storage: StorageBackend): Promise<void> {
+  const ended = new Set((await storage.allRows('storeConn')).filter((c) => c.deleted === 0 && isEnded(c)).map((c) => c.id));
+  for (const row of await storage.connectorConnAll()) {
+    if (!ended.has(row.id)) continue;
+    await forgetConnection(storage, row.id);
+    await removeConnectionCipher(storage, row.id).catch(() => undefined);
+  }
+}
+
 async function syncDue(storage: StorageBackend, repo: Repo, dueMs: number, options: SyncOptions): Promise<void> {
+  await forgetEnded(storage);
   const accounts = await storage.allRows('account');
   for (const row of await storage.connectorConnAll()) {
     if (row.state !== 'active') continue;

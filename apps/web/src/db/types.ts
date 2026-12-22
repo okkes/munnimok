@@ -803,8 +803,9 @@ export interface StoreConnRow extends SyncEnvelope {
   icon?: string;
   providerAccountHash?: string;
   connectedAt: string;
-  /** 'expired' = a sign-in is needed (mirrored from the device row) */
-  status?: 'ok' | 'expired';
+  /** 'expired' = a sign-in is needed (mirrored from the device row); 'ended' = disconnected with its receipts kept:
+   *  nothing imports it any more, its feed stays readable */
+  status?: 'ok' | 'expired' | 'ended';
   /** yyyy-mm-dd (UTC) a regular pass of this connection last landed, on any of the owner's devices: the next sync asks
    *  from the day before it, so a device that never synced it does not ask the party's whole history */
   fetchedOn?: string;
