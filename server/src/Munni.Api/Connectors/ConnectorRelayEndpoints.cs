@@ -100,6 +100,7 @@ public static partial class ConnectorRelayEndpoints
         var group = app.MapGroup(Prefix)
             .RequireAuthorization()
             .WithSafeRouteParams()
+            .AddEndpointFilter<ProviderRouteFilter>()
             .AddEndpointFilter<ConnectorReplyFilter>();
 
         group.MapGet("", Overview);
