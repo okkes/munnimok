@@ -366,6 +366,7 @@ export function TransactionsScreen() {
       to: filters.to,
       minCents: filters.minCents,
       maxCents: filters.maxCents,
+      boundsCurrency: filters.boundsCurrency,
     });
     if (unsettledOnly) matched = matched.filter(hasUnsettledReimbursement);
     if (newOnly) matched = matched.filter((item) => newIds.has(item.id));

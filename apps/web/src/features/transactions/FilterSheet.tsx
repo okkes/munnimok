@@ -27,6 +27,8 @@ export interface SheetFilters {
   /** inclusive bounds on the amount's size, in cents */
   minCents?: number;
   maxCents?: number;
+  /** the currency the two were typed in */
+  boundsCurrency?: string;
 }
 
 export const EMPTY_FILTERS: SheetFilters = { accountIds: new Set(), txTypes: new Set(), mainCatIds: new Set() };
@@ -105,7 +107,7 @@ function AmountRange({ value, currency, onChange }: Readonly<{ value: SheetFilte
   const edit = (field: 'minCents' | 'maxCents', text: string) => {
     (field === 'minCents' ? setMinText : setMaxText)(text);
     const cents = parseCents(text, currency);
-    onChange({ ...value, [field]: cents === null ? undefined : Math.abs(cents) });
+    onChange({ ...value, [field]: cents === null ? undefined : Math.abs(cents), boundsCurrency: currency });
   };
   const box = 'h-10 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 text-[13px] text-ink outline-none';
   return (

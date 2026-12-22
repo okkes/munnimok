@@ -1,5 +1,6 @@
 import type { TxType, TxView } from '@/db/types';
 import { cleanBankText } from '@/lib/text';
+import { majorValue } from './currency';
 import { txSliceViews } from './txSlices';
 
 export interface TxFilter {
@@ -19,6 +20,8 @@ export interface TxFilter {
   /** bounds on the amount's SIZE in cents: "between €10 and €50" finds a purchase and a refund alike */
   minCents?: number;
   maxCents?: number;
+  /** the currency the bounds were typed in; none = one with two decimals */
+  boundsCurrency?: string;
 }
 
 /** part labels are searched too; a numeric query also hits the amount by digit substring ('10' finds 10,99 and 210,15) */
@@ -49,9 +52,10 @@ function querySign(q: string | undefined): -1 | 0 | 1 {
 const withinBounds = (tx: TxView, filter: TxFilter): boolean => {
   if (filter.from && tx.date < filter.from) return false;
   if (filter.to && tx.date > filter.to) return false;
-  const size = Math.abs(tx.amountCents);
-  if (filter.minCents !== undefined && size < filter.minCents) return false;
-  return filter.maxCents === undefined || size <= filter.maxCents;
+  // a bound is a number as typed: a row is held against it by the number it shows, whatever its currency's decimals
+  const size = majorValue(Math.abs(tx.amountCents), tx.currency);
+  if (filter.minCents !== undefined && size < majorValue(filter.minCents, filter.boundsCurrency)) return false;
+  return filter.maxCents === undefined || size <= majorValue(filter.maxCents, filter.boundsCurrency);
 };
 
 export function filterTxs<T extends TxView>(txs: T[], filter: TxFilter): T[] {
