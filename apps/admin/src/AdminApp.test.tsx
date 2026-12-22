@@ -229,6 +229,34 @@ describe('AdminApp (test-auth mode)', () => {
     await screen.findByTestId('admin-users');
   });
 
+  it('an action whose reload loses the connection says the API did not answer, and the console is not left busy', async () => {
+    let down = false;
+    scriptFetch({
+      ...HAPPY_ROUTES(),
+      'GET /admin/users': () => {
+        if (down) throw new TypeError('Failed to fetch');
+        return { body: USERS };
+      },
+      'PUT /admin/catalog': () => {
+        down = true;
+        return {};
+      },
+    });
+    renderAdmin();
+    fireEvent.click(await screen.findByTestId('nav-catalog'));
+    await screen.findByTestId('catalog-cat-groceries');
+    fireEvent.change(screen.getByTestId('catalog-store-ah'), { target: { value: 'albert heijn' } });
+    fireEvent.click(screen.getByTestId('catalog-publish'));
+    await screen.findByText(/did not answer/);
+
+    // back again: the next look loads, and nothing is still held by the action that ran into it
+    down = false;
+    fireEvent.change(screen.getByTestId('admin-sub'), { target: { value: 'sub-bob' } });
+    await waitFor(() => expect(screen.queryByText(/did not answer/)).toBeNull());
+    fireEvent.click(screen.getByTestId('nav-catalog'));
+    expect(((await screen.findByTestId('catalog-add-main')) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it('a failed action surfaces the server error', async () => {
     scriptFetch({
       ...HAPPY_ROUTES(),

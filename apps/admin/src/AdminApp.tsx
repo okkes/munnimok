@@ -203,9 +203,13 @@ export function AdminApp({ config, getToken, signOut, session }: Readonly<AdminA
     setUnreachable(!ping || (!ping.ok && ping.status !== 403));
     if (!ping?.ok) return;
     const [usersRes, healthRes] = await Promise.all([
-      call('/admin/users'),
+      call('/admin/users').catch(() => null),
       fetch(`${config.apiUrl}/health`).catch(() => null),
     ]);
+    if (!usersRes) {
+      setUnreachable(true);
+      return;
+    }
     if (usersRes.ok) setUsers((await usersRes.json()) as AdminUser[]);
     if (healthRes?.ok) setHealth((await healthRes.json()) as HealthInfo);
     const [catalogRes, invitesRes, bankRes, imageRes, receiptRes] = await Promise.all([
@@ -237,8 +241,11 @@ export function AdminApp({ config, getToken, signOut, session }: Readonly<AdminA
       const reason = typeof body?.error === 'string' ? body.error : body?.error?.code;
       setError(reason ?? 'request failed');
     }
-    await reload();
-    setBusy(false);
+    try {
+      await reload();
+    } finally {
+      setBusy(false);
+    }
     return res;
   };
 
@@ -266,8 +273,11 @@ export function AdminApp({ config, getToken, signOut, session }: Readonly<AdminA
       const res = await call(`/admin/bank-connections/${encodeURIComponent(row.sessionId)}`, { method: 'DELETE' }).catch(() => null);
       if (res?.ok) ended += 1;
     }
-    await reload();
-    setBusy(false);
+    try {
+      await reload();
+    } finally {
+      setBusy(false);
+    }
     const failed = rows.length - ended;
     const tail = failed > 0 ? `, ${failed} could not be` : '';
     setNotice(`${ended} stale connection${ended === 1 ? '' : 's'} disconnected${tail}.`);
