@@ -66,12 +66,13 @@ aligned. The shared fixtures state exceptions 1 to 3 entry by entry (`keptExcept
    occurred before in the statement, so identical rows on one day stay apart.
 4. **A third decimal.** The connector refuses an amount with more than two decimals. The file readers round it: web
    rounds the binary number half up (`1.005` reads as 100 cents), watch rounds the decimal half to even (`0.125` reads
-   as 12). The cents are part of the content-built id, so neither is changed; no euro statement carries a third
-   decimal.
+   as 12). The cents are part of the content-built id, so neither is changed; a euro amount has at most two
+   decimals.
 5. **Counterparty details, file readers.** The file readers read the first transaction detail only, the named side only,
    and the party name only directly under `Cdtr`/`Dbtr`. The connector also reads the other side when the named one is
    empty, the `Pty/Nm` wrapper of camt.053.001.08, and gives no counterparty to a batched entry (several transaction
-   details). The file readers' counterparty name is part of their content-built id, so they keep their rule.
+   details). The file readers' counterparty name is part of their content-built id, so they keep their rule;
+   the IBAN is not, but it stays with the name so that both always come from the same party.
 6. **Description, connector.** The connector joins the remittance lines of every transaction detail and falls back to
    `TxDtls/AddtlTxInf` after `AddtlNtryInf`; the file readers read the first transaction detail only. The description
    is part of both content-built ids.
