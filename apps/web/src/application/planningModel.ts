@@ -20,7 +20,7 @@ import type { Catalog } from '@/domain/catalog';
 import type { CatalogDoc } from '@/domain/catalogDoc';
 import { isDebtTracked } from '@/domain/debts';
 import { goalPaidTxs } from '@/domain/goals';
-import { nextPeriod, periodHistory } from '@/domain/periods';
+import { localIsoDay, nextPeriod, periodHistory } from '@/domain/periods';
 import type { Period } from '@/domain/periods';
 import { slackCents,
   OPTIONAL_SEGMENTS,
@@ -74,10 +74,6 @@ export interface PlanningData {
   contributions: GoalContributionRow[];
   catalog: Catalog;
 }
-
-const pad = (n: number) => String(n).padStart(2, '0');
-/** LOCAL calendar day (toISOString is UTC — wrong during the first local hours of a day) */
-export const localIsoToday = (d = new Date()): string => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
 export const parseLocalDate = (iso: string): Date => {
   const [y, m, d] = iso.split('-').map(Number);
@@ -290,7 +286,7 @@ function fundedOnlyRow(key: string, data: PlanningData, loansById: ReadonlyMap<s
   }
 }
 
-export function buildPlanning(data: PlanningData, today = localIsoToday()): PlanningModel {
+export function buildPlanning(data: PlanningData, today = localIsoDay()): PlanningModel {
   const space = data.space ?? DEFAULT_SPACE;
   const history = periodHistory(space.periodType, space.periodDay, PAST_PERIODS + 1, parseLocalDate(today));
   const period = history.at(-1)!;

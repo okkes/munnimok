@@ -1,7 +1,7 @@
 import type { BudgetRow, SpacePeriodType, TxSplit, TxView, WeekStart } from '@/db/types';
 import { txSliceViews } from './txSlices';
 import type { Period } from './periods';
-import { nextPeriod } from './periods';
+import { localIsoDay, nextPeriod } from './periods';
 
 /** budget math is pure: carry-over is REPLAYED from history, never stored, so every device computes the same numbers */
 
@@ -9,8 +9,6 @@ const DAY_MS = 86_400_000;
 // replay guard: weekly budgets anchored years back stay bounded
 const MAX_REPLAY_PERIODS = 260;
 
-const localIso = (d: Date): string =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const parse = (iso: string): Date => {
   const [y, m, d] = iso.split('-').map(Number);
   return new Date(y, m - 1, d);
@@ -73,7 +71,7 @@ function cycleStart(budget: BudgetRow, index: number, opts: BudgetPeriodOpts): D
 /** the budget's period at cycle `index` (0 = the period the start date opens) */
 export function budgetPeriodAt(budget: BudgetRow, index: number, opts: BudgetPeriodOpts = {}): Period {
   const i = Math.max(0, index);
-  return { start: localIso(cycleStart(budget, i, opts)), end: localIso(shiftDays(cycleStart(budget, i + 1, opts), -1)) };
+  return { start: localIsoDay(cycleStart(budget, i, opts)), end: localIsoDay(shiftDays(cycleStart(budget, i + 1, opts), -1)) };
 }
 
 export function cycleIndex(budget: BudgetRow, today: string, opts: BudgetPeriodOpts = {}): number {

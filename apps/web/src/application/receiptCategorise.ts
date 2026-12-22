@@ -1,6 +1,7 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import type { LineCat, ReceiptRow } from '@/db/types';
+import { localIsoDay } from '@/domain/periods';
 import { answeredLineCat, dueLines } from '@/domain/receiptLineCats';
 import { decodeHlc } from '@/sync/hlc';
 import { myReceiptFeeds } from './storeFeed';
@@ -165,14 +166,12 @@ export async function categoriseReceipts(store: StorageBackend, repo: Repo, rece
   return outcome;
 }
 
-const localDay = (at: Date): string => `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
-
 /** a receipt the shop handed over on or after a day (yyyy-mm-dd): told by when the row was first written, since a
  *  purchase from before that day can still arrive after it. The day is one of the person's own calendar, so the
  *  writing is read on that calendar too: read as UTC, the first hour after midnight belonged to the day before */
 export function handedOverOnOrAfter(receipt: ReceiptRow, since: string): boolean {
   const first = Object.values(receipt.fieldVersions).reduce((min, stamp) => (min === '' || stamp < min ? stamp : min), '');
-  return first !== '' && localDay(new Date(decodeHlc(first).wallMs)) >= since;
+  return first !== '' && localIsoDay(new Date(decodeHlc(first).wallMs)) >= since;
 }
 
 /** every receipt this identity owns: its scans and what its connections fetched */

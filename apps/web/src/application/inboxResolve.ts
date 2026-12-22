@@ -5,7 +5,8 @@ import { debtsMissingRate } from './debts';
 import { closeShownWhere } from './deliveredNotifications';
 import { readInbox, reviseInbox, WHATS_NEW_SEEN_KEY } from './notifications';
 import type { InboxEntry } from './notifications';
-import { buildPlanning, hasCurrentPlan, loadPlanningData, localIsoToday } from './planningModel';
+import { localIsoDay } from '@/domain/periods';
+import { buildPlanning, hasCurrentPlan, loadPlanningData } from './planningModel';
 
 // #614: a row leaves the bell once what it says stops being true
 // each rule reads the device's own data, so it works offline and for every space
@@ -67,7 +68,7 @@ async function verdicts(store: StorageBackend, inbox: readonly InboxEntry[], tod
   return out;
 }
 
-export async function resolveInbox(store: StorageBackend, today = localIsoToday()): Promise<InboxEntry[]> {
+export async function resolveInbox(store: StorageBackend, today = localIsoDay()): Promise<InboxEntry[]> {
   const inbox = await readInbox(store);
   if (inbox.length === 0) return [];
   const found = await verdicts(store, inbox, today);

@@ -5,6 +5,7 @@ import { visibleTransactions } from '@/db/joined';
 import { readSwSession } from './swSync';
 import { budgetOptsFor, budgetStatus } from '@/domain/budgets';
 import { buildCatalog, visibleCategoryRows } from '@/domain/catalog';
+import { localIsoDay } from '@/domain/periods';
 import { fmtCents } from '@/lib/money';
 import type { Lang } from '@/i18n';
 
@@ -47,19 +48,13 @@ export interface BudgetAlert {
   url: string;
 }
 
-const pad = (n: number) => String(n).padStart(2, '0');
-const localToday = (): string => {
-  const d = new Date();
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-};
-
 const markerKey = (budgetId: string, periodStart: string) => `budgetNotified_${budgetId}_${periodStart}`;
 
 export async function collectBudgetAlerts(
   store: StorageBackend,
   spaceId: string,
   lang: string,
-  today = localToday(),
+  today = localIsoDay(),
 ): Promise<BudgetAlert[]> {
   const safeLang: Lang = LANGS.find((known) => known === lang) ?? 'en';
   const texts = TEXTS[safeLang];

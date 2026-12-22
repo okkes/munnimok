@@ -2,7 +2,8 @@ import { MunniDB, identityDbName } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
 import type { StorageBackend } from '@/db/backend';
 import { appendNotification, notificationTitle } from '@/application/notifications';
-import { buildPlanning, hasCurrentPlan, loadPlanningData, localIsoToday } from '@/application/planningModel';
+import { buildPlanning, hasCurrentPlan, loadPlanningData } from '@/application/planningModel';
+import { localIsoDay } from '@/domain/periods';
 import type { Lang } from '@/i18n';
 import { readSwSession } from './swSync';
 
@@ -27,7 +28,7 @@ export interface PlanAlert {
 
 const markerKey = (spaceId: string, today: string) => `planOverspentNotified_${spaceId}_${today}`;
 
-export async function collectPlanAlerts(store: StorageBackend, spaceId: string, lang: string, today = localIsoToday()): Promise<PlanAlert[]> {
+export async function collectPlanAlerts(store: StorageBackend, spaceId: string, lang: string, today = localIsoDay()): Promise<PlanAlert[]> {
   if (!(await hasCurrentPlan(store, spaceId))) return [];
   const key = markerKey(spaceId, today);
   if (await store.metaGet(key)) return [];
