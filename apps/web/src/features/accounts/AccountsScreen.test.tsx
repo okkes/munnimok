@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { CLIENT_PROTOCOL } from '@/lib/protocol';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CAMT_FIXTURE } from '@/test/camt-fixture';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
@@ -1194,6 +1194,41 @@ describe('AccountsScreen (demo identity)', () => {
     await screen.findByTestId('attach-newest-tx');
     expect(screen.queryByTestId('attach-loan')).toBeNull();
   }, 20_000);
+
+  it('a loan kept in yen, euro or dinar is edited in that currency own decimals', async () => {
+    renderApp('/accounts');
+    await openDemoCluster();
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('loancur'), { trackOutbox: false });
+    const cases = [
+      { currency: 'JPY', shown: '1234', typed: '2.500' },
+      { currency: 'EUR', shown: '12.34', typed: '25,00' },
+      { currency: 'KWD', shown: '1.234', typed: '2,5' },
+    ];
+    for (const { currency } of cases) {
+      await repo.upsert('account', 'demo_space', `loan-${currency}`, {
+        name: `Loan ${currency}`, type: 'loan', source: 'manual', currency, balanceCents: 0,
+        originalCents: 1234, paymentCents: 1234, paymentEvery: 'month',
+      });
+    }
+    for (const { currency, shown, typed } of cases) {
+      cleanup();
+      renderApp('/accounts');
+      await openDemoCluster();
+      fireEvent.click(await screen.findByTestId(`account-row-loan-${currency}`, {}, { timeout: 10_000 }));
+      await screen.findByTestId('acctedit-name');
+      expect((screen.getByTestId('acctedit-original') as HTMLInputElement).value, currency).toBe(shown);
+      expect((screen.getByTestId('acctedit-payment') as HTMLInputElement).value, currency).toBe(shown);
+      fireEvent.change(screen.getByTestId('acctedit-payment'), { target: { value: typed } });
+      fireEvent.click(screen.getByTestId('acctedit-save'));
+      await waitFor(async () => expect((await db.accounts.get(`loan-${currency}`))?.paymentCents, currency).toBe(2500), { timeout: 5000 });
+    }
+    db.close();
+  }, 40_000);
 
   it('#445: an account whose connection is gone says so and offers the way back to the party', async () => {
     renderApp('/accounts');
