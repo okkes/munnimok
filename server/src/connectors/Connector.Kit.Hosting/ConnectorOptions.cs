@@ -7,7 +7,8 @@ public sealed class ConnectorOptions
 {
     public const string SectionName = "Connector";
 
-    public ConnectorMode Mode { get; set; } = ConnectorMode.Development;
+    /// production unless a setting says otherwise: a host started without its settings file must refuse, not come up open
+    public ConnectorMode Mode { get; set; } = ConnectorMode.Production;
 
     public ConnectorDatabaseOptions Database { get; set; } = new();
 

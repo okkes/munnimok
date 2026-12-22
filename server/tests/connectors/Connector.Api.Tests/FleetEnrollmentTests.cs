@@ -132,12 +132,12 @@ public sealed class FleetEnrollmentTests(ShopApiFactory factory)
     [Fact]
     public void The_private_slot_code_may_not_be_the_fleet_code()
     {
-        var same = new ConnectorOptions { FleetEnrollmentCode = "AGNT-SAME-0000", PrivateEnrollmentCode = "AGNT-SAME-0000" };
+        var same = new ConnectorOptions { Mode = ConnectorMode.Development, FleetEnrollmentCode = "AGNT-SAME-0000", PrivateEnrollmentCode = "AGNT-SAME-0000" };
         var refusal = Assert.ThrowsAny<Exception>(() => ConnectorPlatform.Validate(same));
         Assert.Contains("PrivateEnrollmentCode", refusal.Message, StringComparison.Ordinal);
 
-        ConnectorPlatform.Validate(new ConnectorOptions { FleetEnrollmentCode = "AGNT-FLEE-0000", PrivateEnrollmentCode = "AGNT-SLOT-0000" });
-        ConnectorPlatform.Validate(new ConnectorOptions { PrivateEnrollmentCode = "AGNT-SLOT-0000" });
+        ConnectorPlatform.Validate(new ConnectorOptions { Mode = ConnectorMode.Development, FleetEnrollmentCode = "AGNT-FLEE-0000", PrivateEnrollmentCode = "AGNT-SLOT-0000" });
+        ConnectorPlatform.Validate(new ConnectorOptions { Mode = ConnectorMode.Development, PrivateEnrollmentCode = "AGNT-SLOT-0000" });
     }
 
     private async Task SeedAsync(string code)
