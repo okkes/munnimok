@@ -456,6 +456,63 @@ describe('TxFormSheet (demo identity)', () => {
     db.close();
   }, 15_000);
 
+  it('a new balance below zero is reached: the switch starts on the side the account is on', async () => {
+    await openForm();
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    await db.accounts.update('demo_main', { balanceCents: -20_000 });
+
+    fireEvent.click(screen.getByTestId('txform-adjustment'));
+    await screen.findByTestId('txform-adjust-panel');
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '150,00' } });
+    fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Kaart' } });
+    await waitFor(() => expect(screen.getByTestId('txform-adjust-impact').textContent).toContain('200.00'));
+
+    fireEvent.click(screen.getByTestId('txform-adjust-mode-target'));
+    await waitFor(() => expect(screen.getByTestId('txform-adjust-impact').textContent).toContain('+€50.00'));
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => {
+      const row = (await db.transactions.toArray()).find((r) => r.merchant === 'Kaart');
+      expect(row?.amountCents).toBe(5000);
+      expect((await db.accounts.get('demo_main'))!.balanceCents).toBe(-15_000);
+    }, { timeout: 5000 });
+    db.close();
+  }, 15_000);
+
+  it('a correction edited to a new balance lands on it: the balance it starts from is the one without the correction', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }, { localToday }] = await Promise.all([
+      import('@/db/schema'),
+      import('@/db/backend'),
+      import('@/db/repo'),
+      import('@/sync/hlc'),
+      import('@/application/recurring'),
+    ]);
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('fx'), { trackOutbox: false });
+    await repo.upsert('transaction', 'demo_space', 'fix408', {
+      accountId: 'demo_main', date: localToday(), currency: 'EUR', needsReview: 0 as const,
+      amountCents: 2000, merchant: 'Old fix', catId: 'balanceAdjustment', adjustment: 1 as const,
+    });
+    await db.accounts.update('demo_main', { balanceCents: 10_000 });
+    cleanup();
+
+    renderApp('/transactions/fix408');
+    fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+    await screen.findByTestId('txform-adjust-panel');
+    fireEvent.click(screen.getByTestId('txform-adjust-mode-target'));
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '150,00' } });
+    await waitFor(() => expect(screen.getByTestId('txform-adjust-impact').textContent).toContain('+€70.00'));
+    expect(screen.getByTestId('txform-adjust-impact').textContent).toContain('€80.00');
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => {
+      expect((await db.transactions.get('fix408'))?.amountCents).toBe(7000);
+      expect((await db.accounts.get('demo_main'))!.balanceCents).toBe(15_000);
+    }, { timeout: 8000 });
+    db.close();
+  }, 30_000);
+
   it('a movement keeps its story when the counterparty is re-picked; the Adjustment mark writes through', async () => {
     await openForm();
     fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '25,00' } });

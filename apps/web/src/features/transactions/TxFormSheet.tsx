@@ -477,8 +477,8 @@ function AccountFieldRow({ account, onOpen, bad = false }: Readonly<{ account: A
 }
 
 function signedManualCents(adjustment: boolean, adjustTarget: boolean, cents: number, adjustBase: number, isExpense: boolean): number {
-  if (adjustment && adjustTarget) return Math.abs(cents) - adjustBase;
-  return isExpense ? -Math.abs(cents) : Math.abs(cents);
+  const typed = isExpense ? -Math.abs(cents) : Math.abs(cents);
+  return adjustment && adjustTarget ? typed - adjustBase : typed;
 }
 
 function adjustDeltaFor(adjustment: boolean, adjustTarget: boolean, cents: number | null, adjustBase: number, isExpense: boolean): number | null {
@@ -910,7 +910,8 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const ownStamp = accountStamp(selectedAccount?.type);
   const effectiveType = formEffectiveType(adjustment, ownStamp, catId, linkedAccount, isExpense);
   const startGateBlocking = blockingStartDate(space, date);
-  const adjustBase = selectedAccount?.balanceCents ?? 0;
+  // an edited row's own amount is taken back out: it is replaced, so the balance it changes is the one without it
+  const adjustBase = (selectedAccount?.balanceCents ?? 0) - (tx && tx.accountId === selectedAccount?.id ? tx.amountCents : 0);
   const adjustDelta = adjustDeltaFor(adjustment, adjustTarget, cents, adjustBase, isExpense);
   const adjustNoop = adjustTarget && adjustDelta === 0;
   const counterMissing = movementCounterMissing(adjustment, catId, linkedAccountId);
@@ -1185,7 +1186,11 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
           <AdjustmentPanel
             show={adjustment && !!selectedAccount}
             adjustTarget={adjustTarget}
-            onMode={setAdjustTarget}
+            onMode={(target) => {
+              setAdjustTarget(target);
+              // the switch signs the balance to land on: it starts on the side the account is on
+              if (target) flipSign(adjustBase < 0);
+            }}
             adjustDelta={adjustDelta}
             adjustBase={adjustBase}
             currency={formCurrency}
