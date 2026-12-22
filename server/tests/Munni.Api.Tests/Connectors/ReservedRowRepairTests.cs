@@ -64,4 +64,23 @@ public class ReservedRowRepairTests
         Assert.Equal(0, await ReservedRowRepair.RunOnceAsync(db, NullLogger.Instance, ct));
         Assert.False((await db.EntityRows.SingleAsync(r => r.EntityId == "later", ct)).Deleted);
     }
+
+    // an unfinished pass left reserved rows nobody remembered also after the first repair had run
+    [Fact]
+    public async Task A_database_the_first_repair_already_went_over_is_gone_over_once_more()
+    {
+        using var db = Db();
+        var ct = CancellationToken.None;
+        db.AppSettings.Add(new AppSetting { Key = ReservedRowRepair.SettingKey, Value = "0 adopted, 0 tombstoned" });
+        await db.SaveChangesAsync(ct);
+        await RowAsync(db, "feed-gone", "acct-gone", "left-behind", pending: true);
+
+        Assert.Equal(1, await ReservedRowRepair.RunOnceAsync(db, NullLogger.Instance, ct));
+
+        Assert.True((await db.EntityRows.SingleAsync(r => r.EntityId == "left-behind", ct)).Deleted);
+        Assert.NotNull(await db.AppSettings.FindAsync([ReservedRowRepair.UnfinishedPassKey], ct));
+        await RowAsync(db, "feed-gone", "acct-gone", "after", pending: true);
+        Assert.Equal(0, await ReservedRowRepair.RunOnceAsync(db, NullLogger.Instance, ct));
+        Assert.False((await db.EntityRows.SingleAsync(r => r.EntityId == "after", ct)).Deleted);
+    }
 }

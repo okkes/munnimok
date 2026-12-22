@@ -10,15 +10,23 @@ namespace Munni.Api.Connectors;
 public static class ReservedRowRepair
 {
     public const string SettingKey = "repair:reserved-rows:2026-11-08";
+
+    // an unfinished pass went on landing reserved rows nobody remembered after the first repair had run: once more
+    public const string UnfinishedPassKey = "repair:reserved-rows:2026-12-22";
     private const string Entity = "transaction";
 
     public static async Task<int> RunOnceAsync(AppDbContext db, ILogger logger, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(db);
         ArgumentNullException.ThrowIfNull(logger);
-        if (await db.AppSettings.FindAsync([SettingKey], ct) is not null) return 0;
-        var (adopted, tombstoned) = await RepairAsync(db, ct);
-        db.AppSettings.Add(new AppSetting { Key = SettingKey, Value = $"{adopted} adopted, {tombstoned} tombstoned at {DateTimeOffset.UtcNow:O}" });
+        return await RunOnceAsync(db, logger, SettingKey, ct) + await RunOnceAsync(db, logger, UnfinishedPassKey, ct);
+    }
+
+    private static async Task<int> RunOnceAsync(AppDbContext db, ILogger logger, string key, CancellationToken ct)
+    {
+        if (await db.AppSettings.FindAsync([key], ct) is not null) return 0;
+        var (adopted, tombstoned) = await RepairAsync(db, key, ct);
+        db.AppSettings.Add(new AppSetting { Key = key, Value = $"{adopted} adopted, {tombstoned} tombstoned at {DateTimeOffset.UtcNow:O}" });
         await db.SaveChangesAsync(ct);
         if (logger.IsEnabled(LogLevel.Information))
         {
@@ -27,9 +35,8 @@ public static class ReservedRowRepair
         return tombstoned;
     }
 
-    public static async Task<(int Adopted, int Tombstoned)> RepairAsync(AppDbContext db, CancellationToken ct)
+    private static async Task<(int Adopted, int Tombstoned)> RepairAsync(AppDbContext db, string key, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(db);
         var rows = await db.EntityRows
             .Where(r => r.Entity == Entity && !r.Deleted && r.DataJson.Contains("\"pending\":1"))
             .Select(r => new { r.SpaceId, r.EntityId, r.DataJson })
@@ -44,7 +51,7 @@ public static class ReservedRowRepair
             orphans.Add(new PendingHandover.Reserved(row.SpaceId, account.GetString()!, row.EntityId));
         }
         if (orphans.Count == 0) return (0, 0);
-        var tombstoned = await PendingHandover.AdoptOrSettleAsync(db, orphans, [], SettingKey, ct);
+        var tombstoned = await PendingHandover.AdoptOrSettleAsync(db, orphans, [], key, ct);
         return (orphans.Count - tombstoned, tombstoned);
     }
 }
