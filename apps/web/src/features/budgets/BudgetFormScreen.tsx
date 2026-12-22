@@ -14,6 +14,7 @@ import { budgetFamily, carryCapFor, categoryConflicts, periodMaxOf } from '@/dom
 import { LOCKED_MAIN_IDS } from '@/domain/categories';
 import type { BudgetCarryMode, BudgetEvery, BudgetRow } from '@/db/types';
 import { catName, useCategories } from '@/features/categories/useCategories';
+import { useSingleFlight } from '@/lib/useSingleFlight';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { useDiscardGuard } from '@/ui/DiscardGuard';
 import { FormBlockerNote } from '@/ui/FormBlockerNote';
@@ -145,6 +146,7 @@ export function BudgetFormScreen() {
   const maxFits = !capped || (Number.isFinite(periodMaxCents) && periodMaxCents > amountCents);
   const valid = name.trim().length > 0 && Number.isFinite(amountCents) && amountCents > 0 && catIds.length > 0 && !!anchor && maxFits;
   const [attempted, setAttempted] = useState(false);
+  const once = useSingleFlight();
   const [blockerField, blockerText] = ((): [string, string] => {
     if (!attempted || valid) return ['', ''];
     if (!name.trim()) return ['name', t('form.needName')];
@@ -159,7 +161,7 @@ export function BudgetFormScreen() {
   const formDirty = baselineRef.current !== null && draftPrint !== baselineRef.current;
   const { guardedBack, sheet: discardSheet } = useDiscardGuard(formDirty, () => window.history.back());
 
-  const save = async () => {
+  const save = () => once(async () => {
     if (!valid) return;
     const resetDay = Math.min(28, Math.max(1, Number(resetDayText) || 0));
     await ops.save(editing?.id ?? null, {
@@ -180,7 +182,7 @@ export function BudgetFormScreen() {
     });
     if (editing) await navigate({ to: '/budgets/$budgetId', params: { budgetId: editing.id }, replace: true });
     else await navigate({ to: '/budgets', replace: true });
-  };
+  });
 
   const removeBudget = async () => {
     if (!editing) return;

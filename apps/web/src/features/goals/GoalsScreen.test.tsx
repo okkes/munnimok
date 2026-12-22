@@ -84,6 +84,24 @@ describe('Goals (demo identity)', () => {
     expect(screen.getByTestId('goaldetail-pace').textContent).toMatch(/€500[.,]00 per month, 2 more times/);
   }, 15_000);
 
+  it('Fund tapped twice sets the amount aside once', async () => {
+    renderApp('/goals');
+    await screen.findByTestId('screen-goals');
+    fireEvent.click(await createGoal('Bike', '500'));
+    await screen.findByTestId('goaldetail-hero');
+
+    fireEvent.click(screen.getByTestId('goaldetail-fund'));
+    fireEvent.change(await screen.findByTestId('goalfund-amount'), { target: { value: '100' } });
+    fireEvent.click(screen.getByTestId('goalfund-save'));
+    fireEvent.click(screen.getByTestId('goalfund-save'));
+    await waitFor(() => expect(screen.getByTestId('goaldetail-allocated').textContent).toMatch(/€[1-9]/), { timeout: 5000 });
+
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect((await db.goalContributions.toArray()).map((c) => c.amountCents)).toEqual([10_000]));
+    expect(screen.getByTestId('goaldetail-allocated').textContent).toMatch(/€100[.,]00/);
+    db.close();
+  }, 15_000);
+
   it('funding and withdrawing move the allocation and write history', async () => {
     renderApp('/goals');
     await screen.findByTestId('screen-goals');

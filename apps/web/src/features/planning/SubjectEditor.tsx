@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useLang } from '@/i18n';
 import type { PlanRow, PlanSubjectRow } from '@/db/types';
 import type { PlanningModel, PlanningOps } from '@/application/planning';
@@ -7,6 +7,7 @@ import type { Reservation } from '@/domain/planning';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import type { Cat } from '@/features/categories/useCategories';
 import { centsToInput, parseCents } from '@/lib/money';
+import { useSingleFlight } from '@/lib/useSingleFlight';
 import { Button } from '@/ui/Button';
 import { ColorPicker } from '@/ui/ColorPicker';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
@@ -264,11 +265,10 @@ export function SubjectEditor({
   };
 
   // the sheet stays up until the write is through: a second tap would add the subject twice
-  const saving = useRef(false);
+  const once = useSingleFlight();
   const save = async () => {
     setAttempted(true);
-    if (blocker || target === null || anyConflict || saving.current) return;
-    saving.current = true;
+    if (blocker || target === null || anyConflict) return;
     const fields = {
       name: draft.name.trim(),
       icon: draft.icon,
@@ -277,13 +277,11 @@ export function SubjectEditor({
       excludeCatIds: [...draft.excludeIds],
       targetCents: target,
     };
-    try {
+    await once(async () => {
       if (subject) await ops.updateSubject(subject.id, fields);
       else await ops.addExpense(plan.id, fields);
       onOpenChange(false);
-    } finally {
-      saving.current = false;
-    }
+    });
   };
 
   return (

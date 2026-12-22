@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { LOCALES, useLang } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
@@ -11,6 +11,7 @@ import { useData } from '@/app/data';
 import { catName } from '@/features/categories/useCategories';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { centsToInput, parseCents } from '@/lib/money';
+import { useSingleFlight } from '@/lib/useSingleFlight';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Collapse } from '@/ui/Collapse';
@@ -387,20 +388,15 @@ export function SubjectScreen({
   const fillTo = fillToSpent ? view.realizedCents : target;
 
   // closing goes one step back in history: run twice, a second tap would leave the plan as well
-  const saving = useRef(false);
+  const once = useSingleFlight();
   const save = () => {
     if (typed === null) return;
-    const write = async () => {
-      if (saving.current) return;
-      saving.current = true;
-      try {
+    const write = () =>
+      once(async () => {
         if (wanted !== savedPace) await ops.setPace(subject.id, wanted);
         if (typed !== view.fundedCents) await ops.fund(subject.id, typed);
         onClose();
-      } finally {
-        saving.current = false;
-      }
-    };
+      });
     // beyond the pool asks once a day: only the part the pool must still give counts
     overBudget.guard(toAllocate, typed - view.fundedCents, () => void write());
   };

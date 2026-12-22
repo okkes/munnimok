@@ -11,6 +11,7 @@ import type { HoldingRow, LotRow } from '@/db/types';
 import { fmtCents, parseCents, parseDecimal } from '@/lib/money';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { MASK } from '@/features/privacy/sensitive';
+import { useSingleFlight } from '@/lib/useSingleFlight';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
@@ -44,6 +45,7 @@ export function HoldingDetailScreen() {
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [qty, setQty] = useState('');
   const [unitPrice, setUnitPrice] = useState('');
+  const once = useSingleFlight();
   // #530: the position — its worth, size, gain, realized and dividends — hides with the sensitive figures; lots and prices stay
   const { fmtSensitive, hideSensitive } = useDisplayMoney();
 
@@ -61,7 +63,7 @@ export function HoldingDetailScreen() {
   const worth = (cents: number, opts?: { sign?: boolean }) => fmtSensitive(cents, currency, { ...opts, asRecorded: true });
   const fmtDate =(iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
 
-  const saveLot = async () => {
+  const saveLot = () => once(async () => {
     const quantity = parseDecimal(qty) ?? Number.NaN;
     const priceCents = parseCents(unitPrice);
     if (priceCents === null || priceCents <= 0) return;
@@ -79,7 +81,7 @@ export function HoldingDetailScreen() {
     setLotOpen(false);
     setQty('');
     setUnitPrice('');
-  };
+  });
 
   const renderLot = (lot: LotRow) => (
     <div key={lot.id} className="flex items-center gap-3 border-b border-line-2 py-2.5 last:border-0" data-testid={`pf-lot-${lot.id}`}>

@@ -19,6 +19,7 @@ import type { RecurringSuggestion } from '@/domain/detectRecurring';
 import type { RecurringEvery, RecurringKind, RecurringRow } from '@/db/types';
 import { BrandIconPicker } from './BrandIconPicker';
 import { KIND_ICON, RECURRING_ICONS, ownIcon } from './RecurringVisual';
+import { useSingleFlight } from '@/lib/useSingleFlight';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
@@ -234,16 +235,8 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
   const { nameBad, amountBad, dateBad } = recformRings(attempted, form);
 
   // the sheet stays up until the write is through: a second tap would write a second cost
-  const saving = useRef(false);
-  const save = async () => {
-    if (saving.current) return;
-    saving.current = true;
-    try {
-      await write();
-    } finally {
-      saving.current = false;
-    }
-  };
+  const once = useSingleFlight();
+  const save = () => once(write);
 
   const write = async () => {
     if (form === null || blockerKeyFor(form) !== null) return;

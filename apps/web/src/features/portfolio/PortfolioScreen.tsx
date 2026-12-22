@@ -1,3 +1,4 @@
+import { useSingleFlight } from '@/lib/useSingleFlight';
 import { ScrollRow } from '@/ui/ScrollRow';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
@@ -61,6 +62,7 @@ export function HoldingFormSheet({
   const [confirmDelete, setConfirmDelete] = useState(false);
   // #195: tappable — an invalid tap names the blocker
   const [attempted, setAttempted] = useState(false);
+  const once = useSingleFlight();
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => {
@@ -93,7 +95,7 @@ export function HoldingFormSheet({
     return () => clearTimeout(searchTimer.current);
   }, [query]);
 
-  const save = async () => {
+  const save = () => once(async () => {
     if (!name.trim()) return;
     const manualCents = parseCents(manualPrice);
     await ops.saveHolding(editing?.id ?? null, {
@@ -107,7 +109,7 @@ export function HoldingFormSheet({
       archived: editing?.archived ?? 0,
     });
     onClose();
-  };
+  });
 
   const removeHolding = async () => {
     if (!editing) return;

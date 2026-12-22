@@ -17,6 +17,7 @@ import type { SpaceTx } from '@/application/transactions';
 import type { GoalRow, SpaceRow } from '@/db/types';
 import { parseCents } from '@/lib/money';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
+import { useSingleFlight } from '@/lib/useSingleFlight';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
@@ -179,6 +180,7 @@ export function GoalDetailScreen() {
   const [note, setNote] = useState('');
   // #195: tappable — an invalid tap names the blocker
   const [attempted, setAttempted] = useState(false);
+  const once = useSingleFlight();
 
   const goal = goals?.find((g) => g.id === goalId);
   // deleted here or on another device: leave the orphaned detail
@@ -204,7 +206,7 @@ export function GoalDetailScreen() {
   const available = goalOverview(goals ?? [], accounts ?? [], space).unallocatedCents;
   const fundOverPool = fundOpen === 'fund' && fundCents !== null && fundCents > available;
 
-  const submitFunding = async () => {
+  const submitFunding = () => once(async () => {
     const cents = parseCents(amount);
     if (!fundOpen || cents === null || cents <= 0) return;
     await ops.contribute(goal.id, fundOpen === 'fund' ? cents : -cents, note.trim() || undefined);
@@ -212,7 +214,7 @@ export function GoalDetailScreen() {
     setAmount('');
     setNote('');
     setAttempted(false);
-  };
+  });
 
   const fmtDate = (iso: string) => parseLocalDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
 

@@ -1,3 +1,4 @@
+import { useSingleFlight } from '@/lib/useSingleFlight';
 import { ScrollRow } from '@/ui/ScrollRow';
 import { downscaleImage, ownPicture } from '@/lib/image';
 import { usePictureSource } from '@/ui/PictureSource';
@@ -59,6 +60,7 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
   const [confirmDelete, setConfirmDelete] = useState(false);
   // #195: tappable — an invalid tap names the blocker
   const [attempted, setAttempted] = useState(false);
+  const once = useSingleFlight();
 
   useEffect(() => {
     setName(editing?.name ?? '');
@@ -87,7 +89,7 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
   const amountMissing = targetCents === null || targetCents <= 0;
   const valid = !nameMissing && !amountMissing;
 
-  const save = async () => {
+  const save = () => once(async () => {
     if (!valid || targetCents === null) return;
     await ops.save(editing?.id ?? null, {
       name: name.trim(),
@@ -100,7 +102,7 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
       archived: editing?.archived ?? 0,
     });
     onClose();
-  };
+  });
 
   const removeGoal = async () => {
     if (!editing) return;
