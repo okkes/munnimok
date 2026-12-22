@@ -26,7 +26,7 @@ const registerText = (buffer: string, decimals: number): string => {
 };
 
 const registerShaped = (text: string, decimals: number): boolean =>
-  (decimals === 0 ? /^\d+$/u : new RegExp(`^\\d+,\\d{${decimals}}$`, 'u')).test(text);
+  (decimals === 0 ? /^\d+$/u : new RegExp(String.raw`^\d+,\d{${decimals}}$`, 'u')).test(text);
 
 export const focusEntryMode = (text: string, currency?: string): AmountEntryMode =>
   text === '' || registerShaped(text, minorUnits(currency)) ? 'register' : 'free';

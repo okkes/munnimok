@@ -54,9 +54,14 @@ const LINE_CATS = 'lineCats';
 
 const ordinal = (a: string, b: string): number => (a < b ? -1 : Number(a > b));
 
+/** the field a path step names: "splits[]" and "picks{}[]" are splits and picks */
+const fieldOf = (step: string): string => {
+  const mark = step.search(/[[{]/);
+  return mark < 0 ? step : step.slice(0, mark);
+};
+
 /** the top-level fields the rule's paths start in, in the order a digest names them */
-export const ruleFields = (rule: MinorUnitRule): string[] =>
-  [...new Set(rule.paths.map((p) => p.split('.')[0].replace(/[[\]{}]+$/, '')))].sort(ordinal);
+export const ruleFields = (rule: MinorUnitRule): string[] => [...new Set(rule.paths.map((p) => fieldOf(p.split('.')[0])))].sort(ordinal);
 
 /** an amount stored in hundredths as minor units of the currency: half away from zero where it has fewer decimals, exact
  *  where it has more; null where either is past what a device holds exactly */
@@ -91,13 +96,13 @@ function walk(node: unknown, rest: readonly string[], each: string, currency: st
   if (node === null || node === undefined) return 0;
   if (each.length > 0) {
     let spread: unknown[] = [];
-    if (each[0] === '[') spread = Array.isArray(node) ? node : [];
+    if (each.startsWith('[')) spread = Array.isArray(node) ? node : [];
     else if (isObject(node)) spread = Object.values(node);
     return spread.reduce<number>((sum, item) => sum + walk(item, rest, each.slice(2), currency, null, null), 0);
   }
   if (rest.length > 0) {
     const step = rest[0];
-    const key = step.replace(/[[\]{}]+$/, '');
+    const key = fieldOf(step);
     return isObject(node) ? walk(node[key], rest.slice(1), eachOf(step), currency, node, key) : 0;
   }
   return owner && name ? rescaleValue(owner, name, currency) : 0;
