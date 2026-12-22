@@ -605,6 +605,13 @@ describe('trends format helpers', () => {
     expect(compactMoney(193_800, 'XXX', 'en')).toBe('1.9K'); // #254: a wallet without a currency
   });
 
+  it('compactMoney reads the amount in its currency’s own decimals', () => {
+    expect(compactMoney(80_800, 'JPY', 'en')).toBe('¥81K');
+    expect(compactMoney(1_938, 'JPY', 'en')).toBe('¥1.9K');
+    expect(compactMoney(80_800, 'KWD', 'en').replaceAll(/\s/g, ' ')).toBe('KWD 81');
+    expect(compactMoney(1_938_500, 'KWD', 'en').replaceAll(/\s/g, ' ')).toBe('KWD 1.9K');
+  });
+
   it('truncateLabel keeps short names and ellipsises long ones; the view memory survives a bad store', () => {
     expect(truncateLabel('Demo Corp')).toBe('Demo Corp');
     expect(truncateLabel('Demo Corp BV Salaris')).toBe('Demo Corp…');
