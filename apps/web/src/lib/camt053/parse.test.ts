@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseCamt053 } from './parse';
 import { predictCategory } from '@/domain/predictCategory';
@@ -186,4 +188,44 @@ describe('predictCategory on parsed entries', () => {
     expect(catId).toBe('salary');
   });
 
+});
+
+// the reading all three CAMT.053 readers are held to: docs/connectors/camt053.md
+describe('the shared CAMT.053 fixtures', () => {
+  const dir = path.resolve(__dirname, '../../../../../docs/connectors/camt053-fixtures');
+  interface Expected {
+    amountCents: number;
+    currency: string;
+    date: string;
+    counterpartyName: string | null;
+    counterpartyIban: string | null;
+    description: string;
+    ref: { file: string };
+    keptException: string | null;
+  }
+  const expected = JSON.parse(readFileSync(path.join(dir, 'entries.expected.json'), 'utf8')) as {
+    iban: string;
+    currency: string;
+    closingBalanceCents: number;
+    entries: Expected[];
+  };
+
+  it('reads every entry as the specification says, kept exceptions included', () => {
+    const [statement] = parseCamt053(readFileSync(path.join(dir, 'entries.xml'), 'utf8'));
+
+    expect(statement.iban).toBe(expected.iban);
+    expect(statement.currency).toBe(expected.currency);
+    expect(statement.closingBalanceCents).toBe(expected.closingBalanceCents);
+    expect(
+      statement.entries.map((e) => ({
+        amountCents: e.amountCents,
+        currency: e.currency,
+        date: e.date,
+        counterpartyName: e.counterpartyName ?? null,
+        counterpartyIban: e.counterpartyIban ?? null,
+        description: e.description,
+        ref: e.ref,
+      })),
+    ).toEqual(expected.entries.map(({ ref, keptException: _, ...rest }) => ({ ...rest, ref: ref.file })));
+  });
 });

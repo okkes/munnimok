@@ -45,6 +45,35 @@ public class CamtParserTests
     }
 }
 
+// the reading all three CAMT.053 readers are held to: docs/connectors/camt053.md
+public class CamtSharedFixtureTests
+{
+    private static string Shared(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Camt053Fixtures", name));
+
+    [Fact]
+    public void Every_entry_reads_as_the_specification_says_kept_exceptions_included()
+    {
+        using var expected = System.Text.Json.JsonDocument.Parse(Shared("entries.expected.json"));
+        var root = expected.RootElement;
+        var statement = Assert.Single(CamtParser.Parse(Shared("entries.xml")));
+
+        Assert.Equal(root.GetProperty("iban").GetString(), statement.Iban);
+        Assert.Equal(root.GetProperty("closingBalanceCents").GetInt32(), statement.ClosingBalanceCents);
+        var wanted = root.GetProperty("entries").EnumerateArray().ToList();
+        Assert.Equal(wanted.Count, statement.Entries.Count);
+        foreach (var (want, entry) in wanted.Zip(statement.Entries))
+        {
+            Assert.Equal(want.GetProperty("amountCents").GetInt32(), entry.AmountCents);
+            Assert.Equal(want.GetProperty("currency").GetString(), entry.Currency);
+            Assert.Equal(want.GetProperty("date").GetString(), entry.Date);
+            Assert.Equal(want.GetProperty("counterpartyName").GetString(), entry.CounterpartyName);
+            Assert.Equal(want.GetProperty("counterpartyIban").GetString(), entry.CounterpartyIban);
+            Assert.Equal(want.GetProperty("description").GetString(), entry.Description);
+            Assert.Equal(want.GetProperty("ref").GetProperty("file").GetString(), entry.Ref);
+        }
+    }
+}
+
 public class WatchFolderServiceTests
 {
     private static string Fixture => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "camt053-sample.xml"));

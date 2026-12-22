@@ -10,7 +10,8 @@ Three readers turn the same ISO 20022 CAMT.053 file into transactions:
 
 The watch and web readers are twins and are together called the **file readers** below. This page is the
 reference all three are tested against: the made-up statements in [`camt053-fixtures/`](camt053-fixtures/) and the
-expected reading stored next to each (`*.expected.json`) are read by the tests of all three.
+expected reading stored next to each (`*.expected.json`) are read by the tests of all three
+(`Camt053ParserTests`, `CamtSharedFixtureTests` in `ImportWatchTests.cs`, `lib/camt053/parse.test.ts`).
 
 "Not provided" means: the element is absent, or its text is empty after trimming spaces.
 
@@ -49,7 +50,7 @@ file and the same file imported on a device give identical rows.
 
 An imported row's id decides whether a later import recognises it. Rows already stored got their ids from the readers
 as they are, so a difference that would change the id a reader gives an entry it could read before is kept, not
-aligned. Each one below is stated by the shared test.
+aligned. The shared fixtures state exceptions 1 to 3 entry by entry (`keptException`).
 
 1. **Reference order, connector.** The connector reads `Ntry/AcctSvcrRef`, `Ntry/NtryRef`, then the transaction
    details' `AcctSvcrRef`, `EndToEndId`, `TxId`. An entry with both `NtryRef` and an `EndToEndId` (an ASN transfer) gets

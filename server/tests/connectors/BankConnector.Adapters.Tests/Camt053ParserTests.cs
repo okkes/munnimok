@@ -317,6 +317,36 @@ public sealed class Camt053ParserTests
         Assert.Equal("Test Payee", entry.Counterparty?.Name);
     }
 
+    private static string Shared(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Camt053Fixtures", name));
+
+    // the reading all three CAMT.053 readers are held to: docs/connectors/camt053.md; "syn-*" is an id built from content
+    [Fact]
+    public void The_shared_fixtures_read_as_the_specification_says_kept_exceptions_included()
+    {
+        using var expected = System.Text.Json.JsonDocument.Parse(Shared("entries.expected.json"));
+        var root = expected.RootElement;
+        var statement = Assert.Single(Camt053Parser.Parse(Shared("entries.xml"), Options()));
+
+        Assert.True(statement.Reconciled);
+        Assert.Equal(root.GetProperty("iban").GetString(), statement.Account.Iban);
+        Assert.Equal(root.GetProperty("closingBalanceCents").GetInt64(), statement.Closing?.Amount.Value);
+        var wanted = root.GetProperty("entries").EnumerateArray().ToList();
+        Assert.Equal(wanted.Count, statement.Transactions.Count);
+        foreach (var (want, tx) in wanted.Zip(statement.Transactions))
+        {
+            Assert.Equal(want.GetProperty("amountCents").GetInt64(), tx.Amount.Value);
+            Assert.Equal(want.GetProperty("currency").GetString(), tx.Amount.Currency);
+            Assert.Equal(want.GetProperty("date").GetString(), tx.BookedAt.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+            Assert.Equal(want.GetProperty("counterpartyName").GetString(), tx.Counterparty?.Name);
+            Assert.Equal(want.GetProperty("counterpartyIban").GetString(), tx.Counterparty?.Iban);
+            Assert.Equal(want.GetProperty("description").GetString(), tx.Description);
+
+            var id = want.GetProperty("ref").GetProperty("connector").GetString()!;
+            if (id == "syn-*") Assert.StartsWith("syn-", tx.ExternalId, StringComparison.Ordinal);
+            else Assert.Equal(id, tx.ExternalId);
+        }
+    }
+
     [Fact]
     public void A_closing_balance_dated_by_timestamp_is_read_as_its_day()
     {
