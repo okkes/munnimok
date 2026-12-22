@@ -1,11 +1,13 @@
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AGENTS, CATALOGUE, HAPPY, HOSTED_AGENT, JOBS, PERSISTENT_PROVIDER, RETENTION_RUNS, renderLab, scriptFetch } from '../../../test/harness';
+import { AGENTS, CATALOGUE, HAPPY, HOSTED_AGENT, JOBS, PERSISTENT_PROVIDER, PRIVATE, RETENTION_RUNS, renderLab, scriptFetch } from '../../../test/harness';
 import type { Handler } from '../../../test/harness';
 import type { OperatorJob, RetentionRun, RetentionStep } from '../../../types';
 import { keptLoginVerdict, noLoginVerdict, retentionTuning, runSummary, runVerdict, wipeVerdict } from './retentionFacts';
 
 const CATALOGUE_WITH_PERSISTENT = { ...CATALOGUE, providers: [...CATALOGUE.providers, PERSISTENT_PROVIDER] };
+
+const LAB_SLOT = { ...HOSTED_AGENT, lab: true };
 
 function scriptRun(run: RetentionRun): { routes: Record<string, Handler>; run: () => RetentionRun } {
   let current: RetentionRun = { ...run, steps: [...run.steps] };
@@ -44,7 +46,7 @@ describe('Retention bench', () => {
     scriptFetch({
       ...HAPPY(),
       'GET /lab/providers': () => ({ body: CATALOGUE_WITH_PERSISTENT }),
-      'GET /lab/agents': () => ({ body: { agents: [...AGENTS.agents, HOSTED_AGENT] } }),
+      'GET /lab/agents': () => ({ body: { agents: [...AGENTS.agents, LAB_SLOT] } }),
       'POST /lab/bench/retention/runs': (init) => {
         bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
         return { status: 201, body: { ...RETENTION_RUNS[0], id: 'lrr_new', state: 'running', steps: [] } };
@@ -69,6 +71,22 @@ describe('Retention bench', () => {
     expect(bodies[0]).toEqual({ provider: 'asn-persistent', resource: 'transactions', agentId: 'agt_hosted', agentName: HOSTED_AGENT.name, label: 'tonight' });
 
     cleanup();
+    globalThis.location.hash = '';
+    scriptFetch({
+      ...HAPPY(),
+      'GET /lab/providers': () => ({ body: CATALOGUE_WITH_PERSISTENT }),
+      'GET /lab/agents': () => ({ body: { agents: [...AGENTS.agents, HOSTED_AGENT] } }),
+      'GET /lab/private-agents': () => ({ body: { ...PRIVATE, slots: [{ agent: HOSTED_AGENT, subject: 'u_carol', who: 'Carol Example' }] } }),
+      'POST /lab/bench/retention/runs': () => ({ status: 201, body: { ...RETENTION_RUNS[0], id: 'lrr_held', state: 'running', steps: [] } }),
+    });
+    renderLab('#/bench/retention?agent=agt_hosted');
+    await waitFor(() => expect(screen.getByTestId('retention-release-refused').textContent).toBe('held by Carol Example: a test may not release it'));
+    expect(screen.queryByTestId('retention-release')).toBeNull();
+    fireEvent.change(screen.getByTestId('retention-party'), { target: { value: 'asn-persistent' } });
+    fireEvent.click(screen.getByTestId('retention-start'));
+    await waitFor(() => expect(globalThis.location.hash).toBe('#/bench/retention/lrr_held'));
+
+    cleanup();
     scriptFetch({ ...HAPPY(), 'GET /lab/bench/retention/runs': () => ({ status: 404 }) });
     renderLab('#/bench/retention');
     await screen.findByTestId('lab-absent');
@@ -82,7 +100,7 @@ describe('Retention bench', () => {
     scriptFetch({
       ...HAPPY(),
       ...scripted.routes,
-      'GET /lab/agents': () => ({ body: { agents: [...AGENTS.agents, released ? { ...HOSTED_AGENT, bound: false, resetting: false, profiles: [] } : HOSTED_AGENT] } }),
+      'GET /lab/agents': () => ({ body: { agents: [...AGENTS.agents, released ? { ...LAB_SLOT, bound: false, resetting: false, profiles: [] } : LAB_SLOT] } }),
       'POST /lab/bench/asn-persistent/login': (init) => {
         logins.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
         return { body: { sessionId: 'ses_ret', state: 'active', providerAccount: { displayName: 'O. Doker' } } };
@@ -93,7 +111,7 @@ describe('Retention bench', () => {
       },
       'GET /lab/bench/asn-persistent/jobs/job_r2': () => ({ body: { jobId: 'job_r2', sessionId: 'ses_ret', state: 'succeeded', data: [{ id: 1 }], complete: true } }),
       'GET /lab/jobs': () => ({ body: { jobs: [{ ...JOBS.jobs[2], jobId: 'job_r2', state: 'succeeded', progress: { step: 'finalizing', stepsDone: ['queued', 'agent_assigned', 'opening_provider', 'downloading'] } }], truncated: false } }),
-      'POST /lab/private-agents/agt_hosted/release': () => {
+      'POST /lab/bench/retention/runs/lrr_new/release': () => {
         released = true;
         return { status: 204 };
       },
@@ -125,6 +143,33 @@ describe('Retention bench', () => {
     expect(screen.queryByTestId('retention-sign-in')).toBeNull();
     expect(scripted.run().state).toBe('passed');
     expect(fetches).toBe(2);
+  }, 15_000);
+
+  it('a release the server refuses fails the step with its reason and watches no wipe', async () => {
+    const scripted = scriptRun({ ...RETENTION_RUNS[0], id: 'lrr_held', agentId: 'agt_hosted', agentName: HOSTED_AGENT.name, state: 'running', steps: [], sessionId: null });
+    let wipeReads = 0;
+    const calls = scriptFetch({
+      ...HAPPY(),
+      ...scripted.routes,
+      'GET /lab/agents': () => {
+        wipeReads += 1;
+        return { body: { agents: [...AGENTS.agents, HOSTED_AGENT] } };
+      },
+      'POST /lab/bench/asn-persistent/login': () => ({ body: { sessionId: 'ses_h', state: 'active' } }),
+      'POST /lab/bench/sessions/ses_h/fetch': () => ({ body: { accepted: false, resource: 'transactions', data: [{ id: 1 }], complete: true } }),
+      'GET /lab/jobs': () => ({ body: { jobs: [], truncated: false } }),
+      'POST /lab/bench/retention/runs/lrr_held/release': () => ({ status: 409, body: { error: 'held by a person: a test may not release it' } }),
+    });
+    renderLab('#/bench/retention/lrr_held?release=1');
+    fireEvent.change(await screen.findByTestId('bench-input-username'), { target: { value: 'okkes' } });
+    fireEvent.click(screen.getByTestId('bench-start'));
+    await waitFor(() => expect(screen.getByTestId('retention-run-state').textContent).toBe('failed'), { timeout: 8_000 });
+    expect(screen.getByTestId('retention-step-state-release').textContent).toBe('fail');
+    expect(screen.getByTestId('retention-step-release').textContent).toContain('the release was refused: held by a person: a test may not release it (HTTP 409)');
+    expect(calls).not.toContain('POST /lab/private-agents/agt_hosted/release');
+    const readsAtRefusal = wipeReads;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(wipeReads).toBe(readsAtRefusal);
   }, 15_000);
 
   it('a second fetch that signed in again fails the run; a sign-in that failed ends it at once; abort and delete work', async () => {

@@ -3,7 +3,8 @@ import { getJson } from '../../../app/api';
 import type { ScreenProps } from '../../../app/LabApp';
 import { hrefOf, navigate, useRouteQuery } from '../../../app/router';
 import { ago } from '../../../lib/format';
-import type { AgentView, Catalogue, RetentionRun } from '../../../types';
+import type { AgentView, Catalogue, PrivateAgents, RetentionRun } from '../../../types';
+import { slotHolder } from '../../agents/AgentsScreen';
 import { AbsentCard } from '../../dashboard/DashboardScreen';
 import { runChip, runSummary } from './retentionFacts';
 
@@ -12,6 +13,7 @@ export function RetentionScreen({ call, busy }: Readonly<ScreenProps>) {
   const [runs, setRuns] = useState<RetentionRun[] | null | 'unreachable' | 'loading'>('loading');
   const [agents, setAgents] = useState<AgentView[]>([]);
   const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
+  const [slots, setSlots] = useState<PrivateAgents['slots']>([]);
   const [agentId, setAgentId] = useState(query.get('agent') ?? '');
   const [provider, setProvider] = useState('');
   const [resource, setResource] = useState('');
@@ -20,10 +22,16 @@ export function RetentionScreen({ call, busy }: Readonly<ScreenProps>) {
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const [r, a, c] = await Promise.all([getJson<RetentionRun[]>(call, '/lab/bench/retention/runs'), getJson<{ agents: AgentView[] }>(call, '/lab/agents'), getJson<Catalogue>(call, '/lab/providers')]);
+    const [r, a, c, p] = await Promise.all([
+      getJson<RetentionRun[]>(call, '/lab/bench/retention/runs'),
+      getJson<{ agents: AgentView[] }>(call, '/lab/agents'),
+      getJson<Catalogue>(call, '/lab/providers'),
+      getJson<PrivateAgents>(call, '/lab/private-agents'),
+    ]);
     setRuns(r);
     setAgents(a && a !== 'unreachable' ? a.agents.filter((x) => !x.revoked) : []);
     setCatalogue(c && c !== 'unreachable' ? c : null);
+    setSlots(p && p !== 'unreachable' ? p.slots : []);
   }, [call]);
   useEffect(() => {
     void load();
@@ -54,10 +62,18 @@ export function RetentionScreen({ call, busy }: Readonly<ScreenProps>) {
   const resources = party?.resources ?? [];
   const chosenResource = resources.find((r) => r.id === resource)?.id ?? resources[0]?.id ?? '';
   const agent = agents.find((a) => a.id === agentId);
+  // a slot the lab holds may be wiped by a test; one a person holds only by the Agents screen's take-back
+  const slot = slots.find((s) => s.agent.id === agentId);
+  const heldBy = agent?.hosted && agent.bound && !agent.lab ? (slot ? slotHolder(slot).label : 'somebody') : null;
+  const refusal = heldBy ? `held by ${heldBy}: a test may not release it` : null;
   const nameOf = (id: string | null | undefined) => (id ? (parties.find((p) => p.id === id)?.name ?? id) : '—');
 
   const start = async () => {
     if (!party || !chosenResource) return;
+    if (release && refusal) {
+      setError(refusal);
+      return;
+    }
     setError(null);
     const res = await call('/lab/bench/retention/runs', {
       method: 'POST',
@@ -88,7 +104,14 @@ export function RetentionScreen({ call, busy }: Readonly<ScreenProps>) {
         <div className="facts">
           <label className="fact">
             <span className="fact-label">agent</span>
-            <select data-testid="retention-agent" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
+            <select
+              data-testid="retention-agent"
+              value={agentId}
+              onChange={(e) => {
+                setAgentId(e.target.value);
+                setRelease(false);
+              }}
+            >
               <option value="">whatever the queue decides</option>
               {agents.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -130,7 +153,15 @@ export function RetentionScreen({ call, busy }: Readonly<ScreenProps>) {
             <span className="fact-label">label</span>
             <input data-testid="retention-label" value={label} placeholder="how the history names it" onChange={(e) => setLabel(e.target.value)} />
           </label>
-          {agent?.hosted && (
+          {agent?.hosted && refusal && (
+            <div className="fact">
+              <span className="fact-label">afterwards</span>
+              <span className="fact-value" data-testid="retention-release-refused">
+                {refusal}
+              </span>
+            </div>
+          )}
+          {agent?.hosted && !refusal && (
             <div className="fact">
               <span className="fact-label">afterwards</span>
               <button type="button" role="switch" aria-checked={release} className={`btn quiet${release ? ' on' : ''}`} data-testid="retention-release" onClick={() => setRelease((v) => !v)}>
