@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasSliceOfType, resizeSplits, resolvePctParts, scaleSplitsTo, txSliceViews } from './txSlices';
+import { catsAtAmount, hasSliceOfType, resizeSplits, resolvePctParts, scaleSplitsTo, txSliceViews } from './txSlices';
 import { resolveSplitsFor } from './splits';
 import type { TransactionRow, TxSplit } from '@/db/types';
 
@@ -233,12 +233,73 @@ describe('resizeSplits: the parts of a payment whose amount was corrected', () =
     expect(resizeSplits(settled, 1000)!.map((s) => s.amountCents)).toEqual([600, 200, 200]);
   });
 
+  it('a part that was paid back in part keeps that amount inside its own spread', () => {
+    const settled: TxSplit[] = [
+      { id: 'a', catId: 'restaurants', amountCents: 6000, cats: [{ catId: 'restaurants', amountCents: 2000 }, { catId: 'reimbursed', amountCents: 4000 }] },
+      { id: 'b', catId: 'groceries', amountCents: 4000 },
+    ];
+    const resized = resizeSplits(settled, 20_000)!;
+    expect(resized.map((s) => s.amountCents)).toEqual([12_000, 8000]);
+    expect(resized[0].cats).toEqual([{ catId: 'restaurants', amountCents: 8000 }, { catId: 'reimbursed', amountCents: 4000 }]);
+  });
+
   it('is null where there is nothing to do: the parts already add up, no parts, or nothing to share out', () => {
     expect(resizeSplits(parts, 10_000)).toBeNull();
     expect(resizeSplits([], 500)).toBeNull();
     expect(resizeSplits(undefined, 500)).toBeNull();
     expect(resizeSplits(parts, 0)).toBeNull();
     expect(resizeSplits([{ id: 'a', catId: 'g', amountCents: 0 }], 500)).toBeNull();
+  });
+});
+
+describe('catsAtAmount: a spread of categories at a corrected amount', () => {
+  const paidBack = { catId: 'reimbursed', amountCents: 10_000 };
+
+  it('nothing paid back: a spread that adds up stays as it is, another is shared out as it stood, to the cent', () => {
+    const spread = [{ catId: 'coffee', amountCents: 6000 }, { catId: 'telecom', amountCents: 4000 }];
+    expect(catsAtAmount(spread, 'coffee', 10_000)).toEqual(spread);
+    expect(catsAtAmount(spread, 'coffee', 15_000)).toEqual([{ catId: 'coffee', amountCents: 9000 }, { catId: 'telecom', amountCents: 6000 }]);
+    const thirds = [{ catId: 'a', amountCents: 1 }, { catId: 'b', amountCents: 1 }, { catId: 'c', amountCents: 1 }];
+    expect(catsAtAmount(thirds, 'a', 100)!.map((c) => c.amountCents)).toEqual([34, 33, 33]);
+    const large = catsAtAmount(thirds, 'a', 9_999_999_999_99)!.map((c) => c.amountCents);
+    expect(large.reduce((a, b) => a + b, 0)).toBe(9_999_999_999_99);
+  });
+
+  it('no spread, or a spread of nothing, gives none', () => {
+    expect(catsAtAmount(undefined, 'coffee', 500)).toBeUndefined();
+    expect(catsAtAmount(null, 'coffee', 500)).toBeUndefined();
+    expect(catsAtAmount([], 'coffee', 500)).toBeUndefined();
+    expect(catsAtAmount([{ catId: 'coffee', amountCents: 0 }], 'coffee', 500)).toBeUndefined();
+  });
+
+  it('what was paid back keeps its amount: a raise goes to the rest, a cut comes off the rest', () => {
+    const spread = [{ catId: 'coffee', amountCents: 2000 }, paidBack];
+    expect(catsAtAmount(spread, 'coffee', 15_000)).toEqual([{ catId: 'coffee', amountCents: 5000 }, paidBack]);
+    expect(catsAtAmount(spread, 'coffee', 10_500)).toEqual([{ catId: 'coffee', amountCents: 500 }, paidBack]);
+    expect(catsAtAmount(spread, 'coffee', 12_000)).toEqual(spread);
+  });
+
+  it('the rest is shared out over several categories as it stood, odd cents by largest remainder', () => {
+    const spread = [{ catId: 'a', amountCents: 1 }, { catId: 'b', amountCents: 1 }, { catId: 'c', amountCents: 1 }, paidBack];
+    expect(catsAtAmount(spread, 'a', 10_100)).toEqual([{ catId: 'a', amountCents: 34 }, { catId: 'b', amountCents: 33 }, { catId: 'c', amountCents: 33 }, paidBack]);
+  });
+
+  it('everything had been paid back: what is new goes to the entry\'s own category', () => {
+    expect(catsAtAmount([paidBack], 'groceries', 12_000)).toEqual([{ catId: 'groceries', amountCents: 2000 }, paidBack]);
+    expect(catsAtAmount([paidBack], 'reimbursed', 12_000)).toEqual([{ catId: 'uncategorized', amountCents: 2000 }, paidBack]);
+    expect(catsAtAmount([paidBack], 'groceries', 10_000)).toEqual([paidBack]);
+  });
+
+  it('cut down to exactly what was paid back, nothing else is left', () => {
+    expect(catsAtAmount([{ catId: 'coffee', amountCents: 2000 }, paidBack], 'coffee', 10_000)).toEqual([paidBack]);
+  });
+
+  it('cut below what was paid back: everything shrinks alike, and the links settle it again', () => {
+    expect(catsAtAmount([{ catId: 'coffee', amountCents: 2000 }, paidBack], 'coffee', 6000)).toEqual([
+      { catId: 'coffee', amountCents: 1000 },
+      { catId: 'reimbursed', amountCents: 5000 },
+    ]);
+    expect(catsAtAmount([paidBack], 'coffee', 0)).toEqual([{ catId: 'reimbursed', amountCents: 0 }]);
   });
 });
 

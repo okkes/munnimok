@@ -285,6 +285,7 @@ describe('TxFormSheet (demo identity)', () => {
     await repo.upsert('transaction', 'demo_space', 'back404', { ...base, amountCents: 10_000, merchant: 'Paid me back', catId: 'receivedReimbursement' });
     await repo.upsert('transaction', 'demo_space', 'lent404', {
       ...base, amountCents: -10_000, merchant: 'Lent out', catId: 'groceries', reimbursements: [{ txId: 'back404', amountCents: 10_000 }],
+      cats: [{ catId: 'reimbursed', amountCents: 10_000 }],
     });
     cleanup();
 
@@ -301,11 +302,44 @@ describe('TxFormSheet (demo identity)', () => {
     expect((await screen.findByTestId('txform-save-blocker')).textContent).toContain('Unlink them');
     expect(await db.transactions.get('lent404')).toMatchObject({ amountCents: -10_000, reimbursements: [{ txId: 'back404', amountCents: 10_000 }] });
 
-    // raised, it saves: the links still fit
+    // raised, it saves: the links still fit, and what was paid back stays what it was
     fireEvent.click(screen.getByTestId('txform-expense'));
     fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '120,00' } });
     fireEvent.click(screen.getByTestId('txform-save'));
     await waitFor(async () => expect((await db.transactions.get('lent404'))?.amountCents).toBe(-12_000), { timeout: 8000 });
+    expect((await db.transactions.get('lent404'))?.cats).toEqual([{ catId: 'groceries', amountCents: 2000 }, { catId: 'reimbursed', amountCents: 10_000 }]);
+    db.close();
+  }, 30_000);
+
+  it('an entry paid back from elsewhere while its form was open is still saved, with what was paid back', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }, { localToday }] = await Promise.all([
+      import('@/db/schema'),
+      import('@/db/backend'),
+      import('@/db/repo'),
+      import('@/sync/hlc'),
+      import('@/application/recurring'),
+    ]);
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('pb'), { trackOutbox: false });
+    const base = { accountId: 'demo_main', date: localToday(), currency: 'EUR', needsReview: 0 as const };
+    await repo.upsert('transaction', 'demo_space', 'back405', { ...base, amountCents: 10_000, merchant: 'Paid me back', catId: 'receivedReimbursement' });
+    await repo.upsert('transaction', 'demo_space', 'lent405', { ...base, amountCents: -10_000, merchant: 'Lent out', catId: 'groceries' });
+    cleanup();
+
+    renderApp('/transactions/lent405');
+    fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+    await screen.findByTestId('txform-save');
+    // the link lands as another device's would: the form's own copy of the entry is older than the stored one
+    await repo.upsert('transaction', 'demo_space', 'lent405', {
+      reimbursements: [{ txId: 'back405', amountCents: 10_000 }],
+      cats: [{ catId: 'reimbursed', amountCents: 10_000 }],
+    });
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '120,00' } });
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => expect((await db.transactions.get('lent405'))?.amountCents).toBe(-12_000), { timeout: 8000 });
+    expect((await db.transactions.get('lent405'))?.cats).toEqual([{ catId: 'groceries', amountCents: 2000 }, { catId: 'reimbursed', amountCents: 10_000 }]);
     db.close();
   }, 30_000);
 

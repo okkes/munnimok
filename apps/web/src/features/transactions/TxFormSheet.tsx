@@ -8,7 +8,7 @@ import { AppBar, IconButton } from '@/ui/AppBar';
 import { useDiscardGuard } from '@/ui/DiscardGuard';
 import { REIMBURSED_ID, UNCATEGORIZED_ID, autoSubFor, isMovementCat, specialCatType, stampMovementSub } from '@/domain/categories';
 import { canCountInBalance } from '@/domain/entryMatch';
-import { resizeSplits, scaleCatsTo } from '@/domain/txSlices';
+import { catsAtAmount, resizeSplits } from '@/domain/txSlices';
 import { writeTxTransform } from '@/db/joined';
 import { accountStamp, familyForCounter, movementCatFor } from '@/domain/txType';
 import { defaultFamilyFor } from '@/domain/defaultAccounts';
@@ -44,7 +44,7 @@ import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
 import { InfoHint } from '@/ui/InfoHint';
 import { Sheet } from '@/ui/Sheet';
-import { CatsSheet } from './PartCatsSheet';
+import { CatsSheet, settledEntriesOf } from './PartCatsSheet';
 import { ReimburseLinkPicker, StagedLinkRows, linkEntriesFor } from './ReimburseLinkScreen';
 import type { PickedLink } from './ReimburseLinkScreen';
 import { useReimburseLinks } from './useReimburseLinks';
@@ -289,6 +289,8 @@ function manualTxFields(args: {
   catId: string;
   txType: TxType;
   stagedCats: TxSplitCat[] | null;
+  /** the entry as it is stored at the save: what was paid back is read there, never from the form's older copy */
+  stored?: Pick<TransactionRow, 'cats'>;
   linkedAccountId: string | null;
   recurringId: string | null;
   /** #348: absent on the edit sheet, which leaves them to the detail's own rows */
@@ -296,8 +298,9 @@ function manualTxFields(args: {
 }): Partial<Omit<TransactionRow, 'id' | 'spaceId'>> {
   // an uncategorized transfer-family row files under the family's sign-picked sub, not the hidden placeholder
   const familySub = args.catId === UNCATEGORIZED_ID && !args.stagedCats?.length ? autoSubFor(args.txType, args.signed) : undefined;
-  // #211: a staged spread is rescaled if the amount moved after spreading: the partition must sum to the gross
-  const cats = args.stagedCats?.length ? rescaledCats(args.stagedCats, Math.abs(args.signed)) : undefined;
+  // #211: a staged spread is shared out again if the amount moved after spreading: the partition must sum to the gross
+  const spread = [...(args.stagedCats ?? []).filter((c) => c.catId !== REIMBURSED_ID), ...settledEntriesOf(args.stored?.cats)];
+  const cats = catsAtAmount(spread, familySub ?? args.catId, Math.abs(args.signed));
   return {
     accountId: args.accountId,
     date: args.date,
@@ -308,7 +311,7 @@ function manualTxFields(args: {
     // the row's own stored flag marks a manual correction; the view derives the adjustment type from it (#133)
     adjustment: (args.txType === 'adjustment' ? 1 : 0) as 0 | 1,
     needsReview: 0 as const,
-    ...(cats || args.tx?.cats?.length ? { cats: cats ?? (null as never) } : {}),
+    ...(cats || args.tx?.cats?.length || args.stored?.cats?.length ? { cats: cats ?? (null as never) } : {}),
     ...(args.linkedAccountId || args.tx?.linkedAccountId ? { linkedAccountId: args.linkedAccountId ?? (null as never) } : {}),
     ...(args.recurringId || args.tx?.recurringId ? { recurringId: args.recurringId ?? (null as never) } : {}),
     ...storyFields(args.tx, args.story),
@@ -325,13 +328,6 @@ function storyFields(
     ...(notes || tx?.notes ? { notes: notes || (null as never) } : {}),
     ...(story.eventId || tx?.eventId ? { eventId: story.eventId ?? (null as never) } : {}),
   };
-}
-
-function rescaledCats(entries: TxSplitCat[], targetAbs: number): TxSplitCat[] | undefined {
-  const sum = entries.reduce((total, e) => total + e.amountCents, 0);
-  if (sum === targetAbs) return entries;
-  const scaled = scaleCatsTo(entries, targetAbs);
-  return scaled?.length ? scaled : undefined;
 }
 
 const optionRow = (selected: boolean, onClick: () => void, content: React.ReactNode, testId: string) => (
@@ -954,6 +950,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     const nextLinked = (adjustment ? null : linkedAccountId) ?? undefined; // mirrors manualTxFields' write
     // the form writes the raw row, not through writeTxTransform, so the mirror-mint lifecycle must ride here too
     void (async () => {
+      const stored = tx && !adjustment ? await store.get('transaction', rowId) : undefined;
       const fields = manualTxFields({
         tx,
         accountId: effectiveAccount,
@@ -965,6 +962,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
         catId: adjustment ? 'balanceAdjustment' : (forcedCat ?? catId),
         txType: effectiveType,
         stagedCats: adjustment ? null : stagedCats,
+        stored,
         linkedAccountId: adjustment ? null : linkedAccountId,
         recurringId: adjustment || !isExpense ? null : recurringId,
         ...(extended ? { story: { notes, eventId: adjustment ? null : eventId } } : {}),

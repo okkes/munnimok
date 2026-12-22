@@ -1,5 +1,5 @@
-import type { TxSplit, TxType, TxView } from '@/db/types';
-import { REIMBURSED_ID } from './categories';
+import type { TxSplit, TxSplitCat, TxType, TxView } from '@/db/types';
+import { REIMBURSED_ID, UNCATEGORIZED_ID } from './categories';
 import { resolveSplitsFor } from './splits';
 
 // every category/type/event aggregate walks a row's parts through this: a split row is only its parts (R4),
@@ -144,7 +144,7 @@ export function resizeSplits(source: readonly TxSplit[] | undefined, targetAbsCe
   return parts.map((s) => {
     const amountCents = sized.get(s);
     if (amountCents === undefined) return s;
-    const cats = s.cats?.length ? scaleCatsTo(s.cats, amountCents) : undefined;
+    const cats = catsAtAmount(s.cats, s.catId ?? UNCATEGORIZED_ID, amountCents);
     return { ...s, amountCents, ...(cats ? { cats } : {}) };
   });
 }
@@ -161,6 +161,24 @@ export function resolvePctParts(amountCents: number, parts: readonly TxSplit[]):
     const main = cats.reduce((best, c) => (c.amountCents > best.amountCents ? c : best), cats[0]);
     return { ...plain, catId: main.catId, cats };
   });
+}
+
+/** A spread of categories at a corrected amount. What was paid back is the link's own bookkeeping and keeps its amount
+ *  while the rest has room for it; the rest is shared out as it stood, and where everything had been paid back what is
+ *  new goes to `ownCatId`. Undefined where there is no spread to keep. */
+export function catsAtAmount(cats: readonly TxSplitCat[] | null | undefined, ownCatId: string, targetAbsCents: number): TxSplitCat[] | undefined {
+  const all = cats ?? [];
+  if (all.length === 0) return undefined;
+  if (all.reduce((sum, c) => sum + c.amountCents, 0) === targetAbsCents) return [...all];
+  const settled = all.reduce((sum, c) => sum + (c.catId === REIMBURSED_ID ? c.amountCents : 0), 0);
+  if (settled <= 0 || settled > targetAbsCents) {
+    const scaled = scaleCatsTo([...all], targetAbsCents);
+    return scaled?.length ? scaled : undefined;
+  }
+  const rest = targetAbsCents - settled;
+  const open = all.filter((c) => c.catId !== REIMBURSED_ID && c.amountCents > 0);
+  const shared = open.length > 0 ? (scaleCatsTo(open, rest) ?? []) : [{ catId: ownCatId === REIMBURSED_ID ? UNCATEGORIZED_ID : ownCatId, amountCents: rest }];
+  return [...shared.filter((c) => c.amountCents > 0), { catId: REIMBURSED_ID, amountCents: settled }];
 }
 
 export function scaleCatsTo(cats: NonNullable<TxSplit['cats']>, partCents: number): TxSplit['cats'] {
