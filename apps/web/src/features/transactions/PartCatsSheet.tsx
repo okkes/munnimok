@@ -348,7 +348,7 @@ export function CatsSheet({
       patchEntry(index, { amount: raw });
       return;
     }
-    const next = nextAmountEntry(entryMode, entries[index]?.amount ?? '', raw);
+    const next = nextAmountEntry(entryMode, entries[index]?.amount ?? '', raw, currency);
     setEntryMode(next.mode);
     patchEntry(index, { amount: next.text });
   };

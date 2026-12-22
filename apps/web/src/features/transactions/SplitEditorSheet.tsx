@@ -375,7 +375,7 @@ export function SplitEditorSheet({
         patchAmount(index, raw);
         return;
       }
-      const next = nextAmountEntry(entryMode, entryAmount(index), raw);
+      const next = nextAmountEntry(entryMode, entryAmount(index), raw, currency);
       setEntryMode(next.mode);
       patchAmount(index, next.text);
     },

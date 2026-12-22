@@ -1077,9 +1077,9 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
             <input
               data-testid="txform-amount"
               value={amount}
-              onFocus={() => setAmountEntryMode(focusEntryMode(amount))}
+              onFocus={() => setAmountEntryMode(focusEntryMode(amount, formCurrency))}
               onChange={(e) => {
-                const next = nextAmountEntry(amountEntryMode, amount, e.target.value);
+                const next = nextAmountEntry(amountEntryMode, amount, e.target.value, formCurrency);
                 setAmountEntryMode(next.mode);
                 setAmount(next.text);
               }}

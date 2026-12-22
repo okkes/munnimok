@@ -81,3 +81,82 @@ describe('focusEntryMode', () => {
     expect(focusEntryMode('87,40-25')).toBe('free');
   });
 });
+
+function typeIn(currency: string, keys: string): AmountEntry {
+  let entry: AmountEntry = { mode: 'register', text: '' };
+  for (const key of keys) {
+    entry = nextAmountEntry(entry.mode, entry.text, entry.text + key, currency);
+  }
+  return entry;
+}
+
+function backspace(entry: AmountEntry, currency: string): AmountEntry {
+  return nextAmountEntry(entry.mode, entry.text, entry.text.slice(0, -1), currency);
+}
+
+describe('nextAmountEntry — in the currency of the field', () => {
+  it('two decimals fill as without a currency', () => {
+    expect(typeIn('EUR', '550').text).toBe('5,50');
+    expect(typeIn('EUR', '12,').text).toBe('12,');
+    expect(backspace(typeIn('EUR', '550'), 'EUR').text).toBe('0,55');
+    expect(nextAmountEntry('register', '0,05', '12,34', 'EUR')).toEqual({ mode: 'free', text: '12,34' });
+  });
+
+  it('three decimals fill three places: 5 → 0,005 → 0,055 → 5,500', () => {
+    expect(typeIn('KWD', '5').text).toBe('0,005');
+    expect(typeIn('KWD', '55').text).toBe('0,055');
+    expect(typeIn('KWD', '5500').text).toBe('5,500');
+    expect(typeIn('KWD', '0').text).toBe('0,000');
+  });
+
+  it('three decimals: backspace shifts right, a comma promotes, paste stays free', () => {
+    let entry = typeIn('KWD', '5500');
+    entry = backspace(entry, 'KWD');
+    expect(entry.text).toBe('0,550');
+    entry = backspace(entry, 'KWD');
+    expect(entry.text).toBe('0,055');
+    expect(typeIn('KWD', '12,').text).toBe('12,');
+    expect(typeIn('KWD', '12,125')).toEqual({ mode: 'free', text: '12,125' });
+    expect(nextAmountEntry('register', '0,005', '1,234', 'KWD')).toEqual({ mode: 'free', text: '1,234' });
+  });
+
+  it('no decimals: the digits are the amount', () => {
+    expect(typeIn('JPY', '5').text).toBe('5');
+    expect(typeIn('JPY', '55').text).toBe('55');
+    expect(typeIn('JPY', '0').text).toBe('0');
+    expect(typeIn('JPY', '05').text).toBe('5');
+  });
+
+  it('no decimals: backspace drops the last digit until the field empties', () => {
+    let entry = typeIn('JPY', '550');
+    entry = backspace(entry, 'JPY');
+    expect(entry.text).toBe('55');
+    entry = backspace(entry, 'JPY');
+    entry = backspace(entry, 'JPY');
+    expect(entry).toEqual({ mode: 'register', text: '' });
+  });
+
+  it('no decimals: a typed comma or point is refused, the digits stay', () => {
+    expect(typeIn('JPY', '12,')).toEqual({ mode: 'register', text: '12' });
+    expect(typeIn('JPY', '12.5')).toEqual({ mode: 'register', text: '125' });
+  });
+
+  it('no decimals: paste and operators stay free', () => {
+    expect(nextAmountEntry('register', '5', '1.234', 'JPY')).toEqual({ mode: 'free', text: '1.234' });
+    expect(typeIn('JPY', '87-25')).toEqual({ mode: 'free', text: '87-25' });
+  });
+});
+
+describe('focusEntryMode — in the currency of the field', () => {
+  it('a value with the currency’s decimals re-enters register style', () => {
+    expect(focusEntryMode('12,50', 'EUR')).toBe('register');
+    expect(focusEntryMode('12,500', 'KWD')).toBe('register');
+    expect(focusEntryMode('1250', 'JPY')).toBe('register');
+  });
+
+  it('a value with other decimals stays free', () => {
+    expect(focusEntryMode('12,50', 'KWD')).toBe('free');
+    expect(focusEntryMode('12,500', 'EUR')).toBe('free');
+    expect(focusEntryMode('12,5', 'JPY')).toBe('free');
+  });
+});

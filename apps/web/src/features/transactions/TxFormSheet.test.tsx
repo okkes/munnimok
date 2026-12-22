@@ -306,6 +306,46 @@ describe('TxFormSheet (demo identity)', () => {
     db.close();
   }, 40_000);
 
+  it('register-style entry fills the account currency own decimals: yen, euro and dinar', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }, { localToday }] = await Promise.all([
+      import('@/db/schema'),
+      import('@/db/backend'),
+      import('@/db/repo'),
+      import('@/sync/hlc'),
+      import('@/application/recurring'),
+    ]);
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('reg'), { trackOutbox: false });
+    const cases = [
+      { currency: 'JPY', shown: '1234', next: '12345', fresh: '5' },
+      { currency: 'EUR', shown: '12,34', next: '123,45', fresh: '0,05' },
+      { currency: 'KWD', shown: '1,234', next: '12,345', fresh: '0,005' },
+    ];
+    for (const { currency } of cases) {
+      await repo.upsert('account', 'demo_space', `acc-${currency}`, { name: `Pot ${currency}`, type: 'checking', source: 'manual', balanceCents: 0, currency });
+      await repo.upsert('transaction', 'demo_space', `tx-${currency}`, {
+        accountId: `acc-${currency}`, date: localToday(), currency, needsReview: 0, amountCents: -1234, merchant: 'Corner shop', catId: 'groceries',
+      });
+    }
+    db.close();
+    for (const { currency, shown, next, fresh } of cases) {
+      cleanup();
+      renderApp(`/transactions/tx-${currency}`);
+      fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+      await screen.findByTestId('txform-save');
+      const amount = screen.getByTestId('txform-amount') as HTMLInputElement;
+      expect(amount.value, currency).toBe(shown);
+      fireEvent.focus(amount);
+      fireEvent.change(amount, { target: { value: `${shown}5` } });
+      expect(amount.value, currency).toBe(next);
+      fireEvent.change(amount, { target: { value: '' } });
+      fireEvent.change(amount, { target: { value: '5' } });
+      expect(amount.value, currency).toBe(fresh);
+    }
+  }, 40_000);
+
   it('an entry that was paid back is not corrected below what came back, nor turned into money in', async () => {
     renderApp('/transactions');
     await screen.findByTestId('tx-list');
