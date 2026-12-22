@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { balanceOpenRow, balanceTargetIndex, pctRemainder, primaryCatId, resolveSplitsFor, splitRemainderCents, splitsArePct, splitsTotalCents, validatePctSplits, validateSplits } from './splits';
+import { balanceOpenRow, balanceTargetIndex, pctLeft, pctRemainder, primaryCatId, resolveSplitsFor, splitRemainderCents, splitsArePct, splitsTotalCents, validatePctSplits, validateSplits } from './splits';
 
 const split = (catId: string, amountCents: number) => ({ catId, amountCents });
 const pct = (catId: string, value: number) => ({ catId, amountCents: 0, pct: value });
@@ -66,6 +66,13 @@ describe('percentage splits', () => {
     expect(validatePctSplits([pct('a', 50), pct('a', 50)])).toBe('duplicateCategory');
     expect(validatePctSplits([pct('a', 50), pct('b', 40)])).toBe('notBalanced');
     expect(validatePctSplits([pct('a', 60), pct('b', 40)])).toBeNull();
+    // as floats 5.1 + 64.1 + 30.8 is 99.99999999999999 and 0.01 + 65.4 + 34.59 a hair over 100
+    expect(validatePctSplits([pct('a', 5.1), pct('b', 64.1), pct('c', 30.8)])).toBeNull();
+    expect(validatePctSplits([pct('a', 0.01), pct('b', 65.4), pct('c', 34.59)])).toBeNull();
+    expect(pctRemainder([pct('a', 5.1), pct('b', 64.1), pct('c', 30.8)])).toBe(0);
+    expect(pctRemainder([pct('a', 33.33), pct('b', 33.33)])).toBe(33.34);
+    expect(pctRemainder([pct('a', 70.5), pct('b', 30)])).toBe(-0.5);
+    expect(pctLeft([])).toBe(100);
     expect(pctRemainder([pct('a', 60), pct('b', 15)])).toBe(25);
   });
 });

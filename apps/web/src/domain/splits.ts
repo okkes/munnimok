@@ -62,9 +62,12 @@ export function validatePctSplits(splits: readonly TxSplit[]): SplitError | null
   if (splits.length < 2) return 'tooFew';
   if (splits.some((s) => (s.pct ?? 0) <= 0)) return 'emptyAmount';
   if (new Set(splits.map((s) => s.catId)).size !== splits.length) return 'duplicateCategory';
-  if (splits.reduce((sum, s) => sum + (s.pct ?? 0), 0) !== 100) return 'notBalanced';
+  if (pctRemainder(splits) !== 0) return 'notBalanced';
   return null;
 }
 
-export const pctRemainder = (splits: readonly TxSplit[]): number =>
-  100 - splits.reduce((sum, s) => sum + (s.pct ?? 0), 0);
+/** what is left of 100 %, counted in whole hundredths: as floats 5.1 + 64.1 + 30.8 is not 100 */
+export const pctLeft = (pcts: readonly number[]): number =>
+  (10_000 - pcts.reduce((sum, pct) => sum + Math.round(pct * 100), 0)) / 100;
+
+export const pctRemainder = (splits: readonly TxSplit[]): number => pctLeft(splits.map((s) => s.pct ?? 0));

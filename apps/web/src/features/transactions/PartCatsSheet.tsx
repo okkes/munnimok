@@ -7,7 +7,7 @@ import { REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType } from '@/domain/catego
 import { defaultFamilyFor } from '@/domain/defaultAccounts';
 import { counterTypesFor, movementCatFor, movementCatsForCounter } from '@/domain/txType';
 import { kindOf } from '@/domain/txKind';
-import { resolveSplitsFor } from '@/domain/splits';
+import { pctLeft, resolveSplitsFor } from '@/domain/splits';
 import { useSpaceAccounts } from '@/application/transactions';
 import type { DefaultFamily } from '@/application/defaultAccounts';
 import { catParts, useCategories } from '@/features/categories/useCategories';
@@ -297,7 +297,7 @@ export function CatsSheet({
     if (mode === 'pct') return Math.round((parsePct(entry.amount) / 100) * refCents);
     return parseCents(entry.amount) ?? 0;
   };
-  const remainder = (mode === 'pct' ? 100 : refCents) - entries.reduce((sum, entry) => sum + valueOf(entry), 0);
+  const remainder = mode === 'pct' ? pctLeft(entries.map(valueOf)) : refCents - entries.reduce((sum, entry) => sum + valueOf(entry), 0);
   const unpicked = entries.some((entry) => entry.catId === UNCATEGORIZED_ID);
   const duplicate = new Set(entries.map((entry) => entry.catId)).size !== entries.length;
   // a Transfer without its counterparty is unrepresentable; the mandatory ask normally prevents it (#133)
