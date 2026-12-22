@@ -14,12 +14,11 @@ import { isOpenBanking } from '@/features/connectors/BankPickerSheet';
 import { useCatalogue } from '@/features/connectors/useCatalogue';
 import { useLang } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
-import { fmtCents } from '@/lib/money';
-import { cleanBankText } from '@/lib/text';
 import { Button } from '@/ui/Button';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
+import { AccountSideCard, TxLine } from './AccountCards';
 import { fetchBroughtAccountIds } from './feedGateway';
 
 // "Merge into…": pick the twin, see which account stays and how the two overlap, choose the cut-over day, and
@@ -89,19 +88,6 @@ const numberLine = (account: AccountRow): string => {
 function namesOf(old: AccountRow, stay: AccountRow): { oldName: string; stayName: string } {
   const [oldName, stayName] = toldApartNames(old, stay);
   return { oldName, stayName };
-}
-
-function TxLine({ tx }: Readonly<{ tx: TransactionRow }>) {
-  const { lang } = useLang();
-  return (
-    <span className="flex min-w-0 flex-1 items-baseline gap-2">
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] text-ink">{cleanBankText(tx.merchant)}</span>
-        <span className="block text-[11px] text-ink-4">{tx.date}</span>
-      </span>
-      <span className="m-num shrink-0 text-[13px] font-semibold text-ink">{fmtCents(tx.amountCents, tx.currency, lang, { sign: true })}</span>
-    </span>
-  );
 }
 
 function OverlapLine({ overlap, testId }: Readonly<{ overlap: Overlap | null | undefined; testId: string }>) {
@@ -177,14 +163,13 @@ function PickSheet({ start, held, sideOf }: Readonly<{ start: GlobalAccount | un
 function SideCard({ side, label, testId }: Readonly<{ side: MergeSide; label: string; testId: string }>) {
   const { t } = useLang();
   return (
-    <div className="min-w-0 flex-1 rounded-card border border-line bg-surface px-4 py-3" data-testid={testId}>
-      <span className="m-cap block text-[10px] text-ink-4">{label}</span>
-      <span className="block truncate text-[14px] font-semibold text-ink">{side.account.name}</span>
-      <span className="block truncate text-[11px] text-ink-3">
-        {t(KIND_KEYS[side.kind])}
-        {numberLine(side.account)}
-      </span>
-    </div>
+    <AccountSideCard
+      label={label}
+      name={side.account.name}
+      kind={t(KIND_KEYS[side.kind])}
+      number={side.account.iban ?? side.account.maskedNumber}
+      testId={testId}
+    />
   );
 }
 

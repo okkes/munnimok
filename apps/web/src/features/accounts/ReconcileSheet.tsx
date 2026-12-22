@@ -5,26 +5,10 @@ import { useData } from '@/app/data';
 import { applyReconcile, planAccounts } from '@/application/reconcile';
 import type { ReconcileResult } from '@/application/reconcile';
 import type { ReconcilePlan } from '@/domain/reconcile';
-import type { TransactionRow } from '@/db/types';
-import { fmtCents } from '@/lib/money';
-import { cleanBankText } from '@/lib/text';
+import { TxLine } from './AccountCards';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
-
-function TxLine({ tx, lang }: Readonly<{ tx: TransactionRow; lang: ReturnType<typeof useLang>['lang'] }>) {
-  return (
-    <span className="flex min-w-0 flex-1 items-baseline gap-2">
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] text-ink">{cleanBankText(tx.merchant)}</span>
-        <span className="block text-[11px] text-ink-4">{tx.date}</span>
-      </span>
-      <span className="m-num shrink-0 text-[13px] font-semibold text-ink">
-        {fmtCents(tx.amountCents, tx.currency, lang, { sign: true })}
-      </span>
-    </span>
-  );
-}
 
 // the bank connection is the truth inside its coverage: the full list of mismatched rows shows before anything
 // is deleted, each match can be opted out, and pre-coverage history stays untouched
@@ -37,7 +21,7 @@ export function ReconcileSheet({
   onOpenChange: (open: boolean) => void;
   accountIds: string[];
 }>) {
-  const { t, lang } = useLang();
+  const { t } = useLang();
   const { store, repo, spaceId } = useData();
   const [plan, setPlan] = useState<ReconcilePlan | null>(null);
   const [ignored, setIgnored] = useState<ReadonlySet<string>>(new Set());
@@ -185,11 +169,11 @@ export function ReconcileSheet({
                         <span className="grid min-w-0 flex-1 gap-x-4 gap-y-1.5 lg:grid-cols-2">
                           <span className="min-w-0">
                             <span className="m-cap block text-[10px] text-ink-4">{t('reconcile.sideImported')}</span>
-                            <TxLine tx={match.imported} lang={lang} />
+                            <TxLine tx={match.imported} />
                           </span>
                           <span className="min-w-0">
                             <span className="m-cap block text-[10px] text-accent-deep">{t('reconcile.sideLinked')}</span>
-                            <TxLine tx={match.linked} lang={lang} />
+                            <TxLine tx={match.linked} />
                           </span>
                         </span>
                       </label>
@@ -208,7 +192,7 @@ export function ReconcileSheet({
                 {plan.mismatched.map((tx) => (
                   <div key={tx.id} data-testid={`reconcile-mismatch-${tx.id}`} className="flex items-center gap-3 border-b border-line-2 px-4 py-2.5 last:border-0">
                     <Icon name="alert-circle-outline" size={16} color="var(--m-warning)" />
-                    <TxLine tx={tx} lang={lang} />
+                    <TxLine tx={tx} />
                   </div>
                 ))}
               </div>
