@@ -1971,6 +1971,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'recurring.notify': 'Hatırlatıcı',
   'recurring.notifyOff': 'Kapalı',
   'recurring.notifyDays': '{n} gün önce',
+  'recurring.notifyDayOne': '1 gün önce',
   'recurring.activeLabel': 'Aktif',
   'recurring.emptyTitle': 'Henüz düzenli ödeme yok',
   'recurring.emptyBody': 'Kiranı, aboneliklerini ve diğer sabit giderlerini ekleyerek her dönemin gerçek maliyetini gör.',

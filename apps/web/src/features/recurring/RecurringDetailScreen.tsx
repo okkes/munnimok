@@ -12,7 +12,7 @@ import { nextDueDate } from '@/domain/recurring';
 import { txSliceViews } from '@/domain/txSlices';
 import { detectPriceChange, priceChangeTold, yearlyCents, yearlyDeltaCents } from '@/domain/recurringPrice';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
-import { RecurringFormSheet, formFromRec } from './RecurringFormSheet';
+import { RecurringFormSheet, formFromRec, notifyLabel } from './RecurringFormSheet';
 import { RecurringLinkSheet } from './RecurringLinkSheet';
 import type { FormState } from './RecurringFormSheet';
 import { HeroCard, Pill, Tile } from '@/ui/primitives';
@@ -121,7 +121,7 @@ export function RecurringDetailScreen() {
               {(rec.notifyDaysBefore ?? 0) > 0 && (
                 <span className="flex items-center gap-1">
                   <Icon name="bell-outline" size={13} />
-                  {t('recurring.notifyDays', { n: rec.notifyDaysBefore! })}
+                  {notifyLabel(rec.notifyDaysBefore!, t)}
                 </span>
               )}
             </>

@@ -9,6 +9,11 @@ import { DEMO_SPACE_ID } from '@/db/seed';
 import { clearRecurringView } from './recurringView';
 import { AXIS_W } from '@/ui/charts/MultiLine';
 import { daysFromToday } from './RecurringScreen';
+import { notifyLabel } from './RecurringFormSheet';
+import { interpolate, type TFunc } from '@/i18n';
+import { en } from '@/i18n/en';
+import { nl } from '@/i18n/nl';
+import { tr } from '@/i18n/tr';
 import { propagateRecurringCategory, reconcileRecurringLinks } from '@/application/recurring';
 import { mirrorTxId } from '@/domain/feedIds';
 import { HlcClock } from '@/sync/hlc';
@@ -191,6 +196,18 @@ describe('RecurringScreen (demo identity)', () => {
     expect(daysFromToday('2026-10-06', noon)).toBe(1);
     expect(daysFromToday('2026-11-04', noon)).toBe(30);
     expect(daysFromToday('2026-10-01', noon)).toBe(-4);
+  });
+
+  it('the reminder reads one day in the singular and more days in the plural, in every language', () => {
+    for (const [dict, one, three] of [
+      [en, '1 day before', '3 days before'],
+      [nl, '1 dag vooraf', '3 dagen vooraf'],
+      [tr, '1 gün önce', '3 gün önce'],
+    ] as const) {
+      const t: TFunc = (key, vars) => interpolate((dict as Partial<Record<keyof typeof en, string>>)[key] ?? en[key], vars);
+      expect(notifyLabel(1, t)).toBe(one);
+      expect(notifyLabel(3, t)).toBe(three);
+    }
   });
 
   it('an amount of nothing is refused with the reason, where Save used to do nothing', async () => {

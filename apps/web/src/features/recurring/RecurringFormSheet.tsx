@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { centsToInput, parseCents } from '@/lib/money';
 import { useNavigate } from '@tanstack/react-router';
-import { LOCALES, useLang } from '@/i18n';
+import { LOCALES, useLang, type TFunc } from '@/i18n';
 import { reportError } from '@/lib/report';
 import { txTitle } from '@/lib/text';
 import { setDebtHandoff } from '@/features/debts/handoff';
@@ -30,6 +30,9 @@ import { Sheet } from '@/ui/Sheet';
 import { DecimalInput } from '@/ui/DecimalInput';
 
 const NOTIFY_CHOICES = [0, 1, 3, 7];
+
+export const notifyLabel = (n: number, t: TFunc): string =>
+  n === 1 ? t('recurring.notifyDayOne') : t('recurring.notifyDays', { n });
 
 export interface FormState {
   id: string | null;
@@ -497,7 +500,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
             <div className="flex flex-wrap gap-2">
               {NOTIFY_CHOICES.map((n) => (
                 <Chip key={n} testId={`recform-notify-${n}`} selected={form.notify === n} onClick={() => setForm({ ...form, notify: n })}>
-                  {n === 0 ? t('recurring.notifyOff') : t('recurring.notifyDays', { n })}
+                  {n === 0 ? t('recurring.notifyOff') : notifyLabel(n, t)}
                 </Chip>
               ))}
             </div>

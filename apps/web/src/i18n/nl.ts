@@ -1971,6 +1971,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'recurring.notify': 'Herinnering',
   'recurring.notifyOff': 'Uit',
   'recurring.notifyDays': '{n} dagen vooraf',
+  'recurring.notifyDayOne': '1 dag vooraf',
   'recurring.activeLabel': 'Actief',
   'recurring.emptyTitle': 'Nog geen terugkerende kosten',
   'recurring.emptyBody': 'Voeg je huur, abonnementen en andere vaste lasten toe om te zien wat elke periode je echt kost.',

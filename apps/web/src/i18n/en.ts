@@ -1969,6 +1969,7 @@ export const en = {
   'recurring.notify': 'Reminder',
   'recurring.notifyOff': 'Off',
   'recurring.notifyDays': '{n} days before',
+  'recurring.notifyDayOne': '1 day before',
   'recurring.activeLabel': 'Active',
   'recurring.emptyTitle': 'No recurring costs yet',
   'recurring.emptyBody': 'Add your rent, subscriptions and other fixed costs to see what every period really costs you.',
