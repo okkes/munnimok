@@ -1,5 +1,10 @@
+// @vitest-environment node
+/// <reference types="node" />
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  ISO_MINOR_UNITS,
   convertMinor,
   decimalText,
   fromMinor,
@@ -349,5 +354,47 @@ describe('legacyHundredths', () => {
     expect(() => legacyHundredths(Number.MAX_SAFE_INTEGER, 'JPY')).toThrow(RangeError);
     expect(() => legacyHundredths(2 ** 60, 'KWD')).toThrow(RangeError);
     expect(() => legacyHundredths(Number.NaN, 'EUR')).toThrow(RangeError);
+  });
+});
+
+/** the server's copy of the table; it may live in the connector kit or in the shared currency project */
+const SERVER = path.resolve(__dirname, '../../../../server/src');
+const SERVER_TABLES = [path.join(SERVER, 'connectors/Connector.Kit/Normalization'), path.join(SERVER, 'Munni.Currency')];
+
+function serverTableFiles(): string[] {
+  const found: string[] = [];
+  const visit = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const full = path.join(dir, name);
+      if (statSync(full).isDirectory()) {
+        if (name !== 'bin' && name !== 'obj') visit(full);
+      } else if (name === 'CurrencyMinorUnits.cs') found.push(full);
+    }
+  };
+  for (const dir of SERVER_TABLES.filter((d) => existsSync(d))) visit(dir);
+  if (found.length === 0)
+    throw new Error(`CurrencyMinorUnits.cs is in neither ${SERVER_TABLES.join(' nor ')}: point this test at where it moved`);
+  return found;
+}
+
+/** each quoted code with the first digit the table pairs with it: `Create(code, 0)`, `("CLF", 4)`, `=> 3` or `] = 3` */
+function serverDecimals(source: string): Record<string, number> {
+  const code = source.replaceAll(/\/\*[\s\S]*?\*\//g, '').replaceAll(/\/\/.*$/gm, '');
+  const table: Record<string, number> = {};
+  for (const match of code.matchAll(/"([A-Z]{3})"/g)) {
+    const digit = /(?:,|=>?)\s*(\d)\s*[),;}]/.exec(code.slice(match.index + match[0].length));
+    if (digit) table[match[1]] = Number(digit[1]);
+  }
+  return table;
+}
+
+describe('the server currency table', () => {
+  it('lists the same currencies with the same decimals as this one', () => {
+    for (const file of serverTableFiles()) {
+      const server = serverDecimals(readFileSync(file, 'utf8'));
+      expect(Object.keys(server).length, `no codes read from ${file}: teach this test its new shape`).toBeGreaterThan(0);
+      const notTwo = Object.fromEntries(Object.entries(server).filter(([, digits]) => digits !== 2));
+      expect(notTwo, file).toEqual(ISO_MINOR_UNITS);
+    }
   });
 });
