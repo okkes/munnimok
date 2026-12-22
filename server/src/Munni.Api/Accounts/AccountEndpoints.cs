@@ -83,7 +83,7 @@ public static class AccountEndpoints
     private static async Task<IResult> RegisterOnceAsync(AppDbContext db, FeedTarget target, CancellationToken ct)
     {
         var feedId = target.Shared is not null && await MayImportIntoAsync(db, target.Me, target.Shared) ? target.Shared : target.Personal;
-        if (await db.FeedSpaces.FindAsync(feedId) is not null) return Results.Ok(new RegisterFeedResponse(feedId, true));
+        if (await db.FeedSpaces.FindAsync(new object[] { feedId }, ct) is not null) return Results.Ok(new RegisterFeedResponse(feedId, true));
 
         await AddFeedAsync(db, target.Me, feedId, target.StoredRef);
         // only a statement import registers a bank account's feed, and into a feed it creates it writes the account's first row
@@ -92,7 +92,7 @@ public static class AccountEndpoints
             var account = feedId == target.Shared ? ImportIds.AccountId(accountRef) : ImportIds.ForkAccountId(accountRef, feedId);
             await AccountSourceBook.RecordFileAsync(db, feedId, account, target.Me, DateTimeOffset.UtcNow, ct);
         }
-        await db.SaveChangesAsync();
+        await db.SaveChangesAsync(ct);
         return Results.Ok(new RegisterFeedResponse(feedId, true));
     }
 
