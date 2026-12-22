@@ -10,6 +10,7 @@ import type { AccountTailOf, ConvertOnDay } from '@/domain/storeReceipts';
 import { receiptLinkId } from '@/domain/feedIds';
 import { spaceAccountLinks, visibleTransactions } from '@/db/joined';
 import { measure } from '@/lib/perf';
+import { reportError } from '@/lib/report';
 import { convertOnDay, ensureRates, readManualRates, readRatesCache } from '@/lib/rates';
 import { linkedTxIds, receiptsInSpace, writeProposedLinks } from './receiptLinks';
 
@@ -197,7 +198,7 @@ export interface MatchScheduler {
 
 export function createMatchScheduler(
   run: (spaceIds: readonly string[] | undefined) => Promise<unknown>,
-  options: { delayMs?: number; idle?: IdleFn } = {},
+  options: { delayMs?: number; idle?: IdleFn; scope?: string } = {},
 ): MatchScheduler {
   const delayMs = options.delayMs ?? MATCH_DEBOUNCE_MS;
   const idle = options.idle ?? whenIdle;
@@ -214,7 +215,8 @@ export function createMatchScheduler(
     while (pending && !disposed) {
       const spaceIds = pending === 'all' ? undefined : [...pending];
       pending = null;
-      await run(spaceIds).catch(() => undefined);
+      // a pass runs in the background with nobody to tell: monitoring hears it, the next ask runs a fresh one
+      await run(spaceIds).catch((err: unknown) => reportError(options.scope ?? 'receipt-match', err));
     }
   };
   const fire = () => {

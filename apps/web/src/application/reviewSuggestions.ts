@@ -22,6 +22,7 @@ import type { DraftCatalog, ReviewDraft } from '@/domain/reviewDraft';
 import { EXPECTED_REIMBURSE_ID, UNCATEGORIZED_ID, specialCatType } from '@/domain/categories';
 import { CATALOG_BASELINE } from '@/generated/catalogBaseline';
 import { measure } from '@/lib/perf';
+import { reportError } from '@/lib/report';
 import type { SyncEnvelope } from '@/sync/merge';
 import type { AccountRow, AccountType, ReceiptLinkRow, ReceiptPick, ReceiptRow, RecurringRow } from '@/db/types';
 import { cardRowGates } from '@/features/review/cardRows';
@@ -465,10 +466,10 @@ export function createSuggestPasses(
         span.setAttribute('review.rows', done.rows);
       });
       // only what this pass prepared: a space left alone has nothing new to say
-      if (preparedIds.length > 0) await options.apply?.(preparedIds, views).catch(() => undefined);
+      if (preparedIds.length > 0) await options.apply?.(preparedIds, views).catch((err: unknown) => reportError('review-fill', err));
       if (!spaceIds) await afterAll(fingerprint);
     },
-    { delayMs: options.delayMs ?? SUGGEST_DEBOUNCE_MS, idle: options.idle },
+    { delayMs: options.delayMs ?? SUGGEST_DEBOUNCE_MS, idle: options.idle, scope: 'review-suggest' },
   );
   return {
     request(spaceId) {

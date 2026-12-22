@@ -7,6 +7,7 @@ import { DexieBackend } from '@/db/backend';
 import { HlcClock } from '@/sync/hlc';
 import { receiptLinkId, storeConnLinkId } from '@/domain/feedIds';
 import { MANUAL_RATES_META_KEY, RATES_META_KEY } from '@/lib/rates';
+import { reportError } from '@/lib/report';
 import { writeReceiptPhoto } from './receiptFiles';
 import { acceptProposal, rejectProposal } from './receiptLinks';
 import {
@@ -20,6 +21,11 @@ import {
   rematchSpaces,
   requestReceiptMatching,
 } from './receiptMatching';
+
+vi.mock('@/lib/report', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/report')>()),
+  reportError: vi.fn(),
+}));
 
 const SPACE = 's1';
 const CONN = 'conn-ah-1';
@@ -322,5 +328,26 @@ describe('the upfront pass (user 2026-10-09: proposals before the review opens)'
     await sleep(25);
     expect(runs).toHaveLength(2);
     expect(() => requestReceiptMatching('s1')).not.toThrow();
+  });
+
+  it('a pass that fails is reported under its scope, and the next ask still gets a pass', async () => {
+    vi.mocked(reportError).mockClear();
+    const broken = new Error('pass broke');
+    let calls = 0;
+    const scheduler = createMatchScheduler(
+      async () => {
+        calls += 1;
+        if (calls === 1) throw broken;
+      },
+      { delayMs: 5, idle: (callback) => callback(), scope: 'test-pass' },
+    );
+    scheduler.request('s1');
+    await scheduler.settled();
+    expect(reportError).toHaveBeenCalledWith('test-pass', broken);
+    scheduler.request('s1');
+    await scheduler.settled();
+    expect(calls).toBe(2);
+    expect(reportError).toHaveBeenCalledTimes(1);
+    scheduler.dispose();
   });
 });
