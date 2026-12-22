@@ -134,15 +134,16 @@ const partSourceOf = (row: TransactionRow, part: TxSplit & { id: string }) => ({
 const linkedParts = (parts: readonly TxSplit[] | undefined): (TxSplit & { id: string; linkedAccountId: string })[] =>
   (parts ?? []).filter((part): part is TxSplit & { id: string; linkedAccountId: string } => !!part.id && !!part.linkedAccountId);
 
+// a leg left standing counts on its hand-kept account: a removal that fails stops the caller, so a set takes it all back
 async function retirePartLegs(store: StorageBackend, repo: Repo, raw: TransactionRow, parts: readonly TxSplit[] | undefined): Promise<void> {
   for (const part of linkedParts(parts)) {
-    await removeMirrorForDeletedSource(store, repo, partSourceOf(raw, part), part.linkedAccountId).catch(() => undefined);
+    await removeMirrorForDeletedSource(store, repo, partSourceOf(raw, part), part.linkedAccountId);
   }
 }
 
 /** the counter legs munni minted for a row and its parts go; call while the row's story is still readable */
 export async function retireLegs(store: StorageBackend, repo: Repo, raw: TransactionRow, story: Partial<Story>): Promise<void> {
-  if (story.linkedAccountId) await removeMirrorForDeletedSource(store, repo, mirrorSourceOf(raw), story.linkedAccountId).catch(() => undefined);
+  if (story.linkedAccountId) await removeMirrorForDeletedSource(store, repo, mirrorSourceOf(raw), story.linkedAccountId);
   await retirePartLegs(store, repo, raw, story.splits);
 }
 

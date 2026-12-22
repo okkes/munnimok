@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MunniDB } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
@@ -204,5 +204,26 @@ describe('one carry moves a person’s work onto the row that takes its place, a
     await uncarry(store, repo, { spaceId: SPACE, fromId: 'typed', toId: 'new', before: { catId: 'coffee', needsReview: 0 }, wrote: ['catId', 'notes', 'needsReview'] });
     expect(await metaOf('new')).toMatchObject({ catId: 'coffee', notes: null, needsReview: 0 });
     expect((await rowOf('typed')).catId).toBe('groceries');
+  });
+
+  it.each([
+    ['the counterparty’s', { linkedAccountId: 'wallet' }, mirrorTxId('old')],
+    ['a part’s', { splits: [{ id: 'p1', catId: 'groceries', amountCents: 3000 }, { id: 'p2', catId: 'cashWithdraw', amountCents: 2000, linkedAccountId: 'wallet' }] }, partLeg('old', 'p2')],
+  ] as const)('%s leg that cannot be taken off the old row stops the carry: in one set nothing of it stays, the payment counts once', async (_, story, leg) => {
+    await opinion('old', story as TxTransformFields, 0);
+    const start = await picture();
+    const from = await rowOf('old');
+    const to = await rowOf('new');
+    const remove = Repo.prototype.remove;
+    const failing = vi.spyOn(Repo.prototype, 'remove').mockImplementation(function (this: Repo, ...args: Parameters<typeof remove>) {
+      return args[2] === leg ? Promise.reject(new Error('storage full')) : remove.apply(this, args);
+    });
+    try {
+      await expect(repo.atomic(async (set) => carry(set.store, set, SPACE, { from, to }, await visibleTransactions(set.store, SPACE)))).rejects.toThrow('storage full');
+    } finally {
+      failing.mockRestore();
+    }
+    expect(await picture()).toEqual(start);
+    expect((await store.get('transaction', leg))?.deleted).toBe(0);
   });
 });
