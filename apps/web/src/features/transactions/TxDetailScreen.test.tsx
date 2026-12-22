@@ -156,6 +156,29 @@ describe('TxDetailScreen (demo identity)', () => {
     db.close();
   }, 20_000);
 
+  it('a second tap on Delete gives the balance back once and tells the history once', async () => {
+    renderApp('/transactions/dm6');
+    await screen.findByTestId('screen-tx-detail');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const row = (await db.transactions.get('dm6'))!;
+    const before = (await db.accounts.get(row.accountId))!.balanceCents;
+    const told = async () => (await db.activities.toArray()).filter((entry) => entry.kind === 'txDelete').length;
+    const toldBefore = await told();
+
+    fireEvent.click(await screen.findByTestId('tx-detail-delete'));
+    const confirm = await screen.findByTestId('tx-delete-confirm');
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+
+    await waitFor(async () => expect((await db.transactions.get('dm6'))?.deleted).toBe(1), { timeout: 8000 });
+    await waitFor(async () => expect(await told()).toBeGreaterThan(toldBefore), { timeout: 8000 });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect((await db.accounts.get(row.accountId))!.balanceCents).toBe(before - row.amountCents);
+    expect(await told()).toBe(toldBefore + 1);
+    db.close();
+  }, 20_000);
+
   it('#228: deleting a manual row retires its row-key mint with its money', async () => {
     renderApp('/transactions/dm6');
     await screen.findByTestId('screen-tx-detail');

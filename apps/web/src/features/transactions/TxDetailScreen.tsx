@@ -269,6 +269,18 @@ const loanCountOffer = (
   return null;
 };
 
+// a second tap while the first still runs would move the same balance twice: one run per row at a time
+const rowsBusy = new Set<string>();
+async function oncePerRow(key: string, run: () => Promise<void>): Promise<void> {
+  if (rowsBusy.has(key)) return;
+  rowsBusy.add(key);
+  try {
+    await run();
+  } finally {
+    rowsBusy.delete(key);
+  }
+}
+
 // deleting takes the mint along: the manual counter's mirror is tombstoned and its balance comes back;
 // bank-linked balances stay the bank's
 async function deleteManualTxRow(
@@ -278,6 +290,8 @@ async function deleteManualTxRow(
   tx: SpaceTx,
   account: AccountRow | undefined,
 ): Promise<void> {
+  // a row already gone has given its money back
+  if ((await store.get('transaction', tx.id))?.deleted !== 0) return;
   await removeMirrorForDeletedSource(store, repo, tx, tx.linkedAccountId).catch(() => undefined);
   if (account && account.source !== 'connector') await moveStoredBalance(store, repo, account.id, -tx.amountCents);
   await repo.remove('transaction', tx.spaceId, tx.id);
@@ -1819,7 +1833,7 @@ function DetailAccountBlock({
         <div className="px-4 pb-3">
           <button
             data-testid="tx-detail-create-counter"
-            onClick={() => void healMissingMirror(store, repo, tx).catch(() => undefined)}
+            onClick={() => void oncePerRow(`mirror:${tx.id}`, () => healMissingMirror(store, repo, tx)).catch(() => undefined)}
             className="m-tap block w-full border-none bg-transparent p-0 text-left text-[13px] font-medium text-accent-deep"
           >
             {t('tx.createCounterpart', { name: linkedAccount?.name ?? '' })}
@@ -2262,7 +2276,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   };
 
   const deleteManualTx = async () => {
-    await deleteManualTxRow(store, repo, spaceId, tx, account);
+    await oncePerRow(`delete:${tx.id}`, () => deleteManualTxRow(store, repo, spaceId, tx, account));
     void navigate({ to: backTo });
   };
 
