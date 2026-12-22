@@ -85,7 +85,7 @@ export function ReceiptReadingScreen({
           <a data-testid="receipt-reading-prices" href={PRICES_URL} target="_blank" rel="noopener noreferrer">
             provider’s price page
           </a>
-          .
+          {'.'}
         </p>
         <select id="receipt-reading-model" data-testid="receipt-reading-model" value={model} onChange={(e) => setDraft({ ...draft, model: e.target.value })}>
           <option value="">Default ({doc.defaultModel ?? 'the provider’s own'})</option>
