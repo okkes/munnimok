@@ -1514,6 +1514,8 @@ export const en = {
   'period.explain': 'The budget period is this space’s money rhythm: the overview, budgets, safe-to-spend and insights all count within one period, then start fresh.',
   'period.instantNote': 'Changes apply to this space immediately, on every device.',
   'space.leaveConfirm': 'You will lose access to this space and its data on this device.',
+  'space.leaveUnreachable': 'Could not leave the space: the server could not be reached. Try again when you are online.',
+  'space.leaveRefused': 'Could not leave the space: the server did not accept it. You are still a member. Try again later.',
   'space.role.owner': 'Owner',
   'space.role.contributor': 'Contributor',
   'space.role.reader': 'Reader',

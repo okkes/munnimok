@@ -1516,6 +1516,8 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'period.explain': 'De budgetperiode is het geldritme van deze ruimte: het overzicht, budgetten, vrij te besteden en inzichten tellen binnen één periode en beginnen daarna opnieuw.',
   'period.instantNote': 'Wijzigingen gelden direct voor deze ruimte, op al je apparaten.',
   'space.leaveConfirm': 'Je verliest op dit apparaat de toegang tot deze ruimte en de bijbehorende gegevens.',
+  'space.leaveUnreachable': 'Kon de ruimte niet verlaten: de server was niet bereikbaar. Probeer het opnieuw zodra je online bent.',
+  'space.leaveRefused': 'Kon de ruimte niet verlaten: de server accepteerde het niet. Je bent nog steeds lid. Probeer het later opnieuw.',
   'space.role.owner': 'Eigenaar',
   'space.role.contributor': 'Bijdrager',
   'space.role.reader': 'Lezer',

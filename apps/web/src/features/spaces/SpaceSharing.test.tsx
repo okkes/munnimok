@@ -258,6 +258,53 @@ describe('SpaceSharing (user identity, scripted server)', () => {
     db.close();
   }, 15_000);
 
+  it('leaving while the server cannot be reached keeps the sheet open and says so; the space stays', async () => {
+    renderAppAsUser('/spaces/s-user', {
+      api: {
+        'GET /me': () => ({ userId: ME, displayName: 'Me' }),
+        'GET /me/invites': () => [],
+        'GET /spaces/s-user/members': () => [member(BOB, 'Bob', 'owner'), member(ME, 'Me', 'contributor')],
+        'GET /friends': () => ({ friends: [], sentPending: [], receivedPending: [] }),
+        'GET /spaces/s-user/invites': () => new Response('', { status: 403 }),
+        [`DELETE /spaces/s-user/members/${ME}`]: () => {
+          throw new TypeError('Failed to fetch');
+        },
+      },
+    });
+
+    fireEvent.click(await screen.findByTestId('space-edit-leave'));
+    fireEvent.click(await screen.findByTestId('space-edit-leave-sheet-confirm'));
+
+    expect((await screen.findByTestId('space-edit-leave-sheet-error')).textContent).toContain('could not be reached');
+    expect(screen.getByTestId('space-edit-leave-sheet-confirm')).toBeTruthy();
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB(USER_TEST_DB);
+    expect(await db.spaces.get('s-user')).toBeTruthy();
+    db.close();
+  }, 15_000);
+
+  it('a leave the server refuses says it was refused on the members screen’s sheet', async () => {
+    renderAppAsUser('/spaces/s-user/members', {
+      api: {
+        'GET /me': () => ({ userId: ME, displayName: 'Me' }),
+        'GET /me/invites': () => [],
+        'GET /spaces/s-user/members': () => [member(BOB, 'Bob', 'owner'), member(ME, 'Me', 'contributor')],
+        'GET /friends': () => ({ friends: [], sentPending: [], receivedPending: [] }),
+        'GET /spaces/s-user/invites': () => new Response('', { status: 403 }),
+        [`DELETE /spaces/s-user/members/${ME}`]: () => new Response('', { status: 500 }),
+      },
+    });
+
+    fireEvent.click(await screen.findByTestId('space-leave'));
+    fireEvent.click(await screen.findByTestId('space-leave-confirm'));
+
+    expect((await screen.findByTestId('space-leave-error')).textContent).toContain('did not accept');
+    fireEvent.click(screen.getByTestId('space-leave-cancel'));
+    fireEvent.click(screen.getByTestId('space-leave'));
+    await screen.findByTestId('space-leave-confirm');
+    expect(screen.queryByTestId('space-leave-error')).toBeNull();
+  }, 15_000);
+
   it('a reader sees no invite tools on the members screen', async () => {
     renderAppAsUser('/spaces/s-user/members', {
       api: {

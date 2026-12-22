@@ -101,19 +101,27 @@ export async function leaveSpace(
     activeSpaceId: string;
   },
   spaceId: string,
-): Promise<boolean> {
+): Promise<LeaveOutcome> {
   const meRes = await apiFetch('/me').catch(() => null);
-  if (!meRes?.ok) return false;
+  if (!meRes) return 'unreachable';
+  if (!meRes.ok) return 'refused';
   const me = ((await meRes.json()) as { userId: string }).userId;
   const res = await apiFetch(`/spaces/${spaceId}/members/${me}`, { method: 'DELETE' }).catch(() => null);
-  if (!res?.ok) return false;
+  if (!res) return 'unreachable';
+  if (!res.ok) return 'refused';
   await ctx.engine?.purgeSpace(spaceId);
   if (ctx.activeSpaceId === spaceId) {
     const remaining = (await ctx.store.allRows('space')).find((s) => s.deleted === 0 && s.id !== spaceId);
     if (remaining) await ctx.setActiveSpace(remaining.id);
   }
-  return true;
+  return 'left';
 }
+
+export type LeaveOutcome = 'left' | 'unreachable' | 'refused';
+
+/** what the leave sheet says when the server step failed: the person is still a member */
+export const leaveFailureKey = (outcome: Exclude<LeaveOutcome, 'left'>) =>
+  outcome === 'unreachable' ? ('space.leaveUnreachable' as const) : ('space.leaveRefused' as const);
 
 export function SpaceInvitesBanner() {
   const { t } = useLang();
@@ -272,6 +280,7 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
   const [me, setMe] = useState<string | null>(null);
   // #304: leaving is as destructive as being removed: the same danger sheet with cooldown
   const [leaveOpen, setLeaveOpen] = useState(false);
+  const [leaveError, setLeaveError] = useState<string | null>(null);
   const [inviteSentTo, setInviteSentTo] = useState<string | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
   // held by ID so reloads keep it fresh and a kicked member's sheet closes on its own (#172)
@@ -374,7 +383,10 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
     await reload();
   };
   const leave = async () => {
-    if (await leaveSpace({ store, engine, setActiveSpace, activeSpaceId }, spaceId)) onLeft?.();
+    setLeaveError(null);
+    const outcome = await leaveSpace({ store, engine, setActiveSpace, activeSpaceId }, spaceId);
+    if (outcome === 'left') onLeft?.();
+    else setLeaveError(t(leaveFailureKey(outcome)));
   };
 
   return (
@@ -493,10 +505,14 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
       />
       <DangerConfirmSheet
         open={leaveOpen}
-        onOpenChange={setLeaveOpen}
+        onOpenChange={(open) => {
+          setLeaveOpen(open);
+          if (!open) setLeaveError(null);
+        }}
         title={t('space.leaveConfirmTitle')}
         body={t('space.leaveConfirm')}
         confirmLabel={t('space.leave')}
+        error={leaveError}
         onConfirm={() => void leave()}
         testId="space-leave"
       />

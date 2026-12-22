@@ -15,7 +15,7 @@ import { spaceEventFates } from '@/application/eventStore';
 import type { SpaceEventFates } from '@/application/eventStore';
 import { unlinkSpaceEvents } from '@/application/events';
 import { useSession } from '@/app/session';
-import { leaveSpace, useMyRole } from './SpaceSharing';
+import { leaveFailureKey, leaveSpace, useMyRole } from './SpaceSharing';
 import { ReadOnlyNote } from './ReadOnlyNote';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
@@ -150,6 +150,7 @@ export function SpaceSettingsScreen() {
   const [eventFates, setEventFates] = useState<SpaceEventFates | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const [leaveError, setLeaveError] = useState<string | null>(null);
   const [memberCount, setMemberCount] = useState(0);
   const webcamDoor = useWebcamDoor();
   const [webcamOpen, setWebcamOpen] = useState(false);
@@ -218,9 +219,10 @@ export function SpaceSettingsScreen() {
   }, [spaceId, syncing]);
 
   const leave = async () => {
-    if (await leaveSpace({ store, engine, setActiveSpace, activeSpaceId }, spaceId)) {
-      void navigate({ to: '/spaces' });
-    }
+    setLeaveError(null);
+    const outcome = await leaveSpace({ store, engine, setActiveSpace, activeSpaceId }, spaceId);
+    if (outcome === 'left') void navigate({ to: '/spaces' });
+    else setLeaveError(t(leaveFailureKey(outcome)));
   };
 
   const openDeleteConfirm = async () => {
@@ -360,10 +362,14 @@ export function SpaceSettingsScreen() {
       <WebcamCaptureSheet open={webcamOpen} onOpenChange={setWebcamOpen} onCapture={(file) => applySpacePhoto(file, setPicture)} />
       <DangerConfirmSheet
         open={confirmLeave}
-        onOpenChange={setConfirmLeave}
+        onOpenChange={(open) => {
+          setConfirmLeave(open);
+          if (!open) setLeaveError(null);
+        }}
         title={t('space.leaveConfirmTitle')}
         body={t('space.leaveConfirm')}
         confirmLabel={t('space.leave')}
+        error={leaveError}
         onConfirm={() => void leave()}
         testId="space-edit-leave-sheet"
       />

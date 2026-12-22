@@ -1516,6 +1516,8 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'period.explain': 'Bütçe dönemi bu alanın para ritmidir: genel bakış, bütçeler, harcanabilir tutar ve içgörüler tek dönem içinde sayılır, sonra sıfırdan başlar.',
   'period.instantNote': 'Değişiklikler bu alan için anında, tüm cihazlarında geçerli olur.',
   'space.leaveConfirm': 'Bu cihazda bu alana ve verilerine erişimini kaybedeceksin.',
+  'space.leaveUnreachable': 'Alandan ayrılınamadı: sunucuya ulaşılamadı. Çevrimiçi olduğunda tekrar dene.',
+  'space.leaveRefused': 'Alandan ayrılınamadı: sunucu bunu kabul etmedi. Hâlâ üyesin. Daha sonra tekrar dene.',
   'space.role.owner': 'Sahip',
   'space.role.contributor': 'Katkıda bulunan',
   'space.role.reader': 'Okuyucu',
