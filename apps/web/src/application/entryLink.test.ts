@@ -206,6 +206,11 @@ describe('your entry and the bank’s transaction read as one', () => {
 
     expect(await entriesOnTopOf(store, (await store.get('account', ACCOUNT))!)).toBe(5000);
 
+    // an entry in another currency is no part of the account's number, on the card or when it is taken over by hand
+    await entry('abroad', '2026-11-11', -700, 'Abroad', { currency: 'USD' });
+    expect(await balances(SPACE)).toEqual([105_000, 100_000, 5000]);
+    expect(await entriesOnTopOf(store, (await store.get('account', ACCOUNT))!)).toBe(5000);
+
     // the bank's balance moved on three days past the entry: it has clearly passed it
     await repo.upsert('account', FEED, ACCOUNT, { balanceCents: 105_000, balanceAsOf: '2026-11-14' });
     expect(await balances(SPACE)).toEqual([105_000, undefined, undefined]);

@@ -141,7 +141,7 @@ async function convertDevice(ctx: Pick<GoOfflineContext, 'store'>, opts: GoOffli
     const onTop = await entriesOnTopOf(ctx.store, account).catch(() => 0);
     const balanceCents = account.balanceCents + onTop;
     // taken over by hand, its balance is an opening plus its own rows: the opening under which they add up to it
-    const openingCents = openingToKeep({ id: account.id }, rows, balanceCents);
+    const openingCents = openingToKeep({ id: account.id, currency: account.currency }, rows, balanceCents);
     await local
       .upsert('account', account.spaceId, account.id, { source: 'manual', balanceCents, openingCents })
       .catch((err: unknown) => reportError('goOffline', err));

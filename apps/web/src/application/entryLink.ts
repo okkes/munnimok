@@ -3,6 +3,7 @@ import type { Repo } from '@/db/repo';
 import { accountFolds, isShownRow, readsThrough, spaceAccountLinks, visibleTransactions } from '@/db/joined';
 import type { AccountRow, EntryBankBefore, TransactionRow } from '@/db/types';
 import { autoLinks, countsInBalance, isEntry } from '@/domain/entryMatch';
+import { inAccountCurrency } from '@/domain/manualBalance';
 import { isIngCardRow } from '@/domain/rowMatch';
 import { GIVE_UP_MS, tombstoneMs } from './reservedCarry';
 import { carry, storyIn, uncarry } from './rowCarry';
@@ -99,7 +100,7 @@ export async function bankFitFor(
 export async function entriesOnTopOf(store: StorageBackend, account: AccountRow): Promise<number> {
   let cents = 0;
   for (const row of await store.allRows('transaction')) {
-    if (row.deleted !== 0 || row.accountId !== account.id || row.inBalance !== 1 || !row.enteredAt) continue;
+    if (row.deleted !== 0 || row.accountId !== account.id || row.inBalance !== 1 || !row.enteredAt || !inAccountCurrency(account, row)) continue;
     const linked = row.bankTxId ? await store.get('transaction', row.bankTxId) : undefined;
     if (countsInBalance(row, account, linked?.deleted === 0 ? linked : null)) cents += row.amountCents;
   }
