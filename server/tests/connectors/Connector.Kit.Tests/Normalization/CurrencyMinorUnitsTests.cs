@@ -103,6 +103,23 @@ public sealed class CurrencyMinorUnitsTests
             () => CurrencyMinorUnits.ConvertMinor(100L, "EUR", "USD", Dec(ratePerEurFrom), Dec(ratePerEurTo)));
 
     [Theory]
+    [InlineData(1234L, "EUR", 1234L)]
+    [InlineData(-1234L, null, -1234L)]
+    [InlineData(12L, "JPY", 1200L)]
+    [InlineData(-12L, "JPY", -1200L)]
+    [InlineData(1235L, "KWD", 124L)]
+    [InlineData(-1235L, "KWD", -124L)]
+    [InlineData(1234L, "KWD", 123L)]
+    [InlineData(12350L, "CLF", 124L)]
+    [InlineData(12349L, "CLF", 123L)]
+    public void An_amount_reads_in_the_hundredths_that_identities_were_made_from(long minor, string? currency, long expected) =>
+        Assert.Equal(expected, CurrencyMinorUnits.LegacyHundredths(minor, currency));
+
+    [Fact]
+    public void Hundredths_beyond_the_range_of_an_amount_are_refused() =>
+        Assert.Throws<OverflowException>(() => CurrencyMinorUnits.LegacyHundredths(long.MaxValue, "JPY"));
+
+    [Theory]
     [InlineData("1.234", MoneyFormat.Machine, "KWD", 1234L)]
     [InlineData("1.234,5", MoneyFormat.DecimalComma, "KWD", 1234500L)]
     [InlineData("-0,005", MoneyFormat.DecimalComma, "KWD", -5L)]

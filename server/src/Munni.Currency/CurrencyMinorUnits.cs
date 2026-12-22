@@ -49,6 +49,13 @@ public static class CurrencyMinorUnits
         return (long)DivideHalfAwayFromZero(numerator, denominator);
     }
 
+    /// <summary>
+    /// The amount in hundredths of its major unit, the scale every currency was stored in before minor units. Identities made
+    /// from an amount (statement references, import ids) keep reading it, so a statement imported again finds its earlier rows.
+    /// </summary>
+    public static long LegacyHundredths(long minor, string? currency) =>
+        (long)decimal.Round(minor * 100m / Factor(currency), 0, MidpointRounding.AwayFromZero);
+
     private static (BigInteger Units, int Scale) Unscaled(decimal positive)
     {
         Span<int> bits = stackalloc int[4];
