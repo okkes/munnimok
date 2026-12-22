@@ -145,6 +145,22 @@ public sealed class MediaMarktOrdersTests
             Order("90000001").PurchasedAt);
     }
 
+    /// <summary>the shop states the moment in UTC; the day a receipt is filed under is the day it was in the shop.</summary>
+    [Theory]
+    [InlineData("2026-03-31T22:30:00Z", "2026-04-01T00:30:00+02:00")]
+    [InlineData("2026-12-31T23:10:00Z", "2027-01-01T00:10:00+01:00")]
+    [InlineData("2026-06-15T12:00:00+02:00", "2026-06-15T12:00:00+02:00")]
+    public void An_order_placed_just_after_midnight_is_dated_by_the_shops_own_day(string stated, string expected)
+    {
+        var body = """{"data":{"getCombinedOrders":[{"id":"90000009","state":"COMPLETED","meta":{"created":"STAMP"},"billing":{"total":{"amount":10.00,"currency":"EUR"}}}]}}"""
+            .Replace("STAMP", stated, StringComparison.Ordinal);
+        using var document = JsonDocument.Parse(body);
+
+        var order = Assert.Single(MediaMarktOrders.Read(document, Options, false));
+
+        Assert.Equal(expected, order.PurchasedAt.ToString("yyyy-MM-ddTHH:mm:sszzz", System.Globalization.CultureInfo.InvariantCulture));
+    }
+
     [Fact]
     public void The_state_is_carried_through_verbatim()
     {

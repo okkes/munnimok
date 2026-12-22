@@ -253,10 +253,11 @@ internal static class MediaMarktOrders
         return new Money(MoneyParser.ToMinor(value, Unit), currency);
     }
 
-    /// meta.created is ISO-8601 with a real offset, so a near-midnight order lands on its own day
+    /// meta.created is ISO-8601 in UTC; a receipt is filed under the day it was in the shop, so a near-midnight order
+    /// is moved to the shop's own clock
     private static DateTimeOffset? Stamp(string? value) =>
         DateTimeOffset.TryParse(
             value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var stamp)
-            ? stamp
+            ? TimeZoneInfo.ConvertTime(stamp, RetailZones.Dutch)
             : null;
 }
