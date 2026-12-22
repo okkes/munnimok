@@ -530,7 +530,8 @@ describe('ReviewScreen (demo identity)', () => {
     fireEvent.change(await screen.findByTestId('chooser-acctform-name'), { target: { value: 'Second checking' } });
     fireEvent.change(screen.getByTestId('chooser-acctform-balance'), { target: { value: '100' } });
     fireEvent.click(screen.getByTestId('chooser-acctform-save'));
-    await waitFor(() => expect((screen.getAllByTestId('part-cat-save').at(-1)! as HTMLButtonElement).disabled).toBe(false), { timeout: 5000 });
+    // the account is written first; only then is the ask answered and the form gone
+    await waitFor(() => expect(screen.queryByTestId('chooser-acctform-save')).toBeNull(), { timeout: 5000 });
     fireEvent.click(screen.getAllByTestId('part-cat-save').at(-1)!);
     await waitFor(() => expect(screen.getByTestId('review-category-chip').textContent).toContain('Transfer Out'));
     await waitFor(() => expect(screen.getByTestId('review-counter-row').textContent).toContain('Second checking'));
@@ -1290,7 +1291,8 @@ describe('ReviewScreen (demo identity)', () => {
     fireEvent.change(await screen.findByTestId('chooser-acctform-name'), { target: { value: 'Second checking' } });
     fireEvent.change(screen.getByTestId('chooser-acctform-balance'), { target: { value: '100' } });
     fireEvent.click(screen.getByTestId('chooser-acctform-save'));
-    await waitFor(() => expect((screen.getAllByTestId('part-cat-save').at(-1)! as HTMLButtonElement).disabled).toBe(false), { timeout: 5000 });
+    // the account is written first; only then is the ask answered and the form gone
+    await waitFor(() => expect(screen.queryByTestId('chooser-acctform-save')).toBeNull(), { timeout: 5000 });
     fireEvent.click(screen.getAllByTestId('part-cat-save').at(-1)!);
     await waitFor(() => expect(screen.getByTestId('deck-cat-0').textContent).toContain('Transfer Out'));
     await waitFor(() => expect(screen.getByTestId('deck-counter-0').textContent).toContain('Second checking'));
