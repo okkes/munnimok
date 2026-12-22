@@ -47,26 +47,39 @@ export function waitForAuthReady(): Promise<void> {
 // consumed token revokes the grant family
 let inflight: Promise<string | undefined> | null = null;
 
-// #222: an installed PWA window and a browser tab share one refresh token and refresh independently;
-// a Web Lock serializes it
-const withCrossTabLock = (fn: TokenGetter): Promise<string | undefined> =>
-  !lockStuck && typeof navigator !== 'undefined' && navigator.locks ? navigator.locks.request('munni:oidc-token', fn) : fn();
+const REFRESH_LOCK = 'munni:oidc-token';
 
-// a mint that never answered still holds the lock: the mints after it would queue behind it for good
-let lockStuck = false;
+/** a mint or a wait past its limit counts as a failed refresh: the next callers ask nobody for a while */
+function markMintLate(): undefined {
+  waits.mint = 'timed out';
+  noteRefreshFailed();
+  return undefined;
+}
 
-/** a mint past its limit counts as a failed refresh: the next callers ask nobody for a while */
 function withinLimit(mint: Promise<string | undefined>): Promise<string | undefined> {
   let limit: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<undefined>((resolve) => {
-    limit = setTimeout(() => {
-      waits.mint = 'timed out';
-      lockStuck = true;
-      noteRefreshFailed();
-      resolve(undefined);
-    }, TOKEN_MINT_WAIT_MS);
+    limit = setTimeout(() => resolve(markMintLate()), TOKEN_MINT_WAIT_MS);
   });
   return Promise.race([mint, late]).finally(() => clearTimeout(limit));
+}
+
+// #222: an installed PWA window and a browser tab share one refresh token and refresh independently; a Web Lock
+// serializes it. The limit runs inside the lock, so a mint that never answers lets go of it; a window that waited too
+// long for another's turn gives up rather than refreshing beside it, which would revoke the shared grant
+function lockedMint(fn: TokenGetter): Promise<string | undefined> {
+  if (typeof navigator === 'undefined' || !navigator.locks) return withinLimit(fn());
+  const wait = new AbortController();
+  const waitLimit = setTimeout(() => wait.abort(), TOKEN_MINT_WAIT_MS);
+  return navigator.locks
+    .request(REFRESH_LOCK, { signal: wait.signal }, () => {
+      clearTimeout(waitLimit);
+      return withinLimit(fn());
+    })
+    .catch((err: unknown) => {
+      if (!wait.signal.aborted) throw err;
+      return markMintLate();
+    });
 }
 
 // the single-flight folds concurrent callers only; after a failed refresh nobody asks Logto for 15 s
@@ -88,7 +101,6 @@ export const isRefreshBackedOff = (): boolean => Date.now() < retryAfter;
 /** test seam — the cooldown is module state and must not leak between specs */
 export function resetRefreshBackoffForTests(): void {
   retryAfter = 0;
-  // `lockStuck` stays: a mint that never answered holds the lock for the life of the process
   waits.mint = 'ok';
 }
 
@@ -96,7 +108,7 @@ export async function getAccessToken(): Promise<string | undefined> {
   if (!getter) return undefined;
   if (isRefreshBackedOff()) return undefined;
   const current = getter;
-  inflight ??= withinLimit(withCrossTabLock(current)).finally(() => {
+  inflight ??= lockedMint(current).finally(() => {
     inflight = null;
   });
   return inflight;
