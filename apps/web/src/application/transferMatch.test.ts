@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MunniDB } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
@@ -171,6 +171,28 @@ describe('linkTransferPairs (application, per space)', () => {
     expect((await db.transactions.get('in'))?.transferPeerId).toBe('out');
     expect((await db.transactions.get('famIn'))?.transferPeerId).toBeUndefined();
     expect(await linkTransferPairs(store, repo)).toBe(0);
+  });
+
+  it('a pair stands or falls whole: a second leg that cannot be written leaves the first unpaired, and a later pass pairs them', async () => {
+    await repo.upsert('transaction', 'priv', 'out', {
+      accountId: 'checking', date: '2026-07-25', amountCents: -50000, currency: 'EUR',
+      merchant: 'To the pot', linkedAccountId: 'pot', needsReview: 0,
+    });
+    await repo.upsert('transaction', 'priv', 'in', {
+      accountId: 'pot', date: '2026-07-26', amountCents: 50000, currency: 'EUR',
+      merchant: 'From checking', needsReview: 0,
+    });
+    const upsert = Repo.prototype.upsert;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      return args[2] === 'in' ? Promise.reject(new Error('storage full')) : upsert.apply(this, args);
+    } as typeof upsert);
+    await expect(linkTransferPairs(store, repo)).rejects.toThrow('storage full');
+    failing.mockRestore();
+    expect((await db.transactions.get('out'))?.transferPeerId).toBeUndefined();
+
+    expect(await linkTransferPairs(store, repo)).toBe(1);
+    expect((await db.transactions.get('out'))?.transferPeerId).toBe('in');
+    expect((await db.transactions.get('in'))?.transferPeerId).toBe('out');
   });
 
   it('#133 r5: the unstamped leg of a checking↔savings pair files Set aside — never Transfer out', async () => {
