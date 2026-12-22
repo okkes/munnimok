@@ -285,6 +285,8 @@ interface PickerSpaces {
   from: string;
   choose: (spaceId: string) => void;
   nameOf: (spaceId: string) => string;
+  /** the event's spaces are read: before that no space has a name to show */
+  named: boolean;
 }
 
 function usePickerSpaces(eventId: string): PickerSpaces {
@@ -297,7 +299,7 @@ function usePickerSpaces(eventId: string): PickerSpaces {
   const [chosen, setChosen] = useState(spaceId);
   const chips = pickerSpaces(eventSpaces ?? [], held ?? new Set(), (id) => roles[id] !== 'reader' && repo.canWrite(id), spaceId);
   const nameOf = (id: string): string => eventSpaces?.find((one) => one.spaceId === id)?.name ?? t('events.share.anotherSpace');
-  return { chips, from: chips.some((chip) => chip.spaceId === chosen) ? chosen : spaceId, choose: setChosen, nameOf };
+  return { chips, from: chips.some((chip) => chip.spaceId === chosen) ? chosen : spaceId, choose: setChosen, nameOf, named: eventSpaces !== undefined };
 }
 
 interface PickState {
@@ -358,7 +360,7 @@ export function EventAttachScreen({ mode = 'range' }: Readonly<{ mode?: 'range' 
   const events = useEvents();
   const sharedClaims = useSharedClaims();
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
-  const { chips, from, choose, nameOf } = usePickerSpaces(eventId);
+  const { chips, from, choose, nameOf, named } = usePickerSpaces(eventId);
   const looked = useLookedSpace(from);
   const [attaching, setAttaching] = useState(false);
   const [query, setQuery] = useState('');
@@ -389,7 +391,7 @@ export function EventAttachScreen({ mode = 'range' }: Readonly<{ mode?: 'range' 
   const held = useMemo(() => heldPicks(suggestions, sharedClaims?.get(eventId), from), [suggestions, sharedClaims, eventId, from]);
   const picks = usePicks(from, suggestions, held, mode, { listed: listedCurrency, here: currency });
 
-  if (!event) return <div className="h-full" data-testid="screen-event-attach" />;
+  if (!event || !named) return <div className="h-full" data-testid="screen-event-attach" />;
 
   const allKeys = suggestionKeysOf(suggestions).filter((key) => !held.has(key));
   const all = listed ?? [];

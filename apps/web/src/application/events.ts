@@ -107,7 +107,9 @@ export function useEventsHolding(tx: TransactionRow | undefined): ReadonlyMap<st
   const elsewhere = useEventsElsewhere();
   return useMemo(() => {
     const out = new Map<string, string | undefined>();
-    if (tx?.deleted !== 0 || !shared) return out;
+    // the names are read apart from the claims: no holder is listed before both are in, or a space with a name would
+    // be called "another space" first
+    if (tx?.deleted !== 0 || !shared || !elsewhere) return out;
     for (const [eventId, claims] of shared) {
       const units = unitsOf(tx).filter((unit) => unit.eventId !== eventId);
       const holder = units.map((unit) => heldElsewhere(claims, spaceId, tx.id, unit, Math.abs(tx.amountCents))).find((claim) => !!claim);
