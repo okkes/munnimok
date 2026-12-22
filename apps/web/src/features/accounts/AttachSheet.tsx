@@ -144,6 +144,7 @@ export function AttachSheet({
   const navigate = useNavigate();
   const [busy, setBusy] = useState<string | null>(null);
   const [detachSpaceId, setDetachSpaceId] = useState<string | null>(null);
+  const [detachFailed, setDetachFailed] = useState(false);
   const [name, setName] = useState('');
   const [logoOpen, setLogoOpen] = useState(false);
   const [renameAsk, setRenameAsk] = useState<string | null>(null);
@@ -276,11 +277,12 @@ export function AttachSheet({
   const detach = async () => {
     if (busy || !detachSpaceId) return;
     setBusy(detachSpaceId);
+    setDetachFailed(false);
     try {
       await detachFeedFromSpace(store, repo, detachSpaceId, feedSpaceId, account.id);
       setDetachSpaceId(null);
     } catch {
-      // offline or forbidden — the list simply doesn't change
+      setDetachFailed(true);
     } finally {
       setBusy(null);
     }
@@ -492,13 +494,18 @@ export function AttachSheet({
     />
     <DangerConfirmSheet
       open={detachSpaceId !== null}
-      onOpenChange={(o) => !o && setDetachSpaceId(null)}
+      onOpenChange={(o) => {
+        if (o) return;
+        setDetachSpaceId(null);
+        setDetachFailed(false);
+      }}
       title={t('acct.detachConfirmTitle')}
       body={t('acct.detachConfirmBodySpace', {
         account: account.name,
         space: (spaces ?? []).find((s) => s.id === detachSpaceId)?.name ?? '',
       })}
       busy={busy !== null}
+      error={detachFailed ? t('acct.detachFailed') : null}
       onConfirm={() => void detach()}
       testId="attach-detach"
     />

@@ -559,6 +559,7 @@ describe('AccountsScreen (demo identity)', () => {
     db.close();
 
     let detached = false;
+    let refusedOnce = false;
     renderAppAsUser('/accounts', {
       spaces: [{ id: 's-user', name: 'Personal' }],
       api: {
@@ -567,6 +568,10 @@ describe('AccountsScreen (demo identity)', () => {
         'GET /me/feeds': () => [{ feedSpaceId: 'feed-1' }],
         'GET /spaces/s-user/accounts': () => [{ id: 'srv-1', feedSpaceId: 'feed-1', accountId: 'feedacct-1' }],
         'DELETE /spaces/s-user/accounts/srv-1': () => {
+          if (!refusedOnce) {
+            refusedOnce = true;
+            return new Response('', { status: 403 });
+          }
           detached = true;
           return {};
         },
@@ -578,7 +583,11 @@ describe('AccountsScreen (demo identity)', () => {
     expect(row.querySelector('.mdi-checkbox-marked, .mdi-checkbox-blank-outline')).toBeNull();
     fireEvent.click(screen.getByTestId('attach-detach-s-user'));
     fireEvent.click(await screen.findByTestId('attach-detach-confirm'));
+    // a refused detach says so in the confirm instead of leaving it as it was
+    expect((await screen.findByTestId('attach-detach-error', {}, { timeout: 5000 })).textContent).toContain('Could not detach');
+    fireEvent.click(screen.getByTestId('attach-detach-confirm'));
     await waitFor(() => expect(detached).toBe(true), { timeout: 5000 });
+    await waitFor(() => expect(screen.queryByTestId('attach-detach-error')).toBeNull());
     await waitFor(() => expect(screen.getByTestId('attach-none')).toBeTruthy(), { timeout: 5000 });
   }, 15_000);
 
