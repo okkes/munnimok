@@ -270,7 +270,7 @@ export function SplitEditorSheet({
       setRows([newRow(seedCatId ?? tx.catId ?? UNCATEGORIZED_ID, centsToInput(Math.abs(referenceCents), ',', currency))]);
     } else {
       setMode('amount');
-      setRows([newRow(tx.catId ?? UNCATEGORIZED_ID, centsToInput(Math.abs(referenceCents), ',', currency)), newRow(UNCATEGORIZED_ID, '0,00')]);
+      setRows([newRow(tx.catId ?? UNCATEGORIZED_ID, centsToInput(Math.abs(referenceCents), ',', currency)), newRow(UNCATEGORIZED_ID, centsToInput(0, ',', currency))]);
     }
     // only on open or a card swap; keyed by tx.id, not the object: background writes re-emit the same row as a
     // new object and must not wipe rows mid-edit
