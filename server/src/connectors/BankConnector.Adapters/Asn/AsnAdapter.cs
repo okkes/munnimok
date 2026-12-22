@@ -207,10 +207,14 @@ internal sealed class AsnAdapter(AsnOptions? options = null, TimeProvider? time 
         ctx.Found(rows.Count);
 
         // no reconciliation here: Camt053Parser.VerifyAgainstBalances already checks each statement (ProviderChanged on mismatch)
+        var unverified = statements.Count(s => !s.Reconciled);
         ctx.Note(
-            $"{ProviderId}: read {rows.Count} transaction(s) from {statements.Count} statement(s). Every one "
-            + "of them was checked against the opening and closing balance the bank states on it, and the "
-            + "entries add up");
+            $"{ProviderId}: read {rows.Count} transaction(s) from {statements.Count} statement(s). "
+            + (unverified == 0
+                ? "Every one of them was checked against the opening and closing balance the bank states on it, and "
+                  + "the entries add up"
+                : $"{unverified} of them could not be checked: the statement states no opening and closing balance in "
+                  + "the currency of all its entries, so nothing says whether an entry is missing. The others add up"));
 
         return new FetchResult { Transactions = rows, Complete = true, Via = "camt053" };
     }

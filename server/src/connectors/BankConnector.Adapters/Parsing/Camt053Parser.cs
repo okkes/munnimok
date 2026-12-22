@@ -36,6 +36,10 @@ public sealed record Camt053Statement
 
     /// <summary><c>CLBD</c>, when the bank states one.</summary>
     public Balance? Closing { get; init; }
+
+    /// <summary>The entries were added up against both balances. False when the statement gave nothing to add them up
+    /// against: a check never made must not read as passed.</summary>
+    public bool Reconciled { get; init; }
 }
 
 // optional elements stay optional (banks differ); a missing REQUIRED element or unparseable value is ProviderChanged
@@ -119,7 +123,7 @@ public static class Camt053Parser
             transactions.Add(ParseEntry(entry, options, accountId, currency, statementId, synthesized));
         }
 
-        VerifyAgainstBalances(provider, statementId, opening, closing, transactions);
+        var reconciled = VerifyAgainstBalances(provider, statementId, opening, closing, transactions);
 
         var account = BankRecords.NewAccount(options.SessionId, new AccountDraft
         {
@@ -138,6 +142,7 @@ public static class Camt053Parser
             Transactions = transactions,
             Opening = opening,
             Closing = closing,
+            Reconciled = reconciled,
         };
     }
 
@@ -340,15 +345,15 @@ public static class Camt053Parser
     }
 
     // opening + entries = closing: catches a dropped entry, an inverted debit/credit flag and a misread decimal separator
-    private static void VerifyAgainstBalances(
+    private static bool VerifyAgainstBalances(
         string provider,
         string statementId,
         Balance? opening,
         Balance? closing,
         List<Transaction> transactions)
     {
-        if (opening is null || closing is null) return;
-        if (!string.Equals(opening.Amount.Currency, closing.Amount.Currency, StringComparison.OrdinalIgnoreCase)) return;
+        if (opening is null || closing is null) return false;
+        if (!string.Equals(opening.Amount.Currency, closing.Amount.Currency, StringComparison.OrdinalIgnoreCase)) return false;
 
         var expected = opening.Amount.Value;
         foreach (var amount in transactions.Select(tx => tx.Amount))
@@ -357,7 +362,7 @@ public static class Camt053Parser
             {
                 // A foreign-currency entry on a statement makes the sum
                 // meaningless; we decline to check rather than to claim.
-                return;
+                return false;
             }
 
             expected += amount.Value;
@@ -370,6 +375,8 @@ public static class Camt053Parser
                 $"{provider}: statement '{statementId}' does not reconcile - " +
                 $"the opening balance plus {transactions.Count} entries is not the closing balance it states");
         }
+
+        return true;
     }
 
     private static int DebitCreditSign(string? indicator, string provider, string where) => indicator switch
