@@ -64,6 +64,26 @@ describe('Payoff planner (#413)', () => {
     expect((screen.getByTestId('debtplan-extra') as HTMLInputElement).value).toBe('125');
   }, 20_000);
 
+  it('the extra per month is written in whole units of the plan’s currency', async () => {
+    for (const [currency, shown] of [['JPY', '10000'], ['KWD', '10']]) {
+      indexedDB.deleteDatabase('munni_demo');
+      renderApp('/debts/plan');
+      await screen.findByTestId('screen-debtplan');
+      const db = new MunniDB('munni_demo');
+      await demoRepo(db).upsert('space', 'demo_space', 'demo_space', { currency });
+      db.close();
+      await seedLoans();
+      fireEvent.click(await screen.findByTestId('debtplan-extra-chip-10000'));
+      await waitFor(() => expect((screen.getByTestId('debtplan-extra') as HTMLInputElement).value).toBe(shown));
+      cleanup();
+      // opened again, the kept extra is written once the space has said its currency
+      renderApp('/debts/plan');
+      await screen.findByTestId('debtplan-hero');
+      await waitFor(() => expect((screen.getByTestId('debtplan-extra') as HTMLInputElement).value).toBe(shown));
+      cleanup();
+    }
+  }, 30_000);
+
   it('tsunami: the weight chips write to the loan and the heaviest goes first', async () => {
     renderApp('/debts/plan');
     await screen.findByTestId('screen-debtplan');

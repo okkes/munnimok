@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
+import { fromMinor, roundToMajor } from '@/domain/currency';
 import { localDate } from '@/domain/periods';
 import { parseCents } from '@/lib/money';
-import type { ReactNode } from 'react';
+import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@/db/useQuery';
 import { LOCALES, useLang } from '@/i18n';
@@ -138,7 +139,19 @@ const parseEuros = (text: string): number => {
   const cents = parseCents(text);
   return cents !== null && cents >= 0 ? cents : 0;
 };
-const eurosText = (amount: number): string => (amount ? String(Math.round(amount / 100)) : '');
+/** the extra fields take whole units of the plan's currency */
+const wholeText = (amount: number, currency: string): string => (amount ? fromMinor(roundToMajor(amount, currency), currency).split('.')[0] : '');
+
+/** the space row arrives after the first render: a kept amount is written again once its currency is known */
+function useWholeText(amount: number, currency: string): [string, Dispatch<SetStateAction<string>>] {
+  const [text, setText] = useState(() => wholeText(amount, currency));
+  const [shownIn, setShownIn] = useState(currency);
+  if (shownIn !== currency) {
+    setShownIn(currency);
+    setText(wholeText(amount, currency));
+  }
+  return [text, setText];
+}
 
 const sumExtras = (extras: Record<string, number>, debts: readonly PlanDebt[]): number => debts.reduce((sum, d) => sum + (extras[d.id] ?? 0), 0);
 
@@ -330,6 +343,7 @@ interface DebtCardProps {
   money: Money;
   /** the chart scale's short amounts */
   short: Money;
+  currency: string;
   stress?: ReactNode;
   /** stands where Apply would: the loan is another member's to change */
   ownerNote?: ReactNode;
@@ -337,12 +351,12 @@ interface DebtCardProps {
 
 // walked alone (minimum + its own extra) so no other card moves this one
 // the combined plan lives on the overall card
-function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today, money, short, stress, ownerNote }: Readonly<DebtCardProps>) {
+function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today, money, short, currency, stress, ownerNote }: Readonly<DebtCardProps>) {
   const { t, lang } = useLang();
   // #530: the balance and the chart's scale hide with the sensitive figures
   const { sensitive } = useDisplayMoney();
   const owed = sensitive(money);
-  const [text, setText] = useState(() => eurosText(extraCents));
+  const [text, setText] = useWholeText(extraCents, currency);
   const [confirming, setConfirming] = useState(false);
   const [applyFailed, setApplyFailed] = useState(false);
   const alone = useMemo(() => simulateDebtAlone(debt, extraCents), [debt, extraCents]);
@@ -352,7 +366,7 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
   const sliderMax = Math.max(DEBT_SLIDER_REACH, debt.minMonthlyCents * 2);
   const [byDate, setByDate] = useState<ByDate | null>(null);
   const setAmount = (amount: number) => {
-    setText(eurosText(amount));
+    setText(wholeText(amount, currency));
     onExtra(amount);
   };
   // an amount picked by hand is no longer the end month's answer
@@ -501,9 +515,10 @@ interface PayoffOrderProps {
   today: string;
   money: Money;
   short: Money;
+  currency: string;
 }
 
-function PayoffOrder({ plan, debts, statuses, strategy, extraByDebt, onExtra, onApply, onStress, writable, today, money, short }: Readonly<PayoffOrderProps>) {
+function PayoffOrder({ plan, debts, statuses, strategy, extraByDebt, onExtra, onApply, onStress, writable, today, money, short, currency }: Readonly<PayoffOrderProps>) {
   const { t } = useLang();
   const stressChips = (account: AccountRow, open: boolean) => (
     <div className="mt-3 flex items-center gap-1.5" inert={onStress && open ? undefined : true}>
@@ -543,6 +558,7 @@ function PayoffOrder({ plan, debts, statuses, strategy, extraByDebt, onExtra, on
               today={today}
               money={money}
               short={short}
+              currency={currency}
               stress={strategy === 'tsunami' ? stressChips(status.account, open) : undefined}
               ownerNote={onApply && !open ? <OthersLoanNote account={status.account} testId={`debtplan-owner-${outcome.id}`} className="mt-2" /> : undefined}
             />
@@ -643,8 +659,8 @@ export function DebtPlanScreen() {
   const canEdit = useCanEdit();
   const loanWritable = useLoanWritable();
   const [inputs, setInputs] = useState<PlanInputs>(() => readInputs(spaceId));
-  const [extraText, setExtraText] = useState(() => eurosText(inputs.extraCents));
-  const [lumpText, setLumpText] = useState(() => eurosText(inputs.lumpCents));
+  const [extraText, setExtraText] = useWholeText(inputs.extraCents, currency);
+  const [lumpText, setLumpText] = useWholeText(inputs.lumpCents, currency);
   const update = (patch: Partial<PlanInputs>) => {
     setInputs((prev) => {
       const next = { ...prev, ...patch };
@@ -655,7 +671,7 @@ export function DebtPlanScreen() {
   const [freeBy, setFreeBy] = useState<ByDate | null>(null);
   const applyExtra = (amount: number) => {
     update({ extraCents: amount });
-    setExtraText(eurosText(amount));
+    setExtraText(wholeText(amount, currency));
   };
   // an amount picked by hand is no longer the end month's answer
   const setExtra = (amount: number) => {
@@ -910,6 +926,7 @@ export function DebtPlanScreen() {
               today={today}
               money={money}
               short={short}
+              currency={currency}
             />
           </>
         )}
