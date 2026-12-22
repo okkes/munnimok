@@ -101,6 +101,7 @@ export function FriendsScreen() {
   // #195: Add stays enabled — an empty click says why instead
   const [attempted, setAttempted] = useState(false);
   const [notFound, setNotFound] = useState(false);
+  const [actionFailed, setActionFailed] = useState(false);
   const [profile, setProfile] = useState<FriendDto | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<{ userId: string; name: string } | null>(null);
   const addRef = useRef<HTMLInputElement>(null);
@@ -120,7 +121,9 @@ export function FriendsScreen() {
 
   useEffect(() => {
     if (!isUser) return;
-    void apiFetch('/me').then(async (res) => res.ok && setMe(await res.json()));
+    void apiFetch('/me')
+      .then(async (res) => res.ok && setMe(await res.json()))
+      .catch(() => undefined);
     void reload();
   }, [reload, isUser]);
   // identity-gated: local-only sessions make zero network calls
@@ -142,12 +145,18 @@ export function FriendsScreen() {
     if (outcome === 'sent') setAddId('');
     await reload();
   };
+  // a refused or unanswered change leaves the lists as they were, and the page says so
+  const answered = async (path: string, method: 'POST' | 'DELETE'): Promise<boolean> => {
+    const res = await apiFetch(path, { method }).catch(() => null);
+    setActionFailed(!res?.ok);
+    return !!res?.ok;
+  };
   const accept = async (id: string) => {
     const request = data?.receivedPending.find((r) => r.id === id);
     // #277: the accept answer names no space id: snapshot the known spaces so what sync delivers NEW is stamped shared
     // (the sender owns the space, so their name backfills the creator line)
     const known = request?.spaceName ? new Set((await store.allRows('space')).map((s) => s.id)) : null;
-    await apiFetch(`/friends/requests/${id}/accept`, { method: 'POST' });
+    if (!(await answered(`/friends/requests/${id}/accept`, 'POST'))) return;
     await reload();
     if (known && request?.spaceName) {
       await stampJoinedSharedSpace(
@@ -162,7 +171,7 @@ export function FriendsScreen() {
     }
   };
   const removeFriend = async (userId: string) => {
-    await apiFetch(`/friends/${userId}`, { method: 'DELETE' });
+    if (!(await answered(`/friends/${userId}`, 'DELETE'))) return;
     await reload();
   };
 
@@ -218,6 +227,8 @@ export function FriendsScreen() {
             {t('action.add')}
           </Button>
         </div>
+
+        <FormBlockerNote show={actionFailed} text={t('friends.actionFailed')} testId="friends-action-failed" className="mt-3 px-1" />
 
         {(data?.receivedPending.length ?? 0) > 0 && (
           <>

@@ -1019,6 +1019,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'friends.inviteSelf': 'Je kunt jezelf niet uitnodigen',
   'friends.cancelInvite': 'Uitnodiging annuleren',
   'friends.userNotFound': 'Geen gebruiker gevonden met dit ID',
+  'friends.actionFailed': 'Dat is niet gelukt. Controleer je verbinding en probeer het opnieuw.',
   'friends.friendsLabel': 'Vrienden',
   'space.inviteFrom': 'Ruimte-uitnodiging',
   'space.inviteJoin': 'Deelnemen aan ruimte',

@@ -22,6 +22,24 @@ describe('FriendsScreen', () => {
     expect(screen.queryByTestId('friends-add-input')).toBeNull();
   });
 
+  it('an accept the server refuses says so and keeps the request', async () => {
+    renderAppAsUser('/friends', {
+      api: {
+        'GET /me': () => ({ userId: ME, displayName: 'Me' }),
+        'GET /friends': () => ({
+          friends: [],
+          sentPending: [],
+          receivedPending: [{ id: 'r1', fromUserId: CARA, fromName: 'Cara', toUserId: ME, toName: null }],
+        }),
+        'POST /friends/requests/r1/accept': () => new Response('{}', { status: 500 }),
+      },
+    });
+
+    fireEvent.click(await screen.findByTestId('friends-accept-r1'));
+    expect(await screen.findByTestId('friends-action-failed')).toBeTruthy();
+    expect(screen.getByTestId('friends-accept-r1')).toBeTruthy();
+  }, 15_000);
+
   it('lists friends and pending requests; accept and remove round-trip', async () => {
     let friends = [{ userId: BOB, displayName: 'Bob', picture: null }];
     let received = [{ id: 'r1', fromUserId: CARA, fromName: 'Cara', toUserId: ME, toName: null }];

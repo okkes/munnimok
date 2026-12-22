@@ -1017,6 +1017,7 @@ export const en = {
   'friends.inviteSelf': 'Can\'t invite yourself',
   'friends.cancelInvite': 'Cancel invite',
   'friends.userNotFound': 'No user found with this ID',
+  'friends.actionFailed': 'That did not go through. Check your connection and try again.',
   'friends.friendsLabel': 'Friends',
   'space.inviteFrom': 'Space invite',
   'space.inviteJoin': 'Join space',

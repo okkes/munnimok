@@ -1019,6 +1019,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'friends.inviteSelf': 'Kendinizi davet edemezsiniz',
   'friends.cancelInvite': 'Daveti iptal et',
   'friends.userNotFound': 'Bu ID ile kullanıcı bulunamadı',
+  'friends.actionFailed': 'Bu işlem tamamlanamadı. Bağlantını kontrol edip tekrar dene.',
   'friends.friendsLabel': 'Arkadaşlar',
   'space.inviteFrom': 'Alan daveti',
   'space.inviteJoin': 'Alana katıl',
