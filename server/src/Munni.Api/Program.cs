@@ -215,6 +215,7 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     // a hand-kept account's balance becomes an opening plus its own rows, written as every device writes it; once per
     // database, before any client of this protocol can add a row to such an account
     await ManualOpeningFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
+    await MinorUnitFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // receipt-file repair (#630): photos and invoices leave the receipts that held them, once per database
     await ReceiptFileSplit.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // #653: the catalog's groceries main — a merged sub is replaced, and what listed the old main keeps what it counted
