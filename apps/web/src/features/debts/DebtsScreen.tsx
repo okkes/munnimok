@@ -7,14 +7,14 @@ import { LOCALES, useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
-import { useLoanStatuses } from '@/application/debts';
+import { loanPaymentsOf, useLoanStatuses } from '@/application/debts';
 import type { LoanStatus } from '@/application/debts';
 import { loanOverpaidOf } from '@/application/loanBalance';
 import { useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransactions, useTxTransform } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import { localToday, useDismissedKeys, useRecurringOps, useRecurrings } from '@/application/recurring';
-import { hasNoFixedPayment, monthlyPaymentCents, paymentsPerYear, projectPayoff } from '@/domain/debts';
-import { monthAfter, simulateBaseline, toPlanDebts } from '@/domain/debtPlan';
+import { hasNoFixedPayment, monthlyPaymentCents } from '@/domain/debts';
+import { loanPayoff, monthAfter, simulateBaseline, toPlanDebts } from '@/domain/debtPlan';
 import { detectRecurring } from '@/domain/detectRecurring';
 import type { RecurringSuggestion } from '@/domain/detectRecurring';
 import { looksLikeDebtCreditor } from '@/domain/detectDebts';
@@ -192,13 +192,7 @@ export function DebtsScreen() {
   const renderCard = (status: LoanStatus) => {
     const { account, remainingCents, progress } = status;
     const overpaidCents = overpaidById.get(account.id) ?? 0;
-    const projection = projectPayoff(
-      remainingCents,
-      account.paymentCents,
-      account.interestPctYear,
-      today,
-      paymentsPerYear(account.paymentEvery, account.paymentEveryN),
-    );
+    const { projection } = loanPayoff(account, remainingCents, loanPaymentsOf(account, historyTxs ?? []), today);
     const freeLabel = projection
       ? localDate(`${projection.endMonth}-01`).toLocaleDateString(LOCALES[lang], { month: 'short', year: 'numeric' })
       : null;

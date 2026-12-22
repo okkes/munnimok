@@ -7,12 +7,12 @@ import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { logActivity } from '@/application/activity';
-import { useLoanStatuses } from '@/application/debts';
-import { cameBackInFull, loanOverpaidOf, overpaidByPayment } from '@/application/loanBalance';
+import { loanPaymentsOf, useLoanStatuses } from '@/application/debts';
+import { loanOverpaidOf, overpaidByPayment } from '@/application/loanBalance';
 import { useSpaceHistoryTransactions } from '@/application/transactions';
 import { localToday } from '@/application/recurring';
-import { estimatePaymentPlan, hasNoFixedPayment, paymentsPerYear, projectPayoff } from '@/domain/debts';
-import { merchantKey } from '@/domain/merchantKey';
+import { hasNoFixedPayment } from '@/domain/debts';
+import { loanPayoff } from '@/domain/debtPlan';
 import type { AccountRow } from '@/db/types';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { EditAccountSheet } from '@/features/accounts/EditAccountSheet';
@@ -47,21 +47,7 @@ export function DebtDetailScreen() {
   }, [statuses, status, navigate]);
   const today = localToday();
 
-  // payments: rows on the account, unpeered transfers naming it as counterparty, handoff loans' debt payments by merchant
-  // a peered source leg is represented by its mirror on the account: listing both double-counts
-  const payments = useMemo(() => {
-    if (!status || !txs) return [];
-    const { account } = status;
-    return txs
-      .filter((tx) => {
-        if (tx.deleted !== 0) return false;
-        if (tx.accountId === account.id) return true;
-        if (tx.linkedAccountId === account.id) return !tx.transferPeerId && !cameBackInFull(tx);
-        return !!account.merchantKey && tx.txType === 'debtPayment' && merchantKey(tx.merchant) === account.merchantKey;
-      })
-      .sort((a, b) => b.date.localeCompare(a.date))
-      .slice(0, 50);
-  }, [status, txs]);
+  const payments = useMemo(() => (status && txs ? loanPaymentsOf(status.account, txs) : []), [status, txs]);
 
   // #693: the payments that took the loan past zero, with the part of each that was too much — read from every row of
   // the loan, not the newest fifty the list shows
@@ -77,13 +63,8 @@ export function DebtDetailScreen() {
   const money = (cents: number) => fmt(cents, currency);
   // #530: what is owed and the loan's size hide with the sensitive figures; payments stay
   const owed = (cents: number) => fmtSensitive(cents, currency);
-  // the explicit plan wins; with empty fields, 3+ payments give an estimate that is never stored
-  // #683: a loan paid back whenever has no plan to estimate: its payments are whatever came
   const whenever = hasNoFixedPayment(account);
-  const estimate = account.paymentCents || whenever ? null : estimatePaymentPlan(payments);
-  const projection = account.paymentCents
-    ? projectPayoff(remainingCents, account.paymentCents, account.interestPctYear, today, paymentsPerYear(account.paymentEvery, account.paymentEveryN))
-    : projectPayoff(remainingCents, estimate?.paymentCents, account.interestPctYear, today, estimate?.perYear ?? 12);
+  const { estimate, projection } = loanPayoff(account, remainingCents, payments, today);
 
   // a paid-off loan archives (history kept); a credit card just stops tracking, it is still a live account
   const isCredit = account.type === 'credit';

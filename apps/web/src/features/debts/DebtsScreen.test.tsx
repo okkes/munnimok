@@ -292,8 +292,13 @@ describe('Debts (demo identity)', () => {
     // the balance was typed a while ago: a payment of today moves it (one of the very day it was typed would not)
     await repo.upsert('account', 'demo_space', accountId, { balanceAsOf: '2026-01-01' });
 
+    // the list card dates the payoff from the same estimate as the loan's page
+    await waitFor(() => expect(screen.getByTestId(`debt-card-${accountId}`).textContent).toMatch(/free by/));
+    const listed = screen.getByTestId(`debt-card-${accountId}`).textContent!.match(/free by (.+)$/)![1];
+
     fireEvent.click(card);
     await screen.findByTestId('debtdetail-hero');
+    expect(screen.getByTestId('debtdetail-projection').textContent).toContain(listed.split(' ').at(-1)!);
     const estimate = await screen.findByTestId('debtdetail-estimate');
     expect(estimate.textContent).toMatch(/250/);
     expect(estimate.textContent).toMatch(/estimated from payments/);

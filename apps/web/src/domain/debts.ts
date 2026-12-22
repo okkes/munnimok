@@ -89,46 +89,6 @@ export function paymentsPerYear(every?: RecurringEvery, everyN?: number): number
   return base / Math.max(1, everyN ?? 1);
 }
 
-export interface PayoffProjection {
-  months: number;
-  endMonth: string;
-  totalInterestCents: number;
-}
-
-const MAX_STEPS = 2600; // 50 years of weekly payments — beyond that the payment isn't working
-
-/** the period follows the loan's cadence; null when there is no payment or it does not beat the interest */
-export function projectPayoff(
-  remainingCents: number,
-  paymentCents: number | undefined,
-  interestPctYear: number | undefined,
-  today: string,
-  perYear = 12,
-): PayoffProjection | null {
-  if (!paymentCents || paymentCents <= 0 || remainingCents <= 0 || perYear <= 0) return null;
-  const periodRate = (interestPctYear ?? 0) / 100 / perYear;
-  let balance = remainingCents;
-  let totalInterest = 0;
-  let steps = 0;
-  const maxSteps = Math.min(MAX_STEPS, Math.ceil(perYear * 50));
-  while (balance > 0 && steps < maxSteps) {
-    const interest = Math.round(balance * periodRate);
-    if (paymentCents <= interest) return null;
-    totalInterest += interest;
-    balance = balance + interest - paymentCents;
-    steps++;
-  }
-  if (balance > 0) return null;
-  const months = Math.max(1, Math.round((steps * 12) / perYear));
-  const [y, m] = today.split('-').map(Number);
-  const end = new Date(y, m - 1 + months, 1);
-  return {
-    months,
-    endMonth: `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}`,
-    totalInterestCents: totalInterest,
-  };
-}
-
 export interface PaymentEstimate {
   paymentCents: number;
   everyDays: number;

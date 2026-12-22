@@ -15,8 +15,8 @@ import {
   nextDebtPaymentDate,
   overpayingSteps,
   paymentsPerYear,
-  projectPayoff,
 } from './debts';
+import { projectPayoff } from './debtPlan';
 
 const account = (partial: Partial<AccountRow>): AccountRow =>
   ({

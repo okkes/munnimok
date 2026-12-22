@@ -15,6 +15,8 @@ import {
   monthTicks,
   monthsUntil,
   orderDebts,
+  projectPayoff,
+  loanPayoff,
   raisedPayment,
   sampleWalk,
   simulateBaseline,
@@ -24,7 +26,7 @@ import {
   yearTicks,
 } from './debtPlan';
 import type { PlanDebt } from './debtPlan';
-import { projectPayoff } from './debts';
+import { paymentsPerYear } from './debts';
 
 const debt = (partial: Partial<PlanDebt> & { id: string }): PlanDebt => ({
   name: partial.id,
@@ -473,5 +475,37 @@ describe('one loan, one answer: the list, the detail and the planner', () => {
     expect(card).toEqual({ months: 4, endMonth: '2027-03', totalInterestCents: 614 });
     expect(plan).toMatchObject({ months: 4, interestCents: 614 });
     expect(monthAfter('2026-11-15', plan.months!)).toBe(card!.endMonth);
+  });
+
+  it('interest is rounded from the exact rate: on a half cent the card and the planner agree to the cent', () => {
+    const { card, plan } = both(1_924_318, 50_000, 18.9);
+    expect(plan).toMatchObject({ months: 60, interestCents: 1_057_135 });
+    expect(card).toMatchObject({ months: 60, totalInterestCents: 1_057_135 });
+  });
+
+  it('a weekly loan is walked in weeks: the card and the planner give the same month and the same interest', () => {
+    const card = projectPayoff(2_000_000, 10_000, 6, today, paymentsPerYear('week'));
+    const plan = planner(2_000_000, { paymentCents: 10_000, paymentEvery: 'week', interestPctYear: 6 });
+    expect(plan.months).toBe(card!.months);
+    expect(plan.interestCents).toBe(card!.totalInterestCents);
+  });
+
+  it('a loan paid every two months, likewise', () => {
+    const card = projectPayoff(2_000_000, 80_000, 6, today, paymentsPerYear('month', 2));
+    const plan = planner(2_000_000, { paymentCents: 80_000, paymentEvery: 'month', paymentEveryN: 2, interestPctYear: 6 });
+    expect(plan.months).toBe(card!.months);
+    expect(plan.interestCents).toBe(card!.totalInterestCents);
+  });
+
+  it('a loan without a payment of its own is walked on the plan its payments show, for the card and the loan page alike', () => {
+    const payments = ['2026-11-10', '2026-11-24', '2026-12-08'].map((date) => ({ date, amountCents: -20_000 }));
+    const { estimate, projection } = loanPayoff(account({ interestPctYear: 6 }), 2_000_000, payments, today);
+    expect(estimate).toMatchObject({ paymentCents: 20_000, everyDays: 14 });
+    expect(projection).toEqual(projectPayoff(2_000_000, 20_000, 6, today, 365.25 / 14));
+    expect(loanPayoff(account({ paymentCents: 0, interestPctYear: 6 }), 2_000_000, payments, today)).toEqual({ estimate: null, projection: null });
+    expect(loanPayoff(account({ paymentCents: 40_000, interestPctYear: 6 }), 2_000_000, payments, today)).toEqual({
+      estimate: null,
+      projection: projectPayoff(2_000_000, 40_000, 6, today),
+    });
   });
 });

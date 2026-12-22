@@ -3,6 +3,9 @@ import { useSpaceAccounts } from './transactions';
 import { visibleAccounts } from '@/db/joined';
 import { isDebtTracked, loanProgress, loanRemainingCents, paidOffYear } from '@/domain/debts';
 import { isRetiredDefault } from '@/domain/defaultAccounts';
+import { merchantKey } from '@/domain/merchantKey';
+import { cameBackInFull } from './loanBalance';
+import type { SpaceTx } from './transactions';
 import type { StorageBackend } from '@/db/backend';
 import type { AccountRow } from '@/db/types';
 
@@ -20,6 +23,20 @@ export async function debtsMissingRate(store: StorageBackend): Promise<AccountRo
     }
   }
   return [...found.values()];
+}
+
+// rows on the account, unpeered transfers naming it as counterparty, handoff loans' debt payments by merchant; a peered
+// source leg is represented by its mirror on the account: listing both double-counts
+export function loanPaymentsOf(account: Pick<AccountRow, 'id' | 'merchantKey'>, txs: readonly SpaceTx[]): SpaceTx[] {
+  return txs
+    .filter((tx) => {
+      if (tx.deleted !== 0) return false;
+      if (tx.accountId === account.id) return true;
+      if (tx.linkedAccountId === account.id) return !tx.transferPeerId && !cameBackInFull(tx);
+      return !!account.merchantKey && tx.txType === 'debtPayment' && merchantKey(tx.merchant) === account.merchantKey;
+    })
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .slice(0, 50);
 }
 
 export interface LoanStatus {
