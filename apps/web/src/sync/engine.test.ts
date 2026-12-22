@@ -667,6 +667,43 @@ describe('SyncEngine', () => {
     expect(await b.db.outbox.count()).toBe(0);
   });
 
+  it('a live stream the server ended after its lifetime is opened again at once; one that ended at once waits', async () => {
+    // the engine listens for the page waking up; this file runs without a page
+    const page = { addEventListener: () => undefined, removeEventListener: () => undefined, visibilityState: 'hidden' };
+    vi.stubGlobal('window', page);
+    vi.stubGlobal('document', page);
+    let clock = 1_000_000;
+    let opened = 0;
+    let lived = 16 * 60_000;
+    Object.assign(server, {
+      events: async (signal: AbortSignal) => {
+        opened++;
+        if (opened === 1) {
+          clock += lived;
+          return;
+        }
+        await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()));
+      },
+    });
+    const long = device('devStream', () => clock, server, () => clock);
+    const short = device('devStreamShort', () => clock, server, () => clock);
+    try {
+      long.engine.start();
+      await vi.waitFor(() => expect(opened).toBe(2), { timeout: 600 });
+      long.engine.stop();
+
+      opened = 0;
+      lived = 0;
+      short.engine.start();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(opened).toBe(1);
+    } finally {
+      long.engine.stop();
+      short.engine.stop();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('pull cursor prevents re-fetch; own ops are no-ops on replay', async () => {
     let w = 1_000_000;
     const a = device('devA', () => ++w, server);

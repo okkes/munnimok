@@ -346,15 +346,18 @@ public static class SyncEndpoints
         http.Response.Headers.CacheControl = "no-cache";
         http.Response.Headers["X-Accel-Buffering"] = "no"; // reverse proxies must not buffer the stream
 
+        var life = System.Diagnostics.Stopwatch.StartNew();
+        var lifetime = StreamLifetime(http.RequestServices.GetRequiredService<IConfiguration>());
         var (id, reader) = events.Subscribe();
         try
         {
             await http.Response.WriteAsync(": connected\n\n", http.RequestAborted);
             await http.Response.Body.FlushAsync(http.RequestAborted);
-            while (!http.RequestAborted.IsCancellationRequested)
+            while (!http.RequestAborted.IsCancellationRequested && life.Elapsed < lifetime)
             {
                 using var keepalive = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
-                keepalive.CancelAfter(TimeSpan.FromSeconds(25));
+                var left = lifetime - life.Elapsed;
+                keepalive.CancelAfter(left < Keepalive ? left : Keepalive);
                 SyncEvent? evt = null;
                 try
                 {
@@ -380,6 +383,14 @@ public static class SyncEndpoints
             events.Unsubscribe(id);
         }
     }
+
+    private static readonly TimeSpan Keepalive = TimeSpan.FromSeconds(25);
+
+    /// <summary>A stream is admitted once, when it opens, and its spaces are a snapshot of that moment. It ends by
+    /// itself so a device that was disconnected, a token that ran out or a member who was removed is asked again; the
+    /// app comes straight back.</summary>
+    internal static TimeSpan StreamLifetime(IConfiguration config) =>
+        TimeSpan.FromSeconds(Math.Max(1, config.GetValue("Sync:EventStreamSeconds", 900)));
 
     internal static string? FrameFor(SyncEvent? evt, Guid userId, HashSet<string> mySpaces)
     {

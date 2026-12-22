@@ -82,6 +82,9 @@ export type RoundProgress = { phase: 'server' } | { phase: 'spaces'; done: numbe
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// a stream that stayed open this long ended on purpose, not on a fault
+const STREAM_LIVED_MS = 60_000;
+
 // any interleaving is safe: pushes are idempotent (op ids), pulls cursor-based, the merge commutative
 // freshness: SSE stream, a 10s visible poll as fallback, wake-ups on focus/online; web push covers a closed app
 export class SyncEngine {
@@ -201,6 +204,7 @@ export class SyncEngine {
     const { signal } = this.eventsAbort;
     let retryMs = 1_000;
     while (!signal.aborted) {
+      const opened = this.now();
       try {
         await this.backend.events(signal, (frame) => {
           if (frame.kind === 'connector') {
@@ -211,6 +215,8 @@ export class SyncEngine {
           this.eventDebounce = setTimeout(() => void this.syncAll(), 300);
         });
         retryMs = 1_000;
+        // the server ends a stream by itself so its device proves itself again: nothing went wrong, come straight back
+        if (!signal.aborted && this.now() - opened >= STREAM_LIVED_MS) continue;
       } catch {
         // connection lost/refused — the poll keeps us fresh meanwhile
       }
