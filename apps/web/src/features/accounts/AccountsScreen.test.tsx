@@ -1040,6 +1040,55 @@ describe('AccountsScreen (demo identity)', () => {
     expect([shown('acctedit-apr'), shown('acctedit-original'), shown('acctedit-payment'), shown('acctedit-payday')]).toEqual(['7.4', '5000.00', '123.45', '24']);
   }, 15_000);
 
+  it('a typed amount that reads as no number stops the save: nothing stored is cleared by a slip of the finger', async () => {
+    renderApp('/accounts');
+    await openDemoCluster();
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('slip-loan'), { trackOutbox: false });
+    await repo.upsert('account', 'demo_space', 'slip-loan', {
+      name: 'Car loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -450_000,
+      interestPctYear: 7.4, originalCents: 500_000, paymentCents: 12_345, paymentEvery: 'month', paymentDay: 24,
+    });
+
+    fireEvent.click(await screen.findByTestId('account-row-slip-loan'));
+    fireEvent.change(await screen.findByTestId('acctedit-payment'), { target: { value: '1,2,3' } });
+    fireEvent.click(screen.getByTestId('acctedit-save'));
+
+    expect((await screen.findByTestId('acctedit-save-blocker')).textContent).toContain('highlighted');
+    expect(screen.getByTestId('acctedit-payment').getAttribute('aria-invalid')).toBe('true');
+    expect(await db.accounts.get('slip-loan')).toMatchObject({ paymentCents: 12_345, paymentEvery: 'month', paymentDay: 24 });
+
+    // the same for the rate and for the balance; a field left empty is still the way to clear one
+    fireEvent.change(screen.getByTestId('acctedit-payment'), { target: { value: '150' } });
+    fireEvent.change(screen.getByTestId('acctedit-apr'), { target: { value: '7,4,1' } });
+    fireEvent.click(screen.getByTestId('acctedit-save'));
+    expect(screen.getByTestId('acctedit-apr').getAttribute('aria-invalid')).toBe('true');
+    expect((await db.accounts.get('slip-loan'))?.interestPctYear).toBe(7.4);
+
+    fireEvent.change(screen.getByTestId('acctedit-apr'), { target: { value: '' } });
+    fireEvent.change(screen.getByTestId('acctedit-balance'), { target: { value: '4500 or so' } });
+    fireEvent.click(screen.getByTestId('acctedit-save'));
+    expect(screen.getByTestId('acctedit-balance').getAttribute('aria-invalid')).toBe('true');
+    expect((await db.accounts.get('slip-loan'))?.balanceCents).toBe(-450_000);
+
+    fireEvent.change(screen.getByTestId('acctedit-balance'), { target: { value: '4400' } });
+    fireEvent.click(screen.getByTestId('acctedit-save'));
+    await waitFor(async () => {
+      const saved = await db.accounts.get('slip-loan');
+      expect(saved).toMatchObject({ paymentCents: 15_000, balanceCents: -440_000 });
+      expect(saved?.interestPctYear ?? null).toBeNull();
+    });
+    db.close();
+
+    // a rate that was cleared comes back as an empty field, not as the word for nothing
+    fireEvent.click(await screen.findByTestId('account-row-slip-loan'));
+    expect(((await screen.findByTestId('acctedit-apr')) as HTMLInputElement).value).toBe('');
+  }, 20_000);
+
   it('#780: a fetched loan says its terms in its own sheet on All accounts; an account without any shows no such group', async () => {
     const first = renderApp('/accounts');
     await screen.findByTestId('accounts-space-head-demo_space');
