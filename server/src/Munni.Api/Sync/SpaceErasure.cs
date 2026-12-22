@@ -88,7 +88,9 @@ public static class SpaceErasure
     {
         var erased = 0;
         var marked = await db.ErasedSpaces.Select(e => e.SpaceId).ToListAsync(ct);
-        foreach (var spaceId in await db.Spaces.Where(s => marked.Contains(s.Id)).Select(s => s.Id).ToListAsync(ct))
+        // never a feed: its next fetch brings its space back, so a mark on one would empty it at every start
+        var unfinished = db.Spaces.Where(s => marked.Contains(s.Id) && !db.FeedSpaces.Any(f => f.Id == s.Id));
+        foreach (var spaceId in await unfinished.Select(s => s.Id).ToListAsync(ct))
         {
             await EraseRowsAsync(db, spaceId, ct);
             erased++;

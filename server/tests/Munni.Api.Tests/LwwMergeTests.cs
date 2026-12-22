@@ -75,6 +75,17 @@ public class LwwMergeTests
     }
 
     [Fact]
+    public void AFieldWithTheTombstonesNameIsNotAField()
+    {
+        var baseState = ApplyAll(null, new[] { Op(Hlc(100), new() { ["name"] = J("Food") }) });
+        var (state, changed) = LwwMerge.Apply(baseState, Op(Hlc(200), new() { [LwwMerge.DeletedField] = J("x") }));
+        Assert.False(changed);
+        Assert.False(state.Deleted);
+        Assert.DoesNotContain(LwwMerge.DeletedField, state.FieldVersions.Keys);
+        Assert.DoesNotContain(LwwMerge.DeletedField, state.Data.Keys);
+    }
+
+    [Fact]
     public void DeleteThenNewerEditRevives_OrderIndependent()
     {
         var create = Op(Hlc(100), new() { ["name"] = J("Food") });

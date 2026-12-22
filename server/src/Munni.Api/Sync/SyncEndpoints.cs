@@ -127,7 +127,8 @@ public static class SyncEndpoints
         {
             var (refused, isOwner) = await WriterAsync(db, spaceId, userId);
             if (refused is not null) return refused;
-            owner = isOwner;
+            // a feed goes through its own delete, which keeps it for whoever else holds the account
+            owner = isOwner && !await Accounts.FeedAccess.IsFeedAsync(db, spaceId);
         }
 
         var ops = ClientHlc.Admit(SpaceErasure.Admitted(EventScopes.OutsideScopes(request.Ops), spaceId, owner), DateTimeOffset.UtcNow);

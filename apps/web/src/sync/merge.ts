@@ -48,6 +48,8 @@ export function applyOp<T extends Record<string, unknown>>(
   const appliedFields: string[] = [];
 
   for (const [field, value] of Object.entries(op.fields)) {
+    // only the op's own flag deletes: a field of this name would be read back as a tombstone
+    if (field === DELETED_FIELD) continue;
     const current = fieldVersions[field];
     if (!current || compareHlc(op.hlc, current) > 0) {
       fieldVersions[field] = op.hlc;

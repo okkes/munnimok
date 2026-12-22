@@ -68,7 +68,7 @@ public sealed class SyncWriter(AppDbContext db)
                 Entity = op.Entity,
                 EntityId = op.EntityId,
                 Hlc = op.Hlc,
-                PayloadJson = JsonSerializer.Serialize(op.Fields),
+                PayloadJson = JsonSerializer.Serialize(LwwMerge.Fields(op)),
                 Deleted = op.Deleted,
             });
             accepted++;

@@ -81,6 +81,16 @@ describe('applyOp', () => {
     expect(row?.deleted).toBe(1);
   });
 
+  it('a field with the tombstone’s name is not a field: only the op’s flag deletes', () => {
+    const made = applyOp<Row>(null, op({ fields: { name: 'Food' }, hlc: hlc(100) })).row;
+    const { row, changed, appliedFields } = applyOp<Row>(made, op({ fields: { [DELETED_FIELD]: 'x' }, hlc: hlc(200) }));
+    expect(changed).toBe(false);
+    expect(appliedFields).toEqual([]);
+    expect(row.deleted).toBe(0);
+    expect(row.fieldVersions).not.toHaveProperty(DELETED_FIELD);
+    expect(row).not.toHaveProperty(DELETED_FIELD);
+  });
+
   it('convergence: any interleaving of the same ops ends in the same state', () => {
     const ops: Op[] = [
       op({ fields: { name: 'A', color: 'red' }, hlc: hlc(100, 'p') }),
