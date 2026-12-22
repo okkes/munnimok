@@ -24,7 +24,8 @@ vi.mock('@/lib/perf', () => ({
     });
   },
 }));
-import { DEFAULT_PAUSE_MS, PUSH_CHARS, SyncEngine } from './engine';
+import { DEFAULT_PAUSE_MS, SyncEngine } from './engine';
+import { PUSH_CHARS } from './push';
 import { cursorKey, drainPull } from './drain';
 import { READABLE_FROM_KEY } from './readableFrom';
 import { FEED_ATTENTION_KEY } from './feedAttention';

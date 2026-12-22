@@ -10,6 +10,7 @@ import type { Repo } from '@/db/repo';
 import type { SyncBackend } from './backend';
 import { SPACE_DELETED, SPACE_UNBORN, SyncHttpError, isLostConnection } from './backend';
 import { cursorKey, drainPull, snapshotKey } from './drain';
+import { evictedKey, pushChunks } from './push';
 import { dropUnstamped, unstampWrites } from './merge';
 import type { SyncEnvelope } from './merge';
 import { followReadableFrom } from './readableFrom';
@@ -25,8 +26,6 @@ import { reopenSkippedSpaces, retakeScopesOnce } from './skippedKinds';
 export const TRANSIENT_STATUSES: ReadonlySet<number> = new Set([429, 502, 503, 504]);
 import { publishConnectorFrame } from '@/features/connectors/events';
 
-/** #306: durable per-identity eviction tombstone — mirrored in swSync.ts */
-const evictedKey = (spaceId: string) => `evictedSpace_${spaceId}`;
 const KNOWN_ENTITIES: ReadonlySet<string> = new Set(ENTITY_NAMES);
 /** "entity:id" — entity names carry no colon, ids may */
 const splitRowKey = (key: string): [EntityName, string] => {
@@ -35,29 +34,6 @@ const splitRowKey = (key: string): [EntityName, string] => {
 };
 const entitiesOf = (keys: readonly string[]): EntityName[] => [...new Set(keys.map((key) => splitRowKey(key)[0]))];
 
-/** ops per push request — the server caps at 1000, proxies cap body size */
-const PUSH_CHUNK = 300;
-/** …and characters of what they carry (#630): a receipt's photo is one op, and a request that never finishes is retried whole */
-export const PUSH_CHARS = 2_000_000;
-
-/** an op larger than a push goes alone */
-export function pushChunks(ops: readonly OutboxRow[]): OutboxRow[][] {
-  const chunks: OutboxRow[][] = [];
-  let chunk: OutboxRow[] = [];
-  let chars = 0;
-  for (const op of ops) {
-    const size = JSON.stringify(op.fields).length;
-    if (chunk.length === PUSH_CHUNK || (chunk.length > 0 && chars + size > PUSH_CHARS)) {
-      chunks.push(chunk);
-      chunk = [];
-      chars = 0;
-    }
-    chunk.push(op);
-    chars += size;
-  }
-  if (chunk.length > 0) chunks.push(chunk);
-  return chunks;
-}
 export const LAST_SYNC_KEY = 'lastSyncAt';
 /** #569: how long a pause lasts when the server asked for one without saying how long (its limiter says ten seconds) */
 export const DEFAULT_PAUSE_MS = 10_000;

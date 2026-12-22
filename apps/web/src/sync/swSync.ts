@@ -6,6 +6,7 @@ import { HlcClock } from './hlc';
 import { ApiSyncBackend, SPACE_UNBORN, SyncHttpError } from './backend';
 import type { SyncBackend } from './backend';
 import { drainPull } from './drain';
+import { evictedKey } from './push';
 import { scopesLast } from './scopes';
 import { readSpaceRoles } from './spaceAccess';
 
@@ -160,7 +161,7 @@ export async function flushOutbox(deps: SwSyncDeps = {}): Promise<number> {
 async function flushSpace(store: DexieBackend, backend: SyncBackend, spaceId: string, ops: OutboxRow[]): Promise<number> {
   // #306: the engine marked this space evicted — pushing would 403
   // forever; stray ops written after the purge are dropped instead
-  if (await store.metaGet(`evictedSpace_${spaceId}`)) {
+  if (await store.metaGet(evictedKey(spaceId))) {
     await store.outboxDelete(ops.map((o) => o.opId));
     return 0;
   }
