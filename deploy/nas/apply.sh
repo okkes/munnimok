@@ -109,7 +109,7 @@ apply_stack() { # apply_stack STACK
     echo "$new" >"$LIVE/$marker"
   else
     [ "$done_rc" -eq 124 ] && log "$stack: its update was still running after ${STEP_LIMIT}s and was stopped"
-    log "$stack FAILED (see above) — its previous containers keep running; retried next cycle"
+    log "$stack FAILED (see above) — what had already started may run the new version; retried next cycle"
     return 1
   fi
 }

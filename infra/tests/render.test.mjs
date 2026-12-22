@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -212,6 +213,22 @@ test('environment stack on nas: env-suffixed services with plain in-stack aliase
   assert.equal(envOf(block(staging.compose, 'api-staging')).Sentry__TracesSampleRate, '"1"');
   assert.deepEqual(corsOf(block(staging.compose, 'api-staging')), [`https://munni-staging-nas.${DOMAIN}`, `https://munni-staging-nas-admin.${DOMAIN}`, `https://munni-staging-nas-lab.${DOMAIN}`, 'https://localhost', 'capacitor://localhost']);
   assert.match(staging.env, /^TAG=dev$/m);
+});
+
+test('environment stack: the api and the web app carry a check of their own, which is what a deploy waits on before it counts as applied — the api\'s asks the database, with room for its migrations', () => {
+  const { compose, dir } = render('munni-nas-staging', {});
+  const api = block(compose, 'api-staging');
+  assert.match(api, /healthcheck:\n      test: \["CMD-SHELL", "wget -qO- http:\/\/127\.0\.0\.1:8080\/health\/ready >\/dev\/null \|\| exit 1"\]/);
+  assert.match(api, /start_period: 120s/, 'a long migration is not a failed try');
+  assert.match(block(compose, 'web-staging'), /healthcheck:\n      test: \["CMD-SHELL", "wget -q --spider http:\/\/127\.0\.0\.1\/ \|\| exit 1"\]/);
+  assert.match(block(compose, 'postgres-staging'), /healthcheck:/);
+  // update.sh finds the services to wait on by reading this very file
+  const update = readFileSync(new URL('../../deploy/update.sh', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const awk = /checked_services\(\) \{\n {2}(awk .*) "\$COMPOSE_FILE"\n\}/.exec(update)?.[1] ?? assert.fail('update.sh no longer lists the checked services this way');
+  const waitedOn = execFileSync('sh', ['-c', `${awk} "$1"`, 'sh', join(dir, 'docker-compose.munni-nas-staging.yml')], { encoding: 'utf8' }).trim().split('\n');
+  for (const svc of ['postgres-staging', 'web-staging', 'api-staging']) assert.ok(waitedOn.includes(svc), `${svc} is waited on`);
+  assert.ok(waitedOn.every((svc) => servicesOf(compose).includes(svc)), 'only services, never a network or a volume');
+  assert.ok(!waitedOn.includes('logto-staging'), 'Logto has no check of its own: its first start seeds for minutes');
 });
 
 test('the cockpit\'s health page (#571): the api it signs in through, and only that one, is told every service of every environment and of the shared stack', () => {

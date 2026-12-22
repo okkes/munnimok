@@ -546,6 +546,12 @@ services:
       MUNNI_ANDROID_CERT_SHA256: ${s.store.androidCertSha256 ?? ''}
       MUNNI_IOS_BUNDLE_ID: ${s.store.iosBundleId}
       MUNNI_APPLE_TEAM_ID: \${APPLE_TEAM_ID}
+    # update.sh waits on the checks written in this file before it calls a deploy applied
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/ || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
     ports:
       - "${p.web}:80"
     networks:
@@ -630,6 +636,14 @@ ${corsOrigins(s).map((o, i) => `      Cors__Origins__${i}: ${o}`).join('\n')}${w
       Connectors__AgentPublicUrl: ${s.urls.connector}/
       # the stand-in banks and shops: people may connect them only where nobody's real ledger is; the lab reaches them everywhere
       Connectors__OfferFixtures: "${s.appChannel === 'production' ? 'false' : 'true'}"` : ''}
+    # the migrations run before the api listens, so a start that fails on them never turns healthy;
+    # the start period keeps a long migration from counting as failed tries
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health/ready >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 120s
     ports:
       - "${p.api}:8080"
     depends_on:

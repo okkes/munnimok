@@ -74,6 +74,16 @@ workflow until the marker matches and the services answer with the
 seeded credentials, then the Bootstrap runs once more and writes the app
 ids and DSNs back.
 
+When a deploy counts as applied: `update.sh` starts the containers and
+then waits (ten minutes at most) until every service whose check is
+written in the stack's own file says it is well: the database, the api
+(its readiness question, which the migrations at its start come before),
+the web app and the control plane. Only then does the poller write the
+marker. A start that fails leaves no marker, the poller tries again each
+cycle, and the workflow turns red with the poller's log. After the marker
+`after-apply.mjs` asks the api's readiness question once more through the
+public host and turns the run red when no good answer comes.
+
 DSM starts no new run of the task while one is still running, so nothing
 a cycle starts may wait for ever. Every seed call has a limit (a minute,
 longer for the slow ones) and its statements give up on a lock; a seed
