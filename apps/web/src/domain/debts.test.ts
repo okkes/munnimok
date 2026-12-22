@@ -36,6 +36,8 @@ describe('loan math (v2: the account IS the debt)', () => {
   it('remaining is the balance magnitude; an overpaid card owes nothing', () => {
     expect(loanRemainingCents(account({ balanceCents: -35_000 }))).toBe(35_000);
     expect(loanRemainingCents(account({ balanceCents: 12_000 }))).toBe(0);
+    // a bank that states no balance: nothing known to be owed, never NaN
+    expect(loanRemainingCents(account({ balanceCents: undefined }))).toBe(0);
     expect(loanProgress(account({ originalCents: 100_000 }), 35_000)).toBeCloseTo(0.65);
   });
 

@@ -204,6 +204,41 @@ describe('cashflowSeries', () => {
   });
 });
 
+describe('a payment taken apart', () => {
+  it('spends only its expense parts: a part that pays off a loan or moves money is no spending', () => {
+    const phoneBill = tx({
+      date: '2026-06-10',
+      amountCents: -10_000,
+      splits: [
+        { id: 'p1', amountCents: 7_000, catId: 'telecom' },
+        { id: 'p2', amountCents: 3_000, catId: 'loanRepayment', txType: 'debtPayment' },
+      ],
+    });
+    expect(expenseSeries([phoneBill], periods, null)).toEqual([0, 7_000]);
+    expect(scopedBreakdown([phoneBill], periods[1], null)).toEqual([{ catId: 'telecom', cents: 7_000 }]);
+  });
+});
+
+describe('money that came back', () => {
+  it('counts once: it lowers the spending it paid back and is no income', () => {
+    const txs = [
+      tx({ date: '2026-06-20', amountCents: -3_450, reimbursements: [{ txId: 'tikkie', amountCents: 2_312 }] }),
+      tx({ id: 'tikkie', date: '2026-06-21', amountCents: 2_312, txType: 'income', catId: 'reimbursed' }),
+      // a credit of which only a part paid something back: the rest is income
+      tx({ date: '2026-06-22', amountCents: 5_000, txType: 'income', catId: 'salary', cats: [{ catId: 'salary', amountCents: 2_688 }, { catId: 'reimbursed', amountCents: 2_312 }] }),
+    ];
+    expect(cashflowSeries(txs, periods)[1]).toEqual({ incomeCents: 2_688, expenseCents: 1_138, netCents: 1_550 });
+  });
+
+  it('is no income spike, however large', () => {
+    const txs = [
+      tx({ date: '2026-06-10', amountCents: 90_000, txType: 'income', catId: 'reimbursed', merchant: 'Paid back' }),
+      tx({ date: '2026-06-11', amountCents: 120_000, txType: 'income', merchant: 'Partly', cats: [{ catId: 'salary', amountCents: 70_000 }, { catId: 'reimbursed', amountCents: 50_000 }] }),
+    ];
+    expect(incomeSpikes(txs, '2026-06-01', '2026-06-30')).toEqual([{ date: '2026-06-11', merchant: 'Partly', cents: 70_000 }]);
+  });
+});
+
 describe('netWorthSeries', () => {
   it('walks the current balance backwards through the transactions', () => {
     const accounts = [

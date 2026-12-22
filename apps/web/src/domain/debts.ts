@@ -30,7 +30,7 @@ export const hasNoFixedPayment = (loan: Pick<AccountRow, 'paymentCents'>): boole
 /** remaining owed: the account's balance is the truth (stored negative →
  *  owed is its magnitude); an overpaid card sits at 0 owed */
 export function loanRemainingCents(account: Pick<AccountRow, 'balanceCents'>): number {
-  return Math.max(0, -account.balanceCents);
+  return Math.max(0, -knownCents(account.balanceCents));
 }
 
 /** #697: the calendar year a loan was marked paid off, read from the clock its `archived` field was last written with —

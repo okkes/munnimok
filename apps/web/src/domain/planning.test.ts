@@ -284,6 +284,30 @@ describe('targets', () => {
     expect(budgetTargetCents(budget('period', 120_00), period)).toEqual({ cents: 120_00, cycles: 1 });
   });
 
+  it('a monthly budget on a monthly plan is its whole amount, however long the month is', () => {
+    const months = [
+      { start: '2026-04-01', end: '2026-04-30' },
+      { start: '2026-02-01', end: '2026-02-28' },
+      { start: '2028-02-01', end: '2028-02-29' },
+      { start: '2026-03-01', end: '2026-03-31' },
+      { start: '2026-12-25', end: '2027-01-24' },
+      { start: '2027-02-25', end: '2027-03-24' },
+    ];
+    for (const month of months) expect(budgetTargetCents(budget('month', 300_00), month)).toEqual({ cents: 300_00, cycles: 1 });
+    expect(budgetTargetCents(budget('month', 0), months[0]).cents).toBe(0);
+    expect(budgetTargetCents(budget('month', 9_999_999_99), months[1]).cents).toBe(9_999_999_99);
+  });
+
+  it('a period shorter than the budget’s cycle takes its share, and one as long holds it whole', () => {
+    const week = { start: '2026-10-05', end: '2026-10-11' };
+    const fortnight = { start: '2026-10-05', end: '2026-10-18' };
+    expect(budgetTargetCents(budget('2weeks', 100_00), week)).toEqual({ cents: 50_00, cycles: 1 });
+    expect(budgetTargetCents(budget('week', 50_00), week)).toEqual({ cents: 50_00, cycles: 1 });
+    expect(budgetTargetCents(budget('2weeks', 100_00), fortnight)).toEqual({ cents: 100_00, cycles: 1 });
+    expect(budgetTargetCents(budget('month', 300_00), fortnight).cents).toBe(Math.round((300_00 * 14) / 30.44));
+    expect(budgetTargetCents(budget('week', 50_00), fortnight)).toEqual({ cents: 100_00, cycles: 2 });
+  });
+
   it('spreads an amount due later over the periods left, what was set aside taken off', () => {
     expect(spreadTargetCents(1200_00, 0, 4)).toBe(300_00);
     expect(spreadTargetCents(1200_00, 900_00, 1)).toBe(300_00);

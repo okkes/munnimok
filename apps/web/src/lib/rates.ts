@@ -1,5 +1,5 @@
 import { apiFetch } from '@/lib/api';
-import { fmtCents } from '@/lib/money';
+import { fmtCents, knownCents } from '@/lib/money';
 import type { Lang } from '@/i18n';
 
 // conversion is a rendering aid, never applied in storage, marked ≈; rates are the ECB daily reference via /rates,
@@ -130,9 +130,11 @@ export function sumCents(
   let total = 0;
   let approximate = false;
   for (const item of items) {
-    const converted = convertCents(item.cents, item.currency, target, day, manual);
+    // a bank that states no balance leaves the field out: it adds nothing, it does not undo the whole total
+    const cents = knownCents(item.cents);
+    const converted = convertCents(cents, item.currency, target, day, manual);
     if (converted === null) {
-      total += item.cents;
+      total += cents;
     } else {
       total += converted;
       approximate = approximate || item.currency !== target;

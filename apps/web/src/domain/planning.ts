@@ -464,14 +464,21 @@ export function goalRealizedCents(goalId: string, contributions: readonly GoalCo
     .reduce((sum, c) => sum + c.amountCents, 0);
 }
 
-const BUDGET_CYCLE_DAYS: Record<BudgetRow['every'], number | null> = { week: 7, '2weeks': 14, month: 30.44, period: null };
+// share: the length a shorter period takes its part of (30.44 is the average month); shortest: no calendar month is under
+// 28 days, so a monthly plan's period always holds a monthly budget whole
+const BUDGET_CYCLES: Record<BudgetRow['every'], { share: number; shortest: number } | null> = {
+  week: { share: 7, shortest: 7 },
+  '2weeks': { share: 14, shortest: 14 },
+  month: { share: 30.44, shortest: 28 },
+  period: null,
+};
 
 export function budgetTargetCents(budget: BudgetRow, period: Period, opts: BudgetPeriodOpts = {}): { cents: number; cycles: number } {
-  const cycleDays = BUDGET_CYCLE_DAYS[budget.every];
+  const cycle = BUDGET_CYCLES[budget.every];
   const days = periodLengthDays(period);
-  if (cycleDays === null) return { cents: budget.amountCents, cycles: 1 };
-  if (cycleDays >= days) {
-    return { cents: Math.round((budget.amountCents * days) / cycleDays), cycles: 1 };
+  if (cycle === null) return { cents: budget.amountCents, cycles: 1 };
+  if (days < cycle.shortest) {
+    return { cents: Math.round((budget.amountCents * days) / cycle.share), cycles: 1 };
   }
   let cycles = 0;
   const first = cycleIndex(budget, period.start, opts);

@@ -50,7 +50,8 @@ export function chosenAccountIds(chosen: readonly string[] | null | undefined, a
 }
 
 // #211: container parts, per-part spreads and the row's `cats` count toward their actual category
-// the settled `reimbursed` value is not spending
+// the settled `reimbursed` value is not spending, nor is a part with a type of its own (it pays off a loan, moves or saves
+// money): the overview and the budgets count the same parts
 function* scopedSlices(tx: TxView, ids: ReadonlySet<string> | null): Generator<{ catId: string; cents: number }> {
   // a partitionless row settles via its links alone — net keeps it honest
   if (!tx.cats?.length && !tx.splits?.length) {
@@ -59,7 +60,7 @@ function* scopedSlices(tx: TxView, ids: ReadonlySet<string> | null): Generator<{
     return;
   }
   for (const view of txSliceViews(tx)) {
-    if (view.catId === REIMBURSED_ID) continue;
+    if (view.catId === REIMBURSED_ID || view.effType !== 'expense') continue;
     const catId = view.catId ?? '';
     if (!ids || ids.has(catId)) yield { catId, cents: Math.abs(view.amountCents) };
   }
@@ -169,6 +170,11 @@ export interface CashflowPoint {
   netCents: number;
 }
 
+/** what a credit brought in: the part that settled a reimbursement already lowered the spending it paid back (the
+ *  overview's rule: that credit is no income) */
+const earnedCents = (tx: TxView): number =>
+  tx.amountCents - txSliceViews(tx).reduce((sum, view) => sum + (view.catId === REIMBURSED_ID ? view.amountCents : 0), 0);
+
 /** income vs expense per period (gross income, net expenses) */
 export function cashflowSeries(txs: readonly TxView[], periods: readonly Period[], inSpace: InSpaceCurrency = AS_RECORDED): CashflowPoint[] {
   return periods.map((period) => {
@@ -177,7 +183,7 @@ export function cashflowSeries(txs: readonly TxView[], periods: readonly Period[
     for (const tx of txs) {
       if (tx.deleted !== 0 || tx.pending === 1 || tx.date < period.start || tx.date > period.end) continue;
       if (mainCatOf(tx.catId) === 'funding') continue; // the pot is not cashflow
-      if (tx.txType === 'income') income += inSpace(tx.amountCents, tx.currency);
+      if (tx.txType === 'income') income += inSpace(earnedCents(tx), tx.currency);
       else if (tx.txType === 'expense') expense += inSpace(Math.abs(netAmountCents(tx)), tx.currency);
     }
     return { incomeCents: income, expenseCents: expense, netCents: income - expense };
@@ -260,7 +266,7 @@ export function incomeSpikes(txs: readonly TxView[], from: string, to: string, m
   const byDay = new Map<string, IncomeSpike>();
   for (const tx of txs) {
     if (tx.deleted !== 0 || tx.pending === 1 || tx.txType !== 'income' || tx.date < from || tx.date > to) continue;
-    const cents = inSpace(tx.amountCents, tx.currency);
+    const cents = inSpace(earnedCents(tx), tx.currency);
     if (cents < minCents) continue;
     const prev = byDay.get(tx.date);
     if (!prev || cents > prev.cents) {

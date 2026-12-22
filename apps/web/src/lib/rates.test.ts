@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MANUAL_RATES_META_KEY, RATES_META_KEY, convertCents, convertOnDay, dayRatesOn, ensureRates, fmtDisplay, readManualRates } from './rates';
+import { MANUAL_RATES_META_KEY, RATES_META_KEY, convertCents, convertOnDay, dayRatesOn, ensureRates, fmtDisplay, readManualRates, sumCents } from './rates';
 import type { DayRates, DisplayContext, RatesCache } from './rates';
 
 function memStore() {
@@ -26,6 +26,20 @@ describe('convertCents', () => {
     expect(convertCents(36_000, 'TRY', 'USD', undefined, { 'USD>TRY': 36 })).toBe(1000);
     expect(convertCents(1000, 'USD', 'TRY', undefined, {})).toBeNull();
     expect(convertCents(1000, 'USD', 'CHE', DAY)).toBeNull();
+  });
+});
+
+describe('sumCents', () => {
+  it('converts each item, then adds; a real conversion makes the total approximate', () => {
+    expect(sumCents([{ cents: 1000, currency: 'EUR' }, { cents: -250, currency: 'EUR' }], 'EUR', DAY)).toEqual({ cents: 750, approximate: false });
+    expect(sumCents([{ cents: 1000, currency: 'EUR' }, { cents: 1085, currency: 'USD' }], 'EUR', DAY)).toEqual({ cents: 2000, approximate: true });
+    expect(sumCents([], 'EUR', DAY)).toEqual({ cents: 0, approximate: false });
+  });
+
+  it('an account whose bank states no balance adds nothing, and the rest still adds up', () => {
+    const noBalance = { cents: undefined as unknown as number, currency: 'EUR' };
+    expect(sumCents([{ cents: 1000, currency: 'EUR' }, noBalance], 'EUR', DAY)).toEqual({ cents: 1000, approximate: false });
+    expect(sumCents([{ cents: 1000, currency: 'EUR' }, { ...noBalance, currency: 'USD' }], 'EUR', DAY).cents).toBe(1000);
   });
 });
 
