@@ -1,4 +1,4 @@
-import type { AccountRow, GoalRow, SpacePeriodType, SpaceRow, TxView } from '@/db/types';
+import type { AccountRow, GoalContributionRow, GoalRow, SpacePeriodType, SpaceRow, TxView } from '@/db/types';
 import { knownCents } from '@/lib/money';
 import { mainCatOf } from './categories';
 import { contributionCents } from './overview';
@@ -19,6 +19,17 @@ export function poolAccounts<A extends Pick<AccountRow, 'id' | 'type' | 'deleted
 
 export function savingsTotalCents(accounts: readonly AccountRow[], space?: PoolSpace): number {
   return poolAccounts(accounts, space).reduce((sum, a) => sum + knownCents(a.balanceCents), 0);
+}
+
+/** a goal holds the sum of its contribution rows: two devices funding at once add up, where the stored total is a
+ *  snapshot one of them would overwrite */
+export function goalsAllocated<G extends Pick<GoalRow, 'id' | 'allocatedCents'>>(
+  goals: readonly G[],
+  contributions: readonly Pick<GoalContributionRow, 'goalId' | 'amountCents'>[],
+): G[] {
+  const allocated = new Map<string, number>();
+  for (const c of contributions) allocated.set(c.goalId, (allocated.get(c.goalId) ?? 0) + c.amountCents);
+  return goals.map((g) => ({ ...g, allocatedCents: allocated.get(g.id) ?? 0 }));
 }
 
 export interface GoalOverview {

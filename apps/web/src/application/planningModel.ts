@@ -19,7 +19,7 @@ import { buildCatalog, visibleCategoryRows } from '@/domain/catalog';
 import type { Catalog } from '@/domain/catalog';
 import type { CatalogDoc } from '@/domain/catalogDoc';
 import { isDebtTracked } from '@/domain/debts';
-import { goalPaidTxs } from '@/domain/goals';
+import { goalPaidTxs, goalsAllocated } from '@/domain/goals';
 import { localIsoDay, nextPeriod, periodHistory } from '@/domain/periods';
 import type { Period } from '@/domain/periods';
 import { slackCents,
@@ -106,8 +106,6 @@ export async function loadPlanningRows(store: StorageBackend, spaceId: string): 
   ]);
   const vis = visibleCategoryRows(live(allSpaces), live(allCats), spaceId);
   const doc = (docRow?.value as CatalogDoc | undefined) ?? CATALOG_BASELINE;
-  const allocated = new Map<string, number>();
-  for (const c of live(contributions)) allocated.set(c.goalId, (allocated.get(c.goalId) ?? 0) + c.amountCents);
   return {
     space,
     plans: live(plans),
@@ -117,7 +115,7 @@ export async function loadPlanningRows(store: StorageBackend, spaceId: string): 
     budgets: live(budgets),
     recurrings: live(recurrings),
     events: live(events),
-    goals: live(goals).map((g) => ({ ...g, allocatedCents: allocated.get(g.id) ?? 0 })),
+    goals: goalsAllocated(live(goals), live(contributions)),
     contributions: live(contributions),
     catalog: buildCatalog(vis.rows, vis.sharedScope, vis.hiddenMains, doc),
   };

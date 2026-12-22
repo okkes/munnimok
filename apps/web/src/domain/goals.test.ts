@@ -7,6 +7,7 @@ import {
   goalCashOutsIn,
   goalOverview,
   goalPaidTxs,
+  goalsAllocated,
   poolAfterCashOut,
   purchaseCandidates,
   monthsLeft,
@@ -157,5 +158,20 @@ describe('#455: cashing out a reached goal', () => {
     expect(poolAfterCashOut(others[0], others, pool)).toBe(50_000);
     // €1,000 left: the other goal's 1,500 no longer fits — the pool reads −500 and the other goal keeps its money
     expect(poolAfterCashOut(others[0], others, [account({ id: 'savings', balanceCents: 100_000 })])).toBe(-50_000);
+  });
+});
+
+describe('a goal holds what was put into it', () => {
+  it('each goal sums its own contributions, whatever its stored total says; a goal with none holds nothing', () => {
+    const goals = [{ id: 'trip', allocatedCents: 999 }, { id: 'car', allocatedCents: 5 }];
+    const contributions = [
+      { goalId: 'trip', amountCents: 10_000 },
+      { goalId: 'trip', amountCents: -2_500 },
+      { goalId: 'other', amountCents: 700 },
+    ];
+    expect(goalsAllocated(goals, contributions)).toEqual([
+      { id: 'trip', allocatedCents: 7_500 },
+      { id: 'car', allocatedCents: 0 },
+    ]);
   });
 });

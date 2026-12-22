@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
-import { cashOutSet } from '@/domain/goals';
+import { cashOutSet, goalsAllocated } from '@/domain/goals';
 import { localToday } from './recurring';
 import { logRowActivity } from './activity';
 import type { GoalRow, TxView } from '@/db/types';
@@ -17,13 +17,10 @@ export function useGoals(): GoalRow[] | undefined {
         store.bySpace('goal', spaceId),
         store.bySpace('goalContribution', spaceId),
       ]);
-      const rows = allGoals.filter((g) => g.deleted === 0);
-      const contributions = allContributions.filter((c) => c.deleted === 0);
-      const allocated = new Map<string, number>();
-      for (const contribution of contributions) {
-        allocated.set(contribution.goalId, (allocated.get(contribution.goalId) ?? 0) + contribution.amountCents);
-      }
-      const goals = rows.map((g) => ({ ...g, allocatedCents: allocated.get(g.id) ?? 0 }));
+      const goals = goalsAllocated(
+        allGoals.filter((g) => g.deleted === 0),
+        allContributions.filter((c) => c.deleted === 0),
+      );
       goals.sort((a, b) => (a.archived ?? 0) - (b.archived ?? 0) || a.name.localeCompare(b.name));
       return goals;
     },
