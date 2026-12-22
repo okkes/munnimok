@@ -187,7 +187,7 @@ public static class Camt053Parser
 
         var details = entry.Path("NtryDtls").Children("TxDtls").ToList();
         var description = Description(entry, details);
-        var counterparty = Counterparty(details, sign);
+        var counterparty = WithShopName(Counterparty(details, sign), entry, details);
 
         var externalId = ExternalId(entry, details, accountId, bookedAt, amount, description, synthesized);
 
@@ -239,6 +239,22 @@ public static class Camt053Parser
                    ?? parties.Path(secondaryAccount, "Id", "IBAN").Text();
 
         return name is null && iban is null ? null : new Counterparty { Name = name, Iban = iban };
+    }
+
+    // card payments carry no party block: the shop is written before the first '>' of AddtlNtryInf, as the file imports
+    // read it (docs/connectors/camt053.md); a batch keeps no counterparty
+    private static Counterparty? WithShopName(Counterparty? counterparty, XElement entry, List<XElement> details)
+    {
+        if (counterparty?.Name is not null || details.Count > 1) return counterparty;
+
+        var line = entry.Child("AddtlNtryInf").Text();
+        var mark = line?.IndexOf('>', StringComparison.Ordinal) ?? -1;
+        if (line is null || mark < 0) return counterparty;
+
+        var shop = line[..mark].Trim();
+        if (shop.Length == 0) return counterparty;
+
+        return counterparty is null ? new Counterparty { Name = shop } : counterparty with { Name = shop };
     }
 
     // from camt.053.001.08 the party sits under an extra Pty wrapper; both shapes are in production

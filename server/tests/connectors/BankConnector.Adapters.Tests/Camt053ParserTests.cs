@@ -291,6 +291,32 @@ public sealed class Camt053ParserTests
             statement.Transactions.Select(t => t.ExternalId));
     }
 
+    private static Transaction CardEntry(string parties) => Assert.Single(Assert.Single(Camt053Parser.Parse($"""
+        <Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02"><BkToCstmrStmt><Stmt><Id>T-1</Id>
+          <Acct><Id><IBAN>NL00TEST0000000001</IBAN></Id><Ccy>EUR</Ccy></Acct>
+          <Ntry><NtryRef>T-1-001</NtryRef><Amt Ccy="EUR">4.20</Amt><CdtDbtInd>DBIT</CdtDbtInd><BookgDt><Dt>2026-01-05</Dt></BookgDt>
+            {parties}<AddtlNtryInf>Test Grocery 0042 &gt;TESTCITY 05.01.26</AddtlNtryInf></Ntry>
+        </Stmt></BkToCstmrStmt></Document>
+        """, Options())).Transactions);
+
+    [Fact]
+    public void A_card_payment_names_the_shop_written_before_the_column_mark()
+    {
+        var entry = CardEntry(parties: "");
+
+        Assert.Equal("Test Grocery 0042", entry.Counterparty?.Name);
+        Assert.Equal("Test Grocery 0042 >TESTCITY 05.01.26", entry.Description);
+    }
+
+    [Fact]
+    public void A_named_party_outranks_the_shop_text()
+    {
+        var entry = CardEntry(parties:
+            "<NtryDtls><TxDtls><RltdPties><Cdtr><Nm>Test Payee</Nm></Cdtr></RltdPties></TxDtls></NtryDtls>");
+
+        Assert.Equal("Test Payee", entry.Counterparty?.Name);
+    }
+
     [Fact]
     public void A_closing_balance_dated_by_timestamp_is_read_as_its_day()
     {
