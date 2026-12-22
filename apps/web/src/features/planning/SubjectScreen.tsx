@@ -6,7 +6,7 @@ import type { PlanRow, PlanSubjectRow } from '@/db/types';
 import type { PlanEditability, PlanningModel, PlanningOps } from '@/application/planning';
 import { parseLocalDate } from '@/application/planningModel';
 import type { Overlap, PaceOffer, PlanPace, SetAside, SubjectView } from '@/domain/planning';
-import { canSkipPeriod, coverCandidates, paceOf, paceOffers, planBarParts, sameOffers, shortfallCents, slackCents, subjectFamily } from '@/domain/planning';
+import { canSkipPeriod, coverCandidates, offerTargetCents, paceOf, paceOffers, planBarParts, sameOffers, shortfallCents, slackCents, subjectFamily } from '@/domain/planning';
 import { useData } from '@/app/data';
 import { catName } from '@/features/categories/useCategories';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
@@ -377,7 +377,7 @@ export function SubjectScreen({
   const even = !!offers && sameOffers(offers);
   const wanted: PlanPace = even ? 'spread' : pace;
   const offer = offers?.find((o) => o.pace === wanted);
-  const target = offer && wanted !== savedPace ? view.carriedCents + offer.nowCents : view.targetCents;
+  const target = offer && wanted !== savedPace ? offerTargetCents(view, offer) : view.targetCents;
   const dirty = (typed !== null && typed !== view.fundedCents) || (!even && pace !== savedPace);
   const parts = planBarParts({ targetCents: target, fundedCents: amount, realizedCents: view.realizedCents });
   const second = secondFigure(parts);

@@ -11,6 +11,7 @@ import {
   debtSetAside,
   eventSetAside,
   goalSetAside,
+  offerTargetCents,
   paceOffers,
   sameOffers,
   paceOf,
@@ -370,6 +371,11 @@ describe('targets', () => {
     expect(paceOffers(recurringSetAside(yearly, space, may, 0))).toBeNull();
     expect(paceOffers(recurringSetAside({ active: 1 as const, amountCents: 900_00, every: 'month' as const, dueDay: 25 }, space, period, 0))).toBeNull();
     expect(paceOffers(null)).toBeNull();
+  });
+
+  it('a target on the other way is the share of that way plus what earlier periods carried in', () => {
+    expect(offerTargetCents({ carriedCents: 40_00 }, { nowCents: 116_67 })).toBe(156_67);
+    expect(offerTargetCents({ carriedCents: 0 }, { nowCents: 87_50 })).toBe(87_50);
   });
 
   it('#692 (user 2026-11-27): on pace the two ways ask for the same, and that is no choice', () => {

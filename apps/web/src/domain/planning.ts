@@ -720,6 +720,11 @@ export function paceOffers(aside: SetAside | null): PaceOffer[] | null {
 export const sameOffers = (offers: readonly PaceOffer[]): boolean =>
   offers.every((offer) => Math.abs(offer.nowCents - offers[0].nowCents) <= 1 && Math.abs(offer.laterCents - offers[0].laterCents) <= 1);
 
+/** the target a subject would have on the other way, built like its measured one: this period's share plus what
+ *  earlier periods carried in */
+export const offerTargetCents = (view: Pick<SubjectView, 'carriedCents'>, offer: Pick<PaceOffer, 'nowCents'>): number =>
+  withCarried(offer.nowCents, view.carriedCents) ?? 0;
+
 // settled (#557: an ahead period earlier funding covers) wins; overspent (more left than funded) is red
 // past target but funded: green with orange stripes (#517); budgets are green from nought (a ceiling)
 // a skipped subject is green by decree
