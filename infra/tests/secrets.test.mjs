@@ -109,6 +109,9 @@ test('ensureSecrets (environment, before the shared stack ran): mints VAPID + it
   assert.deepEqual([...r.missingOperator].sort(), required(entriesFor(prodStack()).filter((e) => e.owner === 'operator')));
   for (const n of ['GOCARDLESS_SECRET_ID', 'FCM_SERVICE_ACCOUNT_JSON', 'LOGTO_APPLE_KEY_ID', 'ASC_ISSUER_ID', 'APPLE_DEV_CERT_P12']) assert.ok(r.missingOperator.includes(n), `${n} is asked from the operator`);
   assert.deepEqual(gh.calls()[0], ['api', '-X', 'PUT', 'repos/{owner}/{repo}/environments/nas-prod'], 'the environment is created first');
+  const secretSets = gh.calls().filter((c) => c[0] === 'secret' && c[1] === 'set');
+  assert.ok(secretSets.length > 0);
+  assert.ok(secretSets.every((c) => !Object.values(stored).some((v) => c.includes(v))), 'a secret value travels on stdin, never in the arguments');
 
   const again = ensureSecrets(prodStack());
   assert.deepEqual(again.minted, [], 'stable across runs');
