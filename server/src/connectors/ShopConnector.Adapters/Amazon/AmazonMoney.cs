@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Connector.Kit.Errors;
 using Connector.Kit.Normalization;
+using ShopConnector.Adapters.Support;
 
 namespace ShopConnector.Adapters.Amazon;
 
@@ -112,7 +113,7 @@ internal static partial class AmazonMoney
         if (!DigitsAndSeparators.IsMatch(stripped))
         {
             throw ConnectorException.ProviderChanged(
-                $"{AmazonAdapter.ProviderId}: {field} '{text}' is not an amount in " +
+                $"{AmazonAdapter.ProviderId}: {field}, a text shaped '{TextShape.Of(text)}', is not an amount in " +
                 $"[{string.Join(", ", options.CurrencyTokens)}]; " +
                 "an amount in another currency must not be recorded as one in this one");
         }

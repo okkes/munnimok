@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using Connector.Kit.Errors;
 using Connector.Kit.Normalization;
+using ShopConnector.Adapters.Support;
 
 namespace ShopConnector.Adapters.Coolblue;
 
@@ -380,7 +381,7 @@ internal static partial class CoolblueHtmlOrders
                 HtmlText(raw), "d MMMM yyyy", dutch, DateTimeStyles.None, out var parsed))
         {
             throw ConnectorException.ProviderChanged(
-                $"{CoolblueAdapter.ProviderId}: order '{orderId}' states an unreadable date '{raw}'");
+                $"{CoolblueAdapter.ProviderId}: order '{orderId}' states an unreadable date shaped '{TextShape.Of(raw)}'");
         }
 
         // midnight in the shop's zone, not the agent's: the 1st must not become the 31st on a connector running in London

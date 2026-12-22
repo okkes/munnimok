@@ -35,7 +35,7 @@ internal static partial class ReceiptTime
             return new DateTimeOffset(unspecified, zone.GetUtcOffset(unspecified));
         }
 
-        throw ConnectorException.ProviderChanged($"{providerId}: cannot parse {field} timestamp '{raw}'");
+        throw ConnectorException.ProviderChanged($"{providerId}: cannot parse {field} timestamp shaped '{TextShape.Of(raw)}'");
     }
 }
 

@@ -173,7 +173,7 @@ internal sealed class BolHtmlShape : IBolOrdersShape
         Optional(text, unit, currency, field)
         ?? throw ConnectorException.ProviderChanged(
             $"{ProviderId}: no amount for {field}; tried [{string.Join(", ", selectors)}]" +
-            (text is null ? string.Empty : $" and found the text '{text}'"));
+            (text is null ? string.Empty : $" and found a text shaped '{TextShape.Of(text)}'"));
 
     // the unit is the caller's, never inferred: a wrong guess corrupts money silently and reconciliation cannot catch it
     private static Money? Optional(string? text, MoneyUnit unit, string currency, string field)

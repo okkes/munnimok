@@ -105,7 +105,7 @@ internal static partial class AmazonOrderParser
                 ? null
                 : AmazonMoney.Find(totalText, options.OrderTotalUnit, options.Currency, "order total", options)
                   ?? throw ConnectorException.ProviderChanged(
-                      $"{AmazonAdapter.ProviderId}: order '{id}' states no readable total (read '{totalText}')");
+                      $"{AmazonAdapter.ProviderId}: order '{id}' states no readable total (read a text shaped '{TextShape.Of(totalText)}')");
 
             rows.Add(new AmazonOrderSummary(
                 id,

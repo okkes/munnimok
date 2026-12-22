@@ -47,7 +47,7 @@ internal static partial class AmazonDate
         if (TryParse(raw, zone, field, out var parsed)) return parsed;
 
         throw ConnectorException.ProviderChanged(
-            $"{AmazonAdapter.ProviderId}: cannot read {field} from '{raw}'; " +
+            $"{AmazonAdapter.ProviderId}: cannot read {field} from a text shaped '{TextShape.Of(raw)}'; " +
             "no Dutch or English date was recognised");
     }
 

@@ -135,7 +135,7 @@ internal static partial class BolDate
                 text, zone, field);
         }
 
-        throw ConnectorException.ProviderChanged($"{ProviderId}: cannot parse {field} from '{raw}'");
+        throw ConnectorException.ProviderChanged($"{ProviderId}: cannot parse {field} from a text shaped '{TextShape.Of(raw)}'");
     }
 
     /// A date with no time becomes local midnight: the hour is not given, and inventing one would be worse.
@@ -144,7 +144,7 @@ internal static partial class BolDate
     {
         if (year < 1000 || month is < 1 or > 12 || day is < 1 or > 31)
         {
-            throw ConnectorException.ProviderChanged($"{ProviderId}: {field} '{text}' is not a real date");
+            throw ConnectorException.ProviderChanged($"{ProviderId}: {field}, a text shaped '{TextShape.Of(text)}', is not a real date");
         }
 
         var (hour, minute, second) = TimeOfDay(text);
