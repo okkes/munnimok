@@ -416,7 +416,8 @@ export class SyncEngine {
         const parked = ((await this.store.metaGet(parkedKey(spaceId)))?.value as OutboxRow[] | undefined) ?? [];
         await this.store.metaPut(parkedKey(spaceId), [...parked, op].slice(-500));
         await this.store.outboxDelete([op.opId]);
-        reportError('sync', new Error(`server rejected op (${err.status}), parked: entity=${op.entity} entityId=${String(op.entityId).slice(0, 140)} space=${spaceId}`));
+        // the kind and the answer are enough to find the server rule: a row's or space's id is the person's
+        reportError('sync', new Error(`server rejected op (${err.status}), parked: entity=${op.entity}`));
         return;
       }
       const mid = Math.ceil(chunk.length / 2);

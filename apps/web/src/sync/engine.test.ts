@@ -1416,6 +1416,10 @@ describe('SyncEngine', () => {
     expect(poisonOutbox).toHaveLength(0);
     const parked = (await a.db.meta.get('parkedOps_s-poison'))?.value as unknown[];
     expect(parked.length).toBeGreaterThan(0);
+    // the report names the kind of change and the answer, never which row or space
+    const reported = vi.mocked(reportError).mock.calls.map(([, error]) => String((error as Error).message));
+    expect(reported).toContain('server rejected op (400), parked: entity=space');
+    expect(reported.some((message) => message.includes('s-poison'))).toBe(false);
   });
 
   it('a push is cut by what its changes carry, not only by their number (#630): photos go a few at a time, a huge one alone', async () => {
