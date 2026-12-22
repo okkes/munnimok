@@ -176,6 +176,11 @@ async function followNow(store: StorageBackend, upkeep: Repo): Promise<boolean> 
   return followEventsNow(store, upkeep);
 }
 
+async function foldMinor(store: StorageBackend, repo: Repo): Promise<number> {
+  const { foldMinorUnits } = await loadCode(() => import('@/application/minorUnitFold'), 'minorUnitFold');
+  return foldMinorUnits(store, repo);
+}
+
 async function moveOpenings(store: StorageBackend, repo: Repo): Promise<number> {
   const { moveManualOpenings } = await loadCode(() => import('@/application/manualOpenings'), 'manualOpenings');
   return moveManualOpenings(store, repo);
@@ -445,6 +450,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
       follow = followTrigger(() => followNow(store, upkeep));
       // events live in scopes of their own: a store still in the old shape moves before the first screen, offline too
       await measure('app.boot.events', () => moveOldEvents(store, repo), undefined, { parent: boot }).catch((err: unknown) => reportError('eventMove', err));
+      // before the first round and every pass that reads an amount: a change an older build queued in hundredths must
+      // leave with the one that outranks it
+      await measure('app.boot.minorUnits', () => foldMinor(store, upkeep), undefined, { parent: boot }).catch((err: unknown) => reportError('minorUnitFold', err));
       // before the first round, the first screen and every heal, on any copy: a row added to a hand-kept account before
       // its opening is written would vanish into the old total
       await measure('app.boot.openings', () => moveOpenings(store, upkeep), undefined, { parent: boot }).catch((err: unknown) => reportError('manualOpenings', err));
