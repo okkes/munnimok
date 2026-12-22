@@ -9,7 +9,9 @@ import { DEMO_SPACE_ID } from '@/db/seed';
 import { clearRecurringView } from './recurringView';
 import { AXIS_W } from '@/ui/charts/MultiLine';
 import { daysFromToday } from './RecurringScreen';
-import { notifyLabel } from './RecurringFormSheet';
+import { formFromRec, formFromSuggestion, formFromTx, notifyLabel } from './RecurringFormSheet';
+import type { RecurringRow } from '@/db/types';
+import type { RecurringSuggestion } from '@/domain/detectRecurring';
 import { recurringPaymentStats } from './RecurringDetailScreen';
 import { interpolate, type TFunc } from '@/i18n';
 import { en } from '@/i18n/en';
@@ -1011,6 +1013,24 @@ describe('brand picker online search (user identity)', () => {
     expect(screen.queryByTestId('brandpicker-remote')).toBeNull();
     expect(screen.getByTestId('brandpicker-netflix')).toBeTruthy();
   }, 15_000);
+});
+
+describe('the recurring form fills its amount in its currency', () => {
+  const cases = [
+    { currency: 'JPY', shown: '1234' },
+    { currency: 'EUR', shown: '12.34' },
+    { currency: 'KWD', shown: '1.234' },
+  ];
+
+  it('from a cost and a suggestion in the space currency, and from a payment in that payment currency', () => {
+    for (const { currency, shown } of cases) {
+      const rec = { id: 'r1', spaceId: 's1', name: 'Gym', kind: 'subscription', amountCents: 1234, every: 'month', dueDay: 5, active: 1 } as RecurringRow;
+      const suggestion = { merchantKey: 'gym', key: 'gym:1234', name: 'Gym', amountCents: 1234, every: 'month', dueDay: 5 } as RecurringSuggestion;
+      expect(formFromRec(rec, currency).amount, currency).toBe(shown);
+      expect(formFromSuggestion(suggestion, currency).amount, currency).toBe(shown);
+      expect(formFromTx({ merchant: 'Gym', amountCents: -1234, currency, date: '2026-01-05' }).amount, currency).toBe(shown);
+    }
+  });
 });
 
 describe('reconcileRecurringLinks', () => {
