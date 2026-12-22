@@ -433,8 +433,10 @@ async function planPartLinkChanges(
   tx: TransformTx,
   fields: TxTransformFields,
 ): Promise<{ splits: TxTransformFields['splits']; plans: Array<{ execute: (repo: Repo) => Promise<void> }> } | null> {
-  const nextParts = fields.splits;
-  if (!nextParts) return null; // clearing splits: row-level linking owns any cleanup
+  // clearing the parts retires their legs here; one retired before (a carry put back) is found gone and left alone
+  const clearing = fields.splits === null;
+  const nextParts = clearing ? [] : fields.splits;
+  if (!nextParts) return null;
   const raw = await repo.store.get('transaction', tx.id);
   if (!raw) return null;
   const feed = !!tx.feedSpaceId;
@@ -467,6 +469,7 @@ async function planPartLinkChanges(
   const ownPartMid = (partId: string) => mirrorTxId(partMirrorSourceId(tx.id, partId));
 
   await diffPartPlans(nextParts, prevById, planFor, ownPartMid, adjusted, plans);
+  if (clearing) return plans.length ? { splits: fields.splits, plans } : null;
   return plans.length || adjusted.some((p, i) => p !== nextParts[i]) ? { splits: adjusted, plans } : null;
 }
 

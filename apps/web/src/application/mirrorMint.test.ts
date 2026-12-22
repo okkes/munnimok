@@ -222,6 +222,24 @@ describe('mirror mint lifecycle (typed-splits v2)', () => {
     expect((await shownBalance(db, 'loan'))).toBe(-50_000);
   });
 
+  it('removing the split retires its parts’ legs in the same write', async () => {
+    const src = (await db.transactions.get('src'))!;
+    await writeTxTransform(repo, { ...src, feedSpaceId: undefined }, {
+      splits: [
+        { id: 'p1', catId: 'telecom', amountCents: 4_000 },
+        { id: 'p2', catId: 'savingDeposit', amountCents: 6_000, txType: 'saving', linkedAccountId: 'pot' },
+      ],
+    });
+    const mid = mirrorTxId(partMirrorSourceId('src', 'p2'));
+    expect((await shownBalance(db, 'pot'))).toBe(6_000);
+
+    const split = (await db.transactions.get('src'))!;
+    await writeTxTransform(repo, { ...split, feedSpaceId: undefined }, { splits: null as never, catId: 'telecom', needsReview: 0 });
+    expect((await db.transactions.get(mid))?.deleted).toBe(1);
+    expect((await shownBalance(db, 'pot'))).toBe(0);
+    expect((await db.transactions.get('src'))?.splits ?? null).toBeNull();
+  });
+
   it('#228: a part arriving with a FOREIGN peer is a picked real row — it rides, nothing mints', async () => {
     await repo.upsert('transaction', 'priv', 'potrow', {
       accountId: 'pot', date: '2026-08-01', amountCents: 5_000, currency: 'EUR',
