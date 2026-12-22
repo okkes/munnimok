@@ -4,9 +4,7 @@ import { useGlobalAccounts } from '@/application/accounts';
 import type { GlobalAccount, SharedVia, SpaceScopedAccounts } from '@/application/accounts';
 import { SharedSpaceBadge } from '@/features/spaces/SpaceSwitcher';
 import { useSession } from '@/app/session';
-import { linkAllCounterparties } from '@/application/counterLink';
-import { applyTitleMemory } from '@/application/titleMemory';
-import { linkPaypalFunding } from '@/application/paypalLink';
+import { relinkSpace } from '@/application/linkPasses';
 import { fetchKnownFeedIds, fetchMyFeedIds } from './feedGateway';
 import { AttachSheet, fetchesItself } from './AttachSheet';
 import { AccountConnections } from './AccountConnections';
@@ -574,10 +572,7 @@ export function AccountsScreen() {
   const canEditActive = useCanEdit();
   useEffect(() => {
     // #505: upkeep — a space this identity only reads is reconciled by its writers
-    const upkeep = repo.upkeep();
-    void linkAllCounterparties(store, upkeep, spaceId).catch(() => undefined);
-    void linkPaypalFunding(store, upkeep, spaceId).catch(() => undefined);
-    void applyTitleMemory(store, upkeep, spaceId).catch(() => undefined);
+    void relinkSpace(store, repo.upkeep(), spaceId);
   }, [store, repo, spaceId]);
   const [myFeedIds, setMyFeedIds] = useState<ReadonlySet<string> | undefined>(undefined);
   const [attaching, setAttaching] = useState<GlobalAccount | null>(null);

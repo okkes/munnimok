@@ -5,10 +5,7 @@ import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
 import { useSession } from '@/app/session';
 import { logActivity } from '@/application/activity';
-import { linkAllCounterparties } from '@/application/counterLink';
-import { linkPaypalFunding } from '@/application/paypalLink';
-import { linkTransferPairs } from '@/application/transferMatch';
-import { applyTitleMemory } from '@/application/titleMemory';
+import { relinkSpace } from '@/application/linkPasses';
 import { detectStatementKind, parseStatement } from '@/lib/statements/parseStatement';
 import type { ParsedStatement, StatementKind } from '@/lib/statements/parseStatement';
 import asnLogo from '@/assets/banks/asn.svg';
@@ -292,12 +289,9 @@ export function StatementImportFlow({
     setRunFailed(false);
     void logActivity(store, repo, spaceId, 'importRun', `${chosen.length}`);
     logRouteActivity(store, repo, spaceId, result.accounts);
-    // a just-imported account may BE the counterparty of older rows (and vice versa): retro-link them
-    await linkAllCounterparties(store, repo, spaceId).catch(() => undefined);
-    await linkPaypalFunding(store, repo, spaceId).catch(() => undefined);
-    // every space is walked: one this identity only reads is left to its writers, never the pass's end
-    await linkTransferPairs(store, repo.upkeep()).catch(() => undefined);
-    await applyTitleMemory(store, repo, spaceId).catch(() => undefined);
+    // a just-imported account may BE the counterparty of older rows (and vice versa): retro-link them; every space
+    // is walked for transfer pairs, one this identity only reads is left to its writers
+    await relinkSpace(store, repo, spaceId, { transferPairs: repo.upkeep() });
     if (feeds) void fetchMyFeedIds().catch(() => undefined);
     onImported?.();
   };
