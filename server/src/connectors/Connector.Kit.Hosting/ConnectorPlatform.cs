@@ -176,6 +176,7 @@ public static class ConnectorPlatform
         JobEndpoints.Map(api);
         AgentAdminEndpoints.Map(api, admin);
         PrivateAgentEndpoints.Map(api, admin);
+        SubjectEndpoints.Map(api);
         OperatorEndpoints.Map(admin);
 
         return app;
