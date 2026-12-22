@@ -291,4 +291,34 @@ public sealed class BankStatementCsvTests
         Assert.Empty(BankStatementCsv.ReadTransactions(
             "Datum;Naam / Omschrijving;Af Bij;Bedrag (EUR)", Options()));
     }
+
+    // a row states its own currency: a yen has no decimals and a dinar three
+    [Theory]
+    [InlineData("JPY", "1234", 0)]
+    [InlineData("EUR", "12,34", null)]
+    [InlineData("KWD", "1,234", 3)]
+    public void An_amount_and_its_balance_are_read_in_the_minor_units_of_their_own_currency(
+        string currency, string amount, int? decimals)
+    {
+        var row = Assert.Single(BankStatementCsv.ReadTransactions(
+            Statement(currency, amount), Options() with { AmountFormat = MoneyFormat.DecimalComma }));
+
+        Assert.Equal(new Money(-1234, currency, decimals), row.Amount);
+        Assert.Equal(new Money(1234, currency, decimals), row.ResultingBalance);
+    }
+
+    // the name a row is given counts its amount in hundredths, as every earlier import did, so an export read again
+    // finds the rows it already gave
+    [Fact]
+    public void A_synthesized_id_counts_the_amount_as_earlier_imports_did()
+    {
+        var row = Assert.Single(BankStatementCsv.ReadTransactions(
+            Statement("JPY", "1234"), Options() with { AmountFormat = MoneyFormat.DecimalComma }));
+
+        Assert.Equal("csv-905746c96e4a8caad5bd", row.ExternalId);
+    }
+
+    private static string Statement(string currency, string amount) =>
+        "Datum;Naam / Omschrijving;Af Bij;Bedrag;Valuta;Saldo na mutatie\n"
+        + $"05-06-2026;Made-up shop;Af;{amount};{currency};{amount}\n";
 }

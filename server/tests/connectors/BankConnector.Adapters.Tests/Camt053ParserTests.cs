@@ -45,6 +45,29 @@ public sealed partial class Camt053ParserTests
         Assert.Equal(AccountType.Savings, statement.Account.Type);
     }
 
+    // a statement in another currency is read in that currency's minor units: a yen has no decimals and a dinar three
+    [Theory]
+    [InlineData("JPY", 1L, 0)]
+    [InlineData("EUR", 100L, null)]
+    [InlineData("KWD", 1_000L, 3)]
+    public void Amounts_are_read_in_the_minor_units_of_the_statement_s_own_currency(string currency, long factor, int? decimals)
+    {
+        var xml = BankFixtures.Read(BankFixtures.Camt053IngSavings)
+            .Replace(">12500.45<", ">12500<", StringComparison.Ordinal)
+            .Replace(">13254.62<", ">13254<", StringComparison.Ordinal)
+            .Replace(">4.17<", ">4<", StringComparison.Ordinal)
+            .Replace("EUR", currency, StringComparison.Ordinal);
+
+        var statement = Assert.Single(Camt053Parser.Parse(xml, Options(AccountType.Savings)));
+
+        Assert.Equal(new Money(12_500 * factor, currency, decimals), statement.Opening?.Amount);
+        Assert.Equal(new Money(13_254 * factor, currency, decimals), statement.Closing?.Amount);
+        Assert.Equal(
+            new[] { 4 * factor, 250 * factor, 500 * factor, 500 * factor },
+            statement.Transactions.Select(t => Math.Abs(t.Amount.Value)).Order());
+        Assert.All(statement.Transactions, t => Assert.Equal(decimals, t.Amount.MinorUnits));
+    }
+
     [Fact]
     public void Opening_and_closing_balances_are_read_with_their_dates()
     {
