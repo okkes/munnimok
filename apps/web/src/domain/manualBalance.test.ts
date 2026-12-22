@@ -104,6 +104,17 @@ describe('openingMove', () => {
     expect(openingMove({ ...loan, balanceAsOf: undefined }, false, fixture).fields).toEqual({ openingCents: -1_000_000 - 119_000 });
   });
 
+  it('stands behind a balance a derived write stamped, and behind nothing at all, inside the server\'s room for a stamp', () => {
+    const clock = `0mxa00000-0000-${'d'.repeat(36)}`;
+    const derived = openingMove({ ...loan, fieldVersions: { balanceCents: `${clock}~abc1234` } }, true, fixture);
+    expect(derived.hlc).toBe(`${clock}~~254dc303`);
+    // carried six times over: the digest gives way, the stamp still fits
+    const deep = openingMove({ ...loan, fieldVersions: { balanceCents: `${clock}~~~~~~abc1234` } }, true, fixture);
+    expect(deep.hlc).toBe(`${clock}~~~~~~~254dc3`);
+    expect(deep.hlc).toHaveLength(64);
+    expect(openingMove({ ...loan, fieldVersions: {} }, true, fixture).hlc).toBe('000000000-0000-derived~254dc303');
+  });
+
   it('writes under another id and stamp when the writer holds other rows, so the copies settle on one', () => {
     const fewer = openingMove(loan, true, fixture.filter((r) => r.id !== 'r6'));
     const all = openingMove(loan, true, fixture);

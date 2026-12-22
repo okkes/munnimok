@@ -17,6 +17,10 @@ public static class ManualOpeningFold
     private const string AccountEntity = "account";
     private const string TransactionEntity = "transaction";
     private static readonly HashSet<string> Liabilities = new(StringComparer.Ordinal) { "credit", "mortgage", "loan" };
+    // the longest stamp a push may carry, and the web's FLOOR_STAMP (apps/web/src/sync/hlc.ts): what the change stands
+    // behind where the balance was never stamped
+    private const int StampRoom = 64;
+    private const string FloorStamp = "000000000-0000-derived";
 
     public sealed record CountedRow(string Id, string? Date, long AmountCents, bool Replaced, bool CountedIn);
 
@@ -76,7 +80,20 @@ public static class ManualOpeningFold
             AccountEntity,
             account.Id,
             fields,
-            $"{account.Stamp}~{digest}");
+            StampBehind(account.Stamp, digest));
+    }
+
+    /// right behind the balance's stamp as the web's behindStamp builds it: behind a stamp that is itself derived one
+    /// more "~" in place of its mark, and the digest gives way where the room for a stamp runs out
+    public static string StampBehind(string stamp, string digest)
+    {
+        ArgumentNullException.ThrowIfNull(stamp);
+        ArgumentNullException.ThrowIfNull(digest);
+        var mark = stamp.IndexOf('~', StringComparison.Ordinal);
+        var clock = mark < 0 ? stamp : stamp[..mark];
+        var behind = mark < 0 ? 0 : stamp.Skip(mark).TakeWhile(c => c == '~').Count();
+        var head = clock + new string('~', behind + 1);
+        return head + digest[..Math.Clamp(StampRoom - head.Length, 1, digest.Length)];
     }
 
     // an asset counted every row from its known date on, a loan only rows strictly after it
@@ -108,7 +125,7 @@ public static class ManualOpeningFold
                 Text(root, "type"),
                 Cents(root, "balanceCents"),
                 Text(root, "balanceAsOf"),
-                stamps.TryGetValue("balanceCents", out var stamp) ? stamp : "0"));
+                stamps.TryGetValue("balanceCents", out var stamp) ? stamp : FloorStamp));
         }
         return accounts;
     }

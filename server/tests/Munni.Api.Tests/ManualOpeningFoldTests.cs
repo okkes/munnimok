@@ -94,6 +94,18 @@ public class ManualOpeningFoldTests
     }
 
     [Fact]
+    public void The_stamp_stands_behind_a_derived_one_too_and_stays_inside_the_room_for_a_stamp()
+    {
+        var clock = "0mxa00000-0000-" + new string('d', 36);
+        Assert.Equal($"{clock}~254dc303", ManualOpeningFold.StampBehind(clock, "254dc303"));
+        Assert.Equal($"{clock}~~254dc303", ManualOpeningFold.StampBehind($"{clock}~abc1234", "254dc303"));
+        var deep = ManualOpeningFold.StampBehind($"{clock}~~~~~~abc1234", "254dc303");
+        Assert.Equal($"{clock}~~~~~~~254dc3", deep);
+        Assert.Equal(64, deep.Length);
+        Assert.Equal("000000000-0000-derived~254dc303", ManualOpeningFold.StampBehind("000000000-0000-derived", "254dc303"));
+    }
+
+    [Fact]
     public void An_asset_keeps_its_known_date_and_an_account_without_one_gets_none()
     {
         Assert.Equal("2026-06-01", ManualOpeningFold.OpeningDateOf("2026-06-01", liability: false));

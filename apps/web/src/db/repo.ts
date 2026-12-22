@@ -1,5 +1,5 @@
 import { v5 as uuidv5, v7 as uuidv7 } from 'uuid';
-import { encodeHlc } from '@/sync/hlc';
+import { FLOOR_STAMP, STAMP_ROOM, behindStamp } from '@/sync/hlc';
 import type { HlcClock } from '@/sync/hlc';
 import { DELETED_FIELD, applyOp, takeKeptStamps } from '@/sync/merge';
 import type { Op, SyncEnvelope } from '@/sync/merge';
@@ -30,8 +30,6 @@ export interface RepoOptions {
 
 
 const DERIVED_NS = '0b7c9d2e-6a41-4f6e-9c3b-2e8f5a7d1c64';
-/** below every stamp a device writes: a field nobody wrote yet is replaced from here */
-const FLOOR_STAMP = encodeHlc({ wallMs: 0, counter: 0, deviceId: 'derived' });
 
 /** FNV-1a over the text's code points, as a signed 32-bit number */
 export function fnv1a(text: string): number {
@@ -49,10 +47,7 @@ const fingerprint = (text: string): string => (fnv1a(text) >>> 0).toString(36).p
  *  orders two different writes from the same state alike on every device */
 export function stampBehind(stamps: readonly (string | undefined)[], content: unknown): string {
   const newest = stamps.filter((stamp): stamp is string => !!stamp).reduce((max, stamp) => (stamp > max ? stamp : max), FLOOR_STAMP);
-  // behind a stamp that is itself derived: one more "~" in place of its fingerprint ("~" sorts after every character a
-  // fingerprint has), so a row carried and taken apart again and again keeps a stamp the server has room for
-  const [, clock, behind] = /^([^~]*)(~*)/.exec(newest) as RegExpExecArray;
-  return `${clock}${behind}~${fingerprint(JSON.stringify(content))}`;
+  return `${behindStamp(newest)}${fingerprint(JSON.stringify(content))}`;
 }
 
 /** the stamps a write replaces: its fields and the row's tombstone; a removal replaces the whole row */
@@ -68,8 +63,7 @@ export function derivedStamp(fieldVersions: Readonly<Record<string, string>> | u
 
 type LocalRow = Record<string, unknown> & SyncEnvelope;
 
-/** the longest stamp the server takes */
-export const STAMP_ROOM = 64;
+export { STAMP_ROOM };
 
 /** the op id of a derived write: the same write from the same state is one op on every device */
 export const derivedOpId = (spaceId: string, entity: string, entityId: string, hlc: string): string =>

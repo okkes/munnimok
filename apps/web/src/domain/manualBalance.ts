@@ -1,6 +1,7 @@
 import type { TransactionRow } from '@/db/types';
 import { importOpId } from '@/domain/feedIds';
 import { knownCents } from '@/lib/money';
+import { FLOOR_STAMP, STAMP_ROOM, behindStamp } from '@/sync/hlc';
 
 // a hand-kept account's balance is never stored as a running total: two devices moving one stored number each from the
 // copy they hold keep only one move, so the balance is the declared opening plus the account's own rows
@@ -74,10 +75,13 @@ export function openingMove(account: StoredManual, liability: boolean, rows: rea
     .map((row) => row.id)
     .sort((a, b) => (a < b ? -1 : Number(a > b)));
   const digest = importOpId(`opening-rows:${counted.join(',')}`).slice(0, 8);
-  const stamp = account.fieldVersions?.balanceCents ?? '0';
+  const stamp = account.fieldVersions?.balanceCents ?? FLOOR_STAMP;
+  // as every derived write stands behind what it replaces; the digest gives way where the room for a stamp runs out,
+  // or the server would refuse the change and everything queued behind it
+  const head = behindStamp(stamp);
   return {
     opId: importOpId(`opening:${account.id}:${stamp}:${digest}`),
-    hlc: `${stamp}~${digest}`,
+    hlc: head + digest.slice(0, Math.max(1, STAMP_ROOM - head.length)),
     fields: { openingCents: openingToKeep(kept, rows, account.balanceCents), ...(openingDate ? { openingDate } : {}) },
   };
 }
