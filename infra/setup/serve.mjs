@@ -681,6 +681,18 @@ async function accessToggleEndpoint(req, res, netFetchImpl) {
   }
 }
 
+/** GoCardless answers the requisitions a page at a time; a clean-up that stopped at the first would leave consents behind */
+export async function allRequisitions(gc) {
+  const rows = [];
+  for (let offset = 0; ;) {
+    const page = await (await gc(`/requisitions/?limit=100&offset=${offset}`)).json();
+    const results = page.results ?? [];
+    rows.push(...results);
+    if (!page.next || !results.length) return rows;
+    offset += results.length;
+  }
+}
+
 async function purgeGcRequisitions(target, res) {
   const values = wizardValues(LCL);
   if (!values.GOCARDLESS_SECRET_ID || !values.GOCARDLESS_SECRET_KEY) {
@@ -698,8 +710,7 @@ async function purgeGcRequisitions(target, res) {
   if (!tokenRes.ok) { res.write(`GoCardless token mint failed (${tokenRes.status}) — skipping the provider purge\n`); return false; }
   const { access } = await tokenRes.json();
   const gc = (path, init = {}) => fetch(`https://bankaccountdata.gocardless.com/api/v2${path}`, { ...init, headers: { authorization: `Bearer ${access}`, accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
-  const list = await (await gc('/requisitions/?limit=100')).json();
-  const mine = (list.results ?? []).filter((r) => String(r.redirect ?? '').startsWith(prefix));
+  const mine = (await allRequisitions(gc)).filter((r) => String(r.redirect ?? '').startsWith(prefix));
   if (!mine.length) { res.write('no requisitions at GoCardless belong to this stack — nothing to purge\n'); return true; }
   let removed = 0;
   for (const r of mine) {

@@ -24,7 +24,7 @@ for (const [p, cfg] of Object.entries(PLATFORM_FILES)) {
 }
 writeFileSync(join(PLATFORMS, 'lcl', 'envs', 'prod.json'), JSON.stringify({ env: 'prod', slot: 0, channel: 'dev', features: { android: true, banking: ['gocardless'], signin: ['google'] } }));
 
-const { createApp, OPERATOR_NAMES, toolFor, LCL_STACKS, lanCandidates, caListingHasFingerprint, staleCaddyRoots } = await import('../setup/serve.mjs');
+const { createApp, OPERATOR_NAMES, toolFor, LCL_STACKS, lanCandidates, caListingHasFingerprint, staleCaddyRoots, allRequisitions } = await import('../setup/serve.mjs');
 const { loadLocalValues, saveLocalValues, loadWizardStore, forgetWizardValues } = await import('../modules/localstore.mjs');
 const { loadStack, loadEnv, platformEnvs, removeEnv, saveEnv, loadPlatform } = await import('../modules/stack.mjs');
 const { fakeGh } = await import('./fixture.mjs');
@@ -1056,4 +1056,22 @@ test('helper state: /api/status says when the helper’s code moved on disk; the
   assert.equal(restarted, 1, 'the hook ran once, after the answer went out');
   const bare = await post(createApp({ token: 'tok', probeImpl: async () => false }), '/api/helper/restart', {});
   assert.equal(bare.json().restarting, false);
+});
+
+test('allRequisitions: the clean-up reads every page of the bank consents GoCardless holds, not only the first', async () => {
+  const held = Array.from({ length: 230 }, (_, i) => ({ id: `r${i}` }));
+  const asked = [];
+  const gc = async (path) => {
+    asked.push(path);
+    const q = new URL(path, 'https://gc.test').searchParams;
+    const limit = Number(q.get('limit') ?? 100);
+    const offset = Number(q.get('offset') ?? 0);
+    const results = held.slice(offset, offset + limit);
+    const next = offset + limit < held.length ? `https://gc.test/api/v2/requisitions/?limit=${limit}&offset=${offset + limit}` : null;
+    return { json: async () => ({ count: held.length, next, previous: null, results }) };
+  };
+  const rows = await allRequisitions(gc);
+  assert.equal(rows.length, 230);
+  assert.deepEqual(rows.map((r) => r.id), held.map((r) => r.id));
+  assert.equal(asked.length, 3);
 });
