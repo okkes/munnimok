@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { holdingView, portfolioTotals, positionOf, quoteKey } from './portfolio';
+import { holdingPriceCents, holdingView, portfolioTotals, positionOf, quoteKey } from './portfolio';
 import { parseDegiroPortfolio, parseDegiroTransactions, parseDegiroNumber } from './degiro';
 import type { HoldingRow, LotRow, QuoteCacheRow } from '@/db/types';
 
@@ -69,6 +69,25 @@ describe('position math (average cost)', () => {
     expect(totals.allocation[0].assetClass).toBe('stock');
   });
 
+  it('a quoted price and a value are in minor units of the space’s currency', () => {
+    const quote = (key: string, price: number, currency: string): [string, QuoteCacheRow] => [`yahoo:${key}`, { key: `yahoo:${key}`, price, currency, at: 'now' }];
+    const quotes = new Map<string, QuoteCacheRow>([quote('Y', 1234.5, 'JPY'), quote('E', 12.34, 'EUR'), quote('K', 1.2345, 'KWD'), quote('U', 10, 'USD')]);
+    const priced = (key: string) => holding({ priceSource: 'yahoo', priceKey: key });
+    const priceIn = (key: string, currency: string, usdRate?: number) => holdingPriceCents(priced(key), quotes, currency, usdRate)?.priceCents;
+
+    expect(priceIn('Y', 'JPY')).toBe(1235);
+    expect(priceIn('E', 'EUR')).toBe(1234);
+    expect(priceIn('K', 'KWD')).toBe(1235);
+    expect(priceIn('U', 'JPY', 150.5)).toBe(1505);
+    expect(priceIn('U', 'EUR', 0.9)).toBe(900);
+    expect(priceIn('U', 'KWD', 0.3071)).toBe(3071);
+
+    const valueIn = (key: string, currency: string) => holdingView(priced(key), [lot({ quantity: 1.5, totalCents: 0 })], quotes, currency).valueCents;
+    expect(valueIn('Y', 'JPY')).toBe(1853);
+    expect(valueIn('E', 'EUR')).toBe(1851);
+    expect(valueIn('K', 'KWD')).toBe(1853);
+  });
+
   it('quoteKey only exists for live sources', () => {
     expect(quoteKey({ priceSource: 'yahoo', priceKey: 'ASML.AS' })).toBe('yahoo:ASML.AS');
     expect(quoteKey({ priceSource: 'manual', priceKey: 'x' })).toBeNull();
@@ -110,5 +129,16 @@ describe('DEGIRO parsing', () => {
     expect(first.lots[1]).toMatchObject({ key: 'deg:abc-123:fee', kind: 'fee', totalCents: -200 });
     expect(first.lots[2]).toMatchObject({ key: 'deg:def-456', kind: 'sell', quantity: 1, totalCents: 66_000 });
     expect(parseDegiroTransactions(csv).lots.map((l) => l.key)).toEqual(first.lots.map((l) => l.key));
+  });
+
+  it('a lot’s total is in minor units of the currency the import books in, half away from zero', () => {
+    const csv = [
+      'Datum,Tijd,Product,ISIN,Beurs,Uitvoeringsplaats,Aantal,Koers,,Lokale waarde,,Waarde,,Wisselkoers,Transactiekosten en/of,,Totaal,Order ID',
+      '02-06-2026,09:15,TEST FUND,XX0000000001,EAM,,2,617.25,,-1234.5,,-1234.5,,,-0.5,,-1235,ord-1',
+    ].join('\n');
+    const totalsIn = (currency: string) => parseDegiroTransactions(csv, currency).lots.map((l) => l.totalCents);
+    expect(totalsIn('JPY')).toEqual([-1235, -1]);
+    expect(totalsIn('EUR')).toEqual([-123_450, -50]);
+    expect(totalsIn('KWD')).toEqual([-1_234_500, -500]);
   });
 });

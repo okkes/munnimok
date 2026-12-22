@@ -1,4 +1,5 @@
 import type { AssetClass, HoldingRow, LotRow, QuoteCacheRow } from '@/db/types';
+import { decimalText, mulDecimal, toMinor } from './currency';
 
 // average-cost method: sells release cost proportionally; dividends and fees do not touch the cost basis
 
@@ -57,6 +58,14 @@ export const quoteKey = (holding: Pick<HoldingRow, 'priceSource' | 'priceKey'>):
     ? `${holding.priceSource}:${holding.priceKey}`
     : null;
 
+/** a quote's major price in minor units of the space's currency; null where it cannot be had */
+function quotedMinor(quote: QuoteCacheRow, spaceCurrency: string, usdToSpaceRate?: number): number | null {
+  if (!Number.isFinite(quote.price)) return null;
+  if (quote.currency === spaceCurrency) return toMinor(quote.price, spaceCurrency);
+  if (quote.currency !== 'USD' || !usdToSpaceRate || !Number.isFinite(usdToSpaceRate)) return null;
+  return mulDecimal(decimalText(quote.price), usdToSpaceRate, spaceCurrency);
+}
+
 // quote cache first (currency must match; only USD converts, via usdRate), manual price as the always-available fallback
 export function holdingPriceCents(
   holding: HoldingRow,
@@ -66,14 +75,8 @@ export function holdingPriceCents(
 ): { priceCents: number; dayChangePct?: number } | null {
   const key = quoteKey(holding);
   const quote = key ? quotes.get(key) : undefined;
-  if (quote) {
-    if (quote.currency === spaceCurrency) {
-      return { priceCents: Math.round(quote.price * 100), dayChangePct: quote.dayChangePct };
-    }
-    if (quote.currency === 'USD' && usdToSpaceRate) {
-      return { priceCents: Math.round(quote.price * usdToSpaceRate * 100), dayChangePct: quote.dayChangePct };
-    }
-  }
+  const quoted = quote ? quotedMinor(quote, spaceCurrency, usdToSpaceRate) : null;
+  if (quote && quoted !== null) return { priceCents: quoted, dayChangePct: quote.dayChangePct };
   if (holding.manualPriceCents !== undefined) return { priceCents: holding.manualPriceCents };
   return null;
 }
@@ -100,7 +103,7 @@ export function holdingView(
   if (!price || position.qty === 0) {
     return { holding, position, valueCents: price && position.qty === 0 ? 0 : null, dayChangeCents: null, gainCents: null, gainPct: null };
   }
-  const valueCents = Math.round(position.qty * price.priceCents);
+  const valueCents = mulDecimal(price.priceCents, position.qty, spaceCurrency);
   const dayChangeCents =
     price.dayChangePct === undefined ? null : Math.round(valueCents - valueCents / (1 + price.dayChangePct / 100));
   const gainCents = valueCents - position.costCents;

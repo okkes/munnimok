@@ -1,4 +1,5 @@
 import type { AssetClass } from '@/db/types';
+import { toMinor } from './currency';
 
 // DEGIRO export parsing (I3): Portfolio.csv + Transactions.csv, on-device; deterministic ids make a re-import a no-op
 
@@ -126,12 +127,13 @@ interface TxColumns {
   orderId: number;
 }
 
-function parseTransactionRow(row: readonly string[], index: number, cols: TxColumns): { holding: ParsedHolding; lots: ParsedLot[] } | null {
+function parseTransactionRow(row: readonly string[], index: number, cols: TxColumns, currency: string): { holding: ParsedHolding; lots: ParsedLot[] } | null {
   const iso = toIsoDate(row[cols.date] ?? '');
   const name = row[cols.product]?.trim();
   const qty = parseDegiroNumber(row[cols.amount] ?? '');
   const total = parseDegiroNumber(row[cols.value] ?? '');
-  if (!iso || !name || qty === null || total === null || qty === 0) return null;
+  const totalCents = total === null ? null : toMinor(total, currency);
+  if (!iso || !name || qty === null || totalCents === null || qty === 0) return null;
 
   const isin = cols.isin >= 0 && ISIN.test(row[cols.isin]?.trim() ?? '') ? row[cols.isin].trim() : undefined;
   const holdingKey = holdingKeyOf(isin, name);
@@ -145,17 +147,19 @@ function parseTransactionRow(row: readonly string[], index: number, cols: TxColu
       kind: qty > 0 ? 'buy' : 'sell',
       date: iso,
       quantity: Math.abs(qty),
-      totalCents: Math.round(total * 100),
+      totalCents,
     },
   ];
   const feeValue = cols.fee >= 0 ? parseDegiroNumber(row[cols.fee] ?? '') : null;
-  if (feeValue) {
-    lots.push({ key: `deg:${lotKey}:fee`, holdingKey, kind: 'fee', date: iso, totalCents: Math.round(feeValue * 100) });
+  const feeCents = feeValue ? toMinor(feeValue, currency) : null;
+  if (feeCents !== null) {
+    lots.push({ key: `deg:${lotKey}:fee`, holdingKey, kind: 'fee', date: iso, totalCents: feeCents });
   }
   return { holding: { key: holdingKey, name, isin, assetClass: looksLikeEtf(name) ? 'etf' : 'stock' }, lots };
 }
 
-export function parseDegiroTransactions(text: string): { holdings: ParsedHolding[]; lots: ParsedLot[] } {
+/** `currency`: the one the import books its lots in, the currency of the holdings it makes */
+export function parseDegiroTransactions(text: string, currency = 'EUR'): { holdings: ParsedHolding[]; lots: ParsedLot[] } {
   const rows = parseCsv(text);
   if (rows.length < 2) return { holdings: [], lots: [] };
   const header = rows[0].map((h) => h.toLowerCase());
@@ -173,7 +177,7 @@ export function parseDegiroTransactions(text: string): { holdings: ParsedHolding
   const holdings = new Map<string, ParsedHolding>();
   const lots: ParsedLot[] = [];
   for (const [index, row] of rows.slice(1).entries()) {
-    const parsed = parseTransactionRow(row, index, cols);
+    const parsed = parseTransactionRow(row, index, cols, currency);
     if (!parsed) continue;
     if (!holdings.has(parsed.holding.key)) holdings.set(parsed.holding.key, parsed.holding);
     lots.push(...parsed.lots);
