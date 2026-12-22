@@ -58,7 +58,7 @@ function morePictures(next: string[] | undefined, before: string[] | undefined):
 export interface ReceiptOps {
   /** resolves to the id of the link that ties the new receipt (the space's own) to the payment; a picture kept before
    *  stores nothing (#726) */
-  attachPhoto: (tx: Pick<SpaceTx, 'id' | 'date' | 'merchant' | 'titleOverride' | 'amountCents'>, pictures: ReceiptPictures) => Promise<string | Twin>;
+  attachPhoto: (tx: Pick<SpaceTx, 'id' | 'date' | 'merchant' | 'titleOverride' | 'amountCents' | 'currency'>, pictures: ReceiptPictures) => Promise<string | Twin>;
   remove: (linkId: string, txId?: string) => Promise<void>;
   /** false when the receipt is somebody else's to change (a feed this identity only reads) */
   canEdit: (receipt: ReceiptRef) => boolean;
@@ -164,6 +164,8 @@ export function useReceiptOps(): ReceiptOps {
         source: 'photo',
         date: tx.date,
         totalCents: Math.abs(tx.amountCents),
+        // the total it starts with is the payment's, in the payment's currency, until a reading says otherwise
+        currency: tx.currency,
         merchant: tx.merchant,
         ...(hash ? { pictureHash: hash } : {}),
         ...(await writeReceiptPhotos(repo, spaceId, id, images)),

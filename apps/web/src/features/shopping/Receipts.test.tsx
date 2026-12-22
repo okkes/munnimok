@@ -119,6 +119,10 @@ describe('Receipts (demo identity)', () => {
     // #630: the picture is a file of its own, read once the card stands
     expect((await screen.findByTestId('receipt-card-picture')).getAttribute('src')).toBe(FAKE_PHOTO);
     expect(card.textContent).toMatch(/€[0-9]/);
+    // the amount it starts with is the payment's, so it says the payment's currency
+    const kept = await demoRepo();
+    const photos = (await kept.db.receipts.where('spaceId').equals('demo_space').toArray()).filter((r) => r.source === 'photo' && r.deleted === 0);
+    expect(photos.map((r) => r.currency)).toEqual(['EUR']);
 
     fireEvent.click(card);
     fireEvent.click(await screen.findByTestId('receipt-delete'));

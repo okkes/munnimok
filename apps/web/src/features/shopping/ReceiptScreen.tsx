@@ -206,7 +206,7 @@ export function ReceiptScreen({
         return;
       }
       const { text } = (await response.json()) as { text: string };
-      const items = parseReceiptText(text);
+      const items = parseReceiptText(text, currency);
       if (items.length === 0) {
         setOcrState('failed');
         return;
