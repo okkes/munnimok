@@ -27,28 +27,27 @@ import { DEFAULT_HISTORY_MONTHS, isoMonthsAgo } from '@/features/spaces/spaceDef
 import { CURRENCIES } from '@/domain/countries';
 import { LAST_SYNC_KEY } from '@/sync/engine';
 import type { SyncStatus } from '@/sync/engine';
+import { readRefusedChanges } from '@/sync/refused';
 import type { SpaceRow } from '@/db/types';
 import { SpaceNotificationsCard } from './SpaceNotificationsCard';
+import { SYNC_STATUS_KEYS } from './syncStatusKeys';
 import { disablePush } from '@/lib/push';
 
-const SYNC_STATUS_KEYS = {
-  idle: 'sync.synced',
-  syncing: 'sync.syncing',
-  offline: 'sync.offline',
-  error: 'sync.error',
-} as const;
-
-function SyncStatusRow() {
+function SyncStatusRow({ onOpen }: Readonly<{ onOpen: () => void }>) {
   const { t, lang } = useLang();
   const { store, engine } = useData();
   const [status, setStatus] = useState<SyncStatus>(engine?.getStatus() ?? 'idle');
   useEffect(() => engine?.onStatus(setStatus), [engine]);
   const lastSync = useQuery(store, async () => (await store.metaGet(LAST_SYNC_KEY))?.value as number | undefined, []);
+  const refused = useQuery(store, async () => (engine ? (await readRefusedChanges(store)).length : 0), [engine], 0);
   const offlineReason = useOfflineReason();
   const pending = usePendingSync();
 
-  if (!engine) return null;
-  const healthy = status === 'idle' || status === 'syncing';
+  if (!engine) {
+    // offline and demo profiles have no server: the page says so, no fault is shown
+    return <Row testId="settings-sync-row" icon="cellphone" title={t('sync.status')} sub={t('sync.localOnlyShort')} onClick={onOpen} />;
+  }
+  const healthy = (status === 'idle' || status === 'syncing') && refused === 0;
   // exactly two lines always: a row that grew and shrank made the settings list jump
   const lastSyncLabel = lastSync
     ? new Date(lastSync).toLocaleString(LOCALES[lang], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
@@ -59,8 +58,18 @@ function SyncStatusRow() {
     subLine = t(offlineReason ? 'sync.pendingOffline' : 'sync.pendingOnline', { n: pending });
     subId = 'settings-sync-pending';
   }
+  // a refused change needs the person; what merely waits goes out by itself
+  if (refused > 0) {
+    subLine = t('sync.refusedShort', { n: refused });
+    subId = 'settings-sync-refused';
+  }
   return (
-    <div className="flex w-full items-center gap-3 px-4 py-3.5 text-left text-[15px] text-ink" data-testid="settings-sync-row">
+    <button
+      type="button"
+      onClick={onOpen}
+      className="m-tap flex w-full items-center gap-3 border-none bg-transparent px-4 py-3.5 text-left text-[15px] text-ink"
+      data-testid="settings-sync-row"
+    >
       <Icon
         name={healthy ? 'cloud-check-outline' : 'cloud-alert-outline'}
         size={20}
@@ -72,13 +81,14 @@ function SyncStatusRow() {
         </span>
         <span
           className="block truncate text-[11px]"
-          style={{ color: offlineReason ? 'var(--m-warning)' : 'var(--m-ink-4)' }}
+          style={{ color: offlineReason || refused > 0 ? 'var(--m-warning)' : 'var(--m-ink-4)' }}
           data-testid={subId}
         >
           {subLine}
         </span>
       </span>
-    </div>
+      <Icon name="chevron-right" size={18} color="var(--m-ink-4)" />
+    </button>
   );
 }
 
@@ -214,11 +224,9 @@ export function SettingsScreen() {
             "Everywhere" caption belongs to THIS space (user request — the
             old "This space · x" text + Settings row collapsed into it) */}
         <SpaceHeaderRow space={activeSpace} onClick={() => void navigate({ to: '/spaces/$spaceId', params: { spaceId } })} />
-        {identity?.kind === 'user' && (
-          <div className="mb-4 overflow-hidden rounded-card border border-line bg-surface">
-            <SyncStatusRow />
-          </div>
-        )}
+        <div className="mb-4 overflow-hidden rounded-card border border-line bg-surface">
+          <SyncStatusRow onOpen={() => void navigate({ to: '/settings/sync' })} />
+        </div>
         {/* the feature doors group by intent (redesign ruling):
             Plan / Track / Learn / Setup. */}
         {(

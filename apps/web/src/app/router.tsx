@@ -38,6 +38,7 @@ const SpaceAccountsScreen = lazyScreen(() => import('@/features/spaces/SpaceAcco
 const SpaceMembersScreen = lazyScreen(() => import('@/features/spaces/SpaceMembersScreen'), 'SpaceMembersScreen');
 const SettingsScreen = lazyScreen(() => import('@/features/settings/SettingsScreen'), 'SettingsScreen');
 const GlobalSettingsScreen = lazyScreen(() => import('@/features/settings/GlobalSettingsScreen'), 'GlobalSettingsScreen');
+const SyncScreen = lazyScreen(() => import('@/features/settings/SyncScreen'), 'SyncScreen');
 const GoOfflineScreen = lazyScreen(() => import('@/features/auth/GoOfflineScreen'), 'GoOfflineScreen');
 const ReviewScreen = lazyScreen(() => import('@/features/review/ReviewScreen'), 'ReviewScreen');
 const AccountsScreen = lazyScreen(() => import('@/features/accounts/AccountsScreen'), 'AccountsScreen');
@@ -241,6 +242,11 @@ const settingsGlobalRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/settings/global',
   component: GlobalSettingsScreen,
+});
+const settingsSyncRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/settings/sync',
+  component: SyncScreen,
 });
 const goOfflineRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -469,6 +475,7 @@ export const routeTree = rootRoute.addChildren([
     spaceNavigationRoute,
     settingsRoute,
     settingsGlobalRoute,
+    settingsSyncRoute,
     goOfflineRoute,
     reviewRoute,
     accountsRoute,

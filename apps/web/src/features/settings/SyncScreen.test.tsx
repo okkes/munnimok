@@ -1,0 +1,129 @@
+// @vitest-environment happy-dom
+import 'fake-indexeddb/auto';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
+import { MunniDB } from '@/db/schema';
+import { encodeHlc } from '@/sync/hlc';
+import { resetApiCapabilitiesCache } from '@/lib/api';
+
+const SPACE = 's-user';
+const refusedOp = (opId: string, entity: string, entityId: string) => ({
+  opId,
+  spaceId: SPACE,
+  entity,
+  entityId,
+  fields: { note: 'made up' },
+  hlc: encodeHlc({ wallMs: Date.UTC(2026, 10, 3, 9, 30), counter: 0, deviceId: 'devT' }),
+});
+
+const inStore = async <T,>(read: (db: MunniDB) => Promise<T>): Promise<T> => {
+  const db = new MunniDB(USER_TEST_DB);
+  try {
+    return await read(db);
+  } finally {
+    db.close();
+  }
+};
+
+/** the scripted server refuses every push of the space until `accept` flips */
+function refusingServer() {
+  const server = { accept: false, pushed: [] as { entity: string; fields: Record<string, unknown> }[] };
+  const api = {
+    [`POST /sync/${SPACE}/push`]: (body: unknown) => {
+      if (!server.accept) return new Response(JSON.stringify({ error: 'refused' }), { status: 400 });
+      server.pushed.push(...(body as { ops: { entity: string; fields: Record<string, unknown> }[] }).ops);
+      return { lastSeq: 0 };
+    },
+  };
+  return { server, api };
+}
+
+describe('the Sync page (user identity, scripted server)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    resetApiCapabilitiesCache();
+  });
+  afterEach(() => cleanup());
+
+  it('the settings row counts the refused changes and opens the page, which names each by its kind and time, never by its row', async () => {
+    await inStore((db) => db.meta.put({ key: `parkedOps_${SPACE}`, value: [refusedOp('op-r1', 'transaction', 'tx-made-up-9'), refusedOp('op-r2', 'goal', 'g-made-up-4')] }));
+    const { api } = refusingServer();
+    renderAppAsUser('/settings', { api });
+
+    const sub = await screen.findByTestId('settings-sync-refused', {}, { timeout: 5000 });
+    expect(sub.textContent).toBe('Changes the server refused: 2');
+    fireEvent.click(screen.getByTestId('settings-sync-row'));
+
+    await screen.findByTestId('screen-settings-sync', {}, { timeout: 5000 });
+    const items = await screen.findAllByTestId('sync-page-refused-item', {}, { timeout: 5000 });
+    expect(items.map((item) => item.textContent)).toEqual([expect.stringContaining('Transaction'), expect.stringContaining('Goal')]);
+    expect(items[0].textContent).toMatch(/Nov.*2026/);
+    const page = screen.getByTestId('screen-settings-sync').textContent ?? '';
+    for (const hidden of ['tx-made-up-9', 'g-made-up-4', SPACE, 'op-r1', 'made up']) expect(page).not.toContain(hidden);
+    expect(screen.getByTestId('sync-page-waiting').textContent).toBe('0');
+
+    fireEvent.click(screen.getByTestId('settingssync-back'));
+    expect(await screen.findByTestId('screen-settings', {}, { timeout: 5000 })).toBeTruthy();
+  }, 20_000);
+
+  it('send again says what the server did: still refused, then accepted — and the history keeps the line', async () => {
+    await inStore((db) => db.meta.put({ key: `parkedOps_${SPACE}`, value: [refusedOp('op-r1', 'transaction', 'tx-made-up-9')] }));
+    const { server, api } = refusingServer();
+    renderAppAsUser('/settings/sync', { api });
+    await screen.findByTestId('sync-page-refused-item', {}, { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('sync-page-status').textContent).not.toBe('Syncing…'), { timeout: 5000 });
+
+    fireEvent.click(screen.getByTestId('sync-page-send-again'));
+    const outcome = await screen.findByTestId('sync-page-outcome', {}, { timeout: 5000 });
+    expect(outcome.textContent).toBe('The server still refuses 1. They stay saved on this device.');
+
+    server.accept = true;
+    fireEvent.click(screen.getByTestId('sync-page-send-again'));
+    await waitFor(() => expect(screen.getByTestId('sync-page-outcome').textContent).toBe('The server accepted them.'), { timeout: 5000 });
+    expect(await screen.findByTestId('sync-page-refused-none')).toBeTruthy();
+    expect(server.pushed.some((op) => op.entity === 'transaction')).toBe(true);
+    await waitFor(() => expect(server.pushed.some((op) => op.entity === 'activity' && op.fields.kind === 'syncResend')).toBe(true), { timeout: 5000 });
+  }, 20_000);
+
+  it('dismiss takes a refused change off the list for good and writes the history line', async () => {
+    await inStore((db) => db.meta.put({ key: `parkedOps_${SPACE}`, value: [refusedOp('op-r1', 'transaction', 'tx-made-up-9'), refusedOp('op-r2', 'goal', 'g-made-up-4')] }));
+    const { api } = refusingServer();
+    renderAppAsUser('/settings/sync', { api });
+    const items = await screen.findAllByTestId('sync-page-refused-item', {}, { timeout: 5000 });
+    expect(items).toHaveLength(2);
+
+    fireEvent.click(screen.getAllByTestId('sync-page-dismiss')[0]);
+    await waitFor(() => expect(screen.getAllByTestId('sync-page-refused-item')).toHaveLength(1), { timeout: 5000 });
+    expect(screen.getByTestId('sync-page-refused-item').textContent).toContain('Goal');
+    const kept = await inStore((db) => db.meta.get(`parkedOps_${SPACE}`));
+    expect((kept?.value as { opId: string }[]).map((op) => op.opId)).toEqual(['op-r2']);
+    await waitFor(async () => expect(await inStore((db) => db.activities.filter((line) => line.kind === 'syncDismiss').count())).toBe(1), { timeout: 5000 });
+  }, 20_000);
+});
+
+describe('the Sync page (no server behind the profile)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+  });
+  afterEach(() => cleanup());
+
+  it('an offline profile reads that everything stays on this device, not a fault', async () => {
+    renderApp('/settings', { identity: await seedOfflineProfile(async () => {}) });
+    const row = await screen.findByTestId('settings-sync-row', {}, { timeout: 5000 });
+    expect(row.textContent).toContain('On this device only');
+    fireEvent.click(row);
+    const note = await screen.findByTestId('sync-page-local-only', {}, { timeout: 5000 });
+    expect(note.textContent).toContain('There is no server to sync with');
+    expect(screen.queryByTestId('sync-page-status')).toBeNull();
+  }, 15_000);
+
+  it('the demo reads the same', async () => {
+    renderApp('/settings/sync');
+    expect((await screen.findByTestId('sync-page-local-only', {}, { timeout: 5000 })).textContent).toContain('on this device');
+  }, 15_000);
+});
