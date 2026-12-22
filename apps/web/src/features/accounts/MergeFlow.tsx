@@ -3,7 +3,7 @@ import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
 import { useData } from '@/app/data';
 import type { GlobalAccount } from '@/application/accounts';
 import { useLiveConnectionIds } from '@/application/connections';
-import { MergeNeedsConnection, applyAccountMerge, deleteOldData, overlapOfAccounts, planMerge, replacedPairs, stayingSide, takePairApart } from '@/application/accountMerge';
+import { applyAccountMerge, deleteOldData, overlapOfAccounts, planMerge, replacedPairs, stayingSide, takePairApart } from '@/application/accountMerge';
 import type { MergeOutcome, MergePair, MergePlan, MergeSide, Overlap, SourceKind } from '@/application/accountMerge';
 import type { OldDataRemoved } from '@/application/rowReplace';
 import type { AccountRow, TransactionRow } from '@/db/types';
@@ -190,21 +190,21 @@ function SideCard({ side, label, testId }: Readonly<{ side: MergeSide; label: st
 
 interface Run {
   busy: boolean;
-  failed: 'server' | 'other' | null;
+  failed: boolean;
   outcome: MergeOutcome | null;
 }
 
 function useMergeRun(): [Run, (request: Parameters<typeof applyAccountMerge>[2]) => Promise<void>] {
   const { store, repo, engine } = useData();
-  const [run, setRun] = useState<Run>({ busy: false, failed: null, outcome: null });
+  const [run, setRun] = useState<Run>({ busy: false, failed: false, outcome: null });
   const start = async (request: Parameters<typeof applyAccountMerge>[2]) => {
     if (run.busy) return;
-    setRun({ busy: true, failed: null, outcome: null });
+    setRun({ busy: true, failed: false, outcome: null });
     try {
       const outcome = await repo.batch(() => applyAccountMerge(store, repo, request, { syncing: !!engine }));
-      setRun({ busy: false, failed: null, outcome });
-    } catch (err) {
-      setRun({ busy: false, failed: err instanceof MergeNeedsConnection ? 'server' : 'other', outcome: null });
+      setRun({ busy: false, failed: false, outcome });
+    } catch {
+      setRun({ busy: false, failed: true, outcome: null });
     }
   };
   return [run, start];
@@ -219,6 +219,11 @@ function RunNotes({ run, plan }: Readonly<{ run: Run; plan: MergePlan }>) {
       <div className="flex flex-col items-center gap-3 pt-4 text-center" data-testid="merge-done">
         <Icon name="check-circle-outline" size={40} color="var(--m-accent)" />
         <p className="text-[14px] text-ink-2">{t('merge.done', { stayName, replaced: run.outcome.replaced, kept: run.outcome.kept })}</p>
+        {run.outcome.serverWaiting > 0 && (
+          <p className="rounded-card bg-warning-soft px-3 py-2 text-[12px] text-ink" data-testid="merge-server-waiting">
+            {t('merge.serverWaiting', { stayName, n: run.outcome.serverWaiting })}
+          </p>
+        )}
         <p className="text-[12px] text-ink-3">{t('merge.doneHint')}</p>
         <Button variant="outline" data-testid="merge-close" onClick={leave}>
           {t('action.done')}
@@ -229,7 +234,7 @@ function RunNotes({ run, plan }: Readonly<{ run: Run; plan: MergePlan }>) {
   if (!run.failed) return null;
   return (
     <p className="rounded-card bg-negative-soft px-3 py-2 text-[12px] text-ink" data-testid="merge-failed">
-      {run.failed === 'server' ? t('merge.needsServer', { stayName }) : t('reconcile.failed')}
+      {t('reconcile.failed')}
     </p>
   );
 }

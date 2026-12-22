@@ -140,7 +140,7 @@ describe('Merge into…', () => {
     expect(await read((db) => db.transactions.get('F1'))).toMatchObject({ replacedBy: 'B1' });
   }, 40_000);
 
-  it('a merge the server cannot take says so and changes nothing', async () => {
+  it('a merge the server cannot take yet lands on this device and says the server’s part still waits', async () => {
     indexedDB.deleteDatabase(USER_TEST_DB);
     await seed(USER_TEST_DB, 's-user');
     renderAppAsUser('/accounts', {
@@ -154,9 +154,9 @@ describe('Merge into…', () => {
     });
     fireEvent.click(await screen.findByTestId('account-merge-offer-file-1', {}, WAIT));
     fireEvent.click(await screen.findByTestId('merge-go', {}, WAIT));
-    expect((await screen.findByTestId('merge-failed', {}, WAIT)).textContent).toContain('could not move your spaces over to Bank account');
-    expect((await read((db) => db.accounts.get('file-1'), USER_TEST_DB))?.mergedInto).toBeUndefined();
-    expect((await read((db) => db.accountLinks.get('link-1'), USER_TEST_DB))?.accountId).toBe('file-1');
+    expect((await screen.findByTestId('merge-server-waiting', {}, WAIT)).textContent).toContain('has not yet moved 1 of your spaces over to Bank account');
+    expect((await read((db) => db.accounts.get('file-1'), USER_TEST_DB))?.mergedInto).toBe('bank-1');
+    expect((await read((db) => db.accountLinks.get('link-1'), USER_TEST_DB))?.accountId).toBe('bank-1');
   }, 40_000);
 
   it('by hand, without an IBAN: the pick and the plan name each account by its number; a score near zero warns, Merge stays', async () => {

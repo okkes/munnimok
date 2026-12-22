@@ -558,7 +558,12 @@ async function hydrateProfile(store: StorageBackend): Promise<void> {
 
 async function mirrorSpaceLinks(store: StorageBackend, repo: Repo): Promise<void> {
   const { reconcileSpaceLinks } = await loadCode(() => import('@/application/accountAttach'), 'accountAttach');
+  const { finishMergesOnServer, spacesAwaitingMerge } = await loadCode(() => import('@/application/accountMerge'), 'accountMerge');
+  await finishMergesOnServer(store);
+  // the server still attaches the account a merge folded away there: mirroring that back would undo the merge
+  const waiting = new Set(await spacesAwaitingMerge(store));
   for (const space of await liveSpaces(store)) {
+    if (waiting.has(space.id)) continue;
     await reconcileSpaceLinks(store, repo, space.id).catch(() => undefined);
   }
 }

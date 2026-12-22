@@ -820,7 +820,7 @@ export const en = {
   'merge.go': 'Merge',
   'merge.replaceToo': 'Replace the overlapping history too…',
   'merge.busy': 'Merging — this can take a moment. Don’t close the sheet.',
-  'merge.needsServer': 'The server could not move your spaces over to {stayName}, so nothing was merged. Check your connection and try again.',
+  'merge.serverWaiting': 'Merged on this device. The server has not yet moved {n} of your spaces over to {stayName}: munni finishes that by itself the next time it starts with a connection. Until then other devices may still show the old account there.',
   'merge.done': 'Merged into {stayName}: {replaced} transactions are now told by it, {kept} without a twin stayed.',
   'merge.doneHint': 'Open the merge again from the account’s sheet under All accounts to take a pair apart or to delete the old data.',
   'merge.diffTitle': 'Replace the overlapping history',

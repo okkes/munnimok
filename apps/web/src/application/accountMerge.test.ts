@@ -12,12 +12,13 @@ import type { AccountRow, AccountType } from '@/db/types';
 import { reconcileSpaceLinks } from './accountAttach';
 import { repairDanglingCounterparties } from './accountRelease';
 import {
-  MergeNeedsConnection,
   applyAccountMerge,
   deleteOldData,
+  finishMergesOnServer,
   overlapOfAccounts,
   planMerge,
   replacedPairs,
+  spacesAwaitingMerge,
   stayingSide,
   takePairApart,
 } from './accountMerge';
@@ -121,7 +122,7 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
   it('moves the space on the server first, then folds: the history reads as the bank account’s, the doubles hide behind it', async () => {
     const { store, repo } = await sameFeed();
     const outcome = await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
-    expect(outcome).toEqual({ replaced: 2, kept: 1, unconfirmed: 0, spaces: 1 });
+    expect(outcome).toEqual({ replaced: 2, kept: 1, unconfirmed: 0, spaces: 1, serverWaiting: 0 });
     expect(server.links.map((l) => l.accountId)).toEqual(['BA']);
     // the next start reads the bank account from the server and keeps it
     await reconcileSpaceLinks(store, repo, SPACE);
@@ -206,14 +207,43 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
     expect((await store.get('account', 'IA'))?.mergedFrom).toBe('2026-06-14');
   });
 
-  it('a server out of reach merges nothing', async () => {
+  it('a write that fails half-way leaves nothing of the merge stored and nothing queued, here or on the server', async () => {
     const { store, repo } = await sameFeed();
-    server.down = true;
-    // the attach of the same feed's account goes through the server first
-    await expect(applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true })).rejects.toBeInstanceOf(MergeNeedsConnection);
+    const queued = (await store.outboxAll()).length;
+    const upsert = Repo.prototype.upsert;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<Repo['upsert']>) {
+      if (args[0] === 'holding') return Promise.reject(new Error('storage full'));
+      return upsert.apply(this, args);
+    });
+    await expect(applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true })).rejects.toThrow('storage full');
+    failing.mockRestore();
     expect((await store.get('account', 'IA'))?.mergedInto).toBeUndefined();
     expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('IA');
     expect((await store.get('transaction', 'MI1'))?.replacedBy).toBeUndefined();
+    expect((await store.get('space', SPACE))?.balanceBandAccounts).toEqual(['IA', 'SAV']);
+    expect((await store.outboxAll()).length).toBe(queued);
+    expect(server.links.map((l) => l.accountId)).toEqual(['IA']);
+    expect(await finishMergesOnServer(store)).toBe(0);
+  });
+
+  it('a server out of reach: the merge lands here, and the server’s part is finished at the next start', async () => {
+    const { store, repo } = await sameFeed();
+    server.down = true;
+    const outcome = await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
+    expect(outcome).toMatchObject({ replaced: 2, spaces: 1, serverWaiting: 1 });
+    expect((await store.get('account', 'IA'))?.mergedInto).toBe('BA');
+    expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('BA');
+    expect(server.links.map((l) => l.accountId)).toEqual(['IA']);
+    expect(await spacesAwaitingMerge(store)).toEqual([SPACE]);
+    // still out of reach: the step stays recorded
+    expect(await finishMergesOnServer(store)).toBe(1);
+
+    server.down = false;
+    expect(await finishMergesOnServer(store)).toBe(0);
+    expect(server.links.map((l) => l.accountId)).toEqual(['BA']);
+    expect(await spacesAwaitingMerge(store)).toEqual([]);
+    await reconcileSpaceLinks(store, repo, SPACE);
+    expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('BA');
   });
 
   it('a space the person only reads is left to its writers', async () => {

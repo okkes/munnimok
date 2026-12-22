@@ -161,14 +161,6 @@ export async function overlapOfAccounts(store: StorageBackend, hereId: string, t
   return { pairs: plan.pairs.length, onlyHere: plan.onlyOld.length, onlyThere: plan.onlyStay.length, overlap };
 }
 
-/** the server could not move a space's attachment over: nothing was merged */
-export class MergeNeedsConnection extends Error {
-  constructor(cause: unknown) {
-    super('the merge needs the server', { cause });
-    this.name = 'MergeNeedsConnection';
-  }
-}
-
 async function writableSpaces(store: StorageBackend, repo: Repo): Promise<SpaceRow[]> {
   return (await store.allRows('space')).filter((s) => s.deleted === 0 && !!s.kind && repo.canWrite(s.id));
 }
@@ -197,16 +189,62 @@ async function movesOf(store: StorageBackend, spaces: readonly SpaceRow[], old: 
 
 const historyFromOf = (link: AccountLinkRow, space: SpaceRow | undefined): string | undefined => link.historyFrom || space?.historyStartDate;
 
-/** the server first: every start reads a space's attachments back from it */
-async function moveOnServer(store: StorageBackend, moves: readonly Move[], stay: AccountRow): Promise<void> {
-  try {
-    for (const { link, sameFeed, shows } of moves) {
-      if (sameFeed) await moveServerAttachment(store, link, stay.id);
-      else if (!shows) await attachAccount(link.spaceId, stay.spaceId, stay.id, historyFromOf(link, await store.get('space', link.spaceId)), partyTypeOf(stay) ?? link.type);
+// the server's half of the merges this device made, kept on the device until the server took each space's attachment:
+// a connection lost half-way leaves a record of what is still to move, picked up again at the next start
+const SERVER_STEPS_KEY = 'mergeServerSteps';
+
+interface ServerStep extends Move {
+  stayId: string;
+}
+
+const sameStep = (a: ServerStep, b: ServerStep): boolean => a.link.id === b.link.id && a.stayId === b.stayId;
+
+async function serverSteps(store: StorageBackend): Promise<ServerStep[]> {
+  return ((await store.metaGet(SERVER_STEPS_KEY))?.value as ServerStep[] | undefined) ?? [];
+}
+
+async function writeSteps(store: StorageBackend, steps: readonly ServerStep[]): Promise<void> {
+  if (steps.length > 0) await store.metaPut(SERVER_STEPS_KEY, steps);
+  else await store.metaDelete(SERVER_STEPS_KEY);
+}
+
+async function addServerSteps(store: StorageBackend, steps: readonly ServerStep[]): Promise<void> {
+  if (steps.length === 0) return;
+  const kept = (await serverSteps(store)).filter((step) => !steps.some((one) => sameStep(one, step)));
+  await writeSteps(store, [...kept, ...steps]);
+}
+
+async function moveOnServer(store: StorageBackend, { link, sameFeed, stayId }: ServerStep): Promise<void> {
+  const stay = await store.get('account', stayId);
+  if (!stay) return;
+  if (sameFeed) await moveServerAttachment(store, link, stay.id);
+  else await attachAccount(link.spaceId, stay.spaceId, stay.id, historyFromOf(link, await store.get('space', link.spaceId)), partyTypeOf(stay) ?? link.type);
+}
+
+/** the server takes the attachments merges left it, each space on its own; one it cannot take yet stays recorded */
+async function runServerSteps(store: StorageBackend): Promise<ServerStep[]> {
+  const waiting: ServerStep[] = [];
+  for (const step of await serverSteps(store)) {
+    try {
+      await moveOnServer(store, step);
+    } catch {
+      waiting.push(step);
+      continue;
     }
-  } catch (err) {
-    throw new MergeNeedsConnection(err);
+    // a merge made meanwhile adds its own steps: only this one leaves the record
+    await store.transact(['meta'], async (tx) => writeSteps(tx, (await serverSteps(tx)).filter((one) => !sameStep(one, step))));
   }
+  return waiting;
+}
+
+/** finishes what merges left the server to do; the number of spaces still waiting for it */
+export async function finishMergesOnServer(store: StorageBackend): Promise<number> {
+  return (await runServerSteps(store)).length;
+}
+
+/** the spaces whose attachment the server still has on the account merged away: mirroring it back would undo the merge */
+export async function spacesAwaitingMerge(store: StorageBackend): Promise<string[]> {
+  return [...new Set((await serverSteps(store)).map((step) => step.link.spaceId))];
 }
 
 // the old account's own link from another feed stays: it is what lets the space's members read the history
@@ -279,6 +317,8 @@ export interface MergeOutcome {
   unconfirmed: number;
   /** spaces that now show the staying account in the old one's place */
   spaces: number;
+  /** of those, the spaces whose attachment the server has not taken yet: it follows at the next start */
+  serverWaiting: number;
 }
 
 /** the spaces the merge shows in: those that showed the old account, and those that read it in the staying one's feed */
@@ -301,23 +341,37 @@ async function markUnconfirmed(repo: Repo, rows: readonly TransactionRow[]): Pro
   return marked;
 }
 
-/** "Merge into…": the old account folds into the staying one, everywhere this identity may write. `syncing`: an
- *  identity whose spaces the server attaches accounts to — offline that refuses before anything changed */
+/** everything on this device that names the old account names the staying one: run inside one atomic set */
+async function foldLocally(store: StorageBackend, repo: Repo, plan: MergePlan, moves: readonly Move[]): Promise<{ replaced: number; unconfirmed: number }> {
+  const { old, stay } = plan;
+  await moveMirrors(store, repo, moves, stay);
+  await repo.upsert('account', old.spaceId, old.id, { mergedInto: stay.id, mergedFrom: plan.from ?? (null as never) });
+  const replaced = await replacePairs(store, repo, plan.pairs.map(({ left, right }) => ({ left, right })));
+  const unconfirmed = plan.replaceOverlap ? await markUnconfirmed(repo, plan.onlyOld) : 0;
+  for (const space of await writableSpaces(store, repo)) await repointSpace(store, repo, space, old.id, stay.id);
+  return { replaced: replaced.replaced.length, unconfirmed };
+}
+
+/** "Merge into…": the old account folds into the staying one, everywhere this identity may write, as one set that
+ *  lands whole or not at all. `syncing`: an identity whose spaces the server attaches accounts to — the server's part
+ *  is recorded with the set and follows it; what the server could not take yet waits for the next start */
 export async function applyAccountMerge(store: StorageBackend, repo: Repo, request: MergeRequest, { syncing = false }: { syncing?: boolean } = {}): Promise<MergeOutcome> {
   const plan = await planMerge(store, request.oldAccountId, request.stayAccountId, { from: request.from, replaceOverlap: request.replaceOverlap });
   if (!plan) throw new Error('nothing to merge');
   const { old, stay } = plan;
   const spaces = await writableSpaces(store, repo);
   const moves = await movesOf(store, spaces, old, stay);
-  if (syncing) await moveOnServer(store, moves, stay);
   const showing = await spacesShowing(store, spaces, old, stay);
-  await moveMirrors(store, repo, moves, stay);
-  await repo.upsert('account', old.spaceId, old.id, { mergedInto: stay.id, mergedFrom: plan.from ?? (null as never) });
-  const replaced = await replacePairs(store, repo, plan.pairs.map(({ left, right }) => ({ left, right })));
-  const unconfirmed = plan.replaceOverlap ? await markUnconfirmed(repo, plan.onlyOld) : 0;
-  for (const space of await writableSpaces(store, repo)) await repointSpace(store, repo, space, old.id, stay.id);
+  const steps = moves.filter((move) => move.sameFeed || !move.shows).map((move) => ({ ...move, stayId: stay.id }));
+  const { replaced, unconfirmed } = await repo.atomic(async (tx) => {
+    const folded = await foldLocally(tx.store, tx, plan, moves);
+    if (syncing) await addServerSteps(tx.store, steps);
+    return folded;
+  });
   for (const spaceId of showing) void logActivity(store, repo, spaceId, 'accountMerge', old.name, { detail2: stay.name });
-  return { replaced: replaced.replaced.length, kept: plan.onlyOld.length, unconfirmed, spaces: moves.length };
+  const waiting = syncing ? await runServerSteps(store) : [];
+  const serverWaiting = waiting.filter((step) => steps.some((one) => sameStep(one, step))).length;
+  return { replaced, kept: plan.onlyOld.length, unconfirmed, spaces: moves.length, serverWaiting };
 }
 
 export interface ReplacedPair {

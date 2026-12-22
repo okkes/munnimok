@@ -822,7 +822,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'merge.go': 'Samenvoegen',
   'merge.replaceToo': 'Ook de overlappende geschiedenis vervangen…',
   'merge.busy': 'Bezig met samenvoegen — dit kan even duren. Sluit het venster niet.',
-  'merge.needsServer': 'De server kon je ruimtes niet overzetten naar {stayName}, dus er is niets samengevoegd. Controleer je verbinding en probeer het opnieuw.',
+  'merge.serverWaiting': 'Samengevoegd op dit apparaat. De server heeft {n} van je ruimtes nog niet overgezet naar {stayName}: munni maakt dat zelf af zodra het weer start met een verbinding. Tot dan tonen andere apparaten daar misschien nog de oude rekening.',
   'merge.done': 'Samengevoegd met {stayName}: {replaced} transacties komen nu van die rekening, {kept} zonder tweeling bleven staan.',
   'merge.doneHint': 'Open de samenvoeging weer vanuit de rekening onder Alle rekeningen om een paar uit elkaar te halen of de oude gegevens te verwijderen.',
   'merge.diffTitle': 'Overlappende geschiedenis vervangen',

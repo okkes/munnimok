@@ -822,7 +822,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'merge.go': 'Birleştir',
   'merge.replaceToo': 'Örtüşen geçmişi de değiştir…',
   'merge.busy': 'Birleştiriliyor — bu biraz sürebilir. Pencereyi kapatma.',
-  'merge.needsServer': 'Sunucu alanlarını {stayName} hesabına taşıyamadı, bu yüzden hiçbir şey birleştirilmedi. Bağlantını kontrol edip yeniden dene.',
+  'merge.serverWaiting': 'Bu cihazda birleştirildi. Sunucu {n} alanını henüz {stayName} hesabına taşımadı: munni bunu bağlantıyla bir sonraki açılışta kendisi tamamlar. O zamana kadar diğer cihazlar orada hâlâ eski hesabı gösterebilir.',
   'merge.done': '{stayName} ile birleştirildi: {replaced} işlem artık o hesaptan geliyor, eşi olmayan {kept} işlem kaldı.',
   'merge.doneHint': 'Bir eşi ayırmak ya da eski verileri silmek için birleştirmeyi Tüm hesaplar altındaki hesaptan yeniden aç.',
   'merge.diffTitle': 'Örtüşen geçmişi değiştir',
