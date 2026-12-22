@@ -61,6 +61,17 @@ describe('mirror mint lifecycle (typed-splits v2)', () => {
     expect((await shownBalance(db, 'loan'))).toBe(-40_000);
   });
 
+  it('a leg minted from a payment in a currency without two decimals says so, as its payment does', async () => {
+    const mintIn = async (id: string, currency: string, amountCents: number) => {
+      await repo.upsert('transaction', 'priv', id, { accountId: 'checking', date: '2026-08-01', amountCents, currency, merchant: 'To the pot', needsReview: 0 });
+      await (await planMirrorChange(store, sourceTx({ id, amountCents, currency }), undefined, 'pot', undefined, undefined)).execute(repo);
+      return (await db.transactions.get(mirrorTxId(id))) as unknown as Record<string, unknown>;
+    };
+    expect(await mintIn('jpy', 'JPY', -1234)).toMatchObject({ amountCents: 1234, currency: 'JPY', minorUnits: 0 });
+    expect(await mintIn('kwd', 'KWD', -1234)).toMatchObject({ amountCents: 1234, currency: 'KWD', minorUnits: 3 });
+    expect(await mintIn('eur', 'EUR', -1234)).not.toHaveProperty('minorUnits');
+  });
+
   it('#536: an attached source files the mint by the SPACE\'s reading of it — never the global row\'s type', async () => {
     // the global row says checking; this space attached it as its savings
     await repo.upsert('account', 'feedS', 'fsav', { name: 'Spaarrekening', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });

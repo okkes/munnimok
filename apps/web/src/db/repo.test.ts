@@ -410,6 +410,61 @@ describe('Repo', () => {
       expect((await db.events.get('ev1'))?.name).toBe('Theirs');
     });
   });
+
+  describe('the minor-unit marker', () => {
+    const markerOf = async (repo: Repo, entity: 'transaction' | 'txMeta' | 'receipt' | 'account', id: string) =>
+      ((await repo.store.get(entity, id)) as Record<string, unknown> | undefined)?.minorUnits;
+    const payment = (currency: string) => ({ accountId: 'a1', date: '2026-03-02', amountCents: -1234, currency, merchant: 'Test Shop' });
+
+    it('a new row in a currency without two decimals says so in the same change; a two-decimal row never does', async () => {
+      const repo = makeRepo('devA', db, () => ++wallMs);
+      await repo.upsert('transaction', 's1', 'jpy', payment('JPY'));
+      await repo.upsert('transaction', 's1', 'eur', payment('EUR'));
+      await repo.upsert('transaction', 's1', 'kwd', payment('KWD'));
+
+      expect(await markerOf(repo, 'transaction', 'jpy')).toBe(0);
+      expect(await markerOf(repo, 'transaction', 'eur')).toBeUndefined();
+      expect(await markerOf(repo, 'transaction', 'kwd')).toBe(3);
+      const ops = await db.outbox.toArray();
+      expect(ops.find((op) => op.entityId === 'jpy')?.fields).toMatchObject({ amountCents: -1234, currency: 'JPY', minorUnits: 0 });
+      expect(ops.find((op) => op.entityId === 'eur')?.fields).not.toHaveProperty('minorUnits');
+    });
+
+    it('a write that sets the currency marks the row; one that leaves it alone writes no marker', async () => {
+      const repo = makeRepo('devA', db, () => ++wallMs);
+      await repo.upsert('account', 's1', 'a1', { name: 'Test Wallet', currency: 'EUR', balanceCents: 100 });
+      await repo.upsert('account', 's1', 'a1', { balanceCents: 200 });
+      expect(await markerOf(repo, 'account', 'a1')).toBeUndefined();
+      await repo.upsert('account', 's1', 'a1', { currency: 'KWD' });
+      expect(await markerOf(repo, 'account', 'a1')).toBe(3);
+    });
+
+    it('a row kept beside a payment takes the payment’s currency, in every way a write lands', async () => {
+      const repo = makeRepo('devA', db, () => ++wallMs);
+      await repo.upsert('transaction', 's1', 'jpy', payment('JPY'));
+      await repo.upsert('transaction', 's1', 'eur', payment('EUR'));
+      await repo.upsert('txMeta', 's2', 'm-jpy', { txId: 'jpy', cats: [{ catId: 'food', amountCents: -1234 }] });
+      await repo.upsert('txMeta', 's2', 'm-eur', { txId: 'eur', cats: [{ catId: 'food', amountCents: -1234 }] });
+      await repo.upsertMany('txMeta', [{ spaceId: 's3', entityId: 'm-many', fields: { txId: 'jpy' } }]);
+      await repo.atomic(async (tx) => tx.upsert('txMeta', 's4', 'm-set', { txId: 'jpy' }));
+
+      expect(await markerOf(repo, 'txMeta', 'm-jpy')).toBe(0);
+      expect(await markerOf(repo, 'txMeta', 'm-eur')).toBeUndefined();
+      expect(await markerOf(repo, 'txMeta', 'm-many')).toBe(0);
+      expect(await markerOf(repo, 'txMeta', 'm-set')).toBe(0);
+    });
+
+    it('stamped and derived writes are marked as well, and a marker the writer sets itself is kept', async () => {
+      const repo = makeRepo('devA', db, () => ++wallMs);
+      await repo.upsertStamped('s1', [{ entity: 'receipt', entityId: 'r1', fields: { source: 'photo', totalCents: 1234, currency: 'KWD' }, hlc: '000000100-0000-devA' }]);
+      await repo.derived().upsert('transaction', 's1', 'd1', payment('JPY'));
+      await repo.upsertStamped('s1', [{ entity: 'transaction', entityId: 'f1', fields: { ...payment('JPY'), minorUnits: 0 }, hlc: '000000100-0000-devA' }]);
+
+      expect(await markerOf(repo, 'receipt', 'r1')).toBe(3);
+      expect(await markerOf(repo, 'transaction', 'd1')).toBe(0);
+      expect(await markerOf(repo, 'transaction', 'f1')).toBe(0);
+    });
+  });
 });
 
 describe('derived stamps', () => {

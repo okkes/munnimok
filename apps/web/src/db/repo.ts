@@ -1,4 +1,5 @@
 import { v5 as uuidv5, v7 as uuidv7 } from 'uuid';
+import { minorUnits } from '@/domain/currency';
 import { FLOOR_STAMP, STAMP_ROOM, behindStamp } from '@/sync/hlc';
 import type { HlcClock } from '@/sync/hlc';
 import { DELETED_FIELD, applyOp, takeKeptStamps } from '@/sync/merge';
@@ -6,12 +7,34 @@ import type { Op, SyncEnvelope } from '@/sync/merge';
 import { reportError } from '@/lib/report';
 import { noteSkippedKinds } from '@/sync/skippedKinds';
 import { SpaceReadOnlyError } from '@/sync/spaceAccess';
-import type { StorageBackend } from './backend';
+import type { StorageBackend, TableScope } from './backend';
 import { InvariantViolation, rowProblems } from './invariants';
 import { ENTITY_NAMES } from './types';
 import type { EntityName, EntityRowMap, OutboxRow } from './types';
 
 const KNOWN_ENTITIES: ReadonlySet<string> = new Set(ENTITY_NAMES);
+
+/** rows whose amounts are in the currency of the payment their `txId` names */
+const OF_PAYMENT: ReadonlySet<EntityName> = new Set<EntityName>(['txMeta', 'receiptLink']);
+
+const namesPayment = (entity: EntityName, fields: Record<string, unknown>): boolean => OF_PAYMENT.has(entity) && typeof fields.txId === 'string';
+
+/** a write's tables: its own, the outbox, and the payments whose currency its rows' amounts are in */
+function scopeOf(entities: readonly EntityName[], readsPayment: boolean): TableScope[] {
+  return [...new Set<TableScope>([...entities, 'outbox', ...(readsPayment ? (['transaction'] as const) : [])])];
+}
+
+/** A write that sets the currency of a row's amounts (its own, or the payment's it names) to one without two decimals
+ *  says so in the same change: the start pass that rescales amounts kept in hundredths leaves such a row alone. A
+ *  two-decimal row never carries the marker; one the writer sets itself is kept */
+async function withMinorUnits(store: StorageBackend, entity: EntityName, fields: Record<string, unknown>): Promise<Record<string, unknown>> {
+  if ('minorUnits' in fields) return fields;
+  let currency: unknown = fields.currency;
+  if (typeof currency !== 'string' && namesPayment(entity, fields)) currency = (await store.get('transaction', fields.txId as string))?.currency;
+  if (typeof currency !== 'string') return fields;
+  const digits = minorUnits(currency);
+  return digits === 2 ? fields : { ...fields, minorUnits: digits };
+}
 
 export interface RepoOptions {
   /** demo and offline identities never sync: no outbox, it would grow with nowhere to drain */
@@ -164,10 +187,11 @@ export class Repo {
     // a refused write refuses the whole set before any of it lands
     const admitted = writes.filter((w) => this.admits(w.spaceId));
     if (admitted.length === 0) return;
-    await this.store.transact([entity, 'outbox'], async (tx) => {
+    await this.store.transact(scopeOf([entity], admitted.some((w) => namesPayment(entity, w.fields))), async (tx) => {
       for (const w of admitted) {
         const local = await this.localRow(tx, entity, w.entityId);
-        await this.mergeLocal(tx, local, this.clockedOp(local, entity, w.spaceId, w.entityId, w.fields, false), false);
+        const fields = await withMinorUnits(tx, entity, w.fields);
+        await this.mergeLocal(tx, local, this.clockedOp(local, entity, w.spaceId, w.entityId, fields, false), false);
       }
     });
     this.options.onWrite?.([entity]);
@@ -184,8 +208,11 @@ export class Repo {
     if (writes.length === 0 || !this.admits(spaceId)) return 0;
     const ops = writes.map((w) => ({ ...this.opFor(w.entity, spaceId, w.entityId, w.fields, w.deleted === true, w.hlc), ...(w.opId ? { opId: w.opId } : {}) }));
     let changed = 0;
-    await this.store.transact([...new Set(writes.map((w) => w.entity)), 'outbox'], async (tx) => {
-      for (const op of ops) if (await this.mergeLocal(tx, await this.localRow(tx, op.entity, op.entityId), op, op.deleted === true)) changed += 1;
+    await this.store.transact(scopeOf(writes.map((w) => w.entity), writes.some((w) => namesPayment(w.entity, w.fields))), async (tx) => {
+      for (const op of ops) {
+        const marked = op.deleted ? op : { ...op, fields: await withMinorUnits(tx, op.entity, op.fields) };
+        if (await this.mergeLocal(tx, await this.localRow(tx, op.entity, op.entityId), marked, op.deleted === true)) changed += 1;
+      }
     });
     if (changed > 0) this.options.onWrite?.([...new Set(writes.map((w) => w.entity))]);
     return changed;
@@ -212,9 +239,12 @@ export class Repo {
   ): Promise<void> {
     if (!this.admits(spaceId)) return;
     let changed = true;
-    await this.store.transact([entity, 'outbox'], async (tx) => {
+    await this.store.transact(scopeOf([entity], !deleted && namesPayment(entity, fields)), async (tx) => {
       const local = await this.localRow(tx, entity, entityId);
-      const op = this.options.derive ? this.derivedOp(local, entity, spaceId, entityId, fields, deleted) : this.clockedOp(local, entity, spaceId, entityId, fields, deleted);
+      const written = deleted ? fields : await withMinorUnits(tx, entity, fields);
+      const op = this.options.derive
+        ? this.derivedOp(local, entity, spaceId, entityId, written, deleted)
+        : this.clockedOp(local, entity, spaceId, entityId, written, deleted);
       changed = await this.mergeLocal(tx, local, op, deleted);
     });
     if (changed) this.options.onWrite?.([entity]);

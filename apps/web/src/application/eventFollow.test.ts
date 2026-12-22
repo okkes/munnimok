@@ -157,6 +157,20 @@ describe('the spaces of a shared event follow each other', () => {
     expect(await claimOf(family, FAMILY, key)).toMatchObject({ deleted: 0, absCents: 1_234 });
   });
 
+  it('a claim of a payment in a currency without two decimals says so, as its payment does', async () => {
+    const home = await device([HOME]);
+    const claimIn = async (id: string, currency: string) => {
+      await home.repo.upsert('transaction', FEED, id, { accountId: ACCOUNT, date: '2026-07-02', amountCents: -1234, currency, merchant: 'Test Ferry', needsReview: 1 });
+      tick();
+      await writeTxTransform(home.repo, { id, spaceId: HOME, feedSpaceId: FEED, needsReview: 1, amountCents: -1234 }, { eventId: E });
+      await followEvents(home.store, home.repo.upkeep());
+      return (await home.store.allRows('eventTx')).find((claim) => claim.txId === id && claim.deleted === 0) as unknown as Record<string, unknown>;
+    };
+    expect(await claimIn('tx-yen', 'JPY')).toMatchObject({ currency: 'JPY', txAbsCents: 1234, minorUnits: 0 });
+    expect(await claimIn('tx-dinar', 'KWD')).toMatchObject({ currency: 'KWD', txAbsCents: 1234, minorUnits: 3 });
+    expect(await claimIn('tx-euro', 'EUR')).not.toHaveProperty('minorUnits');
+  });
+
   it('one device holding both spaces follows on its own, with no network and no queue', async () => {
     const d = await device([HOME, FAMILY]);
     const offline = new Repo(d.store, new HlcClock('offline', undefined, () => time.now), { trackOutbox: false });
