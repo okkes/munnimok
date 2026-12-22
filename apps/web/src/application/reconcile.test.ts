@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
@@ -61,6 +61,20 @@ describe('applyReconcile (linked is the truth)', () => {
     expect((await store.get('transaction', 'I3'))?.deleted).toBe(0);
     const salary = await store.get('txMeta', txMetaId(SPACE, 'L3'));
     expect(salary?.reimbursements).toEqual([{ txId: 'I2', amountCents: 500 }, { txId: 'L2', amountCents: 100 }]);
+  });
+
+  it('a write that fails half-way leaves the rows, their work and the queue as they were', async () => {
+    const { store } = await seeded();
+    const repo = new Repo(store, new HlcClock('rec-queued'), { trackOutbox: true });
+    const plan = (await buildReconcilePlan(store, 'acct-1'))!;
+    const failing = vi.spyOn(Repo.prototype, 'remove').mockRejectedValue(new Error('storage full'));
+    await expect(applyReconcile(store, repo, SPACE, plan, new Set())).rejects.toThrow('storage full');
+    failing.mockRestore();
+    expect(await store.get('txMeta', txMetaId(SPACE, 'L2'))).toBeUndefined();
+    expect((await store.get('receiptLink', 'rcpt-1'))?.txId).toBe('I1');
+    expect((await store.get('transaction', 'I1'))?.deleted).toBe(0);
+    expect((await store.get('txMeta', txMetaId(SPACE, 'L3')))?.reimbursements).toEqual([{ txId: 'I2', amountCents: 500 }, { txId: 'I1', amountCents: 100 }]);
+    expect(await store.outboxAll()).toEqual([]);
   });
 
   it('an ignored match still falls as a duplicate, but keeps its edits to itself', async () => {

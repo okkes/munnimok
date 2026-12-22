@@ -165,10 +165,23 @@ export interface ReconcileResult {
 const writableSpaceIds = async (store: StorageBackend, repo: Repo): Promise<string[]> =>
   (await store.allRows('space')).filter((s) => s.deleted === 0 && repo.canWrite(s.id)).map((s) => s.id);
 
+/** the reconcile's every write as one set: it lands whole, or a stop part-way leaves the rows as they were */
 export async function applyReconcile(
   store: StorageBackend,
   repo: Repo,
   activeSpaceId: string,
+  plan: ReconcilePlan,
+  ignoredImportedIds: ReadonlySet<string>,
+  onProgress?: (done: number, total: number) => void,
+): Promise<ReconcileResult> {
+  const result = await repo.atomic((tx) => reconcileWithin(tx.store, tx, plan, ignoredImportedIds, onProgress));
+  void logActivity(store, repo, activeSpaceId, 'reconcile', `${result.migrated}/${result.removed}`);
+  return result;
+}
+
+async function reconcileWithin(
+  store: StorageBackend,
+  repo: Repo,
   plan: ReconcilePlan,
   ignoredImportedIds: ReadonlySet<string>,
   onProgress?: (done: number, total: number) => void,
@@ -202,7 +215,5 @@ export async function applyReconcile(
     await repo.remove('transaction', row.spaceId, row.id);
     step();
   }
-
-  void logActivity(store, repo, activeSpaceId, 'reconcile', `${migrated}/${toDelete.length}`);
   return { migrated, removed: toDelete.length, guarded: plan.guarded.length + worked.size };
 }
