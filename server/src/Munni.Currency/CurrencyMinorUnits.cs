@@ -59,7 +59,7 @@ public static class CurrencyMinorUnits
     private static (BigInteger Units, int Scale) Unscaled(decimal positive)
     {
         Span<int> bits = stackalloc int[4];
-        decimal.GetBits(positive, bits);
+        _ = decimal.GetBits(positive, bits);
         var units = new BigInteger((uint)bits[0]) | (new BigInteger((uint)bits[1]) << 32) | (new BigInteger((uint)bits[2]) << 64);
         return (units, positive.Scale);
     }
