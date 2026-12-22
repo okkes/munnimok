@@ -82,7 +82,7 @@ describe('your entry and the bank’s transaction read as one', () => {
     expect(await metaOf('b1')).toMatchObject({ catId: 'restaurants', needsReview: 0 });
     await repo.upsert('txMeta', SPACE, txMetaId(SPACE, 'b1'), { catId: 'coffee', notes: 'on the way' } as never);
 
-    await unlinkEntry(store, repo, SPACE, await rowOf('e1'), await bankRef('b1'));
+    await unlinkEntry(repo, SPACE, await rowOf('e1'), await bankRef('b1'));
     const [bank, mine] = await viewed();
     expect(bank).toMatchObject({ id: 'b1', catId: 'groceries', needsReview: 0 });
     expect(bank.notes ?? null).toBeNull();
@@ -100,7 +100,7 @@ describe('your entry and the bank’s transaction read as one', () => {
     await linkEntry(store, repo, SPACE, await rowOf('e1'), await bankRef('b1'), false);
     expect((await metaOf('b1'))?.cats).toEqual([{ catId: 'restaurants', amountCents: 1200 }, { catId: 'coffee', amountCents: 300 }]);
 
-    await unlinkEntry(store, repo, SPACE, await rowOf('e1'), await bankRef('b1'));
+    await unlinkEntry(repo, SPACE, await rowOf('e1'), await bankRef('b1'));
     expect(await rowOf('e1')).toMatchObject({ amountCents: -1000, cats: [{ catId: 'restaurants', amountCents: 800 }, { catId: 'coffee', amountCents: 200 }] });
   });
 
@@ -116,7 +116,7 @@ describe('your entry and the bank’s transaction read as one', () => {
     expect(await walletLegs()).toEqual([mirrorTxId('b1')]);
     expect(await metaOf('b1')).toMatchObject({ linkedAccountId: 'wallet' });
 
-    await unlinkEntry(store, repo, SPACE, await rowOf('e1'), await bankRef('b1'));
+    await unlinkEntry(repo, SPACE, await rowOf('e1'), await bankRef('b1'));
     expect(await walletLegs()).toEqual([mirrorTxId('e1')]);
     expect((await rowOf('e1')).linkedAccountId).toBe('wallet');
   });

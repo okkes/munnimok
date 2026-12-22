@@ -52,7 +52,7 @@ export function EntryReviewRow({ tx }: Readonly<{ tx: SpaceTx }>) {
       const entry = await store.get('transaction', linked.id);
       if (!entry?.bankTxId) return;
       const raw = await store.get('transaction', entry.bankTxId);
-      await unlinkEntry(store, repo, spaceId, entry, raw ? { raw, feedSpaceId: raw.spaceId === spaceId ? undefined : raw.spaceId } : undefined);
+      await unlinkEntry(repo, spaceId, entry, raw ? { raw, feedSpaceId: raw.spaceId === spaceId ? undefined : raw.spaceId } : undefined);
       void logActivity(store, repo, spaceId, 'entryUnlink', linked.title);
     } finally {
       setBusy(false);
@@ -116,7 +116,7 @@ export function EntryLinkSection({ tx, account, readOnly }: Readonly<{ tx: Space
     run(async () => {
       const entry = await storedEntry();
       if (!entry?.bankTxId) return;
-      await unlinkEntry(store, repo, spaceId, entry, await bankRefOf(entry.bankTxId));
+      await unlinkEntry(repo, spaceId, entry, await bankRefOf(entry.bankTxId));
       void logActivity(store, repo, spaceId, 'entryUnlink', tx.entry?.title ?? entry.merchant);
     });
 
@@ -126,7 +126,7 @@ export function EntryLinkSection({ tx, account, readOnly }: Readonly<{ tx: Space
       if (!entry) return;
       setPicking(false);
       // picking another first hands the story back, so it moves on to the new row whole
-      if (entry.bankTxId) await unlinkEntry(store, repo, spaceId, entry, await bankRefOf(entry.bankTxId));
+      if (entry.bankTxId) await unlinkEntry(repo, spaceId, entry, await bankRefOf(entry.bankTxId));
       const fresh = (await store.get('transaction', entry.id)) ?? entry;
       await linkEntry(store, repo, spaceId, fresh, target, false);
       void logActivity(store, repo, spaceId, 'entryLink', entry.titleOverride || entry.merchant);

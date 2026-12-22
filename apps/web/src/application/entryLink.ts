@@ -40,12 +40,12 @@ export async function linkEntry(store: StorageBackend, repo: Repo, spaceId: stri
 }
 
 // the story goes back to the entry as it stands, the bank's row to its pre-link state; the pair is never remade without asking
-export async function unlinkEntry(store: StorageBackend, repo: Repo, spaceId: string, entry: TransactionRow, bank: BankRowRef | undefined): Promise<void> {
+export async function unlinkEntry(repo: Repo, spaceId: string, entry: TransactionRow, bank: BankRowRef | undefined): Promise<void> {
   const bankId = entry.bankTxId;
   if (!bankId) return;
   if (bank) {
     const before: StoryState = { ...entry.bankBefore, needsReview: entry.bankBefore?.needsReview ?? 1 };
-    await uncarry(store, repo, { spaceId, fromId: entry.id, toId: bank.raw.id, before, wrote: [...STORY_KEYS, 'needsReview'] });
+    await uncarry(repo.store, repo, { spaceId, fromId: entry.id, toId: bank.raw.id, before, wrote: [...STORY_KEYS, 'needsReview'] });
   }
   await repo.upsert('transaction', spaceId, entry.id, {
     bankTxId: null,
@@ -124,7 +124,7 @@ async function freedFromGoneRow({ store, repo, spaceId, now }: SpaceAt, entry: T
   const gone = await store.get('transaction', bankId);
   if (gone?.pending === 1 && now - tombstoneMs(gone) <= GIVE_UP_MS) return false;
   const feedSpaceId = gone && gone.spaceId !== spaceId ? gone.spaceId : undefined;
-  await unlinkEntry(store, repo, spaceId, entry, gone ? { raw: gone, feedSpaceId } : undefined);
+  await unlinkEntry(repo, spaceId, entry, gone ? { raw: gone, feedSpaceId } : undefined);
   return true;
 }
 
