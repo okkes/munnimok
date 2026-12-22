@@ -1,40 +1,11 @@
 import type { SqlExecutor } from './sqlDocuments';
+import { ENTITY_NAMES } from './types';
 import type { EntityName } from './types';
 
 // one document table per entity (id, spaceId, json) mirrors Dexie's row model, which makes parity testable
 
-export const ENTITIES: readonly EntityName[] = [
-  'space',
-  'account',
-  'category',
-  'transaction',
-  'txMeta',
-  'accountLink',
-  'recurring',
-  'recurringDismiss',
-  'budget',
-  'event',
-  'goal',
-  'goalContribution',
-  'receipt',
-  'receiptLink',
-  'receiptFile',
-  'storeConn',
-  'storeConnLink',
-  'holding',
-  'lot',
-  'insightDismiss',
-  'plan',
-  'planSubject',
-  'activity',
-  // #296: forgotten here while Dexie had it: on native, user login crashed (`unknown entity: txSeen`)
-  'txSeen',
-  'eventInfo',
-  'eventSpace',
-  'eventTx',
-  'eventFile',
-  'eventSplit',
-];
+// shared with Dexie and sync: an entity left out here has no table on native
+export const ENTITIES: readonly EntityName[] = ENTITY_NAMES;
 
 const ENTITY_SET: ReadonlySet<EntityName> = new Set(ENTITIES);
 
