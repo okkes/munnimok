@@ -132,9 +132,10 @@ export function SpaceInvitesBanner() {
   useServerRefresh(reload);
 
   const respond = async (invite: InviteDto, action: 'accept' | 'decline') => {
-    await apiFetch(`/spaces/invites/${invite.id}/${action}`, { method: 'POST' });
+    const res = await apiFetch(`/spaces/invites/${invite.id}/${action}`, { method: 'POST' }).catch(() => null);
     await reload();
-    if (action === 'accept') {
+    // an invitation that ran out or a lost answer joined nothing: there is no space to stamp
+    if (action === 'accept' && res?.ok) {
       // the joiner's copy must carry the shared fact too; the inviter counts as owner for a missing creator line (#277)
       await stampJoinedSharedSpace(
         store,
@@ -357,14 +358,19 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
   const kick = async (userId: string) => {
     const name = members.find((m) => m.userId === userId)?.displayName ?? short(userId);
     // the space's name rides along for the victim's push text (#172)
-    await apiFetch(`/spaces/${spaceId}/members/${userId}?spaceName=${encodeURIComponent(spaceName)}`, { method: 'DELETE' });
-    void logActivity(store, repo, spaceId, 'memberRemove', name);
+    const res = await apiFetch(`/spaces/${spaceId}/members/${userId}?spaceName=${encodeURIComponent(spaceName)}`, { method: 'DELETE' }).catch(
+      () => null,
+    );
+    // the history holds what happened: a removal the server refused or never got leaves the member in the list
+    if (res?.ok) void logActivity(store, repo, spaceId, 'memberRemove', name);
     setKickTarget(null);
     await reload();
   };
   const changeRole = async (userId: string, role: SpaceRole) => {
-    await apiFetch(`/spaces/${spaceId}/members/${userId}/role`, { method: 'PUT', body: JSON.stringify({ role, spaceName }) });
-    void logActivity(store, repo, spaceId, 'memberRole', members.find((m) => m.userId === userId)?.displayName ?? short(userId));
+    const res = await apiFetch(`/spaces/${spaceId}/members/${userId}/role`, { method: 'PUT', body: JSON.stringify({ role, spaceName }) }).catch(
+      () => null,
+    );
+    if (res?.ok) void logActivity(store, repo, spaceId, 'memberRole', members.find((m) => m.userId === userId)?.displayName ?? short(userId));
     await reload();
   };
   const leave = async () => {
