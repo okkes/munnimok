@@ -105,6 +105,7 @@ function RecurringCard({ graphId, recs, header, linkedByRec, today, floor, curre
             floor={floor}
             money={fmt}
             scale={(cents) => compactMoney(cents, currency, lang)}
+            currency={currency}
             tid={tid}
             txRoute="/transactions/$txId"
           />

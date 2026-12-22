@@ -339,6 +339,7 @@ export function RecurringScreen() {
               floor={space?.historyStartDate}
               money={money}
               scale={(cents) => compactMoney(cents, currency, lang)}
+              currency={currency}
             />
           </div>
         )}

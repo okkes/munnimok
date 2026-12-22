@@ -7,6 +7,7 @@ import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactio
 import { useCashOutSet, useGoals } from '@/application/goals';
 import type { SpacePeriodType } from '@/db/types';
 import { useQuery } from '@/db/useQuery';
+import { majorValue, minorOfMajor } from '@/domain/currency';
 import { goalCashOutsIn } from '@/domain/goals';
 import { OVERVIEW_KINDS, overviewSummarySeries } from '@/domain/overview';
 import type { OverviewKind } from '@/domain/overview';
@@ -191,6 +192,7 @@ export function PeriodsScreen() {
               labels={labels}
               money={SENSITIVE_KINDS.has(kind) ? privateMoney : money}
               scale={SENSITIVE_KINDS.has(kind) ? privateCompact : compact}
+              currency={currency}
               // a percentage beside a hidden amount gives half of it away
               withPct={!(hideSensitive && SENSITIVE_KINDS.has(kind))}
               onSelect={select}
@@ -211,6 +213,7 @@ function MetricCard({
   labels,
   money,
   scale,
+  currency,
   withPct,
   onSelect,
   onOpen,
@@ -223,6 +226,7 @@ function MetricCard({
   labels: string[];
   money: (cents: number) => string;
   scale: (cents: number) => string;
+  currency: string;
   withPct: boolean;
   onSelect: (index: number) => void;
   onOpen: () => void;
@@ -234,10 +238,10 @@ function MetricCard({
   const color = TILE_META[kind].color;
   const series = useMemo(
     () => [
-      { values: values.map((c, i) => (i < last ? c / 100 : null)), color },
-      { values: values.map((c, i) => (i >= last - 1 ? c / 100 : null)), color, dashed: true, skipDotAt: last - 1 },
+      { values: values.map((c, i) => (i < last ? majorValue(c, currency) : null)), color },
+      { values: values.map((c, i) => (i >= last - 1 ? majorValue(c, currency) : null)), color, dashed: true, skipDotAt: last - 1 },
     ],
-    [values, last, color],
+    [values, last, color, currency],
   );
   const selected = index === last ? { seriesIndex: 1, pointIndex: last } : { seriesIndex: 0, pointIndex: index };
   const value = values[index] ?? 0;
@@ -282,7 +286,7 @@ function MetricCard({
           testId={`periods-chart-${kind}`}
           onPointClick={(_series, point) => onSelect(point)}
           selected={selected}
-          scale={(value) => scale(Math.round(value * 100))}
+          scale={(value) => scale(minorOfMajor(value, currency))}
         />
       </div>
     </section>

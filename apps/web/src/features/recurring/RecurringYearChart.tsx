@@ -4,6 +4,7 @@ import { LOCALES, useLang } from '@/i18n';
 import { useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import type { RecurringRow } from '@/db/types';
+import { majorValue, minorOfMajor } from '@/domain/currency';
 import { computeRange, monthlyRecurringSeries } from '@/domain/recurring';
 import { Button } from '@/ui/Button';
 import { MultiLine } from '@/ui/charts/MultiLine';
@@ -51,6 +52,7 @@ export function RecurringYearChart({
   floor,
   money,
   scale,
+  currency,
   tid = (base) => base,
   txRoute = '/recurring/tx/$txId',
 }: Readonly<{
@@ -63,6 +65,8 @@ export function RecurringYearChart({
   money: (cents: number) => string;
   /** #500: the chart's scale, in the short form its gutter has room for */
   scale: (cents: number) => string;
+  /** the currency of every amount the chart draws */
+  currency: string;
   tid?: (base: string) => string;
   /** where a payment opens: under the Recurring tree (its list stays beside it on desktop) or as a plain transaction */
   txRoute?: '/recurring/tx/$txId' | '/transactions/$txId';
@@ -86,20 +90,20 @@ export function RecurringYearChart({
     () => [
       {
         values: monthly.expected.map((c, i) => {
-          if (nowIndex === undefined) return c / 100;
+          if (nowIndex === undefined) return majorValue(c, currency);
           if (i < nowIndex) return null;
-          return (i === nowIndex ? monthly.paid[i] : c) / 100;
+          return majorValue(i === nowIndex ? monthly.paid[i] : c, currency);
         }),
         color: 'var(--m-ink-4)',
         dashed: true,
         skipDotAt: nowIndex,
       },
       {
-        values: monthly.paid.map((c, i) => (nowIndex === undefined || i > nowIndex ? null : c / 100)),
+        values: monthly.paid.map((c, i) => (nowIndex === undefined || i > nowIndex ? null : majorValue(c, currency))),
         color: 'var(--m-accent)',
       },
     ],
-    [monthly, nowIndex],
+    [monthly, nowIndex, currency],
   );
   const toggle = (seriesIndex: number, pointIndex: number) =>
     setSelected((prev) => (prev?.seriesIndex === seriesIndex && prev?.pointIndex === pointIndex ? null : { seriesIndex, pointIndex }));
@@ -134,7 +138,7 @@ export function RecurringYearChart({
         markerIndex={markerIndex}
         onPointClick={toggle}
         selected={selected}
-        scale={(value) => scale(Math.round(value * 100))}
+        scale={(value) => scale(minorOfMajor(value, currency))}
       />
       {selected !== null && selectedCents !== null && (
         <div className="mt-2 flex items-center justify-between gap-2" data-testid={tid('recurring-chart-value')}>
