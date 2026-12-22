@@ -4,6 +4,7 @@ import { config } from '@/app/config';
 import { isNativeApp } from '@/lib/platform';
 import { nativeSignedOutUri } from '@/features/auth/nativeAuth';
 import { LOCALES, useLang } from '@/i18n';
+import type { TFunc } from '@/i18n';
 import { destroyIdentityData, useData } from '@/app/data';
 import { logActivity } from '@/application/activity';
 import { applyHistoryMove, historyMoveImpact } from '@/application/historyStart';
@@ -33,6 +34,22 @@ import { SpaceNotificationsCard } from './SpaceNotificationsCard';
 import { SYNC_STATUS_KEYS } from './syncStatusKeys';
 import { disablePush } from '@/lib/push';
 
+interface SyncFacts {
+  lastSyncLabel: string;
+  offlineReason: ReturnType<typeof useOfflineReason>;
+  pending: number;
+  refused: number;
+}
+
+// exactly two lines always: a row that grew and shrank made the settings list jump
+function syncSubLine(t: TFunc, { lastSyncLabel, offlineReason, pending, refused }: SyncFacts): { text: string; id: string } {
+  // a refused change needs the person; what merely waits goes out by itself
+  if (refused > 0) return { text: t('sync.refusedShort', { n: refused }), id: 'settings-sync-refused' };
+  if (pending > 0) return { text: t(offlineReason ? 'sync.pendingOffline' : 'sync.pendingOnline', { n: pending }), id: 'settings-sync-pending' };
+  if (offlineReason) return { text: t(OFFLINE_REASON_KEYS[offlineReason]), id: 'settings-sync-reason' };
+  return { text: `${t('sync.lastSync')}: ${lastSyncLabel}`, id: 'settings-sync-last' };
+}
+
 function SyncStatusRow({ onOpen }: Readonly<{ onOpen: () => void }>) {
   const { t, lang } = useLang();
   const { store, engine } = useData();
@@ -48,21 +65,10 @@ function SyncStatusRow({ onOpen }: Readonly<{ onOpen: () => void }>) {
     return <Row testId="settings-sync-row" icon="cellphone" title={t('sync.status')} sub={t('sync.localOnlyShort')} onClick={onOpen} />;
   }
   const healthy = (status === 'idle' || status === 'syncing') && refused === 0;
-  // exactly two lines always: a row that grew and shrank made the settings list jump
   const lastSyncLabel = lastSync
     ? new Date(lastSync).toLocaleString(LOCALES[lang], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
     : t('sync.never');
-  let subLine = offlineReason ? t(OFFLINE_REASON_KEYS[offlineReason]) : `${t('sync.lastSync')}: ${lastSyncLabel}`;
-  let subId = offlineReason ? 'settings-sync-reason' : 'settings-sync-last';
-  if (pending > 0) {
-    subLine = t(offlineReason ? 'sync.pendingOffline' : 'sync.pendingOnline', { n: pending });
-    subId = 'settings-sync-pending';
-  }
-  // a refused change needs the person; what merely waits goes out by itself
-  if (refused > 0) {
-    subLine = t('sync.refusedShort', { n: refused });
-    subId = 'settings-sync-refused';
-  }
+  const { text: subLine, id: subId } = syncSubLine(t, { lastSyncLabel, offlineReason, pending, refused });
   return (
     <button
       type="button"
