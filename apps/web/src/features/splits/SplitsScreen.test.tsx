@@ -384,6 +384,40 @@ describe('Splits', () => {
     check.close();
   }, 20_000);
 
+  it('a save tried again after an answer that never came is the same payment and the same expense: one id per draft', async () => {
+    const { api } = server();
+    const bodies: { id: string }[] = [];
+    const lostOnce = (body: unknown) => {
+      bodies.push(body as { id: string });
+      return bodies.length % 2 === 1 ? new Response('{}', { status: 503 }) : { id: (body as { id: string }).id };
+    };
+    renderAppAsUser(`/splits/${ID}`, { api: { ...api, [`POST /splits/${ID}/entries`]: lostOnce } });
+    fireEvent.click(await screen.findByTestId('split-settle'));
+    await screen.findByTestId('split-payment-sheet');
+    fireEvent.click(screen.getByTestId('split-payment-save'));
+    await waitFor(() => expect(bodies.length).toBeGreaterThan(0));
+    await waitFor(() => expect((screen.getByTestId('split-payment-save') as HTMLButtonElement).disabled).toBe(false));
+    const first = bodies.length;
+    fireEvent.click(screen.getByTestId('split-payment-save'));
+    await waitFor(() => expect(bodies.length).toBeGreaterThan(first));
+    expect(new Set(bodies.map((b) => b.id)).size).toBe(1);
+
+    cleanup();
+    bodies.length = 0;
+    renderAppAsUser(`/splits/${ID}`, { api: { ...api, [`POST /splits/${ID}/entries`]: lostOnce } });
+    fireEvent.click(await screen.findByTestId('split-add-entry'));
+    fireEvent.click(await screen.findByTestId('split-add-manual'));
+    await screen.findByTestId('splitentry-form');
+    type('split-entry-desc', 'Taxi');
+    type('split-entry-amount', '24,00');
+    fireEvent.click(screen.getByTestId('split-entry-save'));
+    await screen.findByTestId('splitentry-failed');
+    const before = bodies.length;
+    fireEvent.click(screen.getByTestId('split-entry-save'));
+    await waitFor(() => expect(bodies.length).toBeGreaterThan(before));
+    expect(new Set(bodies.map((b) => b.id)).size).toBe(1);
+  }, 20_000);
+
   it('a payment between two members is recorded from what settling would ask, or from scratch', async () => {
     const { api, sent } = server();
     renderAppAsUser(`/splits/${ID}`, { api });

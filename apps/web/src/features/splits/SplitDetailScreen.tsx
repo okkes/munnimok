@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { v7 as uuidv7 } from 'uuid';
 import { LOCALES, useLang } from '@/i18n';
@@ -237,8 +237,11 @@ function PaymentSheet({
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('');
   const [busy, setBusy] = useState(false);
+  // one id per sheet: the server knows a payment by it, so a save tried again after a lost answer is the same payment
+  const newId = useRef(uuidv7());
   useEffect(() => {
     if (!start) return;
+    newId.current = uuidv7();
     setFrom(start.fromUserId);
     setTo(start.toUserId);
     setAmount(start.amountCents > 0 ? centsToInput(start.amountCents) : '');
@@ -247,7 +250,7 @@ function PaymentSheet({
   const save = async () => {
     setBusy(true);
     const saved = await api.addEntry(detail.split.id, {
-      id: uuidv7(),
+      id: newId.current,
       kind: 'settlement',
       paidByUserId: from,
       description: 'settlement',

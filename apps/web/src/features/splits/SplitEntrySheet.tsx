@@ -305,9 +305,12 @@ export function SplitEntrySheet({
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // one id per draft: the server knows an entry by it, so a save tried again after a lost answer is the same entry
+  const newId = useRef(uuidv7());
 
   useEffect(() => {
     if (!open) return;
+    newId.current = uuidv7();
     setDraft(startDraft(entry, seed, members, currency));
     setAttempted(false);
     setFailed(false);
@@ -337,7 +340,7 @@ export function SplitEntrySheet({
     setBusy(true);
     setFailed(false);
     const body: SplitEntryDraft = {
-      id: entry?.id ?? uuidv7(),
+      id: entry?.id ?? newId.current,
       kind: 'expense',
       paidByUserId: draft.paidBy,
       description: draft.description.trim(),
