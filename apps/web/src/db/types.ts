@@ -71,7 +71,13 @@ export type AccountType = 'checking' | 'savings' | 'cash' | 'brokerage' | 'credi
 /** 'connector' = fetched through the connector platform (#367, #414), open banking included; `provider` names the party */
 export type AccountSource = 'manual' | 'camt053' | 'connector';
 
-export interface AccountRow extends SyncEnvelope {
+/** A row whose amounts are in a currency without two decimals says the decimals they are stored in: without the mark
+ *  such a row still holds hundredths and the start pass rescales it once. Nothing reads it to show or count an amount */
+export interface MinorUnitMark {
+  minorUnits?: number;
+}
+
+export interface AccountRow extends SyncEnvelope, MinorUnitMark {
   id: string;
   spaceId: string;
   /** #536: what the party that feeds the account calls it (a savings account, a card, a loan), stamped by the server on
@@ -249,7 +255,7 @@ export interface TxReimbursement {
   creditPartId?: string;
 }
 
-export interface TransactionRow extends SyncEnvelope {
+export interface TransactionRow extends SyncEnvelope, MinorUnitMark {
   id: string;
   spaceId: string;
   accountId: string;
@@ -348,7 +354,7 @@ export type TxView = TransactionRow & { txType: TxType };
 
 // per-space transformation overlay for one raw transaction (raw bank data lives once in the feed space);
 // id uuidv5("meta:" + spaceId + ":" + txId), so concurrent creation by two members converges via LWW
-export interface TxMetaRow extends SyncEnvelope {
+export interface TxMetaRow extends SyncEnvelope, MinorUnitMark {
   id: string;
   /** the viewing space that owns these opinions */
   spaceId: string;
@@ -507,12 +513,13 @@ export interface EventSpaceRow extends SyncEnvelope {
 }
 
 /** a space's claim of one unit of a payment in a shared event; `card` is what the other spaces' members see */
-export interface EventTxRow extends SyncEnvelope {
+export interface EventTxRow extends SyncEnvelope, MinorUnitMark {
   id: string;
   spaceId: string;
   eventId: string;
   txId: string;
-  /** absolute cents "#" index among the payment's units of that amount */
+  /** the unit's amount in hundredths of the major unit, whatever its currency's decimals, "#" its index among the
+   *  payment's units of that amount */
   key: string;
   claimSpaceId: string;
   /** the feed of a bank payment, else the space of the row */
@@ -681,7 +688,7 @@ export interface ReceiptPayment {
 // #648: a receipt lives ONCE — a fetched one in its connection's feed, a scan in its owner's scans feed, a photo taken
 // on a payment in that payment's space. A space that includes a feed reads it; what the space decides about a receipt
 // (which payment, which lines) is its `receiptLink`. Only the receipt's owner writes it
-export interface ReceiptRow extends SyncEnvelope {
+export interface ReceiptRow extends SyncEnvelope, MinorUnitMark {
   id: string;
   /** the feed it lives in, or the space that made it */
   spaceId: string;
@@ -833,7 +840,7 @@ export interface StoreConnLinkRow extends SyncEnvelope {
 
 // #648: what a space decided about a receipt (txMeta analogue) — which payment it proves, which lines were picked. It
 // names the receipt and holds nothing of it: the receipt is read where it lives, and is gone from the space with it
-export interface ReceiptLinkRow extends SyncEnvelope {
+export interface ReceiptLinkRow extends SyncEnvelope, MinorUnitMark {
   id: string; // receiptLinkId(spaceId, receiptId)
   spaceId: string;
   receiptId: string;
@@ -865,7 +872,7 @@ export interface LinkedReceipt
 export type AssetClass = 'stock' | 'etf' | 'crypto' | 'cash' | 'other';
 export type PriceSource = 'yahoo' | 'coingecko' | 'manual';
 
-export interface HoldingRow extends SyncEnvelope {
+export interface HoldingRow extends SyncEnvelope, MinorUnitMark {
   id: string;
   spaceId: string;
   accountId?: string;
@@ -881,7 +888,7 @@ export interface HoldingRow extends SyncEnvelope {
   archived?: 0 | 1;
 }
 
-export interface LotRow extends SyncEnvelope {
+export interface LotRow extends SyncEnvelope, MinorUnitMark {
   id: string;
   spaceId: string;
   holdingId: string;
