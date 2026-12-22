@@ -546,20 +546,22 @@ export async function writeTxTransform(repo: Repo, tx: TransformTx, given: TxTra
     plan && !Object.hasOwn(fields, 'transferPeerId') ? { ...fields, ...(plan.sourceFields as TxTransformFields) } : fields;
   if (partPlan) write = { ...write, splits: partPlan.splits };
 
-  if (!tx.feedSpaceId) {
-    await repo.upsert('transaction', tx.spaceId, tx.id, write);
-  } else {
-    const metaId = txMetaId(tx.spaceId, tx.id);
-    // only a first write brings the caller's review flag along: a row read before a review would put it back in review
-    const live = (await repo.store.get('txMeta', metaId))?.deleted === 0;
-    await repo.upsert('txMeta', tx.spaceId, metaId, {
-      txId: tx.id,
-      ...(live ? {} : { needsReview: tx.needsReview }),
-      ...write,
-    });
-  }
-
-  if (plan) await plan.execute(repo).catch(() => undefined);
-  for (const p of partPlan?.plans ?? []) await p.execute(repo).catch(() => undefined);
+  // the link and the leg it mints stand or fall together: a payment never names a leg that is not there
+  await repo.together(async (set) => {
+    if (!tx.feedSpaceId) {
+      await set.upsert('transaction', tx.spaceId, tx.id, write);
+    } else {
+      const metaId = txMetaId(tx.spaceId, tx.id);
+      // only a first write brings the caller's review flag along: a row read before a review would put it back in review
+      const live = (await set.store.get('txMeta', metaId))?.deleted === 0;
+      await set.upsert('txMeta', tx.spaceId, metaId, {
+        txId: tx.id,
+        ...(live ? {} : { needsReview: tx.needsReview }),
+        ...write,
+      });
+    }
+    if (plan) await plan.execute(set);
+    for (const p of partPlan?.plans ?? []) await p.execute(set);
+  });
 }
 

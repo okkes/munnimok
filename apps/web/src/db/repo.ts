@@ -24,6 +24,8 @@ export interface RepoOptions {
   skipReadOnly?: boolean;
   /** the derived view: stamps and op ids come from what a write replaces, not from the clock */
   derive?: boolean;
+  /** the Repo `atomic` hands its callback: its writes already stand or fall with the set */
+  inSet?: boolean;
 }
 
 
@@ -132,11 +134,17 @@ export class Repo {
     const written = new Set<EntityName>();
     let result!: T;
     await this.store.transact([...ENTITY_NAMES, 'outbox', 'meta'], async (store) => {
-      const inner = new Repo(store, this.clock, { ...this.options, onWrite: (entities) => entities.forEach((entity) => written.add(entity)) });
+      const inner = new Repo(store, this.clock, { ...this.options, inSet: true, onWrite: (entities) => entities.forEach((entity) => written.add(entity)) });
       result = await fn(inner);
     });
     if (written.size > 0) this.options.onWrite?.([...written]);
     return result;
+  }
+
+  /** `atomic`, or, on the Repo an `atomic` set handed out, the set already open: a step that must stand or fall whole
+   *  joins the set its caller runs in rather than opening one inside it */
+  together<T>(fn: (tx: Repo) => Promise<T>): Promise<T> {
+    return this.options.inSet ? fn(this) : this.atomic(fn);
   }
 
   async upsert<E extends EntityName>(

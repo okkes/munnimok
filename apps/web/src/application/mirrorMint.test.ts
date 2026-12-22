@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MunniDB } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
@@ -290,6 +290,21 @@ describe('a hand-kept account reads the legs its links mint', () => {
     const { store, repo } = await device('c');
     await link(repo, 'old1');
     expect((await store.get('transaction', mirrorTxId('old1')))?.deleted).toBe(0);
+    expect(await potOn(store)).toBe(50_000);
+  });
+
+  it('a link whose leg cannot be stored is not stored either: the payment never names a leg that is not there', async () => {
+    const { store, repo } = await device('d');
+    const upsert = Repo.prototype.upsert;
+    const refused = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<Repo['upsert']>) {
+      if (args[0] === 'transaction' && args[2] === mirrorTxId('p1')) return Promise.reject(new Error('storage full'));
+      return upsert.apply(this, args);
+    } as Repo['upsert']);
+    await expect(link(repo, 'p1')).rejects.toThrow('storage full');
+    refused.mockRestore();
+    const payment = await store.get('transaction', 'p1');
+    expect(payment?.linkedAccountId ?? null).toBeNull();
+    expect(payment?.transferPeerId ?? null).toBeNull();
     expect(await potOn(store)).toBe(50_000);
   });
 });
