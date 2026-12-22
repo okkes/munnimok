@@ -26,6 +26,7 @@ import { applyHistoryMove } from '@/application/historyStart';
 import { catName, catParts, useCategories } from '@/features/categories/useCategories';
 import { localToday, useRecurrings } from '@/application/recurring';
 import { centsToInput, fmtCents, parseCents } from '@/lib/money';
+import { reportError } from '@/lib/report';
 import { loanOwedOf, wouldOverpayCents } from '@/application/loanBalance';
 import { moveStoredBalance } from '@/application/storedBalance';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
@@ -85,8 +86,8 @@ function manualBalanceDeltas(
   return out;
 }
 
-function applyManualBalanceDeltas(store: StorageBackend, repo: Repo, entries: ReturnType<typeof manualBalanceDeltas>): void {
-  for (const { account, delta } of entries) void moveStoredBalance(store, repo, account.id, delta).catch(() => undefined);
+async function applyManualBalanceDeltas(store: StorageBackend, repo: Repo, entries: ReturnType<typeof manualBalanceDeltas>): Promise<void> {
+  for (const { account, delta } of entries) await moveStoredBalance(store, repo, account.id, delta);
 }
 
 function CounterAdjustRows({
@@ -932,10 +933,9 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     const rowId = tx?.id ?? repo.newId();
     // Q8: a stamped row naming a counterparty is a movement: the category is forced from the special account's own side
     const forcedCat = ownStamp && (linkedAccountId || catId === UNCATEGORIZED_ID) ? stampMovementSub(ownStamp, signed) : undefined;
-    applyManualBalanceDeltas(store, repo, manualBalanceDeltas(accounts, tx, effectiveAccount, signed));
+    const balanceDeltas = manualBalanceDeltas(accounts, tx, effectiveAccount, signed);
     const prevLinked = tx?.linkedAccountId ?? undefined;
     const nextLinked = (adjustment ? null : linkedAccountId) ?? undefined; // mirrors manualTxFields' write
-    void logActivity(store, repo, spaceId, tx ? 'txEdit' : 'txAdd', merchant.trim());
     // the form writes the raw row, not through writeTxTransform, so the mirror-mint lifecycle must ride here too
     void (async () => {
       const fields = manualTxFields({
@@ -954,6 +954,9 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
         ...(extended ? { story: { notes, eventId: adjustment ? null : eventId } } : {}),
       });
       await repo.upsert('transaction', spaceId, rowId, { ...fields, ...entryFieldsFor(onBank, tx, canCount && countIn, bank?.apart) });
+      // after the row: an entry that could not be written moves no balance and is not told in the history
+      await applyManualBalanceDeltas(store, repo, balanceDeltas);
+      void logActivity(store, repo, spaceId, tx ? 'txEdit' : 'txAdd', merchant.trim());
       // the parts of an entry taken apart add up to it: a corrected amount is shared out over them as they stood
       const resized = resizeSplits(tx?.splits, Math.abs(signed));
       if (resized) await writeTxTransform(repo, { id: rowId, spaceId, feedSpaceId: undefined, needsReview: 0 }, { splits: resized });
@@ -983,8 +986,9 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
         }
         await plan.execute(repo);
       }
-    })().catch(() => {
+    })().catch((err: unknown) => {
       saving.current = false;
+      reportError('tx-save', err);
     });
     onSaved(rowId);
   };

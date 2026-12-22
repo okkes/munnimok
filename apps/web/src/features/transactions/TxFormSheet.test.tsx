@@ -319,6 +319,37 @@ describe('TxFormSheet (demo identity)', () => {
     await waitFor(() => expect(document.querySelector('[data-testid^="chooser-manual"]')).toBeTruthy(), { timeout: 5000 });
   }, 15_000);
 
+  it('an entry that could not be written moves no balance and is not logged', async () => {
+    await openForm();
+    const [{ MunniDB }, { Repo }] = await Promise.all([import('@/db/schema'), import('@/db/repo')]);
+    const db = new MunniDB('munni_demo');
+    const before = (await db.accounts.get('demo_main'))!.balanceCents;
+    const logged = await db.activities.count();
+    const write = Repo.prototype.upsert;
+    let refused = 0;
+    const spy = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: InstanceType<typeof Repo>, ...args: Parameters<typeof write>) {
+      if (args[0] !== 'transaction') return write.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof write);
+
+    try {
+      fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '50,00' } });
+      fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Never written' } });
+      fireEvent.click(screen.getByTestId('txform-save'));
+      await waitFor(() => expect(refused).toBe(1));
+      // the writes that used to run beside the row have had their turn by now
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect((await db.accounts.get('demo_main'))!.balanceCents).toBe(before);
+    expect(await db.activities.count()).toBe(logged);
+    expect((await db.transactions.toArray()).some((row) => row.merchant === 'Never written')).toBe(false);
+    db.close();
+  }, 15_000);
+
   it('a manual expense adjusts the account balance live (user bug: it froze)', async () => {
     await openForm();
     const { MunniDB } = await import('@/db/schema');
