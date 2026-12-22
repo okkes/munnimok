@@ -57,6 +57,10 @@ internal interface IBolOrdersShape
     /// <param name="keepRaw">carry each order's verbatim payload on Raw; off by default</param>
     /// <param name="warn">field errors bol reports beside orders it did deliver (prod, 2026-10-07); null drops them</param>
     IReadOnlyList<BolOrder> Parse(string body, BolOptions options, TimeZoneInfo zone, bool keepRaw = false, Action<string>? warn = null);
+
+    /// <summary>How many orders the page listed, readable or not; null where the shape cannot say. Parse keeps out an order it
+    /// cannot key, and the walk counts the difference.</summary>
+    int? Listed(string body) => null;
 }
 
 internal static class BolShapes

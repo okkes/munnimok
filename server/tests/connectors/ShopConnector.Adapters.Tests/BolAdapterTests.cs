@@ -745,6 +745,22 @@ public sealed class BolAdapterTests
     }
 
     [Fact]
+    public async Task An_order_without_a_reference_is_counted_and_leaves_the_pass_partial()
+    {
+        var node = System.Text.Json.Nodes.JsonNode.Parse(FixtureCatalog.Read("bol/orders-graphql.json"))!;
+        node["data"]!["me"]!["orders"]![1]!.AsObject().Remove("reference");
+        var page = node.ToJsonString();
+        var handler = new StubHttpHandler((_, _) => Stub.Json(page));
+        using var ctx = FetchContext(handler);
+
+        var result = await Adapter().FetchAsync(ctx, Requests.Receipts(), CancellationToken.None);
+
+        Assert.Single(result.Receipts);
+        Assert.False(result.Complete);
+        Assert.Contains(ctx.Notes, n => n.Contains("1 order(s) without a reference", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_hash_the_sign_in_learned_is_the_one_the_fetch_sends()
     {
         var handler = new StubHttpHandler((_, _) => Stub.Json("""{"data":{"me":{"orders":[]}}}"""));

@@ -157,6 +157,14 @@ internal sealed class BolGraphQlShape : IBolOrdersShape
         return parsed;
     }
 
+    public int? Listed(string body)
+    {
+        using var document = JsonDocument.Parse(body);
+        var orders = document.RootElement.Child("data").Child("me").Child("orders");
+
+        return orders.ValueKind == JsonValueKind.Array ? orders.GetArrayLength() : null;
+    }
+
     private static BolOrder? Read(JsonElement order, BolOptions options, TimeZoneInfo zone, bool keepRaw)
     {
         var reference = JsonAccess.StrOf(order, "reference");

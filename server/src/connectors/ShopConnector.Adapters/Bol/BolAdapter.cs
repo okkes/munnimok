@@ -433,6 +433,7 @@ public sealed class BolAdapter : IProviderAdapter
 
         // true while the walk ends on the page budget rather than the history: backwards, a consumer is told it has it all
         var budgetRanOut = true;
+        var unkeyed = 0;
 
         for (var page = 1; page <= _options.MaxPages; page++)
         {
@@ -444,8 +445,10 @@ public sealed class BolAdapter : IProviderAdapter
 
             // the call's options, not the adapter's: a refusal names the hash and body actually in use (the learned ones)
             var orders = shape.Parse(body, call.Options, zone, request.WantsRaw, ctx.Note);
+            var unread = Math.Max(0, (shape.Listed(body) ?? orders.Count) - orders.Count);
             if (orders.Count == 0)
             {
+                unkeyed += unread;
                 budgetRanOut = false;
                 break;
             }
@@ -459,6 +462,8 @@ public sealed class BolAdapter : IProviderAdapter
                 budgetRanOut = false;
                 break;
             }
+
+            unkeyed += unread;
 
             // newest first: a page entirely below the window means every later page is too
             if (older == orders.Count)
@@ -475,7 +480,13 @@ public sealed class BolAdapter : IProviderAdapter
             }
         }
 
-        return (collected, !budgetRanOut);
+        // an order that cannot be keyed is a purchase this pass did not deliver
+        if (unkeyed > 0)
+        {
+            ctx.Note($"{ProviderId}: {unkeyed} order(s) without a reference were left out; this pass is partial");
+        }
+
+        return (collected, !budgetRanOut && unkeyed == 0);
     }
 
     private static (int Fresh, int Older) Tally(
