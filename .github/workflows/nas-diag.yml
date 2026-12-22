@@ -23,14 +23,15 @@ jobs:
           mkdir -p diag
           # live dir = parent of the published dir (SYNOLOGY_PATH); no share names guessed
           LIVE="${SYNOLOGY_PATH%/*}"
-          if [ "${{ inputs.file }}" = "list" ]; then
+          if [ "$FILE" = "list" ]; then
             bash deploy/nas/download.sh "$LIVE/" "diag/listing.json"
           else
-            bash deploy/nas/download.sh "$LIVE/${{ inputs.file }}" "diag/$(basename "${{ inputs.file }}")"
+            bash deploy/nas/download.sh "$LIVE/$FILE" "diag/$(basename "$FILE")"
           fi
           # redact anything that looks like a credential before it leaves the runner
           sed -i -E 's/(password|passwd|secret|token|key)=[^ ]*/\1=REDACTED/Ig' diag/* || true
         env:
+          FILE: ${{ inputs.file }}
           SYNOLOGY_URL: ${{ secrets.SYNOLOGY_URL }}
           SYNOLOGY_USER: ${{ secrets.SYNOLOGY_USER }}
           SYNOLOGY_PASS: ${{ secrets.SYNOLOGY_PASS }}
