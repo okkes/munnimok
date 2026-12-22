@@ -8,6 +8,7 @@ import { useSpaceHistoryTransactions, useTxTransform } from '@/application/trans
 import type { SpaceTx } from '@/application/transactions';
 import { countsTowardLoan } from '@/application/loanBalance';
 import { REIMBURSED_ID, autoSubFor } from '@/domain/categories';
+import { minorOfMajor } from '@/domain/currency';
 import { normalizeIban } from '@/domain/feedIds';
 import type { AccountRow } from '@/db/types';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
@@ -16,8 +17,8 @@ import { Sheet } from '@/ui/Sheet';
 import { Switch } from '@/ui/Switch';
 import { TxRow } from '@/ui/TxRow';
 
-/** matching knobs — amounts within 10% (or 50 cents) read as "the payment" */
-const AMOUNT_TOLERANCE = (paymentCents: number) => Math.max(50, Math.round(paymentCents * 0.1));
+/** matching knobs — amounts within 10% (or half a unit of the loan's currency) read as "the payment" */
+const AMOUNT_TOLERANCE = (paymentCents: number, currency: string) => Math.max(minorOfMajor(0.5, currency), Math.round(paymentCents * 0.1));
 const MAX_SHOWN = 20;
 
 export interface Scored {
@@ -27,7 +28,7 @@ export interface Scored {
   preAnchor: boolean;
 }
 
-type MatchAccount = Pick<AccountRow, 'id' | 'name' | 'iban' | 'paymentCents' | 'balanceAsOf'>;
+type MatchAccount = Pick<AccountRow, 'id' | 'name' | 'iban' | 'paymentCents' | 'balanceAsOf' | 'currency'>;
 
 // one joint: the sheet renders from it and DebtsScreen asks it before auto-opening (zero hits: no sheet) (#286)
 export function loanMatchCandidates(account: MatchAccount, txs: readonly SpaceTx[]): Scored[] {
@@ -38,6 +39,7 @@ export function loanMatchCandidates(account: MatchAccount, txs: readonly SpaceTx
       .split(/[^\p{L}\p{N}]+/u)
       .filter((token) => token.length > 3),
     paymentCents: account.paymentCents,
+    currency: account.currency,
   };
   const scored: Scored[] = [];
   for (const tx of txs) {
@@ -57,12 +59,12 @@ export function loanMatchCandidates(account: MatchAccount, txs: readonly SpaceTx
 // additive evidence: counter-IBAN is near-proof, the debt-payment label strong, amount and name keywords corroborate
 function scoreCandidate(
   tx: SpaceTx,
-  ctx: { iban: string | null; tokens: readonly string[]; paymentCents?: number },
+  ctx: { iban: string | null; tokens: readonly string[]; paymentCents?: number; currency: string },
 ): number {
   let score = 0;
   if (ctx.iban && tx.counterIban && normalizeIban(tx.counterIban) === ctx.iban) score += 4;
   if (tx.txType === 'debtPayment') score += 3;
-  if (ctx.paymentCents && Math.abs(Math.abs(tx.amountCents) - ctx.paymentCents) <= AMOUNT_TOLERANCE(ctx.paymentCents)) score += 2;
+  if (ctx.paymentCents && Math.abs(Math.abs(tx.amountCents) - ctx.paymentCents) <= AMOUNT_TOLERANCE(ctx.paymentCents, ctx.currency)) score += 2;
   const hay = `${tx.merchant} ${tx.description ?? ''}`.toLowerCase();
   if (ctx.tokens.some((token) => hay.includes(token))) score += 1;
   return score;

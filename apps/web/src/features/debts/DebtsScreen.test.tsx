@@ -8,6 +8,8 @@ import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { HlcClock, encodeHlc } from '@/sync/hlc';
 import { shownBalance } from '@/test/balances';
+import type { SpaceTx } from '@/db/joined';
+import { loanMatchCandidates } from './LoanMatchSheet';
 
 async function createLoan(name: string, current: string, apr?: string, payment?: string, original?: string) {
   fireEvent.click(await screen.findByTestId('debts-add'));
@@ -742,4 +744,20 @@ describe('Debts (demo identity)', () => {
     expect((await db.accounts.toArray()).find((a) => a.name === 'Car loan')?.balanceCents).toBe(-500_000);
     db.close();
   }, 20_000);
+});
+
+describe('loan match candidates', () => {
+  const payment = (id: string, amountCents: number, currency: string) =>
+    ({ id, accountId: 'acc-pay', date: '2026-11-02', amountCents: -amountCents, currency, merchant: 'Garage', deleted: 0 }) as unknown as SpaceTx;
+  const matched = (paymentCents: number, currency: string, amounts: number[]) =>
+    loanMatchCandidates(
+      { id: 'loan-1', name: 'Car', paymentCents, currency },
+      amounts.map((cents) => payment(`tx-${cents}`, cents, currency)),
+    ).map((hit) => hit.tx.amountCents);
+
+  it('a payment near the loan’s instalment counts as it: a tenth off, and at least half a unit of the loan’s currency', () => {
+    expect(matched(100, 'EUR', [150, 151])).toEqual([-150]);
+    expect(matched(100, 'JPY', [110, 111])).toEqual([-110]);
+    expect(matched(1_000, 'KWD', [1_500, 1_501])).toEqual([-1_500]);
+  });
 });
