@@ -56,7 +56,8 @@ internal static partial class OpenBankingRecords
         var booked = ParseDay(tx.BookingDate) ?? ParseDay(tx.ValueDate);
         // no identity or no day: cannot be keyed or placed; dropped and counted, as the old ingest did
         if (externalId is null || booked is null) return null;
-        var amount = new Money(MoneyParser.ToMinor(tx.Amount, MoneyUnit.MajorString, format: MoneyFormat.Machine), tx.Currency.ToUpperInvariant());
+        var currency = tx.Currency.ToUpperInvariant();
+        var amount = new Money(MoneyParser.ToMinor(tx.Amount, MoneyUnit.MajorString, format: MoneyFormat.Machine, currency: currency), currency);
         var outgoing = amount.Value < 0;
         var counterName = outgoing ? tx.CreditorName : tx.DebtorName;
         var counterIban = outgoing ? tx.CreditorIban : tx.DebtorIban;
@@ -113,7 +114,8 @@ internal static partial class OpenBankingRecords
         var picked = BalanceOrder.Select(type => balances.FirstOrDefault(b => b.Type == type)).FirstOrDefault(b => b != default);
         if (picked == default) picked = balances.FirstOrDefault(b => !NeverTheBalance.Contains(b.Type));
         if (picked == default) return null;
-        var money = new Money(MoneyParser.ToMinor(picked.Amount, MoneyUnit.MajorString, "balance", MoneyFormat.Machine), picked.Currency.ToUpperInvariant());
+        var currency = picked.Currency.ToUpperInvariant();
+        var money = new Money(MoneyParser.ToMinor(picked.Amount, MoneyUnit.MajorString, "balance", MoneyFormat.Machine, currency: currency), currency);
         return BankRecords.BalanceOn(money, ParseDay(picked.Date) ?? today);
     }
 

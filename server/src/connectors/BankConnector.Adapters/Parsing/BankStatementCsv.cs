@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Connector.Kit.Errors;
 using Connector.Kit.Normalization;
+using Munni.Currency;
 
 namespace BankConnector.Adapters.Parsing;
 
@@ -161,7 +162,9 @@ public static class BankStatementCsv
                 : options.Currency;
 
             var amount = new Money(
-                signed ? row.MinorUnits(ColumnAmount) : row.SignedMinorUnits(ColumnAmount, ColumnDirection),
+                signed
+                    ? row.MinorUnits(ColumnAmount, currency: currency)
+                    : row.SignedMinorUnits(ColumnAmount, ColumnDirection, currency: currency),
                 currency);
 
             var name = row.Text(ColumnCounterpartyName);
@@ -182,7 +185,7 @@ public static class BankStatementCsv
                 Description = description,
                 Kind = Kind(row.Text(ColumnCode)),
                 ResultingBalance = hasBalance
-                    ? new Money(row.MinorUnits(ColumnBalanceAfter), currency)
+                    ? new Money(row.MinorUnits(ColumnBalanceAfter, currency: currency), currency)
                     : null,
             }));
         }
@@ -198,8 +201,9 @@ public static class BankStatementCsv
         string? description,
         Dictionary<string, int> seen)
     {
+        // hundredths in every currency, as before amounts were scaled by theirs: an export read again keeps its ids
         var seed = string.Create(CultureInfo.InvariantCulture,
-            $"{accountExternalId}|{bookedAt:yyyy-MM-dd}|{amount.Value}|{counterparty}|{description}");
+            $"{accountExternalId}|{bookedAt:yyyy-MM-dd}|{CurrencyMinorUnits.LegacyHundredths(amount.Value, amount.Currency)}|{counterparty}|{description}");
 
         seen.TryGetValue(seed, out var occurrence);
         seen[seed] = occurrence + 1;

@@ -1,4 +1,5 @@
 using BankConnector.Adapters.OpenBanking;
+using Connector.Kit.Normalization;
 using Xunit;
 
 namespace BankConnector.Adapters.Tests;
@@ -85,5 +86,27 @@ public sealed class OpenBankingBalanceTests
     public void Enable_Bankings_codes_are_named_like_the_other_aggregators(string? code, string name)
     {
         Assert.Equal(name, EnableBankingClient.MapBalanceType(code));
+    }
+
+    // the aggregators state each amount with its own currency: a yen has no decimals and a dinar three
+    [Theory]
+    [InlineData("JPY", "-1234", -1234L, 0)]
+    [InlineData("EUR", "-12.34", -1234L, null)]
+    [InlineData("KWD", "-1.234", -1234L, 3)]
+    public void An_amount_and_a_balance_are_read_in_the_minor_units_of_their_own_currency(
+        string currency, string amount, long minor, int? decimals)
+    {
+        var draft = OpenBankingRecords.ToDraft(new AggregatorTransaction
+        {
+            Reference = "t-1",
+            BookingDate = "2026-12-21",
+            Amount = amount,
+            Currency = currency.ToLowerInvariant(),
+        });
+
+        var balance = OpenBankingRecords.PickBalance([("closingBooked", amount, currency, "2026-12-21")], Today);
+
+        Assert.Equal(new Money(minor, currency, decimals), draft?.Amount);
+        Assert.Equal(new Money(minor, currency, decimals), balance?.Amount);
     }
 }

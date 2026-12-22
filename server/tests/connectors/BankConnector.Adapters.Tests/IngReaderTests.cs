@@ -392,6 +392,44 @@ public sealed class IngReaderTests
         Assert.Equal(expected, Assert.Single(page.Transactions).Kind);
     }
 
+    // a yen has no decimals and a dinar three: each amount is kept in the minor units of its own currency
+    [Theory]
+    [InlineData("JPY", "-1234", -1234L, 0)]
+    [InlineData("EUR", "-12.34", -1234L, null)]
+    [InlineData("KWD", "-1.234", -1234L, 3)]
+    public void An_amount_and_its_balance_are_read_in_the_minor_units_of_their_own_currency(
+        string currency, string value, long minor, int? decimals)
+    {
+        var payload = $$$"""
+        {"transactions":[
+          {"id":"a","executionDate":"2026-08-11","amount":{"currency":"{{{currency}}}","value":"{{{value}}}"},
+           "endingBalance":{"currency":"{{{currency}}}","value":"{{{value}}}"}}]}
+        """;
+
+        using var document = JsonDocument.Parse(payload);
+
+        var row = Assert.Single(IngTransactions.Read(document, SessionId, AccountId, Iban).Transactions);
+
+        Assert.Equal(new Money(minor, currency, decimals), row.Amount);
+        Assert.Equal(new Money(minor, currency, decimals), row.ResultingBalance);
+    }
+
+    // the name a row without an id gets counts its amount in hundredths, as every earlier fetch did, so the same row
+    // fetched again is not a second one
+    [Fact]
+    public void A_derived_id_counts_the_amount_as_earlier_fetches_did()
+    {
+        const string Yen = """
+        {"transactions":[{"id":"","executionDate":"2026-08-11","amount":{"currency":"JPY","value":"-1234"}}]}
+        """;
+
+        using var document = JsonDocument.Parse(Yen);
+
+        var row = Assert.Single(IngTransactions.Read(document, SessionId, AccountId, Iban).Transactions);
+
+        Assert.Equal("ing-d-9cc6e65ab4877ab66c39", row.ExternalId);
+    }
+
     // one null among the rows threw InvalidOperationException, which skips every catch and arrives as a retriable
     // internal error failing the whole fetch; a row a bank cannot render costs one row
     [Fact]

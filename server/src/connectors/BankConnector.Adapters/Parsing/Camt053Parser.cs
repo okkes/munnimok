@@ -5,6 +5,7 @@ using System.Xml;
 using System.Xml.Linq;
 using Connector.Kit.Errors;
 using Connector.Kit.Normalization;
+using Munni.Currency;
 
 namespace BankConnector.Adapters.Parsing;
 
@@ -172,7 +173,8 @@ public static class Camt053Parser
 
         // the currency lives on the amount; per-entry currencies occur on card statements
         var currency = amountElement.Attr("Ccy") ?? statementCurrency;
-        var magnitude = MoneyParser.ToMinor(amountElement.Text(), MoneyUnit.MajorString, $"{provider}: Ntry/Amt", MoneyFormat.Machine);
+        var magnitude = MoneyParser.ToMinor(
+            amountElement.Text(), MoneyUnit.MajorString, $"{provider}: Ntry/Amt", MoneyFormat.Machine, currency: currency);
 
         var sign = DebitCreditSign(entry.Child("CdtDbtInd").Text(), provider, "Ntry/CdtDbtInd");
         var amount = new Money(magnitude * sign, currency);
@@ -285,8 +287,9 @@ public static class Camt053Parser
             return stated;
         }
 
+        // hundredths in every currency, as before amounts were scaled by theirs: a statement read again keeps its ids
         var seed = string.Create(CultureInfo.InvariantCulture,
-            $"{accountId}|{bookedAt:yyyy-MM-dd}|{amount.Value}|{amount.Currency}|{description}");
+            $"{accountId}|{bookedAt:yyyy-MM-dd}|{CurrencyMinorUnits.LegacyHundredths(amount.Value, amount.Currency)}|{amount.Currency}|{description}");
 
         synthesized.TryGetValue(seed, out var occurrence);
         synthesized[seed] = occurrence + 1;
@@ -345,7 +348,8 @@ public static class Camt053Parser
                 var currency = amount.Attr("Ccy")
                                ?? throw ConnectorException.ProviderChanged($"{provider}: Bal '{code}' Amt without Ccy");
 
-                var minor = MoneyParser.ToMinor(amount.Text(), MoneyUnit.MajorString, $"{provider}: Bal[{code}]/Amt", MoneyFormat.Machine);
+                var minor = MoneyParser.ToMinor(
+                    amount.Text(), MoneyUnit.MajorString, $"{provider}: Bal[{code}]/Amt", MoneyFormat.Machine, currency: currency);
                 var sign = DebitCreditSign(balance.Child("CdtDbtInd").Text(), provider, $"Bal[{code}]/CdtDbtInd");
 
                 // A balance without a date is not a balance - a consumer

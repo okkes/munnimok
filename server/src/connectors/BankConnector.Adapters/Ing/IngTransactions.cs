@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using BankConnector.Adapters.Parsing;
 using Connector.Kit.Errors;
 using Connector.Kit.Normalization;
+using Munni.Currency;
 
 namespace BankConnector.Adapters.Ing;
 
@@ -224,10 +225,11 @@ internal static partial class IngTransactions
                     ?? throw ConnectorException.ProviderChanged(
                         $"{IngAdapter.ProviderId}: a transaction on {bookedAt:yyyy-MM-dd} states no amount");
 
-        var money = new Money(MoneyParser.ToMinor(value, Unit, "amount", MoneyFormat.Machine), currency);
+        var money = new Money(MoneyParser.ToMinor(value, Unit, "amount", MoneyFormat.Machine, currency: currency), currency);
         var id = stated ?? DerivedId(accountKey, bookedAt, money, row, seen);
 
         var ending = row.Child("endingBalance");
+        var endingCurrency = ending.Text("currency")?.ToUpperInvariant() ?? currency;
 
         return BankRecords.NewTransaction(sessionId, accountId, new TransactionDraft
         {
@@ -243,8 +245,8 @@ internal static partial class IngTransactions
             Kind = Kind(row, money),
             ResultingBalance = ending.Text("value") is { } balance
                 ? new Money(
-                    MoneyParser.ToMinor(balance, Unit, "balance", MoneyFormat.Machine),
-                    ending.Text("currency")?.ToUpperInvariant() ?? currency)
+                    MoneyParser.ToMinor(balance, Unit, "balance", MoneyFormat.Machine, currency: endingCurrency),
+                    endingCurrency)
                 : null,
         });
     }
@@ -291,9 +293,10 @@ internal static partial class IngTransactions
             row.Child("type").Text("id"),
         };
 
+        // hundredths in every currency, as before amounts were scaled by theirs: a row fetched again keeps its name
         var seed = string.Create(
             CultureInfo.InvariantCulture,
-            $"{accountKey}|{bookedAt:yyyy-MM-dd}|{amount.Value}|{amount.Currency}|"
+            $"{accountKey}|{bookedAt:yyyy-MM-dd}|{CurrencyMinorUnits.LegacyHundredths(amount.Value, amount.Currency)}|{amount.Currency}|"
             + $"{string.Join('|', parts.Where(p => p is not null))}");
 
         var occurrence = seen.Next(seed);
