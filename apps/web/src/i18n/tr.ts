@@ -1216,6 +1216,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'acct.attachFailed': 'Hesap eklenemedi. Bağlantını kontrol edip tekrar dene.',
   'acct.noAttachable': 'Sahip olduğun her hesap zaten burada ekli. Bu ekranda manuel hesap ekle veya Genel ayarlar → Tüm hesaplar altından banka bağla / ekstre aktar.',
   'acct.detachConfirmTitle': 'Bu hesap ayrılsın mı?',
+  'acct.detachFailed': 'Hesap ayrılamadı: sunucuya ulaşılamadı ya da sunucu bunu kabul etmedi. Daha sonra tekrar dene.',
   'acct.detachConfirmBody': '{name} tüm üyeler için bu alandan kaldırılır. Bu alanın işlemlere eklediği şeyler — kategori atamaları, notlar, bölüşümler, fişler ve geri ödemeler — saklanır, hesap ayrıyken gizli kalır ve yeniden eklediğinde geri gelir. Burada onu karşı taraf olarak gösteren işlemler bağlantıyı bırakır ve incelemeye döner. Hesap ve banka verileri durur. Bu alanda bu hesaba elle yazdığın işlemler kalıcı olarak silinir.',
   'acct.lastSynced': '{when} eşitlendi',
   'acct.dataThrough': 'Veriler {when} sona eriyor — daha yeni bir dışa aktarım içe aktarın',

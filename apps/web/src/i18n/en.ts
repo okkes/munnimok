@@ -1214,6 +1214,7 @@ export const en = {
   'acct.attachFailed': 'The account could not be attached. Check your connection and try again.',
   'acct.noAttachable': 'Every account you own is already attached here. Add a manual account on this screen, or connect a bank / import a statement under Global settings → All accounts.',
   'acct.detachConfirmTitle': 'Detach this account?',
+  'acct.detachFailed': 'Could not detach the account: the server could not be reached or did not accept it. Try again later.',
   'acct.detachConfirmBody': '{name} disappears from this space for every member. What this space added to its transactions — category assignments, notes, splits, receipts and reimbursements — is kept, hidden while it is detached, and comes back when you attach it again. Transactions here that named it as their counterparty let go of it and go back to review. The account and its bank data stay. Transactions you typed on it by hand in this space are deleted for good.',
   'acct.lastSynced': 'Synced {when}',
   'acct.dataThrough': 'Data ends {when} — import a newer export',

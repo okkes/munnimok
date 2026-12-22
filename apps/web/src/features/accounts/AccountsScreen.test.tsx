@@ -375,6 +375,36 @@ describe('AccountsScreen (demo identity)', () => {
     await waitFor(() => expect(screen.queryByTestId('space-account-link-1')).toBeNull(), { timeout: 5000 });
   }, 15_000);
 
+  it('a detach the server refuses keeps the sheet open with a message and the account in the space', async () => {
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('account', 'feed-1', 'feedacct-1', { name: 'Test Bank', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 5000 });
+    await repo.upsert('accountLink', 's-user', 'link-1', { feedSpaceId: 'feed-1', accountId: 'feedacct-1' });
+    db.close();
+
+    renderAppAsUser('/spaces/s-user/accounts', {
+      spaces: [{ id: 's-user', name: 'Personal' }],
+      api: {
+        'GET /health': () => ({ status: 'ok', capabilities: {}, protocol: CLIENT_PROTOCOL, minClientProtocol: 1 }),
+        'GET /me/spaces': () => ['s-user', 'feed-1'],
+        'GET /me/feeds': () => [{ feedSpaceId: 'feed-1' }],
+        'GET /spaces/s-user/accounts': () => [{ id: 'srv-1', feedSpaceId: 'feed-1', accountId: 'feedacct-1' }],
+        'DELETE /spaces/s-user/accounts/srv-1': () => new Response('', { status: 403 }),
+      },
+    });
+
+    fireEvent.click(await screen.findByTestId('space-account-link-1'));
+    fireEvent.click(await screen.findByTestId('space-account-sheet-detach'));
+    fireEvent.click(await screen.findByTestId('space-account-detach-confirm'));
+    expect((await screen.findByTestId('space-account-detach-error', {}, { timeout: 5000 })).textContent).toContain('Could not detach');
+    expect(screen.getByTestId('space-account-link-1')).toBeTruthy();
+  }, 15_000);
+
   it('#239 r2: the info sheet names the GLOBAL name and doors into the all-accounts sheet', async () => {
     indexedDB.deleteDatabase(USER_TEST_DB);
     const { MunniDB } = await import('@/db/schema');

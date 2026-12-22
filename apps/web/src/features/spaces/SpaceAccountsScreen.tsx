@@ -151,6 +151,7 @@ export function SpaceAccountsScreen() {
   // an attach that waits or was refused says so: a sheet that only stays open reads as a dead button
   const [attachNote, setAttachNote] = useState<'waiting' | 'failed' | null>(null);
   const [detachTarget, setDetachTarget] = useState<AttachedAccountEntry | null>(null);
+  const [detachFailed, setDetachFailed] = useState(false);
   const [editing, setEditing] = useState<AccountRow | null>(null);
   // #179: a pending add intent opens the chooser on arrival (read once at mount)
   const [addOpen, setAddOpen] = useState(() => takeSpaceAddAccountIntent());
@@ -275,11 +276,13 @@ export function SpaceAccountsScreen() {
     const target = detachTarget?.detach;
     if (!target) return;
     setBusy(true);
+    setDetachFailed(false);
     try {
       await detachFeedFromSpace(store, repo, spaceId, target.feedSpaceId, target.accountId);
       setDetachTarget(null);
     } catch {
-      // offline or forbidden — nothing changed, the sheet stays
+      // offline or forbidden: the sheet stays and says so, a silent stay reads as a dead button
+      setDetachFailed(true);
     } finally {
       setBusy(false);
     }
@@ -641,10 +644,15 @@ export function SpaceAccountsScreen() {
 
       <DangerConfirmSheet
         open={detachTarget !== null}
-        onOpenChange={(open) => !open && setDetachTarget(null)}
+        onOpenChange={(open) => {
+          if (open) return;
+          setDetachTarget(null);
+          setDetachFailed(false);
+        }}
         title={t('acct.detachConfirmTitle')}
         body={t('acct.detachConfirmBody', { name: detachTarget?.name ?? '' })}
         busy={busy}
+        error={detachFailed ? t('acct.detachFailed') : null}
         onConfirm={() => void detach()}
         testId="space-account-detach"
       />
