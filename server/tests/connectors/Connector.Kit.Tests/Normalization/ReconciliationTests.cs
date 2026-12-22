@@ -64,6 +64,29 @@ public sealed class ReconciliationTests
         Assert.Equal(receipt.Items.Count, stamped.Items.Count);
     }
 
+    // the derived line keeps the total the merchant's while showing the gap; it is an estimate, so the lines still did not add up
+    [Fact]
+    public void A_gap_closed_by_a_derived_line_still_reads_as_not_reconciled()
+    {
+        var receipt = Make.Rcp(46_300, Make.Item("Testmerk Koelkast", 39_900))
+            .WithUnattributedLine("receipt.line.unattributed");
+
+        var remainder = receipt.Items[^1];
+        Assert.Equal(ReceiptLineKind.Unattributed, remainder.Kind);
+        Assert.Equal(6_400, remainder.Total.Value);
+        Assert.Equal(46_300, receipt.Total.Value);
+        Assert.False(receipt.Reconciled);
+    }
+
+    [Fact]
+    public void Lines_that_add_up_get_no_derived_line_and_read_as_reconciled()
+    {
+        var receipt = Make.Rcp(1_000, Make.Item("Kaas", 1_000)).WithUnattributedLine("receipt.line.unattributed");
+
+        Assert.Single(receipt.Items);
+        Assert.True(receipt.Reconciled);
+    }
+
     [Fact]
     public void A_receipt_that_reconciles_is_stamped_true()
     {

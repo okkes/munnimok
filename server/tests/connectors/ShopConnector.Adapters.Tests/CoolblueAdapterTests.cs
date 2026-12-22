@@ -828,7 +828,8 @@ public sealed class CoolblueAdapterTests
         Assert.Equal("receipt.line.unattributed", remainder.Name);
         Assert.Null(remainder.ProductId);
 
-        Assert.True(receipt.Reconciled);
+        // the remainder is an estimate: the lines Coolblue listed did not add up to what it charged
+        Assert.False(receipt.Reconciled);
         Assert.Equal(46_300L, receipt.Total.Value);
 
         // the total stays Coolblue's own figure: what a bank transaction is matched against

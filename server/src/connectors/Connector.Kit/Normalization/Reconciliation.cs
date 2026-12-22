@@ -49,7 +49,8 @@ public static class Reconciliation
     }
 
     // closes the gap with one DERIVED line, not named a fee (amount known, reason not); the total stays the merchant's
-    // own figure, because a bank transaction is matched against it
+    // own figure, because a bank transaction is matched against it. Not reconciled: a line made to fit the gap proves nothing,
+    // and a misread amount would otherwise pass as a closed gap
     public static Receipt WithUnattributedLine(this Receipt receipt, string labelKey)
     {
         ArgumentNullException.ThrowIfNull(receipt);
@@ -64,7 +65,7 @@ public static class Reconciliation
             Total = new Money(gap, receipt.Total.Currency),
         };
 
-        return (receipt with { Items = [.. receipt.Items, line] }).WithReconciliation();
+        return receipt with { Items = [.. receipt.Items, line], Reconciled = false };
     }
 }
 
