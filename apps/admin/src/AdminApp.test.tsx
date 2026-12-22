@@ -257,17 +257,47 @@ describe('AdminApp (test-auth mode)', () => {
     expect(((await screen.findByTestId('catalog-add-main')) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it('a failed action surfaces the server error', async () => {
+  it('a refused catalog publish shows the server reason next to Publish and keeps the edit', async () => {
+    let sent: { expectedVersion?: number } | null = null;
     scriptFetch({
       ...HAPPY_ROUTES(),
-      'PUT /admin/catalog': () => ({ status: 400, body: { error: 'categories, keywords and stores must be arrays' } }),
+      'PUT /admin/catalog': (init) => {
+        sent = JSON.parse(String(init?.body)) as { expectedVersion?: number };
+        return { status: 400, body: { error: 'store "ah" has a pattern that is not a valid regular expression: albert (heijn' } };
+      },
+    });
+    renderAdmin();
+    fireEvent.click(await screen.findByTestId('nav-catalog'));
+    await screen.findByTestId('catalog-cat-groceries');
+    fireEvent.change(screen.getByTestId('catalog-store-ah'), { target: { value: 'albert (heijn' } });
+    fireEvent.click(screen.getByTestId('catalog-publish'));
+    await waitFor(() => expect(screen.getByTestId('catalog-refusal').textContent).toContain('not a valid regular expression'));
+    expect(sent!.expectedVersion).toBe(CATALOG.version);
+    expect((screen.getByTestId('catalog-store-ah') as HTMLInputElement).value).toBe('albert (heijn');
+  });
+
+  it('a catalog publish that lost to a newer one asks for a reload, which loads the newer version', async () => {
+    let served = CATALOG;
+    scriptFetch({
+      ...HAPPY_ROUTES(),
+      'GET /catalog': () => ({ body: served }),
+      'PUT /admin/catalog': () => ({ status: 409, body: { error: 'catalog-version-conflict', version: 3 } }),
     });
     renderAdmin();
     fireEvent.click(await screen.findByTestId('nav-catalog'));
     await screen.findByTestId('catalog-cat-groceries');
     fireEvent.change(screen.getByTestId('catalog-store-ah'), { target: { value: 'albert heijn' } });
+    served = { ...CATALOG, version: 3 };
     fireEvent.click(screen.getByTestId('catalog-publish'));
-    await waitFor(() => expect(screen.getByTestId('admin-error').textContent).toContain('must be arrays'));
+
+    expect((await screen.findByTestId('catalog-refusal')).textContent).toBe(
+      'Someone published a newer version of the catalog while you were editing. Reload the latest version before publishing your changes.',
+    );
+    expect(screen.queryByTestId('catalog-publish')).toBeNull();
+    fireEvent.click(screen.getByTestId('catalog-reload'));
+
+    await waitFor(() => expect(screen.getByTestId('catalog-publish').textContent).toBe('Publish version 4'));
+    expect(screen.queryByTestId('catalog-refusal')).toBeNull();
   });
 
   it('#441: the Connectors tab hands over to the lab with its link', async () => {
