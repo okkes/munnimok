@@ -263,6 +263,58 @@ describe('#565: a transaction is filled with what munni works out the moment it 
     });
   });
 
+  describe('#802: the page and the service worker run the same pass', () => {
+    it('a pass whose time runs out stops between rows: what it wrote stands, the next pass fills the rest', async () => {
+      const { store, repo, land, row } = await fixture();
+      for (const id of ['b1', 'b2', 'b3']) await land(id, {});
+      await prepareReviewSuggestions(store, [SPACE]);
+      let checks = 0;
+      // time for the first row only: the loop's own look, then the first row's
+      expect(await autoFillSpace(store, repo.upkeep(), SPACE, undefined, 'all', () => ++checks <= 2)).toBe(1);
+      const filled = await Promise.all(['b1', 'b2', 'b3'].map(async (id) => (await row(id)).catId ?? null));
+      expect(filled.filter((catId) => catId === 'groceries')).toHaveLength(1);
+      expect(await autoFillSpace(store, repo.upkeep(), SPACE)).toBe(2);
+      for (const id of ['b1', 'b2', 'b3']) expect((await row(id)).catId).toBe('groceries');
+    });
+
+    it('two passes over one space take turns where the platform has Web Locks', async () => {
+      const { store, repo, land, row } = await fixture();
+      await land('l1', {});
+      await prepareReviewSuggestions(store, [SPACE]);
+      const names: string[] = [];
+      let holders = 0;
+      let most = 0;
+      let queue: Promise<unknown> = Promise.resolve();
+      const locks = {
+        request: (name: string, callback: () => Promise<unknown>) => {
+          names.push(name);
+          const turn = queue.then(async () => {
+            holders += 1;
+            most = Math.max(most, holders);
+            try {
+              return await callback();
+            } finally {
+              holders -= 1;
+            }
+          });
+          queue = turn.catch(() => undefined);
+          return turn;
+        },
+      };
+      vi.stubGlobal('navigator', { ...globalThis.navigator, locks });
+      try {
+        const upkeep = repo.upkeep();
+        const [first, second] = await Promise.all([autoFillSpaces(store, upkeep, [SPACE]), autoFillSpaces(store, upkeep, [SPACE])]);
+        expect(first + second).toBe(1);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+      expect(names).toEqual([`munni-fill:${SPACE}`, `munni-fill:${SPACE}`]);
+      expect(most).toBe(1);
+      expect((await row('l1')).catId).toBe('groceries');
+    });
+  });
+
   it('#767: a first fill of many rows goes in portions, so the screens keep up with it', async () => {
     const { store, repo, land, row } = await fixture();
     const ids = Array.from({ length: 85 }, (_, i) => `many-${i}`);

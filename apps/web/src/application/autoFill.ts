@@ -109,6 +109,28 @@ const SLICE = 40;
 /** between two bursts: the screens re-run only once no write came for a quiet moment */
 const letScreensCatchUp = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 3 * LIVE_QUERY_QUIET_MS));
 
+/** while true the pass goes on to its next row: a service worker's event ends after a while, and every row written by
+ *  then is kept, each in its own set */
+export type FillBudget = () => boolean;
+
+const ALWAYS: FillBudget = () => true;
+
+interface WebLocks {
+  request: (name: string, callback: () => Promise<unknown>) => Promise<unknown>;
+}
+
+/** #802: the page and the service worker never fill one space at once — a Web Lock where the platform has one; without
+ *  it the check each row's set makes leaves a second pass nothing to write */
+export async function underFillLock<T>(spaceId: string, fill: () => Promise<T>): Promise<T> {
+  const locks = (globalThis.navigator as { locks?: WebLocks } | undefined)?.locks;
+  if (!locks) return fill();
+  let result!: T;
+  await locks.request(`munni-fill:${spaceId}`, async () => {
+    result = await fill();
+  });
+  return result;
+}
+
 /** writes the space's prepared suggestions into the rows that wait; says how many writes it made. `views` are the rows
  *  the suggestions were prepared on (the pass's own read); `reach` names the rows that may be written now, the others
  *  keep their turn */
@@ -118,6 +140,7 @@ export async function autoFillSpace(
   spaceId: string,
   views: SpaceViews = memoViews(store),
   reach: Reach = 'all',
+  budget: FillBudget = ALWAYS,
 ): Promise<number> {
   if (!repo.canWrite(spaceId)) return 0;
   const rows = (await views(spaceId)).filter(awaitsOpinion);
@@ -141,10 +164,13 @@ export async function autoFillSpace(
     if (done.answer) next[tx.id] = done.answer;
     written += done.writes;
   };
-  for (let at = 0; at < rows.length; at += SLICE) {
+  for (let at = 0; at < rows.length && budget(); at += SLICE) {
     if (at > 0) await letScreensCatchUp();
     await repo.batch(async () => {
-      for (const tx of rows.slice(at, at + SLICE)) await fillOne(tx);
+      for (const tx of rows.slice(at, at + SLICE)) {
+        if (!budget()) break;
+        await fillOne(tx);
+      }
     });
   }
   if (!sameSeen(seen, next)) await store.metaPut(seenKey(spaceId), next);
@@ -157,10 +183,14 @@ export async function autoFillSpaces(
   spaceIds?: readonly string[],
   views: SpaceViews = memoViews(store),
   reach: Reach = 'all',
+  budget: FillBudget = ALWAYS,
 ): Promise<number> {
   if (reach !== 'all' && reach.size === 0) return 0;
   const spaces = (await store.allRows('space')).filter((s) => s.deleted === 0 && !!s.kind && (!spaceIds || spaceIds.includes(s.id)));
   let written = 0;
-  for (const space of spaces) written += await autoFillSpace(store, repo, space.id, views, reach);
+  for (const space of spaces) {
+    if (!budget()) break;
+    written += await underFillLock(space.id, () => autoFillSpace(store, repo, space.id, views, reach, budget));
+  }
   return written;
 }
