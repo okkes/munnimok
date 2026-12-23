@@ -27,6 +27,35 @@ internal static class ReceiptFactory
         DateTimeOffset purchasedAt,
         ReceiptTotal total,
         ReceiptPayment payment,
+        IReadOnlyList<ReceiptItem> items) =>
+        Make(sessionId, externalId, merchant, purchasedAt, total, null, payment, items);
+
+    // a total the party does not state is the sum of the lines, as an estimate, or missing when a line has no price;
+    // the receipt still names its currency
+    public static Receipt Build(
+        string sessionId,
+        string externalId,
+        Merchant merchant,
+        DateTimeOffset purchasedAt,
+        Money? statedTotal,
+        string currency,
+        ReceiptPayment payment,
+        IReadOnlyList<ReceiptItem> items)
+    {
+        if (statedTotal is { } stated) return Make(sessionId, externalId, merchant, purchasedAt, new ReceiptTotal(stated), null, payment, items);
+
+        var worked = ReceiptFigures.SumOfLines(items) is { } sum ? new ReceiptTotal(sum, IsDerived: true) : (ReceiptTotal?)null;
+        return Make(sessionId, externalId, merchant, purchasedAt, worked, worked is null ? currency : null, payment, items);
+    }
+
+    private static Receipt Make(
+        string sessionId,
+        string externalId,
+        Merchant merchant,
+        DateTimeOffset purchasedAt,
+        ReceiptTotal? total,
+        string? currency,
+        ReceiptPayment payment,
         IReadOnlyList<ReceiptItem> items)
     {
         // derivation travels WITH the total: the verdict is computed from it, and `with { TotalIsDerived = true }`
@@ -37,10 +66,11 @@ internal static class ReceiptFactory
             ExternalId = externalId,
             Merchant = merchant,
             PurchasedAt = purchasedAt,
-            Total = total.Amount,
+            Total = total?.Amount,
+            Currency = currency,
             Payment = payment,
             Items = items,
-            TotalIsDerived = total.IsDerived,
+            TotalIsDerived = total?.IsDerived ?? false,
         }.WithReconciliation();
 
         return receipt with { ContentHash = ContentHash.Of(receipt) };

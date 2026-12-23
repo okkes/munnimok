@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Connector.Kit.Errors;
 using Connector.Kit.Jobs;
 using Connector.Kit.Manifests;
+using Connector.Kit.Normalization;
 using Connector.Kit.Security;
 using ShopConnector.Adapters.Fixtures;
 using ShopConnector.Adapters.Jumbo;
@@ -308,35 +309,36 @@ public sealed class JumboAdapterTests
             r => Assert.True(r.Reconciled));
     }
 
+    // a till receipt still proves the purchase without a readable total: kept with the total missing, and said
     [Fact]
-    public async Task A_receipt_with_no_readable_total_names_what_was_missing()
+    public async Task A_receipt_with_no_readable_total_is_kept_without_one_and_names_what_was_missing()
     {
         var graphql = FakeJumboGraphQl.Recorded();
         graphql.DigitalReceipts["*"] = FixtureCatalog.Read("jumbo/digital-receipt-no-total.json");
 
         using var ctx = new FakeJobContext { Material = JumboFixtures.LiveSession };
 
-        var error = await Assert.ThrowsAsync<ConnectorException>(
-            () => Adapter(graphql).FetchAsync(ctx, SinceJuly, CancellationToken.None));
+        var result = await Adapter(graphql).FetchAsync(ctx, SinceJuly, CancellationToken.None);
 
-        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
-        Assert.Contains("TX-2026-07-19-778812", error.Detail, StringComparison.Ordinal);
-        Assert.Contains("Totaal", error.Detail, StringComparison.Ordinal);
+        var till = Assert.Single(result.Receipts, r => r.ExternalId.Contains("TX-2026-07-19-778812", StringComparison.Ordinal));
+        Assert.Equal(((Money?)null, "EUR", (bool?)null), (till.Total, till.Currency, till.Reconciled));
+        Assert.True(result.Complete);
+        Assert.Contains(ctx.Notes, n => n.Contains("TX-2026-07-19-778812", StringComparison.Ordinal) && n.Contains("Totaal", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task A_receipt_rendered_as_a_picture_states_that_nothing_else_carries_its_total()
+    public async Task A_receipt_rendered_as_a_picture_is_kept_as_the_purchase_it_proves()
     {
         var graphql = FakeJumboGraphQl.Recorded();
         graphql.DigitalReceipts["*"] = FixtureCatalog.Read("jumbo/digital-receipt-image-only.json");
 
         using var ctx = new FakeJobContext { Material = JumboFixtures.LiveSession };
 
-        var error = await Assert.ThrowsAsync<ConnectorException>(
-            () => Adapter(graphql).FetchAsync(ctx, SinceJuly, CancellationToken.None));
+        var result = await Adapter(graphql).FetchAsync(ctx, SinceJuly, CancellationToken.None);
 
-        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
-        Assert.Contains("JSON", error.Detail, StringComparison.Ordinal);
+        var till = Assert.Single(result.Receipts, r => !r.ExternalId.StartsWith("order-", StringComparison.Ordinal));
+        Assert.Equal(((Money?)null, "EUR", 0), (till.Total, till.Currency, till.Items.Count));
+        Assert.Contains(ctx.Notes, n => n.Contains("JSON", StringComparison.Ordinal));
     }
 
     // escape hatch: an operator can keep syncing past a legacy image-only receipt; the pass reports itself partial

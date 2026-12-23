@@ -676,19 +676,16 @@ public sealed class JumboAdapter : IProviderAdapter
         var storeName = JumboStoreReceipts.StoreName(document.RootElement, _options) ?? summary.StoreName;
         var layout = JumboStoreReceipts.Layout(document.RootElement, _options, summary.TransactionId);
 
-        if (layout is null)
-        {
-            return (Unreadable(summary.TransactionId,
-                $"its receiptImage is not a '{_options.DigitalReceiptJsonType}' layout, and nothing else in " +
-                "Jumbo's API states an in-store total"), null);
-        }
+        var contents = layout is null ? new JumboReceiptContents() : _layout.Parse(layout, _options, _options.Currency);
 
-        var contents = _layout.Parse(layout, _options, _options.Currency);
-
-        if (contents.Total is not { } total)
+        if (contents.Total is null)
         {
-            return (Unreadable(summary.TransactionId,
-                $"its printed layout yielded no total ({contents.Shortfall ?? "no reason given"})"), null);
+            var why = layout is null
+                ? $"its receiptImage is not a '{_options.DigitalReceiptJsonType}' layout, and nothing else in Jumbo's API states an in-store total"
+                : $"its printed layout yielded no total ({contents.Shortfall ?? "no amount on the total line"})";
+            if (_options.SkipUnreadableStoreReceipts) return (null, null);
+            // the purchase is still proved by the store and the day: kept, its total worked out from the lines or missing
+            ctx.Note($"jumbo: in-store receipt '{summary.TransactionId}' states no readable total because {why}");
         }
 
         var receipt = ReceiptFactory.Build(
@@ -696,7 +693,8 @@ public sealed class JumboAdapter : IProviderAdapter
             ReceiptExternalId(summary.TransactionId),
             JumboReceipts.Merchant(storeName),
             summary.PurchasedAt,
-            total,
+            contents.Total,
+            _options.Currency,
             ReceiptFactory.Payment(contents.PaymentMethod),
             contents.Items);
 
@@ -704,15 +702,7 @@ public sealed class JumboAdapter : IProviderAdapter
 
         // a half-read layout must not claim to reconcile: an empty item list reconciles trivially
         // the content hash covers facts, not the verdict, so overriding it keeps the hash correct
-        return (contents.Shortfall is null ? receipt : receipt with { Reconciled = false }, raw);
-    }
-
-    private Receipt? Unreadable(string transactionId, string why)
-    {
-        if (_options.SkipUnreadableStoreReceipts) return null;
-
-        throw ConnectorException.ProviderChanged(
-            $"jumbo: in-store receipt '{transactionId}' cannot be stated because {why}");
+        return (contents.Shortfall is null || contents.Total is null ? receipt : receipt with { Reconciled = false }, raw);
     }
 
     private async Task<JsonDocument> ExecuteAsync(

@@ -220,8 +220,8 @@ public sealed record JumboOptions
     // newest first: the oldest are cut and the pass reports itself incomplete
     public int StoreReceiptDetailBudget { get; init; } = 400;
 
-    // false: an unparseable shape is provider_changed, since silently dropping a purchase reads as a shop never visited
-    // true lets an operator keep syncing past a legacy image-only receipt while the parser is fixed
+    // false: a till receipt without a readable total is kept with the total worked out from its lines or missing, and
+    // noted, since silently dropping a purchase reads as a shop never visited; true leaves such a receipt out
     public bool SkipUnreadableStoreReceipts { get; init; }
 
     // receiptSource ONLINE is the till record of an online order, its transaction id begins with that order's id
