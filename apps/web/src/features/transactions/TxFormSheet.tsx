@@ -27,7 +27,6 @@ import { applyHistoryMove } from '@/application/historyStart';
 import { catName, catParts, useCategories } from '@/features/categories/useCategories';
 import { localToday, useRecurrings } from '@/application/recurring';
 import { centsToInput, fmtCents, parseCents } from '@/lib/money';
-import { reportError } from '@/lib/report';
 import { planMirrorChange } from '@/application/mirrorMint';
 import { loanOwedOf, wouldOverpayCents } from '@/application/loanBalance';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
@@ -44,6 +43,7 @@ import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
 import { InfoHint } from '@/ui/InfoHint';
 import { Sheet } from '@/ui/Sheet';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { CatsSheet, settledEntriesOf } from './PartCatsSheet';
 import { ReimburseLinkPicker, StagedLinkRows, linkEntriesFor } from './ReimburseLinkScreen';
 import type { PickedLink } from './ReimburseLinkScreen';
@@ -840,6 +840,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const baselineRef = useRef('');
   // the host stays up until the saved row's page is there: a second tap must not write the row again
   const saving = useRef(false);
+  const saveFailure = useWriteFailure('tx-save');
 
   const allAccounts = useSpaceAccounts();
   const accounts = useMemo(() => allAccounts?.filter((a) => !a.archived), [allAccounts]);
@@ -940,7 +941,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     const prevLinked = tx?.linkedAccountId ?? undefined;
     const nextLinked = (adjustment ? null : linkedAccountId) ?? undefined; // mirrors manualTxFields' write
     // the form writes the raw row, not through writeTxTransform, so the mirror-mint lifecycle must ride here too
-    void (async () => {
+    const landed = saveFailure.run(async () => {
       const stored = tx && !adjustment ? await store.get('transaction', rowId) : undefined;
       const fields = manualTxFields({
         tx,
@@ -981,14 +982,12 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
         await linkSavedEntry(set.store, set, spaceId, rowId, bank?.link);
         await logActivity(set.store, set, spaceId, tx ? 'txEdit' : 'txAdd', merchant.trim());
       });
-    })().then(
-      // the host leaves only once the set stands: a save that failed keeps the form as typed, its Add free again
-      () => onSaved(rowId),
-      (err: unknown) => {
-        saving.current = false;
-        reportError('tx-save', err);
-      },
-    );
+    });
+    // the host leaves only once the set stands: a save that failed keeps the form as typed, its Add free again
+    void landed.then((saved) => {
+      if (saved) onSaved(rowId);
+      else saving.current = false;
+    });
   };
 
   // #179: until the seed effect stamps a baseline the form is not dirty: a ref set in an effect
@@ -1034,6 +1033,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const saveButton = (
     <>
       <FormBlockerNote show={blockerField === 'form'} text={blockerText} testId="txform-save-blocker" />
+      <WriteFailedNote show={saveFailure.failed} testId="txform-save-failed" className="pb-2" />
       <Button data-testid="txform-save" className="w-full" onClick={() => trySave()}>
         {tx ? t('action.save') : t('action.add')}
       </Button>

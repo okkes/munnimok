@@ -556,6 +556,7 @@ describe('TxFormSheet (demo identity)', () => {
       spy.mockRestore();
     }
 
+    expect((await screen.findByTestId('txform-save-failed')).textContent).toContain('Not saved');
     expect(screen.getByTestId('screen-tx-create')).toBeTruthy();
     expect(screen.queryByTestId('screen-tx-detail')).toBeNull();
     expect((screen.getByTestId('txform-merchant') as HTMLInputElement).value).toBe('Second try');
