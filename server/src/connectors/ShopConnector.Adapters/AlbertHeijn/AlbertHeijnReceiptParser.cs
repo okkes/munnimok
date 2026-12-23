@@ -155,8 +155,7 @@ internal static class AlbertHeijnReceiptParser
             {
                 Name = label,
                 Kind = ReceiptLineKind.Discount,
-                // negative by contract whichever sign AH chose, so summing a receipt is unconditional
-                Total = amount.Value > 0 ? amount.Negated() : amount,
+                Total = DiscountSign.Negative(amount),
             });
         }
 

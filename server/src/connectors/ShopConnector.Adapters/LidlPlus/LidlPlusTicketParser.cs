@@ -135,9 +135,7 @@ internal static class LidlPlusTicketParser
                 $"item[{itemName}].discount", "amount", "discountAmount", "value");
             if (amount is not { } value) continue;
 
-            // Providers state a discount as either sign; the schema requires
-            // it negative so that summing is unconditional.
-            total += value.Value > 0 ? value.Negated() : value;
+            total += DiscountSign.Negative(value);
             label ??= JsonAccess.StrOf(discount, "description", "label", "name");
         }
 

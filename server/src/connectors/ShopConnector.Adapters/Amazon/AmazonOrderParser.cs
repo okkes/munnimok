@@ -309,7 +309,7 @@ internal static partial class AmazonOrderParser
             {
                 Name = row.Label,
                 Total = Money.Zero(row.Amount.Currency),
-                Discount = new ReceiptDiscount { Amount = row.Amount.Abs().Negated(), Label = row.Label },
+                Discount = new ReceiptDiscount { Amount = DiscountSign.Negative(row.Amount), Label = row.Label },
             });
         }
 

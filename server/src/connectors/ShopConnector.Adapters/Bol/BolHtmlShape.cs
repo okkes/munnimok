@@ -163,7 +163,7 @@ internal sealed class BolHtmlShape : IBolOrdersShape
         // providers state a discount with either sign; the schema requires negative so summing for reconciliation is unconditional
         return new ReceiptDiscount
         {
-            Amount = amount.Value > 0 ? amount.Negated() : amount,
+            Amount = DiscountSign.Negative(amount),
             Label = BolHtml.WithoutPrice(text),
         };
     }

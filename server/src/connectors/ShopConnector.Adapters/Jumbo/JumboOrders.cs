@@ -185,8 +185,7 @@ internal static class JumboOrders
 
         return new ReceiptDiscount
         {
-            // Negative by contract, whichever sign the provider chose.
-            Amount = new Money(delta > 0 ? -delta : delta, gross.Currency),
+            Amount = DiscountSign.Negative(new Money(delta, gross.Currency)),
             Label = PromotionLabel(line),
         };
     }
@@ -264,8 +263,7 @@ internal static class JumboOrders
         {
             Name = MessageKeys.OrderDiscountLine,
             Kind = ReceiptLineKind.Discount,
-            // negative by contract, whichever sign the provider chose
-            Total = amount.Value > 0 ? amount.Negated() : amount,
+            Total = DiscountSign.Negative(amount),
         });
     }
 }
