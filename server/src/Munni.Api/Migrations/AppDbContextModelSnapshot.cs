@@ -1158,6 +1158,35 @@ namespace Munni.Api.Migrations
                     b.ToTable("PushSubscriptions");
                 });
 
+            modelBuilder.Entity("Munni.Api.Rates.ExchangeRate", b =>
+                {
+                    b.Property<string>("Source")
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Currency")
+                        .HasMaxLength(3)
+                        .HasColumnType("character(3)")
+                        .IsFixedLength();
+
+                    b.Property<DateTimeOffset>("FetchedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("PerEur")
+                        .HasPrecision(20, 10)
+                        .HasColumnType("numeric(20,10)");
+
+                    b.HasKey("Source", "Day", "Currency");
+
+                    b.HasIndex("Currency", "Day")
+                        .IsDescending(false, true);
+
+                    b.ToTable("ExchangeRates");
+                });
+
             modelBuilder.Entity("Munni.Api.Shopping.CachedProductCategory", b =>
                 {
                     b.Property<string>("Provider")

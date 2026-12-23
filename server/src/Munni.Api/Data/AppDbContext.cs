@@ -48,6 +48,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<Munni.Api.Lab.LabRetentionRun> LabRetentionRuns => Set<Munni.Api.Lab.LabRetentionRun>();
     public DbSet<Shopping.CachedProductCategory> ProductCategoryCache => Set<Shopping.CachedProductCategory>();
     public DbSet<Shopping.ReceiptProvenance> ReceiptProvenances => Set<Shopping.ReceiptProvenance>();
+    public DbSet<Rates.ExchangeRate> ExchangeRates => Set<Rates.ExchangeRate>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -175,6 +176,15 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasIndex(x => x.EventSpaceId);
         });
         modelBuilder.Entity<AppSetting>(e => e.HasKey(x => x.Key));
+        modelBuilder.Entity<Rates.ExchangeRate>(e =>
+        {
+            e.HasKey(x => new { x.Source, x.Day, x.Currency });
+            e.Property(x => x.Source).HasMaxLength(8);
+            e.Property(x => x.Currency).HasMaxLength(3).IsFixedLength();
+            // ten decimals hold every figure the ECB publishes; a double would not keep its digits
+            e.Property(x => x.PerEur).HasPrecision(20, 10);
+            e.HasIndex(x => new { x.Currency, x.Day }).IsDescending(false, true);
+        });
         modelBuilder.Entity<ConnectionSyncDevice>(e =>
         {
             e.HasKey(x => x.Id);
