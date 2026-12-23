@@ -3,7 +3,7 @@ import { useData } from '@/app/data';
 import { readSessionIdentity, useSession } from '@/app/session';
 import type { StorageBackend } from '@/db/backend';
 import { useQuery } from '@/db/useQuery';
-import type { RateBook, RateDay } from '@/domain/fx';
+import type { RateBook } from '@/domain/fx';
 import { apiFetch } from '@/lib/api';
 import {
   NEAREST_FIXING_DAYS,
@@ -51,7 +51,7 @@ export function bookOf(cache: FxCache, manual: Readonly<Record<string, number>>,
   // the newest fixing a balance converts at; a currency the ECB stopped publishing has none within a week of it
   const latestDay = newestHeld && newestHeld < today ? newestHeld : today;
 
-  const fixing = (code: string, on: RateDay): Fixing | null => {
+  const fixing = (code: string, on: string): Fixing | null => {
     if (code === 'EUR') return { value: 1, day: null };
     const anchor = on === 'latest' ? latestDay : on;
     const floor = daysBefore(anchor, NEAREST_FIXING_DAYS);

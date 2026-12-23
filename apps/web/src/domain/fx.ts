@@ -9,14 +9,12 @@ export interface Money {
   currency: string;
 }
 
-/** 'YYYY-MM-DD' of the flow, or 'latest' for the newest fixing */
-export type RateDay = string;
-
 export type RateSource = 'ECB' | 'manual';
 
 export interface RateBook {
-  /** units of `to` one `from` buys, the fixing day it stands for and where it came from; null when nothing is known */
-  between(from: string, to: string, on: RateDay): { rate: number; on: string; source: RateSource } | null;
+  /** units of `to` one `from` buys, the fixing day it stands for and where it came from; null when nothing is known.
+   *  `on` is the flow's 'YYYY-MM-DD', or 'latest' for the newest fixing */
+  between(from: string, to: string, on: string): { rate: number; on: string; source: RateSource } | null;
 }
 
 export type Converted =
@@ -28,7 +26,7 @@ export type Converted =
 const codeOf = (currency: string): string => currency.trim().toUpperCase();
 
 /** `actual` is a stated counterpart in `to` (a link's other side, a transfer's other leg): it wins over any rate */
-export function convert(money: Money, to: string, on: RateDay, book: RateBook, actual?: Money): Converted {
+export function convert(money: Money, to: string, on: string, book: RateBook, actual?: Money): Converted {
   if (codeOf(money.currency) === codeOf(to)) return { kind: 'same', cents: money.cents };
   if (actual && codeOf(actual.currency) === codeOf(to) && Number.isFinite(actual.cents)) return { kind: 'confirmed', cents: actual.cents };
   if (!Number.isFinite(money.cents)) return { kind: 'noRate' };
@@ -45,7 +43,7 @@ export function convert(money: Money, to: string, on: RateDay, book: RateBook, a
 
 /** a sum in one currency; an amount without a rate is in `missing`, never in `cents` */
 export function sumIn(
-  items: readonly { money: Money; on: RateDay; actual?: Money }[],
+  items: readonly { money: Money; on: string; actual?: Money }[],
   to: string,
   book: RateBook,
 ): { cents: number; estimated: boolean; missing: Money[] } {
