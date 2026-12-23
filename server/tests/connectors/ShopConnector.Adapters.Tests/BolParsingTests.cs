@@ -58,8 +58,77 @@ public sealed class BolParsingTests
         var cable = ParseJson(body, Json, raw: true).SelectMany(o => o.Items).Single(i => i.Total?.Value == 1799);
         Assert.Null(cable.UnitPrice);
 
+        // with neither readable the line still names what was bought: kept, its price missing
         var withoutTotal = body.Replace("\"totalPrice\": \"17,99\",", string.Empty, StringComparison.Ordinal);
-        Assert.Throws<ConnectorException>(() => ParseJson(withoutTotal, Json, raw: true));
+        var unpriced = ParseJson(withoutTotal, Json, raw: true)[0].Items.Single(i => i.Name == "USB-C kabel 2 m");
+        Assert.Null(unpriced.Total);
+        Assert.Null(unpriced.UnitPrice);
+    }
+
+    // one order's total that cannot be read never ends the history: the order is kept without one
+    [Fact]
+    public void A_json_order_whose_total_cannot_be_read_is_kept_without_one()
+    {
+        var body = FixtureCatalog.Read("bol/orders.json").Replace("\"54,97\"", "\"5,4,97\"", StringComparison.Ordinal);
+
+        var orders = ParseJson(body, Json, raw: true);
+
+        Assert.Equal(3, orders.Count);
+        Assert.Null(orders[0].Total);
+        Assert.Equal(2, orders[0].Items.Count);
+        Assert.Equal(124_900, orders[1].Total?.Value);
+    }
+
+    // every order without a total is the wrong unit, format or field name configured, not a history of unknown totals
+    [Fact]
+    public void A_json_answer_in_which_no_order_states_a_total_is_a_shape_change()
+    {
+        var body = FixtureCatalog.Read("bol/orders.json").Replace("\"totalAmount\"", "\"sum\"", StringComparison.Ordinal);
+
+        var error = Assert.Throws<ConnectorException>(() => ParseJson(body, Json, raw: true));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+        Assert.Contains("total", error.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_json_line_that_multiplies_its_unit_price_says_its_total_is_worked_out()
+    {
+        var body = FixtureCatalog.Read("bol/orders.json").Replace("\"totalPrice\": \"39,98\"", "\"note\": \"\"", StringComparison.Ordinal);
+
+        var lamps = ParseJson(body, Json, raw: true)[0].Items[0];
+
+        Assert.Equal(3998, lamps.Total?.Value);
+        Assert.True(lamps.TotalIsDerived);
+    }
+
+    [Fact]
+    public void An_html_order_whose_total_is_not_on_the_page_is_kept_without_one()
+    {
+        var page = FixtureCatalog.Read("bol/orders-page.html");
+        var at = page.IndexOf("data-test=\"order-total\"", StringComparison.Ordinal);
+        page = page[..at] + "data-test=\"gone\"" + page[(at + "data-test=\"order-total\"".Length)..];
+
+        var orders = ParseHtml(page, raw: true);
+
+        Assert.Equal(3, orders.Count);
+        Assert.Null(orders[0].Total);
+        Assert.Equal(2, orders[0].Items.Count);
+        Assert.Equal(124_900, orders[1].Total?.Value);
+    }
+
+    // a price that is there and is no amount is a line all the same; a row with no price at all is a label
+    [Fact]
+    public void An_html_line_whose_price_is_no_amount_is_kept_with_its_price_missing()
+    {
+        var page = FixtureCatalog.Read("bol/orders-page.html")
+            .Replace("<span data-test=\"item-unit-price\">&euro; 17,99</span>", "<span data-test=\"item-unit-price\">op aanvraag</span>", StringComparison.Ordinal)
+            .Replace("<span data-test=\"item-total\">&euro; 17,99</span>", "<span data-test=\"item-total\">op aanvraag</span>", StringComparison.Ordinal);
+
+        var cable = ParseHtml(page, raw: true)[0].Items.Single(i => i.Name == "USB-C kabel 2 m");
+
+        Assert.Null(cable.Total);
+        Assert.Null(cable.UnitPrice);
     }
 
     // the JSON shape carries the page's text: under a decimal point the same total would be 1.25, and with no format
@@ -70,7 +139,7 @@ public sealed class BolParsingTests
         var body = FixtureCatalog.Read("bol/orders.json").Replace("\"54,97\"", "\"1.250\"", StringComparison.Ordinal);
 
         Assert.Equal(125_000, ParseJson(body, Json, raw: true)[0].Total?.Value);
-        Assert.Throws<ConnectorException>(() => ParseJson(body, Json with { JsonAmountFormat = MoneyFormat.Unstated }, raw: true));
+        Assert.Null(ParseJson(body, Json with { JsonAmountFormat = MoneyFormat.Unstated }, raw: true)[0].Total);
     }
 
     [Theory]

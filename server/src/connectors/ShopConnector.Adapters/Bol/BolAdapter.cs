@@ -335,7 +335,12 @@ public sealed class BolAdapter : IProviderAdapter
     // are said aloud and leave the pass partial
     private static (List<BolOrder> Kept, bool Whole) Screen(IJobContext ctx, IBolOrdersShape shape, List<BolOrder> orders)
     {
-        if (!shape.TotalIsDerived) return (orders, true);
+        if (!shape.TotalIsDerived)
+        {
+            var unstated = orders.Count(o => o.Total is null);
+            if (unstated > 0) ctx.Note($"{ProviderId}: {unstated} receipt(s) state no readable total, so it is missing");
+            return (orders, true);
+        }
 
         var shortened = orders.Count(o => o.UnreadLines > 0);
         var unpriced = orders.Count(o => o.Total is null && o.UnreadLines == 0);
