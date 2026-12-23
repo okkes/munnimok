@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Munni.Api.Data;
 using Munni.Api.Shopping;
 
@@ -839,5 +840,60 @@ public class ReceiptReadEndpointsTests
         Assert.Null(await cut.ReadAsync([new ReceiptPhoto([1], "image/jpeg")], Catalog, null, CancellationToken.None));
         var (garbled, _, _) = Reader("not json");
         Assert.Null(await garbled.AnswerLinesAsync(Basket, AskedLines, Catalog, null, CancellationToken.None));
+        // an answer the provider could not hold to the list may read as valid and name anything
+        var (unheld, _, _) = Reader("""{"lines":[{"line":5,"result":"category","category":"electronics","discount_of":null}]}""", "schema_enforcement_failed");
+        Assert.Null(await unheld.AnswerLinesAsync(Basket, AskedLines, Catalog, null, CancellationToken.None));
+    }
+
+    /// <summary>A model the provider re-runs a declined request for is asked with that fallback, by whatever name it was chosen.</summary>
+    [Theory]
+    [InlineData("claude-opus-5-6")]
+    [InlineData("claude-sonnet-5-6")]
+    [InlineData("claude-opus-5-5")]
+    public async Task A_model_with_the_providers_fallback_is_asked_with_it(string model)
+    {
+        var (reader, provider, _) = Reader(EmptyRead);
+
+        await reader.ReadAsync([new ReceiptPhoto([1], "image/jpeg")], Catalog, model, CancellationToken.None);
+
+        var body = Assert.Single(provider.Bodies);
+        Assert.Equal(model, body.GetProperty("model").GetString());
+        Assert.Contains("server-side-fallback-2026-07-01", string.Join(',', provider.Betas));
+        Assert.NotEqual(JsonValueKind.Null, body.GetProperty("fallbacks").ValueKind);
+    }
+
+    private static AppDbContext SettingsDb() =>
+        new(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase($"reader-model-{Guid.NewGuid():N}").Options);
+
+    /// <summary>A model chosen by name before its successor came moves to the successor, once per database; a model
+    /// without one stays, and a later choice of the older model is the operator's own.</summary>
+    [Theory]
+    [InlineData("claude-opus-5-5", "claude-opus-5-6")]
+    [InlineData("claude-sonnet-5-5", "claude-sonnet-5-6")]
+    [InlineData("claude-haiku-5-5", "claude-haiku-5-5")]
+    [InlineData("", "")]
+    public async Task A_chosen_model_moves_to_its_successor_once(string stored, string expected)
+    {
+        using var db = SettingsDb();
+        db.AppSettings.Add(new AppSetting { Key = ReceiptReadEndpoints.ModelKey, Value = stored });
+        await db.SaveChangesAsync();
+
+        Assert.Equal(stored != expected, await ReaderModelFold.RunOnceAsync(db, NullLogger.Instance, CancellationToken.None));
+        Assert.Equal(expected, (await db.AppSettings.FindAsync(ReceiptReadEndpoints.ModelKey))!.Value);
+
+        (await db.AppSettings.FindAsync(ReceiptReadEndpoints.ModelKey))!.Value = stored;
+        await db.SaveChangesAsync();
+        Assert.False(await ReaderModelFold.RunOnceAsync(db, NullLogger.Instance, CancellationToken.None));
+        Assert.Equal(stored, (await db.AppSettings.FindAsync(ReceiptReadEndpoints.ModelKey))!.Value);
+    }
+
+    [Fact]
+    public async Task No_chosen_model_stays_the_readers_default()
+    {
+        using var db = SettingsDb();
+
+        Assert.False(await ReaderModelFold.RunOnceAsync(db, NullLogger.Instance, CancellationToken.None));
+
+        Assert.Null(await db.AppSettings.FindAsync(ReceiptReadEndpoints.ModelKey));
     }
 }

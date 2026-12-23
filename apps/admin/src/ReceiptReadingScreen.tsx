@@ -20,8 +20,8 @@ export interface ReceiptReadingSettings {
 
 /** the models offered by name; prices change at the provider, so the screen links its price page instead of naming figures */
 const MODELS: { id: string; label: string }[] = [
-  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5 — reads best, costs most' },
-  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 — in between' },
+  { id: 'claude-opus-5-6', label: 'Claude Opus 5.6 — reads best, costs most' },
+  { id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6 — in between' },
   { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 — cheapest' },
 ];
 const PRICES_URL = 'https://www.anthropic.com/pricing';

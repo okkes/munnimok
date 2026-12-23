@@ -250,6 +250,8 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     await ReceiptLineCatsFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // #734: invoices that came after their receipt were filed, but the receipt never named them, once per database
     await ReceiptInvoiceRepair.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
+    // a reader model chosen by name moves to its successor, once per database
+    await ReaderModelFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
 }
 
 // the caller's address, from the environment's own proxy only (TrustedProxies), before anything reads it

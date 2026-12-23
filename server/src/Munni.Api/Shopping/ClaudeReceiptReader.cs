@@ -11,7 +11,7 @@ namespace Munni.Api.Shopping;
 // nothing here decides about money: the API checks every figure afterwards (ReceiptReadCheck) (#567)
 public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeReceiptReader> log, ReaderUsage tally) : IReceiptReader
 {
-    public const string Model = "claude-opus-5-5";
+    public const string Model = "claude-opus-5-6";
     private const string FallbackBeta = "server-side-fallback-2026-07-01";
     private const int MaxTokens = 16000;
     private const string NotShown = "unknown";
@@ -19,7 +19,11 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
     private const string MinorUnits = "Money in minor units of the receipt's currency: 1234 yen is 1234, 12.50 euro is 1250, 1.250 Kuwaiti dinar is 1250.";
 
     /// <summary>The models whose declined requests the API can hand to another model inside the same call.</summary>
-    private static readonly string[] FallbackModels = ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"];
+    private static readonly string[] FallbackModels =
+        ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-6", "claude-sonnet-5-5"];
+
+    // declined, cut off before the JSON closed, or not held to the schema (it may still read as valid): no answer to give
+    private static readonly string[] NoAnswerStops = ["refusal", "max_tokens", "schema_enforcement_failed"];
 
     // a change to these rules bumps "rules" in reader-categories.json: answers given under the old rules are asked again
     private const string SharedRules =
@@ -174,8 +178,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
         var answeredBy = response.Model.Raw();
         tally.Add(route, answeredBy, usage.InputTokens, usage.CacheReadInputTokens ?? 0, usage.CacheCreationInputTokens ?? 0, usage.OutputTokens);
 
-        // declined, or cut off before the JSON closed: no answer to give
-        if (response.StopReason == "refusal" || response.StopReason == "max_tokens") return (null, answeredBy);
+        if (response.StopReason?.Raw() is { } stop && NoAnswerStops.Contains(stop)) return (null, answeredBy);
         var json = new StringBuilder();
         foreach (var block in response.Content)
         {
