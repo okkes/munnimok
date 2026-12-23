@@ -117,9 +117,9 @@ export function AmountInput({
         </span>
       </div>
       {switchedTo && (
-        <p id={`${noteId}-switched`} role="status" data-testid={`switched-${testId}`} className="px-1 pt-1 text-[12px] leading-snug text-ink-3">
+        <output id={`${noteId}-switched`} data-testid={`switched-${testId}`} className="block px-1 pt-1 text-[12px] leading-snug text-ink-3">
           {t('form.amountNowIn', { currency: switchedTo })}
-        </p>
+        </output>
       )}
       {tooFine && (
         <p id={`${noteId}-decimals`} data-testid={`decimals-${testId}`} className="px-1 pt-1 text-[12px] leading-snug text-negative">
