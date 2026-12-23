@@ -1,5 +1,10 @@
 import { useTxTransform } from '@/application/transactions';
-import type { SpaceTx } from '@/application/transactions';
+import type { SpaceTx, TxTransformFields } from '@/application/transactions';
+import { logActivity } from '@/application/activity';
+import { useData } from '@/app/data';
+import { writeTxTransform } from '@/db/joined';
+import type { Repo } from '@/db/repo';
+import { txTitle } from '@/lib/text';
 import { useLang } from '@/i18n';
 import {
   clampReimbursement,
@@ -23,9 +28,16 @@ export interface LinkEntry {
   creditPartId?: string;
 }
 
+interface LinkWrite {
+  tx: SpaceTx;
+  fields: TxTransformFields;
+  activity: string | null;
+}
+
 /** the one place links are written, so MERGE semantics and the gross invariant cannot drift;
  *  a credit paying several expenses settles once, after the expenses' links */
 export function useReimburseLinks(allTxs: SpaceTx[] | undefined) {
+  const { spaceId } = useData();
   const transform = useTxTransform();
   const cats = useCategories();
   const { t } = useLang();
@@ -76,7 +88,7 @@ export function useReimburseLinks(allTxs: SpaceTx[] | undefined) {
 
   /** merges into any existing link of the pair; expenses' next links first,
    *  as a credit's capacity shrinks with each entry it funds */
-  const linkMany = (entries: readonly LinkEntry[]): void => {
+  const linkWrites = (entries: readonly LinkEntry[]): LinkWrite[] => {
     const nextLinks = new Map<string, TxReimbursement[]>();
     const expenses = new Map<string, SpaceTx>();
     const credits = new Map<string, SpaceTx>();
@@ -93,9 +105,23 @@ export function useReimburseLinks(allTxs: SpaceTx[] | undefined) {
       credits.set(entry.credit.id, entry.credit);
       givenInGesture.set(entry.credit.id, spent + clamped);
     }
-    for (const [id, links] of nextLinks) void transform(expenses.get(id)!, expensePatch(expenses.get(id)!, links), 'reimburse');
-    // one line per gesture, not per side: the credits' writes stay quiet
-    for (const credit of credits.values()) void transform(credit, creditPatch(credit, givenView(credit.id, nextLinks)), null);
+    return [
+      ...[...nextLinks].map(([id, links]) => ({ tx: expenses.get(id)!, fields: expensePatch(expenses.get(id)!, links), activity: 'reimburse' })),
+      // one line per gesture, not per side: the credits' writes stay quiet
+      ...[...credits.values()].map((credit) => ({ tx: credit, fields: creditPatch(credit, givenView(credit.id, nextLinks)), activity: null })),
+    ];
+  };
+
+  const linkMany = (entries: readonly LinkEntry[]): void => {
+    for (const write of linkWrites(entries)) void transform(write.tx, write.fields, write.activity);
+  };
+
+  /** the same links, written through the set the caller holds: they stand or fall with what else it writes */
+  const linkManyIn = async (set: Repo, entries: readonly LinkEntry[]): Promise<void> => {
+    for (const write of linkWrites(entries)) {
+      await writeTxTransform(set, write.tx, write.fields);
+      if (write.activity) await logActivity(set.store, set, spaceId, write.activity, txTitle(write.tx));
+    }
   };
 
   /** #126: a partId targets one PART of a split expense, #197: a creditPartId one PART of a split credit */
@@ -110,5 +136,5 @@ export function useReimburseLinks(allTxs: SpaceTx[] | undefined) {
     void transform(credit, creditPatch(credit, givenView(credit.id, new Map([[expense.id, nextLinks]]))), null);
   };
 
-  return { link, linkMany, unlink, giveableCents };
+  return { link, linkMany, linkManyIn, unlink, giveableCents };
 }

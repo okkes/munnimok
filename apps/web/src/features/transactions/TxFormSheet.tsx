@@ -741,7 +741,7 @@ function useStagedReimbursements(args: {
   const [asked, setAsked] = useState(false);
   const active = args.extended && !args.adjustment;
   const allTxs = useSpaceTransactions(active);
-  const { linkMany } = useReimburseLinks(allTxs);
+  const { linkManyIn } = useReimburseLinks(allTxs);
   useEffect(() => {
     setStaged([]);
     setAsked(false);
@@ -767,9 +767,9 @@ function useStagedReimbursements(args: {
     onSign: (expense: boolean) => {
       if (expense !== args.typed.isExpense) setStaged([]);
     },
-    write: (saved: SpaceTx) => {
-      if (held.length === 0) return;
-      linkMany(linkEntriesFor(saved, undefined, held));
+    /** inside the row's own set: a link never stands without its row, nor a row saved without the links it was given */
+    write: async (set: Repo, saved: SpaceTx) => {
+      if (held.length > 0) await linkManyIn(set, linkEntriesFor(saved, undefined, held));
     },
   };
 }
@@ -969,18 +969,18 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
         merchant: merchant.trim(),
         ...(tx?.loanCounted === 1 ? { loanCounted: 1 as const } : {}),
       };
-      // the entry, its parts, its bank row and its counter leg stand or fall together: a leg is never left without its
-      // payment, nor a payment without its leg
+      // the entry, its parts, its counter leg, its paid-back links, its bank row and its history line stand or fall
+      // together: a leg is never left without its payment, nor a payment without its leg, nor an unsaved entry told
       await repo.atomic(async (set) => {
         await set.upsert('transaction', spaceId, rowId, { ...fields, ...entryFieldsFor(onBank, tx, canCount && countIn, bank?.apart) });
         if (resized) await writeTxTransform(set, { id: rowId, spaceId, feedSpaceId: undefined, needsReview: 0 }, { splits: resized });
         // the leg first: a link to the bank's row then retires the entry's leg and mints the bank row's, never both
         await followCounterLeg({ store: set.store, repo: set, spaceId }, legSource, { prev: prevLinked, next: nextLinked, peerId: tx?.transferPeerId });
+        // before the bank link, so the links move onto the bank's row with the rest of the entry's story
+        await reimb.write(set, { ...fields, id: rowId, spaceId, deleted: 0, needsReview: 0 } as unknown as SpaceTx);
         await linkSavedEntry(set.store, set, spaceId, rowId, bank?.link);
+        await logActivity(set.store, set, spaceId, tx ? 'txEdit' : 'txAdd', merchant.trim());
       });
-      // after the set: an entry that could not be written is not told in the history
-      void logActivity(store, repo, spaceId, tx ? 'txEdit' : 'txAdd', merchant.trim());
-      reimb.write({ ...fields, id: rowId, spaceId, deleted: 0, needsReview: 0 } as unknown as SpaceTx);
     })().catch((err: unknown) => {
       saving.current = false;
       reportError('tx-save', err);

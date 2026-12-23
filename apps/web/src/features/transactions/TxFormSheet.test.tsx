@@ -570,6 +570,75 @@ describe('TxFormSheet (demo identity)', () => {
     db.close();
   }, 15_000);
 
+  /** a new expense on the create screen with one paid-back link picked on the way, Add not yet pressed */
+  const stageRepaidExpense = async (merchant: string) => {
+    const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }] = await Promise.all([
+      import('@/db/schema'),
+      import('@/db/backend'),
+      import('@/db/repo'),
+      import('@/sync/hlc'),
+    ]);
+    await openForm();
+    const db = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(db), new HlcClock('rb796'), { trackOutbox: false });
+    await seedRepo.upsert('transaction', 'demo_space', 'back796', {
+      accountId: 'demo_main', date: new Date().toISOString().slice(0, 10), amountCents: 2_500, currency: 'EUR', merchant: 'Pays half back', catId: 'uncategorized', needsReview: 0,
+    });
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '50,00' } });
+    fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: merchant } });
+    fireEvent.click(screen.getByTestId('txform-link-reimb'));
+    fireEvent.click((await screen.findAllByTestId(/^reimb-(pick|suggest)-back796-check$/, {}, { timeout: 5000 }))[0]);
+    fireEvent.click(screen.getByTestId('reimb-save'));
+    await waitFor(() => expect(screen.queryByTestId('screen-reimb-link')).toBeNull(), { timeout: 5000 });
+    expect(screen.getByTestId('txform-reimb-staged-back796').textContent).toContain('€25.00');
+    return db;
+  };
+
+  it('the paid-back link picked while adding is written with the entry and its history line', async () => {
+    const db = await stageRepaidExpense('Concert tickets');
+    const logged = await db.activities.count();
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => {
+      const row = (await db.transactions.toArray()).find((r) => r.merchant === 'Concert tickets');
+      expect(row?.reimbursements).toEqual([{ txId: 'back796', amountCents: 2_500 }]);
+      expect((await db.transactions.get('back796'))?.catId).toBe('reimbursed');
+      expect((await db.activities.toArray()).slice(logged).map((a) => a.kind).sort()).toEqual(['reimburse', 'txAdd']);
+    }, { timeout: 8000 });
+    db.close();
+  }, 30_000);
+
+  it.each([
+    ['the entry’s paid-back link', (args: unknown[]) => args[0] === 'transaction' && Object.hasOwn(args[3] as object, 'reimbursements')],
+    ['the paying-back row’s settle', (args: unknown[]) => args[0] === 'transaction' && args[2] === 'back796'],
+  ])('a save that fails at %s keeps nothing: no entry, no link, nothing settled, nothing logged', async (_step, refuses) => {
+    const db = await stageRepaidExpense('Never half paid');
+    const { Repo } = await import('@/db/repo');
+    const logged = await db.activities.count();
+    const mainBefore = (await shownBalance(db, 'demo_main'))!;
+    const write = Repo.prototype.upsert;
+    let refused = 0;
+    const spy = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: InstanceType<typeof Repo>, ...args: Parameters<typeof write>) {
+      if (!refuses(args)) return write.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof write);
+    try {
+      fireEvent.click(screen.getByTestId('txform-save'));
+      await waitFor(() => expect(refused).toBe(1), { timeout: 5000 });
+      // a write of its own takes its turn after the save's
+      await db.transaction('rw', db.transactions, db.activities, async () => undefined);
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect((await db.transactions.toArray()).some((row) => row.merchant === 'Never half paid')).toBe(false);
+    expect(await db.transactions.get('back796')).toMatchObject({ catId: 'uncategorized' });
+    expect((await db.transactions.get('back796'))?.cats ?? null).toBeNull();
+    expect((await shownBalance(db, 'demo_main'))!).toBe(mainBefore);
+    expect(await db.activities.count()).toBe(logged);
+    db.close();
+  }, 30_000);
+
   it('a manual expense adjusts the account balance live (user bug: it froze)', async () => {
     await openForm();
     const { MunniDB } = await import('@/db/schema');
