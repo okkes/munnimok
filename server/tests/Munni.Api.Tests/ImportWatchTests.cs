@@ -275,6 +275,32 @@ public class WatchFolderServiceTests
         Assert.Contains("\"importRef\":\"TEST-NTRY-0002\"", salary.DataJson);
     }
 
+    // a connection's account taken over by a dropped file would send the next fetch into an account of its own
+    [Fact]
+    public async Task A_dropped_file_leaves_the_name_kind_and_source_of_an_account_a_bank_connection_keeps()
+    {
+        using var db = Db($"watch-{Guid.NewGuid():N}");
+        var space = db.Spaces.Add(new Space { Id = SharedFeed }).Entity;
+        var fields = new Dictionary<string, JsonElement>
+        {
+            ["name"] = JsonSerializer.SerializeToElement("Everyday"),
+            ["type"] = JsonSerializer.SerializeToElement("savings"),
+            ["source"] = JsonSerializer.SerializeToElement("connector"),
+            ["currency"] = JsonSerializer.SerializeToElement("EUR"),
+            ["iban"] = JsonSerializer.SerializeToElement(SharedIban),
+        };
+        await new SyncWriter(db).ApplyAsync(space, null, [new SyncOpDto(ImportIds.OpId("conn:account"), SharedFeed, "account", ImportIds.AccountId(SharedIban), fields, ServerHlc.Now(0))]);
+        await db.SaveChangesAsync();
+
+        await WatchFolderService.IngestFileAsync(db, "watch-owner", Shared("entries.xml"));
+
+        var account = (await db.EntityRows.FindAsync(SharedFeed, "account", ImportIds.AccountId(SharedIban)))!.DataJson;
+        Assert.Contains("\"source\":\"connector\"", account);
+        Assert.Contains("\"name\":\"Everyday\"", account);
+        Assert.Contains("\"type\":\"savings\"", account);
+        Assert.Contains("\"balanceCents\":344896", account);
+    }
+
     [Fact]
     public async Task Two_payments_that_only_look_alike_stay_two_rows()
     {

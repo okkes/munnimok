@@ -133,8 +133,9 @@ public sealed class WatchFolderService(IServiceScopeFactory scopeFactory, IConfi
         string NextHlc() => ServerHlc.Now(counter++);
         var (entryOps, fillOps) = await EntryOpsAsync(db, feedId, iban, stmt, NextHlc);
 
+        var seeded = await db.EntityRows.AnyAsync(r => r.SpaceId == feedId && r.Entity == "account" && r.EntityId == ImportIds.AccountId(iban) && !r.Deleted);
         var writer = new SyncWriter(db);
-        await writer.ApplyAsync(space, null, [AccountOp(feedId, iban, stmt, NextHlc())]);
+        await writer.ApplyAsync(space, null, [AccountOp(feedId, iban, stmt, seeded, NextHlc())]);
         if (fillOps.Count > 0) await writer.ApplyAsync(space, null, fillOps);
         // returns NEW transactions only (the account refresh and the filled fields aren't counted)
         var (_, accepted) = await writer.ApplyAsync(space, null, entryOps);
@@ -186,16 +187,20 @@ public sealed class WatchFolderService(IServiceScopeFactory scopeFactory, IConfi
         return fields.Count == 0 ? null : new SyncOpDto(ImportIds.OpId($"camtfill:{row.Id}"), feedId, "transaction", row.Id, fields, hlc);
     }
 
-    private static SyncOpDto AccountOp(string feedId, string iban, CamtStatement stmt, string hlc)
+    // name, kind and source only seed the row: re-stated, a rename was lost, and a source taken from a bank connection sent
+    // its next fetch into an account of its own
+    private static SyncOpDto AccountOp(string feedId, string iban, CamtStatement stmt, bool seeded, string hlc)
     {
-        var fields = new Dictionary<string, JsonElement>
-        {
-            ["name"] = Json($"Bank · {iban[^4..]}"),
-            ["type"] = Json("checking"),
-            ["source"] = Json("camt053"),
-            ["currency"] = Json(stmt.Currency),
-            ["iban"] = Json(iban),
-        };
+        var fields = seeded
+            ? new Dictionary<string, JsonElement>()
+            : new Dictionary<string, JsonElement>
+            {
+                ["name"] = Json($"Bank · {iban[^4..]}"),
+                ["type"] = Json("checking"),
+                ["source"] = Json("camt053"),
+                ["currency"] = Json(stmt.Currency),
+                ["iban"] = Json(iban),
+            };
         if (stmt.ClosingBalanceCents is { } balance)
         {
             fields["balanceCents"] = Json(balance);
