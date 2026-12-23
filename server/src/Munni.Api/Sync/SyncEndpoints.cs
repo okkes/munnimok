@@ -126,12 +126,7 @@ public static class SyncEndpoints
         var born = space is null;
         if (space is null)
         {
-            // feed ids are deterministic (uuidv5), so guessable from an IBAN: feeds are born only via POST /feeds (security review S1)
-            if (Accounts.FeedAccess.IsFeedShaped(spaceId))
-                return Results.Forbid();
-            // #615: a space that was erased is never born again from a device that still held it
-            if (await SpaceErasure.IsErasedAsync(db, spaceId)) return SpaceErasure.Gone();
-            if (await BirthRefusalAsync(db, usage, userId) is { } full) return full;
+            if (await BirthRefusalAsync(db, usage, spaceId, userId) is { } unborn) return unborn;
             // first push creates the space with the pusher as owner (a lost create race lands in the member check on the retry)
             space = new Space { Id = spaceId };
             db.Spaces.Add(space);
@@ -197,9 +192,14 @@ public static class SyncEndpoints
             .Where(e => e.State == Microsoft.EntityFrameworkCore.EntityState.Added)
             .Sum(e => (long)System.Text.Encoding.UTF8.GetByteCount(e.Entity.PayloadJson));
 
-    /// <summary>A space a person creates counts against the spaces they own, feeds and erased spaces aside.</summary>
-    private static async Task<IResult?> BirthRefusalAsync(AppDbContext db, SyncUsage usage, Guid userId)
+    /// <summary>Whether a push may create the space it names; a space a person creates counts against the spaces they
+    /// own, feeds and erased spaces aside.</summary>
+    private static async Task<IResult?> BirthRefusalAsync(AppDbContext db, SyncUsage usage, string spaceId, Guid userId)
     {
+        // feed ids are deterministic (uuidv5), so guessable from an IBAN: feeds are born only via POST /feeds (security review S1)
+        if (Accounts.FeedAccess.IsFeedShaped(spaceId)) return Results.Forbid();
+        // #615: a space that was erased is never born again from a device that still held it
+        if (await SpaceErasure.IsErasedAsync(db, spaceId)) return SpaceErasure.Gone();
         if (usage.SpaceRefusal(userId) is { } today) return today;
         var owned = await db.SpaceMembers.CountAsync(m =>
             m.UserId == userId && m.Role == Social.SpaceRoles.Owner && !db.FeedSpaces.Any(f => f.Id == m.SpaceId));
