@@ -131,15 +131,59 @@ public sealed class WatchFolderService(IServiceScopeFactory scopeFactory, IConfi
 
         var counter = 0;
         string NextHlc() => ServerHlc.Now(counter++);
-        var entryOps = stmt.Entries.Select(entry => EntryOp(feedId, iban, entry, NextHlc())).ToList();
+        var (entryOps, fillOps) = await EntryOpsAsync(db, feedId, iban, stmt, NextHlc);
 
         var writer = new SyncWriter(db);
         await writer.ApplyAsync(space, null, [AccountOp(feedId, iban, stmt, NextHlc())]);
-        // returns NEW transactions only (the account refresh isn't counted)
+        if (fillOps.Count > 0) await writer.ApplyAsync(space, null, fillOps);
+        // returns NEW transactions only (the account refresh and the filled fields aren't counted)
         var (_, accepted) = await writer.ApplyAsync(space, null, entryOps);
         await AccountSourceBook.RecordFileAsync(db, feedId, ImportIds.AccountId(iban), owner.Id, DateTimeOffset.UtcNow, CancellationToken.None);
         await db.SaveChangesAsync();
         return accepted;
+    }
+
+    // an entry the account already holds from another route is that row: no new row, only what the row left empty is filled
+    // (docs/connectors/camt053.md, "One payment, two routes")
+    private static async Task<(List<SyncOpDto> Entries, List<SyncOpDto> Fills)> EntryOpsAsync(
+        AppDbContext db, string feedId, string iban, CamtStatement stmt, Func<string> nextHlc)
+    {
+        var accountId = ImportIds.AccountId(iban);
+        var stored = await db.EntityRows
+            .Where(r => r.SpaceId == feedId && r.Entity == "transaction" && !r.Deleted)
+            .Select(r => new { r.EntityId, r.DataJson })
+            .ToListAsync();
+        var existing = stored.Select(r => r.EntityId).ToHashSet(StringComparer.Ordinal);
+        var held = stored
+            .Select(r => JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(r.DataJson) is { } data ? HeldRow.Of(r.EntityId, data, accountId) : null)
+            .OfType<HeldRow>()
+            .ToList();
+        var own = stmt.Entries.Select(entry => ImportIds.TransactionId(iban, entry.Ref)).ToHashSet(StringComparer.Ordinal);
+        var taken = new HashSet<string>(StringComparer.Ordinal);
+
+        var entries = new List<SyncOpDto>();
+        var fills = new List<SyncOpDto>();
+        foreach (var entry in stmt.Entries)
+        {
+            var row = existing.Contains(ImportIds.TransactionId(iban, entry.Ref)) ? null : SameEntry.HeldRowFor(entry, held, taken, own);
+            if (row is null)
+            {
+                entries.Add(EntryOp(feedId, iban, entry, nextHlc()));
+                continue;
+            }
+            taken.Add(row.Id);
+            if (FillOp(feedId, row, entry, nextHlc()) is { } fill) fills.Add(fill);
+        }
+        return (entries, fills);
+    }
+
+    private static SyncOpDto? FillOp(string feedId, HeldRow row, CamtEntry entry, string hlc)
+    {
+        var fields = new Dictionary<string, JsonElement>();
+        if (string.IsNullOrWhiteSpace(row.CounterIban) && !string.IsNullOrWhiteSpace(entry.CounterpartyIban))
+            fields["counterIban"] = Json(ImportIds.Normalize(entry.CounterpartyIban));
+        if (string.IsNullOrEmpty(row.Description) && entry.Description.Length > 0) fields["description"] = Json(entry.Description);
+        return fields.Count == 0 ? null : new SyncOpDto(ImportIds.OpId($"camtfill:{row.Id}"), feedId, "transaction", row.Id, fields, hlc);
     }
 
     private static SyncOpDto AccountOp(string feedId, string iban, CamtStatement stmt, string hlc)

@@ -1,4 +1,7 @@
 import 'fake-indexeddb/auto';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { v5 as uuidv5 } from 'uuid';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HlcClock } from '@/sync/hlc';
 import { MunniDB } from '@/db/schema';
@@ -10,8 +13,10 @@ import {
   feedSpaceId,
   forkAccountId,
   forkTransactionId,
+  IMPORT_NS,
   importAccountId,
   personalFeedSpaceId,
+  txMetaId,
 } from '@/domain/feedIds';
 import { visibleTransactions } from '@/db/joined';
 import type { CamtStatement } from '@/lib/camt053/parse';
@@ -749,6 +754,142 @@ describe('a file for an account a bank connection feeds (#238)', () => {
       });
       expect((await importRoutesFor(store, [file()], new Set([copy]), NOW))[0]).toEqual({ kind: 'plain' });
     });
+  });
+});
+
+// docs/connectors/camt053.md, "One payment, two routes": the shared fixture as both file readers read it
+describe('one CAMT.053 payment through a file and a bank connection', () => {
+  interface Read {
+    amountCents: number;
+    currency: string;
+    date: string;
+    counterpartyName: string | null;
+    counterpartyIban: string | null;
+    description: string;
+    ref: { file: string; derived: boolean; bank: string[] };
+  }
+  const fixture = JSON.parse(
+    readFileSync(path.resolve(__dirname, '../../../../../docs/connectors/camt053-fixtures/entries.expected.json'), 'utf8'),
+  ) as { iban: string; currency: string; closingBalanceCents: number; entries: Read[] };
+  const IBAN = fixture.iban;
+  const FEED = feedSpaceId(IBAN);
+  const BANK = canonicalAccountId(IBAN);
+  const [utility, salary, grocery, bakery, kiosk, florist] = fixture.entries;
+  const rowId = (ref: string) => uuidv5(`tx:${IBAN}:${ref}`, IMPORT_NS);
+  const file = (): CamtStatement => ({
+    iban: IBAN,
+    currency: fixture.currency,
+    closingBalanceCents: fixture.closingBalanceCents,
+    balanceAsOf: '2026-01-08',
+    entries: fixture.entries.map((e) => ({
+      amountCents: e.amountCents,
+      currency: e.currency,
+      date: e.date,
+      ...(e.counterpartyName ? { counterpartyName: e.counterpartyName } : {}),
+      ...(e.counterpartyIban ? { counterpartyIban: e.counterpartyIban } : {}),
+      description: e.description,
+      ref: e.ref.file,
+      refDerived: e.ref.derived,
+      bankRefs: e.ref.bank,
+    })),
+  });
+  const older = [{ choice: 'older' as const, bankAccountId: BANK, cutOver: '2026-02-01' }];
+  const gateway = { register: async () => FEED, attach: async () => undefined };
+  let db: MunniDB;
+  let repo: Repo;
+  let store: DexieBackend;
+  let wall = 3_000_000;
+
+  /** a row held under another id: the bank connection's own reference, or what an earlier import used */
+  const held = (spaceId: string, accountId: string, e: Read, importRef: string, extra: Record<string, unknown> = {}) =>
+    repo.upsert('transaction', spaceId, rowId(importRef), {
+      accountId,
+      date: e.date,
+      amountCents: e.amountCents,
+      currency: e.currency,
+      merchant: e.counterpartyName ?? e.description.slice(0, 40),
+      description: e.description,
+      importRef,
+      ...extra,
+    });
+  const rowsOf = async (accountId: string) => (await db.transactions.toArray()).filter((tx) => tx.accountId === accountId && tx.deleted === 0);
+
+  beforeEach(async () => {
+    db = new MunniDB(`camt_routes_${++counter}`);
+    store = new DexieBackend(db);
+    repo = new Repo(store, new HlcClock('dev', undefined, () => ++wall), { trackOutbox: false });
+    await repo.upsert('space', 's1', 's1', { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month' });
+  });
+  afterEach(async () => db.delete());
+
+  describe('a file after the bank connection', () => {
+    beforeEach(async () => {
+      await repo.upsert('account', FEED, BANK, {
+        name: 'Betaal', type: 'checking', source: 'connector', provider: 'asn-nl', connectionId: 'conn-1',
+        currency: 'EUR', balanceCents: 500, balanceAsOf: '2026-01-09', iban: IBAN, lastSyncedAt: '2026-01-09T03:00:00Z',
+      });
+    });
+
+    it('adds only the payment the bank has not fetched; what the bank holds keeps its id, its category and gains what it lacked', async () => {
+      await held(FEED, BANK, utility, 'TEST-ACCT-0001');
+      await held(FEED, BANK, salary, 'TEST-NTRY-0002');
+      await held(FEED, BANK, grocery, 'TEST-NTRY-0003');
+      await held(FEED, BANK, bakery, 'syn-0000000000000001');
+      await held(FEED, BANK, kiosk, 'syn-0000000000000002');
+      await held(FEED, BANK, kiosk, 'syn-0000000000000003');
+      const salaryId = rowId('TEST-NTRY-0002');
+      await repo.upsert('txMeta', 's1', txMetaId('s1', salaryId), { txId: salaryId, catId: 'salary', needsReview: 0 });
+
+      const result = await importCamtStatements(repo, store, 's1', [file()], gateway, undefined, older);
+
+      expect(result).toMatchObject({ imported: 1, skipped: 6 });
+      const rows = await rowsOf(BANK);
+      expect(rows).toHaveLength(7);
+      expect(rows.filter((tx) => tx.importRef === florist.ref.file)).toHaveLength(1);
+      expect(rows.find((tx) => tx.importRef === 'TEST-E2E-0002')).toBeUndefined();
+      expect(await db.transactions.get(salaryId)).toMatchObject({ importRef: 'TEST-NTRY-0002', counterIban: 'NL00TEST0000000003' });
+      expect(await db.txMeta.get(txMetaId('s1', salaryId))).toMatchObject({ catId: 'salary', needsReview: 0 });
+    });
+
+    it('two payments that only look alike stay two: the numbering and a differing reference keep them apart', async () => {
+      await held(FEED, BANK, kiosk, 'syn-0000000000000002');
+      await held(FEED, BANK, utility, 'OTHER-BANK-REF');
+
+      const result = await importCamtStatements(repo, store, 's1', [file()], gateway, undefined, older);
+
+      expect(result).toMatchObject({ imported: 6, skipped: 1 });
+      const rows = await rowsOf(BANK);
+      expect(rows.filter((tx) => tx.merchant === 'Test Kiosk').map((tx) => tx.importRef).sort()).toEqual([
+        '2026-01-08:150:Test Kiosk:Test coffee#2',
+        'syn-0000000000000002',
+      ]);
+      expect(rows.filter((tx) => tx.merchant === 'Test Utility Company').map((tx) => tx.importRef).sort()).toEqual(['OTHER-BANK-REF', 'TEST-ACCT-0001']);
+    });
+  });
+
+  it('a file imported before collapsed rows: importing it again adds exactly those, and the rows it kept keep their ids', async () => {
+    await repo.upsert('account', 's1', BANK, { name: 'Bank', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0, iban: IBAN });
+    const earlier: [Read, string][] = [
+      [utility, 'TEST-ACCT-0001'],
+      [salary, 'TEST-E2E-0002'],
+      [grocery, 'TEST-NTRY-0003'],
+      [bakery, 'NOTPROVIDED'],
+      [kiosk, kiosk.ref.file],
+    ];
+    for (const [e, ref] of earlier) await held('s1', BANK, e, ref, { catId: 'uncategorized', needsReview: 1 });
+    await repo.upsert('transaction', 's1', rowId('NOTPROVIDED'), { catId: 'groceries', needsReview: 0 });
+
+    const result = await importCamtStatements(repo, store, 's1', [file()]);
+
+    expect(result).toMatchObject({ imported: 2, skipped: 5 });
+    const rows = await rowsOf(BANK);
+    expect(rows).toHaveLength(7);
+    expect(rows.filter((tx) => !earlier.some(([, ref]) => ref === tx.importRef)).map((tx) => tx.importRef).sort()).toEqual([
+      '2026-01-07:725:Test Florist:Test flowers',
+      '2026-01-08:150:Test Kiosk:Test coffee#2',
+    ]);
+    expect(await db.transactions.get(rowId('NOTPROVIDED'))).toMatchObject({ merchant: 'Test Bakery', catId: 'groceries', needsReview: 0 });
+    expect(await importCamtStatements(repo, store, 's1', [file()])).toMatchObject({ imported: 0, skipped: 7 });
   });
 });
 

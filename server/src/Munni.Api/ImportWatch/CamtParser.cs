@@ -12,7 +12,9 @@ public sealed record CamtEntry(
     string? CounterpartyName,
     string? CounterpartyIban,
     string Description,
-    string Ref);
+    string Ref,
+    bool RefIsDerived, // Ref was built from the content: the bank gave none
+    IReadOnlyList<string> BankRefs); // every reference the bank gave, the NOTPROVIDED placeholder left out
 
 public sealed record CamtStatement(
     string Iban,
@@ -39,11 +41,10 @@ public static class CamtParser
     {
         var iban = Text(stmt, "Acct", "Id", "IBAN") ?? "";
         var currency = Text(stmt, "Acct", "Ccy") ?? "EUR";
-        var entries = Children(stmt, "Ntry")
+        var entries = WithReferences(Children(stmt, "Ntry")
             .Select(ntry => ParseEntry(ntry, currency))
             .Where(entry => entry is not null)
-            .Select(entry => entry!)
-            .ToList();
+            .Select(entry => entry!));
         var closing = ParseClosingBalance(stmt, currency);
         return new CamtStatement(iban, currency, closing?.Cents, closing?.Date, entries);
     }
@@ -65,7 +66,33 @@ public static class CamtParser
         return closing;
     }
 
-    private static CamtEntry? ParseEntry(XElement ntry, string statementCurrency)
+    private sealed record ReadEntry(CamtEntry Entry, string BuiltRef);
+
+    // the bank's first reference, else the built one; identical built ones are numbered in the file's order and the first
+    // keeps the bare reference every earlier import gave it
+    private static List<CamtEntry> WithReferences(IEnumerable<ReadEntry> read)
+    {
+        var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+        var entries = new List<CamtEntry>();
+        foreach (var (entry, builtRef) in read)
+        {
+            if (entry.BankRefs.Count > 0)
+            {
+                entries.Add(entry with { Ref = entry.BankRefs[0], RefIsDerived = false });
+                continue;
+            }
+            seen.TryGetValue(builtRef, out var occurrence);
+            seen[builtRef] = occurrence + 1;
+            var reference = occurrence == 0 ? builtRef : $"{builtRef}#{(occurrence + 1).ToString(CultureInfo.InvariantCulture)}";
+            entries.Add(entry with { Ref = reference, RefIsDerived = true });
+        }
+        return entries;
+    }
+
+    // the ISO placeholder for "no end-to-end reference": it names no entry
+    private static bool IsPlaceholder(string reference) => string.Equals(reference, "NOTPROVIDED", StringComparison.OrdinalIgnoreCase);
+
+    private static ReadEntry? ParseEntry(XElement ntry, string statementCurrency)
     {
         var amtEl = Children(ntry, "Amt").FirstOrDefault();
         var currency = amtEl?.Attribute("Ccy")?.Value ?? statementCurrency;
@@ -98,22 +125,29 @@ public static class CamtParser
         }
 
         // MUST match the client's fallback chain — ids depend on it
-        var reference =
-            Text(ntry, "AcctSvcrRef") ??
-            Text(txDtls, "Refs", "AcctSvcrRef") ??
-            Text(txDtls, "Refs", "EndToEndId") ??
-            Text(ntry, "NtryRef") ??
-            Text(txDtls, "Refs", "TxId") ??
-            $"{date}:{CurrencyMinorUnits.LegacyHundredths(cents.Value, currency)}:{counterpartyName ?? ""}:{Truncate(description, 40)}";
+        var stated = new[]
+        {
+            Text(ntry, "AcctSvcrRef"),
+            Text(txDtls, "Refs", "AcctSvcrRef"),
+            Text(txDtls, "Refs", "EndToEndId"),
+            Text(ntry, "NtryRef"),
+            Text(txDtls, "Refs", "TxId"),
+        }.OfType<string>().ToList();
+        var bankRefs = stated.Where(r => !IsPlaceholder(r)).Distinct(StringComparer.Ordinal).ToList();
+        // the amount stays in hundredths of the major unit, the scale every earlier import built with, whatever the currency
+        var builtRef = $"{date}:{CurrencyMinorUnits.LegacyHundredths(cents.Value, currency)}:{counterpartyName ?? ""}:{Truncate(description, 40)}";
 
-        return new CamtEntry(
+        var entry = new CamtEntry(
             debit ? -cents.Value : cents.Value,
             currency,
             date,
             counterpartyName,
             counterpartyIban,
             description,
-            reference);
+            builtRef,
+            true,
+            bankRefs);
+        return new ReadEntry(entry, builtRef);
     }
 
     private static string Truncate(string value, int max) => value.Length <= max ? value : value[..max];

@@ -1,9 +1,9 @@
 {
   "spec": "../camt053.md",
-  "ids": "ref.file is the reference of both file readers, ref.connector the connector's; syn-* is a connector id built from the content",
+  "ids": "ref.file is the reference of both file readers, ref.connector the connector's; syn-* is a connector id built from the content; ref.derived says the file readers built theirs, ref.bank lists every reference the bank gave the entry",
   "iban": "NL00TEST0000000001",
   "currency": "EUR",
-  "closingBalanceCents": 345771,
+  "closingBalanceCents": 344896,
   "entries": [
     {
       "amountCents": -1234,
@@ -12,7 +12,15 @@
       "counterpartyName": "Test Utility Company",
       "counterpartyIban": "NL00TEST0000000002",
       "description": "Test invoice 0001",
-      "ref": { "file": "TEST-ACCT-0001", "connector": "TEST-ACCT-0001" },
+      "ref": {
+        "file": "TEST-ACCT-0001",
+        "connector": "TEST-ACCT-0001",
+        "derived": false,
+        "bank": [
+          "TEST-ACCT-0001",
+          "TEST-E2E-0001"
+        ]
+      },
       "keptException": null
     },
     {
@@ -22,7 +30,15 @@
       "counterpartyName": "Test Employer",
       "counterpartyIban": "NL00TEST0000000003",
       "description": "Test salary January",
-      "ref": { "file": "TEST-E2E-0002", "connector": "TEST-NTRY-0002" },
+      "ref": {
+        "file": "TEST-E2E-0002",
+        "connector": "TEST-NTRY-0002",
+        "derived": false,
+        "bank": [
+          "TEST-E2E-0002",
+          "TEST-NTRY-0002"
+        ]
+      },
       "keptException": "1: the connector reads NtryRef before the transaction details' references"
     },
     {
@@ -32,7 +48,14 @@
       "counterpartyName": "Test Grocery 0042",
       "counterpartyIban": null,
       "description": "Test Grocery 0042 >TESTCITY 06.01.26 12:00",
-      "ref": { "file": "TEST-NTRY-0003", "connector": "TEST-NTRY-0003" },
+      "ref": {
+        "file": "TEST-NTRY-0003",
+        "connector": "TEST-NTRY-0003",
+        "derived": false,
+        "bank": [
+          "TEST-NTRY-0003"
+        ]
+      },
       "keptException": null
     },
     {
@@ -42,8 +65,13 @@
       "counterpartyName": "Test Bakery",
       "counterpartyIban": null,
       "description": "Test bread",
-      "ref": { "file": "NOTPROVIDED", "connector": "syn-*" },
-      "keptException": "2: the file readers accept the NOTPROVIDED placeholder as a reference"
+      "ref": {
+        "file": "2026-01-07:500:Test Bakery:Test bread",
+        "connector": "syn-*",
+        "derived": true,
+        "bank": []
+      },
+      "keptException": "3: each reader builds an id from the content its own way"
     },
     {
       "amountCents": -150,
@@ -52,7 +80,42 @@
       "counterpartyName": "Test Kiosk",
       "counterpartyIban": null,
       "description": "Test coffee",
-      "ref": { "file": "2026-01-08:150:Test Kiosk:Test coffee", "connector": "syn-*" },
+      "ref": {
+        "file": "2026-01-08:150:Test Kiosk:Test coffee",
+        "connector": "syn-*",
+        "derived": true,
+        "bank": []
+      },
+      "keptException": "3: each reader builds an id from the content its own way"
+    },
+    {
+      "amountCents": -725,
+      "currency": "EUR",
+      "date": "2026-01-07",
+      "counterpartyName": "Test Florist",
+      "counterpartyIban": null,
+      "description": "Test flowers",
+      "ref": {
+        "file": "2026-01-07:725:Test Florist:Test flowers",
+        "connector": "syn-*",
+        "derived": true,
+        "bank": []
+      },
+      "keptException": "3: each reader builds an id from the content its own way"
+    },
+    {
+      "amountCents": -150,
+      "currency": "EUR",
+      "date": "2026-01-08",
+      "counterpartyName": "Test Kiosk",
+      "counterpartyIban": null,
+      "description": "Test coffee",
+      "ref": {
+        "file": "2026-01-08:150:Test Kiosk:Test coffee#2",
+        "connector": "syn-*",
+        "derived": true,
+        "bank": []
+      },
       "keptException": "3: each reader builds an id from the content its own way"
     }
   ]

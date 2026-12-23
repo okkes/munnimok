@@ -30,6 +30,7 @@ import { manualBalanceAt, manualBalanceCents, newestCorrectionDay } from '@/doma
 import { manualBalanceDate } from './accountTypes';
 import { balanceAfterRollback, correctionToKeep, rememberImportBalance } from './importBalances';
 import type { StatedBalance } from './importBalances';
+import { heldRowFor } from '@/lib/camt053/sameEntry';
 import { getCurrentLang } from '@/i18n';
 import { en } from '@/i18n/en';
 import { nl } from '@/i18n/nl';
@@ -201,6 +202,42 @@ interface EntryContext {
   importedBy?: string;
   /** the feed of the person's own copy of the account: its rows' ids carry it */
   forkFeedId?: string;
+  seen: StatementSeen;
+}
+
+/** one statement's run: the ids its own entries map to, and the account's rows another route holds, each taken once */
+interface StatementSeen {
+  own: ReadonlySet<string>;
+  taken: Set<string>;
+  rows?: Promise<TransactionRow[]>;
+}
+
+type Entry = ParsedStatement['entries'][number];
+
+/** the row id of an entry in its account: in the person's own copy the id carries the copy's feed */
+const entryTxId = (target: { iban: string; forkFeedId?: string }, ref: string): string =>
+  target.forkFeedId ? forkTransactionId(target.iban, target.forkFeedId, ref) : uuidv5(`tx:${target.iban}:${ref}`, IMPORT_NS);
+
+const statementSeen = (target: { iban: string; forkFeedId?: string }, entries: readonly Entry[]): StatementSeen => ({
+  own: new Set(entries.map((entry) => entryTxId(target, entry.ref))),
+  taken: new Set(),
+});
+
+/** a CAMT entry its account already holds from another route is that row: nothing new, only what the row left empty is
+ *  filled (docs/connectors/camt053.md, "One payment, two routes") */
+async function heldElsewhere(ctx: EntryContext, feedId: string, entry: Entry): Promise<boolean> {
+  if (!entry.bankRefs) return false;
+  const { seen } = ctx;
+  seen.rows ??= ctx.store.bySpace('transaction', feedId).then((rows) => rows.filter((row) => row.accountId === ctx.accountId));
+  const row = heldRowFor({ ...entry, bankRefs: entry.bankRefs }, await seen.rows, seen.taken, seen.own);
+  if (!row) return false;
+  seen.taken.add(row.id);
+  const fill = {
+    ...(!row.counterIban && entry.counterpartyIban ? { counterIban: normalizeIban(entry.counterpartyIban) } : {}),
+    ...(!row.description && entry.description ? { description: entry.description } : {}),
+  };
+  if (Object.keys(fill).length > 0) await ctx.repo.upsert('transaction', row.spaceId, row.id, fill);
+  return true;
 }
 
 async function uploaderName(store: StorageBackend): Promise<string | undefined> {
@@ -260,8 +297,9 @@ function resolveEntryPrediction(
 }
 
 async function importEntry(ctx: EntryContext, entry: ParsedStatement['entries'][number]): Promise<boolean> {
-  const txId = uuidv5(`tx:${ctx.iban}:${entry.ref}`, IMPORT_NS);
+  const txId = entryTxId(ctx, entry.ref);
   if (await ctx.store.get('transaction', txId)) return false;
+  if (await heldElsewhere(ctx, ctx.spaceId, entry)) return false;
 
   const { predicted, matchedId } = resolveEntryPrediction(ctx, entry);
   await ctx.repo.upsert('transaction', ctx.spaceId, txId, {
@@ -378,8 +416,9 @@ async function importMerged(
     await keepMergedAccount(repo, spaceId, accountId, match, stmt, batchId);
 
     let txCount = 0;
+    const seen = statementSeen({ iban }, stmt.entries);
     for (const entry of stmt.entries) {
-      if (await importEntry({ repo, store, spaceId, accountId, iban, memory, keywordRules, counterCandidates, batchId, importedBy }, entry)) {
+      if (await importEntry({ repo, store, spaceId, accountId, iban, memory, keywordRules, counterCandidates, batchId, importedBy, seen }, entry)) {
         imported++;
         txCount++;
       } else {
@@ -500,7 +539,7 @@ interface EntryTarget {
 
 async function importEntries(run: FeedRun, target: EntryTarget, entries: ParsedStatement['entries'], batchId: string): Promise<number> {
   const { repo, store, spaceId, memory, keywordRules, counterCandidates, importedBy, tally } = run;
-  const ctx = { repo, store, spaceId, memory, keywordRules, counterCandidates, importedBy, ...target, batchId };
+  const ctx = { repo, store, spaceId, memory, keywordRules, counterCandidates, importedBy, ...target, batchId, seen: statementSeen(target, entries) };
   let txCount = 0;
   for (const entry of entries) {
     if (await importFeedEntry(ctx, target.feedId, entry)) {
@@ -608,8 +647,9 @@ async function importFeedEntry(
   feedId: string,
   entry: ParsedStatement['entries'][number],
 ): Promise<boolean> {
-  const txId = ctx.forkFeedId ? forkTransactionId(ctx.iban, ctx.forkFeedId, entry.ref) : uuidv5(`tx:${ctx.iban}:${entry.ref}`, IMPORT_NS);
+  const txId = entryTxId(ctx, entry.ref);
   if (await ctx.store.get('transaction', txId)) return false;
+  if (await heldElsewhere(ctx, feedId, entry)) return false;
 
   await ctx.repo.upsert('transaction', feedId, txId, {
     accountId: ctx.accountId,

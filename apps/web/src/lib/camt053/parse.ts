@@ -11,8 +11,13 @@ export interface CamtEntry {
   counterpartyName?: string;
   counterpartyIban?: string;
   description: string;
-  /** bank-side reference for idempotent import (AcctSvcrRef / EndToEndId) */
+  /** the entry's reference for idempotent import: the bank's own (AcctSvcrRef / EndToEndId …), else one built from content */
   ref: string;
+  // only this reader says these two; the CSV readers that share the shape build every reference themselves
+  /** `ref` was built from the entry's content because the bank gave none */
+  refDerived?: boolean;
+  /** every reference the bank gave the entry, the `NOTPROVIDED` placeholder left out: another route may carry any of them */
+  bankRefs?: string[];
 }
 
 export interface CamtStatement {
@@ -58,7 +63,12 @@ function parseClosingBalance(stmt: Element, statementCurrency: string): { cents:
   return closing;
 }
 
-function parseEntry(ntry: Element, statementCurrency: string): CamtEntry | null {
+/** the ISO placeholder for "no end-to-end reference": it names no entry */
+const isPlaceholder = (ref: string): boolean => ref.toUpperCase() === 'NOTPROVIDED';
+
+type ReadEntry = Omit<CamtEntry, 'ref' | 'refDerived' | 'bankRefs'> & { bankRefs: string[]; builtRef: string };
+
+function parseEntry(ntry: Element, statementCurrency: string): ReadEntry | null {
   const amount = amountOf(children(ntry, 'Amt')[0], statementCurrency);
   if (amount === null) return null;
   const debit = text(ntry, 'CdtDbtInd') === 'DBIT';
@@ -86,15 +96,15 @@ function parseEntry(ntry: Element, statementCurrency: string): CamtEntry | null 
   }
 
   // ING exports carry AcctSvcrRef/EndToEndId (order preserved so ids of
-  // past imports never change); ASN only numbers entries via NtryRef/TxId. The built one keeps the amount in
-  // hundredths of the major unit, the scale every earlier import used, whatever the currency
-  const ref =
-    text(ntry, 'AcctSvcrRef') ??
-    text(txDtls, 'Refs', 'AcctSvcrRef') ??
-    text(txDtls, 'Refs', 'EndToEndId') ??
-    text(ntry, 'NtryRef') ??
-    text(txDtls, 'Refs', 'TxId') ??
-    `${date}:${legacyHundredths(amount.minor, amount.currency)}:${counterpartyName ?? ''}:${description.slice(0, 40)}`;
+  // past imports never change); ASN only numbers entries via NtryRef/TxId
+  const stated = [
+    text(ntry, 'AcctSvcrRef'),
+    text(txDtls, 'Refs', 'AcctSvcrRef'),
+    text(txDtls, 'Refs', 'EndToEndId'),
+    text(ntry, 'NtryRef'),
+    text(txDtls, 'Refs', 'TxId'),
+  ].filter((ref): ref is string => ref !== undefined);
+  const bankRefs = [...new Set(stated.filter((ref) => !isPlaceholder(ref)))];
 
   return {
     amountCents: debit ? -amount.minor : amount.minor,
@@ -103,8 +113,22 @@ function parseEntry(ntry: Element, statementCurrency: string): CamtEntry | null 
     counterpartyName,
     counterpartyIban,
     description,
-    ref,
+    bankRefs,
+    // the amount stays in hundredths of the major unit, the scale every earlier import built with, whatever the currency
+    builtRef: `${date}:${legacyHundredths(amount.minor, amount.currency)}:${counterpartyName ?? ''}:${description.slice(0, 40)}`,
   };
+}
+
+/** the bank's first reference, else the built one; identical built ones are numbered in the file's order and the first
+ *  keeps the bare reference every earlier import gave it */
+function withReferences(read: ReadEntry[]): CamtEntry[] {
+  const seen = new Map<string, number>();
+  return read.map(({ builtRef, ...entry }) => {
+    if (entry.bankRefs.length > 0) return { ...entry, ref: entry.bankRefs[0], refDerived: false };
+    const occurrence = seen.get(builtRef) ?? 0;
+    seen.set(builtRef, occurrence + 1);
+    return { ...entry, ref: occurrence === 0 ? builtRef : `${builtRef}#${occurrence + 1}`, refDerived: true };
+  });
 }
 
 export function parseCamt053(xml: string): CamtStatement[] {
@@ -118,9 +142,11 @@ export function parseCamt053(xml: string): CamtStatement[] {
   return children(bkToCstmr, 'Stmt').map((stmt) => {
     const iban = text(stmt, 'Acct', 'Id', 'IBAN') ?? '';
     const currency = text(stmt, 'Acct', 'Ccy') ?? 'EUR';
-    const entries = children(stmt, 'Ntry')
-      .map((ntry) => parseEntry(ntry, currency))
-      .filter((entry): entry is CamtEntry => entry !== null);
+    const entries = withReferences(
+      children(stmt, 'Ntry')
+        .map((ntry) => parseEntry(ntry, currency))
+        .filter((entry): entry is ReadEntry => entry !== null),
+    );
     const closing = parseClosingBalance(stmt, currency);
     return { iban, currency, closingBalanceCents: closing?.cents ?? null, balanceAsOf: closing?.date ?? null, entries };
   });

@@ -12,7 +12,7 @@
       </Bal>
       <Bal>
         <Tp><CdOrPrtry><Cd>CLBD</Cd></CdOrPrtry></Tp>
-        <Amt Ccy="EUR">3457.71</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2026-01-08</Dt></Dt>
+        <Amt Ccy="EUR">3448.96</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2026-01-08</Dt></Dt>
       </Bal>
       <Ntry>
         <Amt Ccy="EUR">12.34</Amt><CdtDbtInd>DBIT</CdtDbtInd>
@@ -58,6 +58,23 @@
       <Ntry>
         <Amt Ccy="EUR">1.50</Amt><CdtDbtInd>DBIT</CdtDbtInd>
         <ValDt><Dt>2026-01-08</Dt></ValDt>
+        <NtryDtls><TxDtls>
+          <RltdPties><Cdtr><Nm>Test Kiosk</Nm></Cdtr></RltdPties>
+          <RmtInf><Ustrd>Test coffee</Ustrd></RmtInf>
+        </TxDtls></NtryDtls>
+      </Ntry>
+      <Ntry>
+        <Amt Ccy="EUR">7.25</Amt><CdtDbtInd>DBIT</CdtDbtInd>
+        <BookgDt><Dt>2026-01-07</Dt></BookgDt>
+        <NtryDtls><TxDtls>
+          <Refs><EndToEndId>NOTPROVIDED</EndToEndId></Refs>
+          <RltdPties><Cdtr><Nm>Test Florist</Nm></Cdtr></RltdPties>
+          <RmtInf><Ustrd>Test flowers</Ustrd></RmtInf>
+        </TxDtls></NtryDtls>
+      </Ntry>
+      <Ntry>
+        <Amt Ccy="EUR">1.50</Amt><CdtDbtInd>DBIT</CdtDbtInd>
+        <BookgDt><Dt>2026-01-08</Dt></BookgDt>
         <NtryDtls><TxDtls>
           <RltdPties><Cdtr><Nm>Test Kiosk</Nm></Cdtr></RltdPties>
           <RmtInf><Ustrd>Test coffee</Ustrd></RmtInf>

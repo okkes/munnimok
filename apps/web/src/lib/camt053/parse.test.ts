@@ -254,7 +254,7 @@ describe('the shared CAMT.053 fixtures', () => {
     counterpartyName: string | null;
     counterpartyIban: string | null;
     description: string;
-    ref: { file: string };
+    ref: { file: string; derived: boolean; bank: string[] };
     keptException: string | null;
   }
   const expected = JSON.parse(readFileSync(path.join(dir, 'entries.expected.json'), 'utf8')) as {
@@ -279,7 +279,23 @@ describe('the shared CAMT.053 fixtures', () => {
         counterpartyIban: e.counterpartyIban ?? null,
         description: e.description,
         ref: e.ref,
+        derived: e.refDerived,
+        bank: e.bankRefs,
       })),
-    ).toEqual(expected.entries.map(({ ref, keptException: _, ...rest }) => ({ ...rest, ref: ref.file })));
+    ).toEqual(
+      expected.entries.map(({ ref, keptException: _, ...rest }) => ({ ...rest, ref: ref.file, derived: ref.derived, bank: ref.bank })),
+    );
+  });
+
+  it('numbers identical built references in the order of the file and keeps the first one bare', () => {
+    const xml = readFileSync(path.join(dir, 'entries.xml'), 'utf8');
+    const kiosk = xml.split('<Ntry>').find((part) => part.includes('Test Kiosk'))!.split('</Ntry>')[0];
+    const [statement] = parseCamt053(xml.replace('</Stmt>', `<Ntry>${kiosk}</Ntry></Stmt>`));
+
+    expect(statement.entries.filter((e) => e.counterpartyName === 'Test Kiosk').map((e) => e.ref)).toEqual([
+      '2026-01-08:150:Test Kiosk:Test coffee',
+      '2026-01-08:150:Test Kiosk:Test coffee#2',
+      '2026-01-08:150:Test Kiosk:Test coffee#3',
+    ]);
   });
 });
