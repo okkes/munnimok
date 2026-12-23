@@ -142,7 +142,7 @@ public sealed class LiveFrameTests(ITestOutputHelper output) : IAsyncLifetime
     }
 
     /// Chromium keeps at most three frames unacknowledged and drops the rest for good:
-    /// every frame is acknowledged on landing, so the newest always arrives
+    /// every frame is acknowledged on landing, and the last answer after a stretch at that cap asks for the page again
     [Fact]
     public async Task The_last_state_of_a_busy_page_arrives_however_slowly_it_is_taken()
     {
@@ -150,20 +150,41 @@ public sealed class LiveFrameTests(ITestOutputHelper output) : IAsyncLifetime
         await using var camera = await CameraAsync(page);
         await camera.NextAsync("the first frame");
 
-        await page.EvaluateAsync(@"() => new Promise(done => {
+        await page.EvaluateAsync(AnimateThenTurnRed);
+
+        await camera.UntilAsync(frame => _decoder!.IsRedAsync(frame.Jpeg), "the red frame the animation ended on");
+    }
+
+    /// held acknowledgements stand in for a host too busy to answer in time: the browser stops at its cap, the red
+    /// picture is drawn after that and dropped, and the page is still by the time the answers go out
+    [Fact]
+    public async Task The_last_state_arrives_after_the_browser_waited_for_acknowledgements()
+    {
+        var page = await NewPageAsync(LoginForm());
+        await using var camera = await CameraAsync(page);
+        await camera.NextAsync("the first frame");
+
+        camera.Acks.Hold();
+        await page.EvaluateAsync(AnimateThenTurnRed);
+        Assert.True(camera.Acks.Waiting >= 3, $"only {camera.Acks.Waiting} frames came while held, so the browser never had to wait");
+        camera.Acks.Release();
+
+        await camera.UntilAsync(frame => _decoder!.IsRedAsync(frame.Jpeg), "the red frame the animation ended on");
+    }
+
+    /// sixty changes, one per drawn frame, then a red page that stays; resolves three frames after the red one,
+    /// so the red picture has been drawn by then
+    private const string AnimateThenTurnRed = @"() => new Promise(done => {
             let n = 0;
             const h = document.querySelector('h1');
             const tick = () => {
                 h.textContent = 'Inloggen ' + (n++);
                 if (n < 60) { requestAnimationFrame(tick); return; }
                 document.body.style.background = '#ff0000';
-                requestAnimationFrame(() => requestAnimationFrame(done));
+                requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)));
             };
             requestAnimationFrame(tick);
-        })");
-
-        await camera.UntilAsync(frame => _decoder!.IsRedAsync(frame.Jpeg), "the red frame the animation ended on");
-    }
+        })";
 
     [Fact]
     public async Task A_context_with_no_viewport_is_streamed_at_the_size_the_browser_reports()
@@ -313,8 +334,13 @@ public sealed class LiveFrameTests(ITestOutputHelper output) : IAsyncLifetime
                 url => _left.TrySetResult(url),
                 () => _arrived.Release(),
                 NullLogger.Instance,
-                TimeProvider.System);
+                TimeProvider.System)
+            {
+                BeforeAcknowledging = Acks.PassAsync,
+            };
         }
+
+        public AcknowledgementGate Acks { get; } = new();
 
         public LiveScreencast Camera { get; }
 
@@ -380,6 +406,54 @@ public sealed class LiveFrameTests(ITestOutputHelper output) : IAsyncLifetime
         public Task<string> UntilLeftAsync() => _left.Task.WaitAsync(Deadline);
 
         public ValueTask DisposeAsync() => Camera.DisposeAsync();
+    }
+
+    /// <summary>Open unless a test holds it; while held, every acknowledgement waits here and is counted.</summary>
+    private sealed class AcknowledgementGate
+    {
+        private readonly Lock _lock = new();
+        private TaskCompletionSource? _held;
+        private int _waiting;
+
+        public int Waiting
+        {
+            get
+            {
+                lock (_lock) return _waiting;
+            }
+        }
+
+        public Task PassAsync()
+        {
+            lock (_lock)
+            {
+                if (_held is null) return Task.CompletedTask;
+
+                _waiting++;
+                return _held.Task;
+            }
+        }
+
+        public void Hold()
+        {
+            lock (_lock)
+            {
+                _waiting = 0;
+                _held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+        }
+
+        public void Release()
+        {
+            TaskCompletionSource? held;
+            lock (_lock)
+            {
+                held = _held;
+                _held = null;
+            }
+
+            held?.TrySetResult();
+        }
     }
 
     private sealed class JpegProbe(IPage page)

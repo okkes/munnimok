@@ -24,6 +24,9 @@ internal sealed class LiveScreencast : IAsyncDisposable
 {
     private const string SteadyCaret = "*{caret-animation:manual !important}";
 
+    // the browser's in-flight cap: a frame drawn while it is reached is dropped, and no acknowledgement asks for it again
+    private const int BrowserFramesInFlight = 3;
+
     private readonly IPage _page;
     private readonly LiveViewOptions _options;
     private readonly Func<string?, bool> _isAllowed;
@@ -33,6 +36,9 @@ internal sealed class LiveScreencast : IAsyncDisposable
     private readonly TimeProvider _time;
     private readonly Lock _gate = new();
 
+    // a catch-up and the caller's tier switch must not interleave: a start that lost its stop brings no frame
+    private readonly SemaphoreSlim _restarting = new(1, 1);
+
     private ICDPSession? _cdp;
     private string? _mainFrameId;
     private PendingFrame? _newest;
@@ -41,6 +47,8 @@ internal sealed class LiveScreencast : IAsyncDisposable
     private int _stopped;
     private int _superseded;
     private int _withheld;
+    private int _unacknowledged;
+    private int _mayHaveDropped;
 
     public LiveScreencast(
         IPage page,
@@ -61,6 +69,9 @@ internal sealed class LiveScreencast : IAsyncDisposable
     }
 
     public LiveTier Tier { get; private set; }
+
+    // a test holds acknowledgements here to stand in for a host too busy to answer the browser in time
+    internal Func<Task> BeforeAcknowledging { get; init; } = static () => Task.CompletedTask;
 
     public bool Closed { get; private set; }
 
@@ -140,15 +151,30 @@ internal sealed class LiveScreencast : IAsyncDisposable
     {
         if (_cdp is not { } cdp || Volatile.Read(ref _stopped) == 1) return;
 
-        await cdp.SendAsync("Page.stopScreencast").ConfigureAwait(false);
-        await StartScreencastAsync(Tier).ConfigureAwait(false);
+        await _restarting.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (Volatile.Read(ref _stopped) == 1) return;
+
+            await cdp.SendAsync("Page.stopScreencast").ConfigureAwait(false);
+            await StartScreencastAsync(Tier).ConfigureAwait(false);
+        }
+        finally
+        {
+            _restarting.Release();
+        }
     }
 
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _stopped, 1) == 1) return;
-        if (_cdp is not { } cdp) return;
+        if (_cdp is { } cdp) await CloseAsync(cdp).ConfigureAwait(false);
 
+        _restarting.Dispose();
+    }
+
+    private async Task CloseAsync(ICDPSession cdp)
+    {
         // best effort: a closed page has already taken the screencast with it
         try
         {
@@ -243,7 +269,11 @@ internal sealed class LiveScreencast : IAsyncDisposable
         if (args is not { } e) return;
 
         // first: an unacknowledged frame counts toward the three the browser stops at
-        if (e.Int32("sessionId") is { } screencastId) _ = AcknowledgeAsync(screencastId);
+        if (e.Int32("sessionId") is { } screencastId)
+        {
+            if (Interlocked.Increment(ref _unacknowledged) >= BrowserFramesInFlight) Volatile.Write(ref _mayHaveDropped, 1);
+            _ = AcknowledgeAsync(screencastId);
+        }
 
         var metadata = e.Child("metadata");
         var width = Pixels(metadata.Decimal("deviceWidth"));
@@ -276,12 +306,32 @@ internal sealed class LiveScreencast : IAsyncDisposable
     {
         try
         {
+            await BeforeAcknowledging().ConfigureAwait(false);
             await _cdp!.SendAsync("Page.screencastFrameAck", new() { ["sessionId"] = screencastId }).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is PlaywrightException or TimeoutException)
         {
             // The session is closing; there is nobody left to keep streaming for.
             _logger.LogDebug(ex, "a screencast frame could not be acknowledged");
+        }
+
+        // the last answer of a stretch in which the browser may have dropped frames: the page may since have gone still,
+        // so nothing else would ever bring its newest state
+        if (Interlocked.Decrement(ref _unacknowledged) == 0 && Interlocked.Exchange(ref _mayHaveDropped, 0) == 1)
+        {
+            await CatchUpAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task CatchUpAsync()
+    {
+        try
+        {
+            await RestartAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is PlaywrightException or TimeoutException or ObjectDisposedException)
+        {
+            _logger.LogDebug(ex, "the screencast closed before its newest picture could be asked for again");
         }
     }
 
