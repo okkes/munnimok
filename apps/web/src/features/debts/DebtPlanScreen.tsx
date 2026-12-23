@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { fromMinor, minorOfMajor, roundToMajor } from '@/domain/currency';
 import { localDate } from '@/domain/periods';
-import { parseCents } from '@/lib/money';
+import { fieldCents } from '@/lib/money';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@/db/useQuery';
@@ -57,7 +57,7 @@ import { Button } from '@/ui/Button';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { Icon } from '@/ui/Icon';
 import { Chip, HeroCard, Tile } from '@/ui/primitives';
-import { DecimalInput } from '@/ui/DecimalInput';
+import { AmountInput } from '@/ui/AmountInput';
 import { MonthField } from '@/ui/MonthField';
 import { Switch } from '@/ui/Switch';
 
@@ -139,7 +139,7 @@ const CADENCE_COPY: Record<RecurringEvery, { one: TranslationKey; many: Translat
 };
 
 const parseEuros = (text: string, currency: string): number => {
-  const cents = parseCents(text, currency);
+  const cents = fieldCents(text, currency);
   return cents !== null && cents >= 0 ? cents : 0;
 };
 /** the extra fields take whole units of the plan's currency */
@@ -228,7 +228,7 @@ function Fact({ label, value, sub, testId }: Readonly<{ label: string; value: st
   );
 }
 
-const INPUT_CLASS = 'mt-1 h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4';
+const INPUT_CLASS = 'h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4';
 
 function aloneEnd(t: Translate, debt: PlanDebt, r: AloneResult, date: MonthName): string {
   if (r.stuck) return t('debtplan.neverPaid');
@@ -450,8 +450,13 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
       />
       <label className="mt-2 block text-[12px] text-ink-3">
         {t('debtplan.extraFor')}
-        <DecimalInput
-          data-testid={`debtplan-debt-extra-${outcome.id}`}
+        {/* the plan's currency arrives with the space row: a load, never a change the person made */}
+        <AmountInput
+          key={currency}
+          testId={`debtplan-debt-extra-${outcome.id}`}
+          entry="decimal"
+          currency={currency}
+          label={t('debtplan.extraFor')}
           value={text}
           onValue={(typed) => {
             setByDate(null);
@@ -459,6 +464,7 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
             onExtra(parseEuros(typed, currency));
           }}
           placeholder="0"
+          wrapClassName="mt-1"
           className={INPUT_CLASS}
         />
       </label>
@@ -828,8 +834,12 @@ export function DebtPlanScreen() {
               <div className="flex items-end gap-3">
                 <label className="min-w-0 flex-1 text-[12px] text-ink-3">
                   {t('debtplan.extra')}
-                  <DecimalInput
-                    data-testid="debtplan-extra"
+                  <AmountInput
+                    key={currency}
+                    testId="debtplan-extra"
+                    entry="decimal"
+                    currency={currency}
+                    label={t('debtplan.extra')}
                     value={extraText}
                     onValue={(typed) => {
                       setFreeBy(null);
@@ -837,13 +847,18 @@ export function DebtPlanScreen() {
                       update({ extraCents: parseEuros(typed, currency) });
                     }}
                     placeholder="0"
+                    wrapClassName="mt-1"
                     className={INPUT_CLASS}
                   />
                 </label>
                 <label className="min-w-0 flex-1 text-[12px] text-ink-3">
                   {t('debtplan.lump')}
-                  <DecimalInput
-                    data-testid="debtplan-lump"
+                  <AmountInput
+                    key={currency}
+                    testId="debtplan-lump"
+                    entry="decimal"
+                    currency={currency}
+                    label={t('debtplan.lump')}
                     value={lumpText}
                     onValue={(typed) => {
                       setFreeBy(null);
@@ -851,6 +866,7 @@ export function DebtPlanScreen() {
                       update({ lumpCents: parseEuros(typed, currency) });
                     }}
                     placeholder="0"
+                    wrapClassName="mt-1"
                     className={INPUT_CLASS}
                   />
                 </label>
