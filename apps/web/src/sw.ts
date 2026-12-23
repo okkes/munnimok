@@ -2,7 +2,8 @@
 /* eslint-env serviceworker */
 // injectManifest worker: precaching plus Web Push; runtime glue only, the decisions live in sync/swNotifications (tested)
 import { cleanupOutdatedCaches, precacheAndRoute } from 'workbox-precaching';
-import { backgroundPull, flushOutbox } from '@/sync/swSync';
+import { SW_PULL_BUDGET_MS, backgroundPull, flushOutbox } from '@/sync/swSync';
+import { SW_FILL_BY_MS, fillFromWorker } from '@/sync/swFill';
 import { evaluateBudgetAlertsFromWorker } from '@/sync/swBudgets';
 import { evaluatePlanAlertsFromWorker } from '@/sync/swPlanning';
 import { buildNotification, readWorkerLang } from '@/sync/swNotifications';
@@ -52,6 +53,7 @@ self.addEventListener('push', (event) => {
     }
   })();
 
+  const started = Date.now();
   event.waitUntil(
     (async () => {
       // the notification first — iOS requires one per push event
@@ -71,7 +73,9 @@ self.addEventListener('push', (event) => {
       if (!notification.pull) return;
       // …then pre-sync the announced data while awake so opening starts hot; best-effort, an expired mirrored token just skips
       try {
+        const pullFrom = Date.now();
         await backgroundPull(notification.pullSpaceId);
+        const whole = Date.now() - pullFrom < SW_PULL_BUDGET_MS;
         // budgets stay client-side (the server never learns them): this wake-up is the moment to warn about limits just crossed
         const alerts = [
           ...(await evaluateBudgetAlertsFromWorker(notification.pullSpaceId, lang)),
@@ -86,6 +90,8 @@ self.addEventListener('push', (event) => {
             data: { url: alert.url },
           });
         }
+        // #802: the new rows are filled in now, not when the review opens; a pull cut short leaves that to the app
+        if (whole) await fillFromWorker(notification.pullSpaceId ? [notification.pullSpaceId] : undefined, { deadline: started + SW_FILL_BY_MS });
       } catch {
         // offline again / server hiccup — the app syncs on next open
       }
@@ -96,11 +102,14 @@ self.addEventListener('push', (event) => {
 self.addEventListener('sync', (event: Event) => {
   const sync = event as Event & { tag?: string; waitUntil: (p: Promise<unknown>) => void };
   if (sync.tag !== 'munni-outbox') return;
+  const started = Date.now();
   sync.waitUntil(
     (async () => {
       try {
         await flushOutbox();
+        const pullFrom = Date.now();
         await backgroundPull();
+        if (Date.now() - pullFrom < SW_PULL_BUDGET_MS) await fillFromWorker(undefined, { deadline: started + SW_FILL_BY_MS });
       } catch {
         // the sync manager retries on rejection, but a missing/expired session must NOT loop: hence catch-all
       }

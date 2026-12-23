@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
+import { readFileSync, existsSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB, identityDbName } from '@/db/schema';
@@ -7,6 +9,7 @@ import { Repo } from '@/db/repo';
 import { SPACE_ROLES_KEY } from './spaceAccess';
 import { HlcClock } from './hlc';
 import { fillFromWorker } from './swFill';
+import { prepareReviewSuggestions } from '@/application/reviewSuggestions';
 import type { SwSession } from './swSync';
 
 const SPACE = 'sw-space';
@@ -42,6 +45,17 @@ async function read(name: string) {
   }
 }
 
+const EXTENSIONS = ['.ts', '.tsx', '/index.ts', '/index.tsx'];
+
+/** a module's own file for an import of the app's source; a package is none */
+function resolveImport(src: string, from: string, spec: string): string | null {
+  let base: string;
+  if (spec.startsWith('@/')) base = join(src, spec.slice(2));
+  else if (spec.startsWith('.')) base = join(dirname(from), spec);
+  else return null;
+  return EXTENSIONS.map((ext) => base + ext).find((path) => existsSync(path)) ?? null;
+}
+
 describe('#802: the fill pass as the service worker runs it', () => {
   it('fills the announced space’s waiting rows with the page’s own pass; the row still waits, the writes wait to be sent', async () => {
     const { session, name } = await seeded();
@@ -64,5 +78,36 @@ describe('#802: the fill pass as the service worker runs it', () => {
     const reader = await seeded({ [SPACE]: 'reader' });
     expect(await fillFromWorker([SPACE], { session: reader.session, deadline: Date.now() + 60_000 })).toBe(0);
     expect((await read(reader.name)).row?.catId ?? null).toBeNull();
+  });
+
+  it('the page prepares a space the worker prepared again: the worker has no rates for a receipt in another currency', async () => {
+    const { session, name } = await seeded();
+    await fillFromWorker([SPACE], { session, deadline: Date.now() + 60_000 });
+    const store = new DexieBackend(new MunniDB(name));
+    try {
+      const prepared: string[] = [];
+      await prepareReviewSuggestions(store, undefined, [], prepared);
+      expect(prepared).toEqual([SPACE]);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('the worker’s code reaches nothing of the page: the page’s data context would bring its router, which stops a worker at load', () => {
+    const src = join(__dirname, '..');
+    const reached = new Set<string>();
+    const queue = [join(src, 'sw.ts')];
+    while (queue.length > 0) {
+      const file = queue.shift()!;
+      if (reached.has(file)) continue;
+      reached.add(file);
+      for (const [, spec] of readFileSync(file, 'utf8').matchAll(/^import\s+(?!type\b)[^'"]*?from\s+['"]([^'"]+)['"]/gm)) {
+        const next = resolveImport(src, file, spec);
+        if (next) queue.push(next);
+      }
+    }
+    const names = [...reached].map((file) => relative(src, file).replaceAll('\\', '/'));
+    expect(names).toContain('sync/swFill.ts');
+    expect(names.filter((name) => name.startsWith('app/data') || name.startsWith('app/router'))).toEqual([]);
   });
 });

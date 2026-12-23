@@ -4,7 +4,8 @@ import type { StorageBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { autoFillSpaces } from '@/application/autoFill';
 import { memoViews } from '@/application/prediction';
-import { prepareReviewSuggestions } from '@/application/reviewSuggestions';
+import { preparePass } from '@/application/reviewPass';
+import type { ConvertOnDay } from '@/domain/storeReceipts';
 import { HlcClock } from './hlc';
 import { readSpaceRoles } from './spaceAccess';
 import { readSwSession } from './swSync';
@@ -12,8 +13,8 @@ import type { SwSession } from './swSync';
 
 // #802: what munni works out about new rows (category, receipt, a proposal it takes) is written while the worker is awake
 // for them, by the same pass the page runs; the page's own pass stays for every platform the worker cannot wake on.
-// Trap: sw.ts must not import this until the pass's modules stop importing '@/app/data' — that pulls the page's router
-// into the worker bundle, and its `window.history` read at load stops the worker from starting
+// Trap: nothing here may import '@/app/data' (or a module that does) — it brings the page's router into the worker
+// bundle, and its `window.history` read at load stops the worker from starting
 
 /** from the event's start: the pull has 20 s of it, the alerts and this pass the rest; some platforms end it at 30 s */
 export const SW_FILL_BY_MS = 25_000;
@@ -28,6 +29,8 @@ async function workerNode(store: StorageBackend): Promise<string> {
   await store.metaPut(NODE_KEY, node);
   return node;
 }
+
+const noRates = async (): Promise<ConvertOnDay> => () => null;
 
 export interface SwFillDeps {
   session?: SwSession | null;
@@ -50,7 +53,8 @@ export async function fillFromWorker(spaceIds: readonly string[] | undefined, de
     const repo = new Repo(store, new HlcClock(await workerNode(store)), { trackOutbox: true, readOnly: (spaceId) => roles[spaceId] === 'reader' }).upkeep();
     const views = memoViews(store);
     const prepared: string[] = [];
-    await prepareReviewSuggestions(store, spaceIds, spaceIds ?? [], prepared, views);
+    // the worker has no rates: a receipt in another currency waits for the page, which prepares these spaces again
+    await preparePass(store, { spaceIds, always: spaceIds ?? [], preparedIds: prepared, views, rates: noRates, whole: false });
     if (prepared.length === 0) return 0;
     // the pull before reached its end (time is left), so the copy is whole: every waiting row may be written
     return await autoFillSpaces(store, repo, prepared, views, 'all', () => now() < deps.deadline);
