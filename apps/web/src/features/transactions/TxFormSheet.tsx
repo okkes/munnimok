@@ -9,7 +9,7 @@ import { useDiscardGuard } from '@/ui/DiscardGuard';
 import { REIMBURSED_ID, UNCATEGORIZED_ID, autoSubFor, isMovementCat, specialCatType, stampMovementSub } from '@/domain/categories';
 import { canCountInBalance } from '@/domain/entryMatch';
 import { catsAtAmount, resizeSplits } from '@/domain/txSlices';
-import { writeTxTransform } from '@/db/joined';
+import { writeTxTransform, type SpaceAccount } from '@/db/joined';
 import { useCounterAccounts } from '@/application/accounts';
 import { accountStamp, familyForCounter, movementCatFor } from '@/domain/txType';
 import { defaultFamilyFor } from '@/domain/defaultAccounts';
@@ -226,6 +226,12 @@ function FormCategoryRow({
 function counterCat(linked: Pick<AccountRow, 'type'> | undefined, isExpense: boolean): string | null {
   if (!linked) return null;
   return movementCatFor(linked.type, isExpense ? -1 : 1);
+}
+
+// #815: the other side may be an account of the person that this space does not show: named, with nothing booked on it
+function counterSides(all: readonly SpaceAccount[] | undefined, linkedAccountId: string | null) {
+  const linked = all?.find((a) => a.id === linkedAccountId);
+  return { linkedAccount: linked, bookedCounter: linked?.outside ? undefined : linked };
 }
 
 const movementCounterMissing = (adjustment: boolean, catId: string | null, linkedAccountId: string | null): boolean =>
@@ -916,9 +922,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   // the entry's own currency until the accounts are read, so an edited amount is never shown in a currency it then leaves
   const formCurrency = accounts?.find((a) => a.id === effectiveAccount)?.currency ?? tx?.currency ?? 'EUR';
   const cents = fieldCents(amount, formCurrency);
-  // #815: the other side may be an account of the person that this space does not show
-  const linkedAccount = (counterAccounts ?? accounts ?? []).find((a) => a.id === linkedAccountId);
-  const bookedCounter = linkedAccount?.outside ? undefined : linkedAccount;
+  const { linkedAccount, bookedCounter } = counterSides(counterAccounts, linkedAccountId);
   // the counterparty's row may load after the seed: the category is derived, never stored ahead of it
   const followed = catFromCounter ? counterCat(linkedAccount, isExpense) : null;
   const catId = followed ?? pickedCatId;

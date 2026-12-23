@@ -58,11 +58,9 @@ import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { kindOf } from '@/domain/txKind';
 import { mintMirrorForExistingLink, removeMirrorForDeletedSource } from '@/application/mirrorMint';
 import { pairWithExistingRow, releasePeerLeg } from '@/application/counterPair';
-import { asSpaceAccount, writeTxTransform } from '@/db/joined';
-import type { SpaceAccount } from '@/db/joined';
+import { asSpaceAccount, writeTxTransform, type SpaceAccount, type TxTransformFields } from '@/db/joined';
 import { useAccountUnread, useCounterAccounts } from '@/application/accounts';
 import type { Repo } from '@/db/repo';
-import type { TxTransformFields } from '@/db/joined';
 import { accountStamp, counterTypesFor, movementCatFor } from '@/domain/txType';
 import {
   catBulkTargets,
@@ -1645,6 +1643,7 @@ function DetailAccountBlock({
   const { t, lang } = useLang();
   const { store, repo } = useData();
   const counterRow = !!linkedAccount || linkedUnread || !!onEditCounter;
+  const noCounterKey = linkedUnread ? 'tx.counterOutsideUnknown' : 'tx.counterNone';
   // #815: nothing is booked on an account outside the space, so what a loan there counts or still owes is not said here
   const booked = linkedAccount?.outside ? undefined : linkedAccount;
   const loanCount = readOnly ? null : loanCountOffer(tx, account, booked, peer);
@@ -1729,7 +1728,7 @@ function DetailAccountBlock({
                 className="m-tap block w-full border-none bg-transparent p-0 text-left"
               >
                 <span className={`block truncate ${linkedAccount ? '' : 'text-ink-4'}`} data-testid="tx-detail-linked-account">
-                  {linkedAccount ? counterAccountFace(linkedAccount, spaceAccounts).name : t(linkedUnread ? 'tx.counterOutsideUnknown' : 'tx.counterNone')}
+                  {linkedAccount ? counterAccountFace(linkedAccount, spaceAccounts).name : t(noCounterKey)}
                 </span>
                 {linkedAccount?.outside && (
                   <Pill testId="tx-detail-linked-outside" className="mt-0.5">

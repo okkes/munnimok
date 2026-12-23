@@ -32,6 +32,13 @@ async function mintableCounter(store: StorageBackend, accountId: string | undefi
   return account;
 }
 
+// #815: an account outside the payment's space is only named as the other side: nothing is booked on it from there
+async function bookableCounter(store: StorageBackend, spaceId: string, accountId: string): Promise<AccountRow | null> {
+  const named = await mintableCounter(store, accountId);
+  if (!named) return null;
+  return (await asSpaceAccount(store, spaceId, named))?.outside ? null : named;
+}
+
 /** #775: a loan payment that came back in full paid nothing off, so munni keeps no leg of its own for it. Savings and
  *  the like keep theirs: whoever paid it back, the money still stands on that account */
 export async function loanLetsGo(
@@ -118,9 +125,7 @@ export async function planMirrorChange(
   }
 
   if (nextLinkedId && nextLinkedId !== prevLinkedId && !incomingPeer) {
-    const named = await mintableCounter(store, nextLinkedId);
-    // #815: an account outside the payment's space is only named as the other side: nothing is booked on it from here
-    const nextAccount = named && !(await asSpaceAccount(store, source.spaceId, named))?.outside ? named : null;
+    const nextAccount = await bookableCounter(store, source.spaceId, nextLinkedId);
     // an existing live mirror (same deterministic id) means another device already minted: adopt it
     const existing = await store.get('transaction', mid);
     const alreadyMinted = existing?.deleted === 0 && existing.accountId === nextAccount?.id;
