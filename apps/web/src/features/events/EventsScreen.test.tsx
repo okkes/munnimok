@@ -1156,7 +1156,7 @@ describe('another space’s payment in a shared event opens read-only (demo iden
         description: 'Card payment at the harbour',
         category: { nameKey: 'cat.restaurants', icon: 'room-service-outline' },
         notes: 'Split with the neighbours',
-        receipts: [{ merchant: 'Harbour cafe', date: isoDaysAgo(2), totalCents: 2_500, items: [{ name: 'Fish soup', qty: 2, cents: 1_800 }, { name: 'Lemonade', cents: 700 }, { name: 'Mussels', qty: 0.5, unit: 'kg', cents: 0 }], fileIds: [PICTURE] }],
+        receipts: [{ merchant: 'Harbour cafe', date: isoDaysAgo(2), totalCents: 2_500, items: [{ name: 'Fish soup', qty: 2, cents: 1_800 }, { name: 'Lemonade', cents: 700, sure: 'est' }, { name: 'Mussels', qty: 0.5, unit: 'kg', cents: 0 }, { name: 'Olives' }], fileIds: [PICTURE] }],
         reimbursements: [{ label: 'Neighbours pay back', cents: 1_000, date: isoDaysAgo(1) }],
       },
     });
@@ -1182,6 +1182,9 @@ describe('another space’s payment in a shared event opens read-only (demo iden
     expect(screen.getByTestId('eventpay-receipt-0').textContent).toContain('Harbour cafe');
     expect(screen.getByTestId('eventpay-receipt-0-item-0').textContent).toMatch(/Fish soup2×€18[.,]00/);
     expect(screen.getByTestId('eventpay-receipt-0-item-2').textContent).toMatch(/Mussels0[.,]5 kg/);
+    // #797: a price worked out says so, one the receipt does not state is a dash with words, never 0,00
+    expect(screen.getByTestId('eventpay-receipt-0-item-1-amount').textContent).toMatch(/^≈ €7[.,]00/);
+    expect(screen.getByTestId('eventpay-receipt-0-item-3-amount').textContent).toBe('—Not known');
     expect(screen.getByTestId('eventpay-reimb-0').textContent).toMatch(/Neighbours pay back.*\+€10[.,]00/);
     // nothing on it opens another payment, a receipt or an editor: only the way back and the picture
     const pressable = [...page.querySelectorAll('button, a, input, textarea, select')].map((control) => control.getAttribute('data-testid'));
