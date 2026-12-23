@@ -981,11 +981,14 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
         await linkSavedEntry(set.store, set, spaceId, rowId, bank?.link);
         await logActivity(set.store, set, spaceId, tx ? 'txEdit' : 'txAdd', merchant.trim());
       });
-    })().catch((err: unknown) => {
-      saving.current = false;
-      reportError('tx-save', err);
-    });
-    onSaved(rowId);
+    })().then(
+      // the host leaves only once the set stands: a save that failed keeps the form as typed, its Add free again
+      () => onSaved(rowId),
+      (err: unknown) => {
+        saving.current = false;
+        reportError('tx-save', err);
+      },
+    );
   };
 
   // #179: until the seed effect stamps a baseline the form is not dirty: a ref set in an effect

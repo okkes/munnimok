@@ -535,6 +535,40 @@ describe('TxFormSheet (demo identity)', () => {
     db.close();
   }, 15_000);
 
+  it('a save that failed leaves the form open as typed, and Add saves it on the next tap', async () => {
+    await openForm();
+    const [{ MunniDB }, { Repo }] = await Promise.all([import('@/db/schema'), import('@/db/repo')]);
+    const db = new MunniDB('munni_demo');
+    const write = Repo.prototype.upsert;
+    let refused = 0;
+    const spy = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: InstanceType<typeof Repo>, ...args: Parameters<typeof write>) {
+      if (args[0] !== 'transaction') return write.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof write);
+    try {
+      fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '18,40' } });
+      fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Second try' } });
+      fireEvent.click(screen.getByTestId('txform-save'));
+      await waitFor(() => expect(refused).toBe(1));
+      await db.transaction('rw', db.transactions, db.activities, async () => undefined);
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(screen.getByTestId('screen-tx-create')).toBeTruthy();
+    expect(screen.queryByTestId('screen-tx-detail')).toBeNull();
+    expect((screen.getByTestId('txform-merchant') as HTMLInputElement).value).toBe('Second try');
+    expect((screen.getByTestId('txform-amount') as HTMLInputElement).value).toBe('18,40');
+
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => {
+      expect((await db.transactions.toArray()).filter((row) => row.merchant === 'Second try')).toHaveLength(1);
+      expect(screen.getByTestId('screen-tx-detail').textContent).toContain('Second try');
+    }, { timeout: 5000 });
+    db.close();
+  }, 15_000);
+
   it('a transfer whose other side cannot be written keeps neither side: no entry, no balance moved, nothing logged', async () => {
     await openForm();
     const [{ MunniDB }, { Repo }] = await Promise.all([import('@/db/schema'), import('@/db/repo')]);
