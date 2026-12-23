@@ -28,6 +28,7 @@ import {
   stayingSide,
   takePairApart,
   unfinishedMerges,
+  watchMergeRetries,
 } from './accountMerge';
 import type { MergeSide } from './accountMerge';
 import { shownBalanceIn } from '@/test/balances';
@@ -289,6 +290,24 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
     expect(server.attaches).toBe(asked + 1);
     await finishMergesOnServer(store, repo, { now: first + 3 * RETRY_FIRST_GAP_MS });
     expect(server.attaches).toBe(asked + 2);
+  });
+
+  it('a connection that returns asks a waiting step again once its gap has passed', async () => {
+    const { store, repo } = await sameFeed();
+    server.down = true;
+    await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
+    const tried = (await unfinishedMerges(store))[0].lastTryAt!;
+    const stop = watchMergeRetries(store, repo);
+    try {
+      server.down = false;
+      vi.spyOn(Date, 'now').mockReturnValue(tried + RETRY_FIRST_GAP_MS);
+      globalThis.dispatchEvent(new Event('online'));
+      await vi.waitFor(async () => expect(await unfinishedMerges(store)).toEqual([]));
+      expect(server.links.map((l) => l.accountId)).toEqual(['BA']);
+    } finally {
+      stop();
+      vi.restoreAllMocks();
+    }
   });
 
   it('an answer that tries cannot change ends the step at once, says so in the space, and the start leaves the merge standing', async () => {
