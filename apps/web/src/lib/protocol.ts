@@ -27,15 +27,17 @@
 // v15 (#797): the server answers a spent share "later" (429) or "never as it is" (413) in one shape — a v14 client reads
 // the first as the server's general pause and stops pulling too, and after the second for a new space takes the
 // refused pull that follows as being removed from it, and erases the space from the device
-export const CLIENT_PROTOCOL = 15;
+// v16 (#797): a receipt's total or a line's price may be missing, and one that was worked out says so — a v15 client
+// reads a missing figure as nothing owed, matches and files by it, and shows a worked-out one as printed
+export const CLIENT_PROTOCOL = 16;
 /** how every request names the build's protocol; the server answers a sync request without a current one 426 */
 export const PROTOCOL_HEADER = 'X-Munni-Protocol';
 /** the word of that 426 — and of the handshake's own verdict */
 export const CLIENT_OUTDATED = 'client-outdated';
-/** oldest server protocol this client can safely talk to — v10: a v9 server
- *  answers a receipt's lines by name and knows no answer per line, so this
- *  client would ask it a route it does not have */
-export const MIN_SERVER_PROTOCOL = 10;
+/** oldest server protocol this client can safely talk to — its own: this app's rows are in the shape of its one-time
+ *  moves (amounts in minor units, a receipt without a total), and a server put back to an older build, or one half-way
+ *  a deploy, would hand them to apps that misread them. Raised with every step that changes what is stored */
+export const MIN_SERVER_PROTOCOL = 16;
 
 export type ProtocolIssue = typeof CLIENT_OUTDATED | 'server-outdated';
 

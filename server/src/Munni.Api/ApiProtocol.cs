@@ -24,9 +24,10 @@ public static class ApiProtocol
     // v13 (#793): a hand-kept account's balance is its opening plus its own rows, never a stored total
     // v14 (#799): an amount is kept in the minor units of its own currency, a row in one without two decimals says so
     // v15 (#797): a person's share of the sync server answers "later" (429) or "never as it is" (413) in one shape
-    public const int Version = 15;
-    /// <summary>oldest client protocol this server still speaks — v15: a v14
-    /// client stops pulling on a spent daily share, and erases a new space
-    /// from its device when the server would not create it</summary>
-    public const int MinClient = 15;
+    // v16 (#797): a receipt's total or a line's price may be missing, and a figure that was worked out says so
+    public const int Version = 16;
+    /// <summary>oldest client protocol this server still speaks — v16: a v15
+    /// client reads a receipt's missing total as nothing owed, matches and
+    /// files by it, and shows a worked-out figure as printed</summary>
+    public const int MinClient = 16;
 }
