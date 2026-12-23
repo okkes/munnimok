@@ -192,30 +192,31 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
     {
         var externalId = receipt.Text(ExternalIdField);
         var purchasedAt = receipt["purchased_at"]?.GetValue<DateTimeOffset>();
+        if (externalId is null || purchasedAt is null) return null;
+        // a receipt without a total still proves a purchase: kept with the total missing, never a zero
         var total = Money(receipt["total"]);
-        if (externalId is null || purchasedAt is null || total is null) return null;
+        var currency = total?.Currency ?? receipt.Text(CurrencyField);
 
         var entityId = Fit($"{ImportIds.FetchedReceiptPrefix}{provider}:{connectionId}:", externalId);
         var fields = new Dictionary<string, JsonElement>
         {
             [SourceField] = Json(provider),
             ["date"] = Json(purchasedAt.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
-            ["totalCents"] = Json(total.Value.Value),
-            [CurrencyField] = Json(total.Value.Currency),
-            ["storeRef"] = Json($"{provider}:{externalId}"),
-            ["instanceId"] = Json(connectionId),
+            [TotalCentsField] = total is { } stated ? Json(stated.Value) : Missing,
         };
+        if (currency is not null) fields[CurrencyField] = Json(currency);
+        fields["storeRef"] = Json($"{provider}:{externalId}");
+        fields["instanceId"] = Json(connectionId);
+        if (total is not null && Derived(receipt)) fields[TotalSureField] = Json(Estimated);
         if (receipt["merchant"] is JsonObject merchant && merchant.Text(NameField) is { } merchantName)
         {
             fields["merchant"] = Json(merchantName);
         }
-        if (receipt["items"] is JsonArray lines && lines.Count > 0)
-        {
-            fields["items"] = Json(lines.OfType<JsonObject>().Select(ReceiptLine).Where(l => l is not null).ToList());
-        }
+        var items = receipt["items"] is JsonArray lines ? lines.OfType<JsonObject>().Select(ReceiptLine).OfType<JsonObject>().ToList() : [];
+        if (items.Count > 0) fields["items"] = Json(items);
         if (receipt["payment"] is JsonObject payment) fields["payment"] = Json(ReceiptPayment(payment));
-        if (receipt["reconciled"]?.GetValue<bool>() == false) fields["reconciled"] = Json(false);
-        MarkMinorUnits(fields, total.Value.Currency);
+        if (receipt["reconciled"]?.GetValue<bool>() == false && Checked(total, receipt, items)) fields["reconciled"] = Json(false);
+        MarkMinorUnits(fields, currency);
 
         var documents = Documents(feedId, entityId, receipt["documents"] as JsonArray, files);
         if (documents.Count > 0) fields[ReceiptFileSplit.DocumentsField] = Json(documents);
@@ -255,19 +256,20 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         };
     }
 
-    /// <summary>A line as the app draws it; a kind other than a product rides along so a breakdown can say what a line was.</summary>
-    private static object? ReceiptLine(JsonObject line)
+    /// <summary>A line as the app draws it; a kind other than a product rides along so a breakdown can say what a line was.
+    /// A line whose price is missing is kept for its name, its total an explicit null.</summary>
+    private static JsonObject? ReceiptLine(JsonObject line)
     {
         var name = line.Text(NameField);
+        if (name is null) return null;
         var total = Money(line["total"]);
-        if (name is null || total is null) return null;
         var discount = line["discount"] as JsonObject;
-        return new
+        var drawn = JsonSerializer.SerializeToNode(new
         {
             name,
             qty = line["quantity"]?.GetValue<decimal>(),
             unitCents = Money(line["unit_price"])?.Value,
-            totalCents = total.Value.Value,
+            totalCents = total?.Value,
             // what came off this very line: without it the lines add up to more than the receipt charged
             discountCents = Money(discount?["amount"])?.Value,
             discountLabel = discount?.Text("label"),
@@ -275,8 +277,18 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             // a null is left out: a line that names neither is written, and hashed, exactly as before
             productId = Shopping.ProductCategoryCache.ProductIdOf(line.Text("product_id")),
             unit = Shopping.ReceiptReadCheck.UnitOf(line.Text("quantity_unit")),
-        };
+            sure = total is not null && Derived(line) ? Estimated : null,
+        }, JsonWeb)!.AsObject();
+        if (total is null) drawn[TotalCentsField] = null;
+        return drawn;
     }
+
+    private static bool Derived(JsonObject record) => record["total_is_derived"]?.GetValue<bool>() == true;
+
+    // the lines-add-up verdict holds only for a stated total and lines that all have a price: a staged result from an
+    // older control plane also says false for a total it summed itself
+    private static bool Checked((long Value, string Currency)? total, JsonObject receipt, List<JsonObject> items) =>
+        total is not null && !Derived(receipt) && items.TrueForAll(item => item[TotalCentsField] is not null);
 
     private static object ReceiptPayment(JsonObject payment) => new
     {
@@ -1048,6 +1060,10 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
                 .Where(f => !keptApart.Contains(f.Key) && SourceOwns(versions.GetValueOrDefault(f.Key)))
                 .Where(f => !held.TryGetValue(f.Key, out var value) || !JsonElement.DeepEquals(value, f.Value))
                 .ToDictionary(StringComparer.Ordinal);
+            foreach (var mark in Marks.Where(m => !op.Fields.ContainsKey(m) && HeldValue(held, m) && SourceOwns(versions.GetValueOrDefault(m))))
+            {
+                fields[mark] = Missing;
+            }
             if (fields.Count == 0) continue;
             // the row's stamps take part: a value returning to an earlier one is a new event, not a repeat of the first
             var seed = $"conn:{op.EntityId}:{Fingerprint(fields)}:{Fingerprint(versions)}";
@@ -1071,6 +1087,13 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         }
         return stored;
     }
+
+    // a mark the record no longer states is cleared: a total the party now states is no estimate any more. Written only
+    // to a row that holds one, so a row that never did is not written again for it
+    private static readonly string[] Marks = [TotalSureField];
+
+    private static bool HeldValue(Dictionary<string, JsonElement> held, string field) =>
+        held.TryGetValue(field, out var value) && value.ValueKind != JsonValueKind.Null;
 
     // a device's migration keeps the stamp it replaces with a "~" behind it, so that value is still the source's
     internal static bool SourceOwns(string? stamp) =>
@@ -1143,6 +1166,12 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
     }
 
     private static JsonElement Json(object value) => JsonSerializer.SerializeToElement(value, JsonWeb);
+
+    private const string TotalCentsField = "totalCents";
+    private const string TotalSureField = "totalSure";
+    /// the mark on a figure that was worked out, not stated (the app's FigureSure)
+    private const string Estimated = "est";
+    private static readonly JsonElement Missing = JsonSerializer.SerializeToElement<object?>(null);
 
     private static readonly JsonSerializerOptions JsonWeb = new(JsonSerializerDefaults.Web)
     {

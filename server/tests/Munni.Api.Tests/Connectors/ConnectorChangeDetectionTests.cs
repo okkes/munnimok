@@ -70,6 +70,34 @@ public class ConnectorChangeDetectionTests(ConnectorApiFactory factory) : IClass
         }
     }
 
+    // a total the shop starts to state is no longer an estimate: the mark goes with the change
+    [Fact]
+    public async Task A_total_that_turns_from_worked_out_to_stated_loses_its_mark()
+    {
+        var (userId, feedId) = await ReceiptFeedAsync("rcp-change-sure");
+        var estimated = Receipt();
+        estimated["total_is_derived"] = true;
+        await IngestAsync(userId, "shop", "conn-shop", "receipt", estimated);
+        Assert.Equal("est", RowData(feedId, "receipt").GetProperty("totalSure").GetString());
+
+        await IngestAsync(userId, "shop", "conn-shop", "receipt", Receipt());
+
+        Assert.Equal(JsonValueKind.Null, RowData(feedId, "receipt").GetProperty("totalSure").ValueKind);
+    }
+
+    // a receipt that never carried the mark is not written again for it
+    [Fact]
+    public async Task A_stated_total_fetched_again_writes_nothing_for_the_mark()
+    {
+        var (userId, feedId) = await ReceiptFeedAsync("rcp-change-sure-none");
+        await IngestAsync(userId, "shop", "conn-shop", "receipt", Receipt());
+
+        var again = await IngestAsync(userId, "shop", "conn-shop", "receipt", Receipt());
+
+        Assert.Equal(0, again.Counts.Receipts);
+        Assert.False(RowData(feedId, "receipt").TryGetProperty("totalSure", out _));
+    }
+
     [Theory]
     [InlineData("monthly")]
     [InlineData("due")]

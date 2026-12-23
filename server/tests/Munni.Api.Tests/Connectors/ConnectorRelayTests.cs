@@ -234,6 +234,62 @@ public class ConnectorRelayTests(ConnectorApiFactory factory) : IClassFixture<Co
         Assert.NotEqual(noted.ItemsStamp, after.ItemsStamp);
     }
 
+    /// <summary>A receipt's figures land as stated, estimated (the mark) or missing (null, never zero); a receipt
+    /// without a total is kept, and the lines-add-up verdict is written only where a check was made.</summary>
+    [Theory]
+    [InlineData("stated")]
+    [InlineData("estimated")]
+    [InlineData("missing")]
+    public async Task A_receipt_s_figures_land_stated_estimated_or_missing(string kind)
+    {
+        var sub = $"receipt-figures-{kind}";
+        var connectionId = $"conn-figures-{kind}";
+        using var client = factory.ClientFor(sub);
+        Assert.True((await client.GetAsync("/connectors")).IsSuccessStatusCode);
+        var userId = factory.Read(db => db.Users.Single(u => u.Sub == sub).Id);
+        var receipt = JsonNode.Parse(FiguresReceipts[kind])!.AsObject();
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var ingest = scope.ServiceProvider.GetRequiredService<ConnectorIngest>();
+            var counts = (await ingest.IngestAsync(new ConnectorFetch(userId, MockStore, "Mock", connectionId, null), "receipt", [receipt], CancellationToken.None)).Counts;
+            Assert.Equal((1, 0), (counts.Receipts, counts.Dropped));
+        }
+
+        var feedId = ImportIds.PersonalFeedSpaceId(ImportIds.ReceiptFeedRef(connectionId), sub);
+        var stored = factory.Read(db => db.EntityRows.Single(r => r.SpaceId == feedId && r.Entity == "receipt")).DataJson;
+        Assert.Equal(FiguresStored[kind], stored);
+    }
+
+    private static readonly Dictionary<string, string> FiguresReceipts = new(StringComparer.Ordinal)
+    {
+        ["stated"] = """
+            {"id":"rcp_f","external_id":"F-1","merchant":{"id":"m","name":"Voorbeeldwinkel"},"purchased_at":"2026-11-03T10:15:00+01:00",
+             "total":{"value":1000,"currency":"EUR"},"reconciled":false,"total_is_derived":false,
+             "items":[{"name":"Kaas","total":{"value":600,"currency":"EUR"}},{"name":"Melk","total":{"value":300,"currency":"EUR"}}]}
+            """,
+        ["estimated"] = """
+            {"id":"rcp_f","external_id":"F-2","merchant":{"id":"m","name":"Voorbeeldwinkel"},"purchased_at":"2026-11-03T10:15:00+01:00",
+             "total":{"value":900,"currency":"EUR"},"reconciled":false,"total_is_derived":true,
+             "items":[{"name":"Kaas","quantity":2,"unit_price":{"value":300,"currency":"EUR"},"total":{"value":600,"currency":"EUR"},"total_is_derived":true},
+                      {"name":"Melk","total":{"value":300,"currency":"EUR"}}]}
+            """,
+        ["missing"] = """
+            {"id":"rcp_f","external_id":"F-3","merchant":{"id":"m","name":"Voorbeeldwinkel"},"purchased_at":"2026-11-03T10:15:00+01:00",
+             "currency":"EUR","reconciled":false,"total_is_derived":false,
+             "items":[{"name":"Kaas","total":{"value":600,"currency":"EUR"}},{"name":"Bezorging","kind":"fee"}]}
+            """,
+    };
+
+    // a missing figure is an explicit null; a worked-out one carries the mark; the verdict only beside a stated total
+    // whose lines all have a price
+    private static readonly Dictionary<string, string> FiguresStored = new(StringComparer.Ordinal)
+    {
+        ["stated"] = """{"source":"mock-store-simple","date":"2026-11-03","totalCents":1000,"currency":"EUR","storeRef":"mock-store-simple:F-1","instanceId":"conn-figures-stated","merchant":"Voorbeeldwinkel","items":[{"name":"Kaas","totalCents":600},{"name":"Melk","totalCents":300}],"reconciled":false}""",
+        ["estimated"] = """{"source":"mock-store-simple","date":"2026-11-03","totalCents":900,"currency":"EUR","storeRef":"mock-store-simple:F-2","instanceId":"conn-figures-estimated","totalSure":"est","merchant":"Voorbeeldwinkel","items":[{"name":"Kaas","qty":2,"unitCents":300,"totalCents":600,"sure":"est"},{"name":"Melk","totalCents":300}]}""",
+        ["missing"] = """{"source":"mock-store-simple","date":"2026-11-03","totalCents":null,"currency":"EUR","storeRef":"mock-store-simple:F-3","instanceId":"conn-figures-missing","merchant":"Voorbeeldwinkel","items":[{"name":"Kaas","totalCents":600},{"name":"Bezorging","kind":"fee","totalCents":null}]}""",
+    };
+
     [Fact]
     public async Task A_bank_sync_lands_accounts_in_their_feeds_and_the_transactions_behind_them()
     {
