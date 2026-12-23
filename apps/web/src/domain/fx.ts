@@ -9,8 +9,8 @@ export interface Money {
   currency: string;
 }
 
-/** 'YYYY-MM-DD' of the flow, or the newest fixing */
-export type RateDay = string | 'latest';
+/** 'YYYY-MM-DD' of the flow, or 'latest' for the newest fixing */
+export type RateDay = string;
 
 export type RateSource = 'ECB' | 'manual';
 
