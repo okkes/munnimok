@@ -254,12 +254,12 @@ describe('#712: a receipt in another currency', () => {
     const fetched: string[] = [];
     vi.stubGlobal('fetch', (url: string) => {
       fetched.push(String(url));
-      return Promise.resolve(new Response(JSON.stringify({ date: '2026-07-03', rates: { EUR: 1, GBP: 0.8 } }), { status: 200, headers: { 'content-type': 'application/json' } }));
+      return Promise.resolve(new Response(JSON.stringify({ days: [{ date: '2026-07-03', rates: { GBP: '0.8' } }] }), { status: 200, headers: { 'content-type': 'application/json' } }));
     });
     await pay('card', -3060);
     await scan('gbp7');
     expect((await rematchSpaces(backend, repo)).proposed).toBe(1);
-    expect(fetched.filter((url) => url.includes('/rates?date=2026-07-04'))).toHaveLength(1);
+    expect(fetched.filter((url) => url.includes('/rates/range') && url.includes('currencies=GBP'))).toHaveLength(1);
     expect(await proposedFor('gbp7')).toBe('card');
   });
 });
