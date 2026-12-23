@@ -37,6 +37,9 @@ internal static class MessageKeys
     /// the name of a delivery charge a shop states as a bare amount, with no words of its own to carry
     public const string ShippingLine = "receipt.line.shipping";
 
+    /// the same for a discount stated once for the whole order
+    public const string OrderDiscountLine = "receipt.line.order_discount";
+
     public const string JumboNotes = "connect.jumbo.notes";
     public const string AhNotes = "connect.ah.notes";
     public const string LidlNotes = "connect.lidl.notes";

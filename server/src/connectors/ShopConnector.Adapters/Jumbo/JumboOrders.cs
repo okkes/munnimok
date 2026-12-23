@@ -129,6 +129,10 @@ internal static class JumboOrders
         AddDeposits(items, order, options, currency, orderId);
         AddSurcharges(items, order, options, currency, orderId);
 
+        // the recorded order states no delivery charge anywhere, a home delivery included: the list's stated total is the
+        // receipt's, so a charge the lines lack shows as an unreconciled receipt rather than being guessed here
+        AddOrderDiscount(items, order, options, currency, orderId);
+
         return new JumboOrderDetail
         {
             Items = items,
@@ -216,6 +220,7 @@ internal static class JumboOrders
                 items.Add(new ReceiptItem
                 {
                     Name = name,
+                    Kind = ReceiptLineKind.Deposit,
                     Quantity = quantity,
                     UnitPrice = price,
                     // multiplied: the document states a unit price and a count but no line total; rounded away from zero like MoneyParser
@@ -239,9 +244,29 @@ internal static class JumboOrders
                     $"order[{orderId}].surcharge[{name}].value", "value");
                 if (value is not { } amount) continue;
 
-                items.Add(new ReceiptItem { Name = name, Total = amount });
+                items.Add(new ReceiptItem { Name = name, Kind = ReceiptLineKind.Fee, Total = amount });
             }
         }
+    }
+
+    // totals.orderDiscounts comes off the whole order, beside the per-line gaps itemDiscounts already sums.
+    // One that cannot be read is left out: the receipt then stays unreconciled against the stated total instead of guessed
+    private static void AddOrderDiscount(
+        List<ReceiptItem> items, JsonElement order, JumboOptions options, string currency, string orderId)
+    {
+        if (!JsonAccess.TryProp(order, out var totals, "totals")) return;
+
+        var stated = MoneyReader.IfReadable(totals, options.OrderLineUnit, options.OrderAmountFormat, currency,
+            $"order[{orderId}].totals.orderDiscounts", "orderDiscounts");
+        if (stated is not { Value: not 0 } amount) return;
+
+        items.Add(new ReceiptItem
+        {
+            Name = MessageKeys.OrderDiscountLine,
+            Kind = ReceiptLineKind.Discount,
+            // negative by contract, whichever sign the provider chose
+            Total = amount.Value > 0 ? amount.Negated() : amount,
+        });
     }
 }
 

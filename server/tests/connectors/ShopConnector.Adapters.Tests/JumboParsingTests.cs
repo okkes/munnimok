@@ -223,6 +223,61 @@ public sealed class JumboParsingTests
         Assert.Null(detail.Payment.IbanTail);
     }
 
+    // what the order paid beside its products says what it is: a deposit is handed back, a fee is no product
+    [Fact]
+    public void A_deposit_is_a_deposit_line_and_a_surcharge_a_fee_line()
+    {
+        using var document = Fixture.Doc("jumbo/order-detail.json");
+        var detail = JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90211");
+
+        Assert.Equal(ReceiptLineKind.Deposit, Assert.Single(detail.Items, i => i.Name == "Statiegeld fles").Kind);
+        Assert.Equal(ReceiptLineKind.Fee, Assert.Single(detail.Items, i => i.Name == "SMALL_ORDER_FEE").Kind);
+        Assert.Equal(7, detail.Items.Count(i => i.Kind == ReceiptLineKind.Product));
+    }
+
+    // totals.orderDiscounts comes off the whole order, not off one line; left out, the lines stay above the stated total
+    [Fact]
+    public void An_order_wide_discount_is_a_discount_line_and_the_lines_meet_the_stated_total()
+    {
+        using var document = Fixture.Doc("jumbo/order-detail-90305.json");
+        var detail = JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90305");
+
+        var discount = Assert.Single(detail.Items, i => i.Kind == ReceiptLineKind.Discount);
+        Assert.Equal(new Money(-250, "EUR"), discount.Total);
+        Assert.Equal("receipt.line.order_discount", discount.Name);
+
+        var receipt = ReceiptFactory.Build(
+            "ses_test", "order-90305", JumboReceipts.Merchant(null),
+            DateTimeOffset.Parse("2026-07-27T00:00:00+02:00", System.Globalization.CultureInfo.InvariantCulture),
+            new Money(1547, "EUR"), detail.Payment, detail.Items);
+        Assert.True(receipt.Reconciled);
+    }
+
+    [Fact]
+    public void No_order_wide_discount_adds_no_line()
+    {
+        using var document = Fixture.Doc("jumbo/order-detail-90118.json");
+
+        Assert.DoesNotContain(
+            JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90118").Items,
+            i => i.Kind == ReceiptLineKind.Discount);
+    }
+
+    [Theory]
+    [InlineData("2,50")]
+    [InlineData("about two")]
+    public void An_order_wide_discount_that_cannot_be_read_is_left_out_and_the_order_still_imports(string stated)
+    {
+        var root = Fixture.Object("jumbo/order-detail-90305.json");
+        root["data"]!["order"]!["totals"]!["orderDiscounts"]!["amount"] = stated;
+
+        using var document = Fixture.Reparse(root);
+        var detail = JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90305");
+
+        Assert.DoesNotContain(detail.Items, i => i.Kind == ReceiptLineKind.Discount);
+        Assert.Equal(2, detail.Items.Count);
+    }
+
     // a discount is the gap between the two stated prices; promotions[].discount would add a third number to agree with them
     [Fact]
     public void A_line_discount_is_the_gap_between_the_two_stated_prices_and_is_negative()
