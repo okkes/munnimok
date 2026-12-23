@@ -9,6 +9,7 @@ import { writeTxTransform } from '@/db/joined';
 import type { TxTransformFields } from '@/db/joined';
 import type { Repo } from '@/db/repo';
 import { reportError } from '@/lib/report';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { useReviewedSettle } from './useReviewedSettle';
 import { ReviewReimbRow, useReviewReimbursements } from './ReviewReimbursements';
 import { useReviewReceiptLines } from './useReviewReceiptLines';
@@ -1825,6 +1826,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
   const { allTxs, suggestions, cats, spaceAccounts, recurrings, events, attachableReceipts, receiptProposals, convertReceipt, settlements } = deck;
   const { queue, skipped, onPicking } = walk;
   const recurringOps = useRecurringOps();
+  const confirmFailure = useWriteFailure('review-confirm');
   // #505 (user): a space this identity only reads shows its cards, never confirms them
   const canEdit = useCanEdit();
   const readOnlyRegion = canEdit ? undefined : true;
@@ -2262,8 +2264,8 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
       // the confirm's writes are one burst, so the screens refresh once when all has landed (Confirm took 3–4 s)
       const landed = await repo.batch(async () => {
         // the card, its similar rows and every pairing stand or fall together: a failed write leaves them as they were
-        const written = await repo
-          .atomic(async (set) => {
+        const written = await confirmFailure.run(() =>
+          repo.atomic(async (set) => {
             if (releasePeer) await releasePeerLeg(set.store, set, spaceId, tx, allTxs);
             await writeConfirmation({
               tx,
@@ -2279,14 +2281,8 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
             });
             await pairReviewPicks({ store: set.store, repo: set, spaceId }, tx, pairNew ?? autoPeerId, partPeers);
             await pairBulkPeers({ store: set.store, repo: set, spaceId }, bulk, bulkPeers, allTxs);
-          })
-          .then(
-            () => true,
-            (err: unknown) => {
-              reportError('review-confirm', err);
-              return false;
-            },
-          );
+          }),
+        );
         if (!written) return false;
         await settleReceipt();
         await reimbs.writeStaged();
@@ -2536,7 +2532,9 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         </div>
 
         {/* mobile: pinned to the thumb at the bottom; md+: attached to the card */}
-        <div className="mt-auto flex gap-3 pt-4 md:mt-0">
+        <div className="mt-auto pt-4 md:mt-0">
+        <WriteFailedNote show={confirmFailure.failed} testId="review-confirm-failed" className="pb-2" />
+        <div className="flex gap-3">
           <Button
             variant="outline"
             className="w-28"
@@ -2559,6 +2557,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
                 : t('review.confirm')}
             </span>
           </Button>
+        </div>
         </div>
       </div>
 

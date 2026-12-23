@@ -895,6 +895,16 @@ describe('ReviewScreen (demo identity)', () => {
       }
       expect((await db.transactions.get('whole-a'))?.needsReview).toBe(1);
       expect((await db.transactions.get('whole-b'))?.needsReview).toBe(1);
+      // said on the card, which stays up; a second confirm lands on both and the deck moves on
+      expect((await screen.findByTestId('review-confirm-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+      expect(screen.getByTestId('review-card').textContent).toContain('CORNER BAKERY');
+      fireEvent.click(screen.getByTestId('review-confirm-btn'));
+      await waitFor(async () => {
+        expect((await db.transactions.get('whole-a'))?.needsReview).toBe(0);
+        expect((await db.transactions.get('whole-b'))?.needsReview).toBe(0);
+      }, { timeout: 5000 });
+      await waitFor(() => expect(screen.getByTestId('review-card').textContent).not.toContain('CORNER BAKERY'), { timeout: 5000 });
+      expect(screen.queryByTestId('review-confirm-failed')).toBeNull();
       db.close();
     } finally {
       vi.doUnmock('@/application/autoFill');
