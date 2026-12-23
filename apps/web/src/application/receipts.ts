@@ -13,6 +13,7 @@ import { localToday } from './recurring';
 import { ensureScansFeed, shareScansLocally } from './storeFeed';
 import type { FigureSure, ReceiptLinkRow, ReceiptPick, ReceiptRow } from '@/db/types';
 import type { SpaceTx } from '@/db/joined';
+import type { Repo } from '@/db/repo';
 
 // #648: a receipt lives once, where it was made — a photo taken on a payment in that payment's space, a scan in its
 // owner's scans feed, a fetched one in its connection's feed. Taking it off a payment changes the space's link only;
@@ -120,17 +121,58 @@ export interface ReceiptOps {
   rejectMatch: (link: ReceiptLinkRow) => Promise<void>;
 }
 
-export function useReceiptOps(): ReceiptOps {
-  const { store, repo, spaceId } = useData();
+/** a history line a link change earns: written once its set has landed, never inside it */
+export interface ReceiptNote {
+  kind: 'receiptAdd' | 'receiptRemove';
+  txIds: readonly string[];
+}
+
+/** the receipt operations that change only what a space decided about a receipt (its link) */
+export type ReceiptLinkOps = Pick<ReceiptOps, 'acceptMatch' | 'rejectMatch' | 'linkReceipt' | 'unlinkReceipt' | 'remove' | 'swapReceipt' | 'setPicks'>;
+
+/** #802: those operations on a set's Repo, so a step that must stand or fall whole (the review's Confirm) writes them in
+ *  its own set; every read goes through the set, and the history lines they earn are handed to `notes` */
+export function receiptLinkOpsIn(set: Repo, spaceId: string, notes: ReceiptNote[]): ReceiptLinkOps {
   /** a receipt from a feed remembers the released transactions (#496), the space's own goes */
   const letGo = async (linkId: string, txId: string | undefined): Promise<string[]> => {
-    const row = await store.get('receiptLink', linkId);
+    const row = await set.store.get('receiptLink', linkId);
     if (!row) return [];
     const released = txId === undefined ? linkedTxIds(row) : [txId];
-    if (txId !== undefined) await detachReceiptFrom(repo, spaceId, row, txId);
-    else await releaseLink(repo, spaceId, row, released);
+    if (txId !== undefined) await detachReceiptFrom(set, spaceId, row, txId);
+    else await releaseLink(set, spaceId, row, released);
     return released;
   };
+  const release = async (linkId: string, txId?: string) => {
+    notes.push({ kind: 'receiptRemove', txIds: await letGo(linkId, txId) });
+  };
+  return {
+    acceptMatch: async (link) => {
+      await acceptProposal(set, spaceId, link);
+      if (link.proposedTxId) notes.push({ kind: 'receiptAdd', txIds: [link.proposedTxId] });
+    },
+    rejectMatch: (link) => rejectProposal(set, spaceId, link),
+    linkReceipt: async (receipt, txId) => {
+      await attachReceiptTo(set, spaceId, receipt, txId);
+      notes.push({ kind: 'receiptAdd', txIds: [txId] });
+    },
+    unlinkReceipt: release,
+    remove: release,
+    swapReceipt: async (currentLinkId, receipt, txId) => {
+      if (receiptLinkId(spaceId, receipt.id) === currentLinkId) return; // the attached one again: nothing to swap
+      await attachReceiptTo(set, spaceId, receipt, txId);
+      await release(currentLinkId, txId);
+      notes.push({ kind: 'receiptAdd', txIds: [txId] });
+    },
+    setPicks: async (linkId, txId, picks) => {
+      const link = await set.store.get('receiptLink', linkId);
+      if (!link || link.deleted === 1) return;
+      await set.upsert('receiptLink', spaceId, linkId, { picks: { ...link.picks, [txId]: picks } });
+    },
+  };
+}
+
+export function useReceiptOps(): ReceiptOps {
+  const { store, repo, spaceId } = useData();
   /** #725: a line about a receipt names the transaction as the space shows it, its rename included */
   const txName = async (txIds: readonly string[]): Promise<string | undefined> => {
     const [first] = txIds;
@@ -145,6 +187,14 @@ export function useReceiptOps(): ReceiptOps {
     void txName(txIds)
       .then((name) => logActivity(store, repo, spaceId, kind, name))
       .catch(() => undefined);
+  /** a link change, then its lines; one of several writes as one set (a swap's new link and the old one letting go
+   *  stand or fall together), a single write as it is */
+  const linkChange = async (work: (ops: ReceiptLinkOps) => Promise<void>, several = false): Promise<void> => {
+    const notes: ReceiptNote[] = [];
+    if (several) await repo.together((set) => work(receiptLinkOpsIn(set, spaceId, notes)));
+    else await work(receiptLinkOpsIn(repo, spaceId, notes));
+    for (const note of notes) logOn(note.kind, note.txIds);
+  };
   /** #721: under new names, the old files emptied and removed (out of the server's log), never written over */
   const replaceStored = async (receipt: ReceiptRef, images: readonly string[], quiet = false): Promise<void> => {
     const row = await store.get('receipt', receipt.id);
@@ -187,9 +237,7 @@ export function useReceiptOps(): ReceiptOps {
       void logActivity(store, repo, spaceId, 'receiptAdd', txTitle(tx) || undefined);
       return linkId;
     },
-    remove: async (linkId, txId) => {
-      logOn('receiptRemove', await letGo(linkId, txId));
-    },
+    remove: (linkId, txId) => linkChange((ops) => ops.remove(linkId, txId), true),
     canEdit: (receipt) => repo.canWrite(receipt.spaceId),
     setItems: async (receipt, items) => {
       await repo.upsert('receipt', receipt.spaceId, receipt.id, { items });
@@ -253,24 +301,10 @@ export function useReceiptOps(): ReceiptOps {
         await repo.upsert('activity', line.spaceId, line.id, { kind: 'receiptRescan', ...(kept.merchant ? { detail: kept.merchant } : {}) });
       }
     },
-    setPicks: async (linkId, txId, picks) => {
-      const link = await store.get('receiptLink', linkId);
-      if (!link || link.deleted === 1) return;
-      await repo.upsert('receiptLink', spaceId, linkId, { picks: { ...link.picks, [txId]: picks } });
-    },
-    linkReceipt: async (receipt, txId) => {
-      await measure('receipts.attach', () => attachReceiptTo(repo, spaceId, receipt, txId));
-      logOn('receiptAdd', [txId]);
-    },
-    unlinkReceipt: async (linkId, txId) => {
-      logOn('receiptRemove', await letGo(linkId, txId));
-    },
-    swapReceipt: async (currentLinkId, receipt, txId) => {
-      if (receiptLinkId(spaceId, receipt.id) === currentLinkId) return; // the attached one again: nothing to swap
-      await attachReceiptTo(repo, spaceId, receipt, txId);
-      logOn('receiptRemove', await letGo(currentLinkId, txId));
-      logOn('receiptAdd', [txId]);
-    },
+    setPicks: (linkId, txId, picks) => linkChange((ops) => ops.setPicks(linkId, txId, picks)),
+    linkReceipt: (receipt, txId) => measure('receipts.attach', () => linkChange((ops) => ops.linkReceipt(receipt, txId))),
+    unlinkReceipt: (linkId, txId) => linkChange((ops) => ops.unlinkReceipt(linkId, txId), true),
+    swapReceipt: (currentLinkId, receipt, txId) => linkChange((ops) => ops.swapReceipt(currentLinkId, receipt, txId), true),
     removeReceipt: async (receipt) => {
       const row = await store.get('receipt', receipt.id);
       await deleteReceipt(repo, receipt);
@@ -305,12 +339,7 @@ export function useReceiptOps(): ReceiptOps {
       void completeActivity(store, repo, scanActivityId(receipt.id), facts.merchant);
       await offer(receipt);
     },
-    acceptMatch: async (link) => {
-      await acceptProposal(repo, spaceId, link);
-      if (link.proposedTxId) logOn('receiptAdd', [link.proposedTxId]);
-    },
-    rejectMatch: async (link) => {
-      await rejectProposal(repo, spaceId, link);
-    },
+    acceptMatch: (link) => linkChange((ops) => ops.acceptMatch(link)),
+    rejectMatch: (link) => linkChange((ops) => ops.rejectMatch(link)),
   };
 }
