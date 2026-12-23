@@ -316,6 +316,20 @@ public sealed class MediaMarktOrdersTests
         Assert.DoesNotContain(orders, order => order.Id == "90000002");
     }
 
+    // a decimal holds it, minor units in a long do not: the order is unreadable like one with no total, and the rest survive
+    [Fact]
+    public void An_order_whose_total_is_too_large_for_minor_units_is_skipped_and_the_rest_survive()
+    {
+        var payload = Fixture.Object("mediamarkt/orders-page.json");
+        payload["data"]!["getCombinedOrders"]![1]!["billing"]!["total"]!["amount"] = JsonNode.Parse("100000000000000000000");
+
+        using var document = Fixture.Reparse(payload);
+        var orders = MediaMarktOrders.Read(document, Options);
+
+        Assert.Equal(2, orders.Count);
+        Assert.DoesNotContain(orders, order => order.Id == "90000002");
+    }
+
     // GraphQL nulls a list element when a non-nullable child errors, and TryGetProperty throws on a null element:
     // that was an InvalidOperationException (internal, retriable) which lost the whole page
     [Theory]

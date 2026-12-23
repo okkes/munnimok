@@ -269,7 +269,20 @@ internal static class MediaMarktOrders
         if (money.Decimal("amount") is not { } value) return null;
 
         var currency = Currency(money, property, options);
-        return new Money(MoneyParser.ToMinor(value, Unit, currency), currency);
+        return Minor(value, currency) is { } minor ? new Money(minor, currency) : null;
+    }
+
+    /// a value a decimal holds but a long of minor units does not is as unreadable as no number at all
+    private static long? Minor(decimal value, string currency)
+    {
+        try
+        {
+            return MoneyParser.ToMinor(value, Unit, currency);
+        }
+        catch (OverflowException)
+        {
+            return null;
+        }
     }
 
     /// an absent currency is the shop's configured one; a stated one that is no ISO code would be misread as that
