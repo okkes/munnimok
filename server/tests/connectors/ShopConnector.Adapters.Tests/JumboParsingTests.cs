@@ -382,13 +382,38 @@ public sealed class JumboParsingTests
         Assert.True(receipt.Reconciled);
     }
 
-    [Fact]
-    public void A_line_with_neither_price_field_raises_provider_changed()
+    // one line without a readable price is a line whose price is missing, kept for its name; never a zero
+    [Theory]
+    [InlineData("absent")]
+    [InlineData("unreadable")]
+    public void A_line_whose_price_cannot_be_read_is_kept_with_the_price_missing(string how)
     {
         var root = Fixture.Object("jumbo/order-detail.json");
         var line = root["data"]!["order"]!["items"]![0]!.AsObject();
-        line.Remove("linePriceExDiscount");
-        line.Remove("linePriceIncDiscount");
+        foreach (var field in new[] { "linePriceExDiscount", "linePriceIncDiscount" })
+        {
+            if (how == "absent") line.Remove(field);
+            else line[field] = new JsonObject { ["amount"] = "1.234,5x", ["currency"] = "EUR" };
+        }
+
+        using var document = Fixture.Reparse(root);
+        var detail = JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90211");
+
+        var milk = Assert.Single(detail.Items, i => i.Name == "Jumbo Halfvolle Melk 1L");
+        Assert.Equal(((Money?)null, (ReceiptDiscount?)null), (milk.Total, milk.Discount));
+        Assert.Equal(7, detail.Items.Count(i => i.Kind == ReceiptLineKind.Product));
+    }
+
+    // no line of the order states a price: that is the document moving, not a basket of unknown prices
+    [Fact]
+    public void An_order_none_of_whose_lines_states_a_price_raises_provider_changed()
+    {
+        var root = Fixture.Object("jumbo/order-detail.json");
+        foreach (var line in root["data"]!["order"]!["items"]!.AsArray().OfType<JsonObject>())
+        {
+            line.Remove("linePriceExDiscount");
+            line.Remove("linePriceIncDiscount");
+        }
 
         using var document = Fixture.Reparse(root);
 
@@ -397,6 +422,26 @@ public sealed class JumboParsingTests
 
         Assert.Equal(ErrorCode.ProviderChanged, error.Code);
         Assert.Contains("linePriceExDiscount", error.Detail, StringComparison.Ordinal);
+    }
+
+    // a deposit states a unit price and a count, no line total: the multiplied total says it is worked out; a deposit or a
+    // surcharge whose amount cannot be read keeps its name with the price missing
+    [Fact]
+    public void A_deposit_s_total_is_worked_out_and_an_unreadable_charge_keeps_its_name()
+    {
+        var root = Fixture.Object("jumbo/order-detail.json");
+        var items = root["data"]!["order"]!["items"]!.AsArray();
+        var unread = new JsonObject { ["amount"] = "1.234,5x", ["currency"] = "EUR" };
+        items[1]!["deposits"] = new JsonArray(new JsonObject { ["quantity"] = 1, ["unitPrice"] = unread.DeepClone(), ["description"] = "Statiegeld krat" });
+        items[1]!["surcharges"] = new JsonArray(new JsonObject { ["type"] = "BAG_FEE", ["value"] = unread.DeepClone() });
+
+        using var document = Fixture.Reparse(root);
+        var detail = JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90211");
+
+        var bottle = Assert.Single(detail.Items, i => i.Name == "Statiegeld fles");
+        Assert.Equal((30L, true), (bottle.Total?.Value ?? 0, bottle.TotalIsDerived));
+        Assert.Null(Assert.Single(detail.Items, i => i.Name == "Statiegeld krat").Total);
+        Assert.Null(Assert.Single(detail.Items, i => i.Name == "BAG_FEE").Total);
     }
 
     [Fact]

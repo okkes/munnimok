@@ -96,20 +96,13 @@ internal static class JumboOrders
             var name = LineName(line);
             var field = $"order[{orderId}].item[{name}]";
 
-            var gross = MoneyReader.Optional(line, options.OrderLineUnit, options.OrderAmountFormat, currency,
+            // a price that cannot be read leaves the line's price missing, never a zero and never a dropped line
+            var gross = MoneyReader.IfReadable(line, options.OrderLineUnit, options.OrderAmountFormat, currency,
                 $"{field}.linePriceExDiscount", "linePriceExDiscount");
-            var net = MoneyReader.Optional(line, options.OrderLineUnit, options.OrderAmountFormat, currency,
+            var net = MoneyReader.IfReadable(line, options.OrderLineUnit, options.OrderAmountFormat, currency,
                 $"{field}.linePriceIncDiscount", "linePriceIncDiscount");
 
-            if (gross is null && net is null)
-            {
-                // both price fields gone is the schema moving, not a free product
-                throw ConnectorException.ProviderChanged(
-                    $"{ProviderId}: order '{orderId}' line '{name}' states neither " +
-                    "linePriceExDiscount nor linePriceIncDiscount");
-            }
-
-            var total = gross ?? net!.Value;
+            var total = gross ?? net;
             var quantity = JsonAccess.Quantity(line, "quantity", "orderedQuantity", "pickedQuantity");
             var unitPrice = UnitPrice(line, options, currency, field);
 
@@ -119,11 +112,18 @@ internal static class JumboOrders
                 Quantity = quantity,
                 UnitPrice = unitPrice,
                 Total = total,
-                Discount = Discount(line, total, net),
+                Discount = total is { } listed ? Discount(line, listed, net) : null,
                 // the sku, which the line's product details repeat; lineId restarts at 1 in every order
                 ProductId = ProductIds.Shape(JsonAccess.StrOf(line, "sku")),
-                QuantityUnit = WeightUnit(line, quantity, unitPrice, total),
+                QuantityUnit = total is { } charged ? WeightUnit(line, quantity, unitPrice, charged) : null,
             });
+        }
+
+        if (items.Count > 0 && items.TrueForAll(item => item.Total is null))
+        {
+            // no line with a price is the schema moving, not a basket of unknown prices
+            throw ConnectorException.ProviderChanged(
+                $"{ProviderId}: order '{orderId}' states neither linePriceExDiscount nor linePriceIncDiscount on any line");
         }
 
         AddDeposits(items, order, options, currency, orderId);
@@ -210,9 +210,8 @@ internal static class JumboOrders
             foreach (var deposit in JsonAccess.Array(line, "deposits"))
             {
                 var name = JsonAccess.StrOf(deposit, "description") ?? options.DepositLabel;
-                var unit = MoneyReader.Optional(deposit, options.OrderLineUnit, options.OrderAmountFormat, currency,
+                var unit = MoneyReader.IfReadable(deposit, options.OrderLineUnit, options.OrderAmountFormat, currency,
                     $"order[{orderId}].deposit[{name}].unitPrice", "unitPrice");
-                if (unit is not { } price) continue;
 
                 var quantity = JsonAccess.Quantity(deposit, "quantity") ?? 1m;
 
@@ -221,11 +220,13 @@ internal static class JumboOrders
                     Name = name,
                     Kind = ReceiptLineKind.Deposit,
                     Quantity = quantity,
-                    UnitPrice = price,
-                    // multiplied: the document states a unit price and a count but no line total; rounded away from zero like MoneyParser
-                    Total = new Money(
-                        (long)decimal.Round(price.Value * quantity, 0, MidpointRounding.AwayFromZero),
-                        price.Currency),
+                    UnitPrice = unit,
+                    // multiplied: the document states a unit price and a count but no line total; rounded away from zero like
+                    // MoneyParser. Without a readable unit price the deposit is kept with its price missing
+                    Total = unit is { } price
+                        ? new Money((long)decimal.Round(price.Value * quantity, 0, MidpointRounding.AwayFromZero), price.Currency)
+                        : null,
+                    TotalIsDerived = unit is not null,
                 });
             }
         }
@@ -239,11 +240,10 @@ internal static class JumboOrders
             foreach (var surcharge in JsonAccess.Array(line, "surcharges"))
             {
                 var name = JsonAccess.StrOf(surcharge, "type") ?? "surcharge";
-                var value = MoneyReader.Optional(surcharge, options.OrderLineUnit, options.OrderAmountFormat, currency,
+                var value = MoneyReader.IfReadable(surcharge, options.OrderLineUnit, options.OrderAmountFormat, currency,
                     $"order[{orderId}].surcharge[{name}].value", "value");
-                if (value is not { } amount) continue;
 
-                items.Add(new ReceiptItem { Name = name, Kind = ReceiptLineKind.Fee, Total = amount });
+                items.Add(new ReceiptItem { Name = name, Kind = ReceiptLineKind.Fee, Total = value });
             }
         }
     }
