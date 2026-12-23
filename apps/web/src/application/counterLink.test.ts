@@ -85,4 +85,23 @@ describe('linkAllCounterparties', () => {
     expect(await db.transactions.get('tx-in')).toMatchObject({ linkedAccountId: 'acct-main', catId: 'savingDeposit' });
     db.close();
   });
+
+  it('#814: money from an own account that the person filed as a reimbursement stays as filed', async () => {
+    const { db, repo } = await setup();
+    await repo.upsert('account', 's1', 'acct-other', { name: 'Other Bank', type: 'checking', source: 'manual', currency: 'EUR', iban: 'NL02TEST0000000002' });
+    const row = { accountId: 'acct-main', currency: 'EUR', needsReview: 0 as const, merchant: 'Sam Example', counterIban: 'NL02TEST0000000002' };
+    await repo.upsert('transaction', 's1', 'tx-back', { ...row, date: '2026-09-24', amountCents: 7500, catId: 'reimburse' });
+    await repo.upsert('transaction', 's1', 'tx-settled', { ...row, date: '2026-09-25', amountCents: 2500, catId: 'reimbursed' });
+    await repo.upsert('transaction', 's1', 'tx-plain', { ...row, date: '2026-09-26', amountCents: 1000 });
+    expect(await linkAllCounterparties(new DexieBackend(db), repo, 's1')).toBe(1);
+    const back = await db.transactions.get('tx-back');
+    expect(back?.catId).toBe('reimburse');
+    expect(back?.linkedAccountId ?? undefined).toBeUndefined();
+    const settled = await db.transactions.get('tx-settled');
+    expect(settled?.catId).toBe('reimbursed');
+    expect(settled?.linkedAccountId ?? undefined).toBeUndefined();
+    // a row nobody filed is still a move between the person's own accounts
+    expect(await db.transactions.get('tx-plain')).toMatchObject({ linkedAccountId: 'acct-other', catId: 'transferIn' });
+    db.close();
+  });
 });
