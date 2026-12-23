@@ -114,9 +114,9 @@ describe('reading a receipt photo', () => {
     renderWithData(<ReceiptAiRead images={[PHOTO]} hasItems={false} onRead={onRead} />);
     const lines = [
       { name: 'Made-up plums', quantity: 1, unitCents: 0, totalCents: null, kind: 'item' as const, result: 'none' as const, key: null },
-      { name: 'Made-up pears', quantity: 2, unitCents: 150, totalCents: 300, totalIsDerived: true, kind: 'item' as const, result: 'none' as const, key: null },
+      { name: 'Made-up pears', quantity: 2, unitCents: 150, totalCents: 300, sure: 'est' as const, kind: 'item' as const, result: 'none' as const, key: null },
     ];
-    read.mockResolvedValueOnce(reply({ receipt: receipt({ totalCents: 300, totalIsDerived: true, reconciled: false, lines }) }));
+    read.mockResolvedValueOnce(reply({ receipt: receipt({ totalCents: 300, totalSure: 'est', reconciled: null, lines }) }));
     fireEvent.click(await screen.findByTestId('receipt-ai-read'));
     await waitFor(() => expect(onRead).toHaveBeenCalledTimes(1));
     expect(onRead.mock.calls[0]).toEqual([

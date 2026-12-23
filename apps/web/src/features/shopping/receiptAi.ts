@@ -17,9 +17,8 @@ export interface ReadLine extends LineSaid {
   unitCents?: number | null;
   /** null or absent: the reader could not read the line's price */
   totalCents?: number | null;
-  /** the price was worked out (quantity times unit price), not printed: either name an answer may carry */
+  /** the price was worked out (quantity times unit price), not printed */
   sure?: FigureSure | null;
-  totalIsDerived?: boolean;
   kind: 'item' | 'discount' | 'deposit' | 'fee';
 }
 
@@ -29,11 +28,11 @@ export interface ReadReceipt {
   currency: string | null;
   /** null or absent: no total could be read */
   totalCents?: number | null;
-  /** the total was worked out (the lines' sum), not printed: either name an answer may carry */
+  /** the total was worked out (the lines' sum), not printed */
   totalSure?: FigureSure | null;
-  totalIsDerived?: boolean;
   lines: ReadLine[];
-  reconciled: boolean;
+  /** null: there was no printed total to hold the lines against */
+  reconciled: boolean | null;
   /** #726: hh:mm and the receipt's own number, when printed (absent from a server that does not read them yet) */
   time?: string | null;
   number?: string | null;
@@ -65,21 +64,18 @@ export async function readReceiptPhotos(images: readonly string[]): Promise<Rece
   return (await res.json()) as ReceiptReadReply;
 }
 
-// #797: an answer that carries no mark (a server that does not say yet) is read as stated
-const worked = (mark: FigureSure | null | undefined, derived: boolean | undefined): boolean => mark === 'est' || derived === true;
-
 const figure = (cents: number | null | undefined): number | null => (typeof cents === 'number' ? cents : null);
 
 /** the receipt's total as the reading found it: missing, worked out or stated; a 0 is no total found */
-export function readTotal(receipt: Pick<ReadReceipt, 'totalCents' | 'totalSure' | 'totalIsDerived'>): { totalCents: number | null; totalSure?: FigureSure } {
+export function readTotal(receipt: Pick<ReadReceipt, 'totalCents' | 'totalSure'>): { totalCents: number | null; totalSure?: FigureSure } {
   const cents = figure(receipt.totalCents);
   if (cents === null || cents <= 0) return { totalCents: null };
-  return worked(receipt.totalSure, receipt.totalIsDerived) ? { totalCents: cents, totalSure: 'est' } : { totalCents: cents };
+  return receipt.totalSure === 'est' ? { totalCents: cents, totalSure: 'est' } : { totalCents: cents };
 }
 
 function priceOf(line: ReadLine): Pick<ReceiptItem, 'totalCents' | 'sure'> {
   const cents = figure(line.totalCents);
-  return cents !== null && worked(line.sure, line.totalIsDerived) ? { totalCents: cents, sure: 'est' } : { totalCents: cents };
+  return cents !== null && line.sure === 'est' ? { totalCents: cents, sure: 'est' } : { totalCents: cents };
 }
 
 /** a plain product carries no kind, a single piece no quantity; a weight or a volume keeps its amount */

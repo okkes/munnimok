@@ -54,7 +54,7 @@ export function ReceiptAiConsentSheet({
 
 const outcomeOf = (receipt: ReadReceipt): ReceiptReadOutcome => ({
   ...itemsFromRead(receipt, new Date().toISOString()),
-  reconciled: receipt.reconciled,
+  reconciled: receipt.reconciled === true,
   ...readTotal(receipt),
   ...(receipt.currency ? { currency: receipt.currency } : {}),
   ...(receipt.merchant ? { merchant: receipt.merchant } : {}),
