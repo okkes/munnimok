@@ -529,8 +529,8 @@ export class SyncEngine {
       const { queued, writeDenied, unborn } = await this.pushPhase(spaceId, round);
       // a scope the server may not hold yet refuses its pull, and a refused pull would purge the queue that births it
       if (unborn) return;
-      // the same for a space the server would not create: a refused pull would purge the space and what was kept aside
-      if (head === undefined && (await this.refusedAtBirth(spaceId))) return;
+      // the same for a space the server would not create, or not yet: a refused pull would purge it and its changes
+      if (head === undefined && (this.heldFor(spaceId) || (await this.refusedAtBirth(spaceId)))) return;
 
       // an undo waits for the server's values from the START, never the cursor: another tab or the worker may stamp it past them
       const undoing = !!(await this.store.metaGet(undoKey(spaceId)));

@@ -1535,6 +1535,37 @@ describe('SyncEngine', () => {
     expect(a.engine.pushHold()).toBeNull();
   });
 
+  it('a new space past the day\'s count waits for the time asked with its queue, while every other space goes on', async () => {
+    let w = 1_000_000;
+    let now = 0;
+    const a = device('devA', () => ++w, server, () => now);
+    dbs.push(a.db);
+    await a.repo.upsert('space', 's1', 's1', { name: 'Home', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await a.engine.syncAll();
+    await a.repo.upsert('space', 's-new', 's-new', { name: 'Tomorrow', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await a.repo.upsert('account', 's1', 'acc-1', { name: 'Today' });
+    server.limits.set('s-new', new SyncHttpError(429, 7_200_000, undefined, { code: 'spaces-per-day', max: 20, used: 20 }));
+    const pull = server.pull.bind(server);
+    vi.spyOn(server, 'pull').mockImplementation(async (spaceId, since) => {
+      if (spaceId === 's-new' && server.limits.has('s-new')) throw new SyncHttpError(403);
+      return pull(spaceId, since);
+    });
+
+    await a.engine.syncAll();
+    now += 60_000;
+    await a.engine.syncAll();
+    expect(await a.db.spaces.get('s-new')).toBeDefined();
+    expect((await a.db.outbox.toArray()).every((op) => op.spaceId === 's-new')).toBe(true);
+    expect(await a.db.outbox.count()).toBeGreaterThan(0);
+    expect((await server.pull('s1', 0)).ops.some((op) => op.entityId === 'acc-1')).toBe(true);
+    expect(a.engine.pushHold()).toEqual({ until: 7_200_000, code: 'spaces-per-day' });
+
+    server.limits.clear();
+    now = 7_200_001;
+    await a.engine.syncAll();
+    expect(await a.db.outbox.count()).toBe(0);
+  });
+
   it('a new space past the server\'s count is kept aside whole at once with the reason, and every other space goes on', async () => {
     let w = 1_000_000;
     const a = device('devA', () => ++w, server);
