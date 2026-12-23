@@ -20,7 +20,8 @@ import type { FxCache, RangeAsk } from '@/lib/rates';
 import { localToday } from './recurring';
 
 // The device's rate book: the ECB fixings it keeps, and the pairs the person typed where the ECB has nothing. Only a
-// signed-in identity ever asks the server; an offline or demo profile's book is its typed pairs alone.
+// signed-in identity ever asks the server; every identity reads what its own device already keeps (a service worker
+// knows no identity, and a profile taken offline still holds the fixings of its signed-in days).
 
 type RatesStore = Pick<StorageBackend, 'allRows' | 'metaGet' | 'metaPut'>;
 
@@ -178,14 +179,13 @@ const lastPassRefresh = new WeakMap<object, number>();
 
 /** the book for a pass outside React */
 export async function rateBookFor(store: RatesStore): Promise<RateBook> {
-  const manual = await readManualRates(store);
-  if (!mayAsk()) return bookOf(emptyFxCache(), manual, localToday());
   const now = Date.now();
-  if (now - (lastPassRefresh.get(store) ?? 0) > PASS_REFRESH_MS) {
+  if (mayAsk() && now - (lastPassRefresh.get(store) ?? 0) > PASS_REFRESH_MS) {
     lastPassRefresh.set(store, now);
     await refreshRates(store).catch(() => undefined);
   }
-  return bookOf(await readFxCache(store), manual, localToday());
+  const [cache, manual] = await Promise.all([readFxCache(store), readManualRates(store)]);
+  return bookOf(cache, manual, localToday());
 }
 
 /** the book for a screen; it fills the cache when a signed-in device holds a currency it has no rates for */
@@ -202,5 +202,5 @@ export function useRateBook(): RateBook {
   useEffect(() => {
     if (online) void refreshRates(store).catch(() => undefined);
   }, [online, store, held]);
-  return useMemo(() => bookOf(online ? (cache ?? emptyFxCache()) : emptyFxCache(), manual ?? {}, localToday()), [online, cache, manual]);
+  return useMemo(() => bookOf(cache ?? emptyFxCache(), manual ?? {}, localToday()), [cache, manual]);
 }

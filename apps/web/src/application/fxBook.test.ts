@@ -165,16 +165,17 @@ describe('filling the rates a device holds', () => {
     expect(api.apiFetch).toHaveBeenCalledTimes(2);
   });
 
-  it.each(['offline', 'demo'] as const)('an %s profile never asks the server: its book is the pairs it typed', async (kind) => {
+  it.each(['offline', 'demo'] as const)('an %s profile never asks the server: it reads what the device keeps, and its typed pairs where that has nothing', async (kind) => {
     signIn(kind);
     const store = fakeStore(HELD, {
-      [MANUAL_RATES_META_KEY]: { 'USD>EUR': 0.9 },
+      [MANUAL_RATES_META_KEY]: { 'CHF>EUR': 0.9 },
       [RATES_META_KEY]: { v: 2, fixings: { '2026-12-22': { USD: '1.05', TRY: '36' } }, asked: {} },
     });
     await refreshRates(store);
     const book = await rateBookFor(store);
     expect(api.apiFetch).not.toHaveBeenCalled();
-    expect(book.between('USD', 'EUR', '2026-12-22')).toEqual({ rate: 0.9, on: '2026-12-22', source: 'manual' });
-    expect(book.between('EUR', 'TRY', '2026-12-22')).toBeNull();
+    expect(book.between('EUR', 'TRY', '2026-12-22')).toEqual({ rate: 36, on: '2026-12-22', source: 'ECB' });
+    expect(book.between('CHF', 'EUR', '2026-12-22')).toEqual({ rate: 0.9, on: '2026-12-22', source: 'manual' });
+    expect(book.between('EUR', 'JPY', '2026-12-22')).toBeNull();
   });
 });
