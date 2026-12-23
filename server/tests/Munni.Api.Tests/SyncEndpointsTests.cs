@@ -435,7 +435,10 @@ public class SyncEndpointsTests : IClassFixture<SyncApiFactory>
 
         // the answer the app parks a change on instead of sending it again and again
         var refused = await alice.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("dev1", [File("heavy", SyncOpDtoValidator.MaxFieldBytes)]));
-        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, refused.StatusCode);
+        var answer = await refused.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(SyncLimits.CodeChangeBytes, answer.GetProperty("limit").GetString());
+        Assert.Equal(SyncOpDtoValidator.MaxFieldBytes, answer.GetProperty("max").GetInt64());
 
         var pull = await alice.GetFromJsonAsync<PullResponse>($"/sync/{spaceId}/pull?since=0");
         Assert.Equal(["photo"], pull!.Ops.Select(o => o.EntityId));

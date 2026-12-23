@@ -142,22 +142,28 @@ public sealed class SyncOpDtoValidator : AbstractValidator<SyncOpDto>
         RuleFor(o => o.Fields).NotNull();
         // refused, not cut: the app parks a refused change and offers it again once a session
         RuleFor(o => o.Fields.Count).LessThanOrEqualTo(MaxFields).When(o => o.Fields is not null)
-            .WithMessage($"a change carries at most {MaxFields} fields");
-        RuleFor(o => o.Fields).Must(fields => fields.Keys.All(name => name.Length <= MaxFieldNameLength)).When(o => o.Fields is not null)
-            .WithMessage($"a field name is at most {MaxFieldNameLength} characters");
-        RuleFor(o => o.Fields).Must(WithinWeight).When(o => o.Fields is not null)
-            .WithMessage($"a change's values weigh at most {MaxFieldBytes / (1024 * 1024)} MB");
+            .WithMessage($"a change carries at most {MaxFields} fields")
+            .WithState(o => new LimitState(Sync.SyncLimits.CodeChangeFields, MaxFields, o.Fields.Count));
+        RuleFor(o => o.Fields).Must(fields => LongestName(fields) <= MaxFieldNameLength).When(o => o.Fields is not null)
+            .WithMessage($"a field name is at most {MaxFieldNameLength} characters")
+            .WithState(o => new LimitState(Sync.SyncLimits.CodeChangeFieldName, MaxFieldNameLength, LongestName(o.Fields)));
+        RuleFor(o => o.Fields).Must(fields => Weight(fields) <= MaxFieldBytes).When(o => o.Fields is not null)
+            .WithMessage($"a change's values weigh at most {MaxFieldBytes / (1024 * 1024)} MB")
+            .WithState(o => new LimitState(Sync.SyncLimits.CodeChangeBytes, MaxFieldBytes, Weight(o.Fields)));
     }
 
-    private static bool WithinWeight(Dictionary<string, JsonElement> fields)
+    private static int LongestName(Dictionary<string, JsonElement> fields) => fields.Keys.Select(name => name.Length).DefaultIfEmpty(0).Max();
+
+    // counting stops just past the limit: a refused change is not weighed to its end
+    private static long Weight(Dictionary<string, JsonElement> fields)
     {
         long bytes = 0;
         foreach (var value in fields.Values)
         {
             if (value.ValueKind != JsonValueKind.Undefined) bytes += JsonMarshal.GetRawUtf8Value(value).Length;
-            if (bytes > MaxFieldBytes) return false;
+            if (bytes > MaxFieldBytes) break;
         }
-        return true;
+        return bytes;
     }
 }
 
