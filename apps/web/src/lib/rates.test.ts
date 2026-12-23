@@ -6,21 +6,18 @@ import {
   NEWEST_STALE_MS,
   RANGE_MAX_CURRENCIES,
   RATES_META_KEY,
-  convertCents,
   dayRatesOn,
   dayView,
   emptyFxCache,
   fxCacheOf,
-  inSpaceLens,
   moveRatesCache,
   rangeAsks,
   readFxCache,
   readManualRates,
-  sumCents,
   withRange,
   withTypedRate,
 } from './rates';
-import type { DayRates, DisplayContext, RatesCache } from './rates';
+import type { RatesCache } from './rates';
 
 function memStore() {
   const meta = new Map<string, unknown>();
@@ -30,8 +27,6 @@ function memStore() {
     metaPut: async (key: string, value: unknown) => void meta.set(key, value),
   };
 }
-
-const DAY: DayRates = { date: '2026-07-22', rates: { EUR: 1, USD: 1.085, TRY: 37.5 } };
 
 describe('a typed manual rate', () => {
   const saved = { 'USD>TRY': 34.5, 'GBP>TRY': 43 };
@@ -47,88 +42,6 @@ describe('a typed manual rate', () => {
       expect(withTypedRate(saved, 'USD>TRY', typed), typed).toBeNull();
     }
     expect(withTypedRate(saved, 'USD>TRY', String(MANUAL_RATE_MAX))).toEqual({ ...saved, 'USD>TRY': MANUAL_RATE_MAX });
-  });
-});
-
-describe('inSpaceLens', () => {
-  const display: DisplayContext = { currency: null, cache: { days: { latest: DAY } } as RatesCache, manual: { 'GBP>EUR': 1.2 } };
-
-  it('converts another currency at the latest fixing, else at a manual pair; the space currency and a row without one stay as recorded', () => {
-    const inEur = inSpaceLens(display, 'EUR');
-    expect(inEur(1085, 'USD')).toBe(1000);
-    expect(inEur(-15_000, 'GBP')).toBe(-18_000);
-    expect(inEur(1234, 'EUR')).toBe(1234);
-    expect(inEur(1234, undefined)).toBe(1234);
-    expect(inEur(0, 'USD')).toBe(0);
-  });
-
-  it('keeps the recorded figure where no rate is known, and with no rates at all', () => {
-    expect(inSpaceLens(display, 'EUR')(500, 'CHE')).toBe(500);
-    expect(inSpaceLens(null, 'EUR')(500, 'USD')).toBe(500);
-    // the figure, not its digits: 1234 yen and 1.234 dinar count as 1234 and 1.23 of the space's currency
-    expect(inSpaceLens(null, 'EUR')(1234, 'JPY')).toBe(123_400);
-    expect(inSpaceLens(null, 'EUR')(1234, 'KWD')).toBe(123);
-    expect(inSpaceLens(null, 'JPY')(1234, 'EUR')).toBe(12);
-  });
-});
-
-describe('convertCents', () => {
-  it('is identity for the same currency and EUR-based across pairs', () => {
-    expect(convertCents(1000, 'EUR', 'EUR', DAY)).toBe(1000);
-    expect(convertCents(1000, 'EUR', 'USD', DAY)).toBe(1085);
-    expect(convertCents(1000, 'USD', 'TRY', DAY)).toBe(Math.round((1000 * 37.5) / 1.085));
-  });
-
-  it('falls back to manual pairs (direct, then inverse) and null when unknown', () => {
-    expect(convertCents(1000, 'USD', 'TRY', undefined, { 'USD>TRY': 36 })).toBe(36_000);
-    expect(convertCents(36_000, 'TRY', 'USD', undefined, { 'USD>TRY': 36 })).toBe(1000);
-    expect(convertCents(1000, 'USD', 'TRY', undefined, {})).toBeNull();
-    expect(convertCents(1000, 'USD', 'CHE', DAY)).toBeNull();
-  });
-
-  it('a two-decimal pair keeps the cents it always gave', () => {
-    expect(convertCents(12_345, 'EUR', 'USD', DAY)).toBe(13_394);
-    expect(convertCents(-9999, 'EUR', 'USD', DAY)).toBe(-10_849);
-    expect(convertCents(777, 'USD', 'EUR', DAY)).toBe(716);
-    expect(convertCents(-12_345, 'USD', 'EUR', DAY)).toBe(-11_378);
-    expect(convertCents(123_456_789, 'EUR', 'USD', DAY)).toBe(133_950_616);
-    expect(convertCents(2599, 'USD', 'TRY', undefined, { 'USD>TRY': 36 })).toBe(93_564);
-    expect(convertCents(99_999, 'TRY', 'USD', undefined, { 'USD>TRY': 36 })).toBe(2778);
-  });
-
-  it('scales between currencies of different decimals, at a fixing and at a manual pair', () => {
-    const day: DayRates = { date: '2026-07-22', rates: { EUR: 1, JPY: 160.5, KWD: 0.3345 } };
-    expect(convertCents(1000, 'EUR', 'JPY', day)).toBe(1605);
-    expect(convertCents(1605, 'JPY', 'EUR', day)).toBe(1000);
-    expect(convertCents(1000, 'EUR', 'KWD', day)).toBe(3345);
-    expect(convertCents(3345, 'KWD', 'EUR', day)).toBe(1000);
-    expect(convertCents(3345, 'KWD', 'JPY', day)).toBe(1605);
-    expect(convertCents(-1605, 'JPY', 'KWD', day)).toBe(-3345);
-    expect(convertCents(1000, 'EUR', 'JPY', undefined, { 'EUR>JPY': 160 })).toBe(1600);
-    expect(convertCents(1600, 'JPY', 'EUR', undefined, { 'EUR>JPY': 160 })).toBe(1000);
-    expect(convertCents(1000, 'KWD', 'EUR', undefined, { 'KWD>EUR': 3 })).toBe(300);
-    expect(convertCents(300, 'EUR', 'KWD', undefined, { 'KWD>EUR': 3 })).toBe(1000);
-    expect(convertCents(1234, 'JPY', 'JPY', day)).toBe(1234);
-  });
-});
-
-describe('sumCents', () => {
-  it('converts each item, then adds; a real conversion makes the total approximate', () => {
-    expect(sumCents([{ cents: 1000, currency: 'EUR' }, { cents: -250, currency: 'EUR' }], 'EUR', DAY)).toEqual({ cents: 750, approximate: false });
-    expect(sumCents([{ cents: 1000, currency: 'EUR' }, { cents: 1085, currency: 'USD' }], 'EUR', DAY)).toEqual({ cents: 2000, approximate: true });
-    expect(sumCents([], 'EUR', DAY)).toEqual({ cents: 0, approximate: false });
-    // a currency without a rate is added as it stands, and the total says it is not exact
-    expect(sumCents([{ cents: 1000, currency: 'EUR' }, { cents: 500, currency: 'XXX' }], 'EUR', DAY)).toEqual({ cents: 1500, approximate: true });
-    expect(sumCents([{ cents: 1000, currency: 'EUR' }, { cents: 500, currency: 'USD' }], 'EUR', undefined)).toEqual({ cents: 1500, approximate: true });
-    expect(sumCents([{ cents: 1000, currency: 'EUR' }, { cents: 0, currency: 'XXX' }], 'EUR', DAY)).toEqual({ cents: 1000, approximate: false });
-    expect(sumCents([{ cents: 1000, currency: 'EUR' }, { cents: 1234, currency: 'JPY' }], 'EUR', undefined)).toEqual({ cents: 124_400, approximate: true });
-    expect(sumCents([{ cents: 1000, currency: 'EUR' }, { cents: 1234, currency: 'KWD' }], 'EUR', undefined)).toEqual({ cents: 1123, approximate: true });
-  });
-
-  it('an account whose bank states no balance adds nothing, and the rest still adds up', () => {
-    const noBalance = { cents: undefined as unknown as number, currency: 'EUR' };
-    expect(sumCents([{ cents: 1000, currency: 'EUR' }, noBalance], 'EUR', DAY)).toEqual({ cents: 1000, approximate: false });
-    expect(sumCents([{ cents: 1000, currency: 'EUR' }, { ...noBalance, currency: 'USD' }], 'EUR', DAY).cents).toBe(1000);
   });
 });
 

@@ -22,9 +22,6 @@ interface CatalogLookup {
 /** the earlier of two ISO dates (lexicographic — these are strings, not numbers) */
 export const minIso = (a: string, b: string): string => (a < b ? a : b); // NOSONAR(S7766)
 
-/** an amount of `currency` restated in the space's own: a sum never adds two currencies */
-export type InSpaceCurrency = (cents: number, currency: string | undefined) => number;
-
 /** an amount restated in the space's own currency at its own day (`on`, or 'latest' for a balance); null without a
  *  rate, and a sum then leaves the amount out */
 export type InSpaceAt = (cents: number, currency: string | undefined, on: string) => number | null;

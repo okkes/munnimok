@@ -8,13 +8,10 @@ import type { RateBook } from '@/domain/fx';
 import { useLang } from '@/i18n';
 import type { Lang } from '@/i18n';
 import { fmtCents } from '@/lib/money';
-import { dayView, readFxCache, readManualRates } from '@/lib/rates';
-import type { DisplayContext } from '@/lib/rates';
 import { MASK, useHideSensitive } from '@/features/privacy/sensitive';
 
 export interface DisplayMoney {
   displayCurrency: string | null;
-  display: DisplayContext | null;
   fmt: (cents: number, currency: string, opts?: { sign?: boolean; date?: string }) => string;
   /** asks nothing: the rate book's range fill already holds every day the device holds */
   /** #530: the device hides the sensitive figures */
@@ -54,14 +51,6 @@ function useDisplayMoneyStandalone(): DisplayMoney {
   );
   const displayCurrency = profile?.displayCurrency ?? null;
   const book = useRateBook();
-  const cache = useQuery(store, async () => readFxCache(store), [], undefined, 'rates:fx');
-  const manual = useQuery(store, async () => readManualRates(store), [], undefined, 'rates:manual');
-
-  // the older sums read the same sources as the book: what the device keeps, and the typed pairs
-  const display: DisplayContext | null = useMemo(
-    () => (displayCurrency && cache ? { currency: displayCurrency, cache: dayView(cache), manual: manual ?? {} } : null),
-    [displayCurrency, cache, manual],
-  );
 
   const fmt = useCallback(
     (cents: number, currency: string, opts?: { sign?: boolean; date?: string }) =>
@@ -84,8 +73,8 @@ function useDisplayMoneyStandalone(): DisplayMoney {
   );
 
   return useMemo(
-    () => ({ displayCurrency, display, fmt, hideSensitive, fmtSensitive, sensitive }),
-    [displayCurrency, display, fmt, hideSensitive, fmtSensitive, sensitive],
+    () => ({ displayCurrency, fmt, hideSensitive, fmtSensitive, sensitive }),
+    [displayCurrency, fmt, hideSensitive, fmtSensitive, sensitive],
   );
 }
 
@@ -105,7 +94,6 @@ export function useDisplayMoney(): DisplayMoney {
     const fmt: DisplayMoney['fmt'] = (cents, currency, opts) => fmtCents(cents, currency, lang, opts);
     return {
       displayCurrency: null,
-      display: null,
       fmt,
       hideSensitive: false,
       fmtSensitive: fmt,

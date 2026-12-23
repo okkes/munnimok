@@ -1,5 +1,5 @@
-import { convertMinor, decimalText, minorUnits } from '@/domain/currency';
-import { knownCents, parseDecimal } from '@/lib/money';
+import { decimalText } from '@/domain/currency';
+import { parseDecimal } from '@/lib/money';
 
 // conversion is a rendering aid, never applied in storage; the device keeps the ECB fixings of every currency it holds,
 // per day and as the server's decimal text, so an old flow converts at its own day and offline still has the last ones
@@ -227,39 +227,6 @@ export function withRange(cache: FxCache, ask: RangeAsk, answer: unknown, now: n
   return { v: 2, fixings, asked };
 }
 
-/** null when no rate is known: callers then render the original amount unconverted */
-export function convertCents(
-  cents: number,
-  from: string,
-  to: string,
-  day: DayRates | undefined,
-  manual?: Record<string, number>,
-): number | null {
-  if (from === to) return cents;
-  const rates = ratesBetween(from, to, day, manual);
-  if (!rates) return null;
-  // a figure that is no amount stays what it was rather than break the render it is shown in
-  if (!Number.isFinite(cents)) return cents;
-  return convertMinor(cents, from, to, rates[0], rates[1]);
-}
-
-/** the two rates per euro that carry `from` to `to`: the fixing's, else a manual pair read either way */
-function ratesBetween(
-  from: string,
-  to: string,
-  day: DayRates | undefined,
-  manual: Record<string, number> | undefined,
-): readonly [number, number] | null {
-  const rFrom = day?.rates[from];
-  const rTo = day?.rates[to];
-  if (rFrom && rTo && rFrom > 0 && rTo > 0) return [rFrom, rTo];
-  const direct = manual?.[`${from}>${to}`];
-  if (direct && direct > 0) return [1, direct];
-  const inverse = manual?.[`${to}>${from}`];
-  if (inverse && inverse > 0) return [inverse, 1];
-  return null;
-}
-
 /** a day's fixing: its own entry, else the nearest earlier day the cache holds (a device that could not fetch it) */
 export function dayRatesOn(cache: RatesCache, date: string): DayRates | undefined {
   const own = cache.days[date];
@@ -271,49 +238,4 @@ export function dayRatesOn(cache: RatesCache, date: string): DayRates | undefine
   let nearest: (typeof earlier)[number] | undefined;
   for (const entry of earlier) if (!nearest || entry[0] > nearest[0]) nearest = entry;
   return nearest?.[1];
-}
-
-/** with no rate known an amount counts as the same figure of the target currency, as it always has: its digits
- *  alone would count a yen as a cent */
-export function asRecorded(cents: number, from: string | undefined, to: string): number {
-  if (!from || !Number.isSafeInteger(cents) || minorUnits(from) === minorUnits(to)) return cents;
-  return convertMinor(cents, from, to, 1, 1);
-}
-
-// unknown rates fall back to the figure as recorded; the total says ≈ whenever a conversion happened, or could not
-export function sumCents(
-  items: readonly { cents: number; currency: string }[],
-  target: string,
-  day: DayRates | undefined,
-  manual?: Record<string, number>,
-): { cents: number; approximate: boolean } {
-  let total = 0;
-  let approximate = false;
-  for (const item of items) {
-    // a bank that states no balance leaves the field out: it adds nothing, it does not undo the whole total
-    const cents = knownCents(item.cents);
-    const converted = convertCents(cents, item.currency, target, day, manual);
-    if (converted === null) {
-      total += asRecorded(cents, item.currency, target);
-      approximate = approximate || cents !== 0;
-    } else {
-      total += converted;
-      approximate = approximate || item.currency !== target;
-    }
-  }
-  return { cents: total, approximate };
-}
-
-export interface DisplayContext {
-  /** null = "as recorded": no conversion anywhere */
-  currency: string | null;
-  cache: RatesCache;
-  manual: Record<string, number>;
-}
-
-/** an amount in a space's currency, at the rate Home's sums use: the latest fixing, a manual pair without a server;
- *  as recorded while neither is known */
-export function inSpaceLens(display: DisplayContext | null | undefined, currency: string): (cents: number, from: string | undefined) => number {
-  const day = display?.cache.days.latest;
-  return (cents, from) => (from && from !== currency ? (convertCents(cents, from, currency, day, display?.manual) ?? asRecorded(cents, from, currency)) : cents);
 }

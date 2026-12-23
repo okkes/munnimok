@@ -276,7 +276,7 @@ export function HomeScreen() {
   const currency = space?.currency ?? accounts?.[0]?.currency ?? 'EUR';
   // the band total is convert-then-sum: into the display currency when set, else the ledger currency; conversions say ≈,
   // a balance without a rate stays out and the band says so
-  const { display, fmt, displayCurrency, fmtSensitive, hideSensitive } = useDisplayMoney();
+  const { fmt, displayCurrency, fmtSensitive, hideSensitive } = useDisplayMoney();
   const [lensOpen, setLensOpen] = useState(false);
   const [lensSave, setLensSave] = useState<ProfileSaveState | null>(null);
   const pickLens = (currency: string | null) => {
@@ -286,7 +286,7 @@ export function HomeScreen() {
   };
   const book = useRateBook();
   const lens = useMemo(() => ({ currency, book }), [currency, book]);
-  const bandCurrency = display?.currency ?? currency;
+  const bandCurrency = displayCurrency ?? currency;
   // the band's meaning is a per-space choice: net worth (default), liquid cash, safe-to-spend, or picked accounts
   const bandMode = bandModeOf(space);
   const bandTotal = useMemo(
