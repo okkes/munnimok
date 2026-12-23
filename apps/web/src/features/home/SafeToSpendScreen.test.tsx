@@ -69,6 +69,22 @@ describe('safe to spend (#541)', () => {
     expect(screen.getByTestId('cashflow-noplan')).toBeTruthy();
   }, 20_000);
 
+  it('an account in dollars counts at the newest rate marked ≈; one with no rate stays out and the screen says so', async () => {
+    const { localToday } = await import('@/application/recurring');
+    await seed(async (repo) => {
+      await repo.upsert('account', DEMO_SPACE_ID, 'usd_cash', { name: 'Dollar cash', type: 'cash', source: 'camt053', currency: 'USD', balanceCents: 12_500 });
+      await repo.upsert('account', DEMO_SPACE_ID, 'chf_main', { name: 'Franc account', type: 'checking', source: 'camt053', currency: 'CHF', balanceCents: 40_000 });
+      await repo.store.metaPut('fxRates', { v: 2, fixings: { [localToday()]: { USD: '1.25' } }, asked: {} });
+    });
+    const onHome = await openBreakdown();
+    await waitFor(() => expect(screen.getByTestId('cashflow-headline').textContent).toBe('≈ €3,520.55'));
+    expect(onHome).toBe('≈ €3,520.55');
+    expect(screen.getByTestId('cashflow-account-usd_cash').textContent).toContain('≈ €100.00');
+    expect(screen.queryByTestId('cashflow-account-chf_main')).toBeNull();
+    expect(screen.getByTestId('cashflow-not-counted').textContent).toBe('1 amount without an exchange rate is not counted');
+    expect(screen.getByTestId('cashflow-accounts-total').textContent).toContain('≈ €3,520.55');
+  }, 20_000);
+
   it('the picked accounts make the sum, and the balance band highlights them under Safe to spend', async () => {
     await openBreakdown();
     fireEvent.click(screen.getByTestId('cashflow-accounts-change'));

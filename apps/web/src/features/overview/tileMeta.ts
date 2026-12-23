@@ -1,7 +1,9 @@
 import type { OverviewKind, OverviewSummary } from '@/domain/overview';
 
+type OverviewFigure = Exclude<keyof OverviewSummary, 'estimated' | 'missing'>;
+
 // Home's "This period" card and the Periods screen draw the same tiles, so the table lives here
-export const TILE_META: Record<OverviewKind, { icon: string; color: string; field: keyof OverviewSummary; signed?: boolean }> = {
+export const TILE_META: Record<OverviewKind, { icon: string; color: string; field: OverviewFigure; signed?: boolean }> = {
   income: { icon: 'cash-plus', color: 'var(--m-accent)', field: 'incomeCents' },
   expense: { icon: 'cash-remove', color: 'var(--m-negative)', field: 'expenseCents' },
   saving: { icon: 'piggy-bank-outline', color: 'var(--m-warning)', field: 'savingCents' },

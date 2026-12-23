@@ -4,6 +4,7 @@ import { LOCALES, useLang } from '@/i18n';
 import type { Lang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactions';
+import { useRateBook } from '@/application/fxBook';
 import { useCashOutSet, useGoals } from '@/application/goals';
 import type { SpacePeriodType } from '@/db/types';
 import { useQuery } from '@/db/useQuery';
@@ -13,6 +14,7 @@ import { OVERVIEW_KINDS, overviewSummarySeries } from '@/domain/overview';
 import type { OverviewKind } from '@/domain/overview';
 import { localDate, periodHistoryCovering, periodMonthsLabel } from '@/domain/periods';
 import type { Period } from '@/domain/periods';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { compactMoney } from '@/features/trends/format';
 import { HelpButton } from '@/features/help/HelpButton';
@@ -91,10 +93,11 @@ export function PeriodsScreen() {
   // #455: what a reached goal cashed out is no setback in the saving — the card names it instead
   const goals = useGoals();
   const cashedOut = useCashOutSet(allTxs);
+  const book = useRateBook();
   const series = useMemo(() => {
     const accountsById = new Map((accounts ?? []).map((a) => [a.id, a]));
-    return overviewSummarySeries(allTxs ?? [], accountsById, periods, cashedOut);
-  }, [allTxs, accounts, periods, cashedOut]);
+    return overviewSummarySeries(allTxs ?? [], accountsById, periods, { currency, book }, cashedOut);
+  }, [allTxs, accounts, periods, currency, book, cashedOut]);
 
   // the selection is the period's START, never an index: the history grows
   // once the rows arrive, and null keeps pointing at the newest period
@@ -167,6 +170,7 @@ export function PeriodsScreen() {
             <Icon name="chevron-right" size={22} />
           </button>
         </div>
+        <NotCountedNote count={series[index]?.missing.length ?? 0} testId="periods-not-counted" className="mt-2" />
         <p className="mt-3 px-1 text-[12px] text-ink-3">{t('periods.intro')}</p>
         <div className="mt-2 flex items-center gap-4 px-1 text-[11px] text-ink-3" data-testid="periods-legend">
           <span className="flex items-center gap-1.5">
@@ -189,6 +193,7 @@ export function PeriodsScreen() {
               kind={kind}
               values={series.map((s) => s[TILE_META[kind].field])}
               index={index}
+              estimated={series[index]?.estimated.includes(kind) ?? false}
               labels={labels}
               money={SENSITIVE_KINDS.has(kind) ? privateMoney : money}
               scale={SENSITIVE_KINDS.has(kind) ? privateCompact : compact}
@@ -210,6 +215,7 @@ function MetricCard({
   kind,
   values,
   index,
+  estimated,
   labels,
   money,
   scale,
@@ -223,6 +229,8 @@ function MetricCard({
   /** one amount per period, newest last */
   values: readonly number[];
   index: number;
+  /** the selected period's figure holds a converted amount */
+  estimated: boolean;
   labels: string[];
   money: (cents: number) => string;
   scale: (cents: number) => string;
@@ -264,7 +272,7 @@ function MetricCard({
         <span className="min-w-0 flex-1">
           <span className="block text-[11px] font-medium text-ink-3">{t(`overview.${kind}`)}</span>
           <span className={`m-num block truncate text-[16px] font-semibold ${tileValueClass(kind, value)}`} data-testid={`periods-value-${kind}`}>
-            {money(value)}
+            {markEstimated(money(value), estimated)}
           </span>
         </span>
         <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />

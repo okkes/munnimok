@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useData } from '@/app/data';
+import { useRateBook } from '@/application/fxBook';
 import { usePlanning } from '@/application/planning';
 import type { PlanningModel } from '@/application/planningModel';
 import { localToday, useRecurrings } from '@/application/recurring';
@@ -10,11 +11,9 @@ import type { SpaceAccount } from '@/db/joined';
 import type { RecurringRow, SpaceRow } from '@/db/types';
 import { useQuery } from '@/db/useQuery';
 import { minorOfMajor } from '@/domain/currency';
+import type { RateBook } from '@/domain/fx';
 import { safeToSpend } from '@/domain/safeToSpend';
 import type { SafeToSpend } from '@/domain/safeToSpend';
-import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
-import { asRecorded, convertCents } from '@/lib/rates';
-import type { DisplayContext } from '@/lib/rates';
 
 interface ForecastInput {
   accounts: readonly SpaceAccount[] | undefined;
@@ -23,20 +22,13 @@ interface ForecastInput {
   space: SpaceRow | undefined;
   planning: PlanningModel | undefined;
   currency: string;
-  display: DisplayContext | null;
+  book: RateBook;
 }
 
-// #349: each balance is converted into the ledger currency first (a missing rate keeps the figure as recorded)
 // null until every source is read
-export function forecastSafeToSpend({ accounts, txs, recurrings, space, planning, currency, display }: ForecastInput): SafeToSpend | null {
+export function forecastSafeToSpend({ accounts, txs, recurrings, space, planning, currency, book }: ForecastInput): SafeToSpend | null {
   if (!accounts || !txs || !recurrings || !space) return null;
-  const day = display?.cache.days.latest;
-  const converted = accounts.map((a) =>
-    a.currency && a.currency !== currency
-      ? { ...a, balanceCents: convertCents(a.balanceCents, a.currency, currency, day, display?.manual) ?? asRecorded(a.balanceCents, a.currency, currency) }
-      : a,
-  );
-  return safeToSpend({ accounts: converted, space, recurrings, txs, held: planHeld(planning), today: localToday() });
+  return safeToSpend({ accounts, lens: { currency, book }, space, recurrings, txs, held: planHeld(planning), today: localToday() });
 }
 
 /**
@@ -56,11 +48,11 @@ export function useSafeToSpend(): { forecast: SafeToSpend | null; accounts: Spac
   const recurrings = useRecurrings();
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId], undefined, `space:${spaceId}`);
   const planning = usePlanning();
-  const { display } = useDisplayMoney();
+  const book = useRateBook();
   const currency = space?.currency ?? accounts?.[0]?.currency ?? 'EUR';
   const forecast = useMemo(
-    () => forecastSafeToSpend({ accounts, txs, recurrings, space, planning, currency, display }),
-    [accounts, txs, recurrings, space, planning, currency, display],
+    () => forecastSafeToSpend({ accounts, txs, recurrings, space, planning, currency, book }),
+    [accounts, txs, recurrings, space, planning, currency, book],
   );
   return { forecast, accounts, space, currency };
 }

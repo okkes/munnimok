@@ -979,6 +979,8 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'profile.manualRates': 'Kendi kurların',
   'profile.manualRatesInfo': 'Çevrimdışı profiller asla kur çekmez — bir para biriminin bir biriminin başka bir para birimindeki değerini yaz. Bununla yapılan çevirme her zaman bir tahmindir.',
   'profile.manualRatesInfoUnpublished': 'ECB, para birimlerinin bazıları için kur yayımlamıyor — bir birimin başka bir para birimindeki değerini yaz. Bununla yapılan çevirme her zaman bir tahmindir.',
+  'fx.notCountedOne': 'Döviz kuru olmayan 1 tutar hesaba katılmadı',
+  'fx.notCounted': 'Döviz kuru olmayan {count} tutar hesaba katılmadı',
   'profile.changePhoto': 'Fotoğrafı değiştir',
   'profile.choosePhoto': 'Fotoğraf seç',
   'space.tapRename': 'yeniden adlandırmak için dokun',

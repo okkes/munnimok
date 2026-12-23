@@ -4,6 +4,8 @@ import { inPeriod } from './periods';
 import { txSliceViews } from './txSlices';
 import type { TxSliceView } from './txSlices';
 import { accountStamp } from './txType';
+import { inLens, missingAcross, tallyRows } from './spaceLens';
+import type { SpaceLens, Tally } from './spaceLens';
 import type { Period } from './periods';
 
 // family buckets (saved, debt, invested, funded) come from the SPECIAL CATEGORIES; the sub carries the direction
@@ -147,25 +149,43 @@ export interface OverviewSummary {
   investmentCents: number;
   fundingCents: number;
   debtCents: number;
+  /** the kinds whose figure holds a converted amount */
+  estimated: OverviewKind[];
+  /** rows of another currency without a rate, left out of every figure */
+  missing: string[];
+}
+
+/** one kind's figure in the lens currency, each row at its own date's rate */
+export function kindTally(
+  kind: OverviewKind,
+  txs: TxView[],
+  accountsById: Map<string, AccountRow>,
+  period: Period,
+  lens: SpaceLens,
+  cashedOut?: ReadonlySet<string>,
+): Tally {
+  return tallyRows(txsForKind(kind, txs, accountsById, period, cashedOut), lens, (tx) => contributionCents(kind, tx, accountsById));
 }
 
 export function overviewSummarySeries(
   txs: TxView[],
   accountsById: Map<string, AccountRow>,
   periods: readonly Period[],
+  lens: SpaceLens,
   cashedOut?: ReadonlySet<string>,
 ): OverviewSummary[] {
-  return periods.map((period) => overviewSummary(txs, accountsById, period, cashedOut));
+  return periods.map((period) => overviewSummary(txs, accountsById, period, lens, cashedOut));
 }
 
 export function overviewSummary(
   txs: TxView[],
   accountsById: Map<string, AccountRow>,
   period: Period,
+  lens: SpaceLens,
   cashedOut?: ReadonlySet<string>,
 ): OverviewSummary {
-  const total = (kind: OverviewKind) =>
-    txsForKind(kind, txs, accountsById, period, cashedOut).reduce((sum, tx) => sum + contributionCents(kind, tx, accountsById), 0);
+  const tallies = new Map(OVERVIEW_KINDS.map((kind) => [kind, kindTally(kind, txs, accountsById, period, lens, cashedOut)]));
+  const total = (kind: OverviewKind) => tallies.get(kind)?.cents ?? 0;
   return {
     incomeCents: total('income'),
     expenseCents: total('expense'),
@@ -173,6 +193,8 @@ export function overviewSummary(
     investmentCents: total('investment'),
     fundingCents: total('funding'),
     debtCents: total('debt'),
+    estimated: OVERVIEW_KINDS.filter((kind) => tallies.get(kind)?.estimated),
+    missing: missingAcross([...tallies.values()]),
   };
 }
 
@@ -223,8 +245,9 @@ export function txsForCategory(
   period: Period,
   catId: string,
   catalog: CatalogLookup,
+  lens: SpaceLens,
   cashedOut?: ReadonlySet<string>,
-): { txs: TxView[]; totalCents: number; counterparts: Map<string, TxView> } {
+): { txs: TxView[]; totalCents: number; estimated: boolean; missing: string[]; counterparts: Map<string, TxView> } {
   const { kept, counterparts } = collapsePairedLegs(kind, rowsForKind(kind, txs, period, cashedOut), accountsById);
   const matches = kept.filter((tx) => categoryContributionCents(kind, tx, catId, catalog, accountsById) !== 0);
   matches.sort((a, b) => b.date.localeCompare(a.date));
@@ -233,11 +256,8 @@ export function txsForCategory(
     const peer = counterparts.get(tx.id);
     if (peer) listed.set(tx.id, peer);
   }
-  return {
-    txs: matches,
-    totalCents: matches.reduce((sum, tx) => sum + categoryContributionCents(kind, tx, catId, catalog, accountsById), 0),
-    counterparts: listed,
-  };
+  const total = tallyRows(matches, lens, (tx) => categoryContributionCents(kind, tx, catId, catalog, accountsById));
+  return { txs: matches, totalCents: total.cents, estimated: total.estimated, missing: total.missing, counterparts: listed };
 }
 
 export function categoryBreakdown(
@@ -246,6 +266,7 @@ export function categoryBreakdown(
   accountsById: Map<string, AccountRow>,
   period: Period,
   catalog: CatalogLookup,
+  lens: SpaceLens,
   cashedOut?: ReadonlySet<string>,
 ): CatBreakdownGroup[] {
   const groups = new Map<string, CatBreakdownGroup & { subMap: Map<string, CatBreakdownSub> }>();
@@ -269,7 +290,10 @@ export function categoryBreakdown(
   for (const tx of txsForKind(kind, txs, accountsById, period, cashedOut)) {
     for (const view of countableViews(tx)) {
       if (view.fromParts && !viewInKind(kind, view)) continue;
-      add(view.catId, view.fromParts ? Math.abs(view.amountCents) : viewContribution(kind, view, tx, accountsById));
+      const own = view.fromParts ? Math.abs(view.amountCents) : viewContribution(kind, view, tx, accountsById);
+      // a slice without a rate stays out of its group; the kind's figure names the row as missing
+      const converted = inLens(lens, own, tx.currency, tx.date);
+      if (converted.kind !== 'noRate') add(view.catId, converted.cents);
     }
   }
   return [...groups.values()]

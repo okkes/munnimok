@@ -63,7 +63,10 @@ import { AheadCircle } from '@/features/planning/AheadCircle';
 import { budgetColor, ratioPct } from '@/features/budgets/budgetUi';
 import { budgetDaysLeft, budgetOptsFor } from '@/domain/budgets';
 import { fmtCents } from '@/lib/money';
-import { inSpaceLens, sumCents } from '@/lib/rates';
+import { inSpaceLens } from '@/lib/rates';
+import { useRateBook } from '@/application/fxBook';
+import { sumIn } from '@/domain/fx';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { setDisplayCurrency } from '@/features/currency/displayCurrencyPref';
 import type { ProfileSaveState } from '@/application/profileSync';
@@ -209,7 +212,7 @@ function renderExploreList(
 function bandLabelOf(band: {
   spendable: boolean;
   forecast: SafeToSpend | null;
-  total: { cents: number; approximate: boolean };
+  total: { cents: number; estimated: boolean };
   hidden: boolean;
   lens: (cents: number) => string;
   plain: (cents: number) => string;
@@ -218,8 +221,8 @@ function bandLabelOf(band: {
   const cents = band.spendable ? spendableCents : band.total.cents;
   if (cents === null) return '—';
   if (band.hidden) return MASK;
-  if (band.spendable) return band.lens(cents);
-  return `${band.total.approximate ? '≈ ' : ''}${band.plain(cents)}`;
+  if (band.spendable) return markEstimated(band.lens(cents), band.forecast?.estimated ?? false);
+  return markEstimated(band.plain(cents), band.total.estimated);
 }
 
 /** #361: the entrance fade plays once per session; replaying it on every tab return read as a reload */
@@ -272,7 +275,8 @@ export function HomeScreen() {
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId], undefined, `space:${spaceId}`);
   const shortcuts = useHomeShortcuts(space);
   const currency = space?.currency ?? accounts?.[0]?.currency ?? 'EUR';
-  // the band total is convert-then-sum: into the display currency when set, else the ledger currency; conversions say ≈
+  // the band total is convert-then-sum: into the display currency when set, else the ledger currency; conversions say ≈,
+  // a balance without a rate stays out and the band says so
   const { display, fmt, displayCurrency, fmtSensitive, hideSensitive } = useDisplayMoney();
   const [lensOpen, setLensOpen] = useState(false);
   const [lensSave, setLensSave] = useState<ProfileSaveState | null>(null);
@@ -281,20 +285,21 @@ export function HomeScreen() {
     void setDisplayCurrency(store, identity?.kind, currency).then(setLensSave);
     setLensOpen(false);
   };
+  const book = useRateBook();
+  const lens = useMemo(() => ({ currency, book }), [currency, book]);
   const bandCurrency = display?.currency ?? currency;
   // the band's meaning is a per-space choice: net worth (default), liquid cash, safe-to-spend, or picked accounts
   const bandMode = bandModeOf(space);
   const bandTotal = useMemo(
     () =>
-      sumCents(
+      sumIn(
         (accounts ?? [])
           .filter((a) => bandIncludes(bandMode, a, space))
-          .map((a) => ({ cents: a.balanceCents, currency: a.currency })),
+          .map((a) => ({ money: { cents: a.balanceCents, currency: a.currency }, on: 'latest' })),
         bandCurrency,
-        display?.cache.days.latest,
-        display?.manual,
+        book,
       ),
-    [accounts, bandCurrency, display, bandMode, space],
+    [accounts, bandCurrency, book, bandMode, space],
   );
   const period = useMemo(
     () => periodHistory(space?.periodType ?? 'month', space?.periodDay ?? 1, 1)[0],
@@ -304,8 +309,8 @@ export function HomeScreen() {
   const cashedOut = useCashOutSet(allTxs);
   const summary = useMemo(() => {
     const accountsById = new Map((accounts ?? []).map((a) => [a.id, a]));
-    return overviewSummary(allTxs ?? [], accountsById, period, cashedOut);
-  }, [allTxs, accounts, period, cashedOut]);
+    return overviewSummary(allTxs ?? [], accountsById, period, lens, cashedOut);
+  }, [allTxs, accounts, period, lens, cashedOut]);
   const fmtShort = (iso: string) =>
     localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
 
@@ -371,8 +376,8 @@ export function HomeScreen() {
   const planning = usePlanning();
 
   const forecast = useMemo(
-    () => forecastSafeToSpend({ accounts, txs: allTxs, recurrings: allRecurrings, space, planning, currency, display }),
-    [accounts, allTxs, allRecurrings, space, planning, currency, display],
+    () => forecastSafeToSpend({ accounts, txs: allTxs, recurrings: allRecurrings, space, planning, currency, book }),
+    [accounts, allTxs, allRecurrings, space, planning, currency, book],
   );
   const [hiddenInfoOpen, setHiddenInfoOpen] = useState(false);
 
@@ -389,6 +394,7 @@ export function HomeScreen() {
 
   // no account to spend from yet: a dash beats a wrong number
   // #349: renders through the display lens; the raw fmtCents pinned it to the ledger currency
+  const bandMissing = bandMode === 'spendable' ? (forecast?.missing.length ?? 0) : bandTotal.missing.length;
   const bandLabel = bandLabelOf({
     spendable: bandMode === 'spendable',
     forecast,
@@ -526,6 +532,7 @@ export function HomeScreen() {
                   <div className="m-num mt-0.5 text-[28px]" data-testid="home-total-balance">
                     {accounts ? bandLabel : '—'}
                   </div>
+                  <NotCountedNote count={bandMissing} testId="home-band-not-counted" onBrand />
                 </button>
                 {/* #530: beside the band's button, never inside it */}
                 {hideSensitive && (
@@ -705,7 +712,7 @@ export function HomeScreen() {
               <span className="min-w-0 flex-1">
                 <span className="block text-[10px] font-medium text-ink-3">{t(`overview.${kind}`)}</span>
                 <span className={`m-num flex items-center gap-1 text-[13px] font-semibold ${tileValueClass(kind, summary[TILE_META[kind].field])}`}>
-                  <span className="min-w-0 truncate">{tileMoney(kind, summary[TILE_META[kind].field])}</span>
+                  <span className="min-w-0 truncate">{markEstimated(tileMoney(kind, summary[TILE_META[kind].field]), summary.estimated.includes(kind))}</span>
                   {/* #455: a reached goal was spent this period — marked, never counted against the saving */}
                   {kind === 'saving' && cashedOutCents > 0 && (
                     <span
@@ -722,6 +729,7 @@ export function HomeScreen() {
             </button>
           ))}
         </div>
+        <NotCountedNote count={summary.missing.length} testId="home-overview-not-counted" className="mt-1" />
       </>
     );
   }
@@ -750,7 +758,7 @@ export function HomeScreen() {
           ) : (
             <span className="min-w-0 flex-1">
               <span className="m-num block text-[15px] font-semibold" style={{ color }} data-testid="home-cashflow-amount">
-                {fmtSensitive(forecast.cents, currency)}
+                {markEstimated(fmtSensitive(forecast.cents, currency), forecast.estimated)}
               </span>
               <span className="block text-[11px] text-ink-4">
                 {t('cashflow.untilEnd', {
@@ -762,6 +770,7 @@ export function HomeScreen() {
           )}
           <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
         </button>
+        <NotCountedNote count={forecast.missing.length} testId="home-cashflow-not-counted" className="mt-1" />
       </>
     );
   }

@@ -979,6 +979,8 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'profile.manualRates': 'Jouw wisselkoersen',
   'profile.manualRatesInfo': 'Offlineprofielen halen nooit koersen op — typ wat één eenheid van een valuta waard is in een andere. Een omrekening ermee is altijd een schatting.',
   'profile.manualRatesInfoUnpublished': 'De ECB publiceert geen koers voor een deel van je valuta’s — typ wat één eenheid waard is in een andere. Een omrekening ermee is altijd een schatting.',
+  'fx.notCountedOne': '1 bedrag zonder wisselkoers telt niet mee',
+  'fx.notCounted': '{count} bedragen zonder wisselkoers tellen niet mee',
   'profile.changePhoto': 'Foto wijzigen',
   'profile.choosePhoto': 'Foto kiezen',
   'space.tapRename': 'tik om te hernoemen',

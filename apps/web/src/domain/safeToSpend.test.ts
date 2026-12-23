@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { AccountRow, RecurringRow, SpaceRow, SpendSetAside, TxView } from '@/db/types';
 import { isDefaultSpendPick, isSpendAccount, safeToSpend } from './safeToSpend';
+import type { SpaceLens } from './spaceLens';
+import { NO_RATES, datedBook } from '@/test/rateBooks';
 
 const account = (id: string, type: AccountRow['type'], balanceCents: number, over: Partial<AccountRow> = {}): AccountRow => ({
   id,
@@ -48,6 +50,7 @@ type Space = Pick<SpaceRow, 'periodType' | 'periodDay' | 'spendAccountIds' | 'sp
 const MONTH: Space = { periodType: 'month', periodDay: 1 };
 const TODAY = '2026-07-10';
 const NO_PLAN = null;
+const EUR: SpaceLens = { currency: 'EUR', book: NO_RATES };
 const held = (over: Partial<Record<SpendSetAside, number>> = {}): Record<SpendSetAside, number> => ({
   goals: 0,
   events: 0,
@@ -64,7 +67,7 @@ const card = account('card', 'credit', -20_000, { paymentCents: 20_000, paymentD
 const carLoan = account('car', 'loan', -500_000, { paymentCents: 25_000, paymentDay: 15 });
 
 const run = (over: Partial<Parameters<typeof safeToSpend>[0]> = {}) =>
-  safeToSpend({ accounts: [main, wallet, savings], space: MONTH, recurrings: [], txs: [], held: NO_PLAN, today: TODAY, ...over });
+  safeToSpend({ accounts: [main, wallet, savings], space: MONTH, recurrings: [], txs: [], held: NO_PLAN, today: TODAY, lens: EUR, ...over });
 
 describe('safe to spend — the accounts (#541)', () => {
   it('sums every checking and cash account until the space picks its own', () => {
@@ -202,5 +205,48 @@ describe('safe to spend — the plan’s set-asides', () => {
     // Jul 10 – Jul 31, both counted
     expect(result.days).toBe(22);
     expect(result.perDayCents).toBe(Math.floor(67_000 / 22));
+  });
+});
+
+describe('safe to spend — accounts in another currency', () => {
+  // a balance converts at the newest fixing, not at an older one
+  const book = datedBook({ '2026-06-01': { USD: 4, JPY: 100, KWD: 1 }, '2026-07-09': { USD: 2, JPY: 200, KWD: 0.5 } });
+  const lens: SpaceLens = { currency: 'EUR', book };
+
+  it('a balance in dollars counts at the newest rate and marks the figure as an estimate', () => {
+    const result = run({ lens, accounts: [main, account('usd', 'checking', 10_000, { currency: 'USD' })] })!;
+    expect(result.balanceCents).toBe(150_000 + 5_000);
+    expect(result.estimated).toBe(true);
+    expect(result.missing).toEqual([]);
+    expect(result.accounts.find((a) => a.id === 'usd')).toMatchObject({ balanceCents: 5_000, currency: 'USD' });
+  });
+
+  it('an account with no rate is left out of the figure and named as missing', () => {
+    const result = run({ lens, accounts: [main, account('chf', 'checking', 40_000, { currency: 'CHF' })] })!;
+    expect(result.balanceCents).toBe(150_000);
+    expect(result.accounts.map((a) => a.id)).toEqual(['main']);
+    expect(result.estimated).toBe(false);
+    expect(result.missing).toEqual(['chf']);
+  });
+
+  it('yen and dinar balances convert from their own minor units', () => {
+    const yen = account('jpy', 'checking', 20_000, { currency: 'JPY' });
+    const dinar = account('kwd', 'cash', 5_000, { currency: 'KWD' });
+    // 20,000 yen = 100 euro; 5.000 dinar = 10 euro
+    expect(run({ lens, accounts: [main, yen, dinar] })!.balanceCents).toBe(150_000 + 10_000 + 1_000);
+  });
+
+  it('a loan payment in dollars comes off converted', () => {
+    const usdLoan = account('car', 'loan', -500_000, { currency: 'USD', paymentCents: 50_000, paymentDay: 15 });
+    const result = run({ lens, accounts: [main, usdLoan] })!;
+    expect(result.dues).toEqual([{ kind: 'loan', id: 'car', name: 'car', dates: ['2026-07-15'], cents: 25_000 }]);
+    expect(result.estimated).toBe(true);
+  });
+
+  it('a space whose accounts are all in its own currency reads as before, with no mark', () => {
+    const result = run({ lens })!;
+    expect(result.balanceCents).toBe(152_000);
+    expect(result.estimated).toBe(false);
+    expect(result.missing).toEqual([]);
   });
 });

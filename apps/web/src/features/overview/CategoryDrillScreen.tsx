@@ -4,12 +4,14 @@ import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactions';
 import { useCashOutSet } from '@/application/goals';
 import { useData } from '@/app/data';
+import { useRateBook } from '@/application/fxBook';
 import { categoryContributionCents, txsForCategory } from '@/domain/overview';
 import type { OverviewKind } from '@/domain/overview';
 import { localDate, periodHistory, periodMonthsLabel } from '@/domain/periods';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import { recallDrillLinked, recallDrillPeriod, rememberDrillLinked, rememberDrillPeriod } from './periodMemory';
 import { LOCALES, useLang } from '@/i18n';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { SENSITIVE_KINDS } from '@/features/privacy/sensitive';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -90,15 +92,17 @@ export function CategoryDrillScreen() {
   const accountsById = useMemo(() => new Map((accounts ?? []).map((a) => [a.id, a])), [accounts]);
   // #455: the drill sums like its overview — a reached goal's cash-out is not in the saving
   const cashedOut = useCashOutSet(txs);
+  const currency = space?.currency ?? 'EUR';
+  const book = useRateBook();
+  const lens = useMemo(() => ({ currency, book }), [currency, book]);
   const perPeriod = useMemo(
-    () => periods.map((period) => txsForCategory(kind, txs ?? [], accountsById, period, catId, cats, cashedOut)),
-    [periods, kind, txs, accountsById, catId, cats, cashedOut],
+    () => periods.map((period) => txsForCategory(kind, txs ?? [], accountsById, period, catId, cats, lens, cashedOut)),
+    [periods, kind, txs, accountsById, catId, cats, lens, cashedOut],
   );
   const barLabels = useMemo(() => periods.map((period) => periodMonthsLabel(period, LOCALES[lang])), [periods, lang]);
 
   const selected = perPeriod[periodIndex];
   const period = periods[periodIndex];
-  const currency = space?.currency ?? 'EUR';
   const { fmt, fmtSensitive } = useDisplayMoney();
   const cat = cats.byId(catId);
   const color = cat.color ?? cats.byId(cat.parentId)?.color ?? KIND_ACCENT[kind];
@@ -124,11 +128,12 @@ export function CategoryDrillScreen() {
           </span>
           <div className="m-num mt-2 text-4xl text-ink" data-testid="catdrill-total">
             {/* #530: the total one level under a hidden tile stays hidden; the rows are the transactions themselves */}
-            {(SENSITIVE_KINDS.has(kind) ? fmtSensitive : fmt)(selected.totalCents, currency)}
+            {markEstimated((SENSITIVE_KINDS.has(kind) ? fmtSensitive : fmt)(selected.totalCents, currency), selected.estimated)}
           </div>
           <div className="mt-1 text-xs font-medium text-ink-3" data-testid="catdrill-period">
             {periodLabel}
           </div>
+          <NotCountedNote count={selected.missing.length} testId="catdrill-not-counted" className="mt-1" />
         </div>
 
         <div className="mt-2 rounded-card border border-line bg-surface px-4 pt-3 pb-2">
@@ -173,7 +178,8 @@ export function CategoryDrillScreen() {
                     index={i}
                     amountText={fmt(
                       (tx.amountCents < 0 ? -1 : 1) * partCatShare(rowParts[i], drillCats),
-                      currency,
+                      tx.currency,
+                      { date: tx.date },
                     )}
                     onClick={() => openTx(tx.id)}
                     showDate

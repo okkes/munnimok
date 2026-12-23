@@ -977,6 +977,8 @@ export const en = {
   'profile.manualRates': 'Your exchange rates',
   'profile.manualRatesInfo': 'Offline profiles never fetch rates — type what one unit of a currency is worth in another. A conversion with it is always an estimate.',
   'profile.manualRatesInfoUnpublished': 'The ECB publishes no rate for some of your currencies — type what one unit is worth in another. A conversion with it is always an estimate.',
+  'fx.notCountedOne': '1 amount without an exchange rate is not counted',
+  'fx.notCounted': '{count} amounts without an exchange rate are not counted',
   'profile.changePhoto': 'Change photo',
   'profile.choosePhoto': 'Choose photo',
   'space.tapRename': 'tap to rename',

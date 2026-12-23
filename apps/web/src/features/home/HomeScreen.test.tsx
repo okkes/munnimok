@@ -215,3 +215,45 @@ describe('#313: desktop columns follow what actually renders', () => {
     expect((block('review').firstElementChild as HTMLElement).className).not.toContain('lg:border');
   }, 20_000);
 });
+
+describe('Home figures in the space currency', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase(USER_TEST_DB);
+  });
+
+  const seed = async (rows: readonly { id: string; currency: string; cents: number }[], perEur: Record<string, string> | null) => {
+    const { localToday } = await import('@/application/recurring');
+    const today = localToday();
+    const db = new MunniDB(USER_TEST_DB);
+    await db.meta.put({ key: 'activeSpaceId', value: 's-fx' });
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-fx'), { trackOutbox: false });
+    await repo.upsert('space', 's-fx', 's-fx', { name: 'Travel', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    for (const row of rows) {
+      await repo.upsert('account', 's-fx', `a-${row.id}`, { name: `Wallet ${row.id}`, type: 'checking', source: 'camt053', currency: row.currency, balanceCents: row.cents });
+      await repo.upsert('transaction', 's-fx', `t-${row.id}`, {
+        accountId: `a-${row.id}`, date: today, amountCents: row.cents, currency: row.currency, merchant: 'Corner shop', catId: 'groceries', needsReview: 0,
+      });
+    }
+    if (perEur) await db.meta.put({ key: 'fxRates', value: { v: 2, fixings: { [today]: perEur }, asked: {} } });
+    db.close();
+    renderAppAsUser('/home', { spaces: [{ id: 's-fx', name: 'Travel', kind: 'shared', role: 'owner' }] });
+  };
+
+  it('a row in dollars counts at its rate and the tile says ≈; a row with no rate is left out and the block says so', async () => {
+    await seed([{ id: 'eur', currency: 'EUR', cents: -1000 }, { id: 'usd', currency: 'USD', cents: -1250 }, { id: 'chf', currency: 'CHF', cents: -5000 }], { USD: '1.25' });
+    await waitFor(() => expect(screen.getByTestId('home-overview-expense').textContent).toContain('≈ €20.00'), { timeout: 8000 });
+    expect(screen.getByTestId('home-overview-not-counted').textContent).toBe('1 amount without an exchange rate is not counted');
+    await waitFor(() => expect(screen.getByTestId('home-total-balance').textContent).toBe('≈ -€20.00'));
+    expect(screen.getByTestId('home-band-not-counted').textContent).toBe('1 amount without an exchange rate is not counted');
+  }, 20_000);
+
+  it('a space whose rows are all in its own currency shows its figures as before, with no mark and no note', async () => {
+    await seed([{ id: 'eur', currency: 'EUR', cents: -1000 }, { id: 'eur2', currency: 'EUR', cents: -500 }], null);
+    await waitFor(() => expect(screen.getByTestId('home-overview-expense').textContent).toContain('€15.00'), { timeout: 8000 });
+    expect(screen.getByTestId('home-overview-expense').textContent).not.toContain('≈');
+    expect(screen.queryByTestId('home-overview-not-counted')).toBeNull();
+    expect(screen.queryByTestId('home-band-not-counted')).toBeNull();
+  }, 20_000);
+});

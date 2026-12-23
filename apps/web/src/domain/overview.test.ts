@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { AccountRow, TxView } from '@/db/types';
 import { categoryBreakdown, collapsePairedLegs, contributionCents, overviewSummary, overviewSummarySeries, txsForCategory, txsForKind } from './overview';
 import { inPeriod, periodHistory, periodHistoryCovering } from './periods';
+import type { SpaceLens } from './spaceLens';
+import { NO_RATES, datedBook } from '@/test/rateBooks';
 
 const PERIOD = { start: '2026-07-01', end: '2026-07-31' };
 
@@ -20,6 +22,8 @@ const tx = (partial: Partial<TxView>): TxView =>
     fieldVersions: {},
     ...partial,
   }) as TxView;
+
+const EUR: SpaceLens = { currency: 'EUR', book: NO_RATES };
 
 const accounts = new Map<string, AccountRow>([
   ['checking', { id: 'checking', type: 'checking' } as AccountRow],
@@ -40,8 +44,8 @@ describe('collapsePairedLegs (user ss 2026-10-06: Debt Payment counted both legs
     const { kept, counterparts } = collapsePairedLegs('debt', txs, accounts);
     expect(kept.map((t) => t.id)).toEqual(['in']);
     expect(counterparts.get('in')?.id).toBe('out');
-    expect(overviewSummary(txs, accounts, PERIOD).debtCents).toBe(5_208);
-    const drill = txsForCategory('debt', txs, accounts, PERIOD, 'debt', debtCatalog);
+    expect(overviewSummary(txs, accounts, PERIOD, EUR).debtCents).toBe(5_208);
+    const drill = txsForCategory('debt', txs, accounts, PERIOD, 'debt', debtCatalog, EUR);
     expect(drill.totalCents).toBe(5_208);
     expect(drill.txs.map((t) => t.id)).toEqual(['in']);
     expect(drill.counterparts.get('in')?.id).toBe('out');
@@ -54,7 +58,7 @@ describe('collapsePairedLegs (user ss 2026-10-06: Debt Payment counted both legs
     expect(collapsePairedLegs('debt', unstamped, accounts).kept.map((t) => t.id)).toEqual(['a']);
     const lone = [repayment('solo', 'checking', -5_520)];
     expect(collapsePairedLegs('debt', lone, accounts).kept.map((t) => t.id)).toEqual(['solo']);
-    expect(overviewSummary(lone, accounts, PERIOD).debtCents).toBe(5_520);
+    expect(overviewSummary(lone, accounts, PERIOD, EUR).debtCents).toBe(5_520);
   });
 
   it('income and expense are left alone: a pair there is a mislabelled transfer, the person\'s to fix', () => {
@@ -137,7 +141,7 @@ describe('overviewSummary', () => {
       tx({ amountCents: -99_900, date: '2026-06-30' }),
       tx({ amountCents: -99_900, deleted: 1 } as Partial<TxView>),
     ];
-    const summary = overviewSummary(txs, accounts, PERIOD);
+    const summary = overviewSummary(txs, accounts, PERIOD, EUR);
     expect(summary).toEqual({
       incomeCents: 220_000, // fundingIn stays OUT of income
       expenseCents: 7_000, // fundingOut stays OUT of spending
@@ -145,6 +149,8 @@ describe('overviewSummary', () => {
       investmentCents: 25_000,
       fundingCents: 40_000,
       debtCents: 30_000,
+      estimated: [],
+      missing: [],
     });
   });
 
@@ -157,7 +163,7 @@ describe('overviewSummary', () => {
       tx({ txType: 'transfer', catId: 'transferOut', amountCents: -25_000, accountId: 'checking' }),
       tx({ txType: 'investment', catId: 'investContribution', amountCents: 25_000, accountId: 'broker' }),
     ];
-    const summary = overviewSummary(txs, accounts, PERIOD);
+    const summary = overviewSummary(txs, accounts, PERIOD, EUR);
     expect(summary.savingCents).toBe(40_000);
     expect(summary.investmentCents).toBe(25_000);
   });
@@ -170,7 +176,7 @@ describe('overviewSummary', () => {
       tx({ txType: 'investment', catId: 'investBuy', amountCents: -9_000, accountId: 'broker' }),
       tx({ txType: 'investment', catId: 'investDividend', amountCents: 700, accountId: 'broker' }),
     ];
-    const summary = overviewSummary(txs, accounts, PERIOD);
+    const summary = overviewSummary(txs, accounts, PERIOD, EUR);
     expect(summary.savingCents).toBe(22);
     expect(summary.investmentCents).toBe(700);
   });
@@ -182,15 +188,15 @@ describe('overviewSummary', () => {
       tx({ id: 'car-in', txType: 'transfer', catId: 'transferIn', amountCents: 1_800_000, accountId: 'checking', transferPeerId: 'car-out' }),
       tx({ id: 'buy', catId: 'transportCar', amountCents: -1_800_000 }),
     ];
-    expect(overviewSummary(txs, accounts, PERIOD).savingCents).toBe(40_000 - 1_800_000);
+    expect(overviewSummary(txs, accounts, PERIOD, EUR).savingCents).toBe(40_000 - 1_800_000);
     const cashedOut = new Set(['car-out', 'car-in']);
-    const summary = overviewSummary(txs, accounts, PERIOD, cashedOut);
+    const summary = overviewSummary(txs, accounts, PERIOD, EUR, cashedOut);
     expect(summary.savingCents).toBe(40_000);
     expect(summary.expenseCents).toBe(1_800_000);
-    expect(overviewSummarySeries(txs, accounts, [PERIOD], cashedOut)[0].savingCents).toBe(40_000);
+    expect(overviewSummarySeries(txs, accounts, [PERIOD], EUR, cashedOut)[0].savingCents).toBe(40_000);
     const catalog = { byId: (id: string | undefined) => ({ id: id ?? 'uncategorized', parentId: id?.startsWith('saving') ? 'saving' : undefined }) };
-    expect(categoryBreakdown('saving', txs, accounts, PERIOD, catalog, cashedOut).map((g) => g.totalCents)).toEqual([40_000]);
-    expect(txsForCategory('saving', txs, accounts, PERIOD, 'savingWithdraw', catalog, cashedOut).txs).toEqual([]);
+    expect(categoryBreakdown('saving', txs, accounts, PERIOD, catalog, EUR, cashedOut).map((g) => g.totalCents)).toEqual([40_000]);
+    expect(txsForCategory('saving', txs, accounts, PERIOD, 'savingWithdraw', catalog, EUR, cashedOut).txs).toEqual([]);
   });
 });
 
@@ -218,7 +224,7 @@ describe('categoryBreakdown', () => {
       tx({ catId: 'restaurants', amountCents: -6_000 }),
       tx({ catId: 'gym', amountCents: -2_500 }),
     ];
-    const groups = categoryBreakdown('expense', txs, accounts, PERIOD, catalog);
+    const groups = categoryBreakdown('expense', txs, accounts, PERIOD, catalog, EUR);
     expect(groups.map((g) => g.catId)).toEqual(['consumption', 'sport']);
     expect(groups[0].totalCents).toBe(10_000);
     expect(groups[0].subs.map((s) => s.catId)).toEqual(['restaurants', 'groceries']);
@@ -227,7 +233,7 @@ describe('categoryBreakdown', () => {
 
   it('kind filtering flows through (income never mixes into expense)', () => {
     const txs = [tx({ txType: 'income', catId: 'groceries', amountCents: 5_000 })];
-    expect(categoryBreakdown('expense', txs, accounts, PERIOD, catalog)).toEqual([]);
+    expect(categoryBreakdown('expense', txs, accounts, PERIOD, catalog, EUR)).toEqual([]);
     expect(txsForKind('income', txs, accounts, PERIOD)).toHaveLength(1);
   });
 
@@ -243,17 +249,17 @@ describe('categoryBreakdown', () => {
       tx({ txType: 'income', catId: 'reimburse', amountCents: 5_000 }),
       tx({ txType: 'income', catId: 'salary', amountCents: 100_000 }),
     ];
-    const spent = categoryBreakdown('expense', txs, accounts, PERIOD, catalog);
+    const spent = categoryBreakdown('expense', txs, accounts, PERIOD, catalog, EUR);
     const spentTotal = txsForKind('expense', txs, accounts, PERIOD).reduce((sum, t) => sum + contributionCents('expense', t), 0);
     expect(spentTotal).toBe(1_138 + 1_138 + 2_312);
     expect(spent.reduce((sum, g) => sum + g.totalCents, 0)).toBe(spentTotal);
     expect(spent.find((g) => g.catId === 'reimbursement')?.subs).toEqual([{ catId: 'expenseReimburse', totalCents: 2_312, count: 1 }]);
-    const earned = categoryBreakdown('income', txs, accounts, PERIOD, catalog);
+    const earned = categoryBreakdown('income', txs, accounts, PERIOD, catalog, EUR);
     const earnedTotal = txsForKind('income', txs, accounts, PERIOD).reduce((sum, t) => sum + contributionCents('income', t), 0);
     expect(earnedTotal).toBe(105_000);
     expect(earned.reduce((sum, g) => sum + g.totalCents, 0)).toBe(earnedTotal);
     expect(earned.map((g) => g.catId)).toEqual(['income', 'reimbursement']);
-    expect(overviewSummary(txs, accounts, PERIOD)).toMatchObject({ incomeCents: 105_000, expenseCents: 4_588 });
+    expect(overviewSummary(txs, accounts, PERIOD, EUR)).toMatchObject({ incomeCents: 105_000, expenseCents: 4_588 });
   });
 });
 
@@ -264,7 +270,7 @@ describe('period history (the Periods screen, user 2026-10-06)', () => {
       { start: '2026-07-01', end: '2026-07-31' },
     ];
     const txs = [tx({ date: '2026-06-10', amountCents: -2000 }), tx({ date: '2026-07-10', amountCents: -1000 }), tx({ date: '2026-07-12', amountCents: 5000, txType: 'income' })];
-    const series = overviewSummarySeries(txs, accounts, periods);
+    const series = overviewSummarySeries(txs, accounts, periods, EUR);
     expect(series.map((s) => s.expenseCents)).toEqual([2000, 1000]);
     expect(series.map((s) => s.incomeCents)).toEqual([0, 5000]);
   });
@@ -282,5 +288,59 @@ describe('period history (the Periods screen, user 2026-10-06)', () => {
     expect(day20[0].start).toBe('2026-08-20');
     expect(day20[1].start).toBe('2026-09-20');
     expect(day20).toHaveLength(2);
+  });
+});
+
+describe('the period figures in the space currency', () => {
+  // a dollar is worth less at the end of the month than on the 10th: each row converts at its own day
+  const book = datedBook({ '2026-07-01': { USD: 1.25, JPY: 160, KWD: 0.25 }, '2026-07-20': { USD: 2, JPY: 200, KWD: 0.5 } });
+  const lens: SpaceLens = { currency: 'EUR', book };
+
+  it('a row of another currency counts at the rate of its own date and marks the figure as an estimate', () => {
+    const txs = [tx({ amountCents: -1000 }), tx({ amountCents: -1250, currency: 'USD', date: '2026-07-10' }), tx({ amountCents: -400, currency: 'USD', date: '2026-07-25' })];
+    const summary = overviewSummary(txs, accounts, PERIOD, lens);
+    expect(summary.expenseCents).toBe(1000 + 1000 + 200);
+    expect(summary.estimated).toEqual(['expense']);
+    expect(summary.missing).toEqual([]);
+  });
+
+  it('a row with no rate is left out of every figure and named as missing', () => {
+    const txs = [tx({ amountCents: -1000 }), tx({ id: 'chf', amountCents: -5000, currency: 'CHF' }), tx({ id: 'chf-in', amountCents: 9000, currency: 'CHF', txType: 'income' })];
+    const summary = overviewSummary(txs, accounts, PERIOD, lens);
+    expect(summary.expenseCents).toBe(1000);
+    expect(summary.incomeCents).toBe(0);
+    expect(summary.estimated).toEqual([]);
+    expect(summary.missing.sort()).toEqual(['chf', 'chf-in']);
+  });
+
+  it('yen and dinar rows beside euro rows convert from their own minor units', () => {
+    const txs = [tx({ amountCents: -1000 }), tx({ amountCents: -1600, currency: 'JPY' }), tx({ amountCents: -25_000, currency: 'KWD' })];
+    // 1,600 yen = 10 euro; 25.000 dinar = 100 euro
+    expect(overviewSummary(txs, accounts, PERIOD, lens).expenseCents).toBe(1000 + 1000 + 10_000);
+    const catalog = { byId: (id: string | undefined) => ({ id: id ?? 'uncategorized' }) };
+    expect(categoryBreakdown('expense', txs, accounts, PERIOD, catalog, lens).map((g) => g.totalCents)).toEqual([12_000]);
+    const drill = txsForCategory('expense', txs, accounts, PERIOD, 'uncategorized', catalog, lens);
+    expect(drill).toMatchObject({ totalCents: 12_000, estimated: true, missing: [] });
+  });
+
+  it('a space whose rows are all in its own currency reads exactly as before, with no mark', () => {
+    const txs = [tx({ amountCents: -1000 }), tx({ amountCents: 5000, txType: 'income' })];
+    expect(overviewSummary(txs, accounts, PERIOD, lens)).toEqual({
+      incomeCents: 5000,
+      expenseCents: 1000,
+      savingCents: 0,
+      investmentCents: 0,
+      fundingCents: 0,
+      debtCents: 0,
+      estimated: [],
+      missing: [],
+    });
+  });
+
+  it('the category list leaves out a row with no rate and the drill names it', () => {
+    const catalog = { byId: (id: string | undefined) => ({ id: id ?? 'uncategorized' }) };
+    const txs = [tx({ amountCents: -1000 }), tx({ id: 'x', amountCents: -700, currency: 'CHF' })];
+    expect(categoryBreakdown('expense', txs, accounts, PERIOD, catalog, lens).map((g) => g.totalCents)).toEqual([1000]);
+    expect(txsForCategory('expense', txs, accounts, PERIOD, 'uncategorized', catalog, lens)).toMatchObject({ totalCents: 1000, estimated: false, missing: ['x'] });
   });
 });

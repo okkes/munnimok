@@ -8,6 +8,7 @@ import type { SpaceAccount } from '@/db/joined';
 import type { SpaceRow, SpendSetAside } from '@/db/types';
 import { isDefaultSpendPick, isSpendAccount, isSpendCandidate } from '@/domain/safeToSpend';
 import type { SafeToSpend, SpendDue } from '@/domain/safeToSpend';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { LOCALES, useLang } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
@@ -113,7 +114,7 @@ function Breakdown({
         tile={<Tile size={48} icon="calendar-arrow-right" bg={`color-mix(in srgb, ${color} 14%, transparent)`} color={color} />}
         number={
           <span style={{ color }} data-testid="cashflow-headline">
-            {safe(forecast.cents)}
+            {markEstimated(safe(forecast.cents), forecast.estimated)}
           </span>
         }
         sub={empty ? t('cashflow.accountsPick') : t('cashflow.untilEnd', { date: end, perDay: fmtSensitive(forecast.perDayCents, currency) })}
@@ -153,9 +154,14 @@ function Breakdown({
             kind="data"
             testId={`cashflow-account-${account.id}`}
             title={account.name}
-            trailing={<span className="m-num text-[13px] text-ink-2">{fmtSensitive(account.balanceCents, currency)}</span>}
+            trailing={
+              <span className="m-num text-[13px] text-ink-2">
+                {markEstimated(fmtSensitive(account.balanceCents, currency), account.currency !== currency)}
+              </span>
+            }
           />
         ))}
+        <NotCountedNote count={forecast.missing.length} testId="cashflow-not-counted" className="px-4 py-2" />
         {empty && (
           <div className="flex flex-col items-start gap-2 px-4 py-3">
             <p className="text-[13px] leading-snug text-ink-3">{t('cashflow.pickHint')}</p>
@@ -166,7 +172,9 @@ function Breakdown({
             )}
           </div>
         )}
-        {!empty && <SumRow label={t('cashflow.sumAccounts')} amount={safe(forecast.balanceCents)} testId="cashflow-accounts-total" />}
+        {!empty && (
+          <SumRow label={t('cashflow.sumAccounts')} amount={markEstimated(safe(forecast.balanceCents), forecast.estimated)} testId="cashflow-accounts-total" />
+        )}
       </Section>
 
       <Section caption={t('cashflow.due', { date: end })} hint={t('cashflow.dueSub')} dot={DUES_COLOR}>
