@@ -363,6 +363,38 @@ describe('categorise by receipt', () => {
     expect(screen.getByTestId('receiptcats-line-0').getAttribute('data-filed')).toBe('true');
   });
 
+  it('#797: a typed amount that is no amount is named on Apply instead of leaving its line out; the field says its currency', async () => {
+    const items: ReceiptItem[] = [
+      { name: 'Made-up rice', totalCents: 600 },
+      { name: 'Made-up spice', totalCents: null },
+    ];
+    const onApply = open({ items, netCents: 1000, initial: [{ line: 0, catId: 'groceries', amountCents: 600 }] });
+    const typed = (await screen.findByTestId('receiptcats-typed-1')) as HTMLInputElement;
+    expect(typed.getAttribute('aria-label')).toBe('What Made-up spice cost (EUR)');
+    fireEvent.change(typed, { target: { value: '1,2,3' } });
+    expect(typed.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.queryByTestId('receiptcats-typed-bad-1')).toBeNull();
+    fireEvent.click(screen.getByTestId('receiptcats-apply'));
+    expect(onApply).not.toHaveBeenCalled();
+    expect(text('receiptcats-typed-bad-1')).toBe('That is not an amount. Type what it cost, or leave it empty.');
+
+    fireEvent.change(typed, { target: { value: '' } });
+    expect(typed.getAttribute('aria-invalid')).toBe('false');
+    expect(screen.queryByTestId('receiptcats-typed-bad-1')).toBeNull();
+    fireEvent.click(screen.getByTestId('receiptcats-apply'));
+    expect(onApply).toHaveBeenCalledWith([{ line: 0, catId: 'groceries', amountCents: 600 }]);
+  });
+
+  it('#797: a typed amount finer than the currency holds is refused the same way, never cut to fit', async () => {
+    const items: ReceiptItem[] = [{ name: 'Made-up spice', totalCents: null }];
+    const onApply = open({ items, netCents: 1000, initial: [{ line: 0, catId: 'groceries', amountCents: 250 }] });
+    const typed = (await screen.findByTestId('receiptcats-typed-0')) as HTMLInputElement;
+    fireEvent.change(typed, { target: { value: '0,125' } });
+    expect(typed.getAttribute('aria-invalid')).toBe('true');
+    fireEvent.click(screen.getByTestId('receiptcats-apply'));
+    expect(onApply).not.toHaveBeenCalled();
+  });
+
   it('#718: leaving with changes that were not applied asks first; with nothing changed the sheet just closes', async () => {
     const onOpenChange = vi.fn<(open: boolean) => void>();
     const onApply = open({ onOpenChange });

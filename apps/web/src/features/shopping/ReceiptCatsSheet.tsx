@@ -7,8 +7,10 @@ import { leftoverCat, lineAmounts, linesInPayment, picksTotal, receiptLines, unp
 import type { LineAmount, ReceiptLine, UnpricedLine } from '@/domain/receiptCats';
 import { CategoryPicker } from '@/features/categories/CategoryPicker';
 import { catName, useCategories } from '@/features/categories/useCategories';
-import { centsToInput, fmtCents, parseCents } from '@/lib/money';
+import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
+import { AmountInput } from '@/ui/AmountInput';
 import { Button } from '@/ui/Button';
+import { FormBlockerNote } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import { CatPath, useCatPath } from './ReceiptItems';
@@ -27,6 +29,8 @@ interface TypedRow {
   line: UnpricedLine;
   text: string;
   cents: number;
+  /** something was typed that is no amount of this currency: it is said, never filed as nothing */
+  unreadable: boolean;
 }
 
 /** by line index: what was typed for a line without its price */
@@ -71,10 +75,10 @@ function typedRows(lines: readonly UnpricedLine[], typed: Typed, currency: strin
   let room = netCents;
   return lines.map((line) => {
     const text = typed.get(line.index) ?? '';
-    const cents = parseCents(text, currency);
+    const cents = fieldCents(text, currency);
     const take = cents !== null && cents > 0 ? Math.min(cents, room) : 0;
     room -= take;
-    return { line, text, cents: take };
+    return { line, text, cents: take, unreadable: text.trim() !== '' && (cents === null || cents < 0) };
   });
 }
 
@@ -356,11 +360,16 @@ function TypedLineRow({
   ticked,
   shape,
   suggestion,
+  currency,
+  attempted,
   onToggle,
   onSuggest,
   onType,
 }: Readonly<{
   row: TypedRow;
+  currency: string;
+  /** Apply was pressed: what holds it back is named under its field */
+  attempted: boolean;
   catId?: string;
   ticked: boolean;
   shape: string;
@@ -398,16 +407,25 @@ function TypedLineRow({
           <span className="block text-[11px] text-ink-4">{t('receiptcats.noPrice')}</span>
           <LineCategory index={line.index} tickId={tickId} catId={catId} suggestion={suggestion} onSuggest={onSuggest} />
         </div>
-        <input
-          data-testid={`receiptcats-typed-${line.index}`}
-          inputMode="decimal"
-          aria-label={t('receiptcats.typedAmount', { name })}
+        <AmountInput
+          testId={`receiptcats-typed-${line.index}`}
+          entry="decimal"
+          currency={currency}
+          label={t('receiptcats.typedAmount', { name })}
           placeholder="—"
           value={text}
-          onChange={(e) => onType(e.target.value)}
-          className="m-num h-9 w-24 shrink-0 rounded-input border border-line bg-surface px-2 text-right text-[13px] text-ink outline-none placeholder:text-ink-4"
+          onValue={onType}
+          invalid={row.unreadable}
+          wrapClassName="w-32 shrink-0"
+          className="m-num h-9 w-full rounded-input border border-line bg-surface pl-2 text-right text-[13px] text-ink outline-none placeholder:text-ink-4"
         />
       </div>
+      <FormBlockerNote
+        show={attempted && row.unreadable}
+        text={t('receiptcats.typedUnreadable')}
+        testId={`receiptcats-typed-bad-${line.index}`}
+        className="pb-2 text-right"
+      />
     </div>
   );
 }
@@ -427,12 +445,16 @@ function LineList({
   selected,
   suggestions,
   fmt,
+  currency,
+  attempted,
   onToggle,
   onSuggest,
   onType,
 }: Readonly<{
   rows: readonly Row[];
   typed: readonly TypedRow[];
+  currency: string;
+  attempted: boolean;
   cats: FiledCats;
   selected: ReadonlySet<number>;
   suggestions: ReadonlyMap<number, string>;
@@ -460,7 +482,7 @@ function LineList({
         return (
           <Fragment key={index}>
             {at > 0 && <div aria-hidden className={`h-px ${seamTone(tickedAt(at - 1), ticked)}`} />}
-            {row.priced ? <LineRow row={row.priced} fmt={fmt} {...shared} /> : <TypedLineRow row={row.typed} onType={(text) => onType(index, text)} {...shared} />}
+            {row.priced ? <LineRow row={row.priced} fmt={fmt} {...shared} /> : <TypedLineRow row={row.typed} currency={currency} attempted={attempted} onType={(text) => onType(index, text)} {...shared} />}
           </Fragment>
         );
       })}
@@ -517,6 +539,7 @@ export function ReceiptCatsSheet({
   const [seeded, setSeeded] = useState<FiledCats>(new Map());
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [picking, setPicking] = useState(false);
+  const [attempted, setAttempted] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -528,6 +551,7 @@ export function ReceiptCatsSheet({
     setTyped(seedText);
     setSeededTyped(seedText);
     setSelected(new Set());
+    setAttempted(false);
     // deliberately only on open: the sheet owns its lines while open
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -557,6 +581,11 @@ export function ReceiptCatsSheet({
   };
 
   const apply = () => {
+    // a line typed as no amount would be left out without a word: the person corrects or empties it first
+    if (typedLines.some((row) => row.unreadable)) {
+      setAttempted(true);
+      return;
+    }
     onApply(picks);
     onOpenChange(false);
   };
@@ -615,6 +644,8 @@ export function ReceiptCatsSheet({
                 selected={selected}
                 suggestions={suggestions}
                 fmt={fmt}
+                currency={currency}
+                attempted={attempted}
                 onToggle={toggle}
                 onSuggest={(index) => suggest([index])}
                 onType={(index, text) => setTyped(new Map(typed).set(index, text))}

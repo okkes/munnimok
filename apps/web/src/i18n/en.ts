@@ -2864,6 +2864,7 @@ export const en = {
   'receiptcats.noCat': 'No category yet',
   'receiptcats.noPrice': 'Price not known: type what it cost',
   'receiptcats.typedAmount': 'What {name} cost',
+  'receiptcats.typedUnreadable': 'That is not an amount. Type what it cost, or leave it empty.',
   'receiptcats.apply': 'Apply to transaction',
   'receiptcats.pickFirst': 'Tick lines and tap Change category. Each line then stands for its part of the transaction.',
   'receiptcats.noLines': 'This receipt has no lines to categorise by.',
