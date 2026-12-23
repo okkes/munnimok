@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Connector.Kit.Errors;
+using Connector.Kit.Normalization;
 using ShopConnector.Adapters.AlbertHeijn;
 using ShopConnector.Adapters.Support;
 using ShopConnector.Adapters.Tests.Support;
@@ -150,6 +151,8 @@ public sealed class AlbertHeijnParsingTests
         Assert.Equal("BONUS 2e halve prijs", bonus.Name);
         Assert.Equal(-30, bonus.Total.Value);
         Assert.Null(bonus.Discount);
+        Assert.Equal(ReceiptLineKind.Discount, bonus.Kind);
+        Assert.All(items.Take(3), item => Assert.Equal(ReceiptLineKind.Product, item.Kind));
     }
 
     // AH selects products { id }, but one recorded receipt with no product on a second one cannot tell a product's id from a

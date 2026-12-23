@@ -109,7 +109,9 @@ internal static class AlbertHeijnReceiptParser
         return summaries;
     }
 
-    /// AH states discounts in their own array linked to no product, so each is its own negative line, not attached to a guess
+    /// AH states discounts in their own array linked to no product, so each is its own negative line, not attached to a guess.
+    /// A till receipt has no delivery charge, and the recorded detail holds no deposit or fee collection to read: the list's
+    /// stated total is the receipt's, so anything the lines lack shows as an unreconciled receipt
     public static IReadOnlyList<ReceiptItem> ParseItems(JsonElement root, AlbertHeijnOptions options)
     {
         var detail = RequireDetail(root);
@@ -152,6 +154,7 @@ internal static class AlbertHeijnReceiptParser
             items.Add(new ReceiptItem
             {
                 Name = label,
+                Kind = ReceiptLineKind.Discount,
                 // negative by contract whichever sign AH chose, so summing a receipt is unconditional
                 Total = amount.Value > 0 ? amount.Negated() : amount,
             });
