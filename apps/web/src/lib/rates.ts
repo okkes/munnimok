@@ -233,7 +233,7 @@ export function withRange(cache: FxCache, ask: RangeAsk, answer: unknown, now: n
   return { v: 2, fixings, asked };
 }
 
-// the receipt matcher's way in until it reads the rate book: a day the cache has no fixing near is asked by itself;
+// a day the cache has no fixing near is asked by itself, so a receipt's day can be matched before the range fill ran;
 // signed-in identities only, callers guard
 export async function ensureRates(store: MetaStore, dates: readonly string[]): Promise<void> {
   const cache = await readFxCache(store);

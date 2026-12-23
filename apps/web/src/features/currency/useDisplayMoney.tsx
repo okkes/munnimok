@@ -17,7 +17,7 @@ export interface DisplayMoney {
   displayCurrency: string | null;
   display: DisplayContext | null;
   fmt: (cents: number, currency: string, opts?: { sign?: boolean; date?: string }) => string;
-  /** the rate book fills every day the device holds; kept for the lists that still name their dates */
+  /** asks nothing: the rate book's range fill already holds every day the device holds */
   ensureDates: (dates: readonly string[]) => void;
   /** #530: the device hides the sensitive figures */
   hideSensitive: boolean;
