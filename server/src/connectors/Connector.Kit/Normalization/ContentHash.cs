@@ -82,13 +82,6 @@ public static class ContentHash
         return Compute([.. parts]);
     }
 
-    private static string FigureState(Money? figure, bool derived) => (figure, derived) switch
-    {
-        (null, _) => "none",
-        (_, true) => "derived",
-        _ => "stated",
-    };
-
     // status participates, unlike a receipt's reconciliation verdict: running -> ended is the registry saying something new
     public static string Of(CreditRegistration credit)
     {
@@ -173,6 +166,13 @@ public static class ContentHash
 
         return Compute([.. parts]);
     }
+
+    private static string FigureState(Money? figure, bool derived) => (figure, derived) switch
+    {
+        (null, _) => "none",
+        (_, true) => "derived",
+        _ => "stated",
+    };
 
     // length-prefixed so ("ab","c") and ("a","bc") cannot collide
     private static string Compute(params string[] parts)
