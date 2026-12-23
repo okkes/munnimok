@@ -11,8 +11,9 @@ internal sealed record AhReceiptSummary
 
     public required DateTimeOffset PurchasedAt { get; init; }
 
-    /// the only total AH states; the detail selects none, so list and detail are a real reconciliation pair
-    public required Money Total { get; init; }
+    /// the only total AH states; the detail selects none, so list and detail are a real reconciliation pair.
+    /// Null when this row's could not be read: the purchase is kept without one
+    public required Money? Total { get; init; }
 
     /// this receipt's own list row when include=raw asked, else null; the row and never the page, which holds other receipts
     public string? Raw { get; init; }
@@ -100,10 +101,16 @@ internal static class AlbertHeijnReceiptParser
                 // (a near-midnight purchase dated a day out is worse than one never matched)
                 PurchasedAt = ReceiptTime.Parse(
                     JsonAccess.StrOf(row, "dateTime"), zone, ProviderId, "posReceipt.dateTime"),
-                Total = MoneyReader.Require(row, options.ListTotalUnit, options.AmountFormat, options.Currency,
+                Total = MoneyReader.IfReadable(row, options.ListTotalUnit, options.AmountFormat, options.Currency,
                     "posReceipt.totalAmount", "totalAmount"),
                 Raw = keepRaw ? row.GetRawText() : null,
             });
+        }
+
+        if (summaries.Count > 0 && summaries.TrueForAll(summary => summary.Total is null))
+        {
+            // no row with a total is the schema moving, not a history of unknown totals
+            throw ConnectorException.ProviderChanged($"{ProviderId}: no posReceipt on the page states a readable totalAmount");
         }
 
         return summaries;
@@ -126,10 +133,6 @@ internal static class AlbertHeijnReceiptParser
             var name = JsonAccess.StrOf(product, "name");
             if (string.IsNullOrWhiteSpace(name)) continue;
 
-            var total = MoneyReader.Optional(product, options.ItemAmountUnit, options.AmountFormat, currency,
-                $"product[{name}].amount", "amount");
-            if (total is not { } amount) continue;
-
             items.Add(new ReceiptItem
             {
                 Name = name,
@@ -137,25 +140,34 @@ internal static class AlbertHeijnReceiptParser
                 // only AH's own unit price: total divided by quantity is wrong for anything sold by weight
                 UnitPrice = MoneyReader.IfReadable(product, options.ItemAmountUnit, options.AmountFormat, currency,
                     $"product[{name}].price", "price"),
-                Total = amount,
+                // an amount that cannot be read leaves the line's price missing, never a zero and never a dropped line
+                Total = MoneyReader.IfReadable(product, options.ItemAmountUnit, options.AmountFormat, currency,
+                    $"product[{name}].amount", "amount"),
             });
+        }
+
+        if (items.Count > 0 && items.TrueForAll(item => item.Total is null))
+        {
+            // no product with a price is the schema moving, not a basket of unknown prices
+            throw ConnectorException.ProviderChanged($"{ProviderId}: no product on the receipt states a readable amount");
         }
 
         foreach (var discount in discounts)
         {
-            // an absent confirmed field is a shape change that moves money: dropping the line would break the receipt's arithmetic
-            var label = JsonAccess.StrOf(discount, "name")
-                        ?? throw ConnectorException.ProviderChanged(
-                            $"{ProviderId}: a discount line carries no name");
+            // a discount moves money: it stays on the receipt under the shop's word for one when it has no name, and without
+            // an amount when that cannot be read. Dropping it would break the receipt's arithmetic with nothing to say why
+            var label = JsonAccess.StrOf(discount, "name") is { } stated && !string.IsNullOrWhiteSpace(stated)
+                ? stated
+                : options.DiscountLabel;
 
-            var amount = MoneyReader.Require(discount, options.DiscountAmountUnit, options.AmountFormat, currency,
+            var amount = MoneyReader.IfReadable(discount, options.DiscountAmountUnit, options.AmountFormat, currency,
                 $"discount[{label}].amount", "amount");
 
             items.Add(new ReceiptItem
             {
                 Name = label,
                 Kind = ReceiptLineKind.Discount,
-                Total = DiscountSign.Negative(amount),
+                Total = amount is { } off ? DiscountSign.Negative(off) : null,
             });
         }
 

@@ -40,8 +40,8 @@ internal static class MoneyReader
         return Unwrap(value, unit, format, currency, field);
     }
 
-    // for a figure that only informs (a unit price, a tender's size): one that cannot be read with certainty is left out, so
-    // the receipt still imports with it missing rather than guessed. An amount the receipt adds up never comes through here
+    // an amount that cannot be read with certainty is left out, never guessed and never a zero: the receipt still imports
+    // with the figure missing. The caller decides how many may be missing before the document counts as changed
     public static Money? IfReadable(
         JsonElement parent, MoneyUnit unit, MoneyFormat format, string currency, string field, params string[] names)
     {

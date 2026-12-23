@@ -220,6 +220,49 @@ public sealed class AlbertHeijnAdapterTests
     }
 
     [Fact]
+    public async Task A_receipt_whose_list_total_cannot_be_read_is_kept_with_the_sum_of_its_lines_and_noted()
+    {
+        var list = Fixture.Object("ah/receipts-list.json");
+        list["data"]!["posReceiptsPage"]!["posReceipts"]![0]!["totalAmount"]!["amount"] = "6,36";
+        var handler = new StubHttpHandler((request, _) =>
+            request.Path == GraphQlPath && !IsDetail(request) ? Stub.Json(list.ToJsonString()) : Route(request, 0));
+        using var ctx = new FakeJobContext(handler)
+        {
+            Material = new SessionMaterial { AccessToken = "live", RefreshToken = "r" },
+        };
+
+        var result = await Adapter().FetchAsync(
+            ctx, Requests.Receipts(since: Requests.Day(2026, 7, 15)), CancellationToken.None);
+
+        var receipt = Assert.Single(result.Receipts);
+        Assert.Equal(4, receipt.Items.Count);
+
+        // our own sum of the lines: an estimate, which can never be checked against itself
+        Assert.Equal(636, receipt.Total?.Value);
+        Assert.True(receipt.TotalIsDerived);
+        Assert.Contains(ctx.Notes, note => note.Contains("ah-2026-07-19-4711", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_receipt_without_a_list_total_and_without_its_lines_names_its_currency_and_no_total()
+    {
+        var list = Fixture.Object("ah/receipts-list.json");
+        list["data"]!["posReceiptsPage"]!["posReceipts"]![0]!.AsObject().Remove("totalAmount");
+        var handler = new StubHttpHandler((_, _) => Stub.Json(list.ToJsonString()));
+        using var ctx = new FakeJobContext(handler)
+        {
+            Material = new SessionMaterial { AccessToken = "live" },
+        };
+
+        var result = await Adapter().FetchAsync(ctx, Requests.Receipts(items: false), CancellationToken.None);
+
+        Assert.Equal(2, result.Receipts.Count);
+        Assert.Null(result.Receipts[0].Total);
+        Assert.Equal("EUR", result.Receipts[0].Currency);
+        Assert.Equal(2314, result.Receipts[1].Total?.Value);
+    }
+
+    [Fact]
     public async Task Fetch_without_items_skips_the_detail_call_entirely()
     {
         var handler = new StubHttpHandler(Route);

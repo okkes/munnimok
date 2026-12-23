@@ -77,6 +77,9 @@ public sealed record AlbertHeijnOptions
 
     public string Currency { get; init; } = "EUR";
 
+    /// the name a discount line gets when AH states none for it
+    public string DiscountLabel { get; init; } = "Korting";
+
     /// UNCONFIRMED. AH's page is Dutch: the last candidate resolves by visible label, which outlives a markup rename
     public IReadOnlyList<string> UsernameSelectors { get; init; } =
     [

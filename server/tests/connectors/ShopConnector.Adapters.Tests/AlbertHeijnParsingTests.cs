@@ -33,9 +33,9 @@ public sealed class AlbertHeijnParsingTests
         Assert.Equal("ah-2026-07-19-4711", summaries[0].Id);
 
         // 6.36 EUR (MajorDecimal, nested in totalAmount.amount) is 636 cents: never a float
-        Assert.Equal(636, summaries[0].Total.Value);
-        Assert.Equal("EUR", summaries[0].Total.Currency);
-        Assert.Equal(2314, summaries[1].Total.Value);
+        Assert.Equal(636, summaries[0].Total?.Value);
+        Assert.Equal("EUR", summaries[0].Total?.Currency);
+        Assert.Equal(2314, summaries[1].Total?.Value);
     }
 
     // AH sends numbers today; a total sent as text is an API's, and a decimal comma would make it 1250 euros
@@ -45,11 +45,59 @@ public sealed class AlbertHeijnParsingTests
         using var document = System.Text.Json.JsonDocument.Parse(
             Adapters.Fixtures.FixtureCatalog.Read(ListFixture).Replace("6.36", "\"1.250\"", StringComparison.Ordinal));
 
-        Assert.Equal(125, AlbertHeijnReceiptParser.ParseList(document.RootElement, Options)[0].Total.Value);
+        Assert.Equal(125, AlbertHeijnReceiptParser.ParseList(document.RootElement, Options)[0].Total?.Value);
         Assert.Equal(
             125_000,
             AlbertHeijnReceiptParser.ParseList(
-                document.RootElement, Options with { AmountFormat = Connector.Kit.Normalization.MoneyFormat.DecimalComma })[0].Total.Value);
+                document.RootElement, Options with { AmountFormat = Connector.Kit.Normalization.MoneyFormat.DecimalComma })[0].Total?.Value);
+    }
+
+    // the purchase is still proved by its id and its moment: one row's total that cannot be read never ends the history
+    [Theory]
+    [InlineData("\"6,36\"")]
+    [InlineData("\"six euros thirty-six\"")]
+    [InlineData("true")]
+    public void A_list_row_whose_total_cannot_be_read_is_kept_without_one(string sent)
+    {
+        var document = Fixture.Object(ListFixture);
+        RowsOf(document)[0]!["totalAmount"]!["amount"] = JsonNode.Parse(sent);
+        using var reparsed = Fixture.Reparse(document);
+
+        var summaries = AlbertHeijnReceiptParser.ParseList(reparsed.RootElement, Options);
+
+        Assert.Equal(2, summaries.Count);
+        Assert.Null(summaries[0].Total);
+        Assert.Equal(2314, summaries[1].Total?.Value);
+    }
+
+    [Fact]
+    public void A_list_row_that_states_no_total_is_kept_without_one()
+    {
+        var document = Fixture.Object(ListFixture);
+        RowsOf(document)[1]!.AsObject().Remove("totalAmount");
+        using var reparsed = Fixture.Reparse(document);
+
+        var summaries = AlbertHeijnReceiptParser.ParseList(reparsed.RootElement, Options);
+
+        Assert.Equal(636, summaries[0].Total?.Value);
+        Assert.Null(summaries[1].Total);
+    }
+
+    // every row without a total is the schema moving, not a history of unknown totals
+    [Fact]
+    public void A_page_on_which_no_row_states_a_total_is_a_shape_change()
+    {
+        var document = Fixture.Object(ListFixture);
+        foreach (var row in RowsOf(document)) row!["totalAmount"]!["amount"] = "six euros thirty-six";
+        using var reparsed = Fixture.Reparse(document);
+
+        var error = Assert.Throws<ConnectorException>(() => AlbertHeijnReceiptParser.ParseList(reparsed.RootElement, Options));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+
+        // the field, never the value: details are logged, stored on the job row and returned to the caller
+        Assert.Contains("totalAmount", error.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("six euros thirty-six", error.Detail, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -187,6 +235,55 @@ public sealed class AlbertHeijnParsingTests
         Assert.Equal(238, items[0].Total?.Value);
     }
 
+    // the name still says what was bought: the line stays, its price missing, never a zero and never a dropped line
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_product_without_a_readable_amount_is_kept_with_its_price_missing(bool stated)
+    {
+        var document = Fixture.Object(DetailFixture);
+        var product = document["data"]!["posReceiptDetails"]!["products"]![1]!.AsObject();
+        if (stated) product["amount"]!["amount"] = "1,89";
+        else product.Remove("amount");
+
+        using var reparsed = Fixture.Reparse(document);
+        var items = AlbertHeijnReceiptParser.ParseItems(reparsed.RootElement, Options);
+
+        Assert.Equal(4, items.Count);
+        Assert.Equal("AH Volkorenbrood heel", items[1].Name);
+        Assert.Null(items[1].Total);
+        Assert.Equal(238, items[0].Total?.Value);
+    }
+
+    [Fact]
+    public void A_receipt_on_which_no_product_states_a_price_is_a_shape_change()
+    {
+        var document = Fixture.Object(DetailFixture);
+        foreach (var product in document["data"]!["posReceiptDetails"]!["products"]!.AsArray()) product!.AsObject().Remove("amount");
+
+        using var reparsed = Fixture.Reparse(document);
+        var error = Assert.Throws<ConnectorException>(
+            () => AlbertHeijnReceiptParser.ParseItems(reparsed.RootElement, Options));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+    }
+
+    // the discount is on the receipt whatever its size: kept without an amount, the receipt then cannot claim to add up
+    [Fact]
+    public void A_discount_whose_amount_cannot_be_read_is_kept_with_its_amount_missing()
+    {
+        var document = Fixture.Object(DetailFixture);
+        document["data"]!["posReceiptDetails"]!["discounts"]![0]!["amount"]!["amount"] = "0,30";
+
+        using var reparsed = Fixture.Reparse(document);
+        var items = AlbertHeijnReceiptParser.ParseItems(reparsed.RootElement, Options);
+
+        Assert.Equal(4, items.Count);
+        Assert.Equal("BONUS 2e halve prijs", items[3].Name);
+        Assert.Equal(ReceiptLineKind.Discount, items[3].Kind);
+        Assert.Null(items[3].Total);
+    }
+
     [Fact]
     public void A_discount_stated_positive_is_still_folded_in_negative()
     {
@@ -201,18 +298,17 @@ public sealed class AlbertHeijnParsingTests
     }
 
     [Fact]
-    public void A_discount_with_no_name_raises_provider_changed_rather_than_vanishing()
+    public void A_discount_with_no_name_is_kept_under_the_shops_word_for_one()
     {
         var document = Fixture.Object(DetailFixture);
         document["data"]!["posReceiptDetails"]!["discounts"]![0]!.AsObject().Remove("name");
 
         using var reparsed = Fixture.Reparse(document);
+        var items = AlbertHeijnReceiptParser.ParseItems(reparsed.RootElement, Options);
 
         // dropping it would leave the receipt failing its arithmetic with nothing to explain why
-        var error = Assert.Throws<ConnectorException>(
-            () => AlbertHeijnReceiptParser.ParseItems(reparsed.RootElement, Options));
-
-        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+        Assert.Equal(Options.DiscountLabel, items[3].Name);
+        Assert.Equal(-30, items[3].Total?.Value);
     }
 
     [Fact]
@@ -270,11 +366,11 @@ public sealed class AlbertHeijnParsingTests
         // the detail states no total of its own, which makes the two operations a real check
         var sum = items.Sum(i => i.Total?.Value + (i.Discount?.Amount.Value ?? 0));
         Assert.Equal(636, sum);
-        Assert.Equal(636, summary.Total.Value);
+        Assert.Equal(636, summary.Total?.Value);
 
         var receipt = ReceiptFactory.Build(
             "ses_test", summary.Id, AlbertHeijnReceiptParser.Merchant(null),
-            summary.PurchasedAt, summary.Total,
+            summary.PurchasedAt, summary.Total!.Value,
             AlbertHeijnReceiptParser.ParsePayment(detail.RootElement, Options), items);
 
         Assert.True(receipt.Reconciled);
@@ -295,7 +391,7 @@ public sealed class AlbertHeijnParsingTests
 
         // retailers add fields unannounced: refusing an unknown one breaks on a meaningless change
         var summaries = AlbertHeijnReceiptParser.ParseList(reparsed.RootElement, Options);
-        Assert.Equal(636, summaries[0].Total.Value);
+        Assert.Equal(636, summaries[0].Total?.Value);
     }
 
     [Fact]
@@ -311,54 +407,6 @@ public sealed class AlbertHeijnParsingTests
 
         Assert.Equal(ErrorCode.ProviderChanged, error.Code);
         Assert.Contains("dateTime", error.Detail, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void A_missing_total_raises_provider_changed_rather_than_a_free_receipt()
-    {
-        var document = Fixture.Object(ListFixture);
-        RowsOf(document)[0]!.AsObject().Remove("totalAmount");
-
-        using var reparsed = Fixture.Reparse(document);
-
-        var error = Assert.Throws<ConnectorException>(
-            () => AlbertHeijnReceiptParser.ParseList(reparsed.RootElement, Options));
-
-        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
-
-        Assert.Contains("totalAmount", error.Detail, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void Malformed_money_raises_provider_changed()
-    {
-        var document = Fixture.Object(ListFixture);
-        RowsOf(document)[0]!["totalAmount"]!["amount"] = "six euros thirty-six";
-
-        using var reparsed = Fixture.Reparse(document);
-
-        var error = Assert.Throws<ConnectorException>(
-            () => AlbertHeijnReceiptParser.ParseList(reparsed.RootElement, Options));
-
-        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
-
-        // the field, never the value: details are logged, stored on the job row and returned to the caller
-        Assert.Contains("totalAmount", error.Detail, StringComparison.Ordinal);
-        Assert.DoesNotContain("six euros thirty-six", error.Detail, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void A_money_field_of_the_wrong_json_type_raises_provider_changed()
-    {
-        var document = Fixture.Object(ListFixture);
-        RowsOf(document)[0]!["totalAmount"]!["amount"] = true;
-
-        using var reparsed = Fixture.Reparse(document);
-
-        var error = Assert.Throws<ConnectorException>(
-            () => AlbertHeijnReceiptParser.ParseList(reparsed.RootElement, Options));
-
-        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
     }
 
     /// a row with no id is refused, not skipped: a page shorter than asked reads as the end of history,
