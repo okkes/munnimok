@@ -4,7 +4,7 @@ import { localDate } from '@/domain/periods';
 import { useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import { LOCALES, useLang } from '@/i18n';
-import { centsToInput, fmtCents, parseCents } from '@/lib/money';
+import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
 import { cleanBankText } from '@/lib/text';
 import { filterTxs } from '@/domain/txFilter';
 import { creditPartGivenCents, creditRemainingCents, givenCents, isReimbContainer, remainingCents, settledCats } from '@/domain/reimbursement';
@@ -13,6 +13,7 @@ import { catName, useCategories } from '@/features/categories/useCategories';
 import { fmtLinkDay } from './ReimburseSection';
 import { useReimburseLinks } from './useReimburseLinks';
 import type { LinkEntry } from './useReimburseLinks';
+import { AmountInput } from '@/ui/AmountInput';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
@@ -157,7 +158,7 @@ export function StagedLinkRows({
 
 const keyOf = (rowId: string, partId?: string, creditPartId?: string): string => `${rowId}|${partId ?? ''}|${creditPartId ?? ''}`;
 const amountTestId = (key: string): string => `reimb-amount-${key.split('|').filter(Boolean).join('-')}`;
-const centsOf = (pick: Pick, currency: string): number => Math.max(0, parseCents(pick.text, currency) ?? 0);
+const centsOf = (pick: Pick, currency: string): number => Math.max(0, fieldCents(pick.text, currency) ?? 0);
 
 const pickColor = (i: number): string => `color-mix(in srgb, var(--m-accent) ${Math.max(35, 100 - i * 18)}%, white)`;
 
@@ -375,14 +376,17 @@ export function ReimburseLinkPicker({
         </div>
         {pick && withInput && (
           <div className="flex items-center gap-2 pb-2 pl-9">
-            <input
-              data-testid={amountTestId(key)}
+            <AmountInput
+              testId={amountTestId(key)}
+              entry="decimal"
+              currency={currency}
+              label={t('reimb.amountLabel')}
               value={pick.text}
-              onChange={(e) => setText(key, e.target.value)}
-              aria-invalid={error?.key === key}
-              inputMode="decimal"
+              onValue={(text) => setText(key, text)}
+              invalid={error?.key === key}
               placeholder={t('reimb.amountLabel')}
-              className={`h-9 w-32 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none${blockerRing(error?.key === key)}`}
+              wrapClassName="w-32"
+              className={`h-9 w-full rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none${blockerRing(error?.key === key)}`}
             />
             <span className="text-[11px] text-ink-4">{t('reimb.ofMax', { max: money(pick.maxCents) })}</span>
           </div>

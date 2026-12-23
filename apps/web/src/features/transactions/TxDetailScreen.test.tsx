@@ -1299,6 +1299,7 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
     fireEvent.click(picker.querySelector('[data-testid^="reimb-pick-"] [data-testid^="tx-row-"]')!);
     const amountInput = (await screen.findByTestId(/^reimb-amount-/)) as HTMLInputElement;
     expect(amountInput.value).toBe('52,40');
+    expect(amountInput.getAttribute('aria-label')).toBe('Amount to link (EUR)');
 
     fireEvent.change(amountInput, { target: { value: '20,00' } });
     fireEvent.click(screen.getByTestId('reimb-impact-toggle'));
