@@ -5,6 +5,7 @@ import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
+import { shownBalanceIn } from '@/test/balances';
 import { applyCatalogTombstones, normalizeReimbursements, settleSpaceReimbursements } from './catalogMaintenance';
 
 const SPACE = 's1';
@@ -248,5 +249,49 @@ describe('the every-boot settle of links between two currencies', () => {
     expect(reimbursedOf((await a.store.get('transaction', 'usd-back'))?.cats)).toBe(2_800);
     expect(reimbursedOf((await a.store.get('transaction', 'dinner'))?.cats)).toBe(2_000);
     expect(reimbursedOf((await a.store.get('transaction', 'taxi'))?.cats)).toBe(600);
+  });
+});
+
+describe('a reimbursement never moves a balance', () => {
+  const stores: DexieBackend[] = [];
+  afterEach(async () => {
+    for (const s of stores.splice(0)) await s.destroy();
+  });
+
+  const twoSided = { amountCents: 2_000, creditCents: 2_200, creditCurrency: 'USD' };
+  const combos = [
+    { name: 'the same account and currency', creditAccount: 'wallet', currency: 'EUR', link: { amountCents: 2_000 }, creditSide: 2_000 },
+    { name: 'another account in the same currency', creditAccount: 'purse', currency: 'EUR', link: { amountCents: 2_000 }, creditSide: 2_000 },
+    { name: 'the same account in another currency', creditAccount: 'wallet', currency: 'USD', link: twoSided, creditSide: 2_200 },
+    { name: 'another account in another currency', creditAccount: 'dollars', currency: 'USD', link: twoSided, creditSide: 2_200 },
+  ];
+
+  it.each(combos)('linked and unlinked between $name', async ({ creditAccount, currency, link, creditSide }) => {
+    const store = new DexieBackend(new MunniDB(`munni_rbal_${Math.random().toString(36).slice(2)}`));
+    stores.push(store);
+    const repo = new Repo(store, new HlcClock('rbal'), { trackOutbox: false });
+    await repo.upsert('space', SPACE, SPACE, { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month' });
+    for (const [id, cur] of [['wallet', 'EUR'], ['purse', 'EUR'], ['dollars', 'USD']] as const) {
+      await repo.upsert('account', SPACE, id, { name: id, type: 'cash', source: 'manual', currency: cur, balanceCents: 0, openingCents: 10_000 });
+    }
+    await repo.upsert('transaction', SPACE, 'hotel', {
+      accountId: 'wallet', date: '2026-11-10', amountCents: -5_000, currency: 'EUR', merchant: 'Hotel', catId: 'uncategorized', needsReview: 0,
+    });
+    await repo.upsert('transaction', SPACE, 'back', {
+      accountId: creditAccount, date: '2026-11-12', amountCents: 9_000, currency, merchant: 'Refund', catId: 'uncategorized', needsReview: 0,
+    });
+    const balances = () => Promise.all(['wallet', 'purse', 'dollars'].map((id) => shownBalanceIn(store, id)));
+    const before = await balances();
+    const reimbursed = async (id: string) => (await store.get('transaction', id))?.cats?.find((c) => c.catId === 'reimbursed')?.amountCents ?? 0;
+
+    await repo.upsert('transaction', SPACE, 'hotel', { reimbursements: [{ txId: 'back', ...link }] });
+    await normalizeReimbursements(store, repo);
+    expect([await reimbursed('hotel'), await reimbursed('back')]).toEqual([2_000, creditSide]);
+    expect(await balances()).toEqual(before);
+
+    await repo.upsert('transaction', SPACE, 'hotel', { reimbursements: [] });
+    await normalizeReimbursements(store, repo);
+    expect([await reimbursed('hotel'), await reimbursed('back')]).toEqual([0, 0]);
+    expect(await balances()).toEqual(before);
   });
 });

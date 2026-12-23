@@ -1617,6 +1617,13 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
     await seedDollarRefund('1.1');
     await pickDollarRefund();
     expect(((await screen.findByTestId('reimb-amount-usd-refund')) as HTMLInputElement).value).toBe('52,40');
+    const balances = async () => {
+      const db = new MunniDB('munni_demo');
+      const both = [await shownBalance(db, 'demo_main'), await shownBalance(db, 'demo_save')];
+      db.close();
+      return both;
+    };
+    const before = await balances();
     const counter = (await screen.findByTestId('reimb-counter-usd-refund')) as HTMLInputElement;
     expect(counter.getAttribute('aria-label')).toBe('In its own currency (USD)');
     expect(counter.value).toBe('57,64');
@@ -1634,6 +1641,8 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
     });
     expect(expense?.cats?.find((s) => s.catId === 'reimbursed')?.amountCents).toBe(2000);
     expect(credit?.cats?.find((s) => s.catId === 'reimbursed')?.amountCents).toBe(2200);
+    // linking across two accounts and two currencies moves neither account's balance
+    expect(await balances()).toEqual(before);
 
     // a later fixing moves nothing that is stored
     const db = new MunniDB('munni_demo');
