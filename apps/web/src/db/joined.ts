@@ -276,6 +276,9 @@ export async function historyTransactions(store: StorageBackend, spaceId: string
 
 export interface SpaceAccount extends AccountRow {
   link?: AccountLinkRow;
+  /** #815: the space neither owns nor attached it: a movement may name it as its other side, and nothing is booked on
+   *  it from that space */
+  outside?: true;
   /** #547: what this space's own entries add on top of the bank's balance; absent when none count */
   entriesCents?: number;
   /** #547: the balance as the bank (or the statement) gives it, when entries count on top of it */
@@ -340,7 +343,7 @@ export async function asSpaceAccount(
   const shown = await withManualBalance(store, account);
   if (account.spaceId === spaceId) return shown;
   const link = (await spaceAccountLinks(store, spaceId)).find((l) => l.accountId === account.id);
-  return link ? { ...shown, name: link.displayName || account.name, type: linkEffectiveType(link, account), link } : shown;
+  return link ? { ...shown, name: link.displayName || account.name, type: linkEffectiveType(link, account), link } : { ...shown, outside: true };
 }
 
 export type TxTransformFields = Partial<
@@ -412,6 +415,7 @@ async function planLinkChange(
     repo.store,
     {
       id: tx.id,
+      spaceId: tx.spaceId,
       accountId: raw.accountId,
       amountCents: raw.amountCents,
       date: raw.date,
@@ -453,6 +457,7 @@ async function planPartLinkChanges(
       repo.store,
       {
         id: partMirrorSourceId(tx.id, partId),
+        spaceId: tx.spaceId,
         accountId: raw.accountId,
         amountCents: sign * Math.abs(magnitude),
         date: raw.date,

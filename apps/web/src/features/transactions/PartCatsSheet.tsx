@@ -9,7 +9,7 @@ import { counterTypesFor, movementCatFor, movementCatsForCounter } from '@/domai
 import { kindOf } from '@/domain/txKind';
 import { pctLeft, resolveSplitsFor } from '@/domain/splits';
 import { centsAsPcts } from '@/domain/txSlices';
-import { useSpaceAccounts } from '@/application/transactions';
+import { useCounterAccounts } from '@/application/accounts';
 import type { DefaultFamily } from '@/application/defaultAccounts';
 import { catParts, useCategories } from '@/features/categories/useCategories';
 import { CategoryPicker } from '@/features/categories/CategoryPicker';
@@ -234,7 +234,8 @@ export function CatsSheet({
 }>) {
   const { t, lang } = useLang();
   const cats = useCategories();
-  const accounts = useSpaceAccounts();
+  // #815: with the person's accounts outside the space, so a link to one of them is kept and narrowed like any other
+  const accounts = useCounterAccounts();
   const [entries, setEntries] = useState<CatEntry[]>([]);
   const [mode, setMode] = useState<'amount' | 'pct'>('amount');
   const [pickerFor, setPickerFor] = useState<number | null>(null);

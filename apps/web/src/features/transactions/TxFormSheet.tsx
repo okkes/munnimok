@@ -10,6 +10,7 @@ import { REIMBURSED_ID, UNCATEGORIZED_ID, autoSubFor, isMovementCat, specialCatT
 import { canCountInBalance } from '@/domain/entryMatch';
 import { catsAtAmount, resizeSplits } from '@/domain/txSlices';
 import { writeTxTransform } from '@/db/joined';
+import { useCounterAccounts } from '@/application/accounts';
 import { accountStamp, familyForCounter, movementCatFor } from '@/domain/txType';
 import { defaultFamilyFor } from '@/domain/defaultAccounts';
 import { useLang } from '@/i18n';
@@ -76,7 +77,7 @@ async function followCounterLeg(
   links: { prev: string | undefined; next: string | undefined; peerId: string | undefined },
 ): Promise<void> {
   if (!links.prev && !links.next) return;
-  const plan = await planMirrorChange(data.store, row, links.prev, links.next, links.peerId, undefined);
+  const plan = await planMirrorChange(data.store, { ...row, spaceId: data.spaceId }, links.prev, links.next, links.peerId, undefined);
   if (Object.hasOwn(plan.sourceFields, 'transferPeerId')) {
     await data.repo.upsert('transaction', data.spaceId, row.id, { transferPeerId: (plan.sourceFields.transferPeerId ?? null) as never });
   }
@@ -865,6 +866,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const saveFailure = useWriteFailure('tx-save');
 
   const allAccounts = useSpaceAccounts();
+  const counterAccounts = useCounterAccounts();
   const accounts = useMemo(() => allAccounts?.filter((a) => !a.archived), [allAccounts]);
   // manual rows before the space's history start would vanish behind the display gate (arc 5)
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
@@ -914,7 +916,9 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   // the entry's own currency until the accounts are read, so an edited amount is never shown in a currency it then leaves
   const formCurrency = accounts?.find((a) => a.id === effectiveAccount)?.currency ?? tx?.currency ?? 'EUR';
   const cents = fieldCents(amount, formCurrency);
-  const linkedAccount = (accounts ?? []).find((a) => a.id === linkedAccountId);
+  // #815: the other side may be an account of the person that this space does not show
+  const linkedAccount = (counterAccounts ?? accounts ?? []).find((a) => a.id === linkedAccountId);
+  const bookedCounter = linkedAccount?.outside ? undefined : linkedAccount;
   // the counterparty's row may load after the seed: the category is derived, never stored ahead of it
   const followed = catFromCounter ? counterCat(linkedAccount, isExpense) : null;
   const catId = followed ?? pickedCatId;
@@ -929,8 +933,8 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const adjustNoop = adjustTarget && adjustDelta === 0;
   const counterMissing = movementCounterMissing(adjustment, catId, linkedAccountId);
   // #693: what the loan still owes reads its own rows too; only a new payment asks
-  const loanRows = useSpaceHistoryTransactions(!tx && !adjustment && (linkedAccount?.type === 'loan' || linkedAccount?.type === 'mortgage'));
-  const loanOverNote = loanOverNoteFor(t, lang, { editing: !!tx, adjustment, isExpense, cents, date, loan: linkedAccount, rows: loanRows });
+  const loanRows = useSpaceHistoryTransactions(!tx && !adjustment && (bookedCounter?.type === 'loan' || bookedCounter?.type === 'mortgage'));
+  const loanOverNote = loanOverNoteFor(t, lang, { editing: !!tx, adjustment, isExpense, cents, date, loan: bookedCounter, rows: loanRows });
   const zeroCounts = landsOnBalance(adjustment, adjustTarget);
   const noAmount = amountMissing(cents, zeroCounts);
   const reimb = useStagedReimbursements({

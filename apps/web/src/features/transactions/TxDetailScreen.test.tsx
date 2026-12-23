@@ -1874,6 +1874,147 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
   }, 20_000);
 });
 
+describe('#815: an account outside the space as the other side of a movement (demo tx dm6, -€52.40)', () => {
+  beforeEach(async () => {
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+  });
+
+  // a bank account of the person that this space does not show, and a hand-kept jar in another of their spaces
+  const seedOutside = async () => {
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-outside'), { trackOutbox: false });
+    await repo.upsert('account', 'feed-outside', 'out-bank', { name: 'Joint Checking', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('space', 'other-space', 'other-space', { name: 'Family', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await repo.upsert('account', 'other-space', 'out-jar', { name: 'Holiday Jar', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
+    db.close();
+  };
+  const askCounterFor = async (catId: string) => {
+    renderApp('/transactions/dm6');
+    fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId(`catpicker-${catId}`));
+    await screen.findByTestId('counter-accounts');
+  };
+  const stored = async () => {
+    const db = new MunniDB('munni_demo');
+    const tx = await db.transactions.get('dm6');
+    const legs = (await db.transactions.toArray()).filter((row) => row.deleted === 0 && (row.transferPeerId === 'dm6' || row.id === mirrorTxId('dm6')));
+    db.close();
+    return { tx, legs };
+  };
+
+it('the sheet lists the person’s accounts outside the space under their own heading; one of those is linked by name only', async () => {
+    await seedOutside();
+    await askCounterFor('transferOut');
+    const outside = await screen.findByTestId('counter-outside');
+    expect(within(outside).getByTestId('counter-pick-out-bank').textContent).toContain('Joint Checking');
+    // a plain transfer goes to a payment account: a savings jar is not one, inside the space or outside it
+    expect(within(outside).queryByTestId('counter-pick-out-jar')).toBeNull();
+    expect(screen.getByTestId('counter-outside-title').textContent).toBe('Not in this space');
+    expect(within(screen.getByTestId('counter-accounts')).queryByTestId('counter-pick-out-bank')).toBeNull();
+
+    fireEvent.click(within(outside).getByTestId('counter-pick-out-bank'));
+    // nothing to make or to point at on an account this space does not show
+    expect(screen.queryByTestId('counter-fork')).toBeNull();
+    await waitFor(() => expect(screen.getAllByTestId('part-cats-editor').at(-1)!.getAttribute('data-counter')).toBe('out-bank'));
+    fireEvent.click(screen.getAllByTestId('part-cat-save').at(-1)!);
+
+    await waitFor(async () => expect((await stored()).tx?.linkedAccountId).toBe('out-bank'));
+    const { tx, legs } = await stored();
+    expect(tx?.catId).toBe('transferOut');
+    expect(tx?.transferPeerId ?? undefined).toBeUndefined();
+    expect(legs).toEqual([]);
+
+    // the movement names the account and says where it stands; no other row is awaited, offered or asked for
+    await waitFor(() => expect(screen.getByTestId('tx-detail-linked-account').textContent).toContain('Joint Checking'));
+    expect(screen.getByTestId('tx-detail-linked-outside').textContent).toBe('Not in this space');
+    expect(screen.queryByTestId('tx-detail-awaiting')).toBeNull();
+    expect(screen.queryByTestId('tx-detail-pick-counter')).toBeNull();
+    expect(screen.queryByTestId('tx-detail-create-counter')).toBeNull();
+  }, 20_000);
+
+  it('a hand-kept account of another space gets no row of this payment, and the payment can go back to an expense and name it again', async () => {
+    await seedOutside();
+    // "Set aside" asks for a savings account: the jar is one, the bank account is not
+    await askCounterFor('savingDeposit');
+    const outside = await screen.findByTestId('counter-outside');
+    expect(within(outside).queryByTestId('counter-pick-out-bank')).toBeNull();
+    // the space's own jar stays in the space's list, the other one under the heading
+    expect(within(screen.getByTestId('counter-accounts')).getByTestId('counter-pick-demo_save')).toBeTruthy();
+    expect(within(outside).queryByTestId('counter-pick-demo_save')).toBeNull();
+    expect(within(screen.getByTestId('counter-accounts')).queryByTestId('counter-pick-out-jar')).toBeNull();
+    // a hand-kept account says which of the person's spaces keeps it
+    expect(within(outside).getByTestId('counter-pick-out-jar').textContent).toContain('in Family');
+    fireEvent.click(within(outside).getByTestId('counter-pick-out-jar'));
+    await waitFor(() => expect(screen.getAllByTestId('part-cats-editor').at(-1)!.getAttribute('data-counter')).toBe('out-jar'));
+    fireEvent.click(screen.getAllByTestId('part-cat-save').at(-1)!);
+    await waitFor(async () => expect((await stored()).tx?.linkedAccountId).toBe('out-jar'));
+    expect((await stored()).legs).toEqual([]);
+    await waitFor(() => expect(screen.getByTestId('tx-detail-linked-outside')).toBeTruthy());
+    expect(screen.queryByTestId('tx-detail-create-counter')).toBeNull();
+
+    // an ordinary expense again, and then set aside once more: the jar is still there to pick
+    fireEvent.click(screen.getByTestId('tx-detail-cats-edit'));
+    fireEvent.click((await screen.findAllByTestId('part-cat-0')).at(-1)!);
+    // as with an account of the space: the link narrows the list to what the account can mean, and is let go first
+    fireEvent.click(await screen.findByTestId('catpicker-clear-counter'));
+    fireEvent.click((await screen.findAllByTestId('catpicker-groceries')).at(-1)!);
+    fireEvent.click(screen.getAllByTestId('part-cat-save').at(-1)!);
+    await waitFor(async () => expect((await stored()).tx?.linkedAccountId ?? undefined).toBeUndefined());
+    fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));
+    fireEvent.click((await screen.findAllByTestId('part-cat-0')).at(-1)!);
+    fireEvent.click((await screen.findAllByTestId('catpicker-savingDeposit')).at(-1)!);
+    expect(within(await screen.findByTestId('counter-outside')).getByTestId('counter-pick-out-jar')).toBeTruthy();
+  }, 25_000);
+
+  it('a part that names an account outside the space says so, and gets no row and no counter transaction', async () => {
+    await seedOutside();
+    renderApp('/transactions');
+    await screen.findByTestId('screen-transactions');
+    await waitFor(() => expect((globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain).toBeTruthy());
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-part-out'), { trackOutbox: false });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'tx-out', {
+      accountId: 'demo_main', date: '2020-03-01', amountCents: -6000, currency: 'EUR',
+      merchant: 'Two stories', catId: 'telecom', needsReview: 0,
+      splits: [
+        { id: 'op1', catId: 'telecom', amountCents: 4000 },
+        { id: 'op2', catId: 'savingDeposit', amountCents: 2000, txType: 'saving' },
+      ],
+    });
+    await screen.findByTestId('tx-parts-tx-out', {}, { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('tx-part-row-tx-out-1'));
+    fireEvent.click(await screen.findByTestId('tx-part-counter-row'));
+    fireEvent.click(within(await screen.findByTestId('counter-outside')).getByTestId('counter-pick-out-jar'));
+    expect(screen.queryByTestId('counter-fork')).toBeNull();
+    await waitFor(async () => expect((await db.transactions.get('tx-out'))?.splits?.find((part) => part.id === 'op2')?.linkedAccountId).toBe('out-jar'), { timeout: 8000 });
+    await waitFor(() => expect(screen.getByTestId('tx-part-counter-row').textContent).toContain('Holiday Jar'));
+    expect(screen.getByTestId('tx-part-counter-outside').textContent).toBe('Not in this space');
+    expect(screen.queryByTestId('tx-part-countertx-row')).toBeNull();
+    expect((await db.transactions.get('tx-out'))?.splits?.find((part) => part.id === 'op2')?.transferPeerId ?? undefined).toBeUndefined();
+    expect(await db.transactions.get(mirrorTxId(partMirrorSourceId('tx-out', 'op2')))).toBeUndefined();
+    db.close();
+  }, 25_000);
+
+  it('an account this device cannot read is named as one outside the space, and nothing is awaited on it', async () => {
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-unread'), { trackOutbox: false });
+    renderApp('/transactions/dm6');
+    await screen.findByTestId('tx-detail-cats-edit');
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'dm6', { catId: 'transferOut', linkedAccountId: 'somebody-elses-account' });
+    db.close();
+    cleanup();
+    renderApp('/transactions/dm6');
+    await waitFor(() => expect(screen.getByTestId('tx-detail-linked-account').textContent).toBe('An account outside this space'), { timeout: 5000 });
+    expect(screen.queryByTestId('tx-detail-awaiting')).toBeNull();
+    expect(screen.queryByTestId('tx-detail-create-counter')).toBeNull();
+  }, 15_000);
+});
+
 describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
   beforeEach(async () => {
     // the previous spec's boot chain must settle before the db goes away, or its dying writes kill this spec's puts

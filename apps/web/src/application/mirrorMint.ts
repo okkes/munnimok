@@ -13,6 +13,8 @@ import type { AccountRow, TransactionRow } from '@/db/types';
 
 export interface MirrorSource {
   id: string;
+  /** the space the payment is read in: a leg is only ever made on an account of that space */
+  spaceId: string;
   accountId: string;
   amountCents: number;
   date: string;
@@ -116,7 +118,9 @@ export async function planMirrorChange(
   }
 
   if (nextLinkedId && nextLinkedId !== prevLinkedId && !incomingPeer) {
-    const nextAccount = await mintableCounter(store, nextLinkedId);
+    const named = await mintableCounter(store, nextLinkedId);
+    // #815: an account outside the payment's space is only named as the other side: nothing is booked on it from here
+    const nextAccount = named && !(await asSpaceAccount(store, source.spaceId, named))?.outside ? named : null;
     // an existing live mirror (same deterministic id) means another device already minted: adopt it
     const existing = await store.get('transaction', mid);
     const alreadyMinted = existing?.deleted === 0 && existing.accountId === nextAccount?.id;
@@ -174,9 +178,10 @@ export async function mintMirrorForExistingLink(
 export async function removeMirrorForDeletedSource(
   store: StorageBackend,
   repo: Repo,
-  source: MirrorSource,
+  source: Omit<MirrorSource, 'spaceId'>,
   linkedAccountId: string | undefined,
 ): Promise<void> {
-  const plan = await planMirrorChange(store, source, linkedAccountId, undefined, mirrorTxId(source.id), undefined);
+  // taking a leg away mints nothing, so no space is asked: a leg an earlier build made outside its space goes as well
+  const plan = await planMirrorChange(store, { ...source, spaceId: '' }, linkedAccountId, undefined, mirrorTxId(source.id), undefined);
   await plan.execute(repo);
 }

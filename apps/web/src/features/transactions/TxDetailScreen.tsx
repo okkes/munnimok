@@ -59,6 +59,8 @@ import { kindOf } from '@/domain/txKind';
 import { mintMirrorForExistingLink, removeMirrorForDeletedSource } from '@/application/mirrorMint';
 import { pairWithExistingRow, releasePeerLeg } from '@/application/counterPair';
 import { asSpaceAccount, writeTxTransform } from '@/db/joined';
+import type { SpaceAccount } from '@/db/joined';
+import { useAccountUnread, useCounterAccounts } from '@/application/accounts';
 import type { Repo } from '@/db/repo';
 import type { TxTransformFields } from '@/db/joined';
 import { accountStamp, counterTypesFor, movementCatFor } from '@/domain/txType';
@@ -335,11 +337,12 @@ async function healMissingMirror(
 function transferPairState(
   tx: Pick<SpaceTx, 'txType' | 'linkedAccountId'>,
   effectivePeerId: string | undefined,
-  linkedAccount: { source: string } | undefined,
+  linkedAccount: { source: string; outside?: true } | undefined,
 ): 'peered' | 'awaiting' | 'offerCreate' | null {
   if (effectivePeerId) return 'peered';
   if (kindOf(tx.txType) !== 'transfer' || !tx.linkedAccountId) return null;
-  if (!linkedAccount) return null;
+  // #815: an account outside the space is only named: no row of it is made here, and none is waited for
+  if (!linkedAccount || linkedAccount.outside) return null;
   // manual counter: the other side can be created right here; a feed
   // counter's real row arrives with the bank — the matcher claims it
   return linkedAccount.source === 'manual' ? 'offerCreate' : 'awaiting';
@@ -1129,6 +1132,7 @@ function PartDetailBody({
   const transform = useTxTransform();
   const navigate = useNavigate();
   const accounts = useSpaceAccounts();
+  const counterAccounts = useCounterAccounts();
   const [eventOpen, setEventOpen] = useState(false);
   const [recOpen, setRecOpen] = useState(false);
   const [recCreating, setRecCreating] = useState(false);
@@ -1171,7 +1175,7 @@ function PartDetailBody({
   const patchPart = (patch: Partial<TxSplit>): void => void transform(tx, partFields(patch), 'txCategory');
 
   // pick refiles the category by the account's kind (bijection re-pick rule); settled `reimbursed` bookkeeping survives (#228)
-  const partCounter = accounts?.find((a) => a.id === part.linkedAccountId);
+  const partCounter = counterAccounts?.find((a) => a.id === part.linkedAccountId);
   const partPeer = resolvePairPeer(tx.id, part.transferPeerId, allTxs);
   const partPeerFaceRow = partPeer ? pairPeerFace(partPeer, t) : undefined;
   const partPeerAccountName = partPeer ? accounts?.find((a) => a.id === partPeer.row.accountId)?.name : undefined;
@@ -1239,14 +1243,19 @@ function PartDetailBody({
           className="m-tap flex w-full items-center gap-3 border-none bg-transparent px-4 py-3 text-left text-[15px] text-ink"
         >
           <Icon name="bank-transfer" size={20} color="var(--m-ink-3)" />
-          <span className={`min-w-0 flex-1 truncate ${partCounter ? '' : 'text-ink-4'}`}>
-            {partCounter?.name ?? t('tx.counterNone')}
+          <span className="min-w-0 flex-1">
+            <span className={`block truncate ${partCounter ? '' : 'text-ink-4'}`}>{partCounter?.name ?? t('tx.counterNone')}</span>
+            {partCounter?.outside && (
+              <span className="block truncate text-[11px] text-ink-4" data-testid="tx-part-counter-outside">
+                {t('tx.counterOutsideMark')}
+              </span>
+            )}
           </span>
           <span className="text-xs text-ink-4">{t('tx.counterAccount')}</span>
           {!ownStamp && <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />}
         </button>
         {/* a PAIRED row's tap travels to the other side, the pencil re-opens the match sheet; unpaired, the tap opens it (#255) */}
-        {partCounter && !ownStamp && (
+        {partCounter && !partCounter.outside && !ownStamp && (
           <>
             <div className="mx-4 h-px bg-line-2" />
             <div className="flex w-full items-center gap-3 px-4 py-3 text-[15px] text-ink">
@@ -1595,6 +1604,7 @@ function DetailAccountBlock({
   tx,
   account,
   linkedAccount,
+  linkedUnread,
   spaceAccounts,
   pairState,
   peer,
@@ -1610,7 +1620,9 @@ function DetailAccountBlock({
 }: Readonly<{
   tx: SpaceTx;
   account: AccountRow | undefined;
-  linkedAccount: AccountRow | undefined;
+  linkedAccount: SpaceAccount | undefined;
+  /** #815: the payment names an account this device does not hold */
+  linkedUnread: boolean;
   /** #505: the space is read-only to this identity — the block's own writes stay hidden */
   readOnly?: boolean;
   /** the accounts as the space names them: the counterparty row speaks that name (#239) */
@@ -1632,10 +1644,12 @@ function DetailAccountBlock({
 }>) {
   const { t, lang } = useLang();
   const { store, repo } = useData();
-  const counterRow = !!linkedAccount || !!onEditCounter;
-  const loanCount = readOnly ? null : loanCountOffer(tx, account, linkedAccount, peer);
+  const counterRow = !!linkedAccount || linkedUnread || !!onEditCounter;
+  // #815: nothing is booked on an account outside the space, so what a loan there counts or still owes is not said here
+  const booked = linkedAccount?.outside ? undefined : linkedAccount;
+  const loanCount = readOnly ? null : loanCountOffer(tx, account, booked, peer);
   // #693: this payment took its loan past zero — said on the payment and on the loan's own leg of it
-  const loanSide = [linkedAccount, account].find((candidate) => candidate?.type === 'loan' || candidate?.type === 'mortgage');
+  const loanSide = [booked, account].find((candidate) => candidate?.type === 'loan' || candidate?.type === 'mortgage');
   // every row of the loan, as its page reads them: one borrowed before the space's start is still owed
   const ledger = useSpaceHistoryTransactions(!!loanSide);
   const overpaid = useMemo(() => {
@@ -1652,7 +1666,7 @@ function DetailAccountBlock({
     ).finally(() => setLoanCountBusy(false));
   };
   // #775: somebody else may have paid the loan for the person, so the leg can be put back, and an older one taken off
-  const paidBack = accountStamp(linkedAccount?.type) === 'debtPayment' && cameBackInFull(tx);
+  const paidBack = accountStamp(booked?.type) === 'debtPayment' && cameBackInFull(tx);
   // #696: with an account on the other side this is a movement, and it is drawn as one
   const movement = account && linkedAccount ? { own: account, other: linkedAccount } : null;
   return (
@@ -1715,17 +1729,22 @@ function DetailAccountBlock({
                 className="m-tap block w-full border-none bg-transparent p-0 text-left"
               >
                 <span className={`block truncate ${linkedAccount ? '' : 'text-ink-4'}`} data-testid="tx-detail-linked-account">
-                  {linkedAccount ? counterAccountFace(linkedAccount, spaceAccounts).name : t('tx.counterNone')}
+                  {linkedAccount ? counterAccountFace(linkedAccount, spaceAccounts).name : t(linkedUnread ? 'tx.counterOutsideUnknown' : 'tx.counterNone')}
                 </span>
+                {linkedAccount?.outside && (
+                  <Pill testId="tx-detail-linked-outside" className="mt-0.5">
+                    {t('tx.counterOutsideMark')}
+                  </Pill>
+                )}
                 {/* a renamed card read as its masked number here while the sheet called it by its name */}
                 {linkedAccount && counterAccountFace(linkedAccount, spaceAccounts).number && (
                   <span className="block truncate font-mono text-[11px] text-ink-4" data-testid="tx-detail-linked-number">
                     {counterAccountFace(linkedAccount, spaceAccounts).number}
                   </span>
                 )}
-                {linkedAccount && ['loan', 'mortgage'].includes(linkedAccount.type) && (
+                {booked && ['loan', 'mortgage'].includes(booked.type) && (
                   <span className="block truncate text-[11px] text-accent-deep" data-testid="tx-detail-pays-debt">
-                    {t('tx.paysDebt', { name: linkedAccount.name })}
+                    {t('tx.paysDebt', { name: booked.name })}
                   </span>
                 )}
               </button>
@@ -1892,6 +1911,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   // #545: the names this space gave its accounts, never the global ones
   const account = useSpaceAccount(tx?.accountId);
   const linkedAccount = useSpaceAccount(tx?.linkedAccountId);
+  const linkedUnread = useAccountUnread(tx?.linkedAccountId);
   const spaceAccounts = useSpaceAccounts();
   // read-time join: once an account with this IBAN exists locally, the counterparty upgrades from plain text to a live door
   const counterIban = normalizedCounterIban(tx);
@@ -2333,6 +2353,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
           tx={tx}
           account={account}
           linkedAccount={linkedAccount}
+          linkedUnread={linkedUnread}
           spaceAccounts={spaceAccounts}
           pairState={pairState}
           peer={resolvedPeer ? pairPeerFace(resolvedPeer, t) : undefined}

@@ -142,11 +142,11 @@ async function restoreLegs(store: StorageBackend, repo: Repo, spaceId: string, r
   if (!held) return;
   const paidBack = await loanLetsGo(store, held.linkedAccountId ?? undefined, { amountCents: raw.amountCents, reimbursements: held.reimbursements ?? undefined });
   if (story.linkedAccountId && held.linkedAccountId === story.linkedAccountId && !paidBack) {
-    await mintMirrorForExistingLink(store, repo, mirrorSourceOf(raw), held.linkedAccountId, held.transferPeerId ?? undefined).catch(() => null);
+    await mintMirrorForExistingLink(store, repo, { ...mirrorSourceOf(raw), spaceId }, held.linkedAccountId, held.transferPeerId ?? undefined).catch(() => null);
   }
   const named = new Set(linkedParts(story.splits).map((part) => part.id));
   for (const part of linkedParts(held.splits).filter((one) => named.has(one.id))) {
-    await mintMirrorForExistingLink(store, repo, partSourceOf(raw, part), part.linkedAccountId, part.transferPeerId).catch(() => null);
+    await mintMirrorForExistingLink(store, repo, { ...partSourceOf(raw, part), spaceId }, part.linkedAccountId, part.transferPeerId).catch(() => null);
   }
 }
 

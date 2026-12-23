@@ -18,6 +18,7 @@ describe('mirror mint lifecycle (typed-splits v2)', () => {
 
   const sourceTx = (over: object = {}) => ({
     id: 'src',
+    spaceId: 'priv',
     accountId: 'checking',
     amountCents: -10_000,
     date: '2026-08-01',
@@ -59,6 +60,25 @@ describe('mirror mint lifecycle (typed-splits v2)', () => {
     expect(await db.transactions.get(mirrorTxId('src'))).toMatchObject({ accountId: 'loan', catId: 'loanRepayment' });
     expect((await shownBalance(db, 'pot'))).toBe(0);
     expect((await shownBalance(db, 'loan'))).toBe(-40_000);
+  });
+
+  it('#815: a payment that names a hand-kept account outside its space gets no row there; a row an earlier build made there is still taken away', async () => {
+    await repo.upsert('space', 'other', 'other', { name: 'O', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await repo.upsert('account', 'other', 'far', { name: 'Far', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
+
+    const link = await planMirrorChange(store, sourceTx(), undefined, 'far', undefined, undefined);
+    expect(link.sourceFields.transferPeerId).toBeUndefined();
+    await link.execute(repo);
+    expect(await db.transactions.get(mirrorTxId('src'))).toBeUndefined();
+    expect(await mintMirrorForExistingLink(store, repo, sourceTx(), 'far', undefined)).toBeNull();
+
+    await repo.upsert('transaction', 'other', mirrorTxId('src'), {
+      accountId: 'far', date: '2026-08-01', amountCents: 10_000, currency: 'EUR', merchant: 'To the pot', transferPeerId: 'src', needsReview: 0,
+    });
+    const away = await planMirrorChange(store, sourceTx(), 'far', undefined, mirrorTxId('src'), undefined);
+    await away.execute(repo);
+    expect((await db.transactions.get(mirrorTxId('src')))?.deleted).not.toBe(0);
+    expect(away.sourceFields.transferPeerId).toBeNull();
   });
 
   it('a leg minted from a payment in a currency without two decimals says so, as its payment does', async () => {

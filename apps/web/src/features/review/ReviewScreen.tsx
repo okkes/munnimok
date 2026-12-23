@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { useSpaceAccount, useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import { writeTxTransform } from '@/db/joined';
+import { useCounterAccounts } from '@/application/accounts';
 import type { TxTransformFields } from '@/db/joined';
 import type { Repo } from '@/db/repo';
 import { reportError } from '@/lib/report';
@@ -752,7 +753,8 @@ function CardCounterRows({
   counterTx?: { face: string; onEdit?: () => void };
 }>) {
   const { t } = useLang();
-  const accounts = useSpaceAccounts();
+  // #815: the person's accounts outside the space can be named too, and say so
+  const linked = useCounterAccounts()?.find((a) => a.id === linkedAccountId);
   return (
     <>
       <button
@@ -763,8 +765,13 @@ function CardCounterRows({
         className={'m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-4 py-2.5 text-left text-[14px] text-ink' + counterRowRing(required) + rowOff(!!onEdit)}
       >
         <Icon name="bank-transfer" size={18} color={required ? 'var(--m-negative)' : 'var(--m-ink-3)'} />
-        <span className={`min-w-0 flex-1 truncate ${counterValueTone(required, linkedAccountId)}`}>
-          {(accounts ?? []).find((a) => a.id === linkedAccountId)?.name ?? t('tx.counterNone')}
+        <span className="min-w-0 flex-1">
+          <span className={`block truncate ${counterValueTone(required, linkedAccountId)}`}>{linked?.name ?? t('tx.counterNone')}</span>
+          {linked?.outside && (
+            <span className="block truncate text-[11px] text-ink-4" data-testid="review-counter-outside">
+              {t('tx.counterOutsideMark')}
+            </span>
+          )}
         </span>
         <span className="text-[11px] text-ink-4">{t('tx.counterAccount')}</span>
         {onEdit && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
@@ -830,6 +837,7 @@ export function ReviewPartDeck({
   const { t, lang } = useLang();
   const cats = useCategories();
   const accounts = useSpaceAccounts();
+  const counterAccounts = useCounterAccounts();
   const allTxs = useSpaceTransactions();
   const [expanded, setExpanded] = useState(0);
   const [counterForIdx, setCounterForIdx] = useState<number | null>(null);
@@ -881,6 +889,8 @@ export function ReviewPartDeck({
   const activeRecFace = recurrings.find((rec) => rec.id === active.recurringId)?.name ?? t('recurring.linkNone');
   // a stamped account owns its parts' story (#565)
   const partCounterAcct = accounts?.find((a) => a.id === active.linkedAccountId);
+  // #815: named only: it gates nothing and has no counter transaction
+  const partOutsideAcct = partCounterAcct ? undefined : counterAccounts?.find((a) => a.outside && a.id === active.linkedAccountId);
   const partGates = partRowGates(active, rowType, partCounterAcct, lockedKind, !canBeRecurringCost(tx.amountCents));
   const partCounterTxFace = partCounterTxFaceOf(active, partCounterAcct, allTxs, tx.currency, lang, t);
   const peeking = parts.map((slice, i) => ({ slice, i })).filter(({ i }) => i !== openIdx);
@@ -1015,8 +1025,15 @@ export function ReviewPartDeck({
               className={`m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-3 py-2.5 text-left text-[14px] text-ink${rowOff(partGates.counter)}`}
             >
               <Icon name="bank-transfer" size={18} color="var(--m-ink-3)" />
-              <span className={`min-w-0 flex-1 truncate ${active.linkedAccountId ? '' : 'text-ink-4'}`}>
-                {partCounterAcct?.name ?? t('tx.counterNone')}
+              <span className="min-w-0 flex-1">
+                <span className={`block truncate ${active.linkedAccountId ? '' : 'text-ink-4'}`}>
+                  {(partCounterAcct ?? partOutsideAcct)?.name ?? t('tx.counterNone')}
+                </span>
+                {partOutsideAcct && (
+                  <span className="block truncate text-[11px] text-ink-4" data-testid={`deck-counter-outside-${openIdx}`}>
+                    {t('tx.counterOutsideMark')}
+                  </span>
+                )}
               </span>
               <span className="text-[11px] text-ink-4">{t('tx.counterAccount')}</span>
               {partGates.counter && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
@@ -1996,7 +2013,9 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
     }
   };
   const counterAcct = spaceAccounts?.find((a) => a.id === draft.linkedAccountId);
-  const ownCounterAcct = useSpaceAccount(draft.linkedAccountId);
+  const readCounterAcct = useSpaceAccount(draft.linkedAccountId);
+  // #815: a loan outside the space is only named: what it still owes is not this card's to say
+  const ownCounterAcct = readCounterAcct?.outside ? undefined : readCounterAcct;
   // a loan/mortgage counterparty makes it a DEBT payment: the account IS the loan, so the recurring row retires —
   // a payoff transfer is not a recurring cost
   const isLoanCounter = loanCounterOf(counterAcct ?? ownCounterAcct) !== undefined;

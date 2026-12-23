@@ -7,7 +7,7 @@ import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
 import { accountLinkId } from '@/domain/feedIds';
 import { visibleTransactions } from '@/db/joined';
-import { changeAccountType, changeLinkedAccountType } from './accounts';
+import { changeAccountType, changeLinkedAccountType, outsideAccounts } from './accounts';
 
 const SPACE = 's1';
 
@@ -81,5 +81,49 @@ describe('#212: the destructive type change', () => {
     expect(inA).toMatchObject({ catId: 'uncategorized', txType: 'saving', needsReview: 1 });
     const inB = (await visibleTransactions(store, 's2')).find((r) => r.id === 'raw1');
     expect(inB?.txType).toBe('expense');
+  });
+});
+
+describe('#815: the accounts a person holds outside a space', () => {
+  const stores: DexieBackend[] = [];
+  afterEach(async () => {
+    for (const s of stores.splice(0)) await s.destroy();
+  });
+
+  it('lists what the space does not show, with the space a hand-kept one lives in, and leaves out pots, wallets, archived and merged ones', async () => {
+    const store = new DexieBackend(new MunniDB(`munni_out_${Math.random().toString(36).slice(2)}`));
+    stores.push(store);
+    const repo = new Repo(store, new HlcClock('out1'), { trackOutbox: false });
+    const spaceBase = { name: 'Home', kind: 'personal' as const, currency: 'EUR', periodType: 'month' as const };
+    await repo.upsert('space', 's1', 's1', spaceBase);
+    await repo.upsert('space', 's2', 's2', { ...spaceBase, name: 'Shared' });
+    await repo.upsert('space', 'gone', 'gone', { ...spaceBase, name: 'Gone' });
+    await repo.remove('space', 'gone', 'gone');
+    const manual = { source: 'manual' as const, currency: 'EUR', balanceCents: 0 };
+    const bank = { source: 'connector' as const, currency: 'EUR', balanceCents: 0 };
+    // in the space: its own account and one attached to it
+    await repo.upsert('account', 's1', 'own', { ...manual, name: 'Own', type: 'checking' });
+    await repo.upsert('account', 'feedA', 'attached', { ...bank, name: 'Attached', type: 'checking' });
+    await repo.upsert('accountLink', 's1', accountLinkId('s1', 'feedA'), { feedSpaceId: 'feedA', accountId: 'attached', type: 'checking', archived: 0 });
+    // outside it: a bank account attached nowhere, one attached to the other space only, a hand-kept one of the other space
+    await repo.upsert('account', 'feedB', 'loose', { ...bank, name: 'Loose', type: 'savings' });
+    await repo.upsert('account', 'feedC', 'theirs', { ...bank, name: 'Theirs', type: 'checking' });
+    await repo.upsert('accountLink', 's2', accountLinkId('s2', 'feedC'), { feedSpaceId: 'feedC', accountId: 'theirs', type: 'checking', archived: 0 });
+    await repo.upsert('account', 's2', 'jar', { ...manual, name: 'Jar', type: 'savings' });
+    // never offered: a funding pot, a wallet munni made, an archived account, an account of a space that is gone
+    await repo.upsert('account', 's2', 'pot', { ...manual, name: 'Pot', type: 'funding' });
+    await repo.upsert('account', 's2', 'wallet', { ...manual, name: 'Wallet', type: 'cash', defaultFor: 'cash' });
+    await repo.upsert('account', 's2', 'old', { ...manual, name: 'Old', type: 'checking', archived: 1 });
+    await repo.upsert('account', 'gone', 'ghost', { ...manual, name: 'Ghost', type: 'checking' });
+
+    const listed = await outsideAccounts(store, 's1');
+    expect(listed.map((entry) => [entry.account.id, entry.spaceName ?? null]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))).toEqual([
+      ['jar', 'Shared'],
+      ['loose', null],
+      ['theirs', null],
+    ]);
+    expect(listed.every((entry) => entry.account.outside === true)).toBe(true);
+    // from the other space the picture turns around
+    expect((await outsideAccounts(store, 's2')).map((entry) => entry.account.id).sort((a, b) => a.localeCompare(b))).toEqual(['attached', 'loose', 'own']);
   });
 });

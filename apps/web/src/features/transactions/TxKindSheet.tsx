@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fromMinor } from '@/domain/currency';
 import { localDate } from '@/domain/periods';
 import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactions';
+import { useOutsideAccounts } from '@/application/accounts';
 import { useRecurrings } from '@/application/recurring';
 import { useData } from '@/app/data';
 import { accountTail, counterPlanOf, planFits } from '@/domain/counterPlan';
@@ -123,6 +124,7 @@ export function CounterpartySheet({
   const { fmtSensitive } = useDisplayMoney();
   const { store, repo, spaceId } = useData();
   const allAccounts = useSpaceAccounts();
+  const everyOutside = useOutsideAccounts();
   const allTxs = useSpaceTransactions();
   const recurrings = useRecurrings();
   const [chooserOpen, setChooserOpen] = useState(false);
@@ -136,6 +138,14 @@ export function CounterpartySheet({
         (a) => a.id !== excludeAccountId && !a.archived && !a.defaultFor && (!counterTypes || counterTypes.includes(a.type)),
       ),
     [allAccounts, excludeAccountId, counterTypes],
+  );
+  // #815: the person's accounts this space does not show: one of them is only named, so it asks no question after the tap
+  const outside = useMemo(
+    () =>
+      (everyOutside ?? [])
+        .filter(({ account }) => account.id !== excludeAccountId && (!counterTypes || counterTypes.includes(account.type)))
+        .sort((a, b) => a.account.name.localeCompare(b.account.name)),
+    [everyOutside, excludeAccountId, counterTypes],
   );
   // #556: what each account is regularly paid tells look-alikes apart; the one whose payment THIS is leads
   const rows = useMemo(() => {
@@ -170,7 +180,7 @@ export function CounterpartySheet({
     <>
     <Sheet open={open} onOpenChange={onOpenChange} title={t('tx.counterparty')} size="form">
       <p className="pb-2 text-[12px] text-ink-3">
-        {t(counterTypes?.length === 1 && counterTypes[0] === 'funding' ? 'tx.counterFundingHint' : 'tx.counterAccountHint')}
+        {t(counterHintKey(counterTypes, outside.length > 0))}
       </p>
       {pinsWallet && (
         <button
@@ -227,6 +237,38 @@ export function CounterpartySheet({
             </p>
           )}
         </div>
+      {outside.length > 0 && (
+        <>
+          <p className="m-cap px-1 pt-4 pb-1" data-testid="counter-outside-title">
+            {t('tx.counterOutsideMark')}
+          </p>
+          <div className="overflow-hidden rounded-card border border-dashed border-line bg-surface" data-testid="counter-outside">
+            {outside.map(({ account, spaceName }) => (
+              <button
+                key={account.id}
+                data-testid={`counter-pick-${account.id}`}
+                onClick={() => choose({ id: account.id, type: account.type })}
+                className="m-tap flex w-full items-center gap-3 border-b border-line-2 bg-transparent px-4 py-3 text-left last:border-0"
+              >
+                <Icon name={typeDef(account.type).icon} size={18} color="var(--m-ink-3)" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[14px] text-ink">{account.name}</span>
+                  <span className="block truncate text-[11px] text-ink-4">
+                    {t(typeDef(account.type).labelKey)}
+                    {accountTail(account) && <span> · •••• {accountTail(account)}</span>}
+                    {spaceName && <span> · {t('tx.counterOutsideIn', { space: spaceName })}</span>}
+                  </span>
+                </span>
+                {account.source !== 'manual' && <Pill tone="info">{t('tx.counterBankBadge')}</Pill>}
+                {currentLinkedId === account.id && <Icon name="check" size={17} color="var(--m-accent-deep)" />}
+              </button>
+            ))}
+          </div>
+          <p className="px-1 pt-1.5 text-[12px] leading-snug text-ink-4" data-testid="counter-outside-hint">
+            {t('tx.counterOutsideHint')}
+          </p>
+        </>
+      )}
       {onDetach && currentLinkedId && (
         <button
           data-testid="counter-detach"
@@ -276,6 +318,11 @@ export function CounterpartySheet({
     )}
     </>
   );
+}
+
+function counterHintKey(counterTypes: readonly AccountType[] | undefined, withOutside: boolean) {
+  if (counterTypes?.length === 1 && counterTypes[0] === 'funding') return 'tx.counterFundingHint' as const;
+  return withOutside ? ('tx.counterAccountHintBoth' as const) : ('tx.counterAccountHint' as const);
 }
 
 export interface CounterForkTarget {

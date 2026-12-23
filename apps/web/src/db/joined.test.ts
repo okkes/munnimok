@@ -362,6 +362,21 @@ describe('feature B join layer', () => {
     expect(potRows).toEqual([]);
   });
 
+  it('#815: an account the space neither owns nor attached is marked as outside it; its own and an attached one are not', async () => {
+    await seedFeed();
+    const store = new DexieBackend(db);
+    await repo.upsert('account', SPACE, 'own', { name: 'Own', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', OTHER_SPACE, 'far', { name: 'Far', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', 'feed-elsewhere', 'loose', { name: 'Loose', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+    const read = async (id: string) => asSpaceAccount(store, SPACE, await store.get('account', id));
+    expect((await read('own'))?.outside).toBeUndefined();
+    expect((await read('acct1'))?.outside).toBeUndefined();
+    expect((await read('far'))?.outside).toBe(true);
+    expect((await read('loose'))?.outside).toBe(true);
+    // in its own space the same account is simply an account
+    expect((await asSpaceAccount(store, OTHER_SPACE, await store.get('account', 'far')))?.outside).toBeUndefined();
+  });
+
   it("the space's own rows are served as-is and write in place (no overlay)", async () => {
     await repo.upsert('transaction', SPACE, 'legacy1', {
       accountId: 'oldAcct',

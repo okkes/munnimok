@@ -164,6 +164,25 @@ describe('the review card: prepared suggestions and every row standing', () => {
     db.close();
   }, 30_000);
 
+  it('#815: a payment to an account of the person outside the space is named on the card with its mark, and confirming makes no row there', async () => {
+    const number = 'NL00FAKE0123456789';
+    await land(async (repo) => {
+      await repo.upsert('account', 'feed-outside', 'out-bank', { name: 'Joint Checking', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0, iban: number });
+      await repo.upsert('transaction', DEMO_SPACE_ID, 'to-joint', { ...flagged, date: '2026-01-01', amountCents: -25000, merchant: 'Monthly share', counterIban: number, catId: 'uncategorized' });
+    });
+    await prepared('to-joint');
+    await openReview('Monthly share');
+    await waitFor(() => expect(screen.getByTestId('review-counter-row').textContent).toContain('Joint Checking'));
+    expect(screen.getByTestId('review-counter-outside').textContent).toBe('Not in this space');
+    // nothing to pair or to make on an account this space does not show
+    expect((screen.getByTestId('review-countertx-row') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect(await db.transactions.get('to-joint')).toMatchObject({ linkedAccountId: 'out-bank', needsReview: 0 }), { timeout: 8000 });
+    expect((await db.transactions.toArray()).filter((row) => row.deleted === 0 && row.accountId === 'out-bank')).toEqual([]);
+    db.close();
+  }, 30_000);
+
   it('#693: a payment larger than what its loan still owes is said on the card before it is confirmed', async () => {
     await land(async (repo) => {
       await repo.upsert('account', DEMO_SPACE_ID, 'loan-a', { type: 'loan', source: 'manual', currency: 'EUR', name: 'ING Loan 1', balanceCents: -43792, openingCents: -43792 });
