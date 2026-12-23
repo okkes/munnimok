@@ -106,6 +106,8 @@ builder.Services.AddHttpClient(RatesEndpoints.EcbClientName, client =>
     // the full-history file is a few MB — allow it time on slow links
     client.Timeout = TimeSpan.FromSeconds(30);
 });
+// the rates table is filled in the background; a test host starts it only by hand (Rates:Fetch)
+if (RatesFetchService.Enabled(builder.Configuration)) builder.Services.AddHostedService<RatesFetchService>();
 
 var logosEnabled = LogoEndpoints.Usable(builder.Configuration["Logos:SecretKey"], builder.Configuration["Logos:PublicToken"]);
 if (logosEnabled)
