@@ -2750,7 +2750,6 @@ export const en = {
   'receipt.others': 'Other receipts',
   'receipt.inLibrary': '{n} in library',
   'receipt.countOf': '{n} of {total}',
-  'receipt.jumpTo': 'Jump to {date}',
   'receipt.showNewer': 'Show newer receipts',
   'receipt.showOlder': 'Show older receipts',
   'receipt.noOthers': 'No other receipts',

@@ -2752,7 +2752,6 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'receipt.others': 'Andere bonnen',
   'receipt.inLibrary': '{n} in je bibliotheek',
   'receipt.countOf': '{n} van {total}',
-  'receipt.jumpTo': 'Ga naar {date}',
   'receipt.showNewer': 'Nieuwere bonnen tonen',
   'receipt.showOlder': 'Oudere bonnen tonen',
   'receipt.noOthers': 'Geen andere bonnen',

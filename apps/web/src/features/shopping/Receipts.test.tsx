@@ -907,7 +907,8 @@ describe('Receipts (demo identity)', () => {
     // the camera and the upload wait behind New receipt
     expect(screen.queryByTestId('receipt-upload')).toBeNull();
     fireEvent.click(screen.getByTestId('receipt-pick-new'));
-    const order = ['receipt-pick-search', 'receipt-pick-parties', 'receipt-upload', 'receipt-pick-list', 'receipt-pick-count', 'receipt-pick-confirm'].map((id) => screen.getByTestId(id));
+    // #810: the jump has a place of its own beside the search, ahead of the shops and not one of their chips
+    const order = ['receipt-pick-search', 'receipt-pick-jump', 'receipt-pick-parties', 'receipt-upload', 'receipt-pick-list', 'receipt-pick-count', 'receipt-pick-confirm'].map((id) => screen.getByTestId(id));
     for (let i = 1; i < order.length; i++) expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(screen.getByTestId('receipt-pick-new'));
     expect(screen.queryByTestId('receipt-upload')).toBeNull();
@@ -947,7 +948,11 @@ describe('Receipts (demo identity)', () => {
     expect(screen.queryByTestId('receipt-pick-newer')).toBeNull();
     expect(screen.getByTestId('receipt-pick-older')).toBeTruthy();
 
-    fireEvent.click(screen.getByTestId('receipt-pick-jump'));
+    // #810: a tap of its own, named by the payment's day with its year, and no pressed-button among the shop filters
+    const toDay = screen.getByTestId('receipt-pick-jump');
+    expect(toDay.hasAttribute('aria-pressed')).toBe(false);
+    expect(toDay.textContent).toMatch(/^Jump to \d{1,2} \w{3,4} \d{4}$/);
+    fireEvent.click(toDay);
     const lit = await waitFor(() => {
       const row = list().querySelector('[data-peeked="1"]');
       expect(row).toBeTruthy();

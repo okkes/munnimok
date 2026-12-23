@@ -11,6 +11,7 @@ import { fmtCents } from '@/lib/money';
 import { txTitle } from '@/lib/text';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
+import { JumpToDateButton } from '@/ui/JumpToDate';
 import { Chip } from '@/ui/primitives';
 import { SearchField } from '@/ui/SearchField';
 import { Sheet } from '@/ui/Sheet';
@@ -283,7 +284,7 @@ export function ReceiptPickSheet({
   context,
   children,
 }: Readonly<ReceiptPickSheetProps>) {
-  const { t, lang } = useLang();
+  const { t } = useLang();
   const [query, setQuery] = useState('');
   const [party, setParty] = useState<string | null>(null);
   // #496: a look opens the receipt over the list; the receipt outlives the close flag so the peek never empties mid-slide
@@ -385,35 +386,21 @@ export function ReceiptPickSheet({
       {/* nothing fetched yet (a photo-only person): no search over an empty list */}
       {all.length > 0 && (
         <>
-          <SearchField testId={id('search')} value={query} onChange={setQuery} placeholder={t('review.receiptSearch')} />
-          {(parties.length > 1 || jumpDate) && (
+          {/* #810: the jump acts on the list as the search does, so it stands with it and not among the shop filters */}
+          <div className="flex items-center gap-3">
+            <SearchField className="min-w-0 flex-1" testId={id('search')} value={query} onChange={setQuery} placeholder={t('review.receiptSearch')} />
+            {jumpDate && <JumpToDateButton date={jumpDate} onJump={jump} testId={id('jump')} year className="self-stretch" />}
+          </div>
+          {parties.length > 1 && (
             <div className="flex gap-2 overflow-x-auto pb-0.5" data-testid={id('parties')}>
-              {jumpDate && (
-                <Chip testId={id('jump')} selected={false} onClick={jump} className="shrink-0">
-                  <span className="flex items-center gap-1">
-                    <Icon name="calendar-arrow-right" size={14} />
-                    {t('receipt.jumpTo', { date: fmtReceiptDay(jumpDate, lang) })}
-                  </span>
+              <Chip testId={id('party-all')} selected={party === null} onClick={() => setParty(null)}>
+                {t('review.receiptEvery')}
+              </Chip>
+              {parties.map((p) => (
+                <Chip key={p.source} testId={id(`party-${p.source}`)} selected={party === p.source} onClick={() => setParty((v) => (v === p.source ? null : p.source))}>
+                  {p.label}
                 </Chip>
-              )}
-              {parties.length > 1 && (
-                <>
-                  <Chip testId={id('party-all')} selected={party === null} onClick={() => setParty(null)} className="shrink-0">
-                    {t('review.receiptEvery')}
-                  </Chip>
-                  {parties.map((p) => (
-                    <Chip
-                      key={p.source}
-                      testId={id(`party-${p.source}`)}
-                      selected={party === p.source}
-                      onClick={() => setParty((v) => (v === p.source ? null : p.source))}
-                      className="shrink-0"
-                    >
-                      {p.label}
-                    </Chip>
-                  ))}
-                </>
-              )}
+              ))}
             </div>
           )}
         </>

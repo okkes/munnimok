@@ -5,15 +5,28 @@ import { LOCALES, useLang } from '@/i18n';
 import { nearestDateIndex } from '@/domain/dateJump';
 import { Icon } from './Icon';
 
-export function JumpToDateButton({ date, onJump, testId }: Readonly<{ date: string; onJump: () => void; testId: string }>) {
+export function JumpToDateButton({
+  date,
+  onJump,
+  testId,
+  year = false,
+  className = '',
+}: Readonly<{
+  date: string;
+  onJump: () => void;
+  testId: string;
+  /** for a list that spans years, where the day alone does not say which */
+  year?: boolean;
+  className?: string;
+}>) {
   const { t, lang } = useLang();
-  const day = localDate(date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
+  const day = localDate(date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: year ? 'numeric' : undefined });
   return (
     <button
       type="button"
       data-testid={testId}
       onClick={onJump}
-      className="m-tap ml-auto flex shrink-0 items-center gap-1 border-none bg-transparent p-0 text-[11px] font-semibold text-accent-deep normal-case"
+      className={`m-tap ml-auto flex shrink-0 items-center gap-1 border-none bg-transparent p-0 text-[11px] font-semibold text-accent-deep normal-case ${className}`.trim()}
     >
       <Icon name="calendar-arrow-right" size={13} />
       {t('tx.jumpToDate', { date: day })}

@@ -2752,7 +2752,6 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'receipt.others': 'Diğer fişler',
   'receipt.inLibrary': 'Kitaplıkta {n}',
   'receipt.countOf': '{total} içinden {n}',
-  'receipt.jumpTo': '{date} tarihine git',
   'receipt.showNewer': 'Daha yeni fişleri göster',
   'receipt.showOlder': 'Daha eski fişleri göster',
   'receipt.noOthers': 'Başka fiş yok',
