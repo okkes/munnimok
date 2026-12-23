@@ -7,6 +7,7 @@ import type { LineCatsOf } from '@/domain/receiptLineCats';
 import { catParts, useCategories } from '@/features/categories/useCategories';
 import { fmtCents } from '@/lib/money';
 import { Icon } from '@/ui/Icon';
+import { lineLabel } from './lineLabel';
 import type { ReceiptItem, ReceiptPick, ShownItem } from '@/db/types';
 
 /** #648: a sub's name alone reads as another main's often enough ("Other", "Drinks"): the main stands before it,
@@ -169,7 +170,7 @@ export function ReceiptItems({
         // two identical lines on one receipt are two lines: the position keeps them apart
         <ItemRow
           key={`${index}-${item.name}-${item.totalCents}`}
-          name={item.name}
+          name={lineLabel(item.name, t)}
           under={underOf(item, index)}
           discount={item.discountCents ? [money(item.discountCents), item.discountLabel].filter(Boolean).join(' · ') : ''}
           qty={formatQty(item, lang)}

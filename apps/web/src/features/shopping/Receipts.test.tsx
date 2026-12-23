@@ -1813,6 +1813,23 @@ describe('A receipt’s lines', () => {
     expect(forms('tr')).toEqual(['0,75 kg', '250 g', '1,5 l', '330 ml', '1 kg', '1,235 kg', '2×', '', '0,75', '']);
   });
 
+  it('a line the connector made itself is named in the app’s language; a shop’s own line keeps its words', async () => {
+    const items: ReceiptItem[] = [
+      { name: 'Desk lamp', totalCents: 2499 },
+      { name: 'receipt.line.shipping', totalCents: 499, kind: 'fee' },
+      { name: 'receipt.line.order_discount', totalCents: -300, kind: 'discount' },
+      { name: 'receipt.line.unattributed', totalCents: 120, kind: 'unattributed' },
+      { name: 'receipt.line.of.the.shop', totalCents: 100 },
+    ];
+    renderWithData(<ReceiptItems items={items} currency="EUR" />);
+    expect((await screen.findByTestId('receipt-item-1')).textContent).toContain('Delivery');
+    expect(screen.getByTestId('receipt-item-2').textContent).toContain('Discount on the order');
+    expect(screen.getByTestId('receipt-item-3').textContent).toContain('Rest of the total');
+    expect(screen.getByTestId('receipt-item-0').textContent).toContain('Desk lamp');
+    expect(screen.getByTestId('receipt-item-4').textContent).toContain('receipt.line.of.the.shop');
+    expect(screen.getByTestId('receipt-item-1').textContent).not.toContain('receipt.line');
+  });
+
   it('a line’s category stands on a line of its own under its name — the space’s pick over the reader’s answer — and its quantity beside the amount', async () => {
     const items: ReceiptItem[] = [
       { name: 'Crumb tart', totalCents: 1299 },

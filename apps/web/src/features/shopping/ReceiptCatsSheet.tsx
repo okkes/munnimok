@@ -12,6 +12,7 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import { CatPath, useCatPath } from './ReceiptItems';
+import { lineLabel } from './lineLabel';
 
 /** by line index: the category a line is filed under */
 type FiledCats = ReadonlyMap<number, string>;
@@ -270,7 +271,9 @@ function LineRow({
   onSuggest: () => void;
 }>) {
   const tickId = useId();
+  const { t } = useLang();
   const { line, amount } = row;
+  const name = lineLabel(line.name, t);
   return (
     <div
       data-testid={`receiptcats-line-${line.index}`}
@@ -285,7 +288,7 @@ function LineRow({
           id={tickId}
           type="checkbox"
           data-testid={`receiptcats-tick-${line.index}`}
-          aria-label={line.name}
+          aria-label={name}
           checked={ticked}
           disabled={amount.scratched}
           onChange={onToggle}
@@ -297,7 +300,7 @@ function LineRow({
             data-testid={`receiptcats-name-${line.index}`}
             className={`block text-[13px] leading-snug font-semibold break-words ${amount.scratched ? 'text-ink-4 line-through' : 'cursor-pointer text-ink'}`}
           >
-            {line.name}
+            {name}
           </label>
           {!amount.scratched && <LineCategory index={line.index} tickId={tickId} catId={catId} suggestion={suggestion} onSuggest={onSuggest} />}
         </div>
