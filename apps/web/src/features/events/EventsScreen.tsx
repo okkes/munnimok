@@ -5,7 +5,8 @@ import { attachScrollMemory } from '@/lib/scrollMemory';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@/db/useQuery';
 import { LOCALES, useLang } from '@/i18n';
-import type { Lang } from '@/i18n';
+import type { Lang, TFunc } from '@/i18n';
+import { answeredSpaceName } from '@/features/spaces/SpaceNameText';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { useEventOps, useEvents, useEventSpaces, useEventsElsewhere, useSharedClaims } from '@/application/events';
@@ -53,8 +54,8 @@ export const eventPicture = (event: Pick<EventRow, 'picture'>): string => ownPic
 /** #446: the card, hero and Home tile each crop their own frame at the ONE stored focus */
 export const eventPictureStyle = (event: Pick<EventRow, 'pictureFocus'>): ReturnType<typeof focusStyle> => focusStyle(event.pictureFocus);
 
-const spaceList = (spaces: readonly EventSpaceName[], lang: Lang, fallback: string): string =>
-  new Intl.ListFormat(LOCALES[lang], { type: 'conjunction' }).format(spaces.map((space) => space.name ?? fallback));
+const spaceList = (spaces: readonly EventSpaceName[], lang: Lang, t: TFunc): string =>
+  new Intl.ListFormat(LOCALES[lang], { type: 'conjunction' }).format(spaces.map((space) => answeredSpaceName(space.name, t)));
 
 /** the red button: an event in other spaces too leaves only this one; out of its last space it is deleted */
 function EventRemoveControl({ event, confirming, onRemove }: Readonly<{ event: EventRow; confirming: boolean; onRemove: () => void }>) {
@@ -64,13 +65,12 @@ function EventRemoveControl({ event, confirming, onRemove }: Readonly<{ event: E
   const canEditSpace = useCanEdit();
   const spaces = useEventSpaces(event.id);
   if (!spaces || !canEditSpace) return null;
-  const fallback = t('events.share.anotherSpace');
-  const here = spaces.find((space) => space.spaceId === spaceId)?.name ?? fallback;
+  const here = answeredSpaceName(spaces.find((space) => space.spaceId === spaceId)?.name, t);
   const others = spaces.filter((space) => space.spaceId !== spaceId);
   const shared = others.length > 0;
   const idle = shared ? t('events.share.removeFrom', { space: here }) : t('action.delete');
   const note = shared
-    ? t('events.share.removeConfirm', { event: event.name, space: here, others: spaceList(others, lang, fallback) })
+    ? t('events.share.removeConfirm', { event: event.name, space: here, others: spaceList(others, lang, t) })
     : t('events.share.deleteConfirm');
   return (
     <>
@@ -339,7 +339,7 @@ export function EventsScreen() {
   const canEdit = useCanEdit(); // #505
   const elsewhere = useEventsElsewhere();
   const sharedClaims = useSharedClaims();
-  const alsoIn = (spaces: readonly EventSpaceName[]) => spaceList(spaces, lang, t('events.share.anotherSpace'));
+  const alsoIn = (spaces: readonly EventSpaceName[]) => spaceList(spaces, lang, t);
 
   const fmtRange = (event: EventRow) => {
     if (!event.from) return null;

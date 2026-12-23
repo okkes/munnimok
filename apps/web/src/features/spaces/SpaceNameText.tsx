@@ -4,7 +4,10 @@ import type { SpaceName } from '@/application/spaceNames';
 
 type AnsweredName = Exclude<SpaceName, { state: 'loading' }>;
 
-const wordsOf = (name: AnsweredName, t: TFunc): string => (name.state === 'named' ? name.name : t('events.share.anotherSpace'));
+/** the words for a space a read already answered for: its name, or "another space" when it has none to show */
+export const answeredSpaceName = (name: string | undefined, t: TFunc): string => name ?? t('events.share.anotherSpace');
+
+const wordsOf = (name: AnsweredName, t: TFunc): string => answeredSpaceName(name.state === 'named' ? name.name : undefined, t);
 
 // a mark no translation holds: the sentence is split there and the placeholder stands in its place
 const MARK = '\u0000';
