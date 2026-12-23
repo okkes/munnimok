@@ -34,6 +34,9 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 builder.Services.AddMemoryCache();
 builder.Services.AddValidatorsFromAssemblyContaining<Program>(ServiceLifetime.Singleton);
 builder.Services.AddSingleton<SpaceEventBroadcaster>();
+// what one person may put on the sync server, and the day's count of it (Sync/SyncLimits.cs)
+builder.Services.AddSingleton(SyncLimits.From(builder.Configuration));
+builder.Services.AddSingleton<SyncUsage>();
 // the account's full cleanup, party-side consents first (its optional services resolve to null where absent)
 builder.Services.AddScoped<Munni.Api.Social.AccountDeletion>();
 builder.Services.AddHostedService<Munni.Api.Social.AccountErasureService>();
