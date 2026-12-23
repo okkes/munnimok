@@ -10,8 +10,6 @@ import { paymentsHolding, removeLinksTo } from './receiptLinks';
 import { attachableReceiptsOf } from './receiptLinkRows';
 import type { AttachableReceipts } from './receiptLinkRows';
 
-export { attachableReceiptsOf } from './receiptLinkRows';
-export type { AttachableReceipts } from './receiptLinkRows';
 import { logActivity } from './activity';
 import { dropRemoval, queueRemoval, relayAnswered, sendRemovals } from './connectionRemovals';
 import { deleteReceipt } from './receiptFiles';
@@ -27,6 +25,9 @@ import { fetchMyFeedIds } from '@/features/accounts/feedGateway';
 import type { Repo } from '@/db/repo';
 import type { StorageBackend } from '@/db/backend';
 import type { AccountRow, ConnectorConnRow, ReceiptRow, StoreConnLinkRow, StoreConnRow } from '@/db/types';
+
+export { attachableReceiptsOf } from './receiptLinkRows';
+export type { AttachableReceipts } from './receiptLinkRows';
 
 // storeConn (synced, secret-free) + per-space storeConnLink + a DEVICE-ONLY connectorConn row holding the bundle;
 // the relay keys receipts by connection id, so the id outlives re-logins (#367)
@@ -153,7 +154,6 @@ export function useAttachableReceipts(): AttachableReceipts | undefined {
   );
 }
 
-/** #565: the same inventory outside a screen — the review's suggestion pass reads it when rows land */
 /** #648: the spaces that read this identity's own scans */
 export function useScansSpaces(): string[] | undefined {
   const { store } = useData();

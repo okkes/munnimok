@@ -139,6 +139,7 @@ export interface AttachableReceipts {
   heldTxIds: Set<string>;
 }
 
+/** #565: the same inventory outside a screen — the review's suggestion pass reads it when rows land */
 export async function attachableReceiptsOf(store: StorageBackend, spaceId: string): Promise<AttachableReceipts> {
   return { rows: await receiptsInSpace(store, spaceId), ...(await linkFacts(store, spaceId)) };
 }
