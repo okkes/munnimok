@@ -556,6 +556,7 @@ public sealed class JumboAdapter : IProviderAdapter
         List<JumboOrderSummary> orders, HashSet<string> seen)
     {
         var rows = JumboOrders.Rows(root, _options);
+        var keyed = new List<JumboOrderSummary>(rows.Count);
         var fresh = 0;
         var older = 0;
         var unkeyed = 0;
@@ -568,11 +569,19 @@ public sealed class JumboAdapter : IProviderAdapter
                 unkeyed++;
                 continue;
             }
+
+            keyed.Add(summary);
             if (!seen.Add(summary.OrderId)) continue;
 
             fresh++;
             if (request.Since is { } since && DateOnly.FromDateTime(summary.PurchasedAt.Date) < since) older++;
             if (ReceiptFactory.InWindow(summary.PurchasedAt, request)) orders.Add(summary);
+        }
+
+        if (ChangedDocument.NoneReadable(keyed, order => order.Total is not null))
+        {
+            throw ConnectorException.ProviderChanged(
+                $"{ProviderId}: a page of {keyed.Count} orders and none states a readable totalToPayMoneyType");
         }
 
         var stated = JumboOrders.TotalCount(root, _options);
@@ -646,10 +655,17 @@ public sealed class JumboAdapter : IProviderAdapter
             }, ct).ConfigureAwait(false);
 
             detail = JumboOrders.ParseDetail(
-                document.RootElement, _options, order.Total.Currency, order.OrderId);
+                document.RootElement, _options, order.Currency, order.OrderId);
 
             // the detail document is the richer raw
             if (request.WantsRaw) raw = document.RootElement.GetRawText();
+        }
+
+        if (order.Total is null)
+        {
+            ctx.Note(
+                $"jumbo: order '{order.OrderId}' states no readable total, so it is kept with the sum of its lines " +
+                "as an estimate, or with no total where the lines were not asked for or one has no price");
         }
 
         return (ReceiptFactory.Build(
@@ -657,7 +673,7 @@ public sealed class JumboAdapter : IProviderAdapter
             OrderExternalId(order.OrderId),
             JumboReceipts.Merchant(order.StoreName),
             order.PurchasedAt,
-            order.Total,
+            new ReceiptAmount(ReceiptFactory.Worked(order.Total, detail.Items), order.Currency),
             detail.Payment,
             detail.Items), raw);
     }

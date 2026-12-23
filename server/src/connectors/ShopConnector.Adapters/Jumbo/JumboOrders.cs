@@ -13,7 +13,10 @@ internal sealed record JumboOrderSummary
 
     public required DateTimeOffset PurchasedAt { get; init; }
 
-    public required Money Total { get; init; }
+    // null when the row states none or one that cannot be read: the order is still a purchase on a day
+    public Money? Total { get; init; }
+
+    public required string Currency { get; init; }
 
     public string? StoreName { get; init; }
 
@@ -61,11 +64,10 @@ internal static class JumboOrders
             ? MoneyReader.Currency(money, options.Currency)
             : options.Currency;
 
-        // decimal-string euros, declared (see JumboOptions.OrderTotalUnit)
-        var total = MoneyReader.Optional(row, options.OrderTotalUnit, options.OrderAmountFormat, currency,
-                        $"order[{id}].totalToPayMoneyType", "totalToPayMoneyType")
-                    ?? throw ConnectorException.ProviderChanged(
-                        $"{ProviderId}: order '{id}' states no totalToPayMoneyType");
+        // decimal-string euros, declared (see JumboOptions.OrderTotalUnit); a page of orders with none readable
+        // is the caller's to judge
+        var total = MoneyReader.IfReadable(row, options.OrderTotalUnit, options.OrderAmountFormat, currency,
+            $"order[{id}].totalToPayMoneyType", "totalToPayMoneyType");
 
         return new JumboOrderSummary
         {
@@ -74,6 +76,7 @@ internal static class JumboOrders
             PurchasedAt = ReceiptTime.Parse(
                 JsonAccess.StrOf(row, "deliveryDate"), zone, ProviderId, $"order[{id}].deliveryDate"),
             Total = total,
+            Currency = currency,
             StoreName = JsonAccess.StrOf(row, "branchName"),
             Raw = keepRaw ? row.GetRawText() : null,
         };

@@ -358,6 +358,64 @@ public sealed class JumboAdapterTests
         Assert.False(result.Complete);
     }
 
+    // the list row is the one statement of an order's total; without it the lines give an estimate, marked as one
+    [Fact]
+    public async Task An_order_whose_row_states_no_readable_total_is_kept_with_a_total_worked_out_from_its_lines()
+    {
+        var page = JumboFixtures.OrdersFixture();
+        JumboFixtures.Orders(page)[0]!.AsObject().Remove("totalToPayMoneyType");
+        var graphql = FakeJumboGraphQl.Recorded(page.ToJsonString());
+
+        using var ctx = new FakeJobContext { Material = JumboFixtures.LiveSession };
+
+        var result = await Adapter(graphql).FetchAsync(ctx, SinceJuly, CancellationToken.None);
+
+        Assert.Equal(3, result.Receipts.Count);
+        Assert.True(result.Complete);
+
+        var order = Assert.Single(result.Receipts, r => r.ExternalId == "order-90211");
+        Assert.Equal((3113L, true, (bool?)null), (order.Total?.Value, order.TotalIsDerived, order.Reconciled));
+        Assert.NotEmpty(order.Items);
+
+        Assert.Contains(ctx.Notes, n => n.Contains("90211", StringComparison.Ordinal) && n.Contains("total", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Such_an_order_fetched_without_its_lines_is_kept_with_no_total_at_all()
+    {
+        var page = JumboFixtures.OrdersFixture();
+        JumboFixtures.Orders(page)[0]!["totalToPayMoneyType"]!.AsObject()["amount"] = "31,1,3";
+        var graphql = FakeJumboGraphQl.Recorded(page.ToJsonString());
+
+        using var ctx = new FakeJobContext { Material = JumboFixtures.LiveSession };
+
+        var result = await Adapter(graphql).FetchAsync(
+            ctx, Requests.Receipts(since: Requests.Day(2026, 7, 1), items: false), CancellationToken.None);
+
+        var order = Assert.Single(result.Receipts, r => r.ExternalId == "order-90211");
+        Assert.Equal(((Money?)null, "EUR", 0), (order.Total, order.Currency, order.Items.Count));
+
+        Assert.Equal(1240, result.Receipts.First(r => r.ExternalId == "order-90118").Total?.Value);
+        Assert.DoesNotContain(graphql.Calls, c => c.OperationName == "OrderPagesOrder");
+    }
+
+    [Fact]
+    public async Task A_page_of_orders_with_no_readable_total_among_them_ends_the_run_as_a_changed_list()
+    {
+        var page = JumboFixtures.OrdersFixture();
+        foreach (var order in JumboFixtures.Orders(page)) order!.AsObject().Remove("totalToPayMoneyType");
+        var graphql = FakeJumboGraphQl.Recorded(page.ToJsonString());
+
+        using var ctx = new FakeJobContext { Material = JumboFixtures.LiveSession };
+
+        var error = await Assert.ThrowsAsync<ConnectorException>(
+            () => Adapter(graphql).FetchAsync(ctx, SinceJuly, CancellationToken.None));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+        Assert.Contains("totalToPayMoneyType", error.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain(graphql.Calls, c => c.OperationName == "OrderPagesOrder");
+    }
+
     [Fact]
     public async Task An_order_row_without_an_id_is_counted_and_leaves_the_pass_partial()
     {

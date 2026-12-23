@@ -28,13 +28,13 @@ public sealed class JumboParsingTests
         var correct = JumboOrders.ParseSummary(row, Options, Dutch);
         Assert.NotNull(correct);
 
-        Assert.Equal(3113, correct.Total.Value);
-        Assert.Equal("EUR", correct.Total.Currency);
+        Assert.Equal(3113, correct.Total?.Value);
+        Assert.Equal("EUR", correct.Total?.Currency);
 
         // the old default: a silent hundredth is a wrong number no reviewer spots
         var inverted = JumboOrders.ParseSummary(row, Options with { OrderTotalUnit = MoneyUnit.Minor }, Dutch);
         Assert.NotNull(inverted);
-        Assert.Equal(31, inverted.Total.Value);
+        Assert.Equal(31, inverted.Total?.Value);
     }
 
     // the unit price only informs: unreadable, it is left out and the line keeps the total it states
@@ -59,9 +59,9 @@ public sealed class JumboParsingTests
             Adapters.Fixtures.FixtureCatalog.Read(ListFixture).Replace("\"31.13\"", "\"1.250\"", StringComparison.Ordinal));
         var row = JumboOrders.Rows(document.RootElement, Options)[0];
 
-        Assert.Equal(125, JumboOrders.ParseSummary(row, Options, Dutch)!.Total.Value);
+        Assert.Equal(125, JumboOrders.ParseSummary(row, Options, Dutch)!.Total?.Value);
         Assert.Equal(
-            125_000, JumboOrders.ParseSummary(row, Options with { OrderAmountFormat = MoneyFormat.DecimalComma }, Dutch)!.Total.Value);
+            125_000, JumboOrders.ParseSummary(row, Options with { OrderAmountFormat = MoneyFormat.DecimalComma }, Dutch)!.Total?.Value);
     }
 
     // orders are euros, the catalogue is cents; "correcting" the first from the second was the mistake made once
@@ -139,8 +139,9 @@ public sealed class JumboParsingTests
         Assert.Null(JumboOrders.ParseSummary(JumboOrders.Rows(document.RootElement, Options)[0], Options, Dutch));
     }
 
+    // the order is still a purchase on a day: it is kept, and its total is missing instead of the whole page failing
     [Fact]
-    public void An_order_with_no_stated_total_raises_provider_changed()
+    public void An_order_that_states_no_total_is_kept_without_one()
     {
         var root = JumboFixtures.OrdersFixture();
         JumboFixtures.Orders(root)[0]!.AsObject().Remove("totalToPayMoneyType");
@@ -148,10 +149,11 @@ public sealed class JumboParsingTests
         using var document = Fixture.Reparse(root);
         var row = JumboOrders.Rows(document.RootElement, Options)[0];
 
-        var error = Assert.Throws<ConnectorException>(() => JumboOrders.ParseSummary(row, Options, Dutch));
+        var summary = JumboOrders.ParseSummary(row, Options, Dutch);
 
-        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
-        Assert.Contains("totalToPayMoneyType", error.Detail, StringComparison.Ordinal);
+        Assert.NotNull(summary);
+        Assert.Equal("90211", summary.OrderId);
+        Assert.Null(summary.Total);
     }
 
     [Fact]
@@ -170,7 +172,7 @@ public sealed class JumboParsingTests
     }
 
     [Fact]
-    public void Malformed_money_raises_provider_changed()
+    public void An_order_total_that_cannot_be_read_is_missing_and_never_a_guess()
     {
         var root = JumboFixtures.OrdersFixture();
         JumboFixtures.Orders(root)[0]!["totalToPayMoneyType"]!.AsObject()["amount"] = "31,1,3";
@@ -178,8 +180,10 @@ public sealed class JumboParsingTests
         using var document = Fixture.Reparse(root);
         var row = JumboOrders.Rows(document.RootElement, Options)[0];
 
-        var error = Assert.Throws<ConnectorException>(() => JumboOrders.ParseSummary(row, Options, Dutch));
-        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+        var summary = JumboOrders.ParseSummary(row, Options, Dutch);
+
+        Assert.NotNull(summary);
+        Assert.Null(summary.Total);
     }
 
     [Fact]
@@ -194,7 +198,7 @@ public sealed class JumboParsingTests
         var summary = JumboOrders.ParseSummary(JumboOrders.Rows(document.RootElement, Options)[0], Options, Dutch);
 
         Assert.NotNull(summary);
-        Assert.Equal(3113, summary.Total.Value);
+        Assert.Equal(3113, summary.Total?.Value);
     }
 
     [Fact]
@@ -374,7 +378,8 @@ public sealed class JumboParsingTests
 
         var receipt = ReceiptFactory.Build(
             "ses_test", "order-90211", JumboReceipts.Merchant(summary.StoreName),
-            summary.PurchasedAt, summary.Total, detail.Payment, detail.Items);
+            summary.PurchasedAt, new ReceiptAmount(ReceiptFactory.Worked(summary.Total, detail.Items), summary.Currency),
+            detail.Payment, detail.Items);
 
         // 32.13 in lines less a 1.00 promotion is the stated 31.13; total from the list, lines from the detail, so a real pair
         Assert.Equal(3213, detail.Items.Sum(i => i.Total?.Value));
