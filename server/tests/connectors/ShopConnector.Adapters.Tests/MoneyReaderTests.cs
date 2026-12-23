@@ -20,6 +20,22 @@ public sealed class MoneyReaderTests
         Assert.Equal(ErrorCode.ProviderChanged, error.Code);
     }
 
+    // a decimal holds it, minor units in a long do not
+    [Theory]
+    [InlineData("""{"price":100000000000000000000}""", MoneyUnit.MajorDecimal)]
+    [InlineData("""{"price":"100000000000000000000.00"}""", MoneyUnit.MajorString)]
+    public void An_amount_too_large_for_minor_units_is_a_changed_payload(string json, MoneyUnit unit)
+    {
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+
+        var error = Assert.Throws<ConnectorException>(
+            () => MoneyReader.Read(root.GetProperty("price"), unit, MoneyFormat.Machine, "EUR", "price"));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+        Assert.Null(MoneyReader.IfReadable(root, unit, MoneyFormat.Machine, "EUR", "price", "price"));
+    }
+
     [Fact]
     public void An_ordinary_number_is_read_in_its_declared_unit()
     {
