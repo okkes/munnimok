@@ -951,6 +951,32 @@ describe('TxFormSheet (demo identity)', () => {
     db.close();
   }, 20_000);
 
+  it('#547: the paid-back link picked while adding moves onto the bank’s row when the entry is linked to it at save', async () => {
+    const { db, today } = await openFormOnBankAccount();
+    const [{ DexieBackend }, { Repo }, { HlcClock }] = await Promise.all([import('@/db/backend'), import('@/db/repo'), import('@/sync/hlc')]);
+    const seedRepo = new Repo(new DexieBackend(db), new HlcClock('rb547'), { trackOutbox: false });
+    await seedRepo.upsert('transaction', 'demo_space', 'back547', {
+      accountId: 'demo_save', date: today, amountCents: 210, currency: 'EUR', merchant: 'Pays a coffee back', catId: 'uncategorized', needsReview: 0,
+    });
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '4,20' } });
+    fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Coffee for two' } });
+    fireEvent.click(screen.getByTestId('txform-link-reimb'));
+    fireEvent.click((await screen.findAllByTestId(/^reimb-(pick|suggest)-back547-check$/, {}, { timeout: 5000 }))[0]);
+    fireEvent.click(screen.getByTestId('reimb-save'));
+    await waitFor(() => expect(screen.queryByTestId('screen-reimb-link')).toBeNull(), { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('txform-save'));
+    fireEvent.click(await screen.findByTestId('txform-link-yes', {}, { timeout: 5000 }));
+
+    await waitFor(async () => {
+      const entry = (await db.transactions.toArray()).find((r) => r.merchant === 'Coffee for two');
+      expect(entry).toMatchObject({ bankTxId: 'dm102', deleted: 0 });
+      expect((await db.transactions.get('dm102'))?.reimbursements).toEqual([{ txId: 'back547', amountCents: 210 }]);
+      expect((await db.transactions.get('back547'))?.catId).toBe('reimbursed');
+    }, { timeout: 8000 });
+    await screen.findByTestId('screen-tx-detail', {}, { timeout: 5000 });
+    db.close();
+  }, 30_000);
+
   it('#547: kept separate, the two stay two — and are not linked behind the person’s back later', async () => {
     const { db } = await openFormOnBankAccount();
     fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '4,20' } });
