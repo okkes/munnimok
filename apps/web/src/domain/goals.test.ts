@@ -15,8 +15,12 @@ import {
   periodUnitKey,
   periodsLeft,
   poolAccounts,
-  savingsTotalCents,
+  savingsTotal,
 } from './goals';
+import type { SpaceLens } from './spaceLens';
+import { NO_RATES, datedBook } from '@/test/rateBooks';
+
+const EUR: SpaceLens = { currency: 'EUR', book: NO_RATES };
 
 const account = (partial: Partial<AccountRow>): AccountRow =>
   ({
@@ -43,18 +47,18 @@ describe('#368: the savings pool behind the goals', () => {
 
   it('with nothing picked every live savings account feeds the pool — manual, linked and imported alike', () => {
     expect(poolAccounts(accounts, undefined).map((a) => a.id)).toEqual(['manual', 'linked', 'imported']);
-    expect(savingsTotalCents(accounts)).toBe(80_000);
+    expect(savingsTotal(accounts, EUR)).toEqual({ cents: 80_000, estimated: false, missing: [] });
   });
 
   it('a picked list narrows the pool to those accounts; an empty pick is an empty pool', () => {
-    expect(savingsTotalCents(accounts, { goalPoolAccountIds: ['linked', 'checking'] })).toBe(20_000);
-    expect(savingsTotalCents(accounts, { goalPoolAccountIds: [] })).toBe(0);
+    expect(savingsTotal(accounts, EUR, { goalPoolAccountIds: ['linked', 'checking'] }).cents).toBe(20_000);
+    expect(savingsTotal(accounts, EUR, { goalPoolAccountIds: [] }).cents).toBe(0);
   });
 
   it('the overview reads the pool; a pool that shrank under its goals goes negative', () => {
     const goal = { id: 'g', spaceId: 's1', name: 'g', targetCents: 100_000, allocatedCents: 60_000, deleted: 0, fieldVersions: {} } as never;
-    expect(goalOverview([goal], accounts, { goalPoolAccountIds: ['manual'] }).unallocatedCents).toBe(-10_000);
-    expect(goalOverview([goal], accounts, undefined).unallocatedCents).toBe(20_000);
+    expect(goalOverview([goal], accounts, EUR, { goalPoolAccountIds: ['manual'] }).unallocatedCents).toBe(-10_000);
+    expect(goalOverview([goal], accounts, EUR, undefined).unallocatedCents).toBe(20_000);
   });
 
   it('months left only needs the target date', () => {
@@ -108,11 +112,11 @@ describe('#455: cashing out a reached goal', () => {
   });
 
   it('what left savings for the goal, per period — the money of the rows still there', () => {
-    expect(cashOutCents(cashed, [out, inLeg])).toBe(1_800_000);
-    expect(cashOutCents(cashed, [{ ...out, deleted: 1 }])).toBe(0);
+    expect(cashOutCents(cashed, [out, inLeg], EUR).cents).toBe(1_800_000);
+    expect(cashOutCents(cashed, [{ ...out, deleted: 1 }], EUR).cents).toBe(0);
     const october = { start: '2026-10-01', end: '2026-10-31' };
-    expect(goalCashOutsIn([cashed, goal({ id: 'trip' })], [out, inLeg], october)).toEqual([{ goal: cashed, cents: 1_800_000 }]);
-    expect(goalCashOutsIn([cashed], [out, inLeg], { start: '2026-11-01', end: '2026-11-30' })).toEqual([]);
+    expect(goalCashOutsIn([cashed, goal({ id: 'trip' })], [out, inLeg], october, EUR)).toEqual([{ goal: cashed, cents: 1_800_000, estimated: false, missing: [] }]);
+    expect(goalCashOutsIn([cashed], [out, inLeg], { start: '2026-11-01', end: '2026-11-30' }, EUR)).toEqual([]);
   });
 
   it('the picker offers money that left the pool — one leg per pair, newest first; fees, reserved and taken rows stay out', () => {
@@ -154,10 +158,10 @@ describe('#455: cashing out a reached goal', () => {
     // €2,000 in savings after the withdrawal; this goal held 20,000, another holds 1,500
     const others = [goal({}), goal({ id: 'trip', allocatedCents: 150_000 })];
     const pool = [account({ id: 'savings', balanceCents: 200_000 })];
-    expect(goalOverview(others, pool).unallocatedCents).toBe(-1_950_000);
-    expect(poolAfterCashOut(others[0], others, pool)).toBe(50_000);
+    expect(goalOverview(others, pool, EUR).unallocatedCents).toBe(-1_950_000);
+    expect(poolAfterCashOut(others[0], others, pool, EUR).cents).toBe(50_000);
     // €1,000 left: the other goal's 1,500 no longer fits — the pool reads −500 and the other goal keeps its money
-    expect(poolAfterCashOut(others[0], others, [account({ id: 'savings', balanceCents: 100_000 })])).toBe(-50_000);
+    expect(poolAfterCashOut(others[0], others, [account({ id: 'savings', balanceCents: 100_000 })], EUR).cents).toBe(-50_000);
   });
 });
 
@@ -173,5 +177,39 @@ describe('a goal holds what was put into it', () => {
       { id: 'trip', allocatedCents: 7_500 },
       { id: 'car', allocatedCents: 0 },
     ]);
+  });
+});
+
+describe('the savings pool in the space currency', () => {
+  // a balance converts at the newest fixing; a cash-out at its own day's
+  const book = datedBook({ '2026-10-01': { USD: 1.25, JPY: 160, KWD: 0.25 }, '2026-12-01': { USD: 2, JPY: 200, KWD: 0.5 } });
+  const lens: SpaceLens = { currency: 'EUR', book };
+  const g = { id: 'g', spaceId: 's1', name: 'g', targetCents: 100_000, allocatedCents: 30_000, deleted: 0, fieldVersions: {} } as never;
+
+  it('a savings account in dollars counts at the newest rate and marks the pool as an estimate', () => {
+    const pool = [account({ id: 'eur', balanceCents: 10_000 }), account({ id: 'usd', currency: 'USD', balanceCents: 40_000 })];
+    expect(goalOverview([g], pool, lens)).toEqual({ savedCents: 30_000, allocatedCents: 30_000, unallocatedCents: 0, estimated: true, missing: [] });
+  });
+
+  it('a savings account with no rate is left out and named as missing', () => {
+    const pool = [account({ id: 'eur', balanceCents: 10_000 }), account({ id: 'chf', currency: 'CHF', balanceCents: 40_000 })];
+    expect(goalOverview([g], pool, lens)).toMatchObject({ savedCents: 10_000, unallocatedCents: -20_000, estimated: false, missing: ['chf'] });
+    expect(poolAfterCashOut(g, [g], pool, lens)).toEqual({ cents: 10_000, estimated: false, missing: ['chf'] });
+  });
+
+  it('yen and dinar balances convert from their own minor units', () => {
+    // 20,000 yen = 100 euro; 5.000 dinar = 10 euro
+    const pool = [account({ id: 'jpy', currency: 'JPY', balanceCents: 20_000 }), account({ id: 'kwd', currency: 'KWD', balanceCents: 5_000 })];
+    expect(savingsTotal(pool, lens).cents).toBe(11_000);
+  });
+
+  it('a cash-out in dollars counts at the rate of its own day', () => {
+    const cashed = { id: 'car', deleted: 0, cashOut: { date: '2026-10-14', txIds: ['out'] } } as never;
+    const out = { id: 'out', amountCents: -12_500, currency: 'USD', date: '2026-10-14', deleted: 0 as const };
+    expect(cashOutCents(cashed, [out], lens)).toEqual({ cents: 10_000, estimated: true, missing: [] });
+  });
+
+  it('a pool all in the space currency reads as before, with no mark', () => {
+    expect(goalOverview([g], [account({ id: 'eur', balanceCents: 50_000 })], lens)).toEqual({ savedCents: 50_000, allocatedCents: 30_000, unallocatedCents: 20_000, estimated: false, missing: [] });
   });
 });

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { AccountRow, GoalRow, TxView } from '@/db/types';
 import { eventCategoryBreakdown, eventNetText, eventPerDayCents, eventSpentCents, eventSubcategoryBreakdown, eventTotals, eventTxInCategory, isEventMoney, suggestableTxs } from './events';
-import { goalOverview, goalProgress, paceCentsPerPeriod, savingsTotalCents } from './goals';
+import { goalOverview, goalProgress, paceCentsPerPeriod, savingsTotal } from './goals';
+import { NO_RATE_BOOK } from './spaceLens';
 
 const tx = (partial: Partial<TxView>): TxView =>
   ({
@@ -188,11 +189,11 @@ describe('goals math', () => {
       account({ balanceCents: 20_000, archived: 1 }),
       account({ balanceCents: 99_999, type: 'checking' }),
     ];
-    expect(savingsTotalCents(accounts)).toBe(50_000);
+    expect(savingsTotal(accounts, { currency: 'EUR', book: NO_RATE_BOOK }).cents).toBe(50_000);
   });
 
   it('unallocated may go negative after a savings withdrawal (ruling)', () => {
-    const overview = goalOverview([goal({ allocatedCents: 60_000 })], [account({ balanceCents: 40_000 })]);
+    const overview = goalOverview([goal({ allocatedCents: 60_000 })], [account({ balanceCents: 40_000 })], { currency: 'EUR', book: NO_RATE_BOOK });
     expect(overview.unallocatedCents).toBe(-20_000);
   });
 

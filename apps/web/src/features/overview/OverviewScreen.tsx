@@ -8,6 +8,7 @@ import { useData } from '@/app/data';
 import { goalCashOutsIn } from '@/domain/goals';
 import { useRateBook } from '@/application/fxBook';
 import { categoryBreakdown, kindTally } from '@/domain/overview';
+import { missingAcross } from '@/domain/spaceLens';
 import type { OverviewKind } from '@/domain/overview';
 import { localDate, periodHistory, periodMonthsLabel } from '@/domain/periods';
 import { catName, useCategories } from '@/features/categories/useCategories';
@@ -98,8 +99,8 @@ export function OverviewScreen() {
     [kind, txs, accountsById, period, cats, lens, cashedOut],
   );
   const cashOuts = useMemo(
-    () => (kind === 'saving' ? goalCashOutsIn(goals ?? [], txs ?? [], period) : []),
-    [kind, goals, txs, period],
+    () => (kind === 'saving' ? goalCashOutsIn(goals ?? [], txs ?? [], period, lens) : []),
+    [kind, goals, txs, period, lens],
   );
   // the remembered offset lands once the groups have rendered: the list's height exists only then
   useLayoutEffect(() => {
@@ -162,7 +163,7 @@ export function OverviewScreen() {
               {t('overview.cashOutsTitle')}
             </div>
             <p className="mt-0.5 text-[12px] leading-snug text-ink-3">{t('overview.cashOutsSub')}</p>
-            {cashOuts.map(({ goal, cents }) => (
+            {cashOuts.map(({ goal, cents, estimated }) => (
               <button
                 key={goal.id}
                 data-testid={`overview-cashout-${goal.id}`}
@@ -175,10 +176,11 @@ export function OverviewScreen() {
                   <Tile icon={goal.icon ?? 'flag-outline'} />
                 )}
                 <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{goal.name}</span>
-                <span className="m-num text-[13px] font-semibold text-accent-deep">{fmt(cents, currency)}</span>
+                <span className="m-num text-[13px] font-semibold text-accent-deep">{markEstimated(fmt(cents, currency), estimated)}</span>
                 <Icon name="chevron-right" size={14} color="var(--m-ink-4)" />
               </button>
             ))}
+            <NotCountedNote count={missingAcross(cashOuts).length} testId="overview-cashouts-not-counted" className="mt-2" />
           </div>
         )}
 

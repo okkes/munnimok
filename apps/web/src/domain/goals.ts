@@ -1,10 +1,11 @@
 import type { AccountRow, GoalContributionRow, GoalRow, SpacePeriodType, SpaceRow, TxView } from '@/db/types';
-import { knownCents } from '@/lib/money';
 import { mainCatOf } from './categories';
 import { contributionCents } from './overview';
 import { inPeriod, nextPeriod, periodHistory } from './periods';
 import type { Period } from './periods';
 import { addDays } from './recurring';
+import { addInto, emptyTally } from './spaceLens';
+import type { SpaceLens, Tally } from './spaceLens';
 import { txSliceViews } from './txSlices';
 
 // the savings balance is the only truth: withdrawals can push unallocated negative; the app flags it, the user rebalances
@@ -17,8 +18,11 @@ export function poolAccounts<A extends Pick<AccountRow, 'id' | 'type' | 'deleted
   return accounts.filter((a) => a.deleted === 0 && a.type === 'savings' && a.archived !== 1 && (!picked || picked.includes(a.id)));
 }
 
-export function savingsTotalCents(accounts: readonly AccountRow[], space?: PoolSpace): number {
-  return poolAccounts(accounts, space).reduce((sum, a) => sum + knownCents(a.balanceCents), 0);
+/** the pool in the lens currency at the newest rate; a balance without a rate is left out and named */
+export function savingsTotal(accounts: readonly AccountRow[], lens: SpaceLens, space?: PoolSpace): Tally {
+  const tally = emptyTally();
+  for (const a of poolAccounts(accounts, space)) addInto(tally, lens, { id: a.id, currency: a.currency, on: 'latest' }, a.balanceCents);
+  return tally;
 }
 
 /** a goal holds the sum of its contribution rows: two devices funding at once add up, where the stored total is a
@@ -37,14 +41,18 @@ export interface GoalOverview {
   allocatedCents: number;
   /** may be negative — that's the rebalance signal */
   unallocatedCents: number;
+  /** a savings balance in another currency is in the pool, converted */
+  estimated: boolean;
+  /** savings accounts in another currency without a rate, left out of the pool */
+  missing: string[];
 }
 
-export function goalOverview(goals: readonly GoalRow[], accounts: readonly AccountRow[], space?: PoolSpace): GoalOverview {
-  const savedCents = savingsTotalCents(accounts, space);
+export function goalOverview(goals: readonly GoalRow[], accounts: readonly AccountRow[], lens: SpaceLens, space?: PoolSpace): GoalOverview {
+  const saved = savingsTotal(accounts, lens, space);
   const allocatedCents = goals
     .filter((g) => g.deleted === 0 && g.archived !== 1)
     .reduce((sum, g) => sum + g.allocatedCents, 0);
-  return { savedCents, allocatedCents, unallocatedCents: savedCents - allocatedCents };
+  return { savedCents: saved.cents, allocatedCents, unallocatedCents: saved.cents - allocatedCents, estimated: saved.estimated, missing: saved.missing };
 }
 
 /** whole months from `today` until the goal's deadline (min 1); null undated */
@@ -116,21 +124,29 @@ export function cashOutSet(goals: readonly CashOutGoal[], txs: readonly Pick<TxV
   return out;
 }
 
-export function cashOutCents(goal: CashOutGoal, txs: readonly Pick<TxView, 'id' | 'amountCents' | 'deleted'>[]): number {
+type CashOutTx = Pick<TxView, 'id' | 'amountCents' | 'deleted' | 'date' | 'currency'>;
+
+/** each row at its own day's rate */
+export function cashOutCents(goal: CashOutGoal, txs: readonly CashOutTx[], lens: SpaceLens): Tally {
   const ids = new Set(goal.cashOut?.txIds ?? []);
-  return txs.filter((tx) => tx.deleted === 0 && ids.has(tx.id)).reduce((sum, tx) => sum + Math.abs(tx.amountCents), 0);
+  const tally = emptyTally();
+  for (const tx of txs) {
+    if (tx.deleted === 0 && ids.has(tx.id)) addInto(tally, lens, { id: tx.id, currency: tx.currency, on: tx.date }, Math.abs(tx.amountCents));
+  }
+  return tally;
 }
 
 export function goalCashOutsIn<G extends CashOutGoal>(
   goals: readonly G[],
-  txs: readonly Pick<TxView, 'id' | 'amountCents' | 'deleted' | 'date'>[],
+  txs: readonly CashOutTx[],
   period: Period,
-): { goal: G; cents: number }[] {
-  const out: { goal: G; cents: number }[] = [];
+  lens: SpaceLens,
+): ({ goal: G } & Tally)[] {
+  const out: ({ goal: G } & Tally)[] = [];
   for (const goal of goals) {
     if (goal.deleted !== 0 || !goal.cashOut) continue;
-    const cents = cashOutCents(goal, txs.filter((tx) => inPeriod(tx.date, period)));
-    if (cents > 0) out.push({ goal, cents });
+    const spent = cashOutCents(goal, txs.filter((tx) => inPeriod(tx.date, period)), lens);
+    if (spent.cents > 0 || spent.missing.length > 0) out.push({ goal, ...spent });
   }
   return out.sort((a, b) => b.cents - a.cents);
 }
@@ -140,9 +156,11 @@ export function poolAfterCashOut(
   goal: Pick<GoalRow, 'allocatedCents' | 'archived'>,
   goals: readonly GoalRow[],
   accounts: readonly AccountRow[],
+  lens: SpaceLens,
   space?: PoolSpace,
-): number {
-  return goalOverview(goals, accounts, space).unallocatedCents + (goal.archived === 1 ? 0 : goal.allocatedCents);
+): Tally {
+  const pool = goalOverview(goals, accounts, lens, space);
+  return { cents: pool.unallocatedCents + (goal.archived === 1 ? 0 : goal.allocatedCents), estimated: pool.estimated, missing: pool.missing };
 }
 
 export function goalPaidTxs(goals: readonly CashOutGoal[]): Map<string, string> {

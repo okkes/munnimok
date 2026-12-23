@@ -8,6 +8,7 @@ import type { Lang, TFunc } from '@/i18n';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
+import { useRateBook } from '@/application/fxBook';
 import { useGoalOps, useGoals } from '@/application/goals';
 import { parseLocalDate } from '@/application/planningModel';
 import { localToday } from '@/application/recurring';
@@ -16,6 +17,7 @@ import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactio
 import type { SpaceTx } from '@/application/transactions';
 import type { GoalRow, SpaceRow } from '@/db/types';
 import { amountPlaceholder, parseCents } from '@/lib/money';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { useSingleFlight } from '@/lib/useSingleFlight';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -188,6 +190,7 @@ export function GoalDetailScreen() {
     if (goals && !goal) void navigate({ to: '/goals', replace: true });
   }, [goals, goal, navigate]);
   const { fmt, fmtSensitive, hideSensitive } = useDisplayMoney();
+  const book = useRateBook();
   if (!goal) return <div className="h-full" data-testid="screen-goal-detail" />;
 
   const currency = space?.currency ?? 'EUR';
@@ -203,7 +206,8 @@ export function GoalDetailScreen() {
   const fundCents = parseCents(amount, currency);
   const fundBad = fundCents === null || fundCents <= 0;
   // #368: funding draws from the unallocated savings pool; a negative pool funds nothing until back at zero
-  const available = goalOverview(goals ?? [], accounts ?? [], space).unallocatedCents;
+  const pool = goalOverview(goals ?? [], accounts ?? [], { currency, book }, space);
+  const available = pool.unallocatedCents;
   const fundOverPool = fundOpen === 'fund' && fundCents !== null && fundCents > available;
 
   const submitFunding = () => once(async () => {
@@ -331,9 +335,10 @@ export function GoalDetailScreen() {
           <FormBlockerNote show={attempted && fundBad} text={t('form.needAmount')} testId="goalfund-save-blocker" />
           {fundOpen === 'fund' && (
             <p className="px-1 text-[12px] text-ink-3" data-testid="goalfund-pool">
-              {t('goals.poolAvailable', { amount: balance(Math.max(0, available)) })}
+              {t('goals.poolAvailable', { amount: markEstimated(balance(Math.max(0, available)), pool.estimated) })}
             </p>
           )}
+          {fundOpen === 'fund' && <NotCountedNote count={pool.missing.length} testId="goalfund-not-counted" />}
           <FormBlockerNote
             show={attempted && !fundBad && fundOverPool}
             text={t('goals.poolExceeded', { amount: balance(Math.max(0, available)) })}

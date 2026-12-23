@@ -365,8 +365,8 @@ export function HomeScreen() {
     [goals],
   );
   const cashedOutCents = useMemo(
-    () => goalCashOutsIn(goals ?? [], allTxs ?? [], period).reduce((sum, c) => sum + c.cents, 0),
-    [goals, allTxs, period],
+    () => goalCashOutsIn(goals ?? [], allTxs ?? [], period, lens).reduce((sum, c) => sum + c.cents, 0),
+    [goals, allTxs, period, lens],
   );
   const debtStatuses = useLoanStatuses();
   const activeDebts = useMemo(() => (debtStatuses ?? []).filter((s) => s.account.archived !== 1), [debtStatuses]);

@@ -10,6 +10,7 @@ import { LOCALES, useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
+import { useRateBook } from '@/application/fxBook';
 import { useGoalOps, useGoals } from '@/application/goals';
 import { parseLocalDate } from '@/application/planningModel';
 import { useSpaceAccounts } from '@/application/transactions';
@@ -18,6 +19,7 @@ import { goalOverview, goalProgress, monthsLeft, paceCentsPerPeriod, periodUnitK
 import type { GoalRow, SpaceRow } from '@/db/types';
 import type { SpaceAccount } from '@/db/joined';
 import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { HelpButton } from '@/features/help/HelpButton';
 import { IntroCard } from '@/features/help/IntroCard';
@@ -326,7 +328,8 @@ export function GoalsScreen() {
   const money = (cents: number) => fmt(cents, currency);
   // #530: the savings, what each goal holds and what is still to go hide with the sensitive figures; targets and paces stay
   const balance = (cents: number) => fmtSensitive(cents, currency);
-  const overview = goalOverview(goals ?? [], accounts ?? [], space);
+  const book = useRateBook();
+  const overview = goalOverview(goals ?? [], accounts ?? [], { currency, book }, space);
   const negative = overview.unallocatedCents < 0;
   const today = localToday();
   // #368: which savings accounts feed the goals — the row is read FRESH
@@ -376,11 +379,13 @@ export function GoalsScreen() {
                 <div key={key} data-testid={`goals-overview-${key.slice('goals.'.length)}`}>
                   <div className="text-[10px] font-semibold tracking-wide text-ink-4 uppercase">{t(key)}</div>
                   <div className="mt-0.5 font-mono text-[15px] font-semibold" style={{ color }}>
-                    {balance(cents)}
+                    {/* what is allocated is the space's own money; the pool's figures hold the converted balances */}
+                    {markEstimated(balance(cents), overview.estimated && key !== 'goals.allocated')}
                   </div>
                 </div>
               ))}
             </div>
+            <NotCountedNote count={overview.missing.length} testId="goals-not-counted" className="mt-2" />
             {negative && (
               <p className="mt-3 flex items-center gap-1.5 text-[12px] text-negative" data-testid="goals-negative-note">
                 <Icon name="alert-circle-outline" size={14} />

@@ -202,7 +202,7 @@ export function PeriodsScreen() {
               withPct={!(hideSensitive && SENSITIVE_KINDS.has(kind))}
               onSelect={select}
               onOpen={() => open(kind)}
-              cashedOutCents={kind === 'saving' ? goalCashOutsIn(goals ?? [], allTxs ?? [], selected).reduce((sum, c) => sum + c.cents, 0) : 0}
+              cashedOutCents={kind === 'saving' ? goalCashOutsIn(goals ?? [], allTxs ?? [], selected, { currency, book }).reduce((sum, c) => sum + c.cents, 0) : 0}
             />
           ))}
         </div>
