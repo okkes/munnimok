@@ -228,6 +228,16 @@ public class RatesEndpointsTests : IClassFixture<RatesApiFactory>
     }
 
     [Fact]
+    public async Task The_health_answer_names_the_newest_rate_day_held()
+    {
+        await _factory.EnsureFilledAsync();
+
+        var health = await _factory.CreateClient().GetFromJsonAsync<JsonElement>("/health");
+
+        Assert.Equal("2026-07-22", health.GetProperty("ratesDay").GetString());
+    }
+
+    [Fact]
     public async Task The_test_host_never_fetches_by_itself()
     {
         await ClientAsync();
@@ -255,6 +265,14 @@ public class RatesEmptyTableTests : IClassFixture<EmptyRatesApiFactory>
     {
         Assert.Equal(HttpStatusCode.BadGateway, (await Client().GetAsync("/rates")).StatusCode);
         Assert.Equal(HttpStatusCode.BadGateway, (await Client().GetAsync("/rates?date=2026-07-20")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Before_the_first_fetch_the_health_answer_names_no_rate_day()
+    {
+        var health = await _factory.CreateClient().GetFromJsonAsync<JsonElement>("/health");
+
+        Assert.Equal(JsonValueKind.Null, health.GetProperty("ratesDay").ValueKind);
     }
 
     [Fact]

@@ -298,6 +298,9 @@ whatever screen you're watching refreshes in place.
     (decimal text): every fixing day of the range oldest first, led by
     the one that answers `from` when `from` has none; at most 1,100 days
     and 40 codes, else 400; 503 until the first fetch.
+  - The public `GET /health` names the newest fixing day held as
+    `ratesDay` (null until the first fetch), so a fill that stopped is
+    seen from outside.
 
 ## 7b. Connections on your other devices (E2EE, opt-in)
 

@@ -39,6 +39,10 @@ public static class RatesEndpoints
         app.MapGet("/rates/range", RangeAsync).RequireAuthorization();
     }
 
+    /// <summary>The newest fixing day held, as the health answer names it; null before the first fetch.</summary>
+    public static async Task<string?> NewestDayTextAsync(AppDbContext db, CancellationToken ct) =>
+        await RateBook.NewestDayAsync(db, ct) is { } day ? Iso(day) : null;
+
     private static async Task<IResult> DayAsync(string? date, AppDbContext db, TimeProvider time, CancellationToken ct)
     {
         var day = default(DateOnly);

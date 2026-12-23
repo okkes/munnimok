@@ -288,6 +288,8 @@ app.MapGet("/health", async (AppDbContext db, ReaderCatalogSource readerCatalogs
     // so clients compare both directions before syncing and refuse a mismatch
     protocol = ApiProtocol.Version,
     minClientProtocol = ApiProtocol.MinClient,
+    // the newest day the rates table holds: a fill that stopped shows from outside
+    ratesDay = await RatesEndpoints.NewestDayTextAsync(db, ct),
     capabilities = new
     {
         testAuth = app.Configuration.GetValue<bool>("Auth:TestMode"),
