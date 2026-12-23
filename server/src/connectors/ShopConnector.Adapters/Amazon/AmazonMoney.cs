@@ -33,6 +33,28 @@ internal static partial class AmazonMoney
         return new Money(negative ? -value : value, currency);
     }
 
+    // one amount that cannot be read is the figure missing, never the run over and never euros by assumption;
+    // the caller decides when none readable means the page changed
+    public static Money? IfReadable(string? raw, MoneyUnit unit, string currency, string field, AmazonOptions options)
+    {
+        try
+        {
+            return Find(raw, unit, currency, field, options);
+        }
+        catch (ConnectorException error) when (error.Code == ErrorCode.ProviderChanged)
+        {
+            return null;
+        }
+        catch (OverflowException)
+        {
+            return null;
+        }
+    }
+
+    // tells a price that is there and unreadable from a header or a spacer, which holds no amount at all
+    public static bool States(string? raw) =>
+        !string.IsNullOrWhiteSpace(raw) && AmountInText.IsMatch(HtmlText.Normalize(raw));
+
     // the label is everything before the amount, so a row survives one cell, two cells or a definition list
     public static (string Label, Money? Amount) Row(
         string? raw, MoneyUnit unit, string currency, string field, AmazonOptions options)
@@ -49,6 +71,23 @@ internal static partial class AmazonMoney
         var value = MoneyParser.ToMinor(StripCurrency(match.Value, field, options), unit, field, Format(options), currency: currency);
 
         return (label, new Money(negative ? -value : value, currency));
+    }
+
+    public static (string Label, Money? Amount) RowIfReadable(
+        string? raw, MoneyUnit unit, string currency, string field, AmazonOptions options)
+    {
+        try
+        {
+            return Row(raw, unit, currency, field, options);
+        }
+        catch (ConnectorException error) when (error.Code == ErrorCode.ProviderChanged)
+        {
+            return (string.Empty, null);
+        }
+        catch (OverflowException)
+        {
+            return (string.Empty, null);
+        }
     }
 
     // judged from the token and the char just before it, never the whole line: "Btw-bedrag" would read as a credit.

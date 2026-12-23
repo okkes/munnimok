@@ -6,8 +6,8 @@ using ShopConnector.Adapters.Support;
 
 namespace ShopConnector.Adapters.Amazon;
 
-// Total is null when the card states none (a fact about that order, the invoice states one).
-// a stated but unreadable total is a shape change
+// Total is null when the card states none or one that cannot be read: a fact about that order, whose invoice is then asked.
+// only a page of cards that state totals with none readable is a shape change
 internal sealed record AmazonOrderSummary(
     string Id,
     DateTimeOffset PurchasedAt,
@@ -80,6 +80,7 @@ internal static partial class AmazonOrderParser
 
         var cards = HtmlQuery.All(dom, options.OrderCardSelectors);
         var rows = new List<AmazonOrderSummary>(cards.Count);
+        var stated = new List<(string Id, string Text, bool Readable)>();
 
         foreach (var card in cards)
         {
@@ -96,16 +97,14 @@ internal static partial class AmazonOrderParser
                 continue;
             }
 
-            // absent and unreadable differ: no total on the card is null (the invoice has one).
-            // a total that is there but unreadable is a shape change
+            // no total on the card and one that cannot be read both leave it to the invoice;
+            // only cards that state totals with none of them readable are a shape change
             var totalText = Labelled(card, options.OrderTotalLabels, options)
                             ?? HtmlQuery.TextOf(card, options.OrderTotalSelectors);
 
-            Money? total = totalText is null
-                ? null
-                : AmazonMoney.Find(totalText, options.OrderTotalUnit, options.Currency, "order total", options)
-                  ?? throw ConnectorException.ProviderChanged(
-                      $"{AmazonAdapter.ProviderId}: order '{id}' states no readable total (read a text shaped '{TextShape.Of(totalText)}')");
+            var total = AmazonMoney.IfReadable(
+                totalText, options.OrderTotalUnit, options.Currency, "order total", options);
+            if (totalText is not null) stated.Add((id, totalText, total is not null));
 
             rows.Add(new AmazonOrderSummary(
                 id,
@@ -113,6 +112,13 @@ internal static partial class AmazonOrderParser
                 total,
                 InvoiceUrl(id, options),
                 DocumentsUrl(card, options)));
+        }
+
+        if (ChangedDocument.NoneReadable(stated, card => card.Readable))
+        {
+            throw ConnectorException.ProviderChanged(
+                $"{AmazonAdapter.ProviderId}: {stated.Count} orders state a total and none is readable, the first on " +
+                $"order '{stated[0].Id}' (read a text shaped '{TextShape.Of(stated[0].Text)}'); no readable total on this page");
         }
 
         return rows;
@@ -325,18 +331,24 @@ internal static partial class AmazonOrderParser
         };
     }
 
-    private static IEnumerable<ReceiptItem> Products(HtmlNode dom, AmazonOptions options)
+    private static List<ReceiptItem> Products(HtmlNode dom, AmazonOptions options)
     {
+        var items = new List<ReceiptItem>();
+        string? unread = null;
+
         foreach (var row in HtmlQuery.All(dom, options.InvoiceItemRowSelectors))
         {
             var priceNode = HtmlQuery.First(row, options.InvoiceItemPriceSelectors);
             if (priceNode is null) continue;
 
-            var unitPrice = AmazonMoney.Find(
-                priceNode.Text(), options.ItemAmountUnit, options.Currency, "item price", options);
+            var priceText = priceNode.Text();
 
             // A row with no amount is a header or a spacer, not a purchase.
-            if (unitPrice is not { } price) continue;
+            if (!AmazonMoney.States(priceText)) continue;
+
+            var price = AmazonMoney.IfReadable(
+                priceText, options.ItemAmountUnit, options.Currency, "item price", options);
+            if (price is null) unread ??= priceText;
 
             var nameNode = FirstOtherThan(row, options.InvoiceItemNameSelectors, priceNode);
             var cell = HtmlText.Normalize(nameNode?.Text());
@@ -356,19 +368,46 @@ internal static partial class AmazonOrderParser
             }
 
             var stated = FirstOtherThan(row, options.InvoiceItemTotalSelectors, priceNode) is { } totalNode
-                ? AmazonMoney.Find(totalNode.Text(), options.ItemAmountUnit, options.Currency, "item total", options)
+                ? AmazonMoney.IfReadable(totalNode.Text(), options.ItemAmountUnit, options.Currency, "item total", options)
                 : null;
 
-            yield return new ReceiptItem
+            // a stated line total beats a computed one; Amazon normally states only the price per piece,
+            // which for one piece is the line's own figure
+            var multiplied = stated is null && price is not null && quantity != 1m;
+
+            items.Add(new ReceiptItem
             {
                 Name = Truncate(name, options),
                 Quantity = quantity,
                 UnitPrice = price,
-                // a stated line total beats a computed one; Amazon normally states only the unit price
-                Total = stated ?? new Money(
-                    checked((long)decimal.Round(price.Value * quantity, 0, MidpointRounding.AwayFromZero)),
-                    price.Currency),
-            };
+                Total = stated ?? Times(price, quantity),
+                TotalIsDerived = multiplied,
+            });
+        }
+
+        if (ChangedDocument.NoneReadable(items, item => item.Total is not null))
+        {
+            throw ConnectorException.ProviderChanged(
+                $"{AmazonAdapter.ProviderId}: the print invoice lists {items.Count} items with no readable price among them " +
+                $"(the first read a text shaped '{TextShape.Of(unread ?? string.Empty)}')");
+        }
+
+        return items;
+    }
+
+    // null for a count so large the line cannot be a purchase: the line is kept without a total
+    private static Money? Times(Money? price, decimal quantity)
+    {
+        if (price is not { } each) return null;
+
+        try
+        {
+            return new Money(
+                checked((long)decimal.Round(each.Value * quantity, 0, MidpointRounding.AwayFromZero)), each.Currency);
+        }
+        catch (OverflowException)
+        {
+            return null;
         }
     }
 
@@ -403,16 +442,17 @@ internal static partial class AmazonOrderParser
             {
                 // trimmed of its colon: a charge that becomes a receipt line is shown to somebody
                 label = HtmlText.Normalize(labelNode).TrimEnd(':').Trim();
-                amount = AmazonMoney.Find(
+                amount = AmazonMoney.IfReadable(
                     valueNode, options.InvoiceTotalUnit, options.Currency, "invoice total", options);
             }
             else
             {
                 // a layout with both in one element (the old table-shaped invoice)
-                (label, amount) = AmazonMoney.Row(
+                (label, amount) = AmazonMoney.RowIfReadable(
                     node.Text(), options.InvoiceTotalUnit, options.Currency, "invoice total", options);
             }
 
+            // a row whose amount cannot be read is passed over like one without an amount: the figure is then missing
             if (amount is not { } value || label.Length == 0) continue;
 
             rows.Add(new TotalRow(Categorize(label, options), label, value));

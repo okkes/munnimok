@@ -881,15 +881,34 @@ public sealed class AmazonAdapter : IProviderAdapter
         }
 
         var receipts = new List<Receipt>(ordered.Count);
+        var anyStated = false;
+        var unstatedFromTheStart = 0;
 
         foreach (var summary in ordered)
         {
             ct.ThrowIfCancellationRequested();
 
             if (await ReceiptAsync(ctx, pages, request, summary, wall, redirects, ct).ConfigureAwait(false)
-                is { } receipt)
+                is not { } receipt)
             {
-                receipts.Add(receipt);
+                continue;
+            }
+
+            receipts.Add(receipt);
+
+            if (receipt.Total is not null && !receipt.TotalIsDerived)
+            {
+                anyStated = true;
+                continue;
+            }
+
+            // one order with a total stated nowhere is an odd order and is kept; a second one before any order
+            // gave a total is the pages' shape moving, and going on would import a history of estimates
+            if (!anyStated && ++unstatedFromTheStart > 1)
+            {
+                throw ConnectorException.ProviderChanged(
+                    $"{ProviderId}: order '{summary.Id}' states no total on the list card and its invoice states " +
+                    "none either, like the order before it, and no order of this run has stated one");
             }
         }
 
@@ -984,12 +1003,13 @@ public sealed class AmazonAdapter : IProviderAdapter
         ILoginPage? wall, IRedirectWaiter? redirects, CancellationToken ct)
     {
         IReadOnlyList<ReceiptItem> items = [];
+        IReadOnlyList<ReceiptItem> lines = [];
         IReadOnlyList<ReceiptDocument> documents = [];
         var payment = ReceiptFactory.Payment();
         Money? stated = null;
 
-        // the invoice is opened when the card states no total even without items: no total means no receipt,
-        // and one extra page beats failing the fetch
+        // the invoice is opened when the card states no total even without items: one extra page gives the figure
+        // a payment is matched against
         var needsInvoice = request.WantsItems || summary.Total is null;
 
         if (needsInvoice && summary.InvoiceUrl is { } invoiceUrl)
@@ -1002,7 +1022,8 @@ public sealed class AmazonAdapter : IProviderAdapter
             if (AmazonOrderParser.IsCancelled(dom, _options)) return null;
 
             var invoice = AmazonOrderParser.ParseInvoice(dom, _options);
-            items = request.WantsItems ? invoice.Items : [];
+            lines = invoice.Items;
+            items = request.WantsItems ? lines : [];
             payment = invoice.Payment;
             stated = invoice.StatedTotal;
         }
@@ -1014,17 +1035,21 @@ public sealed class AmazonAdapter : IProviderAdapter
 
         // the card's figure first: card and invoice are two independent statements of one number, the only integrity check here.
         // the invoice total as fallback keeps the order and still catches a line the parser missed
-        var total = summary.Total ?? stated
-            ?? throw ConnectorException.ProviderChanged(
-                $"{ProviderId}: order '{summary.Id}' states no total on the list card and its " +
-                "invoice states none either, so there is no figure to report");
+        var total = summary.Total ?? stated;
+        if (total is null)
+        {
+            ctx.Note(
+                $"order '{summary.Id}' states no readable total on its card or its invoice, so it is kept with " +
+                "the sum of its lines as an estimate, or with no total where a line has no price");
+        }
 
+        // worked out from the invoice's lines also when the lines themselves were not asked for
         return ReceiptFactory.Build(
             ctx.SessionId,
             summary.Id,
             MerchantOf(),
             summary.PurchasedAt,
-            total,
+            new ReceiptAmount(ReceiptFactory.Worked(total, lines), _options.Currency),
             payment,
             items) with
         {

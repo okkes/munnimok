@@ -397,18 +397,35 @@ public sealed class AmazonAdapterTests
         Assert.Equal(all.Count - 1, AmazonOrderParser.ParseList(HtmlParser.Parse(page), Options, RetailZones.Dutch).Count);
     }
 
-    [Fact]
-    public void A_total_that_is_stated_and_unreadable_still_stops_everything()
+    /// one card whose total cannot be read is carried like a card that states none: the order's invoice is asked for the figure
+    [Theory]
+    [InlineData("twenty-five ninety-eight")]
+    [InlineData("$&nbsp;25,98")]
+    public void A_card_total_that_cannot_be_read_is_carried_like_a_missing_one(string rendered)
     {
         var page = AmazonFixture.Page("orders-2026-p1").Html
-            .Replace("&euro;&nbsp;25,98", "twenty-five ninety-eight", StringComparison.Ordinal)
-            .Replace("€&nbsp;25,98", "twenty-five ninety-eight", StringComparison.Ordinal);
+            .Replace("€&nbsp;25,98", rendered, StringComparison.Ordinal);
+
+        var rows = AmazonOrderParser.ParseList(HtmlParser.Parse(page), Options, RetailZones.Dutch);
+
+        Assert.Equal(2, rows.Count);
+        Assert.Null(rows[0].Total);
+        Assert.Equal(4_498, rows[1].Total?.Value);
+    }
+
+    [Fact]
+    public void Cards_that_state_totals_with_none_of_them_readable_are_a_changed_list()
+    {
+        var page = AmazonFixture.Page("orders-2026-p1").Html
+            .Replace("€&nbsp;25,98", "twenty-five ninety-eight", StringComparison.Ordinal)
+            .Replace("€&nbsp;44,98", "forty-four ninety-eight", StringComparison.Ordinal);
 
         var error = Assert.Throws<ConnectorException>(
             () => AmazonOrderParser.ParseList(HtmlParser.Parse(page), Options, RetailZones.Dutch));
 
         Assert.Equal(ErrorCode.ProviderChanged, error.Code);
         Assert.Contains("no readable total", error.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("twenty-five", error.Detail, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -467,6 +484,65 @@ public sealed class AmazonAdapterTests
 
         Assert.Equal(2_299, invoice.Items[0].UnitPrice?.Value);
         Assert.Equal(2_199, invoice.Items[1].UnitPrice?.Value);
+    }
+
+    /// Amazon states a price per piece: a line total multiplied from it is ours, and one piece at its price is the shop's own
+    [Fact]
+    public void A_line_total_multiplied_from_the_price_per_piece_is_marked_as_worked_out()
+    {
+        var two = Assert.Single(AmazonOrderParser.ParseInvoice(Dom("invoice-402"), Options).Items);
+
+        Assert.Equal(2m, two.Quantity);
+        Assert.True(two.TotalIsDerived);
+
+        Assert.All(
+            AmazonOrderParser.ParseInvoice(Dom("invoice-two-items"), Options).Items,
+            item => Assert.False(item.TotalIsDerived));
+    }
+
+    [Fact]
+    public void An_item_whose_price_cannot_be_read_is_kept_without_one()
+    {
+        var page = AmazonFixture.Page("invoice-two-items").Html
+            .Replace("€22,99", "$22,99", StringComparison.Ordinal);
+
+        var invoice = AmazonOrderParser.ParseInvoice(HtmlParser.Parse(page), Options);
+
+        Assert.Equal(["Testartikel een", "Testartikel twee"], invoice.Items.Select(i => i.Name));
+
+        Assert.Null(invoice.Items[0].UnitPrice);
+        Assert.Null(invoice.Items[0].Total);
+        Assert.False(invoice.Items[0].TotalIsDerived);
+
+        Assert.Equal(2_199, invoice.Items[1].Total?.Value);
+        Assert.Equal(4_498, invoice.StatedTotal?.Value);
+    }
+
+    [Fact]
+    public void Items_with_no_readable_price_among_them_are_a_changed_invoice()
+    {
+        var page = AmazonFixture.Page("invoice-two-items").Html
+            .Replace("€22,99", "$22,99", StringComparison.Ordinal)
+            .Replace("€21,99", "$21,99", StringComparison.Ordinal);
+
+        var error = Assert.Throws<ConnectorException>(
+            () => AmazonOrderParser.ParseInvoice(HtmlParser.Parse(page), Options));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+        Assert.Contains("no readable price", error.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("22,99", error.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_totals_row_that_cannot_be_read_leaves_the_invoice_without_that_figure()
+    {
+        var page = AmazonFixture.Page("invoice-two-items").Html
+            .Replace("€&nbsp;44,98", "$&nbsp;44,98", StringComparison.Ordinal);
+
+        var invoice = AmazonOrderParser.ParseInvoice(HtmlParser.Parse(page), Options);
+
+        Assert.Null(invoice.StatedTotal);
+        Assert.Equal(2, invoice.Items.Count);
     }
 
     // the recordings were scrubbed to one /dp/ id for every article, so two different products share it here: nothing in
@@ -634,6 +710,109 @@ public sealed class AmazonAdapterTests
         ];
 
         Assert.Equal(expected, pages.Opened);
+    }
+
+    /// neither the card nor the invoice states a readable total: the order is kept, its total worked out from its lines
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_order_whose_total_is_stated_nowhere_is_kept_with_a_total_worked_out_from_its_lines(bool items)
+    {
+        const string invoice = Print + "402-1234567-1234567";
+        var pages = new StubAmazonPages
+        {
+            [Year2026Page1] = "orders-missing-total",
+            [invoice] = "invoice-402",
+        };
+        pages.Edit(invoice, html => html.Replace("€&nbsp;25,98", "$&nbsp;25,98", StringComparison.Ordinal));
+
+        using var ctx = new FakeJobContext { Material = Material() };
+
+        var result = await Adapter().FetchAsync(
+            ctx, Requests.Receipts(Requests.Day(2026, 1, 1), Requests.Day(2026, 12, 31), items: items),
+            pages, wall: null, redirects: null, CancellationToken.None);
+
+        var receipt = Assert.Single(result.Receipts);
+
+        Assert.Equal(2_598, receipt.Total?.Value);
+        Assert.True(receipt.TotalIsDerived);
+        Assert.Null(receipt.Reconciled);
+        Assert.Equal(items ? 1 : 0, receipt.Items.Count);
+
+        Assert.Contains(ctx.Notes, n => n.Contains("states no readable total", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_order_with_no_readable_figure_at_all_is_still_a_receipt()
+    {
+        const string invoice = Print + "402-1234567-1234567";
+        var pages = new StubAmazonPages
+        {
+            [Year2026Page1] = "orders-missing-total",
+            [invoice] = "invoice-402",
+        };
+        pages.Edit(invoice, html => html
+            .Replace("€&nbsp;25,98", "$&nbsp;25,98", StringComparison.Ordinal)
+            .Replace("€12,99", "$12,99", StringComparison.Ordinal));
+
+        using var ctx = new FakeJobContext { Material = Material() };
+
+        var result = await Adapter().FetchAsync(
+            ctx, Requests.Receipts(Requests.Day(2026, 1, 1), Requests.Day(2026, 12, 31)),
+            pages, wall: null, redirects: null, CancellationToken.None);
+
+        var receipt = Assert.Single(result.Receipts);
+
+        Assert.Null(receipt.Total);
+        Assert.False(receipt.TotalIsDerived);
+        Assert.Equal("Testartikel een", Assert.Single(receipt.Items).Name);
+    }
+
+    /// two orders in a row with a total stated nowhere, before any order gave one, is the pages' shape moving:
+    /// the run ends there instead of importing a history of estimates
+    [Fact]
+    public async Task Orders_that_state_no_total_anywhere_from_the_first_one_on_end_the_run_as_a_changed_page()
+    {
+        var blind = Options with
+        {
+            OrderTotalLabels = ["Nergens"],
+            OrderTotalSelectors = [".nergens"],
+            InvoiceTotalRowSelectors = [".nergens"],
+        };
+
+        var pages = OrderPages();
+        using var ctx = new FakeJobContext { Material = Material() };
+
+        var error = await Assert.ThrowsAsync<ConnectorException>(() => Adapter(blind).FetchAsync(
+            ctx, Requests.Receipts(Requests.Day(2026, 1, 1), Requests.Day(2026, 12, 31)),
+            pages, wall: null, redirects: null, CancellationToken.None));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+        Assert.Contains("states no total", error.Detail, StringComparison.Ordinal);
+
+        // the third order's invoice is never asked for
+        Assert.DoesNotContain(Invoice404, pages.Opened);
+    }
+
+    /// one such order after others gave their totals is an odd order, not a changed page
+    [Fact]
+    public async Task One_order_without_a_stated_total_among_orders_that_state_theirs_is_kept()
+    {
+        var pages = OrderPages();
+        pages.Edit(Year2026Page1, html => html.Replace("€&nbsp;44,98", "forty-four ninety-eight", StringComparison.Ordinal));
+        pages.Edit(Invoice403, html => html.Replace("€&nbsp;44,98", "$&nbsp;44,98", StringComparison.Ordinal));
+
+        using var ctx = new FakeJobContext { Material = Material() };
+
+        var result = await Adapter().FetchAsync(
+            ctx, Requests.Receipts(Requests.Day(2026, 1, 1), Requests.Day(2026, 12, 31)),
+            pages, wall: null, redirects: null, CancellationToken.None);
+
+        Assert.Equal(3, result.Receipts.Count);
+
+        var odd = Assert.Single(result.Receipts, r => r.TotalIsDerived);
+        Assert.Equal(OrderTwo, odd.ExternalId);
+        Assert.Equal(4_498, odd.Total?.Value);
     }
 
     // raw is empty on this provider: a scraped page is not a payload (see AmazonInvoiceDocumentTests)
