@@ -64,7 +64,7 @@ internal static class MediaMarktOrders
             if (One(order, options, raw) is { } parsed) read.Add(parsed);
         }
 
-        if (read.Count > 1 && read.TrueForAll(order => order.Total is null))
+        if (ChangedDocument.NoneReadable(read, order => order.Total is not null))
         {
             // several orders and no total among them is the answer's shape moving, not a history of unknown totals
             throw ConnectorException.ProviderChanged(

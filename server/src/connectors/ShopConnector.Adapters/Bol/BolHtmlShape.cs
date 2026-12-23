@@ -47,9 +47,10 @@ internal sealed class BolHtmlShape : IBolOrdersShape
         var orders = new List<BolOrder>(blocks.Count);
         foreach (var block in blocks) orders.Add(ParseOrder(block, options, zone));
 
-        if (orders.TrueForAll(order => order.Total is null))
+        if (ChangedDocument.NoneReadable(orders, order => order.Total is not null))
         {
-            // no order with a total is the page's markup moving, not a history of unknown totals: said as the first order's
+            // several orders and no total among them is the page's markup moving, not a history of unknown totals: said as
+            // the first order's
             _ = Amount(
                 BolHtml.TextOf(blocks[0].Inner, options.OrderTotalSelectors),
                 options.HtmlAmountUnit, options.Currency, $"order[{orders[0].Id}].total", options.OrderTotalSelectors);

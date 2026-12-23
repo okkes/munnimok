@@ -119,9 +119,9 @@ internal static class JumboOrders
             });
         }
 
-        if (items.Count > 0 && items.TrueForAll(item => item.Total is null))
+        if (ChangedDocument.NoneReadable(items, item => item.Total is not null))
         {
-            // no line with a price is the schema moving, not a basket of unknown prices
+            // several lines and no price among them is the schema moving, not a basket of unknown prices
             throw ConnectorException.ProviderChanged(
                 $"{ProviderId}: order '{orderId}' states neither linePriceExDiscount nor linePriceIncDiscount on any line");
         }

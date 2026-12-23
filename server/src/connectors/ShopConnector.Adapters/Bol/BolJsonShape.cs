@@ -61,9 +61,10 @@ internal sealed class BolJsonShape : IBolOrdersShape
                 orders.Add(ParseOrder(row, options, zone));
             }
 
-            if (orders.Count > 0 && orders.TrueForAll(order => order.Total is null))
+            if (ChangedDocument.NoneReadable(orders, order => order.Total is not null))
             {
-                // no order with a total is the wrong unit, format or name configured, not a history of unknown totals
+                // several orders and no total among them is the wrong unit, format or name configured, not a history of
+                // unknown totals
                 throw ConnectorException.ProviderChanged(
                     $"{ProviderId}: no order states a readable total under any of " +
                     $"[{string.Join(", ", options.JsonOrderTotalNames)}]. {ConfigHint}");

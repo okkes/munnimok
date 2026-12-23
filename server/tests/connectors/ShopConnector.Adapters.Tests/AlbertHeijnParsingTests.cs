@@ -255,6 +255,22 @@ public sealed class AlbertHeijnParsingTests
         Assert.Equal(238, items[0].Total?.Value);
     }
 
+    // one product cannot tell an odd amount from a moved schema: the receipt is kept and the run goes on
+    [Fact]
+    public void A_receipt_of_one_product_whose_amount_cannot_be_read_is_kept()
+    {
+        var document = Fixture.Object(DetailFixture);
+        var products = document["data"]!["posReceiptDetails"]!["products"]!.AsArray();
+        while (products.Count > 1) products.RemoveAt(products.Count - 1);
+        products[0]!["amount"]!["amount"] = "2,38";
+
+        using var reparsed = Fixture.Reparse(document);
+        var items = AlbertHeijnReceiptParser.ParseItems(reparsed.RootElement, Options);
+
+        Assert.Equal("AH Melk halfvol 1L", items[0].Name);
+        Assert.Null(items[0].Total);
+    }
+
     [Fact]
     public void A_receipt_on_which_no_product_states_a_price_is_a_shape_change()
     {

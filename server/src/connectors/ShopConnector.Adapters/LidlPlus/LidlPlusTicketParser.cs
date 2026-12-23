@@ -65,9 +65,9 @@ internal static class LidlPlusTicketParser
             });
         }
 
-        if (summaries.Count > 0 && summaries.TrueForAll(summary => summary.Total is null))
+        if (ChangedDocument.NoneReadable(summaries, summary => summary.Total is not null))
         {
-            // no ticket with a total is the schema moving, not a history of unknown totals
+            // several tickets and no total among them is the schema moving, not a history of unknown totals
             throw ConnectorException.ProviderChanged(
                 $"{ProviderId}: ticket.total: no ticket on the page states a readable amount under any of [totalAmount, total, amount]");
         }
@@ -102,9 +102,9 @@ internal static class LidlPlusTicketParser
             });
         }
 
-        if (items.Count > 0 && items.TrueForAll(item => item.Total is null))
+        if (ChangedDocument.NoneReadable(items, item => item.Total is not null))
         {
-            // no line with a price is the schema moving, not a basket of unknown prices
+            // several lines and no price among them is the schema moving, not a basket of unknown prices
             throw ConnectorException.ProviderChanged($"{ProviderId}: no line on the ticket states a readable amount");
         }
 

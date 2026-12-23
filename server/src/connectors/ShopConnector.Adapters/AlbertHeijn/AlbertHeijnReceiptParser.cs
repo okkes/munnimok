@@ -107,9 +107,9 @@ internal static class AlbertHeijnReceiptParser
             });
         }
 
-        if (summaries.Count > 0 && summaries.TrueForAll(summary => summary.Total is null))
+        if (ChangedDocument.NoneReadable(summaries, summary => summary.Total is not null))
         {
-            // no row with a total is the schema moving, not a history of unknown totals
+            // several rows and no total among them is the schema moving, not a history of unknown totals
             throw ConnectorException.ProviderChanged($"{ProviderId}: no posReceipt on the page states a readable totalAmount");
         }
 
@@ -146,9 +146,9 @@ internal static class AlbertHeijnReceiptParser
             });
         }
 
-        if (items.Count > 0 && items.TrueForAll(item => item.Total is null))
+        if (ChangedDocument.NoneReadable(items, item => item.Total is not null))
         {
-            // no product with a price is the schema moving, not a basket of unknown prices
+            // several products and no price among them is the schema moving, not a basket of unknown prices
             throw ConnectorException.ProviderChanged($"{ProviderId}: no product on the receipt states a readable amount");
         }
 
