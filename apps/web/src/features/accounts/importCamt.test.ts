@@ -437,6 +437,90 @@ describe('importCamtStatements', () => {
       expect(await rollbackImportBatch(repo, 's1', batchId)).toBe(3);
       expect(await shownBalanceIn(new DexieBackend(db), 'acct-hand')).toBe(100_000);
     });
+
+    it('of two imports, taking back the newer shows the older one’s balance; taking back the older keeps the newer one’s', async () => {
+      await handKept();
+      await importCamtStatements(repo, new DexieBackend(db), 's1', [stated(300_000)]);
+      await importCamtStatements(repo, new DexieBackend(db), 's1', [julyStatement(320_000)]);
+      expect(await shownBalanceIn(new DexieBackend(db), 'acct-hand')).toBe(320_000);
+      const older = await batchOf('REF-001');
+      const newer = await batchOf('REF-J01');
+
+      expect(await rollbackImportBatch(repo, 's1', older)).toBe(3);
+      expect(await shownBalanceIn(new DexieBackend(db), 'acct-hand')).toBe(320_000);
+      expect(await rollbackImportBatch(repo, 's1', newer)).toBe(1);
+      expect(await shownBalanceIn(new DexieBackend(db), 'acct-hand')).toBe(100_000);
+    });
+
+    it('taking back the newer of two imports leaves the older one’s balance', async () => {
+      await handKept();
+      await importCamtStatements(repo, new DexieBackend(db), 's1', [stated(300_000)]);
+      await importCamtStatements(repo, new DexieBackend(db), 's1', [julyStatement(320_000)]);
+      await rollbackImportBatch(repo, 's1', await batchOf('REF-J01'));
+      expect(await shownBalanceIn(new DexieBackend(db), 'acct-hand')).toBe(300_000);
+    });
+  });
+
+  // a later statement of the same account: one new row in July, its closing balance on the last day
+  const julyStatement = (closingBalanceCents: number) =>
+    statement({
+      closingBalanceCents,
+      balanceAsOf: '2026-07-31',
+      entries: [{ amountCents: -2_500, currency: 'EUR', date: '2026-07-20', counterpartyName: 'Shop', description: 'SHOP', ref: 'REF-J01' }],
+    });
+  const juneStatement = (closingBalanceCents: number) => statement({ closingBalanceCents, balanceAsOf: '2026-07-05' });
+  const batchOf = async (ref: string) => (await db.transactions.toArray()).find((row) => row.importRef === ref)!.importBatchId!;
+  const feeds = () => ({ register: async (accountRef: string) => feedSpaceId(accountRef), attach: async () => undefined });
+
+  describe('taking an import back: the balance agrees with what is left', () => {
+    it('an account the import made keeps standing, empty and at zero, for the person to delete or fill', async () => {
+      const result = await importCamtStatements(repo, new DexieBackend(db), 's1', [juneStatement(123_456)], feeds());
+      const id = result.accounts[0].accountId;
+      expect(await db.accounts.get(id)).toMatchObject({ balanceCents: 123_456, balanceAsOf: '2026-07-05' });
+      await rollbackImportBatch(repo, 's1', await batchOf('REF-001'));
+      const account = await db.accounts.get(id);
+      expect(account).toMatchObject({ deleted: 0, balanceCents: 0 });
+      expect(account?.balanceAsOf ?? null).toBeNull();
+    });
+
+    it('of two imports, the newer taken back shows the older one’s closing balance and day; the older taken back keeps the newer one’s', async () => {
+      const result = await importCamtStatements(repo, new DexieBackend(db), 's1', [juneStatement(100_000)], feeds());
+      await importCamtStatements(repo, new DexieBackend(db), 's1', [julyStatement(97_500)], feeds());
+      const id = result.accounts[0].accountId;
+      expect(await db.accounts.get(id)).toMatchObject({ balanceCents: 97_500, balanceAsOf: '2026-07-31' });
+
+      await rollbackImportBatch(repo, 's1', await batchOf('REF-001'));
+      expect(await db.accounts.get(id)).toMatchObject({ balanceCents: 97_500, balanceAsOf: '2026-07-31' });
+      await rollbackImportBatch(repo, 's1', await batchOf('REF-J01'));
+      expect(await db.accounts.get(id)).toMatchObject({ balanceCents: 0 });
+    });
+
+    it('the newer of two imports taken back: the older one’s balance and day come back', async () => {
+      const result = await importCamtStatements(repo, new DexieBackend(db), 's1', [juneStatement(100_000)], feeds());
+      await importCamtStatements(repo, new DexieBackend(db), 's1', [julyStatement(97_500)], feeds());
+      await rollbackImportBatch(repo, 's1', await batchOf('REF-J01'));
+      expect(await db.accounts.get(result.accounts[0].accountId)).toMatchObject({ balanceCents: 100_000, balanceAsOf: '2026-07-05' });
+    });
+
+    it('an account a statement fed before the import gets back the balance it had', async () => {
+      await repo.upsert('account', 's1', 'acct-file', {
+        name: 'From files', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 50_000, balanceAsOf: '2026-05-31', iban: statement().iban,
+      });
+      await importCamtStatements(repo, new DexieBackend(db), 's1', [juneStatement(100_000)]);
+      expect(await db.accounts.get('acct-file')).toMatchObject({ balanceCents: 100_000, balanceAsOf: '2026-07-05' });
+      await rollbackImportBatch(repo, 's1', await batchOf('REF-001'));
+      expect(await db.accounts.get('acct-file')).toMatchObject({ balanceCents: 50_000, balanceAsOf: '2026-05-31' });
+    });
+
+    it('a balance written after the import (a newer file, the bank, a person) is left as it is', async () => {
+      await repo.upsert('account', 's1', 'acct-file', {
+        name: 'From files', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 50_000, balanceAsOf: '2026-05-31', iban: statement().iban,
+      });
+      await importCamtStatements(repo, new DexieBackend(db), 's1', [juneStatement(100_000)]);
+      await repo.upsert('account', 's1', 'acct-file', { balanceCents: 77_700, balanceAsOf: '2026-08-01' });
+      await rollbackImportBatch(repo, 's1', await batchOf('REF-001'));
+      expect(await db.accounts.get('acct-file')).toMatchObject({ balanceCents: 77_700, balanceAsOf: '2026-08-01' });
+    });
   });
 
   // #311: the import and a bank link stay two separate accounts, the import is never consumed
@@ -577,6 +661,15 @@ describe('a file for an account a bank connection feeds (#238)', () => {
     expect(fileRows.map((tx) => [tx.importRef, tx.accountId, !!tx.importBatchId])).toEqual([['REF-003', BANK, true]]);
     expect(await db.accounts.get(BANK)).toMatchObject({ source: 'connector', balanceCents: 500, balanceAsOf: '2026-07-06', fileChoice: 'older' });
     expect(await db.accounts.get(importAccountId(IBAN))).toBeUndefined();
+  });
+
+  it('a file taken back from beside the bank’s feed leaves the bank’s balance and day alone', async () => {
+    await importCamtStatements(repo, store, 's1', [statement({ iban: IBAN, closingBalanceCents: 99_999, balanceAsOf: '2026-07-05' })], gateway(), undefined, [
+      { choice: 'older', bankAccountId: BANK, cutOver: '2026-06-25' },
+    ]);
+    const batch = (await db.transactions.toArray()).find((tx) => tx.importRef === 'REF-003')!.importBatchId!;
+    expect(await rollbackImportBatch(repo, 's1', batch)).toBe(1);
+    expect(await db.accounts.get(BANK)).toMatchObject({ balanceCents: 500, balanceAsOf: '2026-07-06' });
   });
 
   it('a server that names another feed than the bank’s has the last word: the file lands in that feed as before', async () => {

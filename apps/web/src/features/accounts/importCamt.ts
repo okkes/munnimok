@@ -25,9 +25,11 @@ import { DEFAULT_HISTORY_MONTHS, isoMonthsAgo } from '@/features/spaces/spaceDef
 import type { FileChoice, ImportSteer } from '@/domain/importRoute';
 import type { Repo } from '@/db/repo';
 import type { StorageBackend } from '@/db/backend';
-import type { AccountRow, AccountType } from '@/db/types';
+import type { AccountRow, AccountType, TransactionRow } from '@/db/types';
 import { manualBalanceAt, manualBalanceCents, newestCorrectionDay } from '@/domain/manualBalance';
 import { manualBalanceDate } from './accountTypes';
+import { balanceAfterRollback, correctionToKeep, rememberImportBalance } from './importBalances';
+import type { StatedBalance } from './importBalances';
 import { getCurrentLang } from '@/i18n';
 import { en } from '@/i18n/en';
 import { nl } from '@/i18n/nl';
@@ -120,14 +122,34 @@ async function settleStatedBalance(
   return { fromCents, toCents: fromCents + delta };
 }
 
+const statedOf = (stmt: ParsedStatement, balanceCents: number): StatedBalance => ({
+  balanceCents,
+  ...(stmt.balanceAsOf ? { balanceAsOf: stmt.balanceAsOf } : {}),
+});
+
+/** a statement account takes the file's closing balance; the import remembers what it replaced */
+async function takeStatedBalance(
+  repo: Repo,
+  account: Pick<AccountRow, 'id' | 'spaceId' | 'balanceCents' | 'balanceAsOf'>,
+  stmt: ParsedStatement,
+  batchId: string,
+): Promise<void> {
+  const wrote = statedOf(stmt, stmt.closingBalanceCents!);
+  await repo.upsert('account', account.spaceId, account.id, wrote);
+  const before = { balanceCents: account.balanceCents, ...(account.balanceAsOf ? { balanceAsOf: account.balanceAsOf } : {}) };
+  await rememberImportBalance(repo.store, batchId, { accountId: account.id, before, wrote });
+}
+
 async function createStatementAccount(
   repo: Repo,
   spaceId: string,
   accountId: string,
   stmt: ParsedStatement,
   iban: string,
+  batchId: string,
   keptApart = false,
 ): Promise<void> {
+  await rememberImportBalance(repo.store, batchId, { accountId, wrote: statedOf(stmt, stmt.closingBalanceCents ?? 0) });
   await repo.upsert('account', spaceId, accountId, {
     name: stmt.accountName ?? `Bank · ${iban.slice(-4)}`,
     // ING CSVs know their account kind; CAMT statements default to checking
@@ -316,13 +338,16 @@ async function stampCoverage(
 
 /** the statement's account where everything stays in one space: made when none carries its IBAN; one a statement
  *  fills takes the newer closing balance, a hand-kept one holds no stored total to take it */
-async function keepMergedAccount(repo: Repo, spaceId: string, accountId: string, match: AccountRow | undefined, stmt: ParsedStatement): Promise<void> {
-  if (!match) await createStatementAccount(repo, spaceId, accountId, stmt, normalizeIban(stmt.iban));
-  else if (!keptByHand(match) && statementBalanceWins(match, stmt))
-    await repo.upsert('account', spaceId, accountId, {
-      balanceCents: stmt.closingBalanceCents!,
-      ...(stmt.balanceAsOf ? { balanceAsOf: stmt.balanceAsOf } : {}),
-    });
+async function keepMergedAccount(
+  repo: Repo,
+  spaceId: string,
+  accountId: string,
+  match: AccountRow | undefined,
+  stmt: ParsedStatement,
+  batchId: string,
+): Promise<void> {
+  if (!match) await createStatementAccount(repo, spaceId, accountId, stmt, normalizeIban(stmt.iban), batchId);
+  else if (!keptByHand(match) && statementBalanceWins(match, stmt)) await takeStatedBalance(repo, match, stmt, batchId);
   await stampCoverage(repo, spaceId, accountId, match, stmt);
 }
 
@@ -349,10 +374,10 @@ async function importMerged(
     const iban = normalizeIban(stmt.iban);
     const match = byIban.get(iban);
     const accountId = match?.id ?? uuidv5(`acct:${iban}`, IMPORT_NS);
-    await keepMergedAccount(repo, spaceId, accountId, match, stmt);
+    const batchId = crypto.randomUUID();
+    await keepMergedAccount(repo, spaceId, accountId, match, stmt, batchId);
 
     let txCount = 0;
-    const batchId = crypto.randomUUID();
     for (const entry of stmt.entries) {
       if (await importEntry({ repo, store, spaceId, accountId, iban, memory, keywordRules, counterCandidates, batchId, importedBy }, entry)) {
         imported++;
@@ -427,19 +452,16 @@ async function keepFeedAccount(
   repo: Repo,
   feedId: string,
   accountId: string,
-  account: { spaceId: string; balanceAsOf?: string; dataThroughDate?: string; keptApart?: 0 | 1 } | undefined,
+  account: AccountRow | undefined,
   stmt: ParsedStatement,
   iban: string,
   keptApart: boolean,
+  batchId: string,
 ): Promise<void> {
-  if (account?.spaceId !== feedId) await createStatementAccount(repo, feedId, accountId, stmt, iban, keptApart);
+  if (account?.spaceId !== feedId) await createStatementAccount(repo, feedId, accountId, stmt, iban, batchId, keptApart);
   else {
     if (keptApart && account.keptApart !== 1) await repo.upsert('account', feedId, accountId, { keptApart: 1 });
-    if (statementBalanceWins(account, stmt))
-      await repo.upsert('account', feedId, accountId, {
-        balanceCents: stmt.closingBalanceCents!,
-        ...(stmt.balanceAsOf ? { balanceAsOf: stmt.balanceAsOf } : {}),
-      });
+    if (statementBalanceWins(account, stmt)) await takeStatedBalance(repo, account, stmt, batchId);
   }
   // coverage only moves forward, so a just-recreated row is safe here
   await stampCoverage(repo, feedId, accountId, account, stmt);
@@ -476,9 +498,9 @@ interface EntryTarget {
   forkFeedId?: string;
 }
 
-async function importEntries(run: FeedRun, target: EntryTarget, entries: ParsedStatement['entries']): Promise<number> {
+async function importEntries(run: FeedRun, target: EntryTarget, entries: ParsedStatement['entries'], batchId: string): Promise<number> {
   const { repo, store, spaceId, memory, keywordRules, counterCandidates, importedBy, tally } = run;
-  const ctx = { repo, store, spaceId, memory, keywordRules, counterCandidates, importedBy, ...target, batchId: crypto.randomUUID() };
+  const ctx = { repo, store, spaceId, memory, keywordRules, counterCandidates, importedBy, ...target, batchId };
   let txCount = 0;
   for (const entry of entries) {
     if (await importFeedEntry(ctx, target.feedId, entry)) {
@@ -508,10 +530,11 @@ async function importStatement(run: FeedRun, stmt: ParsedStatement, feedId: stri
   const forkFeedId = accountId === forkAccountId(iban, feedId) ? feedId : undefined;
   const keptApart = apart !== undefined;
   const account = await store.get('account', accountId);
-  await keepFeedAccount(repo, feedId, accountId, account, stmt, iban, keptApart);
+  const batchId = crypto.randomUUID();
+  await keepFeedAccount(repo, feedId, accountId, account, stmt, iban, keptApart, batchId);
   if (apart?.bankAccountId) await rememberChoice(run, feedId, apart.bankAccountId, 'apart');
 
-  const txCount = await importEntries(run, { feedId, accountId, iban, forkFeedId }, stmt.entries);
+  const txCount = await importEntries(run, { feedId, accountId, iban, forkFeedId }, stmt.entries, batchId);
   const attachment = await refreshExistingAttachment(repo, store, feeds, spaceId, feedId, accountId, iban);
   return {
     iban: stmt.iban,
@@ -529,7 +552,7 @@ async function importStatement(run: FeedRun, stmt: ParsedStatement, feedId: stri
 async function importOlderHistory(run: FeedRun, stmt: ParsedStatement, bank: AccountRow, cutOver: string): Promise<ImportPlanAccount> {
   const older = stmt.entries.filter((entry) => entry.date < cutOver);
   const left = stmt.entries.length - older.length;
-  const txCount = await importEntries(run, { feedId: bank.spaceId, accountId: bank.id, iban: normalizeIban(stmt.iban) }, older);
+  const txCount = await importEntries(run, { feedId: bank.spaceId, accountId: bank.id, iban: normalizeIban(stmt.iban) }, older, crypto.randomUUID());
   run.tally.left += left;
   run.onProgress?.(run.tally.imported + run.tally.skipped + run.tally.left);
   await rememberChoice(run, bank.spaceId, bank.id, 'older');
@@ -613,16 +636,54 @@ async function importFeedEntry(
 /** an import taken back as one set: the rows its batch created go, and a refund that named one of them is none any
  *  more. Rows an upload merely met again keep their first batch id, so they stay */
 export async function rollbackImportBatch(repo: Repo, spaceId: string, batchId: string): Promise<number> {
+  // read before the set: what an import replaced is kept on the device, outside the rows the set writes
+  const balances = await statedAfterRollback(repo.store, batchId);
   return repo.atomic(async (tx) => {
-    let removed = 0;
-    for (const row of await tx.store.allRows('transaction')) {
+    const rows = await tx.store.allRows('transaction');
+    const corrections = await correctionsAfterRollback(tx.store, rows, batchId);
+    let count = 0;
+    for (const row of rows) {
       if (row.deleted !== 0 || row.importBatchId !== batchId) continue;
       await tx.remove('transaction', row.spaceId, row.id);
       // the correction a statement brought is no row of the file
-      if (row.adjustment !== 1) removed += 1;
+      if (row.adjustment !== 1) count += 1;
+    }
+    for (const { row, amountCents } of corrections) await tx.upsert('transaction', row.spaceId, row.id, { amountCents });
+    for (const { account, stated } of balances) {
+      await tx.upsert('account', account.spaceId, account.id, { balanceCents: stated.balanceCents, balanceAsOf: stated.balanceAsOf ?? (null as never) });
     }
     // #617: settled with the removal, so neither side waits for the next start
     await settleSpaceReimbursements(tx.store, tx, spaceId).catch(() => undefined);
-    return removed;
+    return count;
   });
+}
+
+const accountsOfBatch = (rows: readonly TransactionRow[], batchId: string): string[] => [
+  ...new Set(rows.filter((row) => row.deleted === 0 && row.importBatchId === batchId).map((row) => row.accountId)),
+];
+
+/** each statement account the batch's balance stands on, and the balance it shows without the batch */
+async function statedAfterRollback(store: StorageBackend, batchId: string): Promise<{ account: AccountRow; stated: StatedBalance }[]> {
+  const rows = await store.allRows('transaction');
+  const out: { account: AccountRow; stated: StatedBalance }[] = [];
+  for (const accountId of accountsOfBatch(rows, batchId)) {
+    const account = await store.get('account', accountId);
+    if (account?.deleted !== 0) continue;
+    const live = new Set(rows.filter((row) => row.deleted === 0 && row.accountId === accountId && row.importBatchId).map((row) => row.importBatchId!));
+    const stated = await balanceAfterRollback(store, account, batchId, live);
+    if (stated) out.push({ account, stated });
+  }
+  return out;
+}
+
+/** a hand-kept account keeps the balance its newest remaining statement stated on its day */
+async function correctionsAfterRollback(store: StorageBackend, rows: readonly TransactionRow[], batchId: string) {
+  const out: { row: TransactionRow; amountCents: number }[] = [];
+  for (const accountId of accountsOfBatch(rows, batchId)) {
+    const account = await store.get('account', accountId);
+    if (!keptByHand(account) || account.deleted !== 0) continue;
+    const keep = correctionToKeep(account, rows, batchId);
+    if (keep) out.push(keep);
+  }
+  return out;
 }
