@@ -97,6 +97,36 @@ public sealed class LidlPlusAdapterTests
     }
 
     [Fact]
+    public async Task A_ticket_with_no_readable_total_in_list_or_detail_is_kept_with_the_sum_of_its_lines_and_noted()
+    {
+        var handler = new StubHttpHandler((request, attempt) =>
+        {
+            if (request.Path.StartsWith("/api/v3/", StringComparison.Ordinal))
+            {
+                return Stub.Json(Adapters.Fixtures.FixtureCatalog.Read("lidl/ticket-detail.json")
+                    .Replace("\"totalAmount\": 3.76", "\"totalAmount\": \"3.7.6\"", StringComparison.Ordinal));
+            }
+
+            return request.Query.Contains("pageNumber=1", StringComparison.Ordinal)
+                ? Stub.Json(Adapters.Fixtures.FixtureCatalog.Read("lidl/tickets-page-1.json")
+                    .Replace("\"14,27\"", "\"14,2,7\"", StringComparison.Ordinal))
+                : Route(request, attempt);
+        });
+        using var ctx = Context(handler);
+
+        var result = await Adapter().FetchAsync(
+            ctx, Requests.Receipts(since: Requests.Day(2026, 7, 10)), CancellationToken.None);
+
+        var receipt = Assert.Single(result.Receipts);
+        Assert.Equal(3, receipt.Items.Count);
+
+        // our own sum of the lines net of their discounts: an estimate, which can never be checked against itself
+        Assert.Equal(376, receipt.Total?.Value);
+        Assert.True(receipt.TotalIsDerived);
+        Assert.Contains(ctx.Notes, note => note.Contains("lidl-2026-07-18-8801", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Every_ticket_call_carries_the_app_headers_the_api_routes_on()
     {
         var handler = new StubHttpHandler(Route);

@@ -170,6 +170,7 @@ public sealed class LidlPlusAdapter : IProviderAdapter
         IReadOnlyList<ReceiptItem> items = [];
         var payment = ReceiptFactory.Payment();
         var total = summary.Total;
+        var currency = summary.Currency;
         var storeName = summary.StoreName;
         var purchasedAt = summary.PurchasedAt;
         string? raw = null;
@@ -190,10 +191,10 @@ public sealed class LidlPlusAdapter : IProviderAdapter
 
                 // a till receipt has no delivery charge; the recorded ticket's couponsUsed is an empty list whose entries nobody
                 // has seen, so a coupon is read only as the printed line under its article, and the stated total checks the rest
-                items = LidlPrintedReceipt.Items(printed, _options, total.Currency);
+                items = LidlPrintedReceipt.Items(printed, _options, currency);
                 payment = LidlPrintedReceipt.Payment(printed, _options);
 
-                total = MoneyReader.IfReadable(root, _options.AmountUnit, _options.AmountFormat, total.Currency,
+                total = MoneyReader.IfReadable(root, _options.AmountUnit, _options.AmountFormat, currency,
                     "ticket.detail.total", "totalAmount", "total") ?? total;
 
                 storeName = StoreName(root) ?? storeName;
@@ -207,12 +208,18 @@ public sealed class LidlPlusAdapter : IProviderAdapter
             }
         }
 
+        if (total is null)
+        {
+            // the purchase is still proved by its id and its moment: kept, its total worked out from the lines or missing
+            ctx.Note($"lidl: ticket '{summary.Id}' states no readable total");
+        }
+
         return (ReceiptFactory.Build(
             ctx.SessionId,
             summary.Id,
             LidlPlusTicketParser.Merchant(storeName),
             purchasedAt,
-            total,
+            new ReceiptAmount(ReceiptFactory.Worked(total, items), currency),
             payment,
             items), raw);
     }

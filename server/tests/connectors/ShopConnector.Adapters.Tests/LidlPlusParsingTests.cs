@@ -31,9 +31,9 @@ public sealed class LidlPlusParsingTests
 
         Assert.Equal(2, tickets.Count);
         Assert.Equal("lidl-2026-07-18-8801", tickets[0].Id);
-        Assert.Equal(1427, tickets[0].Total.Value);
-        Assert.Equal("EUR", tickets[0].Total.Currency);
-        Assert.Equal(845, tickets[1].Total.Value);
+        Assert.Equal(1427, tickets[0].Total?.Value);
+        Assert.Equal("EUR", tickets[0].Total?.Currency);
+        Assert.Equal(845, tickets[1].Total?.Value);
         Assert.Equal("Lidl Utrecht Kanaleneiland", tickets[0].StoreName);
     }
 
@@ -44,9 +44,9 @@ public sealed class LidlPlusParsingTests
         using var document = System.Text.Json.JsonDocument.Parse(
             Adapters.Fixtures.FixtureCatalog.Read(ListFixture).Replace("\"14,27\"", "\"1.250\"", StringComparison.Ordinal));
 
-        Assert.Equal(125_000, LidlPlusTicketParser.ParseList(document.RootElement, Options, Dutch)[0].Total.Value);
-        Assert.Throws<ConnectorException>(
-            () => LidlPlusTicketParser.ParseList(document.RootElement, Options with { AmountFormat = MoneyFormat.Unstated }, Dutch));
+        Assert.Equal(125_000, LidlPlusTicketParser.ParseList(document.RootElement, Options, Dutch)[0].Total?.Value);
+        Assert.Null(
+            LidlPlusTicketParser.ParseList(document.RootElement, Options with { AmountFormat = MoneyFormat.Unstated }, Dutch)[0].Total);
     }
 
     // a ticket states its own currency: a yen has no decimals and a dinar three, as text and as a number alike
@@ -78,6 +78,67 @@ public sealed class LidlPlusParsingTests
 
         Assert.Null(item.UnitPrice);
         Assert.Equal(249, item.Total?.Value);
+    }
+
+    // the name still says what was bought: the line stays, its price missing, never a zero and never a dropped line
+    [Fact]
+    public void A_ticket_line_without_a_readable_amount_is_kept_with_its_price_missing()
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(
+            """{"itemsLine":[{"name":"Test bread","quantity":1,"originalAmount":"2.4.9"},{"name":"Test rolls"},{"name":"Test milk","originalAmount":"1,15"}]}""");
+
+        var items = LidlPlusTicketParser.ParseItems(document.RootElement, Options);
+
+        Assert.Equal(["Test bread", "Test rolls", "Test milk"], items.Select(item => item.Name));
+        Assert.Null(items[0].Total);
+        Assert.Null(items[1].Total);
+        Assert.Equal(115, items[2].Total?.Value);
+    }
+
+    [Fact]
+    public void A_ticket_on_which_no_line_states_a_price_is_a_shape_change()
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(
+            """{"itemsLine":[{"name":"Test bread","quantity":1},{"name":"Test milk","price":"1,15"}]}""");
+
+        var error = Assert.Throws<ConnectorException>(() => LidlPlusTicketParser.ParseItems(document.RootElement, Options));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+    }
+
+    // a sum of the discounts that could be read is a discount nobody stated: the line then says none, and the receipt
+    // cannot claim to add up
+    [Theory]
+    [InlineData("0,50", -60)]
+    [InlineData("0.5.0", null)]
+    public void A_line_discount_that_cannot_be_read_leaves_the_line_without_one(string second, int? expected)
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(
+            $$"""{"itemsLine":[{"name":"Test milk","originalAmount":"1,15","discounts":[{"amount":"0,10"},{"amount":"{{second}}"}]}]}""");
+
+        var item = Assert.Single(LidlPlusTicketParser.ParseItems(document.RootElement, Options));
+
+        Assert.Equal(115, item.Total?.Value);
+        Assert.Equal(expected, (int?)item.Discount?.Amount.Value);
+    }
+
+    [Fact]
+    public void A_printed_article_without_an_amount_is_kept_with_its_price_missing()
+    {
+        const string bare =
+            """id="purchase_list_line_2" class="article" data-art-id="0009999" data-art-description="Druiven" data-art-quantity="1" data-tax-type="B" """;
+        const string priced =
+            """id="purchase_list_line_3" class="article" data-art-id="0002222" data-art-description="Halfvolle melk" data-unit-price="1,15" data-tax-type="B" """;
+        var printed =
+            $"<span {bare}>Druiven</span><span {bare}>   </span>\r\n" +
+            $"<span {priced}>Halfvolle melk</span><span {priced}>   </span><span {priced}>1,15</span>";
+
+        var items = LidlPrintedReceipt.Items(printed, Options, "EUR");
+
+        Assert.Equal(["Druiven", "Halfvolle melk"], items.Select(item => item.Name));
+        Assert.Null(items[0].Total);
+        Assert.Equal("0009999", items[0].ProductId);
+        Assert.Equal(115, items[1].Total?.Value);
     }
 
     [Fact]
@@ -275,7 +336,7 @@ public sealed class LidlPlusParsingTests
         using var document = Fixture.Reparse(root);
 
         var tickets = LidlPlusTicketParser.ParseList(document.RootElement, Options, Dutch);
-        Assert.Equal(1427, tickets[0].Total.Value);
+        Assert.Equal(1427, tickets[0].Total?.Value);
     }
 
     [Fact]
@@ -293,25 +354,31 @@ public sealed class LidlPlusParsingTests
         Assert.Contains("ticket.date", error.Detail, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void A_missing_total_raises_provider_changed()
+    // the purchase is still proved by its id and its moment: one ticket's total that cannot be read never ends the history
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_ticket_without_a_readable_total_is_kept_without_one(bool stated)
     {
         var root = Fixture.Object(ListFixture);
-        root["tickets"]![0]!.AsObject().Remove("totalAmount");
+        if (stated) root["tickets"]![0]!.AsObject()["totalAmount"] = "14,2,7";
+        else root["tickets"]![0]!.AsObject().Remove("totalAmount");
 
         using var document = Fixture.Reparse(root);
+        var tickets = LidlPlusTicketParser.ParseList(document.RootElement, Options, Dutch);
 
-        var error = Assert.Throws<ConnectorException>(
-            () => LidlPlusTicketParser.ParseList(document.RootElement, Options, Dutch));
-
-        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+        Assert.Equal(2, tickets.Count);
+        Assert.Null(tickets[0].Total);
+        Assert.Equal("EUR", tickets[0].Currency);
+        Assert.Equal(845, tickets[1].Total?.Value);
     }
 
+    // every ticket without a total is the schema moving, not a history of unknown totals
     [Fact]
-    public void Malformed_money_raises_provider_changed()
+    public void A_page_on_which_no_ticket_states_a_total_is_a_shape_change()
     {
         var root = Fixture.Object(ListFixture);
-        root["tickets"]![0]!.AsObject()["totalAmount"] = "14,2,7";
+        foreach (var ticket in root["tickets"]!.AsArray()) ticket!.AsObject()["totalAmount"] = "14,2,7";
 
         using var document = Fixture.Reparse(root);
 

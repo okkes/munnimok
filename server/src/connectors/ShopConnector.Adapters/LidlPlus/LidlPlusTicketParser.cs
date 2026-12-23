@@ -11,7 +11,11 @@ internal sealed record LidlTicketSummary
 
     public required DateTimeOffset PurchasedAt { get; init; }
 
-    public required Money Total { get; init; }
+    /// null when this ticket's could not be read: the purchase is kept without one
+    public required Money? Total { get; init; }
+
+    /// the ticket's own, which its total cannot name once that is missing
+    public required string Currency { get; init; }
 
     public string? StoreName { get; init; }
 }
@@ -54,10 +58,18 @@ internal static class LidlPlusTicketParser
             {
                 Id = id,
                 PurchasedAt = ReceiptTime.Parse(moment, zone, ProviderId, "ticket.date"),
-                Total = MoneyReader.Require(row, options.AmountUnit, options.AmountFormat, currency,
+                Total = MoneyReader.IfReadable(row, options.AmountUnit, options.AmountFormat, currency,
                     "ticket.total", "totalAmount", "total", "amount"),
+                Currency = currency,
                 StoreName = JsonAccess.StrOf(row, "storeName", "store", "storeCode"),
             });
+        }
+
+        if (summaries.Count > 0 && summaries.TrueForAll(summary => summary.Total is null))
+        {
+            // no ticket with a total is the schema moving, not a history of unknown totals
+            throw ConnectorException.ProviderChanged(
+                $"{ProviderId}: ticket.total: no ticket on the page states a readable amount under any of [totalAmount, total, amount]");
         }
 
         return summaries;
@@ -75,9 +87,9 @@ internal static class LidlPlusTicketParser
             var name = JsonAccess.StrOf(line, "name", "description", "productName");
             if (string.IsNullOrWhiteSpace(name)) continue;
 
-            var total = MoneyReader.Optional(line, options.AmountUnit, options.AmountFormat, currency,
+            // an amount that cannot be read leaves the line's price missing, never a zero and never a dropped line
+            var total = MoneyReader.IfReadable(line, options.AmountUnit, options.AmountFormat, currency,
                 $"item[{name}].total", "extendedAmount", "originalAmount", "totalAmount", "amount");
-            if (total is not { } amount) continue;
 
             items.Add(new ReceiptItem
             {
@@ -85,9 +97,15 @@ internal static class LidlPlusTicketParser
                 Quantity = JsonAccess.Quantity(line, "quantity", "units", "amountOfProducts"),
                 UnitPrice = MoneyReader.IfReadable(line, options.AmountUnit, options.AmountFormat, currency,
                     $"item[{name}].unitPrice", "currentUnitPrice", "unitPrice", "pricePerUnit"),
-                Total = amount,
+                Total = total,
                 Discount = ParseDiscount(line, options, currency, name),
             });
+        }
+
+        if (items.Count > 0 && items.TrueForAll(item => item.Total is null))
+        {
+            // no line with a price is the schema moving, not a basket of unknown prices
+            throw ConnectorException.ProviderChanged($"{ProviderId}: no line on the ticket states a readable amount");
         }
 
         return items;
@@ -131,9 +149,14 @@ internal static class LidlPlusTicketParser
 
         foreach (var discount in discounts)
         {
-            var amount = MoneyReader.Optional(discount, options.AmountUnit, options.AmountFormat, currency,
+            var amount = MoneyReader.IfReadable(discount, options.AmountUnit, options.AmountFormat, currency,
                 $"item[{itemName}].discount", "amount", "discountAmount", "value");
-            if (amount is not { } value) continue;
+            if (amount is not { } value)
+            {
+                // an amount that is there and cannot be read: a sum of the others would be a discount nobody stated
+                if (JsonAccess.TryProp(discount, out _, "amount", "discountAmount", "value")) return null;
+                continue;
+            }
 
             total += DiscountSign.Negative(value);
             label ??= JsonAccess.StrOf(discount, "description", "label", "name");

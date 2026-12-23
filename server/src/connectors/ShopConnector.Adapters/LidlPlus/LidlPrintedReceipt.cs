@@ -78,15 +78,14 @@ internal static partial class LidlPrintedReceipt
                 continue;
             }
 
-            if (Total(line.Text) is not { } total) continue;
-
             article = line.ArticleId;
             items.Add(new ReceiptItem
             {
                 Name = line.Description ?? "?",
                 Quantity = Decimal(line.Quantity) ?? 1m,
                 UnitPrice = Money(line.UnitPrice, options, currency),
-                Total = new Money(Minor(total, options, currency), currency),
+                // an article line the till printed without an amount keeps its name, its price missing
+                Total = Total(line.Text) is { } total ? new Money(Minor(total, options, currency), currency) : null,
                 // the article's id, which its continuation line repeats under a line id of its own
                 ProductId = ProductIds.Shape(line.ArticleId),
             });
