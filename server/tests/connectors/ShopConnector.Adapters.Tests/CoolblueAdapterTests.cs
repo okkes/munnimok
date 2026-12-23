@@ -680,12 +680,64 @@ public sealed class CoolblueAdapterTests
 
         var result = await Adapter().FetchAsync(ctx, Receipts(), CancellationToken.None);
 
-        Assert.Equal(["80000001", "80000003"], result.Receipts.Select(r => r.ExternalId));
+        // the list still proves the purchase: the order is in the pass without a total or lines, and the pass is partial
+        Assert.Equal(["80000001", "80000002", "80000003"], result.Receipts.Select(r => r.ExternalId));
+        var unpriced = result.Receipts[1];
+        Assert.Null(unpriced.Total);
+        Assert.Equal("EUR", unpriced.Currency);
+        Assert.Empty(unpriced.Items);
         Assert.False(result.Complete);
 
         Assert.Contains(ctx.Notes, n =>
             n.Contains("80000002", StringComparison.Ordinal)
             && n.Contains("Ordernummer", StringComparison.Ordinal));
+    }
+
+    // one order's own page without a total is an odd page: the order is kept with its lines, its total missing
+    [Fact]
+    public async Task An_order_whose_page_states_no_total_is_kept_without_one()
+    {
+        var handler = new StubHttpHandler((request, _) => request.Path switch
+        {
+            "/mijn-coolblue-account/orderoverzicht" => Stub.Page(Overview),
+            "/mijn-coolblue-account/orderoverzicht/80000002" => Stub.Page(
+                DetailsFor("80000002").Replace("Totaalbedrag", "Bedrag", StringComparison.Ordinal)),
+            var p when p.Contains("orderoverzicht/", StringComparison.Ordinal) => Stub.Page(DetailsFor(Order(p))),
+            _ => Stub.Page(Empty),
+        });
+
+        using var ctx = Fetching(handler);
+
+        var result = await Adapter().FetchAsync(ctx, Receipts(items: true), CancellationToken.None);
+
+        Assert.Equal(["80000001", "80000002", "80000003"], result.Receipts.Select(r => r.ExternalId));
+        Assert.Null(result.Receipts[1].Total);
+        Assert.NotEmpty(result.Receipts[1].Items);
+        Assert.DoesNotContain(result.Receipts[1].Items, item => item.Kind == ReceiptLineKind.Unattributed);
+        Assert.Equal(46_300L, result.Receipts[0].Total?.Value);
+        Assert.True(result.Complete);
+        Assert.Contains(ctx.Notes, n => n.Contains("80000002", StringComparison.Ordinal));
+    }
+
+    // the label moved: every remaining page would answer alike, so the second one in a row ends the run
+    [Fact]
+    public async Task Order_pages_that_state_no_total_one_after_another_are_a_shape_change()
+    {
+        var handler = new StubHttpHandler((request, _) => request.Path switch
+        {
+            "/mijn-coolblue-account/orderoverzicht" => Stub.Page(Overview),
+            var p when p.Contains("orderoverzicht/", StringComparison.Ordinal) => Stub.Page(
+                DetailsFor(Order(p)).Replace("Totaalbedrag", "Bedrag", StringComparison.Ordinal)),
+            _ => Stub.Page(Empty),
+        });
+
+        using var ctx = Fetching(handler);
+
+        var error = await Assert.ThrowsAsync<ConnectorException>(
+            () => Adapter().FetchAsync(ctx, Receipts(), CancellationToken.None));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+        Assert.Equal(2, handler.Requests.Count(r => r.Path.Contains("orderoverzicht/", StringComparison.Ordinal)));
     }
 
     [Theory]
@@ -717,7 +769,8 @@ public sealed class CoolblueAdapterTests
 
         var result = await Adapter().FetchAsync(ctx, Receipts(), CancellationToken.None);
 
-        Assert.Equal(["80000001", "80000003"], result.Receipts.Select(r => r.ExternalId));
+        Assert.Equal(["80000001", "80000002", "80000003"], result.Receipts.Select(r => r.ExternalId));
+        Assert.Null(result.Receipts[1].Total);
         Assert.False(result.Complete);
         Assert.Contains(ctx.Notes, n => n.Contains("80000002", StringComparison.Ordinal));
     }

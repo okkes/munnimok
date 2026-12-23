@@ -182,6 +182,8 @@ public sealed class CoolblueAdapter : IProviderAdapter
 
         var receipts = new List<Receipt>(ordered.Count);
         var unread = 0;
+        var totalled = 0;
+        var untotalled = 0;
 
         foreach (var listing in ordered)
         {
@@ -189,14 +191,32 @@ public sealed class CoolblueAdapter : IProviderAdapter
 
             var priced = await PricedAsync(ctx, cookies, listing, request.WantsItems, ct).ConfigureAwait(false);
 
-            if (priced is not { } order)
+            if (priced is null)
             {
-                // dropped, not emitted with an invented total; the pass reports partial so the caller comes back: a silent gap becomes
-                // permanent
+                // the list still proves the purchase: emitted without a total, never with an invented one; the pass reports
+                // partial so the caller comes back for it, or the gap becomes permanent
                 unread++;
                 complete = false;
-                continue;
             }
+            else if (priced.Value.Total is null)
+            {
+                // the total's label moved: every remaining page would answer alike, and carrying on would spend a request
+                // on each to import a history without totals
+                if (totalled == 0 && ++untotalled > 1)
+                {
+                    throw ConnectorException.ProviderChanged(
+                        $"{ProviderId}: the order details pages state no readable total; " +
+                        $"looked for [{string.Join(", ", _options.TotalLabels)}]");
+                }
+
+                ctx.Note($"order '{listing.Id}': its page states no readable total, so it is in this pass without one");
+            }
+            else
+            {
+                totalled++;
+            }
+
+            var order = priced ?? new CoolblueOrder(null, []);
 
             var documents = request.WantsInvoice
                 ? await DocumentsAsync(ctx, cookies, listing, ct).ConfigureAwait(false)
@@ -209,7 +229,8 @@ public sealed class CoolblueAdapter : IProviderAdapter
                 listing.Id,
                 Merchant(listing.Title),
                 listing.PlacedAt,
-                order.Total,
+                // never summed from the lines: some orders itemise less than charged, so the sum is no estimate of the total
+                new ReceiptAmount(order.Total is { } total ? new ReceiptTotal(total) : null, _options.Currency),
                 // Coolblue's details page names no payment method; fields stay null and stated so a consumer knows matching is weaker
                 ReceiptFactory.Payment(),
                 order.Items);
@@ -230,8 +251,8 @@ public sealed class CoolblueAdapter : IProviderAdapter
 
         if (unread > 0)
         {
-            ctx.Note($"{unread} order(s) in the window could not be priced and are not in this pass; " +
-                     "their details pages did not answer");
+            ctx.Note($"{unread} order(s) in the window could not be priced: their details pages did not answer, " +
+                     "so they are in this pass without a total and it is partial");
         }
 
         return new FetchResult
@@ -324,9 +345,9 @@ public sealed class CoolblueAdapter : IProviderAdapter
         return (fresh, older);
     }
 
-    /// Failures that repeat for every order (session over, a wall, the total's LABEL moved) are thrown: carrying on would
-    /// spend sixty more requests and report a short history as complete. An order-specific failure becomes a note, a skipped
-    /// receipt and Complete = false.
+    /// Failures that repeat for every order (session over, a wall) are thrown: carrying on would spend sixty more requests
+    /// and report a short history as complete. An order-specific failure becomes a note, a receipt without a total and
+    /// Complete = false; a page that answers without a total is its caller's to count.
     private async Task<CoolblueOrder?> PricedAsync(
         IJobContext ctx, string cookies, CoolblueListing listing, bool wantsItems, CancellationToken ct)
     {
@@ -355,7 +376,7 @@ public sealed class CoolblueAdapter : IProviderAdapter
         }
 
         return new CoolblueOrder(
-            CoolblueHtmlOrders.ParseTotal(page, _options),
+            CoolblueHtmlOrders.TotalIfStated(page, _options),
             // read off the same page: a second visit for the lines would double the most expensive thing here; no items asked,
             // none read (reconciles trivially)
             wantsItems

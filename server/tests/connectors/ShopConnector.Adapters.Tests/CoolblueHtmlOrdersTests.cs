@@ -194,11 +194,12 @@ public sealed partial class CoolblueHtmlOrdersTests
 
         var line = Assert.Single(CoolblueHtmlOrders.ParseItems(page, Options));
 
-        Assert.Equal(40_000L, line.Total.Value);
+        Assert.Equal(40_000L, line.Total?.Value);
     }
 
+    // the count beside it is still no price: the one product is kept for its name, its price missing
     [Fact]
-    public void A_product_followed_by_no_amount_at_all_is_a_shape_change()
+    public void A_product_followed_by_no_amount_at_all_is_kept_with_its_price_missing()
     {
         const string page =
             "<html><body><h2>Je bestelling</h2>" +
@@ -206,9 +207,10 @@ public sealed partial class CoolblueHtmlOrdersTests
             "<span>2</span>" +
             "<h2>Adres- en betaalinformatie</h2></body></html>";
 
-        var error = Assert.Throws<ConnectorException>(() => CoolblueHtmlOrders.ParseItems(page, Options));
+        var line = Assert.Single(CoolblueHtmlOrders.ParseItems(page, Options));
 
-        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+        Assert.Equal("Testmerk Wasmachine", line.Name);
+        Assert.Null(line.Total);
     }
 
     // a money unit is declared, never inferred: "463" and "463,-" look alike to a parser and differ to a bank; the refusal must
@@ -229,8 +231,8 @@ public sealed partial class CoolblueHtmlOrdersTests
         var line = Assert.Single(CoolblueHtmlOrders.ParseItems(Details, Options));
 
         Assert.Equal("Testmerk Koelkast RB100", line.Name);
-        Assert.Equal(39_900L, line.Total.Value);
-        Assert.Equal("EUR", line.Total.Currency);
+        Assert.Equal(39_900L, line.Total?.Value);
+        Assert.Equal("EUR", line.Total?.Currency);
 
         Assert.Equal(1m, line.Quantity);
     }
@@ -262,7 +264,7 @@ public sealed partial class CoolblueHtmlOrdersTests
         var line = Assert.Single(CoolblueHtmlOrders.ParseItems(page, Options));
 
         Assert.Equal(expected, line.ProductId);
-        Assert.Equal(39_900L, line.Total.Value);
+        Assert.Equal(39_900L, line.Total?.Value);
     }
 
     // a real line from a real order; the reader once claimed quantity was not on the page
@@ -290,10 +292,10 @@ public sealed partial class CoolblueHtmlOrdersTests
         var line = Assert.Single(CoolblueHtmlOrders.ParseItems(page, Options));
 
         Assert.Equal(3m, line.Quantity);
-        Assert.Equal(40_497L, line.Total.Value);
+        Assert.Equal(40_497L, line.Total?.Value);
 
-        Assert.NotEqual(121_491L, line.Total.Value);
-        Assert.NotEqual(13_499L, line.Total.Value);
+        Assert.NotEqual(121_491L, line.Total?.Value);
+        Assert.NotEqual(13_499L, line.Total?.Value);
     }
 
     // products really are named "3x ...": the count sits outside the product link, the name inside; stripping a leading count
@@ -376,21 +378,45 @@ public sealed partial class CoolblueHtmlOrdersTests
         var line = Assert.Single(CoolblueHtmlOrders.ParseItems(page, Options));
 
         Assert.Equal("Testmerk Koelkast RB100", line.Name);
-        Assert.Equal(39_900L, line.Total.Value);
+        Assert.Equal(39_900L, line.Total?.Value);
     }
 
+    // the name still says what was bought: the line stays, its price missing, never a zero and never a dropped line
     [Fact]
-    public void A_product_with_no_price_beside_it_is_a_shape_change()
+    public void A_product_with_no_price_beside_it_is_kept_with_its_price_missing()
     {
         var priceless = Details.Replace(
             "<div class=\"css-1u8qly9\">€\u00A0399,-</div>", "<div class=\"css-1u8qly9\"></div>",
             StringComparison.Ordinal);
 
-        var error = Assert.Throws<ConnectorException>(
-            () => CoolblueHtmlOrders.ParseItems(priceless, Options));
+        var line = Assert.Single(CoolblueHtmlOrders.ParseItems(priceless, Options));
+
+        Assert.Equal("Testmerk Koelkast RB100", line.Name);
+        Assert.Null(line.Total);
+    }
+
+    [Fact]
+    public void Several_products_with_no_price_among_them_are_a_shape_change()
+    {
+        const string page =
+            "<html><body><h2>Je bestelling</h2>" +
+            "<h3><a href=\"/product/1/testmerk.html\"><span>Testmerk Wasmachine</span></a></h3><div></div>" +
+            "<h3><a href=\"/product/2/testmerk.html\"><span>Testmerk Droger</span></a></h3><div></div>" +
+            "<h2>Adres- en betaalinformatie</h2></body></html>";
+
+        var error = Assert.Throws<ConnectorException>(() => CoolblueHtmlOrders.ParseItems(page, Options));
 
         Assert.Equal(ErrorCode.ProviderChanged, error.Code);
-        Assert.Contains("Testmerk Koelkast RB100", error.Detail!, StringComparison.Ordinal);
+        Assert.Contains("Testmerk Wasmachine", error.Detail!, StringComparison.Ordinal);
+    }
+
+    // a page without a total leaves it missing for that order; an undeclared unit is the deployment's fault and is still said
+    [Fact]
+    public void A_page_that_states_no_total_has_none_and_an_undeclared_unit_is_still_refused()
+    {
+        Assert.Equal(46_300L, CoolblueHtmlOrders.TotalIfStated(Details, Options)?.Value);
+        Assert.Null(CoolblueHtmlOrders.TotalIfStated(Overview, Options));
+        Assert.Throws<ConnectorException>(() => CoolblueHtmlOrders.TotalIfStated(Details, new CoolblueOptions { TotalUnit = null }));
     }
 
     // a line unit is declared like a total's: total and lines are stated in different places and need not agree on units

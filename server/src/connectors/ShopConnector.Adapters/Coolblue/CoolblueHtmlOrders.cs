@@ -21,9 +21,11 @@ internal sealed record CoolblueListing
 internal readonly record struct CoolblueInvoiceLink(string Href, string InvoiceId);
 
 /// No unit price: the page states none, and dividing one out of a total is wrong as soon as a line carries a discount.
-internal readonly record struct CoolblueLine(string Name, Money Total, decimal Quantity, string? ProductId = null);
+/// A total the page does not state beside the product, or one that cannot be read, is null: the line is kept for its name.
+internal readonly record struct CoolblueLine(string Name, Money? Total, decimal Quantity, string? ProductId = null);
 
-internal readonly record struct CoolblueOrder(Money Total, IReadOnlyList<ReceiptItem> Items);
+/// A null total is an order whose own page stated none that could be read: kept without it.
+internal readonly record struct CoolblueOrder(Money? Total, IReadOnlyList<ReceiptItem> Items);
 
 /// Copy keys, never prose: the connector cannot know the reader's language, and an English literal reaching a screen
 /// becomes an untranslatable API.
@@ -209,6 +211,27 @@ internal static partial class CoolblueHtmlOrders
             $"{LabelWindow} characters of one");
     }
 
+    /// The total where the page states one that can be read, else null: one order's odd page costs its total, not the run.
+    /// An undeclared unit is the deployment's fault and never a page's, so it is still thrown.
+    public static Money? TotalIfStated(string body, CoolblueOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        _ = options.TotalUnitOrThrow();
+
+        try
+        {
+            return ParseTotal(body, options);
+        }
+        catch (ConnectorException error) when (error.Code == ErrorCode.ProviderChanged)
+        {
+            return null;
+        }
+        catch (OverflowException)
+        {
+            return null;
+        }
+    }
+
     /// An h3 wrapping a link: the tag is semantic and the href real; the /product/ link tells an ordered product from other
     /// headings.
     [GeneratedRegex(@"<h3\b[^>]*>(?<inner>.*?)</h3>", RegexOptions.Singleline | RegexOptions.IgnoreCase)]
@@ -259,26 +282,42 @@ internal static partial class CoolblueHtmlOrders
             var after = heading.Index + heading.Length;
             var window = section[after..Math.Min(section.Length, after + LabelWindow)];
 
+            // a product with no price beside it, or one that cannot be read, is no free gift and no dropped line: it stays
+            // for its name, its price missing
             var amount = RenderedAmount.Match(window);
-            if (!amount.Success)
-            {
-                // a product with no price is a shape change, not a free gift: refusing stops a receipt reporting fewer lines than charged
-                throw ConnectorException.ProviderChanged(
-                    $"{CoolblueAdapter.ProviderId}: the product '{name}' states no price within " +
-                    $"{LabelWindow} characters of its heading");
-            }
 
             lines.Add(new CoolblueLine(
                 name,
-                new Money(
-                    MoneyParser.ToMinor(
-                        amount.Groups["money"].Value, unit, "line total", MoneyFormat.DecimalComma, currency: options.Currency),
-                    options.Currency),
+                amount.Success ? LineTotal(amount.Groups["money"].Value, unit, options.Currency) : null,
                 quantity,
                 ProductNumber(anchor.Groups["href"].Value, options)));
         }
 
+        if (ChangedDocument.NoneReadable(lines, line => line.Total is not null))
+        {
+            // several products and no price among them is the page's shape moving, not a basket of unknown prices
+            throw ConnectorException.ProviderChanged(
+                $"{CoolblueAdapter.ProviderId}: no product states a price within {LabelWindow} characters of its heading; " +
+                $"the first is '{lines[0].Name}'");
+        }
+
         return lines;
+    }
+
+    private static Money? LineTotal(string text, MoneyUnit unit, string currency)
+    {
+        try
+        {
+            return new Money(MoneyParser.ToMinor(text, unit, "line total", MoneyFormat.DecimalComma, currency: currency), currency);
+        }
+        catch (ConnectorException error) when (error.Code == ErrorCode.ProviderChanged)
+        {
+            return null;
+        }
+        catch (OverflowException)
+        {
+            return null;
+        }
     }
 
     /// The number after the product marker (/product/940557/...). It is the product's, not the line's: the product's
