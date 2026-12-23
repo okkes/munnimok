@@ -918,6 +918,12 @@ describe('Receipts (demo identity)', () => {
     expect(screen.queryByTestId('receipt-pick-all-list')).toBeNull();
     expect(screen.getByTestId('receipt-pick-count').textContent).toBe('2 in library');
     expect((screen.getByTestId('receipt-pick-confirm') as HTMLButtonElement).disabled).toBe(true);
+    // #811: with more shops than fit, the pressed one leads the row
+    const shops = screen.getByTestId('receipt-pick-parties');
+    Object.defineProperty(shops, 'scrollWidth', { value: 900, configurable: true });
+    Object.defineProperty(shops, 'clientWidth', { value: 300, configurable: true });
+    fireEvent.scroll(shops);
+    expect(shops.dataset.pressedFirst).toBe('1');
     fireEvent.click(screen.getByTestId('receipt-pick-party-coolblue'));
     expect(screen.queryByTestId(`receipt-pick-${AMAZON}`)).toBeNull();
     fireEvent.change(screen.getByTestId('receipt-pick-search'), { target: { value: '57,98' } });

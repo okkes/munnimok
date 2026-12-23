@@ -13,6 +13,7 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { JumpToDateButton } from '@/ui/JumpToDate';
 import { Chip } from '@/ui/primitives';
+import { ScrollRow } from '@/ui/ScrollRow';
 import { SearchField } from '@/ui/SearchField';
 import { Sheet } from '@/ui/Sheet';
 import { knownTotal } from '@/domain/storeReceipts';
@@ -392,7 +393,7 @@ export function ReceiptPickSheet({
             {jumpDate && <JumpToDateButton date={jumpDate} onJump={jump} testId={id('jump')} year className="self-stretch" />}
           </div>
           {parties.length > 1 && (
-            <div className="flex gap-2 overflow-x-auto pb-0.5" data-testid={id('parties')}>
+            <ScrollRow testId={id('parties')} scrollerClassName="gap-2 pb-0.5" pressedFirst>
               <Chip testId={id('party-all')} selected={party === null} onClick={() => setParty(null)}>
                 {t('review.receiptEvery')}
               </Chip>
@@ -401,7 +402,7 @@ export function ReceiptPickSheet({
                   {p.label}
                 </Chip>
               ))}
-            </div>
+            </ScrollRow>
           )}
         </>
       )}

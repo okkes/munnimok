@@ -200,7 +200,7 @@ function useLookedSpace(from: string): LookedSpace | undefined {
 /** the event's spaces whose payments may be added, as the app's pressed-button picks: a filter of the list, not a step */
 function SpaceChips({ spaces, current, onPick }: Readonly<{ spaces: readonly EventSpaceName[]; current: string; onPick: (spaceId: string) => void }>) {
   return (
-    <ScrollRow testId="eventpick-spaces" className="mb-2">
+    <ScrollRow testId="eventpick-spaces" className="mb-2" pressedFirst>
       {spaces.map((space) => (
         <Chip key={space.spaceId} selected={space.spaceId === current} onClick={() => onPick(space.spaceId)} testId={`eventpick-space-${space.spaceId}`}>
           <SpaceNameText name={nameState(space.name)} />

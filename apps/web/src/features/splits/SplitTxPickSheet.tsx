@@ -117,7 +117,7 @@ export function SplitTxPickSheet({
         <p className="px-1 text-[12px] leading-snug text-ink-4">{t('splits.fromTxSub')}</p>
         <SearchField testId="split-tx-search" value={query} onChange={setQuery} placeholder={t('splits.searchTx')} />
         {spaces.length > 1 && (
-          <ScrollRow testId="split-tx-spaces">
+          <ScrollRow testId="split-tx-spaces" pressedFirst>
             <Chip selected={spaceFilter === null} onClick={() => setSpaceFilter(null)} testId="split-tx-space-all">
               {t('splits.allSpaces')}
             </Chip>

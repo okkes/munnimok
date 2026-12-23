@@ -414,7 +414,7 @@ export function TransactionsScreen() {
       />
       <div className="shrink-0 px-5 pb-1">
         <SearchField testId="tx-search" value={query} onChange={setQuery} placeholder={t('tx.searchPlaceholder')} />
-        <ScrollRow className="mt-2">
+        <ScrollRow className="mt-2" pressedFirst>
           {/* accounts/types/categories/dates live in the filter sheet —
               chips per account stopped scaling once feeds multiplied */}
           <Chip testId="tx-filter-open" selected={activeCount > 0} onClick={() => setFilterOpen(true)}>

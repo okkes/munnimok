@@ -431,3 +431,6 @@
   100% { background-color: transparent; }
 }
 [data-flash='1'] { animation: m-row-flash 1.6s ease-out; }
+
+/* #811: in a strip of filters that hides part of itself, what is pressed stands first (ScrollRow sets the mark) */
+[data-pressed-first='1'] > [aria-pressed='true'] { order: -1; }

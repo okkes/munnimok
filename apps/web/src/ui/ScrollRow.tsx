@@ -21,12 +21,15 @@ export function ScrollRow({
   className = '',
   scrollerClassName = 'gap-2 pb-1',
   testId,
+  pressedFirst = false,
 }: Readonly<{
   children: ReactNode;
   /** classes for the wrapper (margins, a backdrop that must not fade) */
   className?: string;
   scrollerClassName?: string;
   testId?: string;
+  /** #811, for a row of filters: what is pressed must not hide beyond the edge */
+  pressedFirst?: boolean;
 }>) {
   const { t } = useLang();
   const ref = useRef<HTMLDivElement>(null);
@@ -47,15 +50,23 @@ export function ScrollRow({
     for (const child of Array.from(el.children)) observer.observe(child);
     return () => observer.disconnect();
   }, [update, children]);
+  // only a strip that hides part of itself reorders: where everything is in view, a chip never moves from under the finger
+  const lead = pressedFirst && (edges.left || edges.right);
+  const pressedAt = useRef('');
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !pressedFirst) return;
+    const now = Array.from(el.children, (child, at) => (child.getAttribute('aria-pressed') === 'true' ? at : '')).join(',');
+    const changed = now !== pressedAt.current;
+    pressedAt.current = now;
+    // the chip went to the front; scrolled away, the strip would still hide it
+    if (changed && lead && el.scrollLeft > 0) glide(el, -el.scrollLeft);
+  });
   // the strip's bottom padding is shadow room, not content — the arrows centre on the chips
   const shadowRoom = /(^|\s)pb-1(\s|$)/.test(scrollerClassName);
   const page = (direction: 1 | -1) => {
     const el = ref.current;
-    if (!el) return;
-    const left = direction * Math.max(80, Math.round(el.clientWidth * 0.75));
-    const smooth = !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (typeof el.scrollBy === 'function') el.scrollBy({ left, behavior: smooth ? 'smooth' : 'auto' });
-    else el.scrollLeft += left;
+    if (el) glide(el, direction * Math.max(80, Math.round(el.clientWidth * 0.75)));
   };
   return (
     <div
@@ -64,13 +75,26 @@ export function ScrollRow({
       data-more-left={edges.left ? '1' : undefined}
       data-more-right={edges.right ? '1' : undefined}
     >
-      <div ref={ref} onScroll={update} className={`flex overflow-x-auto ${scrollerClassName}`} style={edgeMask(edges.left, edges.right)} data-testid={testId}>
+      <div
+        ref={ref}
+        onScroll={update}
+        className={`flex overflow-x-auto ${scrollerClassName}`}
+        style={edgeMask(edges.left, edges.right)}
+        data-testid={testId}
+        data-pressed-first={lead ? '1' : undefined}
+      >
         {children}
       </div>
       <EdgeArrow side="left" shown={edges.left} label={t('ui.scrollLeft')} onClick={() => page(-1)} testId={testId} lift={shadowRoom} />
       <EdgeArrow side="right" shown={edges.right} label={t('ui.scrollRight')} onClick={() => page(1)} testId={testId} lift={shadowRoom} />
     </div>
   );
+}
+
+function glide(el: HTMLElement, left: number) {
+  const smooth = !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  if (typeof el.scrollBy === 'function') el.scrollBy({ left, behavior: smooth ? 'smooth' : 'auto' });
+  else el.scrollLeft += left;
 }
 
 function EdgeArrow({

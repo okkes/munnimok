@@ -76,3 +76,59 @@ describe('#376: the horizontal strip says when more sits beyond its edge', () =>
     expect(edgeMask(true, true)?.WebkitMaskImage).toBe(edgeMask(true, true)?.maskImage);
   });
 });
+
+describe('#811: what is pressed leads a strip that hides part of itself', () => {
+  function Filters({ pressed, lead = true }: Readonly<{ pressed: readonly string[]; lead?: boolean }>) {
+    return (
+      <LangProvider>
+        <ScrollRow testId="strip" pressedFirst={lead}>
+          {['a', 'b', 'c'].map((key) => (
+            <button key={key} aria-pressed={pressed.includes(key)}>
+              {key}
+            </button>
+          ))}
+        </ScrollRow>
+      </LangProvider>
+    );
+  }
+
+  it('a strip that fits keeps its written order; one that overflows puts the pressed first and comes back to its start for each new press', () => {
+    localStorage.setItem('munni_lang', 'en');
+    const { getByTestId, rerender } = render(<Filters pressed={[]} />);
+    const strip = getByTestId('strip');
+    const scrollBy = vi.fn();
+    strip.scrollBy = scrollBy as never;
+
+    // everything in view: a chip never moves from under the finger
+    geometry(strip, 300, 300);
+    fireEvent.scroll(strip);
+    expect(strip.dataset.pressedFirst).toBeUndefined();
+    rerender(<Filters pressed={['c']} />);
+    expect(scrollBy).not.toHaveBeenCalled();
+
+    geometry(strip, 600, 300, 250);
+    fireEvent.scroll(strip);
+    expect(strip.dataset.pressedFirst).toBe('1');
+    // the same pressed chip after a mere scroll: the strip stays where the person left it
+    expect(scrollBy).not.toHaveBeenCalled();
+
+    rerender(<Filters pressed={['c', 'b']} />);
+    expect(scrollBy).toHaveBeenCalledTimes(1);
+    expect(scrollBy).toHaveBeenLastCalledWith(expect.objectContaining({ left: -250 }));
+    rerender(<Filters pressed={['c', 'b']} />);
+    expect(scrollBy).toHaveBeenCalledTimes(1);
+  });
+
+  it('a strip that did not ask for it keeps its written order however far it overflows', () => {
+    localStorage.setItem('munni_lang', 'en');
+    const { getByTestId, rerender } = render(<Filters pressed={[]} lead={false} />);
+    const strip = getByTestId('strip');
+    const scrollBy = vi.fn();
+    strip.scrollBy = scrollBy as never;
+    geometry(strip, 600, 300, 250);
+    fireEvent.scroll(strip);
+    rerender(<Filters pressed={['c']} lead={false} />);
+    expect(strip.dataset.pressedFirst).toBeUndefined();
+    expect(scrollBy).not.toHaveBeenCalled();
+  });
+});
