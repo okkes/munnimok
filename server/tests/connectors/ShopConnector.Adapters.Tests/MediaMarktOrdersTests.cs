@@ -124,6 +124,46 @@ public sealed class MediaMarktOrdersTests
         Assert.Equal(expected, order.Total.Value);
     }
 
+    // identity (3): subtotal + shipping = total. The charge is the order's, stated once in billing; the per-item copies
+    // would count it again
+    [Fact]
+    public void A_delivery_charge_is_a_fee_line_beside_the_products()
+    {
+        var order = ShippingOrder(Fixture.Object("mediamarkt/orders-shipping.json"));
+
+        var fee = Assert.Single(order.Items, item => item.Kind == ReceiptLineKind.Fee);
+        Assert.Equal(new Money(499, "EUR"), fee.Total);
+        Assert.Equal("receipt.line.shipping", fee.Name);
+        Assert.Equal(new Money(5_199, "EUR"), order.Total);
+        Assert.Equal(order.Total.Value, order.Items.Sum(item => item.Total.Value + (item.Discount?.Amount.Value ?? 0)));
+    }
+
+    [Fact]
+    public void Free_delivery_adds_no_line()
+    {
+        Assert.All(Read().SelectMany(order => order.Items), item => Assert.Equal(ReceiptLineKind.Product, item.Kind));
+    }
+
+    [Theory]
+    [InlineData("amount", "4,99")]
+    [InlineData("currency", "euro")]
+    public void A_delivery_charge_that_cannot_be_read_is_left_out_and_the_order_still_imports(string field, string value)
+    {
+        var payload = Fixture.Object("mediamarkt/orders-shipping.json");
+        payload["data"]!["getCombinedOrders"]![0]!["billing"]!["shipping"]![field] = value;
+
+        var order = ShippingOrder(payload);
+
+        Assert.DoesNotContain(order.Items, item => item.Kind == ReceiptLineKind.Fee);
+        Assert.Equal(new Money(5_199, "EUR"), order.Total);
+    }
+
+    private static MediaMarktOrder ShippingOrder(JsonNode payload)
+    {
+        using var document = Fixture.Reparse(payload);
+        return MediaMarktOrders.Read(document, Options).Single();
+    }
+
     // a two-parcel order states the same product once per fulfilment; reading only the first loses half the order silently
     [Fact]
     public void An_order_split_across_two_parcels_keeps_both_of_them()

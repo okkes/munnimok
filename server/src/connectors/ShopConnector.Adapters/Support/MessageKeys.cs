@@ -34,6 +34,9 @@ internal static class MessageKeys
     /// reads as the wrong brand in another's UI
     public const string SignInOnProviderSite = "connect.challenge.sign_in_on_site";
 
+    /// the name of a delivery charge a shop states as a bare amount, with no words of its own to carry
+    public const string ShippingLine = "receipt.line.shipping";
+
     public const string JumboNotes = "connect.jumbo.notes";
     public const string AhNotes = "connect.ah.notes";
     public const string LidlNotes = "connect.lidl.notes";

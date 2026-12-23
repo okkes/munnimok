@@ -1,0 +1,259 @@
+{
+  "data": {
+    "getCombinedOrders": [
+      {
+        "billing": {
+          "address": {
+            "additional": null,
+            "apartmentNumber": null,
+            "city": "Amsterdam",
+            "company": null,
+            "country": "NL",
+            "district": null,
+            "firstName": "Test",
+            "houseNumber": "1",
+            "lastName": "Persoon",
+            "level": null,
+            "postCode": "1000 AA",
+            "postNumber": null,
+            "province": null,
+            "quarter": null,
+            "stationNumber": null,
+            "street": "Voorbeeldstraat",
+            "__typename": "GraphqlCombinedAddress"
+          },
+          "payments": [
+            {
+              "amount": {
+                "amount": 51.99,
+                "currency": "EUR",
+                "__typename": "GraphqlCombinedMoney"
+              },
+              "method": "CRECA",
+              "__typename": "GraphqlCombinedPayment"
+            }
+          ],
+          "shipping": {
+            "amount": 4.99,
+            "currency": "EUR",
+            "__typename": "GraphqlCombinedMoney"
+          },
+          "subtotal": {
+            "amount": 47,
+            "currency": "EUR",
+            "__typename": "GraphqlCombinedMoney"
+          },
+          "total": {
+            "amount": 51.99,
+            "currency": "EUR",
+            "__typename": "GraphqlCombinedMoney"
+          },
+          "__typename": "GraphqlCombinedBilling"
+        },
+        "id": "90000004",
+        "items": [
+          {
+            "bundles": [],
+            "cancellation": null,
+            "deliveryAddress": {
+              "additional": null,
+              "apartmentNumber": null,
+              "city": "Amsterdam",
+              "company": null,
+              "country": "NL",
+              "district": null,
+              "firstName": "Test",
+              "houseNumber": "1",
+              "lastName": "Persoon",
+              "level": null,
+              "postCode": "1000 AA",
+              "postNumber": null,
+              "province": null,
+              "quarter": null,
+              "stationNumber": null,
+              "street": "Voorbeeldstraat",
+              "__typename": "GraphqlCombinedAddress"
+            },
+            "fulfillments": [
+              {
+                "deliveryPromise": {
+                  "displayText": null,
+                  "earliest": "2026-02-02T07:00:00.000Z",
+                  "latest": "2026-02-02T21:00:00.000Z",
+                  "__typename": "GraphqlCombinedDeliveryPromise"
+                },
+                "externalState": null,
+                "fullfilledOn": null,
+                "handlingUnits": [],
+                "id": "90000004_1",
+                "invoiceNumber": "",
+                "isReturnable": false,
+                "isShipFromStore": false,
+                "levelOfService": "SCHEDULED",
+                "method": "DELIVERY",
+                "productCounts": {
+                  "productCount": 1,
+                  "quantityCount": 1,
+                  "relatedCount": 0,
+                  "__typename": "GraphqlCombinedProductCounts"
+                },
+                "products": [
+                  {
+                    "bundleId": null,
+                    "id": "90000004.1",
+                    "kindOfProduct": "VACUUM_CLEANER",
+                    "manufacturer": "VOORBEELD",
+                    "offerId": null,
+                    "prices": {
+                      "adjustments": [
+                        {
+                          "benefitType": "UNKNOWN",
+                          "code": "9000000000000004",
+                          "description": "Voorbeeld coupon",
+                          "internalName": "Voorbeeld coupon",
+                          "type": "COUPON",
+                          "value": {
+                            "amount": 5,
+                            "currency": "EUR",
+                            "__typename": "GraphqlCombinedMoney"
+                          },
+                          "__typename": "GraphqlCombinedPriceAdjustment"
+                        }
+                      ],
+                      "net": null,
+                      "price": {
+                        "amount": 47,
+                        "currency": "EUR",
+                        "__typename": "GraphqlCombinedMoney"
+                      },
+                      "shipping": null,
+                      "unit": {
+                        "amount": 47,
+                        "currency": "EUR",
+                        "__typename": "GraphqlCombinedMoney"
+                      },
+                      "unitOriginal": {
+                        "amount": 52,
+                        "currency": "EUR",
+                        "__typename": "GraphqlCombinedMoney"
+                      },
+                      "vat": null,
+                      "__typename": "GraphqlCombinedProductPrices"
+                    },
+                    "productData": {
+                      "energyEfficiency": {
+                        "class": null,
+                        "color": null,
+                        "isLegacyEEL": true,
+                        "required": false,
+                        "__typename": "GraphqlProductEnergyEfficiency"
+                      },
+                      "isDigital": false,
+                      "manufacturer": "VOORBEELD",
+                      "onlineReleasedAt": null,
+                      "title": "VOORBEELD Stofzuiger S1",
+                      "titleImageAltText": null,
+                      "titleImageId": null,
+                      "__typename": "GraphqlCombinedProductData"
+                    },
+                    "productId": "90000004.1",
+                    "productTitle": "VOORBEELD Stofzuiger S1",
+                    "productType": "PRODUCT",
+                    "qualityCondition": null,
+                    "quantity": 1,
+                    "relatedProducts": [],
+                    "returnData": null,
+                    "stateQuantities": [],
+                    "type": "MMS",
+                    "userRating": null,
+                    "warranty": null,
+                    "__typename": "GraphqlCombinedProduct"
+                  }
+                ],
+                "state": "DELIVERED",
+                "store": null,
+                "storeOutletId": null,
+                "type": "MMS",
+                "__typename": "GraphqlCombinedFulfillment"
+              }
+            ],
+            "identifier": "90000004",
+            "isCancelable": false,
+            "isReturnable": false,
+            "prices": {
+              "adjustment": {
+                "amount": 0,
+                "currency": "EUR",
+                "__typename": "GraphqlCombinedMoney"
+              },
+              "shipping": {
+                "amount": 4.99,
+                "currency": "EUR",
+                "__typename": "GraphqlCombinedMoney"
+              },
+              "subtotal": {
+                "amount": 47,
+                "currency": "EUR",
+                "__typename": "GraphqlCombinedMoney"
+              },
+              "total": {
+                "amount": 51.99,
+                "currency": "EUR",
+                "__typename": "GraphqlCombinedMoney"
+              },
+              "__typename": "GraphqlCombinedItemPrices"
+            },
+            "productCounts": {
+              "productCount": 1,
+              "quantityCount": 1,
+              "relatedCount": 0,
+              "__typename": "GraphqlCombinedProductCounts"
+            },
+            "receipt": null,
+            "returns": [],
+            "seller": null,
+            "state": "COMPLETED",
+            "type": "MMS",
+            "__typename": "GraphqlCombinedItem"
+          }
+        ],
+        "meta": {
+          "country": "NL",
+          "created": "2026-03-03T10:15:00.000Z",
+          "isGuest": false,
+          "itemCount": 1,
+          "kind": "CUSTOMER_ORDER",
+          "number": "9000000004",
+          "outletId": "900",
+          "productCounts": {
+            "productCount": 1,
+            "quantityCount": 3,
+            "relatedCount": 0,
+            "__typename": "GraphqlCombinedProductCounts"
+          },
+          "salesLine": "MEDIA",
+          "sourceChannel": "DESKTOP",
+          "sourceSystem": "XCC",
+          "type": "MMS",
+          "updated": "2026-02-10T18:02:11.000Z",
+          "__typename": "GraphqlCombinedMeta"
+        },
+        "state": "COMPLETED",
+        "user": {
+          "company": null,
+          "email": "test.persoon@example.invalid",
+          "firstName": "Test",
+          "id": "90000000",
+          "lastName": "Persoon",
+          "loyaltyCardNumber": null,
+          "loyaltyId": "90000000",
+          "phoneNumbers": [],
+          "taxId": "",
+          "type": "PRIVATE",
+          "__typename": "GraphqlCombinedUser"
+        },
+        "__typename": "GraphqlCombinedOrder"
+      }
+    ]
+  }
+}

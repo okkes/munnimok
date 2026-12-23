@@ -93,7 +93,7 @@ internal static class MediaMarktOrders
             PurchasedAt = purchasedAt,
             Total = total,
             Payment = Payment(billing, options),
-            Items = [.. Lines(order, options)],
+            Items = [.. Lines(order, options), .. Shipping(billing, options)],
             State = order.Text("state") ?? string.Empty,
             Raw = raw ? Kept(order, options) : null,
         };
@@ -198,6 +198,25 @@ internal static class MediaMarktOrders
             Total = gross,
             Discount = discount,
         };
+    }
+
+    /// billing.shipping is the order's charge; every item repeats its own share in items.prices, which would count it twice.
+    /// One that cannot be read is left out and the order still imports: its stated total already holds the charge
+    private static IEnumerable<ReceiptItem> Shipping(JsonElement billing, MediaMarktOptions options)
+    {
+        Money? charge;
+        try
+        {
+            charge = Amount(billing, "shipping", options);
+        }
+        catch (ConnectorException error) when (error.Code == ErrorCode.ProviderChanged)
+        {
+            charge = null;
+        }
+
+        if (charge is not { Value: not 0 } amount) yield break;
+
+        yield return new ReceiptItem { Name = MessageKeys.ShippingLine, Kind = ReceiptLineKind.Fee, Total = amount };
     }
 
     private static ReceiptDiscount? Discount(JsonElement prices, MediaMarktOptions options)
