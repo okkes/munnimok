@@ -67,7 +67,7 @@ public sealed class MediaMarktOrdersTests
     [Fact]
     public void The_currency_comes_from_the_payload_rather_than_being_assumed()
     {
-        Assert.All(Read(), order => Assert.Equal("EUR", order.Total.Currency));
+        Assert.All(Read(), order => Assert.Equal("EUR", order.Total?.Currency));
     }
 
     // identity (1): the line total is the pre-coupon price, the coupon a negative discount; else the coupon counts twice
@@ -121,7 +121,7 @@ public sealed class MediaMarktOrdersTests
         var sum = order.Items.Sum(item => item.Total?.Value + (item.Discount?.Amount.Value ?? 0));
 
         Assert.Equal(expected, sum);
-        Assert.Equal(expected, order.Total.Value);
+        Assert.Equal(expected, order.Total?.Value);
     }
 
     // identity (3): subtotal + shipping = total. The charge is the order's, stated once in billing; the per-item copies
@@ -135,7 +135,7 @@ public sealed class MediaMarktOrdersTests
         Assert.Equal(new Money(499, "EUR"), fee.Total);
         Assert.Equal("receipt.line.shipping", fee.Name);
         Assert.Equal(new Money(5_199, "EUR"), order.Total);
-        Assert.Equal(order.Total.Value, order.Items.Sum(item => item.Total?.Value + (item.Discount?.Amount.Value ?? 0)));
+        Assert.Equal(order.Total?.Value, order.Items.Sum(item => item.Total?.Value + (item.Discount?.Amount.Value ?? 0)));
     }
 
     [Fact]
@@ -303,31 +303,74 @@ public sealed class MediaMarktOrdersTests
         Assert.Empty(MediaMarktOrders.Read(document, Options));
     }
 
-    [Fact]
-    public void An_order_with_no_total_is_skipped_and_the_rest_survive()
+    // the order still proves the purchase by its id and its day: kept with its lines, its total missing. A decimal holds
+    // the too-large one, minor units in a long do not, which is as unreadable as no total
+    [Theory]
+    [InlineData(null)]
+    [InlineData("100000000000000000000")]
+    [InlineData("\"20,06\"")]
+    public void An_order_without_a_readable_total_is_kept_without_one(string? sent)
     {
         var payload = Fixture.Object("mediamarkt/orders-page.json");
-        payload["data"]!["getCombinedOrders"]![1]!.AsObject()["billing"]!.AsObject().Remove("total");
+        var billing = payload["data"]!["getCombinedOrders"]![1]!["billing"]!.AsObject();
+        if (sent is null) billing.Remove("total");
+        else billing["total"]!["amount"] = JsonNode.Parse(sent);
 
         using var document = Fixture.Reparse(payload);
         var orders = MediaMarktOrders.Read(document, Options);
 
-        Assert.Equal(2, orders.Count);
-        Assert.DoesNotContain(orders, order => order.Id == "90000002");
+        Assert.Equal(3, orders.Count);
+        var order = orders.Single(o => o.Id == "90000002");
+        Assert.Null(order.Total);
+        Assert.Equal("EUR", order.Currency);
+        Assert.NotEmpty(order.Items);
+        Assert.All(orders.Where(o => o.Id != "90000002"), o => Assert.NotNull(o.Total));
     }
 
-    // a decimal holds it, minor units in a long do not: the order is unreadable like one with no total, and the rest survive
+    // every order without a total is the answer's shape moving, not a history of unknown totals
     [Fact]
-    public void An_order_whose_total_is_too_large_for_minor_units_is_skipped_and_the_rest_survive()
+    public void A_page_on_which_no_order_states_a_total_is_a_changed_provider()
     {
         var payload = Fixture.Object("mediamarkt/orders-page.json");
-        payload["data"]!["getCombinedOrders"]![1]!["billing"]!["total"]!["amount"] = JsonNode.Parse("100000000000000000000");
+        foreach (var order in payload["data"]!["getCombinedOrders"]!.AsArray()) order!["billing"]!.AsObject().Remove("total");
 
         using var document = Fixture.Reparse(payload);
-        var orders = MediaMarktOrders.Read(document, Options);
+        var error = Assert.Throws<ConnectorException>(() => MediaMarktOrders.Read(document, Options));
 
-        Assert.Equal(2, orders.Count);
-        Assert.DoesNotContain(orders, order => order.Id == "90000002");
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+    }
+
+    // the name still says what was bought: the line stays, its price missing, never a zero and never a dropped line
+    [Fact]
+    public void A_product_without_a_readable_price_is_kept_with_its_price_missing()
+    {
+        var payload = Fixture.Object("mediamarkt/orders-page.json");
+        var prices = payload["data"]!["getCombinedOrders"]![2]!["items"]![0]!["fulfillments"]![0]!["products"]![0]!["prices"]!.AsObject();
+        prices.Remove("price");
+        prices.Remove("unitOriginal");
+
+        using var document = Fixture.Reparse(payload);
+        var line = MediaMarktOrders.Read(document, Options).Single(o => o.Id == "90000003").Items.Single();
+
+        Assert.Null(line.Total);
+        Assert.Equal(3, line.Quantity);
+    }
+
+    // a sum of the coupons that could be read is a discount nobody stated: the line then says none, and the receipt
+    // cannot claim to add up
+    [Fact]
+    public void A_coupon_whose_value_cannot_be_read_leaves_the_line_without_a_discount()
+    {
+        var payload = Fixture.Object("mediamarkt/orders-page.json");
+        var adjustments = payload["data"]!["getCombinedOrders"]![0]!
+            ["items"]![0]!["fulfillments"]![0]!["products"]![0]!["prices"]!["adjustments"]!.AsArray();
+        adjustments.Single(a => a!["type"]!.GetValue<string>() == "COUPON")!["value"]!["amount"] = "2,00";
+
+        using var document = Fixture.Reparse(payload);
+        var line = MediaMarktOrders.Read(document, Options).Single(o => o.Id == "90000001").Items[0];
+
+        Assert.Null(line.Discount);
+        Assert.Equal(new Money(8_010, "EUR"), line.Total);
     }
 
     // GraphQL nulls a list element when a non-nullable child errors, and TryGetProperty throws on a null element:

@@ -255,11 +255,31 @@ public sealed class MediaMarktAdapterTests
     }
 
     [Fact]
-    public async Task An_order_without_a_readable_total_is_counted_and_leaves_the_pass_partial()
+    public async Task An_order_without_a_readable_total_is_kept_with_the_sum_of_its_lines_and_noted()
     {
         var (ctx, adapter) = Rig();
         var page = JsonNode.Parse(PageOf(3))!;
         page["data"]!["getCombinedOrders"]![1]!["billing"]!["total"] = null;
+        var portal = new ScriptedPortal(page.ToJsonString());
+
+        var result = await adapter.FetchAsync(ctx, Requests.Receipts(), portal, CancellationToken.None);
+
+        Assert.Equal(3, result.Receipts.Count);
+        Assert.True(result.Complete);
+
+        // our own sum of the lines: an estimate, which can never be checked against itself
+        var kept = Assert.Single(result.Receipts, receipt => receipt.TotalIsDerived);
+        Assert.Equal("00000002", kept.ExternalId);
+        Assert.Equal(11_715, kept.Total?.Value);
+        Assert.Contains(ctx.Notes, note => note.Contains("00000002", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_order_without_a_readable_date_is_counted_and_leaves_the_pass_partial()
+    {
+        var (ctx, adapter) = Rig();
+        var page = JsonNode.Parse(PageOf(3))!;
+        page["data"]!["getCombinedOrders"]![1]!["meta"] = null;
         var portal = new ScriptedPortal(page.ToJsonString());
 
         var result = await adapter.FetchAsync(ctx, Requests.Receipts(), portal, CancellationToken.None);

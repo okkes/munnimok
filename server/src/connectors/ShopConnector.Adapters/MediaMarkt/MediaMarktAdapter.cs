@@ -186,14 +186,22 @@ public sealed class MediaMarktAdapter : IProviderAdapter
                 break;
             }
 
+            IReadOnlyList<ReceiptItem> items = request.WantsItems ? order.Items : [];
+
+            if (order.Total is null)
+            {
+                // the purchase is still proved by its id and its day: kept, its total worked out from the lines or missing
+                ctx.Note($"{ProviderId}: order '{order.Id}' states no readable total");
+            }
+
             receipts.Add(ReceiptFactory.Build(
                 ctx.SessionId,
                 order.Id,
                 Merchant(),
                 order.PurchasedAt,
-                order.Total,
+                new ReceiptAmount(ReceiptFactory.Worked(order.Total, items), order.Currency),
                 order.Payment,
-                request.WantsItems ? order.Items : []));
+                items));
 
             if (order.Raw is { } payload) raw[order.Id] = payload;
         }
@@ -332,12 +340,12 @@ public sealed class MediaMarktAdapter : IProviderAdapter
             ctx.Found(orders.Count);
             page++;
 
-            // an order kept out for want of an id, date or total is a purchase this pass did not deliver
+            // an order kept out for want of an id or a date is a purchase this pass did not deliver
             var unread = MediaMarktOrders.Stated(document, _options) - read.Count;
             if (unread > 0)
             {
                 ctx.Note(
-                    $"{ProviderId}: page {page} held {unread} order(s) without a readable id, date or total; " +
+                    $"{ProviderId}: page {page} held {unread} order(s) without a readable id or date; " +
                     "they are not in this pass, so it is partial");
                 complete = false;
             }

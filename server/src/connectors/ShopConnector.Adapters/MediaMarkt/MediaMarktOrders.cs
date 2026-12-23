@@ -13,7 +13,11 @@ internal sealed record MediaMarktOrder
 
     public required DateTimeOffset PurchasedAt { get; init; }
 
-    public required Money Total { get; init; }
+    /// null when billing.total could not be read: the order is kept without one
+    public required Money? Total { get; init; }
+
+    /// the order's own, which its total cannot name once that is missing
+    public required string Currency { get; init; }
 
     public required ReceiptPayment Payment { get; init; }
 
@@ -35,8 +39,8 @@ internal static class MediaMarktOrders
     /// GetDecimal plus ToMinor never touches binary floating point; nothing here may call GetDouble
     public const MoneyUnit Unit = MoneyUnit.MajorDecimal;
 
-    /// an unreadable order is kept out so one malformed order does not cost nine good ones; the walk counts it against Stated.
-    /// No order list is a changed provider
+    /// an order without an id or a date is kept out so one malformed order does not cost nine good ones; the walk counts it
+    /// against Stated. One without a readable total is kept without it. No order list is a changed provider
     public static IReadOnlyList<MediaMarktOrder> Read(
         JsonDocument payload, MediaMarktOptions options, bool raw = false)
     {
@@ -58,6 +62,13 @@ internal static class MediaMarktOrders
         foreach (var order in orders.EnumerateArray())
         {
             if (One(order, options, raw) is { } parsed) read.Add(parsed);
+        }
+
+        if (read.Count > 1 && read.TrueForAll(order => order.Total is null))
+        {
+            // several orders and no total among them is the answer's shape moving, not a history of unknown totals
+            throw ConnectorException.ProviderChanged(
+                $"{MediaMarktAdapter.ProviderId}: no order on the page states a readable billing.total");
         }
 
         return read;
@@ -85,13 +96,12 @@ internal static class MediaMarktOrders
         var billing = order.Child("billing");
 
         if (Stamp(order.Child("meta").Text(options.PurchasedAtField)) is not { } purchasedAt) return null;
-        if (Amount(billing, "total", options) is not { } total) return null;
-
         return new MediaMarktOrder
         {
             Id = id,
             PurchasedAt = purchasedAt,
-            Total = total,
+            Total = Amount(billing, "total", options),
+            Currency = options.Currency,
             Payment = Payment(billing, options),
             Items = [.. Lines(order, options), .. Shipping(billing, options)],
             State = order.Text("state") ?? string.Empty,
@@ -180,8 +190,8 @@ internal static class MediaMarktOrders
         var prices = product.Child("prices");
         var quantity = product.Int32("quantity") ?? 1;
 
-        if (Amount(prices, "price", options) is not { } paid) return null;
-
+        // neither readable leaves the line's price missing, never a zero and never a dropped line
+        var paid = Amount(prices, "price", options);
         var listed = Amount(prices, "unitOriginal", options);
         var discount = Discount(prices, options);
 
@@ -231,7 +241,13 @@ internal static class MediaMarktOrders
 
         foreach (var adjustment in adjustments.EnumerateArray())
         {
-            if (Amount(adjustment, "value", options) is not { } value) continue;
+            if (Amount(adjustment, "value", options) is not { } value)
+            {
+                // a value that is there and cannot be read: a sum of the others would be a discount nobody stated.
+                // A promotion's null value is a banner and no money
+                if (adjustment.Child("value").Has("amount", out var sent) && sent.ValueKind != JsonValueKind.Null) return null;
+                continue;
+            }
 
             total += value.Value;
             currency = value.Currency;
