@@ -5,7 +5,7 @@ import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
-import { eventTotals } from '@/domain/events';
+import { OWN_CURRENCY, eventTotals } from '@/domain/events';
 import { mirroredSubjectId, planId, unplannedKey } from '@/domain/planning';
 import type { SubjectView } from '@/domain/planning';
 import { reimbSettleFields } from '@/domain/reimbursement';
@@ -279,7 +279,7 @@ describe('planning model (#128)', () => {
     await repo.upsert('transaction', SPACE, 'dinner', { eventId: 'trip' });
     model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
     expect(model.unplannedOf(model.plan!).find((r) => r.kind === 'event')).toMatchObject({ sourceId: 'trip', cents: 4_000 });
-    expect(model.unplannedOf(model.plan!).find((r) => r.kind === 'event')?.cents).toBe(eventTotals(model.data.txs, 'trip').netCents);
+    expect(model.unplannedOf(model.plan!).find((r) => r.kind === 'event')?.cents).toBe(eventTotals(model.data.txs, 'trip', OWN_CURRENCY).netCents);
     expect(model.startedWithOf(model.plan!)).toBe(before);
   });
 

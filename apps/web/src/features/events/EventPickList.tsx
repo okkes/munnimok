@@ -9,8 +9,9 @@ import { visibleTransactions } from '@/db/joined';
 import type { EventRow } from '@/db/types';
 import { unitRefsIn, wholeEvent } from '@/domain/eventClaims';
 import { eventNetText, eventTotals } from '@/domain/events';
+import { useRateBook } from '@/application/fxBook';
+import { inSpaceAt } from '@/domain/trends';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
-import { inSpaceLens } from '@/lib/rates';
 import { Icon } from '@/ui/Icon';
 import { Pill } from '@/ui/primitives';
 import { eventPicture, eventPictureStyle } from './EventsScreen';
@@ -172,7 +173,8 @@ function EventPickRow({
 function EventPeek({ event, testId }: Readonly<{ event: EventRow; testId: string }>) {
   const { t } = useLang();
   const { store, spaceId: openSpace } = useData();
-  const { fmt, display } = useDisplayMoney();
+  const { fmt } = useDisplayMoney();
+  const book = useRateBook();
   const summary = useQuery(
     store,
     async () => {
@@ -184,10 +186,10 @@ function EventPeek({ event, testId }: Readonly<{ event: EventRow; testId: string
       ).length;
       const currency = space?.currency ?? 'EUR';
       // a shared event counts every space's payments, a payment two spaces hold once
-      const whole = wholeEvent(eventTotals(txs, event.id, inSpaceLens(display, currency)), unitRefsIn(txs, event.id), claims, spaceId, currency);
+      const whole = wholeEvent(eventTotals(txs, event.id, inSpaceAt({ currency, book })), unitRefsIn(txs, event.id), claims, spaceId, currency);
       return { totals: whole.totals, count: count + whole.others.length, currency };
     },
-    [event.id, openSpace, display],
+    [event.id, openSpace, book],
   );
   return (
     <div className="mb-2.5 overflow-hidden rounded-card bg-bg" data-testid={testId}>

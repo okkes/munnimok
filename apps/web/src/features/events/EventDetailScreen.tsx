@@ -12,10 +12,12 @@ import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useSpaceTransactions } from '@/application/transactions';
 import { unitRefsIn, wholeEvent } from '@/domain/eventClaims';
 import type { OtherPayment } from '@/domain/eventClaims';
-import { eventCategoryBreakdown, eventNetText, eventPerDayCents, eventSubcategoryBreakdown, eventTotals, eventTxInCategory, suggestableTxs } from '@/domain/events';
+import { eventCategoryBreakdown, eventNetText, eventPerDayCents, eventSubcategoryBreakdown, eventTally, eventTotals, eventTxInCategory, suggestableTxs } from '@/domain/events';
 import { catName, useCategories } from '@/features/categories/useCategories';
+import { useRateBook } from '@/application/fxBook';
+import { inSpaceAt } from '@/domain/trends';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
-import { inSpaceLens } from '@/lib/rates';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
@@ -194,8 +196,10 @@ export function EventDetailScreen() {
     if (events && !event) void navigate({ to: '/events', replace: true });
   }, [events, event, navigate]);
   const currency = space?.currency ?? 'EUR';
-  const { fmt, display } = useDisplayMoney();
-  const inSpace = useMemo(() => inSpaceLens(display, currency), [display, currency]);
+  const { fmt } = useDisplayMoney();
+  const book = useRateBook();
+  const lens = useMemo(() => ({ currency, book }), [currency, book]);
+  const inSpace = useMemo(() => inSpaceAt(lens), [lens]);
   const money = (cents: number) => fmt(cents, currency);
 
   // #493: a credit nets out what it paid back, struck through like the expense it settled
@@ -222,8 +226,9 @@ export function EventDetailScreen() {
       perDay: eventPerDayCents(whole.totals.spentCents, event.from, event.to),
       breakdown: eventCategoryBreakdown(txs, event.id, cats, inSpace),
       suggestions: suggestableTxs(txs, event.id, event.from, event.to),
+      tally: eventTally(txs, event.id, lens),
     };
-  }, [event, txs, cats, sharedClaims, spaceId, currency, inSpace]);
+  }, [event, txs, cats, sharedClaims, spaceId, currency, inSpace, lens]);
 
   if (!event || !view) return <div className="h-full" data-testid="screen-event-detail" />;
 
@@ -314,7 +319,7 @@ export function EventDetailScreen() {
             <img src={eventPicture(event)} alt="" className="h-full w-full object-cover" style={eventPictureStyle(event)} />
             <span className="absolute right-3 bottom-2 rounded-lg bg-black/45 px-2.5 py-1 backdrop-blur-sm">
               <span className="m-num text-[20px] font-semibold text-white" data-testid="eventdetail-total">
-                {eventNetText(view.totals.netCents, currency, fmt)}
+                {markEstimated(eventNetText(view.totals.netCents, currency, fmt), view.tally.estimated)}
               </span>
             </span>
           </div>
@@ -329,6 +334,7 @@ export function EventDetailScreen() {
                 {t('events.spentReceived', { spent: money(view.totals.spentCents), received: money(view.totals.receivedCents) })}
               </span>
             )}
+            <NotCountedNote count={view.tally.missing.length} testId="eventdetail-not-counted" className="mt-0.5" />
             {view.whole.uncounted > 0 && (
               <span className="mt-0.5 block text-[12px] text-ink-3" data-testid="eventdetail-other-currency">
                 {view.whole.uncounted === 1 ? t('events.other.currencyOne') : t('events.other.currencyMany', { n: view.whole.uncounted })}

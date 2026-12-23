@@ -14,7 +14,7 @@ import type { EventSpaceName } from '@/application/events';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useSpaceTransactions } from '@/application/transactions';
 import { unitRefsIn, wholeEvent } from '@/domain/eventClaims';
-import { eventNetText, eventTotals } from '@/domain/events';
+import { eventNetText, eventTally, eventTotals } from '@/domain/events';
 import type { EventRow } from '@/db/types';
 import { focusStyle } from '@/lib/imageFocus';
 import type { ImageFocus } from '@/lib/imageFocus';
@@ -22,8 +22,10 @@ import { ImageFocusFrame } from '@/ui/ImageFocusFrame';
 import { downscaleImage, ownPicture } from '@/lib/image';
 import { usePictureSource } from '@/ui/PictureSource';
 import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
+import { useRateBook } from '@/application/fxBook';
+import { inSpaceAt } from '@/domain/trends';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
-import { inSpaceLens } from '@/lib/rates';
 import { HelpButton } from '@/features/help/HelpButton';
 import { IntroCard } from '@/features/help/IntroCard';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -333,8 +335,10 @@ export function EventsScreen() {
   const txs = useSpaceTransactions();
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
   const currency = space?.currency ?? 'EUR';
-  const { fmt, display } = useDisplayMoney();
-  const inSpace = useMemo(() => inSpaceLens(display, currency), [display, currency]);
+  const { fmt } = useDisplayMoney();
+  const book = useRateBook();
+  const lens = useMemo(() => ({ currency, book }), [currency, book]);
+  const inSpace = useMemo(() => inSpaceAt(lens), [lens]);
   const [formInitial, setFormInitial] = useState<EventRow | 'new' | null>(null);
   const canEdit = useCanEdit(); // #505
   const elsewhere = useEventsElsewhere();
@@ -350,6 +354,7 @@ export function EventsScreen() {
   const renderCard = (event: EventRow) => {
     // a shared event's card counts every space's payments, a payment two spaces hold once
     const own = eventTotals(txs ?? [], event.id, inSpace);
+    const tally = eventTally(txs ?? [], event.id, lens);
     const { totals } = wholeEvent(own, unitRefsIn(txs ?? [], event.id), sharedClaims?.get(event.id), spaceId, currency);
     const cost = Math.max(totals.netCents, 0);
     const overBudget = !!event.budgetCents && totals.netCents > event.budgetCents;
@@ -364,7 +369,7 @@ export function EventsScreen() {
           <img src={eventPicture(event)} alt="" loading="lazy" className="h-full w-full object-cover" style={eventPictureStyle(event)} />
           <span className="absolute right-3 bottom-2 rounded-lg bg-black/45 px-2 py-0.5 backdrop-blur-sm">
             <span className="m-num text-[14px] font-semibold text-white" data-testid={`event-total-${event.id}`}>
-              {eventNetText(totals.netCents, currency, fmt)}
+              {markEstimated(eventNetText(totals.netCents, currency, fmt), tally.estimated)}
             </span>
           </span>
         </div>
@@ -389,6 +394,7 @@ export function EventsScreen() {
           {!!event.budgetCents && (
             <ProgressBar className="mt-2" value={cost / event.budgetCents} tone={overBudget ? 'negative' : 'accent'} />
           )}
+          <NotCountedNote count={tally.missing.length} testId={`event-not-counted-${event.id}`} className="mt-1" />
         </div>
       </button>
     );

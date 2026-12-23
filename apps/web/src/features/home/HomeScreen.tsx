@@ -56,14 +56,13 @@ import { useInsights } from '@/application/insights';
 import { useInsightText } from '@/features/insights/insightText';
 import { useProposedMatches } from '@/application/receiptLinks';
 import { useNewTransactions } from '@/application/newTxs';
-import { eventNetText, eventTotals } from '@/domain/events';
+import { eventNetText, eventTally, eventTotals } from '@/domain/events';
 import { goalCashOutsIn, goalProgress } from '@/domain/goals';
 import { debtsOverview } from '@/domain/debts';
 import { AheadCircle } from '@/features/planning/AheadCircle';
 import { budgetColor, ratioPct } from '@/features/budgets/budgetUi';
 import { budgetDaysLeft, budgetOptsFor } from '@/domain/budgets';
 import { fmtCents } from '@/lib/money';
-import { inSpaceLens } from '@/lib/rates';
 import { useRateBook } from '@/application/fxBook';
 import { sumIn } from '@/domain/fx';
 import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
@@ -1072,7 +1071,8 @@ export function HomeScreen() {
   function renderEventsBlock() {
     if (!featuredEvent) return null; // Explore carries the door (#121 v2)
     const today = localToday();
-    const netCents = eventTotals(allTxs ?? [], featuredEvent.id, inSpaceLens(display, currency)).netCents; // #448: cost, or the surplus with a plus
+    const netCents = eventTotals(allTxs ?? [], featuredEvent.id, inSpaceAt(lens)).netCents; // #448: cost, or the surplus with a plus
+    const eventEstimated = eventTally(allTxs ?? [], featuredEvent.id, lens).estimated;
     const from = featuredEvent.from;
     const running = !!from && from <= today && (!featuredEvent.to || featuredEvent.to >= today);
     let statusLine = t('events.latest');
@@ -1099,7 +1099,7 @@ export function HomeScreen() {
             <img src={eventPicture(featuredEvent)} alt="" loading="lazy" className="h-full w-full object-cover" style={eventPictureStyle(featuredEvent)} />
             <span className="absolute inset-x-0 bottom-0 flex items-baseline justify-between bg-gradient-to-t from-black/60 to-transparent px-3 pt-4 pb-1.5">
               <span className="truncate text-[14px] font-semibold text-white">{featuredEvent.name}</span>
-              <span className="m-num shrink-0 pl-2 text-[13px] font-semibold text-white">{eventNetText(netCents, currency, fmt)}</span>
+              <span className="m-num shrink-0 pl-2 text-[13px] font-semibold text-white">{markEstimated(eventNetText(netCents, currency, fmt), eventEstimated)}</span>
             </span>
           </span>
           <span className="block px-3 py-1.5 text-[11px] text-ink-4">{statusLine}</span>

@@ -9,7 +9,7 @@ import { cardFileIds, isPictureData } from '@/domain/eventCard';
 import { planFollow, unitsOf, withUnitEvents } from '@/domain/eventClaims';
 import type { ClaimFacts, FollowInput, FollowUnit, FollowWrite, Unit } from '@/domain/eventClaims';
 import { eventScopeId, eventTxId } from '@/domain/eventIds';
-import { eventTotals } from '@/domain/events';
+import { OWN_CURRENCY, eventTotals } from '@/domain/events';
 import { txMetaId } from '@/domain/feedIds';
 import { netAmountCents, partNetCents } from '@/domain/reimbursement';
 import { txTitle } from '@/lib/text';
@@ -82,7 +82,7 @@ function unitAlone(tx: SpaceTx, unit: Unit, eventId: string): TxView {
 export function claimFactsOf(tx: SpaceTx, unit: Unit, eventId: string): ClaimFacts {
   const part = unit.partIndex === undefined ? undefined : tx.splits?.[unit.partIndex];
   const sign = tx.amountCents < 0 ? -1 : 1;
-  const { spentCents, receivedCents } = eventTotals([unitAlone(tx, unit, eventId)], eventId);
+  const { spentCents, receivedCents } = eventTotals([unitAlone(tx, unit, eventId)], eventId, OWN_CURRENCY);
   return {
     txId: tx.id,
     home: tx.feedSpaceId ?? tx.spaceId,

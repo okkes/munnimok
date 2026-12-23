@@ -57,7 +57,7 @@ import {
   canSkipPeriod,
 } from './planning';
 import type { PeriodLedger, SliceOwners, SubjectContext, SubjectView } from './planning';
-import { eventTotals } from './events';
+import { OWN_CURRENCY, eventTotals } from './events';
 import type { TxSliceView } from './txSlices';
 
 const space = { periodType: 'month' as const, periodDay: 1 };
@@ -266,7 +266,7 @@ describe('realization: one owner per slice (#557)', () => {
     expect(sliceOwner(slice({ eventId: 'ev', catId: 'reimbursed' }), owners)).toBeNull();
     expect(periodLedger([dinner], period, eventOwners).byEvent.get('ev')).toBe(40_00);
     expect(eventNetBefore([dinner, settledEarlier], 'ev', period.start, eventOwners)).toBe(0);
-    expect(eventTotals([dinner], 'ev').netCents).toBe(40_00);
+    expect(eventTotals([dinner], 'ev', OWN_CURRENCY).netCents).toBe(40_00);
   });
 });
 
