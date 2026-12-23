@@ -10,7 +10,6 @@ import { useCounterAccounts } from '@/application/accounts';
 import type { TxTransformFields } from '@/db/joined';
 import type { Repo } from '@/db/repo';
 import type { StorageBackend } from '@/db/backend';
-import { reportError } from '@/lib/report';
 import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { useReviewedSettle } from './useReviewedSettle';
 import { ReviewReimbRow, useReviewReimbursements } from './ReviewReimbursements';
@@ -1830,7 +1829,7 @@ export function ReviewScreen() {
           queue={counterBulk.items}
           target={counterBulk.target}
           rows={allTxs ?? []}
-          onResolve={(item, peerId) => void resolveCounterBulk(item as SpaceTx, peerId).catch((err: unknown) => reportError('review-confirm', err))}
+          onResolve={(item, peerId) => resolveCounterBulk(item as SpaceTx, peerId)}
           onDone={(resolved) => {
             if (resolved > 0) void logActivity(store, repo, spaceId, 'review', `+${resolved}`);
             setCounterBulk(null);

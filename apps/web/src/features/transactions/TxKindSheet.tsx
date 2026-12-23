@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { fromMinor } from '@/domain/currency';
 import { localDate } from '@/domain/periods';
 import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactions';
@@ -28,6 +29,7 @@ import { SearchField } from '@/ui/SearchField';
 import { Pill } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { TxRow } from '@/ui/TxRow';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 
 export const TX_KIND_VISUAL: Record<TxKind, { icon: string; color: string }> = {
   standard: { icon: 'cash-multiple', color: '#27AE60' },
@@ -366,6 +368,7 @@ export function CounterMatchSheet({
   onPick,
   contextRow,
   progress,
+  notice,
 }: Readonly<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -378,6 +381,8 @@ export function CounterMatchSheet({
   onPick: (txId: string) => void;
   contextRow?: TransactionRow;
   progress?: string;
+  /** under the row it is about: what became of the last pick (a queue's write that did not land) */
+  notice?: ReactNode;
 }>) {
   const { t, lang } = useLang();
   const [query, setQuery] = useState('');
@@ -484,6 +489,7 @@ export function CounterMatchSheet({
               </p>
             </div>
           )}
+          {notice}
           {onCreate && door('counter-fork-create', 'plus-circle-outline', t('tx.counterForkCreate'), t('tx.counterForkCreateSub'), onCreate)}
           {/* #255: "link and wait" is the one honest exit; a separate None door confused more than it solved */}
           {onWait && door('counter-fork-wait', 'clock-outline', t('tx.counterForkWait'), t('tx.counterForkWaitSub'), onWait)}
@@ -554,8 +560,9 @@ export function BulkCounterQueue({
   queue: readonly TransactionRow[];
   target: { id: string; name: string } | null;
   rows: readonly TransactionRow[];
-  /** peerId = the picked existing row; null = link-and-wait */
-  onResolve: (tx: TransactionRow, peerId: string | null) => void;
+  /** peerId = the picked existing row; null = link-and-wait. A write handed back as a promise is waited for: one that
+   *  fails is said on the queue, which stays on its row */
+  onResolve: (tx: TransactionRow, peerId: string | null) => unknown;
   /** fires once — queue exhausted or dismissed early */
   onDone: (resolved: number) => void;
 }>) {
@@ -563,20 +570,38 @@ export function BulkCounterQueue({
   const resolvedRef = useRef(0);
   // a pick closes the inner sheet — that close must not read as dismiss
   const advancingRef = useRef(false);
+  const busyRef = useRef(false);
+  const doneRef = useRef(false);
+  const failure = useWriteFailure('review-confirm');
   const current = queue[index];
   if (!current) return null;
-  const advance = () => {
+  const finish = () => {
+    if (doneRef.current) return;
+    doneRef.current = true;
+    onDone(resolvedRef.current);
+  };
+  const resolve = (peerId: string | null) => {
     advancingRef.current = true;
-    resolvedRef.current += 1;
-    if (index + 1 >= queue.length) onDone(resolvedRef.current);
-    else setIndex(index + 1);
+    if (busyRef.current) return;
+    busyRef.current = true;
+    void failure
+      .run(async () => {
+        await Promise.resolve(onResolve(current, peerId));
+      })
+      .then((landed) => {
+        busyRef.current = false;
+        if (!landed) return;
+        resolvedRef.current += 1;
+        if (index + 1 >= queue.length) finish();
+        else setIndex(index + 1);
+      });
   };
   return (
     <CounterMatchSheet
       key={current.id}
       open
       onOpenChange={(next) => {
-        if (!next && !advancingRef.current) onDone(resolvedRef.current);
+        if (!next && !advancingRef.current) finish();
         advancingRef.current = false;
       }}
       target={target}
@@ -584,14 +609,9 @@ export function BulkCounterQueue({
       rows={rows}
       contextRow={current}
       progress={`${index + 1}/${queue.length}`}
-      onWait={() => {
-        onResolve(current, null);
-        advance();
-      }}
-      onPick={(txId) => {
-        onResolve(current, txId);
-        advance();
-      }}
+      notice={<WriteFailedNote show={failure.failed} testId="counter-queue-failed" className="mb-2" />}
+      onWait={() => resolve(null)}
+      onPick={(txId) => resolve(txId)}
     />
   );
 }

@@ -186,6 +186,59 @@ describe('ReviewScreen (demo identity)', () => {
     db.close();
   }, 25_000);
 
+  it('#802: a sibling’s counter pick that fails to save says so on the queue, which stays on that sibling until it lands', async () => {
+    // the fill pass would write beside the queue: held off, so the one write that fails is the queue's own
+    vi.doMock('@/application/autoFill', async (original) => ({
+      ...(await original<typeof import('@/application/autoFill')>()),
+      autoFillSpaces: () => Promise.resolve(0),
+    }));
+    try {
+      renderApp('/home');
+      await screen.findByTestId('screen-home');
+      await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+      const seed = new MunniDB('munni_demo');
+      const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revqfail'), { trackOutbox: false });
+      for (const [id, date] of [['rq1', '2026-01-02'], ['rq2', '2026-01-03']]) {
+        await seedRepo.upsert('transaction', DEMO_SPACE_ID, id, { accountId: 'demo_main', date, amountCents: -700, currency: 'EUR', merchant: 'Pocket money Kim', needsReview: 1 });
+      }
+      for (const [id, date] of [['rqc1', '2026-01-02'], ['rqc2', '2026-01-03']]) {
+        await seedRepo.upsert('transaction', DEMO_SPACE_ID, id, { accountId: 'demo_save', date, amountCents: 700, currency: 'EUR', merchant: `Pot side ${id}`, catId: 'uncategorized', needsReview: 0 });
+      }
+      seed.close();
+      cleanup();
+      renderApp('/review');
+      await screen.findByTestId('review-card');
+      await screen.findByTestId('review-bulk');
+      fireEvent.click(screen.getByTestId('review-counter-row'));
+      fireEvent.click(await screen.findByTestId('counter-pick-demo_save'));
+      await waitFor(() => expect(screen.getByTestId('review-counter-row').textContent).toContain('Demo Savings'));
+      fireEvent.click(await screen.findByTestId('review-countertx-row'));
+      fireEvent.click((await screen.findByTestId('counter-dup-rqc1')).querySelector('button')!);
+      await waitFor(() => expect(screen.getByTestId('review-countertx-row').textContent).toContain('Pot side'));
+      fireEvent.click(screen.getByTestId('review-bulk-toggle'));
+      fireEvent.click(screen.getByTestId('review-confirm-btn'));
+      await screen.findByTestId('counter-queue-context', undefined, { timeout: 10_000 });
+
+      const failing = vi.spyOn(Repo.prototype, 'atomic').mockRejectedValueOnce(new Error('the store refused the write'));
+      fireEvent.click((await screen.findByTestId('counter-dup-rqc2')).querySelector('button')!);
+      expect((await screen.findByTestId('counter-queue-failed')).textContent).toContain('Not saved');
+      expect(screen.getByTestId('counter-queue-context').textContent).toContain('1/1');
+      failing.mockRestore();
+
+      fireEvent.click((await screen.findByTestId('counter-dup-rqc2')).querySelector('button')!);
+      await waitFor(() => expect(screen.queryByTestId('counter-queue-context')).toBeNull(), { timeout: 10_000 });
+      const db = new MunniDB('munni_demo');
+      await waitFor(async () => {
+        const sibling = await db.transactions.get('rq2');
+        expect(sibling?.needsReview).toBe(0);
+        expect(sibling?.transferPeerId).toBe('rqc2');
+      }, { timeout: 8000 });
+      db.close();
+    } finally {
+      vi.doUnmock('@/application/autoFill');
+    }
+  }, 30_000);
+
   // #745: seeds a wallet and its rows — a payment there that is the bank row's own purchase (same sign, same cents)
   const seedCounterTwins = async (rows: Record<string, { accountId: string; date: string; merchant: string; review?: boolean }>, counter = 'demo_wallet') => {
     renderApp('/home');
