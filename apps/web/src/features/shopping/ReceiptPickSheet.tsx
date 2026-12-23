@@ -14,6 +14,7 @@ import { Icon } from '@/ui/Icon';
 import { Chip } from '@/ui/primitives';
 import { SearchField } from '@/ui/SearchField';
 import { Sheet } from '@/ui/Sheet';
+import { ReceiptFigure } from './ReceiptFigure';
 import { ReceiptPeekSheet } from './ReceiptPeekSheet';
 import { filterReceipts, itemCount, receiptFilter, receiptParties } from './receiptPick';
 
@@ -70,7 +71,7 @@ function ProposalRow({
   amount,
   testId,
   onOpen,
-}: Readonly<{ icon: string; color: string; title: string; sub: string; amount: string; testId: string; onOpen?: () => void }>) {
+}: Readonly<{ icon: string; color: string; title: string; sub: string; amount: ReactNode; testId: string; onOpen?: () => void }>) {
   const inner = (
     <>
       <Icon name={icon} size={18} color={color} />
@@ -148,7 +149,7 @@ export function ReceiptProposalCard({
         color="var(--m-accent-deep)"
         title={link.merchant ?? partyName(link.source)}
         sub={`${t('receipts.proposedBadge')} · ${fmtReceiptDay(link.date, lang)}${items}`}
-        amount={fmtCents(link.totalCents, link.currency ?? currency, lang)}
+        amount={<ReceiptFigure cents={link.totalCents} sure={link.totalSure} currency={link.currency ?? currency} total />}
         testId={ids.open ?? `${ids.card}-open`}
         onOpen={onOpenReceipt}
       />
@@ -223,7 +224,14 @@ function ReceiptPickRow({
             </span>
           )}
         </span>
-        <span className="m-num shrink-0 text-[14px] font-semibold text-ink">{fmtCents(receipt.totalCents, receipt.currency ?? currency, lang)}</span>
+        <ReceiptFigure
+          cents={receipt.totalCents}
+          sure={receipt.totalSure}
+          currency={receipt.currency ?? currency}
+          total
+          testId={`${pickTestId}-total`}
+          className="m-num shrink-0 text-[14px] font-semibold text-ink"
+        />
         <Icon name={selected ? 'radiobox-marked' : 'radiobox-blank'} size={20} color={selected ? 'var(--m-accent)' : 'var(--m-ink-4)'} />
       </button>
       {/* the look is offered on the chosen row only: one target a row, and the receipt is a tap away before it is attached */}

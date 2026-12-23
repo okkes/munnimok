@@ -23,6 +23,7 @@ import { isTwin, useReceiptOps } from '@/application/receipts';
 import { applyPick, attachedElsewhere, candidatesFor, describeTxFor, dropAttached, suggestionsFor } from '@/features/shopping/receiptPick';
 import { ReceiptPickSheet } from '@/features/shopping/ReceiptPickSheet';
 import { ReceiptPeekSheet } from '@/features/shopping/ReceiptPeekSheet';
+import { receiptFigureText } from '@/features/shopping/ReceiptFigure';
 import { ReceiptShotsStep, useReceiptShots } from '@/features/shopping/ReceiptShots';
 import { OfferedTwinNote } from '@/features/shopping/ReceiptDuplicate';
 import { BulkReceiptQueue } from '@/features/shopping/BulkReceiptQueue';
@@ -510,7 +511,7 @@ function receiptRowFor(
   t: ReturnType<typeof useLang>['t'],
 ): { face: string; receipt?: ReceiptRow; asks: boolean } {
   const { attached, proposal, stage, auto } = state;
-  const name = (r: ReceiptRow) => `${r.merchant ?? partyName(r.source)} · ${fmtCents(r.totalCents, r.currency ?? currency, lang)}`;
+  const name = (r: ReceiptRow) => `${r.merchant ?? partyName(r.source)} · ${receiptFigureText(r.totalCents, r.totalSure, r.currency ?? currency, lang, t)}`;
   const none = { face: t('review.receiptNone'), asks: false };
   if (stage.kind === 'picked') return { face: name(stage.receipt), receipt: stage.receipt, asks: true };
   if (stage.kind === 'none') return none;

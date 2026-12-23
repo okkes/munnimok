@@ -50,7 +50,7 @@ const picksOf = (rows: readonly Row[], cats: FiledCats): ReceiptPick[] =>
 function sheetLines(
   items: readonly ReceiptItem[] | undefined,
   lineCats: Readonly<Record<string, LineCat>> | undefined,
-  receiptCents: number | undefined,
+  receiptCents: number | null | undefined,
   wholeCents: number,
 ): ReceiptLine[] {
   const own = receiptLines(items, lineCats);
@@ -377,8 +377,9 @@ export function ReceiptCatsSheet({
   /** the reader's answers: a discount comes off the products it names */
   lineCats?: Readonly<Record<string, LineCat>>;
   /** #712: the receipt's total where it is in another currency than the transaction: its lines are carried over to the
-   *  whole payment (what was paid back included) in proportion, so every amount here is in the payment's money */
-  receiptCents?: number;
+   *  whole payment (what was paid back included) in proportion, so every amount here is in the payment's money; null:
+   *  in another currency with no total known */
+  receiptCents?: number | null;
   currency: string;
   netCents: number;
   /** what of the transaction was paid back — said, so the smaller amount explains itself */

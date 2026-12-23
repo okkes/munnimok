@@ -11,6 +11,7 @@ import { SqlStorageBackend } from '@/db/sqlBackend';
 import { initSqlSchema } from '@/db/sqlSchema';
 import type { EntityName, OutboxRow } from '@/db/types';
 import { minorUnitChange } from '@/domain/minorUnitFields';
+import { lineMark } from '@/domain/receiptLineCats';
 import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { sealFile } from '@/lib/sealedFile';
 import { applyOp } from '@/sync/merge';
@@ -95,6 +96,24 @@ describe('minorUnitChange', () => {
     expect(minorUnitChange('transaction', row({ amountCents: 1235, minorUnits: 0 }), 'JPY')).toBeNull();
     expect(minorUnitChange('budget', row({ amountCents: 123456 }), 'JPY')).toBeNull();
     expect(minorUnitChange('txMeta', row({ needsReview: 0 }), 'JPY')).toBeNull();
+  });
+
+  it('#797: a receipt’s figure that is not known stays null and its line keeps its answer; the marks are no amounts', () => {
+    const items = [
+      { name: 'Made-up dates', totalCents: null },
+      { name: 'Made-up figs', totalCents: 1234, sure: 'est' },
+    ];
+    const answer = { of: lineMark({ name: 'Made-up dates', totalCents: null }), s: 'cat', k: 'groceryFruit', v: 'c1' };
+    const row = { id: 'rcp-kwd', spaceId: SPACE, deleted: 0, fieldVersions: {}, totalCents: null, totalSure: 'est', items, lineCats: { '0': answer } };
+    const change = minorUnitChange('receipt', row, 'KWD');
+    expect(change?.fields).toEqual({
+      items: [
+        { name: 'Made-up dates', totalCents: null },
+        { name: 'Made-up figs', totalCents: 12340, sure: 'est' },
+      ],
+      lineCats: { '0': answer },
+      minorUnits: 3,
+    });
   });
 
   it('stands right behind the floor where no field was ever stamped, and three decimals more go exact', () => {

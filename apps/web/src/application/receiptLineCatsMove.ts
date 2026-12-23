@@ -73,7 +73,7 @@ function namesOp(row: OldShape): Stamped | null {
   if (!stamp || !byName) return null;
   const lineCats: Record<string, LineCat> = {};
   (row.items ?? []).forEach((item, index) => {
-    if (item.kind || item.totalCents <= 0) return;
+    if (item.kind || (item.totalCents !== null && item.totalCents <= 0)) return;
     const said = keptFor(byName, item.name);
     if (said === undefined) return;
     if (BUNDLED_READER_KEYS.has(said)) lineCats[String(index)] = answered(item, { s: 'cat', k: said });

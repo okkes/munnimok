@@ -603,11 +603,18 @@ export interface GoalContributionRow extends SyncEnvelope {
 }
 
 
+/** #797: a receipt's figure that was worked out, not stated (our own sum of the lines, quantity times unit price, a
+ *  reading marked unsure); absent beside a number = confirmed, a `null` figure = missing — never 0, never a guess */
+export type FigureSure = 'est';
+
 export interface ReceiptItem {
   name: string;
   qty?: number;
   unitCents?: number;
-  totalCents: number;
+  /** null = the price is not on the receipt (the line is kept for its name) */
+  totalCents: number | null;
+  /** present = `totalCents` is estimated */
+  sure?: FigureSure;
   /** a line that is not a product (the connector says which) — absent = product */
   kind?: 'fee' | 'deposit' | 'discount' | 'adjustment' | 'unattributed';
   /** #567: what came off this very line (negative), as the shop states it — `totalCents` is the line before it */
@@ -697,7 +704,10 @@ export interface ReceiptRow extends SyncEnvelope, MinorUnitMark {
    *  catalogue is the only list; the client never enumerates parties */
   source: string;
   date: string;
-  totalCents: number;
+  /** null = the total is not known (the receipt is kept and can still be linked by hand) */
+  totalCents: number | null;
+  /** present = the total is estimated; absent = confirmed (or missing when `totalCents` is null) */
+  totalSure?: FigureSure;
   /** the party's currency (ISO); absent on photo receipts = the space's */
   currency?: string;
   merchant?: string;
@@ -712,7 +722,8 @@ export interface ReceiptRow extends SyncEnvelope, MinorUnitMark {
   instanceId?: string;
   payment?: ReceiptPayment;
   documents?: ReceiptDocument[];
-  /** false when the party says the line items do not add up to the total */
+  /** false when the party's lines do not add up to its stated total — only ever written for a confirmed total with
+   *  every line price known: absent is no claim either way */
   reconciled?: boolean;
   /** #726: the time of the purchase (hh:mm) and the receipt's own number, as a reading found them: what tells two equal
    *  purchases apart */
@@ -865,7 +876,7 @@ export interface ReceiptLinkRow extends SyncEnvelope, MinorUnitMark {
 /** a link read together with the receipt it names: what every screen draws */
 export interface LinkedReceipt
   extends ReceiptLinkRow,
-    Pick<ShownReceipt, 'source' | 'instanceId' | 'date' | 'totalCents' | 'merchant' | 'items' | 'lineCats' | 'reconciled' | 'currency' | 'imageId' | 'moreImageIds' | 'payment' | 'documents'> {
+    Pick<ShownReceipt, 'source' | 'instanceId' | 'date' | 'totalCents' | 'totalSure' | 'merchant' | 'items' | 'lineCats' | 'reconciled' | 'currency' | 'imageId' | 'moreImageIds' | 'payment' | 'documents'> {
   receipt: ShownReceipt;
 }
 

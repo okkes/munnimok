@@ -18,6 +18,7 @@ import type { Catalog } from '@/features/categories/useCategories';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { ImageZoomView } from '@/features/shopping/ImageZoomView';
 import { formatQty } from '@/features/shopping/ReceiptItems';
+import { ReceiptFigure } from '@/features/shopping/ReceiptFigure';
 import { fmtCents } from '@/lib/money';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
@@ -232,13 +233,20 @@ function Receipt({ receipt, index, currency, pictures, onPicture }: Readonly<{ r
           {receipt.merchant ?? t('receipt.sourcePhoto')}
           {receipt.date && ` · ${localDate(receipt.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' })}`}
         </span>
-        {receipt.totalCents !== undefined && <span className="m-num text-[12px] font-semibold text-ink">{fmtCents(receipt.totalCents, currency, lang)}</span>}
+        <ReceiptFigure
+          cents={receipt.totalCents ?? null}
+          sure={receipt.totalSure}
+          currency={currency}
+          total
+          testId={`eventpay-receipt-${index}-total`}
+          className="m-num text-[12px] font-semibold text-ink"
+        />
       </div>
       {(receipt.items ?? []).map((item, at) => (
         <div key={`${at}-${item.name}`} className="flex items-baseline gap-2 border-t border-line-2 px-4 py-2 text-[13px]" data-testid={`eventpay-receipt-${index}-item-${at}`}>
           <span className="min-w-0 flex-1 text-ink">{item.name}</span>
           {formatQty(item, lang) && <span className="text-[11px] text-ink-4">{formatQty(item, lang)}</span>}
-          {item.cents !== undefined && <span className="m-num text-ink">{fmtCents(item.cents, currency, lang)}</span>}
+          <ReceiptFigure cents={item.cents ?? null} sure={item.sure} currency={currency} testId={`eventpay-receipt-${index}-item-${at}-amount`} className="m-num text-ink" />
         </div>
       ))}
     </div>

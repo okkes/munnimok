@@ -11,10 +11,11 @@ export interface ReceiptFacts {
   /** hh:mm */
   time?: string | null;
   number?: string | null;
-  totalCents: number;
+  /** null = not known: two receipts are never one by an amount neither states */
+  totalCents: number | null;
   currency?: string | null;
   reconciled?: boolean;
-  items?: readonly { totalCents: number }[];
+  items?: readonly { totalCents: number | null }[];
 }
 
 export interface KeptReceipt extends ReceiptFacts {
@@ -69,7 +70,7 @@ function sameDay(fresh: ReceiptFacts, kept: KeptReceipt): boolean {
 }
 
 const sameMoney = (fresh: ReceiptFacts, kept: ReceiptFacts): boolean =>
-  fresh.totalCents > 0 && fresh.totalCents === kept.totalCents && (!fresh.currency || !kept.currency || fresh.currency === kept.currency);
+  fresh.totalCents !== null && fresh.totalCents > 0 && fresh.totalCents === kept.totalCents && (!fresh.currency || !kept.currency || fresh.currency === kept.currency);
 
 const minutes = (time: string): number => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
 const numberKey = (number: string): string => number.toLowerCase().replaceAll(/[^a-z0-9]/g, '');
@@ -85,13 +86,15 @@ function provenOne(fresh: ReceiptFacts, kept: ReceiptFacts): boolean {
   return !!fresh.time && !!kept.time && Math.abs(minutes(fresh.time) - minutes(kept.time)) <= 1;
 }
 
-/** the share of lines both hold, by amount: a second reading names a line differently far more often than it prices it so */
-export function lineOverlap(a: readonly { totalCents: number }[], b: readonly { totalCents: number }[]): number {
+/** the share of lines both hold, by amount: a second reading names a line differently far more often than it prices it so;
+ *  a line without a price shares nothing, yet it is still a line */
+export function lineOverlap(a: readonly { totalCents: number | null }[], b: readonly { totalCents: number | null }[]): number {
   if (a.length === 0 || b.length === 0) return 0;
   const left = new Map<number, number>();
-  for (const line of a) left.set(line.totalCents, (left.get(line.totalCents) ?? 0) + 1);
+  for (const { totalCents } of a) if (totalCents !== null) left.set(totalCents, (left.get(totalCents) ?? 0) + 1);
   let shared = 0;
   for (const line of b) {
+    if (line.totalCents === null) continue;
     const count = left.get(line.totalCents) ?? 0;
     if (count > 0) {
       shared += 1;

@@ -1,13 +1,13 @@
 import type { StorageBackend } from '@/db/backend';
 import { visibleAccounts } from '@/db/joined';
 import type { SpaceAccount, SpaceTx } from '@/db/joined';
-import type { EventFileRow, ReceiptLinkRow, ReceiptRow, TxSplit } from '@/db/types';
+import type { EventFileRow, ReceiptItem, ReceiptLinkRow, ReceiptRow, TxSplit } from '@/db/types';
 import { buildCatalog, isOtherSub, visibleCategoryRows } from '@/domain/catalog';
 import type { Catalog } from '@/domain/catalog';
 import type { CatalogDoc } from '@/domain/catalogDoc';
 import { REIMBURSED_ID } from '@/domain/categories';
 import { isPictureData, maskedCard } from '@/domain/eventCard';
-import type { CardCategory, CardPart, CardReceipt, CardReimbursement, EventTxCard } from '@/domain/eventCard';
+import type { CardCategory, CardPart, CardReceipt, CardReceiptItem, CardReimbursement, EventTxCard } from '@/domain/eventCard';
 import type { CardPicture, Unit } from '@/domain/eventClaims';
 import { eventFileId } from '@/domain/eventIds';
 import { creditRemainingCents, givenCents, partNetCents, remainingCents, totalReimbursedCents } from '@/domain/reimbursement';
@@ -162,6 +162,17 @@ async function picturesOf(store: StorageBackend, receipt: ReceiptRow, pictures: 
   return fileIds;
 }
 
+// #797: a figure not known stays out of the card (never a 0), and one worked out keeps its mark
+const cardItem = (item: ReceiptItem): CardReceiptItem => ({
+  name: item.name,
+  ...(item.qty === undefined ? {} : { qty: item.qty }),
+  ...(item.unit ? { unit: item.unit } : {}),
+  ...(item.totalCents === null ? {} : { cents: item.totalCents, ...(item.sure ? { sure: item.sure } : {}) }),
+});
+
+const cardTotal = (receipt: ReceiptRow): Pick<CardReceipt, 'totalCents' | 'totalSure'> =>
+  receipt.totalCents === null ? {} : { totalCents: receipt.totalCents, ...(receipt.totalSure ? { totalSure: receipt.totalSure } : {}) };
+
 async function receiptsOf(store: StorageBackend, source: CardSource, tx: SpaceTx, pictures: Pictures, stamps: Stamps, out: CardPicture[]): Promise<CardReceipt[] | undefined> {
   const links = source.links.filter((link) => linksTo(link, tx.id));
   if (links.length === 0) return undefined;
@@ -173,11 +184,11 @@ async function receiptsOf(store: StorageBackend, source: CardSource, tx: SpaceTx
   for (const receipt of rows) {
     stamps.add(receipt);
     const fileIds = await picturesOf(store, receipt, pictures, out);
-    const items = (receipt.items ?? []).map((item) => ({ name: item.name, ...(item.qty === undefined ? {} : { qty: item.qty }), ...(item.unit ? { unit: item.unit } : {}), cents: item.totalCents }));
+    const items = (receipt.items ?? []).map(cardItem);
     receipts.push({
       ...(receipt.source === 'photo' ? {} : { merchant: receipt.merchant ?? partyName(receipt.source) }),
       date: receipt.date,
-      totalCents: receipt.totalCents,
+      ...cardTotal(receipt),
       ...(items.length > 0 ? { items } : {}),
       ...(fileIds.length > 0 ? { fileIds } : {}),
     });

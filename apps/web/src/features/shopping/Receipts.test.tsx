@@ -12,8 +12,10 @@ import { lineMark } from '@/domain/receiptLineCats';
 import { LangProvider } from '@/i18n';
 import type { Lang } from '@/i18n';
 import { dataUrlBytes } from './PdfView';
+import { ReceiptBody } from './ReceiptBody';
 import { ReceiptFacts } from './ReceiptFacts';
 import { ReceiptItems, filedLines, formatQty } from './ReceiptItems';
+import { ReceiptList } from './ReceiptList';
 import { clampZoom } from './ZoomFrame';
 
 // pdf.js is mocked: happy-dom has no canvas, and the viewer's shape is what is under test
@@ -1972,6 +1974,62 @@ describe('A receipt’s lines', () => {
     expect((await screen.findByTestId('receipt-item-cat-0', {}, { timeout: 5000 })).textContent).toBe('Groceries › Snacks');
     expect(screen.getByTestId('receipt-item-cat-2').textContent).toBe('Groceries › Snacks');
   }, 30_000);
+});
+
+describe('#797: a receipt’s figures as they are known', () => {
+  const row = (id: string, fields: Partial<ReceiptRow>): ReceiptRow =>
+    ({ id, spaceId: 'demo_space', source: 'mock', date: '2026-07-03', merchant: 'Made-up Market', deleted: 0, hlc: '', fieldVersions: {}, ...fields }) as unknown as ReceiptRow;
+  const lines: ReceiptItem[] = [
+    { name: 'Made-up loaf', totalCents: 250 },
+    { name: 'Made-up olives', totalCents: null },
+    { name: 'Made-up honey', qty: 2, unitCents: 225, totalCents: 450, sure: 'est' },
+  ];
+
+  beforeEach(() => {
+    cleanup();
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+  });
+
+  it('a stated total as it is; a worked-out one with ≈ and why; one not known as a dash with words, never 0,00', async () => {
+    renderWithData(<ReceiptBody receipt={shownReceipt(row('r-stated', { totalCents: 700 }))} currency="EUR" />);
+    expect((await screen.findByTestId('receipt-view-total')).textContent).toBe('€7.00');
+
+    cleanup();
+    renderWithData(<ReceiptBody receipt={shownReceipt(row('r-est', { totalCents: 700, totalSure: 'est', reconciled: false, items: lines }))} currency="EUR" />);
+    const estimated = await screen.findByTestId('receipt-view-total');
+    expect(estimated.textContent).toMatch(/^≈ €7\.00/);
+    expect(estimated.textContent).toContain('Worked out from the lines');
+    // a total worked out was never checked against the lines: nothing to tell
+    expect(screen.queryByTestId('receipt-unreconciled')).toBeNull();
+
+    cleanup();
+    renderWithData(<ReceiptBody receipt={shownReceipt(row('r-none', { totalCents: null, items: lines }))} currency="EUR" />);
+    const missing = await screen.findByTestId('receipt-view-total');
+    expect(missing.textContent).toContain('—');
+    expect(missing.textContent).toContain('Not on the receipt');
+    expect(missing.textContent).not.toMatch(/€/);
+    expect(missing.className).not.toMatch(/danger|warning/);
+  });
+
+  it('a line without its price shows a dash with words; a worked-out price ≈ with why', async () => {
+    renderWithData(<ReceiptItems items={lines} currency="EUR" />);
+    const missing = await screen.findByTestId('receipt-item-amount-1');
+    expect(missing.textContent).toBe('—Not on the receipt');
+    expect(screen.getByTestId('receipt-item-amount-2').textContent).toBe('≈ €4.50, Worked out, not stated');
+    expect(screen.getByTestId('receipt-item-amount-0').textContent).toBe('€2.50');
+  });
+
+  it('in the list a total not known is a dash, and a search by an amount’s digits leaves it out', async () => {
+    const items = [{ receipt: row('r-a', { totalCents: null }) }, { receipt: row('r-b', { totalCents: 1250, totalSure: 'est', date: '2026-07-02' }) }];
+    renderWithData(<ReceiptList items={items} fallbackCurrency="EUR" onOpen={() => undefined} empty={null} />);
+    expect((await screen.findByTestId('receipt-total-r-a')).textContent).toContain('Not on the receipt');
+    expect(screen.getByTestId('receipt-total-r-b').textContent).toMatch(/^≈ €12\.50/);
+    fireEvent.change(screen.getByTestId('receipts-search'), { target: { value: '1250' } });
+    await waitFor(() => expect(screen.queryByTestId('receipt-total-r-a')).toBeNull());
+    expect(screen.getByTestId('receipt-total-r-b')).toBeTruthy();
+  });
 });
 
 describe('Receipts (signed-in user, #648)', () => {

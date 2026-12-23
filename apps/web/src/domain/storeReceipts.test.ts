@@ -249,6 +249,41 @@ describe('#712: a receipt in another currency', () => {
   });
 });
 
+describe('#797: a receipt whose total is estimated or not known', () => {
+  const estimated: MatchableReceipt = { ...receipt, id: 'r-est' };
+  const unknown: MatchableReceipt = { ...receipt, id: 'r-none', totalCents: null };
+
+  it('an estimated total is matched as a stated one: it is the best figure there is', () => {
+    const txs = [tx({ id: 'exact' })];
+    expect(matchCandidates(estimated, txs).map((t) => t.id)).toEqual(['exact']);
+    expect(bestMatch(estimated, txs, new Set())).toBe('exact');
+  });
+
+  it('a total not known asks no amount: no candidate by amount, never attached by itself', () => {
+    const txs = [tx({ id: 'same-day' }), tx({ id: 'zero', amountCents: 0 })];
+    expect(receiptAsk(unknown, 'EUR')).toBeNull();
+    expect(matchCandidates(unknown, txs)).toEqual([]);
+    expect(expensesByCost(txs)(unknown)).toEqual([]);
+    expect(bestMatch(unknown, txs, new Set())).toBeNull();
+  });
+
+  it('it still fits by shop and day, as the weakest of its shop, and the picker lists it among the latest payments', () => {
+    const payment = tx({ id: 'p' });
+    const fit = receiptFit(unknown, payment);
+    expect(fit).toMatchObject({ fits: false, party: 'same', days: 0, converted: false });
+    expect(compareFits(receiptFit(receipt, payment), fit)).toBeLessThan(0);
+    expect(compareFits(receiptFit({ ...receipt, totalCents: 9999 }, payment), fit)).toBeLessThan(0);
+    const ladder = candidateLadder(unknown, [payment]);
+    expect(ladder.primary).toEqual([]);
+    expect(ladder.more.map((t) => t.id)).toEqual(['p']);
+  });
+
+  it('in another currency with no total its lines carry over by themselves', () => {
+    expect(foreignTotal({ totalCents: null, currency: 'GBP' }, 'EUR')).toBeNull();
+    expect(foreignTotal({ totalCents: null, currency: 'EUR' }, 'EUR')).toBeUndefined();
+  });
+});
+
 describe('OCR text parsing', () => {
   it('extracts item lines and skips register noise', () => {
     const items = parseReceiptText(

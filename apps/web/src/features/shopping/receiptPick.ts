@@ -109,7 +109,8 @@ export function receiptParties(rows: readonly ReceiptRow[]): { source: string; l
 function receiptMatches(receipt: ReceiptRow, q: string, amountQ: string | null): boolean {
   const text = `${receipt.merchant ?? ''} ${partyName(receipt.source)} ${(receipt.items ?? []).map((i) => i.name).join(' ')}`.toLowerCase();
   if (text.includes(q)) return true;
-  return !!amountQ && String(Math.abs(receipt.totalCents)).includes(amountQ);
+  // a total not known holds no digits to find
+  return !!amountQ && receipt.totalCents !== null && String(Math.abs(receipt.totalCents)).includes(amountQ);
 }
 
 export function receiptFilter(query: string, source: string | null): (row: ReceiptRow) => boolean {

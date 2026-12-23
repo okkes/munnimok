@@ -43,6 +43,11 @@ describe('the same receipt, decided from what was read (#726)', () => {
     expect(sameness(reading({ currency: 'GBP' }), kept())).toBeNull();
     // a reading with no total proves nothing
     expect(sameness(reading({ totalCents: 0 }), kept({ totalCents: 0 }))).toBeNull();
+    expect(sameness(reading({ totalCents: null }), kept({ totalCents: null }))).toBeNull();
+  });
+
+  it('#797: a line without a price shares no amount with anything, yet it is still one of the lines', () => {
+    expect(lineOverlap([{ totalCents: null }, { totalCents: 129 }], [{ totalCents: null }, { totalCents: 129 }])).toBe(0.5);
   });
 
   it('lines that hardly share an amount are two purchases that happen to cost the same', () => {

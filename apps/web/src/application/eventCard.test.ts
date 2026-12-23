@@ -169,6 +169,28 @@ describe('the card: what the other spaces of a shared event read of a payment', 
     expect(await followEvents(d.store, d.repo.upkeep())).toBe(0);
   });
 
+  it('#797: a figure the receipt does not state stays out of the card, never a 0, and a worked-out one keeps its mark', async () => {
+    const d = await device();
+    tick();
+    await d.repo.upsert('receipt', HOME, 'rc-boat', {
+      totalCents: 4_200,
+      totalSure: 'est',
+      items: [{ name: 'Boat hour', qty: 2, totalCents: 4_000, sure: 'est' }, { name: 'Life vest', totalCents: null }],
+    });
+    await fileTheBoat(d);
+    await followEvents(d.store, d.repo.upkeep());
+    expect((await claim(d))?.card).toMatchObject({
+      receipts: [{ totalCents: 4_200, totalSure: 'est', items: [{ name: 'Boat hour', qty: 2, cents: 4_000, sure: 'est' }, { name: 'Life vest' }] }],
+    });
+    expect((await claim(d))?.card).not.toHaveProperty('receipts.0.items.1.cents');
+
+    tick();
+    await d.repo.upsert('receipt', HOME, 'rc-boat', { totalCents: null, totalSure: null as never });
+    await followEvents(d.store, d.repo.upkeep());
+    expect((await claim(d))?.card).not.toHaveProperty('receipts.0.totalCents');
+    expect((await claim(d))?.card).not.toHaveProperty('receipts.0.totalSure');
+  });
+
   it('back in one space, the event’s claims keep no card and no pictures; shared again, both come back', async () => {
     const d = await device();
     await fileTheBoat(d);

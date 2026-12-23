@@ -18,11 +18,11 @@ import { partyName } from '@/features/connectors/logos';
 import type { ReceiptPick, ReceiptRow, TxSplitCat } from '@/db/types';
 import type { SpaceTx } from '@/db/joined';
 import { getApiCapabilities } from '@/lib/api';
-import { fmtCents } from '@/lib/money';
 import { Icon } from '@/ui/Icon';
 import { ReceiptAiRead } from './ReceiptAiRead';
 import type { ReceiptReadOutcome } from './ReceiptAiRead';
 import { ReceiptCatsSheet } from './ReceiptCatsSheet';
+import { ReceiptFigure } from './ReceiptFigure';
 import { ReceiptShotsStep, useKeepLabel, useReceiptShots } from './ReceiptShots';
 import { ReceiptItems, filedLines } from './ReceiptItems';
 import { DuplicateNote, OfferedTwinNote, useDuplicateKeeper } from './ReceiptDuplicate';
@@ -59,7 +59,7 @@ function AttachedReceiptCard({
   onRead?: (outcome: ReceiptReadOutcome) => Promise<void>;
   freshId?: string;
 }>) {
-  const { t, lang } = useLang();
+  const { t } = useLang();
   const photo = receipt.source === 'photo';
   const who = photo ? t('receipt.sourcePhoto') : (receipt.merchant ?? partyName(receipt.source));
   const items = receipt.items?.length ? ` · ${itemCount(receipt.items.length, t)}` : '';
@@ -83,9 +83,7 @@ function AttachedReceiptCard({
         <span className="flex items-center gap-2 px-4 py-2.5">
           <Icon name={photo ? 'camera-outline' : 'storefront-outline'} size={15} color="var(--m-ink-3)" />
           <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink">{`${who}${items}`}</span>
-          <span className="m-num text-[12px] font-semibold text-ink" data-testid="receipt-card-total">
-            {fmtCents(receipt.totalCents, own, lang)}
-          </span>
+          <ReceiptFigure cents={receipt.totalCents} sure={receipt.totalSure} currency={own} total testId="receipt-card-total" className="m-num text-[12px] font-semibold text-ink" />
         </span>
       </button>
       {!!receipt.items?.length && (

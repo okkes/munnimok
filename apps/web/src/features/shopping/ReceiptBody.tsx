@@ -8,11 +8,11 @@ import { linesDisagree } from '@/domain/receiptCats';
 import { lineNotes } from '@/domain/receiptLineCats';
 import type { LineNotes } from '@/domain/receiptLineCats';
 import { partyName } from '@/features/connectors/logos';
-import { fmtCents } from '@/lib/money';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import { ImageZoomView } from './ImageZoomView';
 import { PdfView } from './PdfView';
+import { ReceiptFigure } from './ReceiptFigure';
 import { ReceiptItems } from './ReceiptItems';
 import { useReaderVersion } from './useCategoriser';
 import type { ReceiptDocument, ReceiptRow } from '@/db/types';
@@ -121,7 +121,6 @@ export function ReceiptBody({
   };
   const id = (suffix: string): string => `${testIdPrefix}-${suffix}`;
   const pictures = useReceiptPictures(receiptImageIds(receipt)) ?? NO_PICTURES;
-  const money = (cents: number) => fmtCents(cents, currency, lang);
   const fmtDate = (iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
 
   return (
@@ -141,11 +140,17 @@ export function ReceiptBody({
             )}
           </span>
         </div>
-        <div className="mt-3 flex items-baseline justify-between">
+        <div className="mt-3 flex items-baseline justify-between gap-3">
           <span className="text-[12px] text-ink-3">{t('receipt.total')}</span>
-          <span className="m-num text-[24px] font-semibold text-ink" data-testid={id('view-total')}>
-            {money(receipt.totalCents)}
-          </span>
+          <ReceiptFigure
+            cents={receipt.totalCents}
+            sure={receipt.totalSure}
+            currency={currency}
+            total
+            hint
+            testId={id('view-total')}
+            className="m-num text-right text-[24px] font-semibold text-ink"
+          />
         </div>
         {receipt.payment?.method && (
           <p className="mt-1 text-right text-[11px] text-ink-4" data-testid={id('payment')}>

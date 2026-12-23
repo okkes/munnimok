@@ -242,6 +242,48 @@ describe('receipt lines as categories', () => {
   });
 });
 
+describe('#797: figures a receipt does not state', () => {
+  const LINES: ReceiptItem[] = [
+    { name: 'Made-up bread', totalCents: 300 },
+    { name: 'Made-up cheese', totalCents: null },
+    { name: 'Made-up jam', totalCents: 450, sure: 'est' },
+    { name: 'Made-up coupon', totalCents: null, kind: 'discount' },
+    { name: 'Made-up promo', totalCents: -50, kind: 'discount' },
+  ];
+
+  it('a line without a price stays out of the lines that carry money; a worked-out price counts as any other; a discount of no known size takes nothing off', () => {
+    const lines = receiptLines(LINES);
+    expect(lines.map((line) => line.index)).toEqual([0, 2]);
+    expect(lines.map((line) => line.paidCents)).toEqual([280, 420]);
+  });
+
+  it('the lines’ sum counts what is known, never a missing price as 0, and adds up to nothing when the total is not known', () => {
+    expect(receiptBalance({ totalCents: 700, items: LINES }).sum).toBe(700);
+    expect(receiptBalance({ totalCents: null, items: LINES })).toMatchObject({ sum: 700, ok: false });
+  });
+
+  it('no "lines do not add up" note for a total worked out or not known, or for lines with a price missing', () => {
+    const stated: ReceiptItem[] = [{ name: 'Made-up tea', totalCents: 500 }];
+    expect(linesDisagree({ reconciled: false, totalCents: 900, items: stated })).toBe(true);
+    expect(linesDisagree({ reconciled: false, totalCents: 900, totalSure: 'est', items: stated })).toBe(false);
+    expect(linesDisagree({ reconciled: false, totalCents: null, items: stated })).toBe(false);
+    expect(linesDisagree({ reconciled: false, totalCents: 900, items: [...stated, { name: 'Made-up mug', totalCents: null }] })).toBe(false);
+  });
+
+  it('a receipt whose total is not known files no payment by itself; an estimated one files it as a stated one', () => {
+    const { items, lineCats } = keyed([{ name: 'Made-up tea', totalCents: 500 }, { name: 'Made-up mug', totalCents: null }], { 0: 'groceryCoffee' });
+    const payment = { amountCents: -500, txType: 'expense' as const, catId: 'groceries' };
+    expect(receiptFiling(payment, { totalCents: null, items, lineCats }, known)).toBeNull();
+    expect(receiptFiling({ ...payment, amountCents: -900 }, { totalCents: null, items, lineCats }, known)).toBeNull();
+    expect(receiptFiling(payment, { totalCents: 500, items, lineCats }, known)?.cats).toEqual([{ catId: 'groceryCoffee', amountCents: 500 }]);
+  });
+
+  it('in another currency with no total the lines carry over in proportion to themselves', () => {
+    const lines = receiptLines([{ name: 'Made-up scone', totalCents: 300 }, { name: 'Made-up tea', totalCents: 100 }]);
+    expect(linesInPayment(lines, null, 480).map((line) => line.paidCents)).toEqual([360, 120]);
+  });
+});
+
 /** lines as the receipt has them after its discounts, one per amount, top to bottom */
 const fitted = (paid: readonly number[], netCents: number, settledCents = 0) =>
   lineAmounts(
@@ -498,9 +540,11 @@ function seeded(seed: number): () => number {
   };
 }
 
-function generatedReceipt(next: () => number): { items: ReceiptItem[]; lineCats: Record<string, LineCat> } {
+type PricedLine = ReceiptItem & { totalCents: number };
+
+function generatedReceipt(next: () => number): { items: PricedLine[]; lineCats: Record<string, LineCat> } {
   const cents = (most: number) => 1 + Math.floor(next() * most);
-  const items: ReceiptItem[] = Array.from({ length: cents(12) }, (_, at): ReceiptItem => {
+  const items: PricedLine[] = Array.from({ length: cents(12) }, (_, at): PricedLine => {
     const roll = next();
     if (roll < 0.55) {
       const totalCents = cents(5000);
@@ -525,9 +569,9 @@ function generatedReceipt(next: () => number): { items: ReceiptItem[]; lineCats:
 describe('discounts over generated receipts', () => {
   const next = seeded(20_261_211);
   const receipts = Array.from({ length: 400 }, () => generatedReceipt(next));
-  const own = (item: ReceiptItem) => Math.max(0, item.totalCents + Math.min(0, item.discountCents ?? 0));
-  const positive = (items: readonly ReceiptItem[]) => items.filter((item) => item.totalCents > 0);
-  const off = (items: readonly ReceiptItem[]) => items.reduce((sum, item) => sum - Math.min(0, item.totalCents), 0);
+  const own = (item: PricedLine) => Math.max(0, item.totalCents + Math.min(0, item.discountCents ?? 0));
+  const positive = (items: readonly PricedLine[]) => items.filter((item) => item.totalCents > 0);
+  const off = (items: readonly PricedLine[]) => items.reduce((sum, item) => sum - Math.min(0, item.totalCents), 0);
 
   it('what was paid is what the lines cost less every discount — never below nothing, never above a line’s own price', () => {
     for (const { items, lineCats } of receipts) {

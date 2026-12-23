@@ -75,9 +75,12 @@ export function useReceiptConverter(days: readonly string[] = []): ConvertOnDay 
   return useMemo(() => convertOnDay(cache ?? { days: {} }, manual ?? {}), [cache, manual]);
 }
 
-/** a photo nobody gave an amount yet has nothing to be recognised by; a receipt attached or asked about is settled */
+/** a receipt without a known total (and a photo nobody gave an amount yet) has nothing to be recognised by: it waits
+ *  for a person to attach it; a receipt attached or asked about is settled */
+const hasAmount = (receipt: ReceiptRow): boolean => receipt.totalCents !== null && !(receipt.source === 'photo' && receipt.totalCents <= 0);
+
 const awaitsMatch = (receipt: ReceiptRow, link: ReceiptLinkRow | undefined): boolean =>
-  receipt.deleted === 0 && !(receipt.source === 'photo' && receipt.totalCents <= 0) && !link?.txId && !link?.proposedTxId;
+  receipt.deleted === 0 && hasAmount(receipt) && !link?.txId && !link?.proposedTxId;
 
 // a rung-1 single becomes a PROPOSAL, never an attachment: a matcher-attached receipt read as "it just linked itself"
 // a transaction still to review carries it into its review card; a reviewed one is listed under Matches to check and on Home

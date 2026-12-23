@@ -39,14 +39,20 @@ export interface CardReceiptItem {
   name: string;
   qty?: number;
   unit?: CardUnit;
+  /** absent: the receipt states no price for the line */
   cents?: number;
+  /** #797: `cents` was worked out, not stated */
+  sure?: 'est';
 }
 
 export interface CardReceipt {
   /** absent: a photo the space took */
   merchant?: string;
   date?: string;
+  /** absent: the receipt's total is not known */
   totalCents?: number;
+  /** #797: `totalCents` was worked out, not stated */
+  totalSure?: 'est';
   items?: CardReceiptItem[];
   /** the receipt's pictures, as rows of the event */
   fileIds?: string[];
@@ -83,6 +89,7 @@ const isObject = (value: unknown): value is Json => typeof value === 'object' &&
 const text = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
 const num = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
 const flag = (value: unknown): boolean | undefined => (typeof value === 'boolean' ? value : undefined);
+const estimated = (value: unknown): 'est' | undefined => (value === 'est' ? value : undefined);
 const list = <T>(value: unknown, item: (entry: unknown) => T | undefined): T[] | undefined =>
   Array.isArray(value) ? value.map(item).filter((entry): entry is T => entry !== undefined) : undefined;
 
@@ -106,7 +113,9 @@ function partOf(value: unknown): CardPart | undefined {
 function itemOf(value: unknown): CardReceiptItem | undefined {
   if (!isObject(value)) return undefined;
   const name = text(value.name);
-  return name === undefined ? undefined : present({ name, qty: num(value.qty), unit: UNITS.find((unit) => unit === value.unit), cents: num(value.cents) });
+  return name === undefined
+    ? undefined
+    : present({ name, qty: num(value.qty), unit: UNITS.find((unit) => unit === value.unit), cents: num(value.cents), sure: estimated(value.sure) });
 }
 
 function receiptOf(value: unknown): CardReceipt | undefined {
@@ -115,6 +124,7 @@ function receiptOf(value: unknown): CardReceipt | undefined {
     merchant: text(value.merchant),
     date: text(value.date),
     totalCents: num(value.totalCents),
+    totalSure: estimated(value.totalSure),
     items: list(value.items, itemOf),
     fileIds: list(value.fileIds, text),
   });

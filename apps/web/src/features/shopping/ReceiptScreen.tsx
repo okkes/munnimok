@@ -295,7 +295,7 @@ export function ReceiptScreen({
                   currency={currency}
                   onSave={(facts) => receiptOps.setOwnFacts(receipt, facts)}
                 />
-                {receipt.totalCents > 0 && (
+                {receipt.totalCents !== null && receipt.totalCents > 0 && (
                   <p className="px-1 text-[11px] leading-snug text-ink-4" data-testid="receipt-waiting">
                     {t('receipt.waiting')}
                   </p>

@@ -39,7 +39,8 @@ export interface MatchableReceipt {
   /** 'photo', or the connector provider id that fetched it */
   source: string;
   date: string;
-  totalCents: number;
+  /** null = not known: such a receipt is never matched by its amount */
+  totalCents: number | null;
   /** ISO; absent = the payment's own */
   currency?: string;
   payment?: ReceiptPayment;
@@ -68,8 +69,9 @@ export const inOtherCurrency = (receipt: { currency?: string }, currency: string
 export const rateDaysOf = (receipt: { date: string; currency?: string } | null | undefined, currency: string | undefined, asked = true): string[] =>
   asked && receipt && inOtherCurrency(receipt, currency) ? [receipt.date] : [];
 
-/** a receipt's total where it is in another currency than the payment: its lines are then carried over in proportion */
-export const foreignTotal = (receipt: { totalCents: number; currency?: string } | null | undefined, currency: string | undefined): number | undefined =>
+/** a receipt's total where it is in another currency than the payment: its lines are then carried over in proportion
+ *  (null: in another currency with no total known, so in proportion to the lines themselves) */
+export const foreignTotal = (receipt: { totalCents: number | null; currency?: string } | null | undefined, currency: string | undefined): number | null | undefined =>
   receipt && inOtherCurrency(receipt, currency) ? receipt.totalCents : undefined;
 
 /** what a receipt asks of a payment in one currency: the amounts that may hold it, and its total in that currency */
@@ -81,9 +83,12 @@ export interface ReceiptAsk {
   converted: boolean;
 }
 
-/** null when the receipt is in another currency and no rate is known: it asks nothing it can be told by */
+/** null when the receipt's total is not known, or it is in another currency and no rate is known: it asks nothing it
+ *  can be told by */
 export function receiptAsk(receipt: Pick<MatchableReceipt, 'date' | 'totalCents' | 'currency'>, currency: string | undefined, convert?: ConvertOnDay): ReceiptAsk | null {
   const total = receipt.totalCents;
+  // #797: found by its shop and day alone, and attached by hand
+  if (total === null) return null;
   const from = receipt.currency;
   if (!from || !currency || from === currency) return { cents: total, low: total - AMOUNT_SLACK_CENTS, high: total + AMOUNT_SLACK_CENTS, converted: false };
   const cents = convert?.(total, from, currency, receipt.date) ?? null;

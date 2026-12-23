@@ -151,7 +151,7 @@ export function useReceiptOps(): ReceiptOps {
   /** an amount (typed or read) is what a scan is recognised by: it is offered to the payment it fits */
   const offer = async (receipt: ReceiptRef) => {
     const row = await store.get('receipt', receipt.id);
-    if (row?.deleted === 0 && row.totalCents > 0 && row.spaceId !== spaceId) await matchReceiptEverywhere(store, repo, row);
+    if (row?.deleted === 0 && row.totalCents !== null && row.totalCents > 0 && row.spaceId !== spaceId) await matchReceiptEverywhere(store, repo, row);
   };
   return {
     attachPhoto: async (tx, pictures) => {

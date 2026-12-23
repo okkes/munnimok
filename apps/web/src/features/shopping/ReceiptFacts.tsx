@@ -21,7 +21,7 @@ export function ReceiptFacts({
 }>) {
   const { t } = useLang();
   const [shop, setShop] = useState(receipt.merchant ?? '');
-  const [amount, setAmount] = useState(receipt.totalCents > 0 ? centsToInput(receipt.totalCents, ',', currency) : '');
+  const [amount, setAmount] = useState(receipt.totalCents !== null && receipt.totalCents > 0 ? centsToInput(receipt.totalCents, ',', currency) : '');
   const [date, setDate] = useState(receipt.date);
   const [busy, setBusy] = useState(false);
 

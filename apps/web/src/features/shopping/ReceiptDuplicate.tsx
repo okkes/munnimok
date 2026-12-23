@@ -12,10 +12,10 @@ import type { ReceiptRow } from '@/db/types';
 import { receiptLinkId } from '@/domain/feedIds';
 import { betterReading } from '@/domain/receiptDuplicates';
 import type { ReceiptFacts, Sameness } from '@/domain/receiptDuplicates';
-import { fmtCents } from '@/lib/money';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import type { ReceiptReadOutcome } from './ReceiptAiRead';
+import { receiptFigureText } from './ReceiptFigure';
 import { ReceiptPeekSheet } from './ReceiptPeekSheet';
 import { keepRead } from './keepRead';
 import { useFileByReceipt } from './useFileByReceipt';
@@ -23,12 +23,12 @@ import { useFileByReceipt } from './useFileByReceipt';
 type T = ReturnType<typeof useLang>['t'];
 
 /** the receipt as one sentence names it: "from <shop> of <day>" */
-function describe(receipt: Pick<ReceiptRow, 'merchant' | 'date' | 'totalCents' | 'currency'>, t: T, lang: ReturnType<typeof useLang>['lang']) {
+function describe(receipt: Pick<ReceiptRow, 'merchant' | 'date' | 'totalCents' | 'totalSure' | 'currency'>, t: T, lang: ReturnType<typeof useLang>['lang']) {
   const date = receipt.date ? new Date(`${receipt.date.slice(0, 10)}T12:00:00`).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'long' }) : '';
   return {
     shop: receipt.merchant?.trim() || t('receipt.dup.someShop'),
     date,
-    amount: receipt.totalCents > 0 ? fmtCents(receipt.totalCents, receipt.currency ?? 'EUR', lang) : '',
+    amount: receipt.totalCents !== null && receipt.totalCents > 0 ? receiptFigureText(receipt.totalCents, receipt.totalSure, receipt.currency ?? 'EUR', lang, t) : '',
   };
 }
 

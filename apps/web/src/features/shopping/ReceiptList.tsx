@@ -3,11 +3,11 @@ import type { ReactNode } from 'react';
 import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import { partyName } from '@/features/connectors/logos';
-import { fmtCents } from '@/lib/money';
 import { Icon } from '@/ui/Icon';
 import { Chip } from '@/ui/primitives';
 import { SearchField } from '@/ui/SearchField';
 import type { ReceiptRow } from '@/db/types';
+import { ReceiptFigure } from './ReceiptFigure';
 import { itemCount, receiptFilter, receiptParties } from './receiptPick';
 
 /** the source a photo carries; its chip reads "Scanned" */
@@ -112,7 +112,14 @@ export function ReceiptList({
             {`× ${holders}`}
           </span>
         )}
-        <span className="m-num text-[13px] font-semibold text-ink">{fmtCents(receipt.totalCents, receipt.currency ?? fallbackCurrency, lang)}</span>
+        <ReceiptFigure
+          cents={receipt.totalCents}
+          sure={receipt.totalSure}
+          currency={receipt.currency ?? fallbackCurrency}
+          total
+          testId={`receipt-total-${receipt.id}`}
+          className="m-num text-[13px] font-semibold text-ink"
+        />
       </button>
     );
   };
