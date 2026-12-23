@@ -14,6 +14,7 @@ import {
   detachReceiptFrom,
   includedFeeds,
   isLinkedTo,
+  joinReceipt,
   linkAsEntry,
   linkedTxIds,
   receiptsInSpace,
@@ -63,6 +64,13 @@ describe('one receipt, several transactions (user 2026-10-08)', () => {
     expect(linkedTxIds({ alsoTxIds: ['b'] })).toEqual([]);
     expect(isLinkedTo({ txId: 'a', alsoTxIds: ['b'] }, 'b')).toBe(true);
     expect(isLinkedTo({ txId: 'a' }, 'b')).toBe(false);
+  });
+
+  it('#797: a link read with its receipt carries whether the total was worked out, beside the total', () => {
+    const link = { id: 'l', spaceId: 's', receiptId: 'r', feedSpaceId: 's', deleted: 0, fieldVersions: {} } as unknown as ReceiptLinkRow;
+    const stored = { id: 'r', spaceId: 's', source: 'mock', date: '2026-07-03', totalCents: 700, totalSure: 'est', deleted: 0, fieldVersions: {} } as unknown as ReceiptRow;
+    expect(joinReceipt(link, stored)).toMatchObject({ totalCents: 700, totalSure: 'est' });
+    expect(joinReceipt(link, { ...stored, totalCents: null, totalSure: undefined }).totalCents).toBeNull();
   });
 
   it('attaching: the first transaction writes a link naming the receipt and where it lives, a second joins alsoTxIds, the same one again changes nothing', async () => {

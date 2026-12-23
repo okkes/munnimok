@@ -167,6 +167,7 @@ export const joinReceipt = (link: ReceiptLinkRow, stored: ReceiptRow, receipt = 
   instanceId: receipt.instanceId,
   date: receipt.date,
   totalCents: receipt.totalCents,
+  ...(receipt.totalSure ? { totalSure: receipt.totalSure } : {}),
   merchant: receipt.merchant,
   items: receipt.items,
   lineCats: receipt.lineCats,
