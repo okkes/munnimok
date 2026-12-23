@@ -941,14 +941,14 @@ describe('AccountsScreen (demo identity)', () => {
     const balance = screen.getByTestId('chooser-acctform-balance') as HTMLInputElement;
     expect(balance.getAttribute('aria-label')).toBe('Initial balance (EUR)');
     fireEvent.change(balance, { target: { value: '0,125' } });
-    expect(screen.getByTestId('chooser-acctform-balance-decimals').textContent).toBe('EUR has at most 2 decimals.');
+    expect(screen.getByTestId('decimals-chooser-acctform-balance').textContent).toBe('EUR has at most 2 decimals.');
     fireEvent.click(screen.getByTestId('chooser-acctform-save'));
     expect(await screen.findByTestId('chooser-acctform-save-blocker')).toBeTruthy();
     fireEvent.change(balance, { target: { value: '25,50' } });
     fireEvent.click(screen.getByTestId('chooser-currency-USD'));
     expect(balance.value).toBe('25,50');
     expect(balance.getAttribute('aria-label')).toBe('Initial balance (USD)');
-    expect(screen.getByTestId('chooser-acctform-balance-switched').textContent).toBe('The amount is now in USD.');
+    expect(screen.getByTestId('switched-chooser-acctform-balance').textContent).toBe('The amount is now in USD.');
     fireEvent.click(screen.getByTestId('chooser-acctform-save'));
     const { MunniDB } = await import('@/db/schema');
     const db = new MunniDB('munni_demo');
@@ -1253,7 +1253,7 @@ describe('AccountsScreen (demo identity)', () => {
       expect((screen.getByTestId('acctedit-original') as HTMLInputElement).value, currency).toBe(shown);
       expect((screen.getByTestId('acctedit-payment') as HTMLInputElement).value, currency).toBe(shown);
       expect(screen.getByTestId('acctedit-original').getAttribute('aria-label')).toBe(`Original amount (${currency})`);
-      expect(screen.getByTestId('acctedit-payment-currency').textContent).toBe(currency);
+      expect(screen.getByTestId('currency-of-acctedit-payment').textContent).toBe(currency);
       fireEvent.change(screen.getByTestId('acctedit-payment'), { target: { value: typed } });
       fireEvent.click(screen.getByTestId('acctedit-save'));
       await waitFor(async () => expect((await db.accounts.get(`loan-${currency}`))?.paymentCents, currency).toBe(2500), { timeout: 5000 });
@@ -1266,7 +1266,7 @@ describe('AccountsScreen (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('account-row-loan-JPY', {}, { timeout: 10_000 }));
     await screen.findByTestId('acctedit-name');
     fireEvent.change(screen.getByTestId('acctedit-original'), { target: { value: '12,5' } });
-    expect(screen.getByTestId('acctedit-original-decimals').textContent).toBe('JPY has no decimals.');
+    expect(screen.getByTestId('decimals-acctedit-original').textContent).toBe('JPY has no decimals.');
     fireEvent.change(screen.getByTestId('acctedit-name'), { target: { value: 'Loan in yen' } });
     fireEvent.click(screen.getByTestId('acctedit-save'));
     await waitFor(() => expect(screen.getByTestId('acctedit-original').getAttribute('aria-invalid')).toBe('true'));

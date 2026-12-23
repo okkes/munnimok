@@ -76,7 +76,7 @@ describe('Payoff planner (#413)', () => {
       fireEvent.click(await screen.findByTestId(`debtplan-extra-chip-${chip}`));
       await waitFor(() => expect((screen.getByTestId('debtplan-extra') as HTMLInputElement).value).toBe(shown));
       expect(screen.getByTestId('debtplan-extra').getAttribute('aria-label')).toBe(`Extra per month (${currency})`);
-      expect(screen.queryByTestId('debtplan-extra-switched')).toBeNull();
+      expect(screen.queryByTestId('switched-debtplan-extra')).toBeNull();
       cleanup();
       // opened again, the kept extra is written once the space has said its currency
       renderApp('/debts/plan');

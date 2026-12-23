@@ -106,21 +106,22 @@ export function AmountInput({
           onChange={(e) => change(e.target.value)}
           className={`${className} pr-14`}
         />
+        {/* the field's own id stays a prefix of nothing else, so a query for its rows finds the field alone */}
         <span
           aria-hidden="true"
-          data-testid={`${testId}-currency`}
+          data-testid={`currency-of-${testId}`}
           className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 font-mono text-[12px] text-ink-3"
         >
           {code}
         </span>
       </div>
       {switchedTo && (
-        <p id={`${noteId}-switched`} role="status" data-testid={`${testId}-switched`} className="px-1 pt-1 text-[12px] leading-snug text-ink-3">
+        <p id={`${noteId}-switched`} role="status" data-testid={`switched-${testId}`} className="px-1 pt-1 text-[12px] leading-snug text-ink-3">
           {t('form.amountNowIn', { currency: switchedTo })}
         </p>
       )}
       {tooFine && (
-        <p id={`${noteId}-decimals`} data-testid={`${testId}-decimals`} className="px-1 pt-1 text-[12px] leading-snug text-negative">
+        <p id={`${noteId}-decimals`} data-testid={`decimals-${testId}`} className="px-1 pt-1 text-[12px] leading-snug text-negative">
           {decimalsNote(t, code)}
         </p>
       )}

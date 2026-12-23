@@ -338,7 +338,7 @@ describe('TxFormSheet (demo identity)', () => {
       const amount = screen.getByTestId('txform-amount') as HTMLInputElement;
       expect(amount.value, currency).toBe(shown);
       expect(amount.getAttribute('aria-label')).toBe(`Amount (${currency})`);
-      expect(screen.getByTestId('txform-amount-currency').textContent).toBe(currency);
+      expect(screen.getByTestId('currency-of-txform-amount').textContent).toBe(currency);
       fireEvent.focus(amount);
       fireEvent.change(amount, { target: { value: `${shown}5` } });
       expect(amount.value, currency).toBe(next);
@@ -387,10 +387,10 @@ describe('TxFormSheet (demo identity)', () => {
     await waitFor(() => expect(amount.getAttribute('aria-label')).toBe('Amount (JPY)'));
     expect(amount.value).toBe('5,50');
     expect(amount.getAttribute('aria-invalid')).toBe('true');
-    expect(screen.getByTestId('txform-amount-switched').textContent).toBe('The amount is now in JPY.');
+    expect(screen.getByTestId('switched-txform-amount').textContent).toBe('The amount is now in JPY.');
     typeAmountKeys('1200');
     expect(amount.value).toBe('1200');
-    expect(screen.queryByTestId('txform-amount-switched')).toBeNull();
+    expect(screen.queryByTestId('switched-txform-amount')).toBeNull();
     fireEvent.click(screen.getByTestId('txform-save'));
     await waitFor(async () => {
       const row = (await db.transactions.toArray()).find((r) => r.merchant === 'Noodle bar');
@@ -408,7 +408,7 @@ describe('TxFormSheet (demo identity)', () => {
     await pickAccount('demo_main');
     await waitFor(() => expect(screen.getByTestId('txform-amount').getAttribute('aria-label')).toBe('Amount (EUR)'));
     expect((screen.getByTestId('txform-amount') as HTMLInputElement).value).toBe('550');
-    expect(screen.getByTestId('txform-amount-switched').textContent).toBe('The amount is now in EUR.');
+    expect(screen.getByTestId('switched-txform-amount').textContent).toBe('The amount is now in EUR.');
     fireEvent.click(screen.getByTestId('txform-save'));
     await waitFor(async () => {
       const row = (await db.transactions.toArray()).find((r) => r.merchant === 'Tea house');

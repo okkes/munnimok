@@ -32,7 +32,7 @@ describe('AmountInput', () => {
   it('names the currency with the field, beside it at all times, and asks for the decimal keypad', () => {
     render(<Harness entry="decimal" start="JPY" initial="1200" />);
     expect(screen.getByRole('textbox', { name: 'Amount (JPY)' })).toBe(field());
-    expect(screen.getByTestId('amount-currency').textContent).toBe('JPY');
+    expect(screen.getByTestId('currency-of-amount').textContent).toBe('JPY');
     expect(field().inputMode).toBe('decimal');
     expect(field().type).toBe('text');
   });
@@ -52,10 +52,10 @@ describe('AmountInput', () => {
     fireEvent.change(field(), { target: { value: '0,125' } });
     expect(field().value).toBe('0,125');
     expect(field().getAttribute('aria-invalid')).toBe('true');
-    expect(screen.getByTestId('amount-decimals').textContent).toBe('EUR has at most 2 decimals.');
+    expect(screen.getByTestId('decimals-amount').textContent).toBe('EUR has at most 2 decimals.');
     fireEvent.change(field(), { target: { value: '0,12' } });
     expect(field().getAttribute('aria-invalid')).toBe('false');
-    expect(screen.queryByTestId('amount-decimals')).toBeNull();
+    expect(screen.queryByTestId('decimals-amount')).toBeNull();
   });
 
   it('EUR to JPY in the register: the text stays, a note says so, and the next key starts a new amount', () => {
@@ -64,12 +64,12 @@ describe('AmountInput', () => {
     fireEvent.click(screen.getByTestId('to-jpy'));
     expect(field().value).toBe('5,50');
     expect(screen.getByRole('textbox', { name: 'Amount (JPY)' })).toBe(field());
-    expect(screen.getByTestId('amount-switched').textContent).toBe('The amount is now in JPY.');
-    expect(screen.getByTestId('amount-decimals').textContent).toBe('JPY has no decimals.');
+    expect(screen.getByTestId('switched-amount').textContent).toBe('The amount is now in JPY.');
+    expect(screen.getByTestId('decimals-amount').textContent).toBe('JPY has no decimals.');
     typeKey('1');
     expect(field().value).toBe('1');
-    expect(screen.queryByTestId('amount-switched')).toBeNull();
-    expect(screen.queryByTestId('amount-decimals')).toBeNull();
+    expect(screen.queryByTestId('switched-amount')).toBeNull();
+    expect(screen.queryByTestId('decimals-amount')).toBeNull();
   });
 
   it('JPY to EUR in the register: 550 stays 550 and the next key does not make it 55,01', () => {
@@ -77,7 +77,7 @@ describe('AmountInput', () => {
     typeKeys('550');
     fireEvent.click(screen.getByTestId('to-eur'));
     expect(screen.getByTestId('held').textContent).toBe('550');
-    expect(screen.getByTestId('amount-switched').textContent).toBe('The amount is now in EUR.');
+    expect(screen.getByTestId('switched-amount').textContent).toBe('The amount is now in EUR.');
     typeKey('1');
     expect(field().value).toBe('0,01');
   });
@@ -97,20 +97,20 @@ describe('AmountInput', () => {
     fireEvent.click(screen.getByTestId('to-jpy'));
     expect(field().value).toBe('5,50');
     expect(field().getAttribute('aria-invalid')).toBe('true');
-    expect(screen.getByTestId('amount-switched').textContent).toBe('The amount is now in JPY.');
+    expect(screen.getByTestId('switched-amount').textContent).toBe('The amount is now in JPY.');
     fireEvent.change(field(), { target: { value: '550' } });
-    expect(screen.queryByTestId('amount-switched')).toBeNull();
+    expect(screen.queryByTestId('switched-amount')).toBeNull();
     fireEvent.click(screen.getByTestId('to-eur'));
     expect(field().value).toBe('550');
     expect(field().getAttribute('aria-invalid')).toBe('false');
-    expect(screen.getByTestId('amount-switched').textContent).toBe('The amount is now in EUR.');
+    expect(screen.getByTestId('switched-amount').textContent).toBe('The amount is now in EUR.');
   });
 
   it('an empty field changes currency without a note', () => {
     render(<Harness entry="register" start="EUR" />);
     fireEvent.click(screen.getByTestId('to-kwd'));
-    expect(screen.queryByTestId('amount-switched')).toBeNull();
-    expect(screen.getByTestId('amount-currency').textContent).toBe('KWD');
+    expect(screen.queryByTestId('switched-amount')).toBeNull();
+    expect(screen.getByTestId('currency-of-amount').textContent).toBe('KWD');
   });
 
   it('a sum field keeps its operators, a decimal field drops what is no number, a plain one keeps the text as typed', () => {
