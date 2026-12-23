@@ -24,7 +24,10 @@
 // that nothing reads, and shows that total
 // v14 (#799): an amount is kept in the minor units of its own currency — a v13 client writes hundredths for every
 // currency and reads a yen or dinar amount a hundred times or a tenth of what it is
-export const CLIENT_PROTOCOL = 14;
+// v15 (#797): the server answers a spent share "later" (429) or "never as it is" (413) in one shape — a v14 client reads
+// the first as the server's general pause and stops pulling too, and after the second for a new space takes the
+// refused pull that follows as being removed from it, and erases the space from the device
+export const CLIENT_PROTOCOL = 15;
 /** how every request names the build's protocol; the server answers a sync request without a current one 426 */
 export const PROTOCOL_HEADER = 'X-Munni-Protocol';
 /** the word of that 426 — and of the handshake's own verdict */
