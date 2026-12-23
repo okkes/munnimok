@@ -354,18 +354,7 @@ internal static partial class AmazonOrderParser
             var cell = HtmlText.Normalize(nameNode?.Text());
             if (cell.Length == 0) continue;
 
-            // quantity: stated, then the name prefix, then one; the live badge is absent for quantity one,
-            // so "found nothing" genuinely means one
-            var quantity = Quantity(row, options) ?? 1m;
-            var name = cell;
-
-            if (QuantityPrefix.Match(cell) is { Success: true } prefix
-                && decimal.TryParse(prefix.Groups[1].Value.Replace(',', '.'), NumberStyles.Number,
-                    CultureInfo.InvariantCulture, out var parsed) && parsed > 0)
-            {
-                quantity = parsed;
-                name = prefix.Groups[2].Value.Trim();
-            }
+            var (quantity, name) = QuantityAndName(row, cell, options);
 
             var stated = FirstOtherThan(row, options.InvoiceItemTotalSelectors, priceNode) is { } totalNode
                 ? AmazonMoney.IfReadable(totalNode.Text(), options.ItemAmountUnit, options.Currency, "item total", options)
@@ -393,6 +382,20 @@ internal static partial class AmazonOrderParser
         }
 
         return items;
+    }
+
+    // a count leading the name wins over the badge; the live badge is absent for quantity one,
+    // so "found nothing" genuinely means one
+    private static (decimal Quantity, string Name) QuantityAndName(HtmlNode row, string cell, AmazonOptions options)
+    {
+        if (QuantityPrefix.Match(cell) is { Success: true } prefix
+            && decimal.TryParse(prefix.Groups[1].Value.Replace(',', '.'), NumberStyles.Number,
+                CultureInfo.InvariantCulture, out var parsed) && parsed > 0)
+        {
+            return (parsed, prefix.Groups[2].Value.Trim());
+        }
+
+        return (Quantity(row, options) ?? 1m, cell);
     }
 
     // null for a count so large the line cannot be a purchase: the line is kept without a total

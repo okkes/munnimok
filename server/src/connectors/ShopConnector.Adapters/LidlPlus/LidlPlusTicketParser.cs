@@ -26,6 +26,8 @@ internal static class LidlPlusTicketParser
 {
     private const string ProviderId = LidlPlusAdapter.ProviderId;
 
+    private const string Amount = "amount";
+
     /// a row with no id cannot be deduplicated or fetched in detail: kept out, and its position added to unkeyed
     public static IReadOnlyList<LidlTicketSummary> ParseList(
         JsonElement root, LidlPlusOptions options, TimeZoneInfo zone, ICollection<int>? unkeyed = null)
@@ -59,7 +61,7 @@ internal static class LidlPlusTicketParser
                 Id = id,
                 PurchasedAt = ReceiptTime.Parse(moment, zone, ProviderId, "ticket.date"),
                 Total = MoneyReader.IfReadable(row, options.AmountUnit, options.AmountFormat, currency,
-                    "ticket.total", "totalAmount", "total", "amount"),
+                    "ticket.total", "totalAmount", "total", Amount),
                 Currency = currency,
                 StoreName = JsonAccess.StrOf(row, "storeName", "store", "storeCode"),
             });
@@ -89,7 +91,7 @@ internal static class LidlPlusTicketParser
 
             // an amount that cannot be read leaves the line's price missing, never a zero and never a dropped line
             var total = MoneyReader.IfReadable(line, options.AmountUnit, options.AmountFormat, currency,
-                $"item[{name}].total", "extendedAmount", "originalAmount", "totalAmount", "amount");
+                $"item[{name}].total", "extendedAmount", "originalAmount", "totalAmount", Amount);
 
             items.Add(new ReceiptItem
             {
@@ -150,11 +152,11 @@ internal static class LidlPlusTicketParser
         foreach (var discount in discounts)
         {
             var amount = MoneyReader.IfReadable(discount, options.AmountUnit, options.AmountFormat, currency,
-                $"item[{itemName}].discount", "amount", "discountAmount", "value");
+                $"item[{itemName}].discount", Amount, "discountAmount", "value");
             if (amount is not { } value)
             {
                 // an amount that is there and cannot be read: a sum of the others would be a discount nobody stated
-                if (JsonAccess.TryProp(discount, out _, "amount", "discountAmount", "value")) return null;
+                if (JsonAccess.TryProp(discount, out _, Amount, "discountAmount", "value")) return null;
                 continue;
             }
 

@@ -224,24 +224,7 @@ public sealed class CoolblueAdapter : IProviderAdapter
 
             ctx.Progress(JobStep.Normalizing);
 
-            var receipt = ReceiptFactory.Build(
-                ctx.SessionId,
-                listing.Id,
-                Merchant(listing.Title),
-                listing.PlacedAt,
-                // never summed from the lines: some orders itemise less than charged, so the sum is no estimate of the total
-                new ReceiptAmount(order.Total is { } total ? new ReceiptTotal(total) : null, _options.Currency),
-                // Coolblue's details page names no payment method; fields stay null and stated so a consumer knows matching is weaker
-                ReceiptFactory.Payment(),
-                order.Items);
-
-            // some orders itemise less than charged (399 of 463, reason unstated; another agrees exactly): a per-order fact, not a
-            // parse failure. The recorded page states no delivery charge, discount or deposit to tell the gap by, so the derived
-            // line is deliberately not called a fee (amount known, reason not); the total stays Coolblue's own, which is what a
-            // bank transaction matches.
-            if (receipt.Items.Count > 0) receipt = receipt.WithUnattributedLine(CoolblueMessageKeys.Unattributed);
-
-            receipts.Add(receipt with
+            receipts.Add(ReceiptFor(ctx, listing, order) with
             {
                 // attached AFTER the factory, as bol does: the content hash must be the same with and without include=invoice, or
                 // consumer dedupe breaks
@@ -274,6 +257,26 @@ public sealed class CoolblueAdapter : IProviderAdapter
 
     /// Complete says whether the walk saw everything; getting it backwards tells a consumer it holds the whole history
     /// when it holds twenty pages.
+    private Receipt ReceiptFor(IJobContext ctx, CoolblueListing listing, CoolblueOrder order)
+    {
+        var receipt = ReceiptFactory.Build(
+            ctx.SessionId,
+            listing.Id,
+            Merchant(listing.Title),
+            listing.PlacedAt,
+            // never summed from the lines: some orders itemise less than charged, so the sum is no estimate of the total
+            new ReceiptAmount(order.Total is { } total ? new ReceiptTotal(total) : null, _options.Currency),
+            // Coolblue's details page names no payment method; fields stay null and stated so a consumer knows matching is weaker
+            ReceiptFactory.Payment(),
+            order.Items);
+
+        // some orders itemise less than charged (399 of 463, reason unstated; another agrees exactly): a per-order fact, not a
+        // parse failure. The recorded page states no delivery charge, discount or deposit to tell the gap by, so the derived
+        // line is deliberately not called a fee (amount known, reason not); the total stays Coolblue's own, which is what a
+        // bank transaction matches.
+        return receipt.Items.Count > 0 ? receipt.WithUnattributedLine(CoolblueMessageKeys.Unattributed) : receipt;
+    }
+
     private async Task<(List<CoolblueListing> Listings, bool Complete)> WalkAsync(
         IJobContext ctx, string cookies, ResourceRequest request, int cap, CancellationToken ct)
     {
