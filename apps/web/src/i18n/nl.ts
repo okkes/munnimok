@@ -3947,7 +3947,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'receipt.fromConnection': 'Van {name}',
   'receipt.spaceHint': 'Koppelen aan een transactie gebeurt in een space: open daar Bonnen.',
   'receipt.total': 'Totaal',
-  'receipt.figure.missing': 'Staat niet op de bon',
+  'receipt.figure.missing': 'Niet bekend',
   'receipt.figure.estTotal': 'Berekend uit de regels',
   'receipt.figure.est': 'Berekend, niet vermeld',
   'receipt.itemsTitle': 'Artikelen',

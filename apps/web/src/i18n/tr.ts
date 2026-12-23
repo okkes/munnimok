@@ -3947,7 +3947,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'receipt.fromConnection': '{name} bağlantısından',
   'receipt.spaceHint': 'Bir işleme bağlama bir alanda olur: o alanın Fişler ekranını aç.',
   'receipt.total': 'Toplam',
-  'receipt.figure.missing': 'Fişte yok',
+  'receipt.figure.missing': 'Bilinmiyor',
   'receipt.figure.estTotal': 'Kalemlerden hesaplandı',
   'receipt.figure.est': 'Hesaplandı, fişte belirtilmemiş',
   'receipt.itemsTitle': 'Kalemler',

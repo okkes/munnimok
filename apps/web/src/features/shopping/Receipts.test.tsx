@@ -2008,7 +2008,7 @@ describe('#797: a receipt’s figures as they are known', () => {
     renderWithData(<ReceiptBody receipt={shownReceipt(row('r-none', { totalCents: null, items: lines }))} currency="EUR" />);
     const missing = await screen.findByTestId('receipt-view-total');
     expect(missing.textContent).toContain('—');
-    expect(missing.textContent).toContain('Not on the receipt');
+    expect(missing.textContent).toContain('Not known');
     expect(missing.textContent).not.toMatch(/€/);
     expect(missing.className).not.toMatch(/danger|warning/);
   });
@@ -2016,7 +2016,7 @@ describe('#797: a receipt’s figures as they are known', () => {
   it('a line without its price shows a dash with words; a worked-out price ≈ with why', async () => {
     renderWithData(<ReceiptItems items={lines} currency="EUR" />);
     const missing = await screen.findByTestId('receipt-item-amount-1');
-    expect(missing.textContent).toBe('—Not on the receipt');
+    expect(missing.textContent).toBe('—Not known');
     expect(screen.getByTestId('receipt-item-amount-2').textContent).toBe('≈ €4.50, Worked out, not stated');
     expect(screen.getByTestId('receipt-item-amount-0').textContent).toBe('€2.50');
   });
@@ -2024,7 +2024,7 @@ describe('#797: a receipt’s figures as they are known', () => {
   it('in the list a total not known is a dash, and a search by an amount’s digits leaves it out', async () => {
     const items = [{ receipt: row('r-a', { totalCents: null }) }, { receipt: row('r-b', { totalCents: 1250, totalSure: 'est', date: '2026-07-02' }) }];
     renderWithData(<ReceiptList items={items} fallbackCurrency="EUR" onOpen={() => undefined} empty={null} />);
-    expect((await screen.findByTestId('receipt-total-r-a')).textContent).toContain('Not on the receipt');
+    expect((await screen.findByTestId('receipt-total-r-a')).textContent).toContain('Not known');
     expect(screen.getByTestId('receipt-total-r-b').textContent).toMatch(/^≈ €12\.50/);
     fireEvent.change(screen.getByTestId('receipts-search'), { target: { value: '1250' } });
     await waitFor(() => expect(screen.queryByTestId('receipt-total-r-a')).toBeNull());

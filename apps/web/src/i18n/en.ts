@@ -3945,7 +3945,7 @@ export const en = {
   'receipt.fromConnection': 'From {name}',
   'receipt.spaceHint': 'Linking to a transaction happens in a space: open that space’s Receipts.',
   'receipt.total': 'Total',
-  'receipt.figure.missing': 'Not on the receipt',
+  'receipt.figure.missing': 'Not known',
   'receipt.figure.estTotal': 'Worked out from the lines',
   'receipt.figure.est': 'Worked out, not stated',
   'receipt.itemsTitle': 'Items',
