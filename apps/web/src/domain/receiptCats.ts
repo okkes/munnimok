@@ -82,6 +82,16 @@ export function receiptLines(items: readonly ReceiptItem[] | undefined, lineCats
   return costs.map(({ item, index }, at) => ({ index, name: item.name, printedCents: item.totalCents, paidCents: left[at] }));
 }
 
+/** a line whose price is not known, offered by its name for an amount a person types; a discount of no known size
+ *  takes nothing to file */
+export interface UnpricedLine {
+  index: number;
+  name: string;
+}
+
+export const unpricedLines = (items: readonly ReceiptItem[] | undefined): UnpricedLine[] =>
+  (items ?? []).flatMap((item, index) => (item.totalCents === null && item.kind !== 'discount' ? [{ index, name: item.name }] : []));
+
 // #712: a receipt in another currency than its payment is carried over in proportion — what its lines leave of the
 // receipt they leave of the payment too, so the parts and the rest add up to the payment to the cent
 // a total not known (null) carries them over in proportion to the lines alone
@@ -326,7 +336,7 @@ export function picksStand(
   held: ReadonlyMap<string, number>,
 ): boolean {
   if (!picks?.length) return false;
-  const lines = new Set(receiptLines(items).map((line) => line.index));
+  const lines = new Set([...receiptLines(items), ...unpricedLines(items)].map((line) => line.index));
   if (picks.some((pick) => !lines.has(pick.line))) return false;
   const placed = new Map<string, number>();
   for (const pick of picks) placed.set(pick.catId, (placed.get(pick.catId) ?? 0) + pick.amountCents);

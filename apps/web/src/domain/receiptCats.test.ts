@@ -12,6 +12,7 @@ import {
   receiptFiling,
   receiptLines,
   suggestedCat,
+  unpricedLines,
   suggestedPicks,
   txMoneyOf,
 } from './receiptCats';
@@ -276,6 +277,13 @@ describe('#797: figures a receipt does not state', () => {
     expect(receiptFiling(payment, { totalCents: null, items, lineCats }, known)).toBeNull();
     expect(receiptFiling({ ...payment, amountCents: -900 }, { totalCents: null, items, lineCats }, known)).toBeNull();
     expect(receiptFiling(payment, { totalCents: 500, items, lineCats }, known)?.cats).toEqual([{ catId: 'groceryCoffee', amountCents: 500 }]);
+  });
+
+  it('a line without a price is offered by its name to take a typed amount; a discount of no known size is not; a pick on it stands', () => {
+    expect(unpricedLines(LINES)).toEqual([{ index: 1, name: 'Made-up cheese' }]);
+    const picks = [{ line: 1, catId: 'groceryCheese', amountCents: 400 }];
+    expect(picksStand(picks, LINES, new Map([['groceryCheese', 400]]))).toBe(true);
+    expect(picksStand([{ line: 3, catId: 'groceryCheese', amountCents: 400 }], LINES, new Map([['groceryCheese', 400]]))).toBe(false);
   });
 
   it('in another currency with no total the lines carry over in proportion to themselves', () => {

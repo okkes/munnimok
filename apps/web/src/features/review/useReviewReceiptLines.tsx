@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import type { ReceiptEntry } from '@/application/receiptLinks';
 import type { ReceiptOps } from '@/application/receipts';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
-import { leftoverCat, picksSpread, picksStand, receiptLines, suggestedPicks, txMoneyOf } from '@/domain/receiptCats';
+import { leftoverCat, picksSpread, picksStand, receiptLines, suggestedPicks, txMoneyOf, unpricedLines } from '@/domain/receiptCats';
 import type { TxMoney } from '@/domain/receiptCats';
 import { foreignTotal } from '@/domain/storeReceipts';
 import { withCats } from '@/domain/reviewDraft';
@@ -99,7 +99,8 @@ export function useReviewReceiptLines(args: {
   const money = useMemo(() => txMoneyOf({ amountCents: tx?.amountCents ?? 0, catId: base?.catId, cats: base?.cats }), [tx?.amountCents, base?.catId, base?.cats]);
   const storedPicks = entry?.data.id === receipt?.id ? entry?.picks?.[tx?.id ?? ''] : undefined;
   const initial = handFiled?.picks ?? args.autoFiled?.picks ?? (picksStand(storedPicks, receipt?.items, money.held) ? (storedPicks ?? []) : []);
-  const lineCount = useMemo(() => receiptLines(receipt?.items).length, [receipt?.items]);
+  // a line without its price counts: it takes a typed amount
+  const lineCount = useMemo(() => receiptLines(receipt?.items).length + unpricedLines(receipt?.items).length, [receipt?.items]);
   const files =
     args.mayFile && !args.base?.splits?.length && !!tx && !!base && !!receipt && tx.amountCents < 0 && base.txType === 'expense' && !base.linkedAccountId &&
     lineCount > 0 && money.netCents > 0;

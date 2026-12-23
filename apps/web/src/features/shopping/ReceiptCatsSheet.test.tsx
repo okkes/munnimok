@@ -337,6 +337,32 @@ describe('categorise by receipt', () => {
     expect((screen.getByTestId('receiptcats-apply') as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it('#797: a line without its price is offered with an empty amount to type; the typed amount files under its category and is what the other lines make room for', async () => {
+    const items: ReceiptItem[] = [
+      { name: 'Made-up rice', totalCents: 600 },
+      { name: 'Made-up spice', totalCents: null },
+    ];
+    const onApply = open({ items, netCents: 1000 });
+    const typed = (await screen.findByTestId('receiptcats-typed-1')) as HTMLInputElement;
+    expect(typed.value).toBe('');
+    expect(text('receiptcats-name-1')).toContain('Made-up spice');
+    fireEvent.change(typed, { target: { value: '5,00' } });
+    fireEvent.click(screen.getByTestId('receiptcats-tick-1'));
+    fireEvent.click(screen.getByTestId('receiptcats-categorise'));
+    fireEvent.click(await screen.findByTestId('picker-pick'));
+    // the typed €5 leaves €5 of the payment for the rice
+    expect(text('receiptcats-amount-0')).toBe('€5.00');
+    fireEvent.click(screen.getByTestId('receiptcats-apply'));
+    expect(onApply).toHaveBeenCalledWith([{ line: 1, catId: 'groceries', amountCents: 500 }]);
+  });
+
+  it('#797: a typed amount stored before is there again when the sheet reopens', async () => {
+    const items: ReceiptItem[] = [{ name: 'Made-up spice', totalCents: null }];
+    open({ items, netCents: 1000, initial: [{ line: 0, catId: 'groceries', amountCents: 250 }] });
+    expect(((await screen.findByTestId('receiptcats-typed-0')) as HTMLInputElement).value).toBe('2,50');
+    expect(screen.getByTestId('receiptcats-line-0').getAttribute('data-filed')).toBe('true');
+  });
+
   it('#718: leaving with changes that were not applied asks first; with nothing changed the sheet just closes', async () => {
     const onOpenChange = vi.fn<(open: boolean) => void>();
     const onApply = open({ onOpenChange });

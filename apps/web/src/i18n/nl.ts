@@ -2859,6 +2859,8 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'receiptcats.clearSelection': 'Selectie wissen',
   'receiptcats.change': 'Categorie wijzigen',
   'receiptcats.noCat': 'Nog geen categorie',
+  'receiptcats.noPrice': 'Prijs niet bekend: typ wat het kostte',
+  'receiptcats.typedAmount': 'Wat {name} kostte',
   'receiptcats.apply': 'Toepassen op transactie',
   'receiptcats.pickFirst': 'Vink regels aan en tik op Categorie wijzigen. Elke regel staat dan voor zijn deel van de transactie.',
   'receiptcats.noLines': 'Dit bonnetje heeft geen regels om op te categoriseren.',

@@ -11,7 +11,7 @@ import { useAttachableReceipts } from '@/application/connections';
 import { useReceiptConverter } from '@/application/receiptMatching';
 import { useSpaceTransactions } from '@/application/transactions';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
-import { leftoverCat, picksSpread, picksStand, receiptLines, suggestedPicks, txMoneyOf } from '@/domain/receiptCats';
+import { leftoverCat, picksSpread, picksStand, receiptLines, suggestedPicks, txMoneyOf, unpricedLines } from '@/domain/receiptCats';
 import { foreignTotal } from '@/domain/storeReceipts';
 import { useCategories } from '@/features/categories/useCategories';
 import { partyName } from '@/features/connectors/logos';
@@ -118,9 +118,10 @@ function AttachedReceiptCard({
 export const photoGoes = (receipt: ReceiptRow, ops: { canEdit: (receipt: ReceiptRow) => boolean }): boolean =>
   receipt.source === 'photo' && receiptPhotoCleanup() !== 'off' && ops.canEdit(receipt);
 
-/** the receipt is attached, has lines, and the payment has money of the person's own to file by them */
+/** the receipt is attached, has lines (a line without its price takes a typed amount), and the payment has money of
+ *  the person's own to file by them */
 const filesByLines = (mayFile: boolean, linkId: string | undefined, items: ReceiptRow['items'], netCents: number): boolean =>
-  mayFile && !!linkId && receiptLines(items).length > 0 && netCents > 0;
+  mayFile && !!linkId && receiptLines(items).length + unpricedLines(items).length > 0 && netCents > 0;
 
 /** one attach sheet serves the empty state and Change; an attached receipt leads it, marked */
 export function ReceiptSection({

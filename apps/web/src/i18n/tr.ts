@@ -2859,6 +2859,8 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'receiptcats.clearSelection': 'Seçimi temizle',
   'receiptcats.change': 'Kategoriyi değiştir',
   'receiptcats.noCat': 'Henüz kategori yok',
+  'receiptcats.noPrice': 'Fiyat bilinmiyor: ne kadar tuttuğunu yaz',
+  'receiptcats.typedAmount': '{name} ne kadar tuttu',
   'receiptcats.apply': 'İşleme uygula',
   'receiptcats.pickFirst': 'Satırları işaretle ve Kategoriyi değiştir’e dokun. Her satır böylece işlemin kendi payını temsil eder.',
   'receiptcats.noLines': 'Bu fişte kategorilemeye yarayacak satır yok.',

@@ -3,11 +3,11 @@ import type { ReactNode } from 'react';
 import { useLang } from '@/i18n';
 import type { LineCat, ReceiptItem, ReceiptPick } from '@/db/types';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
-import { leftoverCat, lineAmounts, linesInPayment, picksTotal, receiptLines } from '@/domain/receiptCats';
-import type { LineAmount, ReceiptLine } from '@/domain/receiptCats';
+import { leftoverCat, lineAmounts, linesInPayment, picksTotal, receiptLines, unpricedLines } from '@/domain/receiptCats';
+import type { LineAmount, ReceiptLine, UnpricedLine } from '@/domain/receiptCats';
 import { CategoryPicker } from '@/features/categories/CategoryPicker';
 import { catName, useCategories } from '@/features/categories/useCategories';
-import { fmtCents } from '@/lib/money';
+import { centsToInput, fmtCents, parseCents } from '@/lib/money';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
@@ -22,8 +22,18 @@ interface Row {
   amount: LineAmount;
 }
 
+/** #797: a line whose price is not known, with what the person typed for it and what of that it files */
+interface TypedRow {
+  line: UnpricedLine;
+  text: string;
+  cents: number;
+}
+
+/** by line index: what was typed for a line without its price */
+type Typed = ReadonlyMap<number, string>;
+
 // a line's amount is the sheet's own: what was stored before only says which category each line had
-const seedCats = (lines: readonly ReceiptLine[], initial: readonly ReceiptPick[]): FiledCats =>
+const seedCats = (lines: readonly { index: number }[], initial: readonly ReceiptPick[]): FiledCats =>
   new Map(
     lines.flatMap((line) => {
       const pick = initial.find((p) => p.line === line.index);
@@ -46,6 +56,35 @@ const picksOf = (rows: readonly Row[], cats: FiledCats): ReceiptPick[] =>
     const catId = cats.get(line.index);
     return catId && amount.cents > 0 ? [{ line: line.index, catId, amountCents: amount.cents }] : [];
   });
+
+// a typed amount is what a stored pick says it was: nothing else knows it
+const seedTyped = (lines: readonly UnpricedLine[], initial: readonly ReceiptPick[], currency: string): Typed =>
+  new Map(
+    lines.flatMap((line) => {
+      const pick = initial.find((p) => p.line === line.index);
+      return pick ? [[line.index, centsToInput(pick.amountCents, ',', currency)] as const] : [];
+    }),
+  );
+
+/** what each typed line files: never more, all of them together, than the payment holds */
+function typedRows(lines: readonly UnpricedLine[], typed: Typed, currency: string, netCents: number): TypedRow[] {
+  let room = netCents;
+  return lines.map((line) => {
+    const text = typed.get(line.index) ?? '';
+    const cents = parseCents(text, currency);
+    const take = cents !== null && cents > 0 ? Math.min(cents, room) : 0;
+    room -= take;
+    return { line, text, cents: take };
+  });
+}
+
+const typedPicks = (rows: readonly TypedRow[], cats: FiledCats): ReceiptPick[] =>
+  rows.flatMap(({ line, cents }) => {
+    const catId = cats.get(line.index);
+    return catId && cents > 0 ? [{ line: line.index, catId, amountCents: cents }] : [];
+  });
+
+const sameTyped = (a: Typed, b: Typed): boolean => a.size === b.size && [...a].every(([index, text]) => b.get(index) === text);
 
 function sheetLines(
   items: readonly ReceiptItem[] | undefined,
@@ -310,44 +349,118 @@ function LineRow({
   );
 }
 
+/** #797: the line is kept for its name; what it cost is the person's to type, and nothing is refused without it */
+function TypedLineRow({
+  row,
+  catId,
+  ticked,
+  shape,
+  suggestion,
+  onToggle,
+  onSuggest,
+  onType,
+}: Readonly<{
+  row: TypedRow;
+  catId?: string;
+  ticked: boolean;
+  shape: string;
+  suggestion?: string;
+  onToggle: () => void;
+  onSuggest: () => void;
+  onType: (text: string) => void;
+}>) {
+  const tickId = useId();
+  const { t } = useLang();
+  const { line, text } = row;
+  const name = lineLabel(line.name, t);
+  return (
+    <div
+      data-testid={`receiptcats-line-${line.index}`}
+      data-filed={catId ? 'true' : undefined}
+      data-ticked={ticked ? 'true' : undefined}
+      data-typed="true"
+      className={`px-2.5 ${shape}`}
+    >
+      <div className="flex items-center gap-3 py-2.5">
+        <input
+          id={tickId}
+          type="checkbox"
+          data-testid={`receiptcats-tick-${line.index}`}
+          aria-label={name}
+          checked={ticked}
+          onChange={onToggle}
+          className="h-5 w-5 shrink-0 accent-[var(--m-accent-deep)]"
+        />
+        <div className="min-w-0 flex-1">
+          <label htmlFor={tickId} data-testid={`receiptcats-name-${line.index}`} className="block cursor-pointer text-[13px] leading-snug font-semibold break-words text-ink">
+            {name}
+          </label>
+          <span className="block text-[11px] text-ink-4">{t('receiptcats.noPrice')}</span>
+          <LineCategory index={line.index} tickId={tickId} catId={catId} suggestion={suggestion} onSuggest={onSuggest} />
+        </div>
+        <input
+          data-testid={`receiptcats-typed-${line.index}`}
+          inputMode="decimal"
+          aria-label={t('receiptcats.typedAmount', { name })}
+          placeholder="—"
+          value={text}
+          onChange={(e) => onType(e.target.value)}
+          className="m-num h-9 w-24 shrink-0 rounded-input border border-line bg-surface px-2 text-right text-[13px] text-ink outline-none placeholder:text-ink-4"
+        />
+      </div>
+    </div>
+  );
+}
+
+type ListRow = { index: number; priced: Row; typed?: undefined } | { index: number; typed: TypedRow; priced?: undefined };
+
+/** the lines top to bottom as the receipt has them, whether their price is known or typed */
+const listRows = (rows: readonly Row[], typed: readonly TypedRow[]): ListRow[] =>
+  [...rows.map((priced): ListRow => ({ index: priced.line.index, priced })), ...typed.map((row): ListRow => ({ index: row.line.index, typed: row }))].sort(
+    (a, b) => a.index - b.index,
+  );
+
 function LineList({
   rows,
+  typed,
   cats,
   selected,
   suggestions,
   fmt,
   onToggle,
   onSuggest,
+  onType,
 }: Readonly<{
   rows: readonly Row[];
+  typed: readonly TypedRow[];
   cats: FiledCats;
   selected: ReadonlySet<number>;
   suggestions: ReadonlyMap<number, string>;
   fmt: (cents: number) => string;
   onToggle: (index: number) => void;
   onSuggest: (index: number) => void;
+  onType: (index: number, text: string) => void;
 }>) {
-  const tickedAt = (at: number) => at >= 0 && at < rows.length && selected.has(rows[at].line.index);
+  const all = listRows(rows, typed);
+  const tickedAt = (at: number) => at >= 0 && at < all.length && selected.has(all[at].index);
   return (
     <div className="rounded-b-card border border-t-0 border-line bg-surface p-1.5" data-testid="receiptcats-lines">
-      {rows.map((row, at) => {
-        const { index } = row.line;
+      {all.map((row, at) => {
+        const { index } = row;
         const catId = cats.get(index);
         const ticked = tickedAt(at);
-        const suggestion = catId ? undefined : suggestions.get(index);
+        const shared = {
+          catId,
+          ticked,
+          shape: rowShape(ticked, tickedAt(at - 1), tickedAt(at + 1)),
+          suggestion: catId ? undefined : suggestions.get(index),
+          onToggle: () => onToggle(index),
+          onSuggest: () => onSuggest(index),
+        };
         return (
           <Fragment key={index}>
             {at > 0 && <div aria-hidden className={`h-px ${seamTone(tickedAt(at - 1), ticked)}`} />}
-            <LineRow
-              row={row}
-              catId={catId}
-              ticked={ticked}
-              shape={rowShape(ticked, tickedAt(at - 1), tickedAt(at + 1))}
-              suggestion={suggestion}
-              fmt={fmt}
-              onToggle={() => onToggle(index)}
-              onSuggest={() => onSuggest(index)}
-            />
+            {row.priced ? <LineRow row={row.priced} fmt={fmt} {...shared} /> : <TypedLineRow row={row.typed} onType={(text) => onType(index, text)} {...shared} />}
           </Fragment>
         );
       })}
@@ -392,7 +505,13 @@ export function ReceiptCatsSheet({
   const { t, lang } = useLang();
   const catalog = useCategories();
   const lines = useMemo(() => sheetLines(items, lineCats, receiptCents, netCents + settledCents), [items, lineCats, receiptCents, netCents, settledCents]);
-  const fit = useMemo(() => lineAmounts(lines, netCents, settledCents), [lines, netCents, settledCents]);
+  const unpriced = useMemo(() => unpricedLines(items), [items]);
+  const [typed, setTyped] = useState<Typed>(new Map());
+  const [seededTyped, setSeededTyped] = useState<Typed>(new Map());
+  const typedLines = useMemo(() => typedRows(unpriced, typed, currency, netCents), [unpriced, typed, currency, netCents]);
+  const typedCents = typedLines.reduce((sum, row) => sum + row.cents, 0);
+  // what a person typed is their word: the lines with a known price make room for it
+  const fit = useMemo(() => lineAmounts(lines, netCents - typedCents, settledCents), [lines, netCents, typedCents, settledCents]);
   const rows = useMemo(() => lines.map((line, at): Row => ({ line, amount: fit.lines[at] })), [lines, fit]);
   const [cats, setCats] = useState<FiledCats>(new Map());
   const [seeded, setSeeded] = useState<FiledCats>(new Map());
@@ -402,9 +521,12 @@ export function ReceiptCatsSheet({
   useEffect(() => {
     if (!open) return;
     // #768: what munni suggests stands on the lines already: the person checks it and applies, or changes a line first
-    const seed = initial.length > 0 ? seedCats(lines, initial) : filedUnder(new Map(), suggestions.keys(), (index) => suggestions.get(index));
+    const seed = initial.length > 0 ? seedCats([...lines, ...unpriced], initial) : filedUnder(new Map(), suggestions.keys(), (index) => suggestions.get(index));
+    const seedText = seedTyped(unpriced, initial, currency);
     setCats(seed);
     setSeeded(seed);
+    setTyped(seedText);
+    setSeededTyped(seedText);
     setSelected(new Set());
     // deliberately only on open: the sheet owns its lines while open
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -418,18 +540,19 @@ export function ReceiptCatsSheet({
 
   // a scratched line is no part of the payment: nothing to tick, select or file
   const live = rows.filter((row) => !row.amount.scratched);
-  const picks = picksOf(live, cats);
+  const picks = [...picksOf(live, cats), ...typedPicks(typedLines, cats)].sort((a, b) => a.line - b.line);
   const placed = picksTotal(picks);
-  const unfiled = live.filter(({ line }) => !cats.has(line.index));
+  const liveLines = [...live.map(({ line }) => line.index), ...unpriced.map((line) => line.index)].sort((a, b) => a - b);
+  const unfiled = liveLines.filter((index) => !cats.has(index));
   // #648: with lines ticked, the suggestions are taken for those alone
-  const suggestible = unfiled.filter(({ line }) => suggestions.has(line.index) && (selected.size === 0 || selected.has(line.index)));
+  const suggestible = unfiled.filter((index) => suggestions.has(index) && (selected.size === 0 || selected.has(index)));
   const fmt = (cents: number) => fmtCents(cents, currency, lang);
   // what was changed lives only here until Apply: leaving by a swipe, the backdrop or Escape asks first
-  const changed = lines.some((line) => seeded.get(line.index) !== cats.get(line.index));
+  const changed = [...lines, ...unpriced].some((line) => seeded.get(line.index) !== cats.get(line.index)) || !sameTyped(typed, seededTyped);
   const suggest = (indexes: Iterable<number>) => setCats(filedUnder(cats, indexes, (index) => suggestions.get(index)));
 
   const takeSuggestions = () => {
-    suggest(suggestible.map(({ line }) => line.index));
+    suggest(suggestible);
     setSelected(new Set());
   };
 
@@ -465,7 +588,7 @@ export function ReceiptCatsSheet({
             restCatId={picks.length > 0 ? leftoverCat(picks, catalog) : undefined}
             fmt={fmt}
           />
-          {lines.length === 0 ? (
+          {lines.length + unpriced.length === 0 ? (
             <p className="px-1 pt-6 text-center text-[13px] text-ink-4" data-testid="receiptcats-empty">
               {t('receiptcats.noLines')}
             </p>
@@ -473,30 +596,32 @@ export function ReceiptCatsSheet({
             <div>
               <SelectionBar
                 ticked={selected.size}
-                total={live.length}
-                onAll={(all) => setSelected(new Set(all ? live.map(({ line }) => line.index) : []))}
+                total={liveLines.length}
+                onAll={(all) => setSelected(new Set(all ? liveLines : []))}
                 onChange={() => setPicking(true)}
               >
                 <Shortcuts
                   openCount={unfiled.length}
                   suggestCount={suggestible.length}
                   tickedOnly={selected.size > 0}
-                  onSelectOpen={() => setSelected(new Set(unfiled.map(({ line }) => line.index)))}
+                  onSelectOpen={() => setSelected(new Set(unfiled))}
                   onSuggest={takeSuggestions}
                 />
               </SelectionBar>
               <LineList
                 rows={rows}
+                typed={typedLines}
                 cats={cats}
                 selected={selected}
                 suggestions={suggestions}
                 fmt={fmt}
                 onToggle={toggle}
                 onSuggest={(index) => suggest([index])}
+                onType={(index, text) => setTyped(new Map(typed).set(index, text))}
               />
             </div>
           )}
-          {lines.length > 0 && unfiled.length === live.length && selected.size === 0 && (
+          {lines.length + unpriced.length > 0 && unfiled.length === liveLines.length && selected.size === 0 && (
             <p className="px-1 text-center text-[12px] text-ink-4" data-testid="receiptcats-hint">
               {t('receiptcats.pickFirst')}
             </p>
