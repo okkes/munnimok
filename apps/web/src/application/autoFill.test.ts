@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import Dexie from 'dexie';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
@@ -183,6 +184,83 @@ describe('#565: a transaction is filled with what munni works out the moment it 
     // the next pass reads it as it is now, and knows what the two confirmed rows taught
     await pass();
     expect(await row('bank-named')).toMatchObject({ catId: 'restaurants', titleOverride: 'Lunch', needsReview: 1 });
+  });
+
+  describe('#802: the pass checks a row and fills it in one set, so the person always comes first', () => {
+    /** the person acts the moment the pass reads the row: inside a set their write waits for the set, outside one it
+     *  lands at once, between the pass's check and its fill */
+    function actWhileChecked(store: DexieBackend, txId: string, act: () => Promise<void>) {
+      const get = store.get.bind(store);
+      let acted: Promise<void> | undefined;
+      vi.spyOn(store, 'get').mockImplementation((async (entity: string, id: string) => {
+        const found = await get(entity as never, id);
+        if (acted || id !== txId) return found;
+        if (Dexie.currentTransaction) {
+          acted = new Promise<void>((resolve, reject) => {
+            setTimeout(() => void act().then(resolve, reject), 0);
+          });
+        } else {
+          acted = act();
+          await acted;
+        }
+        return found;
+      }) as never);
+      return async () => {
+        vi.mocked(store.get).mockRestore();
+        await vi.waitFor(() => expect(acted).toBeDefined());
+        await acted;
+      };
+    }
+
+    it('a Confirm that comes while the pass checks the row stands; the fill does not land on it', async () => {
+      const { store, repo, land, row } = await fixture();
+      await land('t1', {});
+      await prepareReviewSuggestions(store, [SPACE]);
+      const asRead = await visibleTransactions(store, SPACE);
+      const confirm = () => writeTxTransform(repo, asRead.find((tx) => tx.id === 't1')!, { catId: 'restaurants', needsReview: 0 });
+      const settled = actWhileChecked(store, 't1', confirm);
+      await autoFillSpace(store, repo.upkeep(), SPACE, async () => asRead);
+      await settled();
+      expect(await row('t1')).toMatchObject({ catId: 'restaurants', needsReview: 0 });
+    });
+
+    it('a receipt the matcher asks about is not taken by a row a bulk confirm settles while the pass checks it', async () => {
+      const { seed, store, repo, land, row } = await fixture();
+      await land('p1', { amountCents: -1600, merchant: 'Shoe Corner' });
+      await seed.upsert('receipt', SPACE, 'r1', { source: 'photo', date: '2026-11-19', totalCents: 1600, merchant: 'Shoe Corner' } as never);
+      const linkId = receiptLinkId(SPACE, 'r1');
+      await seed.upsert('receiptLink', SPACE, linkId, { receiptId: 'r1', feedSpaceId: SPACE, proposedTxId: 'p1', auto: 0 });
+      await prepareReviewSuggestions(store, [SPACE]);
+      const asRead = await visibleTransactions(store, SPACE);
+      const bulk = () => writeTxTransform(repo, asRead.find((tx) => tx.id === 'p1')!, { catId: 'clothing', needsReview: 0 });
+      const settled = actWhileChecked(store, 'p1', bulk);
+      await autoFillSpace(store, repo.upkeep(), SPACE, async () => asRead);
+      await settled();
+      expect((await row('p1')).needsReview).toBe(0);
+      // the pass either took it before the confirm (then the walk asks about it) or left it asking: never taken after
+      const link = await store.get('receiptLink', linkId);
+      if (link?.txId) expect(link.auto).toBe(1);
+      else expect(link?.proposedTxId).toBe('p1');
+    });
+
+    it('two passes over the same read fill a row once: the second finds it changed and leaves it', async () => {
+      const { store, repo, land, row } = await fixture();
+      await land('t2', { merchant: 'To my pot', counterIban: 'NL22TEST0000000002', amountCents: -5000 });
+      await land('t3', {});
+      await prepareReviewSuggestions(store, [SPACE]);
+      const asRead = await visibleTransactions(store, SPACE);
+      const upkeep = repo.upkeep();
+      const [first, second] = await Promise.all([
+        autoFillSpace(store, upkeep, SPACE, async () => asRead),
+        autoFillSpace(store, upkeep, SPACE, async () => asRead),
+      ]);
+      expect(first + second).toBe(2);
+      expect((await row('t2')).linkedAccountId).toBe('pot');
+      expect((await row('t3')).catId).toBe('groceries');
+      const legs = (await store.bySpace('transaction', SPACE)).filter((tx) => tx.deleted === 0 && tx.accountId === 'pot');
+      expect(legs).toHaveLength(1);
+      expect(await shownBalanceIn(store, 'pot')).toBe(105_000);
+    });
   });
 
   it('#767: a first fill of many rows goes in portions, so the screens keep up with it', async () => {
