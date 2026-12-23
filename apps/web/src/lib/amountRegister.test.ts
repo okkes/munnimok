@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { focusEntryMode, nextAmountEntry } from './amountRegister';
+import { focusEntryMode, modeAfterSwitch, nextAmountEntry } from './amountRegister';
 import type { AmountEntry } from './amountRegister';
 
 function typeKeys(keys: string): AmountEntry {
@@ -158,5 +158,41 @@ describe('focusEntryMode — in the currency of the field', () => {
     expect(focusEntryMode('12,50', 'KWD')).toBe('free');
     expect(focusEntryMode('12,500', 'EUR')).toBe('free');
     expect(focusEntryMode('12,5', 'JPY')).toBe('free');
+  });
+});
+
+describe('a currency that changes under a typed amount', () => {
+  const key = (entry: AmountEntry, k: string, currency: string): AmountEntry => nextAmountEntry(entry.mode, entry.text, entry.text + k, currency);
+  const switched = (entry: AmountEntry, from: string): AmountEntry => ({ ...entry, mode: modeAfterSwitch(entry.mode, entry.text, from) });
+
+  it('5,50 typed in euro, then one key in yen, starts a new amount instead of reading 5501', () => {
+    const entry = switched(typeIn('EUR', '550'), 'EUR');
+    expect(entry.text).toBe('5,50');
+    expect(key(entry, '1', 'JPY')).toEqual({ mode: 'register', text: '1' });
+  });
+
+  it('550 typed in yen, then one key in euro, starts a new amount instead of reading 55,01', () => {
+    const entry = switched(typeIn('JPY', '550'), 'JPY');
+    expect(entry.text).toBe('550');
+    expect(key(entry, '1', 'EUR')).toEqual({ mode: 'register', text: '0,01' });
+  });
+
+  it('an amount spelled out with its comma restarts as well', () => {
+    const entry = switched(typeIn('EUR', '5,50'), 'EUR');
+    expect(entry.mode).toBe('restart');
+    expect(key(entry, '7', 'JPY').text).toBe('7');
+  });
+
+  it('a deletion or a pasted text after the change is taken as typed, never rescaled', () => {
+    const entry = switched(typeIn('EUR', '550'), 'EUR');
+    expect(nextAmountEntry(entry.mode, entry.text, '5,5', 'JPY')).toEqual({ mode: 'free', text: '5,5' });
+    expect(nextAmountEntry(entry.mode, entry.text, '1200', 'JPY')).toEqual({ mode: 'free', text: '1200' });
+    expect(nextAmountEntry(entry.mode, entry.text, '', 'JPY')).toEqual({ mode: 'register', text: '' });
+  });
+
+  it('free text that the register did not build stays free, and an empty field stays a register', () => {
+    expect(modeAfterSwitch('free', '12,5', 'EUR')).toBe('free');
+    expect(modeAfterSwitch('free', '', 'EUR')).toBe('register');
+    expect(modeAfterSwitch('restart', '5,50', 'JPY')).toBe('restart');
   });
 });

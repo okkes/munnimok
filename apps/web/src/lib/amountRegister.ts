@@ -4,7 +4,8 @@
 // operators (arithmetic fields), paste and mid-caret edits fall back to free typing; EU notation, comma decimals
 import { minorUnits } from '@/domain/currency';
 
-export type AmountEntryMode = 'register' | 'free';
+// restart: the currency changed under a typed amount; the next digit begins a new one, so no buffer is read in other decimals
+export type AmountEntryMode = 'register' | 'free' | 'restart';
 
 export interface AmountEntry {
   mode: AmountEntryMode;
@@ -44,11 +45,18 @@ function registerKey(prevText: string, key: string, decimals: number): AmountEnt
   return { mode: 'free', text: prevText + key };
 }
 
+/** the mode once the field's currency changed: what the register built (or could have) starts over on the next digit */
+export function modeAfterSwitch(mode: AmountEntryMode, text: string, previousCurrency: string): AmountEntryMode {
+  if (text === '') return 'register';
+  return mode === 'free' && !registerShaped(text, minorUnits(previousCurrency)) ? 'free' : 'restart';
+}
+
 export function nextAmountEntry(mode: AmountEntryMode, prevText: string, raw: string, currency?: string): AmountEntry {
   if (raw === '') return { mode: 'register', text: '' };
   if (mode === 'free') return { mode: 'free', text: raw };
   const decimals = minorUnits(currency);
   const appended = raw.length === prevText.length + 1 && raw.startsWith(prevText);
+  if (mode === 'restart') return appended && /\d/u.test(raw.slice(-1)) ? registerKey('', raw.slice(-1), decimals) : { mode: 'free', text: raw };
   if (appended) return registerKey(prevText, raw.slice(-1), decimals);
   const shortened = prevText.length === raw.length + 1 && prevText.startsWith(raw);
   if (shortened) {

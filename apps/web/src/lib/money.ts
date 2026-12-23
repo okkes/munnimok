@@ -58,6 +58,22 @@ export function parseCents(input: string, currency: string): number | null {
   return s.startsWith('-') ? -minor : minor;
 }
 
+/** a typed amount, or any number of a typed sum, with digits past the currency's minor unit: "5,50" yen, "0,125" euro */
+export function finerThanCurrency(input: string, currency: string): boolean {
+  const decimals = minorUnits(currency);
+  return input
+    .split(/[^\d.,]+/u)
+    .filter(Boolean)
+    .some((token) => {
+      const digits = typedDigits(token, decimals);
+      return !!digits && /[1-9]/.test(digits.decimals.slice(decimals));
+    });
+}
+
+/** what an amount field holds in minor units: null for a fraction the currency cannot hold, never cut to fit it */
+export const fieldCents = (input: string, currency: string): number | null =>
+  finerThanCurrency(input, currency) ? null : parseCents(input, currency);
+
 /** a typed rate, percentage or quantity: one comma or point is the decimal mark (a third decimal is real here, so no
  *  mark groups thousands); null for anything else, text after the number included */
 export function parseDecimal(input: string): number | null {

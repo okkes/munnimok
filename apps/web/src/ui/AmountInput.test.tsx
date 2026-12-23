@@ -1,0 +1,125 @@
+// @vitest-environment happy-dom
+import { useState } from 'react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { LangProvider } from '@/i18n';
+import { AmountInput } from '@/ui/AmountInput';
+import type { AmountInputEntry } from '@/ui/AmountInput';
+
+function Harness({ entry, start = 'EUR', initial = '' }: Readonly<{ entry: AmountInputEntry; start?: string; initial?: string }>) {
+  const [currency, setCurrency] = useState(start);
+  const [text, setText] = useState(initial);
+  return (
+    <LangProvider>
+      <AmountInput testId="amount" label="Amount" entry={entry} currency={currency} value={text} onValue={setText} />
+      <button type="button" data-testid="to-jpy" onClick={() => setCurrency('JPY')} />
+      <button type="button" data-testid="to-eur" onClick={() => setCurrency('EUR')} />
+      <button type="button" data-testid="to-kwd" onClick={() => setCurrency('KWD')} />
+      <output data-testid="held">{text}</output>
+    </LangProvider>
+  );
+}
+
+const field = () => screen.getByTestId('amount') as HTMLInputElement;
+const typeKey = (key: string) => fireEvent.change(field(), { target: { value: field().value + key } });
+const typeKeys = (keys: string) => {
+  for (const key of keys) typeKey(key);
+};
+
+describe('AmountInput', () => {
+  afterEach(cleanup);
+
+  it('names the currency with the field, beside it at all times, and asks for the decimal keypad', () => {
+    render(<Harness entry="decimal" start="JPY" initial="1200" />);
+    expect(screen.getByRole('textbox', { name: 'Amount (JPY)' })).toBe(field());
+    expect(screen.getByTestId('amount-currency').textContent).toBe('JPY');
+    expect(field().inputMode).toBe('decimal');
+    expect(field().type).toBe('text');
+  });
+
+  it('takes the currency own decimals in the register: none for yen, three for dinar', () => {
+    render(<Harness entry="register" start="JPY" />);
+    typeKeys('550');
+    expect(field().value).toBe('550');
+    cleanup();
+    render(<Harness entry="register" start="KWD" />);
+    typeKeys('5500');
+    expect(field().value).toBe('5,500');
+  });
+
+  it('shows a fraction the currency cannot hold as invalid and keeps it as typed', () => {
+    render(<Harness entry="decimal" start="EUR" />);
+    fireEvent.change(field(), { target: { value: '0,125' } });
+    expect(field().value).toBe('0,125');
+    expect(field().getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByTestId('amount-decimals').textContent).toBe('EUR has at most 2 decimals.');
+    fireEvent.change(field(), { target: { value: '0,12' } });
+    expect(field().getAttribute('aria-invalid')).toBe('false');
+    expect(screen.queryByTestId('amount-decimals')).toBeNull();
+  });
+
+  it('EUR to JPY in the register: the text stays, a note says so, and the next key starts a new amount', () => {
+    render(<Harness entry="register" start="EUR" />);
+    typeKeys('550');
+    fireEvent.click(screen.getByTestId('to-jpy'));
+    expect(field().value).toBe('5,50');
+    expect(screen.getByRole('textbox', { name: 'Amount (JPY)' })).toBe(field());
+    expect(screen.getByTestId('amount-switched').textContent).toBe('The amount is now in JPY.');
+    expect(screen.getByTestId('amount-decimals').textContent).toBe('JPY has no decimals.');
+    typeKey('1');
+    expect(field().value).toBe('1');
+    expect(screen.queryByTestId('amount-switched')).toBeNull();
+    expect(screen.queryByTestId('amount-decimals')).toBeNull();
+  });
+
+  it('JPY to EUR in the register: 550 stays 550 and the next key does not make it 55,01', () => {
+    render(<Harness entry="register" start="JPY" />);
+    typeKeys('550');
+    fireEvent.click(screen.getByTestId('to-eur'));
+    expect(screen.getByTestId('held').textContent).toBe('550');
+    expect(screen.getByTestId('amount-switched').textContent).toBe('The amount is now in EUR.');
+    typeKey('1');
+    expect(field().value).toBe('0,01');
+  });
+
+  it('the register starts over even when the field was focused again after the change', () => {
+    render(<Harness entry="register" start="EUR" />);
+    typeKeys('550');
+    fireEvent.click(screen.getByTestId('to-jpy'));
+    fireEvent.focus(field());
+    typeKey('1');
+    expect(field().value).toBe('1');
+  });
+
+  it('EUR to JPY and back in free typing: the text is never rescaled, only read in the currency shown', () => {
+    render(<Harness entry="decimal" start="EUR" />);
+    fireEvent.change(field(), { target: { value: '5,50' } });
+    fireEvent.click(screen.getByTestId('to-jpy'));
+    expect(field().value).toBe('5,50');
+    expect(field().getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByTestId('amount-switched').textContent).toBe('The amount is now in JPY.');
+    fireEvent.change(field(), { target: { value: '550' } });
+    expect(screen.queryByTestId('amount-switched')).toBeNull();
+    fireEvent.click(screen.getByTestId('to-eur'));
+    expect(field().value).toBe('550');
+    expect(field().getAttribute('aria-invalid')).toBe('false');
+    expect(screen.getByTestId('amount-switched').textContent).toBe('The amount is now in EUR.');
+  });
+
+  it('an empty field changes currency without a note', () => {
+    render(<Harness entry="register" start="EUR" />);
+    fireEvent.click(screen.getByTestId('to-kwd'));
+    expect(screen.queryByTestId('amount-switched')).toBeNull();
+    expect(screen.getByTestId('amount-currency').textContent).toBe('KWD');
+  });
+
+  it('a sum field keeps its operators; a decimal field drops what is no number', () => {
+    render(<Harness entry="sum" />);
+    fireEvent.change(field(), { target: { value: '10+2,50 euro' } });
+    expect(field().value).toBe('10+2,50 ');
+    cleanup();
+    render(<Harness entry="decimal" />);
+    fireEvent.change(field(), { target: { value: '10+2,50' } });
+    expect(field().value).toBe('102,50');
+  });
+});

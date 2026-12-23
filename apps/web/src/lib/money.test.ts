@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amountPlaceholder, centsToInput, evalAmountCents, parseDecimal, parsePct } from './money';
+import { amountPlaceholder, centsToInput, evalAmountCents, fieldCents, finerThanCurrency, parseDecimal, parsePct } from './money';
 
 describe('evalAmountCents (little arithmetic in amount fields)', () => {
   it('evaluates + − * / with precedence and parentheses', () => {
@@ -221,6 +221,34 @@ describe('amountPlaceholder (the hint of an empty amount field)', () => {
     expect(amountPlaceholder('EUR', '.')).toBe('0.00');
     expect(amountPlaceholder('KWD', ',')).toBe('0,000');
     expect(amountPlaceholder('KWD', '.')).toBe('0.000');
+  });
+});
+
+describe('an amount field holds only what its currency can', () => {
+  it('a fraction finer than the currency takes is too fine, in each number of a sum too', () => {
+    expect(finerThanCurrency('5,50', 'JPY')).toBe(true);
+    expect(finerThanCurrency('5,00', 'JPY')).toBe(false);
+    expect(finerThanCurrency('5,000', 'JPY')).toBe(false);
+    expect(finerThanCurrency('5,5055', 'EUR')).toBe(true);
+    expect(finerThanCurrency('0,125', 'EUR')).toBe(true);
+    expect(finerThanCurrency('1,234', 'EUR')).toBe(false);
+    expect(finerThanCurrency('5,50', 'EUR')).toBe(false);
+    expect(finerThanCurrency('1,2345', 'KWD')).toBe(true);
+    expect(finerThanCurrency('1,234', 'KWD')).toBe(false);
+    expect(finerThanCurrency('10+0,125', 'EUR')).toBe(true);
+    expect(finerThanCurrency('10+0,12', 'EUR')).toBe(false);
+    expect(finerThanCurrency('', 'EUR')).toBe(false);
+    expect(finerThanCurrency('abc', 'EUR')).toBe(false);
+  });
+
+  it('reads what fits and refuses what it would have to cut', () => {
+    expect(fieldCents('5,50', 'EUR')).toBe(550);
+    expect(fieldCents('550', 'JPY')).toBe(550);
+    expect(fieldCents('1,234', 'KWD')).toBe(1234);
+    expect(fieldCents('0,125', 'EUR')).toBeNull();
+    expect(fieldCents('5,50', 'JPY')).toBeNull();
+    expect(fieldCents('1,2345', 'KWD')).toBeNull();
+    expect(fieldCents('99999999999999999', 'EUR')).toBeNull();
   });
 });
 
