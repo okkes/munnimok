@@ -105,6 +105,11 @@ describe('your entry on the transaction page', () => {
       check.close();
     }
     expect(await entryRow()).toMatchObject({ bankTxId: 'dm102' });
+    // said on the entry's card; a second pick moves the link and the line goes
+    expect((await screen.findByTestId('tx-entry-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    fireEvent.click(screen.getByTestId('tx-entry-pick'));
+    fireEvent.click((await screen.findByTestId('tx-entry-candidate-bank-other', {}, { timeout: 5000 })).querySelector('button')!);
+    await waitFor(async () => expect(await entryRow()).toMatchObject({ bankTxId: 'bank-other' }), { timeout: 8000 });
   }, 20_000);
 
   it('linked without asking, the row comes back in the review and says so — taken apart on the spot', async () => {

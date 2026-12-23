@@ -11,12 +11,12 @@ import type { TransactionRow } from '@/db/types';
 import { useQuery } from '@/db/useQuery';
 import { canCountInBalance, isEntry, linkCandidates } from '@/domain/entryMatch';
 import { isIngCardRow } from '@/domain/rowMatch';
-import { reportError } from '@/lib/report';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import { TxRow } from '@/ui/TxRow';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 
 function useBankRows(entryId: string | undefined, active: boolean) {
   const { store, spaceId } = useData();
@@ -91,6 +91,7 @@ export function EntryLinkSection({ tx, account, readOnly }: Readonly<{ tx: Space
   const { fmt } = useDisplayMoney();
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const linkFailure = useWriteFailure('entry-link');
   const waiting = !tx.entry && !tx.feedSpaceId && isEntry(tx, account);
   const entryId = tx.entry?.id ?? (waiting ? tx.id : undefined);
   const bank = useBankRows(entryId, picking);
@@ -182,6 +183,7 @@ export function EntryLinkSection({ tx, account, readOnly }: Readonly<{ tx: Space
             </Button>
           </div>
         )}
+        <WriteFailedNote show={linkFailure.failed} testId="tx-entry-failed" className="mt-2" />
       </div>
 
       <Sheet open={picking} onOpenChange={setPicking} title={t('entry.pickTitle')} size="tall">
@@ -193,7 +195,7 @@ export function EntryLinkSection({ tx, account, readOnly }: Readonly<{ tx: Space
                 showDate
                 onClick={() => {
                   const target = bank?.rows.get(row.id);
-                  if (target) void linkTo(target).catch((err: unknown) => reportError('entry-link', err));
+                  if (target) void linkFailure.run(() => linkTo(target));
                 }}
               />
             </div>
