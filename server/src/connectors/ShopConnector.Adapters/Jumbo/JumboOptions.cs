@@ -189,10 +189,6 @@ public sealed record JumboOptions
     // major units written Dutch-style with a comma ("0,94"): a rendering of a paper receipt
     public MoneyUnit StoreReceiptUnit { get; init; } = MoneyUnit.MajorString;
 
-    // MINOR units, recorded though never read: the two conventions sit one field apart
-    // writing both stops a "correction" of the order unit to Minor
-    public MoneyUnit CataloguePriceUnit { get; init; } = MoneyUnit.Minor;
-
     public string Currency { get; init; } = "EUR";
 
     // no structured line items: when receiptImage.type is this, image holds a receipt-printer layout to text-parse

@@ -66,16 +66,13 @@ public sealed class JumboParsingTests
 
     // orders are euros, the catalogue is cents; "correcting" the first from the second was the mistake made once
     [Fact]
-    public void The_two_money_conventions_are_declared_and_are_not_the_same()
+    public void Order_amounts_are_declared_in_euros_and_not_in_the_cents_of_the_catalogue()
     {
         var options = new JumboOptions();
 
         Assert.Equal(MoneyUnit.MajorString, options.OrderTotalUnit);
         Assert.Equal(MoneyUnit.MajorString, options.OrderLineUnit);
         Assert.Equal(MoneyUnit.MajorString, options.StoreReceiptUnit);
-
-        // never read by the adapter; recorded because it is where the confusion came from
-        Assert.Equal(MoneyUnit.Minor, options.CataloguePriceUnit);
     }
 
     [Fact]
