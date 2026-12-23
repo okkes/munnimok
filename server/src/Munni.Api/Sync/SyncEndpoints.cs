@@ -97,8 +97,8 @@ public static class SyncEndpoints
         using var birth = await db.Spaces.AnyAsync(s => s.Id == spaceId, http.RequestAborted)
             ? null
             : await KeyedLock.AcquireAsync("space-birth:" + userId, http.RequestAborted);
-        var connectors = http.RequestServices.GetService<Connectors.ConnectorDisconnector>();
-        var notifier = http.RequestServices.GetService<Munni.Api.Push.PushNotifier>();
+        var hands = new PushHands(
+            events, usage, http.RequestServices.GetService<Connectors.ConnectorDisconnector>(), http.RequestServices.GetService<Munni.Api.Push.PushNotifier>());
         // #281: concurrent pushes (or a push racing the bank ingest) miss the row read and collide on a PK at save; a retry
         // re-reads what the winner committed and the LWW merge converges; without it the client saw 500s and hit the rate limiter
         var attempt = 0;
@@ -107,7 +107,7 @@ public static class SyncEndpoints
             attempt++;
             try
             {
-                return await PushOnce(spaceId, request, db, events, usage, userId, connectors, notifier);
+                return await PushOnce(spaceId, request, db, userId, hands);
             }
             catch (DbUpdateException ex) when (attempt < 3 && SyncWriter.IsUniqueViolation(ex))
             {
@@ -116,12 +116,14 @@ public static class SyncEndpoints
         }
     }
 
-    private static async Task<IResult> PushOnce(
-        string spaceId, PushRequest request, AppDbContext db, SpaceEventBroadcaster events, SyncUsage usage, Guid userId,
-        Connectors.ConnectorDisconnector? connectors, Munni.Api.Push.PushNotifier? notifier)
+    /// <summary>What a push hands on besides the database: who is told, what is counted, what ends with a removed connection.</summary>
+    private sealed record PushHands(SpaceEventBroadcaster Events, SyncUsage Usage, Connectors.ConnectorDisconnector? Connectors, Munni.Api.Push.PushNotifier? Notifier);
+
+    private static async Task<IResult> PushOnce(string spaceId, PushRequest request, AppDbContext db, Guid userId, PushHands hands)
     {
+        var (events, usage, connectors, _) = hands;
         var space = await db.Spaces.FindAsync(spaceId);
-        if (await EventScopes.TakesPushAsync(db, spaceId, space)) return await PushScopeAsync(spaceId, request, db, events, usage, userId, space, notifier);
+        if (await EventScopes.TakesPushAsync(db, spaceId, space)) return await PushScopeAsync(spaceId, request, db, userId, space, hands);
         var owner = true;
         var born = space is null;
         if (space is null)
@@ -160,10 +162,9 @@ public static class SyncEndpoints
 
     /// an event's scope takes from a push what its rules admit; a link to a space the server has not seen yet holds the
     /// whole push back, and nothing of it is kept
-    private static async Task<IResult> PushScopeAsync(
-        string scopeId, PushRequest request, AppDbContext db, SpaceEventBroadcaster events, SyncUsage usage, Guid userId, Space? space,
-        Munni.Api.Push.PushNotifier? notifier)
+    private static async Task<IResult> PushScopeAsync(string scopeId, PushRequest request, AppDbContext db, Guid userId, Space? space, PushHands hands)
     {
+        var (events, usage, _, notifier) = hands;
         var ops = ClientHlc.Admit(request.Ops, DateTimeOffset.UtcNow);
         var (opened, refused) = await EventScopes.OpenAsync(db, scopeId, userId, space, ops);
         if (opened is null) return refused!;

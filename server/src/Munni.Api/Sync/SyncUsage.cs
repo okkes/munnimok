@@ -49,7 +49,7 @@ public sealed class SyncUsage(SyncLimits limits, TimeProvider time, ILogger<Sync
     {
         lock (_gate)
         {
-            SayOnce(Today(userId), "hit:" + code, () => logger.LogWarning("sync limit {Limit} reached: {Used} of {Max}", code, used, max));
+            SayHit(Today(userId), code, max, used);
         }
         return SyncLimits.Refusal(code, max, used);
     }
@@ -86,19 +86,25 @@ public sealed class SyncUsage(SyncLimits limits, TimeProvider time, ILogger<Sync
 
     private IResult Later(Day day, string code, long max, long used)
     {
-        SayOnce(day, "hit:" + code, () => logger.LogWarning("sync limit {Limit} reached: {Used} of {Max}", code, used, max));
+        SayHit(day, code, max, used);
         return SyncLimits.Refusal(code, max, used, UntilTomorrow());
+    }
+
+    private void SayHit(Day day, string code, long max, long used)
+    {
+        if (day.Said.Add("hit:" + code) && logger.IsEnabled(LogLevel.Warning))
+        {
+            logger.LogWarning("sync limit {Limit} reached: {Used} of {Max}", code, used, max);
+        }
     }
 
     private void Near(Day day, string code, long used, long max)
     {
-        if (used < max * WarnShare) return;
-        SayOnce(day, "near:" + code, () => logger.LogInformation("sync limit {Limit} passed 80 %: {Used} of {Max}", code, used, max));
-    }
-
-    private static void SayOnce(Day day, string what, Action say)
-    {
-        if (day.Said.Add(what)) say();
+        if (used < max * WarnShare || !day.Said.Add("near:" + code)) return;
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation("sync limit {Limit} passed 80 %: {Used} of {Max}", code, used, max);
+        }
     }
 
     // a new day drops every count of the day before, so the table holds only the people who pushed today

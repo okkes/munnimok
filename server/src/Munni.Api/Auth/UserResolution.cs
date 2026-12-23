@@ -109,8 +109,11 @@ public static class UserResolution
         var kept = await db.UserDevices.Where(d => d.UserId == userId && d.RevokedAt == null).OrderBy(d => d.LastSeenAt).ToListAsync(ct);
         if (kept.Count <= room) return;
         db.UserDevices.RemoveRange(kept.Take(kept.Count - room));
-        http.RequestServices.GetRequiredService<ILogger<UserDevice>>()
-            .LogInformation("sync limit devices-kept reached: {Gone} of {Kept} devices not seen for the longest time gave way", kept.Count - room, kept.Count);
+        var logger = http.RequestServices.GetRequiredService<ILogger<UserDevice>>();
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation("sync limit devices-kept reached: {Gone} of {Kept} devices not seen for the longest time gave way", kept.Count - room, kept.Count);
+        }
     }
 
     // last-seen is throttled to one write per quarter hour; a new sign-in on the same device is written at once

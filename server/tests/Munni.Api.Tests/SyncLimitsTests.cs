@@ -128,7 +128,7 @@ public class SyncLimitsTests : IClassFixture<SyncApiFactory>
         Assert.DoesNotContain(lines.Said, line => line.Contains(Ann.ToString(), StringComparison.Ordinal));
     }
 
-    private HttpClient ClientFor(WebApplicationFactory<Program> host, string sub)
+    private static HttpClient ClientFor(WebApplicationFactory<Program> host, string sub)
     {
         var client = host.CreateClient();
         client.DefaultRequestHeaders.Add("X-User-Sub", sub);
