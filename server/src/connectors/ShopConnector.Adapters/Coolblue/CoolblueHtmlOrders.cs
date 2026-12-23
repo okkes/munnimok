@@ -63,7 +63,7 @@ internal static partial class CoolblueHtmlOrders
 
     /// Anchored at the start: the card reads "Besteld op : 22 september 2025", so only the separator may sit between label
     /// and date; a search would accept a date from further down the card.
-    [GeneratedRegex(@"^[\s:]*(?<date>\d{1,2}\s+\p{L}+\s+\d{4})")]
+    [GeneratedRegex(@"^[\s:]*(?<date>\d{1,2}\s+\p{L}+\.?\s+\d{4})")]
     private static partial Regex DateAfterLabel { get; }
 
     /// Emotion's generated CSS, stripped whole: text inside a style element survives a tag strip, and a money pattern
@@ -405,13 +405,13 @@ internal static partial class CoolblueHtmlOrders
         return found;
     }
 
+    [GeneratedRegex(@"^(?<day>[0-9]{1,2})\s+(?<month>\p{L}+)\.?\s+(?<year>[0-9]{4})$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex SpelledDate { get; }
+
     /// A month NAME in Dutch, with no machine-readable form anywhere on the page.
     private static DateTimeOffset ParseDutchDate(string raw, TimeZoneInfo zone, string orderId)
     {
-        var dutch = CultureInfo.GetCultureInfo("nl-NL");
-
-        if (!DateTime.TryParseExact(
-                HtmlText(raw), "d MMMM yyyy", dutch, DateTimeStyles.None, out var parsed))
+        if (Day(SpelledDate.Match(HtmlText(raw))) is not { } parsed)
         {
             throw ConnectorException.ProviderChanged(
                 $"{CoolblueAdapter.ProviderId}: order '{orderId}' states an unreadable date shaped '{TextShape.Of(raw)}'");
@@ -419,6 +419,17 @@ internal static partial class CoolblueHtmlOrders
 
         // midnight in the shop's zone, not the agent's: the 1st must not become the 31st on a connector running in London
         return new DateTimeOffset(parsed, zone.GetUtcOffset(parsed));
+    }
+
+    private static DateTime? Day(Match spelled)
+    {
+        if (!spelled.Success || MonthNames.Of(spelled.Groups["month"].Value) is not { } month) return null;
+
+        var year = int.Parse(spelled.Groups["year"].Value, CultureInfo.InvariantCulture);
+        var day = int.Parse(spelled.Groups["day"].Value, CultureInfo.InvariantCulture);
+        if (year < 1900 || day < 1 || day > DateTime.DaysInMonth(year, month)) return null;
+
+        return new DateTime(year, month, day, 0, 0, 0, DateTimeKind.Unspecified);
     }
 
     [GeneratedRegex("<[^>]+>", RegexOptions.None, matchTimeoutMilliseconds: 1000)]

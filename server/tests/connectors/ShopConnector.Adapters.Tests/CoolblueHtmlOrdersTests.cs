@@ -430,6 +430,34 @@ public sealed partial class CoolblueHtmlOrdersTests
         Assert.Contains("ItemUnit", error.Detail!, StringComparison.Ordinal);
     }
 
+    // the month is read from a written-out table: a machine's own language data may lack Dutch, or abbreviate it differently
+    [Theory]
+    [InlineData("3 mrt 2025", 2025, 3, 3)]
+    [InlineData("3 mrt. 2025", 2025, 3, 3)]
+    [InlineData("29 februari 2024", 2024, 2, 29)]
+    public void A_card_date_with_a_short_month_is_read_from_the_written_out_table(string rendered, int year, int month, int day)
+    {
+        var page = Overview.Replace("15 december 2025", rendered, StringComparison.Ordinal);
+
+        var first = Listings(page)[0];
+
+        Assert.Equal(new DateOnly(year, month, day), DateOnly.FromDateTime(first.PlacedAt.Date));
+    }
+
+    [Theory]
+    [InlineData("31 februari 2025")]
+    [InlineData("15 smarch 2025")]
+    public void A_card_date_that_is_no_day_of_the_calendar_is_a_changed_page(string rendered)
+    {
+        var page = Overview.Replace("15 december 2025", rendered, StringComparison.Ordinal);
+
+        var error = Assert.Throws<ConnectorException>(
+            () => Listings(page));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+        Assert.DoesNotContain("februari", error.Detail, StringComparison.Ordinal);
+    }
+
     // a label names what comes IMMEDIATELY after it: loose reading hands one order another's purchase date
     // and looks like a working fetch
     [Fact]

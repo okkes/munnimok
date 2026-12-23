@@ -25,23 +25,6 @@ internal static partial class AmazonDate
     [GeneratedRegex(@"(\d{1,2})[-/](\d{1,2})[-/](\d{4})")]
     private static partial Regex NumericDate { get; }
 
-    /// written out rather than taken from CultureInfo: an agent image with trimmed globalization must still date a receipt
-    private static readonly Dictionary<string, int> Months = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["januari"] = 1, ["jan"] = 1, ["january"] = 1,
-        ["februari"] = 2, ["feb"] = 2, ["february"] = 2, ["febr"] = 2,
-        ["maart"] = 3, ["mrt"] = 3, ["march"] = 3, ["mar"] = 3,
-        ["april"] = 4, ["apr"] = 4,
-        ["mei"] = 5, ["may"] = 5,
-        ["juni"] = 6, ["jun"] = 6, ["june"] = 6,
-        ["juli"] = 7, ["jul"] = 7, ["july"] = 7,
-        ["augustus"] = 8, ["aug"] = 8, ["august"] = 8,
-        ["september"] = 9, ["sep"] = 9, ["sept"] = 9, ["septembre"] = 9,
-        ["oktober"] = 10, ["okt"] = 10, ["october"] = 10, ["oct"] = 10,
-        ["november"] = 11, ["nov"] = 11,
-        ["december"] = 12, ["dec"] = 12,
-    };
-
     public static DateTimeOffset Parse(string? raw, TimeZoneInfo zone, string field)
     {
         if (TryParse(raw, zone, field, out var parsed)) return parsed;
@@ -77,12 +60,12 @@ internal static partial class AmazonDate
             return Build(Number(iso.Groups[3].Value), Number(iso.Groups[2].Value), Number(iso.Groups[1].Value));
         }
 
-        if (DayMonthYear.Match(text) is { Success: true } dmy && Month(dmy.Groups[2].Value) is { } dmyMonth)
+        if (DayMonthYear.Match(text) is { Success: true } dmy && MonthNames.Of(dmy.Groups[2].Value) is { } dmyMonth)
         {
             return Build(Number(dmy.Groups[1].Value), dmyMonth, Number(dmy.Groups[3].Value));
         }
 
-        if (MonthDayYear.Match(text) is { Success: true } mdy && Month(mdy.Groups[1].Value) is { } mdyMonth)
+        if (MonthDayYear.Match(text) is { Success: true } mdy && MonthNames.Of(mdy.Groups[1].Value) is { } mdyMonth)
         {
             return Build(Number(mdy.Groups[2].Value), mdyMonth, Number(mdy.Groups[3].Value));
         }
@@ -103,12 +86,6 @@ internal static partial class AmazonDate
         if (day < 1 || day > DateTime.DaysInMonth(year, month)) return null;
 
         return new DateOnly(year, month, day);
-    }
-
-    private static int? Month(string token)
-    {
-        var key = token.Trim().TrimEnd('.');
-        return Months.TryGetValue(key, out var month) ? month : null;
     }
 
     private static int Number(string token) => int.Parse(token, CultureInfo.InvariantCulture);
