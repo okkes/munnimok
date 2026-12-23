@@ -9,7 +9,7 @@ import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useQuery } from '@/db/useQuery';
 import type { HoldingRow, LotRow } from '@/db/types';
-import { fmtCents, parseCents, parseDecimal } from '@/lib/money';
+import { fieldCents, fmtCents, parseDecimal } from '@/lib/money';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { MASK } from '@/features/privacy/sensitive';
 import { useSingleFlight } from '@/lib/useSingleFlight';
@@ -19,6 +19,7 @@ import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import { HoldingFormSheet } from './PortfolioScreen';
 import { usePortfolioOpen } from './portfolioGate';
+import { AmountInput } from '@/ui/AmountInput';
 import { DecimalInput } from '@/ui/DecimalInput';
 
 const LOT_KINDS = ['buy', 'sell', 'dividend', 'fee'] as const;
@@ -75,7 +76,7 @@ export function HoldingDetailScreen() {
 
   const saveLot = () => once(async () => {
     const quantity = parseDecimal(qty) ?? Number.NaN;
-    const priceCents = parseCents(unitPrice, view.holding.currency);
+    const priceCents = fieldCents(unitPrice, view.holding.currency);
     if (priceCents === null || priceCents <= 0) return;
     const isTrade = kind === 'buy' || kind === 'sell';
     if (isTrade && (!Number.isFinite(quantity) || quantity <= 0)) return;
@@ -214,8 +215,11 @@ export function HoldingDetailScreen() {
               className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
             />
           )}
-          <DecimalInput
-            data-testid="pf-lot-price"
+          <AmountInput
+            testId="pf-lot-price"
+            entry="decimal"
+            currency={view.holding.currency}
+            label={kind === 'buy' || kind === 'sell' ? t('pf.pricePlaceholder') : t('pf.totalPlaceholder')}
             value={unitPrice}
             onValue={setUnitPrice}
             placeholder={kind === 'buy' || kind === 'sell' ? t('pf.pricePlaceholder') : t('pf.totalPlaceholder')}

@@ -17,9 +17,10 @@ const DEGIRO_TX = [
   '02-06-2026,09:15,ASML HOLDING,NL0010273215,EAM,,2,640,,-1280,,-1280.00,,,-2.00,,-1282.00,ord-1',
 ].join('\n');
 
-async function createManualHolding(name: string, price: string) {
+async function createManualHolding(name: string, price: string, currency = 'EUR') {
   fireEvent.click(await screen.findByTestId('pf-add'));
   await screen.findByTestId('pf-name');
+  await waitFor(() => expect(screen.getByTestId('pf-manual-price').getAttribute('aria-label')).toBe(`Price per unit (manual) (${currency})`));
   fireEvent.change(screen.getByTestId('pf-name'), { target: { value: name } });
   fireEvent.change(screen.getByTestId('pf-manual-price'), { target: { value: price } });
   fireEvent.click(screen.getByTestId('pf-save'));
@@ -91,7 +92,7 @@ describe('Portfolio (demo identity)', () => {
 
     renderApp('/portfolio');
     await screen.findByTestId('pf-empty');
-    const row = await createManualHolding('Garage fund', '50');
+    const row = await createManualHolding('Garage fund', '50', 'USD');
     fireEvent.click(row);
     await screen.findByTestId('pfdetail-hero');
     fireEvent.click(screen.getByTestId('pfdetail-addlot'));
@@ -123,10 +124,11 @@ describe('Portfolio (demo identity)', () => {
       cleanup();
       renderApp('/portfolio');
       await screen.findByTestId('pf-empty');
-      fireEvent.click(await createManualHolding('Garage fund', price));
+      fireEvent.click(await createManualHolding('Garage fund', price, currency));
       await screen.findByTestId('pfdetail-hero');
       fireEvent.click(screen.getByTestId('pfdetail-addlot'));
       await screen.findByTestId('pf-lot-qty');
+      expect(screen.getByTestId('pf-lot-price').getAttribute('aria-label')).toBe(`Price per unit (${currency})`);
       fireEvent.change(screen.getByTestId('pf-lot-qty'), { target: { value: '1,005' } });
       fireEvent.change(screen.getByTestId('pf-lot-price'), { target: { value: price } });
       fireEvent.click(screen.getByTestId('pf-lot-save'));

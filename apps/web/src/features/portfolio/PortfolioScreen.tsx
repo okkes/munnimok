@@ -10,7 +10,7 @@ import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import type { AssetClass, HoldingRow } from '@/db/types';
 import { apiFetch } from '@/lib/api';
-import { amountPlaceholder, centsToInput, fmtSignedPct, parseCents } from '@/lib/money';
+import { amountPlaceholder, centsToInput, fieldCents, fmtSignedPct } from '@/lib/money';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { MASK } from '@/features/privacy/sensitive';
 import { HelpButton } from '@/features/help/HelpButton';
@@ -21,7 +21,7 @@ import { Icon } from '@/ui/Icon';
 import { Chip } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { SearchField } from '@/ui/SearchField';
-import { DecimalInput } from '@/ui/DecimalInput';
+import { AmountInput } from '@/ui/AmountInput';
 import { usePortfolioOpen } from './portfolioGate';
 
 export const ASSET_CLASSES: { id: AssetClass; labelKey: TranslationKey; icon: string }[] = [
@@ -98,7 +98,7 @@ export function HoldingFormSheet({
   const save = () => once(async () => {
     if (!name.trim()) return;
     // a price is kept in its holding's currency, which a new holding takes from the portfolio
-    const manualCents = parseCents(manualPrice, editing?.currency ?? currency);
+    const manualCents = fieldCents(manualPrice, editing?.currency ?? currency);
     await ops.saveHolding(editing?.id ?? null, {
       name: name.trim(),
       assetClass,
@@ -208,12 +208,16 @@ export function HoldingFormSheet({
         ) : (
           <label className="text-[12px] text-ink-3">
             {t('pf.manualPrice')}
-            <DecimalInput
-              data-testid="pf-manual-price"
+            <AmountInput
+              testId="pf-manual-price"
+              entry="decimal"
+              currency={editing?.currency ?? currency}
+              label={t('pf.manualPrice')}
               value={manualPrice}
               onValue={setManualPrice}
               placeholder={amountPlaceholder(editing?.currency ?? currency, '.')}
-              className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
+              wrapClassName="mt-1"
+              className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
             />
           </label>
         )}
