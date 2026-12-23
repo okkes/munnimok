@@ -26,7 +26,6 @@ import { catName, useCategories } from '@/features/categories/useCategories';
 import { fmtLinkDay } from './ReimburseSection';
 import { useReimburseLinks } from './useReimburseLinks';
 import type { LinkEntry } from './useReimburseLinks';
-import type { ReimbursementFx } from '@/db/types';
 import { AmountInput } from '@/ui/AmountInput';
 import { CounterAmountField } from '@/ui/CounterAmountField';
 import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
@@ -42,7 +41,7 @@ import { StackedBar } from '@/ui/charts';
 import { JumpToDateButton, useJumpToDate } from '@/ui/JumpToDate';
 import { MoreRows, PAGE_ROWS } from '@/ui/MoreRows';
 import { REIMBURSED_ID, UNCATEGORIZED_ID } from '@/domain/categories';
-import type { TxSplit } from '@/db/types';
+import type { ReimbursementFx, TxSplit } from '@/db/types';
 
 /** rows mounted past a jump's target, so there is something to scroll down into */
 const JUMP_TAIL = 40;
