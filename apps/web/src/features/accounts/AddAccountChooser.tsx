@@ -14,7 +14,7 @@ import { logActivity } from '@/application/activity';
 import { isPristineLoan } from '@/application/loanBalance';
 import { openingDateOf } from '@/domain/manualBalance';
 import { CURRENCIES } from '@/domain/countries';
-import { amountPlaceholder, centsToInput, evalAmountCents, parseCents, parseDecimal } from '@/lib/money';
+import { amountPlaceholder, centsToInput, evalAmountCents, fieldCents, finerThanCurrency, parseDecimal } from '@/lib/money';
 import type { AccountRow, AccountType, RecurringEvery } from '@/db/types';
 import { ACCOUNT_TYPES, isLiability, manualBalanceDate, statedBalance, typeDef } from './accountTypes';
 import { Button } from '@/ui/Button';
@@ -25,6 +25,7 @@ import { Icon } from '@/ui/Icon';
 import { InfoHint } from '@/ui/InfoHint';
 import { Sheet } from '@/ui/Sheet';
 import type { SheetSize } from '@/ui/Sheet';
+import { AmountInput } from '@/ui/AmountInput';
 import { DecimalInput } from '@/ui/DecimalInput';
 
 // the ONE "Add an account" entry, routing by intent; the manual form is embedded and liability types add the debt story
@@ -164,6 +165,8 @@ export function AddAccountChooser({
   // amount fields evaluate small arithmetic ("3*250+100") on blur
   const evalField = (raw: string, set: (next: string) => void) => {
     if (!/[+*/]|.-/.test(raw)) return; // plain numbers pass through
+    // a number finer than the currency stays as typed and shows as invalid: a sum would round it away
+    if (finerThanCurrency(raw, effectiveCurrency)) return;
     const cents = evalAmountCents(raw, effectiveCurrency);
     if (cents !== null) set(centsToInput(cents, '.', effectiveCurrency));
   };
@@ -171,14 +174,16 @@ export function AddAccountChooser({
   // a loan/mortgage tracks what is owed: its current value is required, no zero default
   const balanceRequired = newType === 'loan' || newType === 'mortgage';
   const nameMissing = !name.trim();
-  const balanceMissing = balanceRequired && parseCents(balance, effectiveCurrency) === null;
-  const saveDisabled = nameMissing || balanceMissing;
+  const balanceMissing = (balanceRequired || balance.trim() !== '') && fieldCents(balance, effectiveCurrency) === null;
+  // the loan's story fields show their own invalid line: a fraction the currency cannot hold is never saved as rounded
+  const storyTooFine = !!newType && isLiability(newType) && (finerThanCurrency(original, effectiveCurrency) || finerThanCurrency(payment, effectiveCurrency));
+  const saveDisabled = nameMissing || balanceMissing || storyTooFine;
   const { nameBad, balanceBad } = chooserRings(attempted, nameMissing, balanceMissing);
 
   const noPlanOffered = offersNoPlan(newType);
   const paymentPlanFields = (): Partial<AccountRow> => {
     if (noPlanOffered && noPlan) return { paymentCents: 0 };
-    const paymentCents = parseCents(payment, effectiveCurrency);
+    const paymentCents = fieldCents(payment, effectiveCurrency);
     if (!paymentCents || paymentCents <= 0) return {};
     return {
       paymentCents,
@@ -191,7 +196,7 @@ export function AddAccountChooser({
 
   /** the debt story a liability account carries; blank fields stay off the row */
   const liabilityFields = (): Partial<AccountRow> => {
-    const originalCents = parseCents(original, effectiveCurrency);
+    const originalCents = fieldCents(original, effectiveCurrency);
     const aprNumber = parseDecimal(apr) ?? Number.NaN;
     return {
       ...(iban.trim() ? { iban: iban.trim() } : {}),
@@ -206,7 +211,7 @@ export function AddAccountChooser({
 
   const createManual = async () => {
     // #342: funding pots always start at zero — the field is not shown
-    const cents = newType === 'funding' ? 0 : parseCents(balance || '0', effectiveCurrency);
+    const cents = newType === 'funding' ? 0 : fieldCents(balance || '0', effectiveCurrency);
     if (!newType || saveDisabled || cents === null) return;
     const id = repo.newId();
     const balanceCents = statedBalance(cents, negative);
@@ -336,9 +341,9 @@ export function AddAccountChooser({
               <FormBlockerNote show={nameBad} text={t('form.needName')} testId="chooser-acctform-save-blocker" />
               {/* #342: a funding pot counts nowhere and starts at zero: no balance field */}
               {newType !== 'funding' && (
-              <div className="flex gap-2">
+              <div className="flex items-start gap-2">
                 {/* #327: each half owns its corners of the clipping frame so the inset focus ring hugs the visible shape */}
-                <div className="flex overflow-hidden rounded-input border border-line">
+                <div className="flex h-12 overflow-hidden rounded-input border border-line">
                   <button
                     data-testid="chooser-acctform-neg"
                     onClick={() => setNegative(true)}
@@ -354,16 +359,19 @@ export function AddAccountChooser({
                     +
                   </button>
                 </div>
-                <input
-                  data-testid="chooser-acctform-balance"
+                <AmountInput
+                  testId="chooser-acctform-balance"
+                  entry="sum"
+                  currency={effectiveCurrency}
                   value={balance}
-                  onChange={(e) => setBalance(e.target.value)}
+                  onValue={setBalance}
                   onBlur={() => evalField(balance, setBalance)}
-                  inputMode="decimal"
                   // a liability's balance is what is owed right now: "Initial balance" beside "Original amount" read as the same thing twice
-                  placeholder={`${t(isLiability(newType) ? 'debts.current' : 'acct.initialBalance')} (${effectiveCurrency})`}
-                  aria-invalid={balanceBad}
-                  className={`h-12 min-w-0 flex-1 rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(balanceBad)}`}
+                  label={t(isLiability(newType) ? 'debts.current' : 'acct.initialBalance')}
+                  placeholder={t(isLiability(newType) ? 'debts.current' : 'acct.initialBalance')}
+                  invalid={balanceBad}
+                  wrapClassName="min-w-0 flex-1"
+                  className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(balanceBad)}`}
                 />
               </div>
               )}
@@ -389,14 +397,17 @@ export function AddAccountChooser({
                   <div className="flex gap-2">
                     <label className="min-w-0 flex-1 text-[12px] text-ink-3">
                       {t('debts.original')}
-                      <input
-                        data-testid="chooser-acctform-original"
-                        inputMode="decimal"
+                      <AmountInput
+                        testId="chooser-acctform-original"
+                        entry="sum"
+                        currency={effectiveCurrency}
+                        label={t('debts.original')}
                         value={original}
-                        onChange={(e) => setOriginal(e.target.value)}
+                        onValue={setOriginal}
                         onBlur={() => evalField(original, setOriginal)}
                         placeholder={amountPlaceholder(effectiveCurrency, '.')}
-                        className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
+                        wrapClassName="mt-1"
+                        className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
                       />
                     </label>
                     <label className="min-w-0 flex-1 text-[12px] text-ink-3">
@@ -425,14 +436,17 @@ export function AddAccountChooser({
                     amount={
                       <label className="text-[12px] text-ink-3">
                         {t('debts.payment')}
-                        <input
-                          data-testid="chooser-acctform-payment"
-                          inputMode="decimal"
+                        <AmountInput
+                          testId="chooser-acctform-payment"
+                          entry="sum"
+                          currency={effectiveCurrency}
+                          label={t('debts.payment')}
                           value={payment}
-                          onChange={(e) => setPayment(e.target.value)}
+                          onValue={setPayment}
                           onBlur={() => evalField(payment, setPayment)}
                           placeholder={amountPlaceholder(effectiveCurrency, '.')}
-                          className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
+                          wrapClassName="mt-1"
+                          className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
                         />
                       </label>
                     }

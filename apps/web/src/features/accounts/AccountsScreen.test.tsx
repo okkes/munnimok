@@ -929,6 +929,35 @@ describe('AccountsScreen (demo identity)', () => {
     await waitFor(() => expect(screen.getByText('Wallet')).toBeTruthy());
   }, 15_000);
 
+  it('a new account names the currency of its balance, and another currency picked keeps the typed balance as typed', async () => {
+    renderApp('/accounts');
+    await screen.findByTestId('accounts-space-head-demo_space');
+    fireEvent.click(screen.getByTestId('accounts-add'));
+    fireEvent.click(await screen.findByTestId('chooser-manual-door'));
+    fireEvent.click(await screen.findByTestId('space-accounts-add'));
+    fireEvent.click(await screen.findByTestId('chooser-manual'));
+    fireEvent.click(await screen.findByTestId('chooser-accttype-cash'));
+    fireEvent.change(screen.getByTestId('chooser-acctform-name'), { target: { value: 'Travel wallet' } });
+    const balance = screen.getByTestId('chooser-acctform-balance') as HTMLInputElement;
+    expect(balance.getAttribute('aria-label')).toBe('Initial balance (EUR)');
+    fireEvent.change(balance, { target: { value: '0,125' } });
+    expect(screen.getByTestId('chooser-acctform-balance-decimals').textContent).toBe('EUR has at most 2 decimals.');
+    fireEvent.click(screen.getByTestId('chooser-acctform-save'));
+    expect(await screen.findByTestId('chooser-acctform-save-blocker')).toBeTruthy();
+    fireEvent.change(balance, { target: { value: '25,50' } });
+    fireEvent.click(screen.getByTestId('chooser-currency-USD'));
+    expect(balance.value).toBe('25,50');
+    expect(balance.getAttribute('aria-label')).toBe('Initial balance (USD)');
+    expect(screen.getByTestId('chooser-acctform-balance-switched').textContent).toBe('The amount is now in USD.');
+    fireEvent.click(screen.getByTestId('chooser-acctform-save'));
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => {
+      expect(await db.accounts.filter((a) => a.name === 'Travel wallet').first()).toMatchObject({ currency: 'USD', openingCents: 2550 });
+    });
+    db.close();
+  }, 15_000);
+
   it('a minus typed in the balance of a new account counts: an overdrawn account is not stored as money in the bank', async () => {
     renderApp('/accounts');
     await screen.findByTestId('accounts-space-head-demo_space');
