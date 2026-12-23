@@ -1,6 +1,6 @@
 import type { StorageBackend } from '@/db/backend';
 import type { AccountRow, TransactionRow } from '@/db/types';
-import { inAccountCurrency } from '@/domain/manualBalance';
+import { manualBalanceAt } from '@/domain/manualBalance';
 
 // a statement account's balance is the closing balance a file stated, a stored figure no row adds up to: taking an import
 // back must know what the import replaced. Kept on the device that imported (another device leaves the balance as it is),
@@ -61,19 +61,20 @@ export async function balanceAfterRollback(
   return first.before ?? { balanceCents: 0 };
 }
 
-/** a hand-kept account's newest correction an import brought keeps the day's balance it stated when rows before that day
- *  go with another import: the change it must take up, or null when none stands */
+/** a hand-kept account's newest correction an import brought keeps the day's balance it stated when rows up to that day
+ *  go with another import: the amount it must hold then, or null when none stands or nothing it counts goes */
 export function correctionToKeep(
-  account: Pick<AccountRow, 'id' | 'currency'>,
+  account: Pick<AccountRow, 'id' | 'currency' | 'openingDate'> & { openingCents: number },
   rows: readonly TransactionRow[],
   batchId: string,
 ): { row: TransactionRow; amountCents: number } | null {
-  const live = rows.filter((row) => row.deleted === 0 && row.accountId === account.id);
-  const kept = live
-    .filter((row) => row.adjustment === 1 && !!row.importBatchId && row.importBatchId !== batchId)
+  const kept = rows
+    .filter((row) => row.deleted === 0 && row.accountId === account.id && row.adjustment === 1 && !!row.importBatchId && row.importBatchId !== batchId)
     .sort((a, b) => b.date.localeCompare(a.date))[0];
   if (!kept) return null;
-  const goes = live.filter((row) => row.importBatchId === batchId && row.date <= kept.date && inAccountCurrency(account, row));
-  const missing = goes.reduce((sum, row) => sum + row.amountCents, 0);
+  const opening = { id: account.id, openingCents: account.openingCents, openingDate: account.openingDate ?? undefined, currency: account.currency };
+  const left = rows.filter((row) => row.importBatchId !== batchId);
+  // the same rules the balance counts by: the opening day, the account's currency, a replaced row
+  const missing = manualBalanceAt(opening, rows, kept.date) - manualBalanceAt(opening, left, kept.date);
   return missing === 0 ? null : { row: kept, amountCents: kept.amountCents + missing };
 }

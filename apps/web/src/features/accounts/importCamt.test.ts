@@ -452,6 +452,15 @@ describe('importCamtStatements', () => {
       expect(await shownBalanceIn(new DexieBackend(db), 'acct-hand')).toBe(100_000);
     });
 
+    it('a row before the opening day that goes with the older import never counted, so the newer balance stays exact', async () => {
+      await handKept();
+      const early = { amountCents: -7_000, currency: 'EUR', date: '2026-05-20', counterpartyName: 'Early', description: 'EARLY', ref: 'REF-EARLY' };
+      await importCamtStatements(repo, new DexieBackend(db), 's1', [statement({ closingBalanceCents: 300_000, balanceAsOf: '2026-07-05', entries: [...statement().entries, early] })]);
+      await importCamtStatements(repo, new DexieBackend(db), 's1', [julyStatement(320_000)]);
+      await rollbackImportBatch(repo, 's1', await batchOf('REF-001'));
+      expect(await shownBalanceIn(new DexieBackend(db), 'acct-hand')).toBe(320_000);
+    });
+
     it('taking back the newer of two imports leaves the older one’s balance', async () => {
       await handKept();
       await importCamtStatements(repo, new DexieBackend(db), 's1', [stated(300_000)]);
