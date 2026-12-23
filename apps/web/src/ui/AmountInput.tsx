@@ -7,6 +7,7 @@ import { focusEntryMode, modeAfterSwitch, nextAmountEntry } from '@/lib/amountRe
 import type { AmountEntryMode } from '@/lib/amountRegister';
 import { finerThanCurrency } from '@/lib/money';
 import { decimalText } from '@/ui/DecimalInput';
+import { blockerRing } from '@/ui/FormBlockerNote';
 
 /** register: digits fill the minor units from the right; decimal: digits and marks only; sum: a little sum the screen
  *  works out; plain: the text as typed, for a screen that marks what it cannot read rather than refuse the key */
@@ -104,7 +105,7 @@ export function AmountInput({
             onFocus?.(e);
           }}
           onChange={(e) => change(e.target.value)}
-          className={`${className} pr-14`}
+          className={`${className} pr-14${tooFine && !invalid ? blockerRing(true) : ''}`}
         />
         {/* the field's own id stays a prefix of nothing else, so a query for its rows finds the field alone */}
         <span

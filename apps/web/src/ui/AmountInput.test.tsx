@@ -52,9 +52,11 @@ describe('AmountInput', () => {
     fireEvent.change(field(), { target: { value: '0,125' } });
     expect(field().value).toBe('0,125');
     expect(field().getAttribute('aria-invalid')).toBe('true');
+    expect(field().className).toContain('ring-negative');
     expect(screen.getByTestId('decimals-amount').textContent).toBe('EUR has at most 2 decimals.');
     fireEvent.change(field(), { target: { value: '0,12' } });
     expect(field().getAttribute('aria-invalid')).toBe('false');
+    expect(field().className).not.toContain('ring-negative');
     expect(screen.queryByTestId('decimals-amount')).toBeNull();
   });
 
