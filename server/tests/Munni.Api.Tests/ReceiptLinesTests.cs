@@ -490,6 +490,7 @@ public class ReceiptLinesTests
     {
         var catalog = ReaderCatalog.Bundled;
         Assert.Equal(ReceiptLineCats.Hash("MADE-UP TEA\u0001null"), ReceiptLineCats.Mark("MADE-UP TEA", null));
+        Assert.Equal("y5cgk6", ReceiptLineCats.Mark("MADE-UP TEA", null));
 
         var mark = ReceiptLineCats.Mark("MADE-UP TEA", null);
         var row = "{\"items\":[{\"name\":\"MADE-UP TEA\",\"totalCents\":null}],\"lineCats\":{\"0\":{\"of\":\"" + mark + "\",\"s\":\"na\"}}}";

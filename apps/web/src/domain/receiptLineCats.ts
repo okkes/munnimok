@@ -21,8 +21,8 @@ export const HAND_TRIES = 6;
 
 // the server computes the same mark over C# chars: UTF-16 code units, or the two sides part on the first emoji
 export function lineMark(item: Pick<ReceiptItem, 'name' | 'totalCents'>): string {
-  // #797: a price not known counts as no text: the server's twin has to write it the same way
-  const text = `${item.name}\u0001${item.totalCents ?? ''}`;
+  // a price not known is the word a null prints as, absent or null alike: the server's twin writes the same
+  const text = `${item.name}\u0001${item.totalCents ?? 'null'}`;
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {
     hash ^= text.charCodeAt(i); // NOSONAR(S7758) code units on purpose: a code point would not match the server's twin
