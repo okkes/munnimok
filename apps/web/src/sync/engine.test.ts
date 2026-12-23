@@ -1544,9 +1544,19 @@ describe('SyncEngine', () => {
     for (const n of [1, 2, 3]) await a.repo.upsert('account', 's-many', `acc-${n}`, { name: `Account ${n}` });
     const queued = (await a.db.outbox.toArray()).filter((o) => o.spaceId === 's-many').length;
     server.limits.set('s-many', new SyncHttpError(413, undefined, undefined, { code: 'spaces-total', max: 50, used: 50 }));
+    // a space the server never created is no space of this person's there: its pull is refused
+    const pull = server.pull.bind(server);
+    const pulls = vi.spyOn(server, 'pull').mockImplementation(async (spaceId, since) => {
+      if (spaceId === 's-many' && server.limits.has('s-many')) throw new SyncHttpError(403);
+      return pull(spaceId, since);
+    });
     vi.mocked(reportError).mockClear();
 
     await a.engine.syncAll();
+    await a.engine.syncAll();
+    // never read as being taken out of it: the space and what was kept aside stay on this device
+    expect(await a.db.spaces.get('s-many')).toBeDefined();
+    expect(pulls.mock.calls.some(([spaceId]) => spaceId === 's-many')).toBe(false);
     expect(await a.db.outbox.count()).toBe(0);
     expect(server.pushAttempts.filter((space) => space === 's-many')).toHaveLength(1);
     const parked = (await a.db.meta.get('parkedOps_s-many'))?.value as { refusedFor?: string }[];
@@ -1555,6 +1565,12 @@ describe('SyncEngine', () => {
     expect((await server.pull('s1', 0)).ops.length).toBeGreaterThan(0);
     expect(reportError).not.toHaveBeenCalled();
     expect(a.engine.getStatus()).toBe('idle');
+
+    // offered again while the count still stands: one answer stands for the whole space
+    const attempts = server.pushAttempts.length;
+    await a.engine.retryRefused();
+    expect(server.pushAttempts.slice(attempts).filter((space) => space === 's-many')).toHaveLength(1);
+    expect(await a.db.spaces.get('s-many')).toBeDefined();
 
     // offered again once the person made room: the reason is never sent along
     server.limits.clear();

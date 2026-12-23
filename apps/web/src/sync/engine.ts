@@ -449,6 +449,11 @@ export class SyncEngine {
     if (!err.limit) reportError('sync', new Error(`server rejected op (${err.status}), parked: entity=${op.entity}`));
   }
 
+  private async refusedAtBirth(spaceId: string): Promise<boolean> {
+    const parked = ((await this.store.metaGet(parkedKey(spaceId)))?.value as ParkedRow[] | undefined) ?? [];
+    return parked.some((op) => op.refusedFor === SPACES_TOTAL);
+  }
+
   // nothing of a space past the person's count is taken: its whole queue is kept aside at once, not change by change
   private async parkSpace(spaceId: string, code: string): Promise<void> {
     const queued = await this.store.outboxBySpace(spaceId);
@@ -473,8 +478,8 @@ export class SyncEngine {
       } catch (err) {
         stillParked.push(op);
         // #306: 403 = the space denies us as a whole (read-only role or lost membership): the rest would fail identically
-        // a 429 = later, for the rest as much as for this one
-        if (err instanceof SyncHttpError && (err.status === 403 || err.status === 429)) {
+        // a 429 = later, and a space past the count = not at all, for the rest as much as for this one
+        if (err instanceof SyncHttpError && (err.status === 403 || err.status === 429 || err.limit?.code === SPACES_TOTAL)) {
           stillParked.push(...parked.slice(i + 1));
           break;
         }
@@ -524,6 +529,8 @@ export class SyncEngine {
       const { queued, writeDenied, unborn } = await this.pushPhase(spaceId, round);
       // a scope the server may not hold yet refuses its pull, and a refused pull would purge the queue that births it
       if (unborn) return;
+      // the same for a space the server would not create: a refused pull would purge the space and what was kept aside
+      if (head === undefined && (await this.refusedAtBirth(spaceId))) return;
 
       // an undo waits for the server's values from the START, never the cursor: another tab or the worker may stamp it past them
       const undoing = !!(await this.store.metaGet(undoKey(spaceId)));
