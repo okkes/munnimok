@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HlcClock } from '@/sync/hlc';
 import { accountLinkId, feedSpaceId, txMetaId } from '@/domain/feedIds';
 import { MunniDB } from './schema';
@@ -380,6 +380,30 @@ describe('feature B join layer', () => {
     await writeTxTransform(repo, ownRow, { notes: 'ok' });
     expect((await db.transactions.get('legacy1'))?.notes).toBe('ok');
     expect(await db.txMeta.count()).toBe(0);
+  });
+
+  it('a set that writes a payment’s links and parts waits for no file: a browser ends the storage transaction meanwhile', async () => {
+    await repo.upsert('transaction', SPACE, 'paid', { accountId: 'own', date: '2026-07-02', amountCents: -4600, currency: 'EUR', merchant: 'Shoes', catId: 'groceries', needsReview: 0 });
+    await repo.upsert('transaction', SPACE, 'back', { accountId: 'own', date: '2026-07-04', amountCents: 4600, currency: 'EUR', merchant: 'Refund', needsReview: 0 });
+    const rows = await visibleTransactions(new DexieBackend(db), SPACE);
+    const paid = rows.find((t) => t.id === 'paid')!;
+    const back = rows.find((t) => t.id === 'back')!;
+    // a file asked for inside the set takes a moment to arrive, as a chunk of the built app does on a first save
+    const planner = await vi.importActual<typeof import('@/application/mirrorMint')>('@/application/mirrorMint');
+    vi.doMock('@/application/mirrorMint', async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return planner;
+    });
+    vi.resetModules();
+
+    await repo.atomic(async (set) => {
+      await writeTxTransform(set, paid, { reimbursements: [{ txId: 'back', amountCents: 4600 }] });
+      await writeTxTransform(set, back, { splits: [{ id: 'p1', catId: 'groceries', amountCents: 4000 }, { id: 'p2', catId: 'reimburse', amountCents: 600 }] });
+    });
+
+    expect((await db.transactions.get('paid'))?.reimbursements).toEqual([{ txId: 'back', amountCents: 4600 }]);
+    expect((await db.transactions.get('back'))?.splits?.map((part) => part.amountCents)).toEqual([4000, 600]);
+    vi.doUnmock('@/application/mirrorMint');
   });
 
   it('visibleAccounts includes attached feed accounts with their link info', async () => {

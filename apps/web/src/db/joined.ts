@@ -1,10 +1,13 @@
 import { countsInBalance } from '@/domain/entryMatch';
-import { txMetaId } from '@/domain/feedIds';
+import { mirrorTxId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
 import { isIncomeBuiltin, isIncomeFamily } from '@/domain/categories';
 import { accountStamp } from '@/domain/txType';
 import { deriveTxType } from '@/domain/txDerive';
 import { containerLinkFields } from '@/domain/splits';
 import { inAccountCurrency, shownBalanceCents } from '@/domain/manualBalance';
+// here with this file and never asked for inside a write: a browser ends a storage transaction while a file is fetched.
+// The two files name each other, and only inside functions
+import { loanLetsGo, planMirrorChange } from '@/application/mirrorMint';
 import type { StorageBackend } from './backend';
 import type { Repo } from './repo';
 import type { AccountLinkRow, AccountRow, AccountType, TransactionRow, TxMetaRow, TxSplitCat, TxType, TxView } from './types';
@@ -388,8 +391,6 @@ async function planLinkChange(
   tx: TransformTx,
   fields: TxTransformFields,
 ): Promise<{ sourceFields: object; execute: (repo: Repo) => Promise<void> } | null> {
-  const { loanLetsGo, planMirrorChange } = await import('@/application/mirrorMint');
-  const { mirrorTxId } = await import('@/domain/feedIds');
   const raw = await repo.store.get('transaction', tx.id);
   if (!raw) return null;
   const feed = !!tx.feedSpaceId;
@@ -443,8 +444,6 @@ async function planPartLinkChanges(
   const meta = feed ? await repo.store.get('txMeta', txMetaId(tx.spaceId, tx.id)) : undefined;
   const prevParts = (feed ? meta?.splits : raw.splits) ?? [];
   const prevById = new Map(prevParts.filter((p) => p.id).map((p) => [p.id!, p]));
-  const { planMirrorChange } = await import('@/application/mirrorMint');
-  const { partMirrorSourceId, mirrorTxId } = await import('@/domain/feedIds');
   const sign = raw.amountCents < 0 ? -1 : 1;
   const plans: Array<{ execute: (repo: Repo) => Promise<void> }> = [];
   const adjusted = [...nextParts];
