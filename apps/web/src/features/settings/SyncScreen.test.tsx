@@ -88,6 +88,36 @@ describe('the Sync page (user identity, scripted server)', () => {
     await waitFor(() => expect(server.pushed.some((op) => op.entity === 'activity' && op.fields.kind === 'syncResend')).toBe(true), { timeout: 5000 });
   }, 20_000);
 
+  it('a change the server will never take as it is says why: too large, or a space past the count', async () => {
+    await inStore((db) =>
+      db.meta.put({
+        key: `parkedOps_${SPACE}`,
+        value: [{ ...refusedOp('op-r1', 'receiptFile', 'f-made-up-1'), refusedFor: 'change-bytes' }, { ...refusedOp('op-r2', 'space', SPACE), refusedFor: 'spaces-total' }],
+      }),
+    );
+    const { api } = refusingServer();
+    renderAppAsUser('/settings/sync', { api });
+    await waitFor(() => expect(screen.getAllByTestId('sync-page-refused-why')).toHaveLength(2), { timeout: 5000 });
+    const why = screen.getAllByTestId('sync-page-refused-why').map((line) => line.textContent);
+    expect(why).toContain('Too large for the server to keep.');
+    expect(why).toContain('You have the most spaces the server keeps for one person. Delete a space you no longer use, then send it again.');
+  }, 20_000);
+
+  it('a day\'s share of the server that is spent says until when sending waits, and the change stays queued', async () => {
+    await inStore((db) => db.outbox.put({ ...refusedOp('op-q1', 'transaction', 'tx-made-up-2'), entity: 'transaction' }));
+    const api = {
+      [`POST /sync/${SPACE}/push`]: () =>
+        new Response(JSON.stringify({ error: 'limit', limit: 'push-rows-per-day', max: 10, used: 10 }), {
+          status: 429,
+          headers: { 'Content-Type': 'application/json', 'Retry-After': '3600' },
+        }),
+    };
+    renderAppAsUser('/settings/sync', { api });
+    const held = await screen.findByTestId('sync-page-held', {}, { timeout: 5000 });
+    expect(held.textContent).toMatch(/^Sending is paused until .+: this account has sent a great deal today\./);
+    await waitFor(() => expect(screen.getByTestId('sync-page-waiting').textContent).toBe('1'), { timeout: 5000 });
+  }, 20_000);
+
   it('dismiss takes a refused change off the list for good and writes the history line', async () => {
     await inStore((db) => db.meta.put({ key: `parkedOps_${SPACE}`, value: [refusedOp('op-r1', 'transaction', 'tx-made-up-9'), refusedOp('op-r2', 'goal', 'g-made-up-4')] }));
     const { api } = refusingServer();

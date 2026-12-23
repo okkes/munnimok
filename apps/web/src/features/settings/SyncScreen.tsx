@@ -10,6 +10,7 @@ import { useQuery } from '@/db/useQuery';
 import { LAST_SYNC_KEY } from '@/sync/engine';
 import type { SyncEngine, SyncStatus } from '@/sync/engine';
 import { dismissRefusedChange, readRefusedChanges } from '@/sync/refused';
+import { SPACES_TOTAL } from '@/sync/backend';
 import type { RefusedChange } from '@/sync/refused';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
@@ -49,6 +50,15 @@ const KIND_KEYS: Readonly<Record<string, TranslationKey>> = {
 };
 const refusedKindKey = (entity: string): TranslationKey => KIND_KEYS[entity] ?? 'sync.kind.other';
 
+// the server's limit a change ran into, in the person's words; a refusal that names none says nothing more
+const refusedWhyKey = (code: string | undefined): TranslationKey | null => {
+  if (code === SPACES_TOTAL) return 'sync.page.refusedSpaces';
+  return code?.startsWith('change-') ? 'sync.page.refusedTooLarge' : null;
+};
+
+/** a hold shorter than this is the server catching its breath, not worth a word */
+const HELD_WORTH_SAYING_MS = 60_000;
+
 type ResendOutcome = { kind: 'sending' } | { kind: 'sent' } | { kind: 'refused'; n: number } | { kind: 'unfinished' };
 
 function useWhen(): (ms: number) => string {
@@ -77,6 +87,8 @@ function StatusCard({ engine }: Readonly<{ engine: SyncEngine }>) {
   const offlineReason = useOfflineReason();
   const pending = usePendingSync();
   const healthy = status === 'idle' || status === 'syncing';
+  const hold = engine.pushHold();
+  const held = hold && hold.until - Date.now() > HELD_WORTH_SAYING_MS ? hold : null;
   return (
     <div className="overflow-hidden rounded-card border border-line bg-surface">
       <div className="flex items-center gap-3 px-4 py-3.5">
@@ -88,6 +100,11 @@ function StatusCard({ engine }: Readonly<{ engine: SyncEngine }>) {
           {offlineReason && (
             <span className="block text-[12px]" style={{ color: 'var(--m-warning)' }} data-testid="sync-page-reason">
               {t(OFFLINE_REASON_KEYS[offlineReason])}
+            </span>
+          )}
+          {held && (
+            <span className="block text-[12px]" style={{ color: 'var(--m-warning)' }} data-testid="sync-page-held">
+              {t('sync.page.held', { when: when(held.until) })}
             </span>
           )}
         </span>
@@ -152,6 +169,11 @@ function RefusedCard({ engine }: Readonly<{ engine: SyncEngine }>) {
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] text-ink">{t(refusedKindKey(change.entity))}</span>
                   {change.at > 0 && <span className="block text-[12px] text-ink-3">{when(change.at)}</span>}
+                  {refusedWhyKey(change.refusedFor) && (
+                    <span className="block text-[12px] text-ink-2" data-testid="sync-page-refused-why">
+                      {t(refusedWhyKey(change.refusedFor)!)}
+                    </span>
+                  )}
                 </span>
                 <Button size="sm" variant="outline" data-testid="sync-page-dismiss" onClick={() => void dismiss(change)}>
                   {t('sync.page.dismiss')}
