@@ -7,7 +7,7 @@ import type { SpaceAccount, SpaceTx } from '@/application/transactions';
 import type { SpaceRow } from '@/db/types';
 import type { Period } from '@/domain/periods';
 import { chosenAccountIds } from '@/domain/trends';
-import type { InSpaceCurrency } from '@/domain/trends';
+import type { InSpaceAt } from '@/domain/trends';
 import { useCategories } from '@/features/categories/useCategories';
 import type { Catalog } from '@/features/categories/useCategories';
 import { Icon } from '@/ui/Icon';
@@ -70,7 +70,7 @@ export function SpendingTab({
   today: string;
   currency: string;
   fmt: (cents: number) => string;
-  inSpace: InSpaceCurrency;
+  inSpace: InSpaceAt;
 }>) {
   const { t } = useLang();
   const { spaceId } = useData();

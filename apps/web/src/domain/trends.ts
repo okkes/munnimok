@@ -9,6 +9,8 @@ import { netAmountCents } from './reimbursement';
 import { txSliceViews } from './txSlices';
 import { localDate } from './periods';
 import type { Period } from './periods';
+import { addInto, emptyTally, inLens } from './spaceLens';
+import type { SpaceLens, Tally } from './spaceLens';
 
 // reimbursements count NET (consistent with every list); pending rows are the bank's reservation noise and stay out
 
@@ -22,7 +24,28 @@ export const minIso = (a: string, b: string): string => (a < b ? a : b); // NOSO
 
 /** an amount of `currency` restated in the space's own: a sum never adds two currencies */
 export type InSpaceCurrency = (cents: number, currency: string | undefined) => number;
-const AS_RECORDED: InSpaceCurrency = (cents) => cents;
+
+/** an amount restated in the space's own currency at its own day (`on`, or 'latest' for a balance); null without a
+ *  rate, and a sum then leaves the amount out */
+export type InSpaceAt = (cents: number, currency: string | undefined, on: string) => number | null;
+
+export const inSpaceAt =
+  (lens: SpaceLens): InSpaceAt =>
+  (cents, currency, on) => {
+    if (!currency) return cents;
+    const out = inLens(lens, cents, currency, on);
+    return out.kind === 'noRate' ? null : out.cents;
+  };
+
+/** what the rows of a window converted and could not: the screen's ≈ and its "not counted" line */
+export function windowTally(txs: readonly TxView[], from: string, to: string, lens: SpaceLens): Tally {
+  const tally = emptyTally();
+  for (const tx of txs) {
+    if (tx.deleted !== 0 || tx.pending === 1 || tx.date < from || tx.date > to) continue;
+    addInto(tally, lens, { id: tx.id, currency: tx.currency, on: tx.date }, tx.amountCents);
+  }
+  return tally;
+}
 
 // funding rows are standard-typed, but the shared pot is not spending: the category family excludes them
 const countable = (tx: TxView): boolean =>
@@ -84,13 +107,14 @@ export function scopedBreakdown(
   txs: readonly TxView[],
   period: Period,
   ids: ReadonlySet<string> | null,
-  inSpace: InSpaceCurrency = AS_RECORDED,
+  inSpace: InSpaceAt,
 ): BreakdownRow[] {
   const sums = new Map<string, number>();
   for (const tx of txs) {
     if (!countable(tx) || tx.date < period.start || tx.date > period.end) continue;
     for (const slice of scopedSlices(tx, ids)) {
-      if (slice.cents > 0) sums.set(slice.catId, (sums.get(slice.catId) ?? 0) + inSpace(slice.cents, tx.currency));
+      const cents = slice.cents > 0 ? inSpace(slice.cents, tx.currency, tx.date) : null;
+      if (cents !== null) sums.set(slice.catId, (sums.get(slice.catId) ?? 0) + cents);
     }
   }
   return [...sums].map(([catId, cents]) => ({ catId, cents })).sort((a, b) => b.cents - a.cents);
@@ -103,12 +127,12 @@ export function expenseSeries(
   txs: readonly TxView[],
   periods: readonly Period[],
   ids: ReadonlySet<string> | null,
-  inSpace: InSpaceCurrency = AS_RECORDED,
+  inSpace: InSpaceAt,
 ): number[] {
   return periods.map((period) => {
     let sum = 0;
     for (const tx of txs) {
-      if (countable(tx) && tx.date >= period.start && tx.date <= period.end) sum += inSpace(txContribution(tx, ids), tx.currency);
+      if (countable(tx) && tx.date >= period.start && tx.date <= period.end) sum += inSpace(txContribution(tx, ids), tx.currency, tx.date) ?? 0;
     }
     return sum;
   });
@@ -118,9 +142,10 @@ export function categorySeries(
   txs: readonly TxView[],
   periods: readonly Period[],
   catalog: CatalogLookup,
+  inSpace: InSpaceAt,
   catId?: string,
 ): number[] {
-  return expenseSeries(txs, periods, catId ? coveredIds(catalog, catId) : null);
+  return expenseSeries(txs, periods, catId ? coveredIds(catalog, catId) : null, inSpace);
 }
 
 /** the mean of the FINISHED periods that saw spending — the dashed reference line */
@@ -142,13 +167,13 @@ export function cumulativeByDay(
   period: Period,
   catIds: readonly string[] | null,
   catalog: CatalogLookup,
-  inSpace: InSpaceCurrency = AS_RECORDED,
+  inSpace: InSpaceAt,
 ): number[] {
   const ids = scopeIds(catalog, catIds);
   const perDay = new Array<number>(periodDays(period)).fill(0);
   for (const tx of txs) {
     if (!countable(tx) || tx.date < period.start || tx.date > period.end) continue;
-    perDay[dayIndexOf(tx.date, period)] += inSpace(txContribution(tx, ids), tx.currency);
+    perDay[dayIndexOf(tx.date, period)] += inSpace(txContribution(tx, ids), tx.currency, tx.date) ?? 0;
   }
   let running = 0;
   const out: number[] = [];
@@ -178,15 +203,15 @@ const earnedCents = (tx: TxView): number =>
   tx.amountCents - txSliceViews(tx).reduce((sum, view) => sum + (view.catId === REIMBURSED_ID ? view.amountCents : 0), 0);
 
 /** income vs expense per period (gross income, net expenses) */
-export function cashflowSeries(txs: readonly TxView[], periods: readonly Period[], inSpace: InSpaceCurrency = AS_RECORDED): CashflowPoint[] {
+export function cashflowSeries(txs: readonly TxView[], periods: readonly Period[], inSpace: InSpaceAt): CashflowPoint[] {
   return periods.map((period) => {
     let income = 0;
     let expense = 0;
     for (const tx of txs) {
       if (tx.deleted !== 0 || tx.pending === 1 || tx.date < period.start || tx.date > period.end) continue;
       if (mainCatOf(tx.catId) === 'funding') continue; // the pot is not cashflow
-      if (tx.txType === 'income') income += inSpace(earnedCents(tx), tx.currency);
-      else if (tx.txType === 'expense') expense += inSpace(Math.abs(netAmountCents(tx)), tx.currency);
+      if (tx.txType === 'income') income += inSpace(earnedCents(tx), tx.currency, tx.date) ?? 0;
+      else if (tx.txType === 'expense') expense += inSpace(Math.abs(netAmountCents(tx)), tx.currency, tx.date) ?? 0;
     }
     return { incomeCents: income, expenseCents: expense, netCents: income - expense };
   });
@@ -203,14 +228,14 @@ export function netWorthSeries(
   accounts: readonly (Pick<AccountRow, 'id' | 'balanceCents' | 'archived' | 'deleted'> & Partial<Pick<AccountRow, 'currency'>>)[],
   txs: readonly TxView[],
   dates: readonly string[],
-  inSpace: InSpaceCurrency = AS_RECORDED,
+  inSpace: InSpaceAt,
 ): NetWorthPoint[] {
   const live = accounts.filter((account) => account.deleted === 0 && account.archived !== 1);
-  const nowCents = live.reduce((sum, account) => sum + inSpace(knownCents(account.balanceCents), account.currency), 0);
+  const nowCents = live.reduce((sum, account) => sum + (inSpace(knownCents(account.balanceCents), account.currency, 'latest') ?? 0), 0);
   const accountIds = new Set(live.map((account) => account.id));
   const movements = txs
     .filter((tx) => tx.deleted === 0 && tx.pending !== 1 && accountIds.has(tx.accountId))
-    .map((tx) => ({ date: tx.date, cents: inSpace(tx.amountCents, tx.currency) }));
+    .map((tx) => ({ date: tx.date, cents: inSpace(tx.amountCents, tx.currency, tx.date) ?? 0 }));
   return dates.map((date) => {
     const after = movements.reduce((sum, m) => (m.date > date ? sum + m.cents : sum), 0);
     return { date, cents: nowCents - after };
@@ -231,18 +256,18 @@ export function dailyBalanceSeries(
   txs: readonly TxView[],
   from: string,
   to: string,
-  picked: readonly string[] | null = null,
-  inSpace: InSpaceCurrency = AS_RECORDED,
+  picked: readonly string[] | null,
+  inSpace: InSpaceAt,
 ): DailyPoint[] {
   const counts = (account: LiquidAccount) => (picked ? picked.includes(account.id) : LIQUID_TYPES.has(account.type));
   const live = accounts.filter((account) => account.deleted === 0 && account.archived !== 1 && counts(account));
-  const nowCents = live.reduce((sum, account) => sum + inSpace(knownCents(account.balanceCents), account.currency), 0);
+  const nowCents = live.reduce((sum, account) => sum + (inSpace(knownCents(account.balanceCents), account.currency, 'latest') ?? 0), 0);
   const accountIds = new Set(live.map((account) => account.id));
   const perDay = new Map<string, number>();
   let beyond = 0; // movements after the window — already "after" every day in it
   for (const tx of txs) {
     if (tx.deleted !== 0 || tx.pending === 1 || !accountIds.has(tx.accountId)) continue;
-    const cents = inSpace(tx.amountCents, tx.currency);
+    const cents = inSpace(tx.amountCents, tx.currency, tx.date) ?? 0;
     if (tx.date > to) beyond += cents;
     else perDay.set(tx.date, (perDay.get(tx.date) ?? 0) + cents);
   }
@@ -267,11 +292,11 @@ export interface IncomeSpike {
 export const incomeSpikeFloor = (currency: string | undefined): number => minorOfMajor(500, currency);
 
 /** the largest credit of the day names it; income rows only, so a shuffle between own accounts never reads as salary */
-export function incomeSpikes(txs: readonly TxView[], from: string, to: string, minCents: number, inSpace: InSpaceCurrency = AS_RECORDED): IncomeSpike[] {
+export function incomeSpikes(txs: readonly TxView[], from: string, to: string, minCents: number, inSpace: InSpaceAt): IncomeSpike[] {
   const byDay = new Map<string, IncomeSpike>();
   for (const tx of txs) {
     if (tx.deleted !== 0 || tx.pending === 1 || tx.txType !== 'income' || tx.date < from || tx.date > to) continue;
-    const cents = inSpace(earnedCents(tx), tx.currency);
+    const cents = inSpace(earnedCents(tx), tx.currency, tx.date) ?? 0;
     if (cents < minCents) continue;
     const prev = byDay.get(tx.date);
     if (!prev || cents > prev.cents) {

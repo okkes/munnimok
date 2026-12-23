@@ -4,13 +4,14 @@ import { LOCALES, useLang } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { useData } from '@/app/data';
 import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactions';
+import { useRateBook } from '@/application/fxBook';
 import { localToday, useRecurrings } from '@/application/recurring';
 import { periodHistory } from '@/domain/periods';
-import { minIso, netWorthSeries, trendLabels } from '@/domain/trends';
-import type { InSpaceCurrency } from '@/domain/trends';
+import { inSpaceAt, minIso, netWorthSeries, trendLabels, windowTally } from '@/domain/trends';
+import type { InSpaceAt } from '@/domain/trends';
 import { HelpButton } from '@/features/help/HelpButton';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
-import { inSpaceLens } from '@/lib/rates';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Line } from '@/ui/charts/Line';
 import { Icon } from '@/ui/Icon';
@@ -48,8 +49,12 @@ export function TrendsScreen() {
   const periods = useMemo(() => periodHistory(periodType, periodDay, PERIOD_COUNT), [periodType, periodDay]);
   const labels = useMemo(() => trendLabels(periods, periodType, periodDay, LOCALES[lang]), [periods, periodType, periodDay, lang]);
 
-  const { fmt: fmtLens, fmtSensitive, display } = useDisplayMoney();
-  const inSpace = useMemo<InSpaceCurrency>(() => inSpaceLens(display, currency), [display, currency]);
+  const { fmt: fmtLens, fmtSensitive } = useDisplayMoney();
+  const book = useRateBook();
+  const lens = useMemo(() => ({ currency, book }), [currency, book]);
+  const inSpace = useMemo<InSpaceAt>(() => inSpaceAt(lens), [lens]);
+  // one mark for the whole screen: every figure here may hold a row converted at its day's rate
+  const coverage = useMemo(() => windowTally(txs ?? [], periods[0]?.start ?? today, today, lens), [txs, periods, today, lens]);
 
   const worth = useMemo(() => {
     if (view !== 'networth') return [];
@@ -58,9 +63,9 @@ export function TrendsScreen() {
     return netWorthSeries(accounts ?? [], txs ?? [], dates, inSpace);
   }, [view, accounts, txs, periods, today, inSpace]);
 
-  const fmt = (cents: number, opts?: { sign?: boolean }) => fmtLens(cents, currency, opts);
+  const fmt = (cents: number, opts?: { sign?: boolean }) => markEstimated(fmtLens(cents, currency, opts), coverage.estimated);
   // #530: cash flow and net worth are balances day by day — every figure they print hides with the sensitive ones
-  const fmtBalance = (cents: number, opts?: { sign?: boolean }) => fmtSensitive(cents, currency, opts);
+  const fmtBalance = (cents: number, opts?: { sign?: boolean }) => markEstimated(fmtSensitive(cents, currency, opts), coverage.estimated);
 
   return (
     <div className="m-fade flex h-full flex-col" data-testid="screen-trends">
@@ -88,6 +93,8 @@ export function TrendsScreen() {
             </button>
           ))}
         </div>
+
+        <NotCountedNote count={coverage.missing.length} testId="trends-not-counted" className="mt-2" />
 
         {/* #540: the tabs change like a card's views; between switches the box follows its cards at once, they ease themselves */}
         <SlideSwitch viewKey={view} index={VIEWS.indexOf(view)} heightEases="switch" testId="trends-views">

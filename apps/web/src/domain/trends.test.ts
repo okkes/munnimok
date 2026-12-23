@@ -12,6 +12,7 @@ import {
   finishedAverage,
   incomeSpikeFloor,
   incomeSpikes,
+  inSpaceAt,
   median,
   netWorthSeries,
   periodBalanceRange,
@@ -23,8 +24,13 @@ import {
   scopedBreakdown,
   scopedContribution,
   trendLabels,
+  windowTally,
 } from './trends';
+import { NO_RATES, datedBook } from '@/test/rateBooks';
 import type { RecurringRow, TxView } from '@/db/types';
+
+/** rows of the space's own currency only */
+const SAME = inSpaceAt({ currency: 'EUR', book: NO_RATES });
 
 const tx = (over: Partial<TxView>): TxView => ({
   id: Math.random().toString(36).slice(2),
@@ -69,7 +75,7 @@ describe('categorySeries', () => {
       tx({ date: '2026-06-06', amountCents: 5000, txType: 'income' }),
       tx({ date: '2026-06-07', amountCents: -999, pending: 1 }),
     ];
-    expect(categorySeries(txs, periods, catalog)).toEqual([2000, 600]);
+    expect(categorySeries(txs, periods, catalog, SAME)).toEqual([2000, 600]);
   });
 
   it('a main covers its subs; category spreads and parts count toward their own category (#211)', () => {
@@ -95,8 +101,8 @@ describe('categorySeries', () => {
         ],
       }),
     ];
-    expect(categorySeries(txs, periods, catalog, 'consumption')).toEqual([0, 2900]);
-    expect(categorySeries(txs, periods, catalog, 'restaurants')).toEqual([0, 1900]);
+    expect(categorySeries(txs, periods, catalog, SAME, 'consumption')).toEqual([0, 2900]);
+    expect(categorySeries(txs, periods, catalog, SAME, 'restaurants')).toEqual([0, 1900]);
   });
 });
 
@@ -119,7 +125,7 @@ describe('scopeIds + expenseSeries (custom graphs, user 2026-10-08)', () => {
       tx({ date: '2026-06-08', catId: 'gym', amountCents: -100, pending: 1 }),
     ];
     const ids = scopeIds(catalog, ['consumption', 'gym']);
-    expect(expenseSeries(txs, periods, ids)).toEqual([0, 4500]);
+    expect(expenseSeries(txs, periods, ids, SAME)).toEqual([0, 4500]);
     expect(scopedContribution(txs[0], ids)).toBe(1500);
     expect(scopedContribution(txs[2], ids)).toBe(0);
     expect(scopedContribution(txs[3], ids)).toBe(0);
@@ -142,12 +148,12 @@ describe('scopeIds + expenseSeries (custom graphs, user 2026-10-08)', () => {
       tx({ date: '2026-06-08', amountCents: -250 }),
       tx({ date: '2026-06-09', catId: 'gym', amountCents: -3000 }),
     ];
-    expect(scopedBreakdown(txs, periods[1], scopeIds(catalog, ['consumption']))).toEqual([
+    expect(scopedBreakdown(txs, periods[1], scopeIds(catalog, ['consumption']), SAME)).toEqual([
       { catId: 'restaurants', cents: 2400 },
       { catId: 'alcohol', cents: 500 },
       { catId: 'coffee', cents: 400 },
     ]);
-    expect(scopedBreakdown(txs, periods[1], null).at(-1)).toEqual({ catId: '', cents: 250 });
+    expect(scopedBreakdown(txs, periods[1], null, SAME).at(-1)).toEqual({ catId: '', cents: 250 });
   });
 
   it('finishedAverage ignores the running period and empty periods', () => {
@@ -168,11 +174,11 @@ describe('cumulativeByDay + reachedBy (user 2026-10-08)', () => {
   ];
 
   it('runs one entry per day of the period, summing as it goes', () => {
-    const cumulative = cumulativeByDay(txs, june, null, catalog);
+    const cumulative = cumulativeByDay(txs, june, null, catalog, SAME);
     expect(cumulative).toHaveLength(30);
     expect(cumulative.slice(0, 4)).toEqual([1000, 1000, 1750, 1750]);
     expect(cumulative.at(-1)).toBe(1850);
-    expect(cumulativeByDay(txs, june, ['gym'], catalog)[2]).toBe(250);
+    expect(cumulativeByDay(txs, june, ['gym'], catalog, SAME)[2]).toBe(250);
   });
 
   it('periodDays and dayIndexOf read inclusive bounds', () => {
@@ -182,7 +188,7 @@ describe('cumulativeByDay + reachedBy (user 2026-10-08)', () => {
   });
 
   it('reads every period at the same day-of-period, clamped to a shorter period', () => {
-    const cumulatives = periods.map((period) => cumulativeByDay(txs, period, null, catalog));
+    const cumulatives = periods.map((period) => cumulativeByDay(txs, period, null, catalog, SAME));
     expect(cumulatives.map((cumulative) => reachedBy(cumulative, 2))).toEqual([2000, 1750]);
     expect(reachedBy(cumulatives[1], 99)).toBe(1850);
     expect(reachedBy(cumulatives[1], -1)).toBe(0);
@@ -197,7 +203,7 @@ describe('cashflowSeries', () => {
       tx({ date: '2026-05-20', amountCents: -80_000 }),
       tx({ date: '2026-06-20', amountCents: -50_000, reimbursements: [{ txId: 'r', amountCents: 20_000 }] }),
     ];
-    expect(cashflowSeries(txs, periods)).toEqual([
+    expect(cashflowSeries(txs, periods, SAME)).toEqual([
       { incomeCents: 220_000, expenseCents: 80_000, netCents: 140_000 },
       { incomeCents: 0, expenseCents: 30_000, netCents: -30_000 },
     ]);
@@ -214,8 +220,8 @@ describe('a payment taken apart', () => {
         { id: 'p2', amountCents: 3_000, catId: 'loanRepayment', txType: 'debtPayment' },
       ],
     });
-    expect(expenseSeries([phoneBill], periods, null)).toEqual([0, 7_000]);
-    expect(scopedBreakdown([phoneBill], periods[1], null)).toEqual([{ catId: 'telecom', cents: 7_000 }]);
+    expect(expenseSeries([phoneBill], periods, null, SAME)).toEqual([0, 7_000]);
+    expect(scopedBreakdown([phoneBill], periods[1], null, SAME)).toEqual([{ catId: 'telecom', cents: 7_000 }]);
   });
 });
 
@@ -227,7 +233,7 @@ describe('money that came back', () => {
       // a credit of which only a part paid something back: the rest is income
       tx({ date: '2026-06-22', amountCents: 5_000, txType: 'income', catId: 'salary', cats: [{ catId: 'salary', amountCents: 2_688 }, { catId: 'reimbursed', amountCents: 2_312 }] }),
     ];
-    expect(cashflowSeries(txs, periods)[1]).toEqual({ incomeCents: 2_688, expenseCents: 1_138, netCents: 1_550 });
+    expect(cashflowSeries(txs, periods, SAME)[1]).toEqual({ incomeCents: 2_688, expenseCents: 1_138, netCents: 1_550 });
   });
 
   it('is no income spike, however large', () => {
@@ -235,7 +241,7 @@ describe('money that came back', () => {
       tx({ date: '2026-06-10', amountCents: 90_000, txType: 'income', catId: 'reimbursed', merchant: 'Paid back' }),
       tx({ date: '2026-06-11', amountCents: 120_000, txType: 'income', merchant: 'Partly', cats: [{ catId: 'salary', amountCents: 70_000 }, { catId: 'reimbursed', amountCents: 50_000 }] }),
     ];
-    expect(incomeSpikes(txs, '2026-06-01', '2026-06-30', incomeSpikeFloor('EUR'))).toEqual([{ date: '2026-06-11', merchant: 'Partly', cents: 70_000 }]);
+    expect(incomeSpikes(txs, '2026-06-01', '2026-06-30', incomeSpikeFloor('EUR'), SAME)).toEqual([{ date: '2026-06-11', merchant: 'Partly', cents: 70_000 }]);
   });
 });
 
@@ -249,9 +255,9 @@ describe('netWorthSeries', () => {
       tx({ date: '2026-06-05', amountCents: -20_000 }),
       tx({ date: '2026-06-20', amountCents: 220_000, txType: 'income' }),
     ];
-    const series = netWorthSeries(accounts, txs, ['2026-05-31', '2026-06-10', '2026-06-30']);
+    const series = netWorthSeries(accounts, txs, ['2026-05-31', '2026-06-10', '2026-06-30'], SAME);
     expect(series.map((p) => p.cents)).toEqual([-50_000, -70_000, 150_000]);
-    expect(netWorthSeries([{ id: 'a1', balanceCents: 1, archived: 1, deleted: 0 }], [], ['2026-06-30'])[0].cents).toBe(0);
+    expect(netWorthSeries([{ id: 'a1', balanceCents: 1, archived: 1, deleted: 0 }], [], ['2026-06-30'], SAME)[0].cents).toBe(0);
   });
 });
 
@@ -272,13 +278,13 @@ describe('dailyBalanceSeries (the balance line, user 2026-10-08)', () => {
       tx({ date: '2026-06-09', amountCents: -1_000, pending: 1 }),
       tx({ date: '2026-06-20', amountCents: -30_000 }),
     ];
-    const daily = dailyBalanceSeries(accounts, txs, '2026-06-01', '2026-06-05');
+    const daily = dailyBalanceSeries(accounts, txs, '2026-06-01', '2026-06-05', null, SAME);
     expect(daily.map((p) => p.date)).toEqual(['2026-06-01', '2026-06-02', '2026-06-03', '2026-06-04', '2026-06-05']);
     expect(daily.map((p) => p.cents)).toEqual([-20_000, -40_000, -40_000, 180_000, 180_000]);
   });
 
   it('an empty window yields nothing', () => {
-    expect(dailyBalanceSeries(accounts, [], '2026-06-05', '2026-06-01')).toEqual([]);
+    expect(dailyBalanceSeries(accounts, [], '2026-06-05', '2026-06-01', null, SAME)).toEqual([]);
   });
 
   it('a custom graph sums the accounts it names, whatever their type (#531)', () => {
@@ -287,14 +293,14 @@ describe('dailyBalanceSeries (the balance line, user 2026-10-08)', () => {
       tx({ date: '2026-06-03', amountCents: -5_000, accountId: 'loan' }),
       tx({ date: '2026-06-04', amountCents: 10_000, accountId: 'sav' }),
     ];
-    const daily = dailyBalanceSeries(accounts, txs, '2026-06-02', '2026-06-04', ['sav', 'loan', 'old']);
+    const daily = dailyBalanceSeries(accounts, txs, '2026-06-02', '2026-06-04', ['sav', 'loan', 'old'], SAME);
     expect(daily.map((p) => p.cents)).toEqual([-855_000, -860_000, -850_000]);
   });
 });
 
 describe('another currency in a sum: restated in the space’s own first', () => {
   // two dollars to the euro
-  const halve = (cents: number, currency: string | undefined) => (currency === 'USD' ? Math.round(cents / 2) : cents);
+  const halve = inSpaceAt({ currency: 'EUR', book: datedBook({ '2026-01-01': { USD: 2 } }) });
 
   it('a balance line and the net worth restate each account and each of its rows', () => {
     const accounts = [
@@ -319,6 +325,38 @@ describe('another currency in a sum: restated in the space’s own first', () =>
     expect(cashflowSeries(txs, [periods[1]], halve)[0]).toEqual({ incomeCents: 50_000, expenseCents: 2500, netCents: 47_500 });
     expect(incomeSpikes(txs, '2026-06-01', '2026-06-30', 50_000, halve).map((spike) => spike.cents)).toEqual([50_000]);
     expect(incomeSpikes(txs, '2026-06-01', '2026-06-30', 60_000, halve)).toEqual([]);
+  });
+});
+
+describe('each row at the rate of its own day', () => {
+  // the dollar is worth half as much after the 15th; a row without a rate is left out of every figure
+  const lens = { currency: 'EUR', book: datedBook({ '2026-06-01': { USD: 1.25, JPY: 160, KWD: 0.25 }, '2026-06-15': { USD: 2.5, JPY: 200, KWD: 0.5 } }) };
+  const inSpace = inSpaceAt(lens);
+
+  it('spending converts a row at its own day, not today’s', () => {
+    const txs = [tx({ date: '2026-06-05', amountCents: -1250, currency: 'USD' }), tx({ date: '2026-06-20', amountCents: -1250, currency: 'USD' })];
+    expect(expenseSeries(txs, periods, null, inSpace)).toEqual([0, 1000 + 500]);
+    expect(windowTally(txs, '2026-06-01', '2026-06-30', lens)).toMatchObject({ estimated: true, missing: [] });
+  });
+
+  it('a row with no rate adds nothing and is named as missing', () => {
+    const txs = [tx({ date: '2026-06-05', amountCents: -1000 }), tx({ id: 'chf', date: '2026-06-06', amountCents: -5000, currency: 'CHF' })];
+    expect(expenseSeries(txs, periods, null, inSpace)).toEqual([0, 1000]);
+    expect(cashflowSeries(txs, [periods[1]], inSpace)[0]).toEqual({ incomeCents: 0, expenseCents: 1000, netCents: -1000 });
+    expect(windowTally(txs, '2026-06-01', '2026-06-30', lens)).toMatchObject({ estimated: false, missing: ['chf'] });
+  });
+
+  it('yen and dinar rows convert from their own minor units', () => {
+    // 1,600 yen = 10 euro; 25.000 dinar = 100 euro
+    const txs = [tx({ date: '2026-06-05', amountCents: -1600, currency: 'JPY' }), tx({ date: '2026-06-05', amountCents: -25_000, currency: 'KWD' })];
+    expect(expenseSeries(txs, periods, null, inSpace)).toEqual([0, 11_000]);
+  });
+
+  it('a space whose rows are all in its own currency counts as before, with no mark', () => {
+    const txs = [tx({ date: '2026-06-05', amountCents: -1000 }), tx({ date: '2026-06-06', amountCents: -500 })];
+    expect(expenseSeries(txs, periods, null, inSpace)).toEqual(expenseSeries(txs, periods, null, SAME));
+    expect(expenseSeries(txs, periods, null, inSpace)).toEqual([0, 1500]);
+    expect(windowTally(txs, '2026-06-01', '2026-06-30', lens)).toMatchObject({ estimated: false, missing: [] });
   });
 });
 
@@ -364,11 +402,11 @@ describe('incomeSpikes', () => {
       tx({ date: '2026-06-13', amountCents: 90_000, txType: 'transfer', merchant: 'From savings' }),
       tx({ date: '2026-07-02', amountCents: 220_000, txType: 'income', merchant: 'next month' }),
     ];
-    expect(incomeSpikes(txs, '2026-06-01', '2026-06-30', incomeSpikeFloor('EUR'))).toEqual([
+    expect(incomeSpikes(txs, '2026-06-01', '2026-06-30', incomeSpikeFloor('EUR'), SAME)).toEqual([
       { date: '2026-06-10', merchant: 'Side gig', cents: 55_000 },
       { date: '2026-06-25', merchant: 'Demo Corp BV', cents: 220_000 },
     ]);
-    expect(incomeSpikes(txs, '2026-06-01', '2026-06-30', 100_000)).toHaveLength(1);
+    expect(incomeSpikes(txs, '2026-06-01', '2026-06-30', 100_000, SAME)).toHaveLength(1);
   });
 
   it('the floor is 500 of the space’s currency, in its own minor units', () => {
@@ -376,7 +414,7 @@ describe('incomeSpikes', () => {
     expect(incomeSpikeFloor('EUR')).toBe(50_000);
     expect(incomeSpikeFloor('KWD')).toBe(500_000);
     const yen = [tx({ date: '2026-06-10', amountCents: 499, txType: 'income', currency: 'JPY', merchant: 'Under' }), tx({ date: '2026-06-11', amountCents: 500, txType: 'income', currency: 'JPY', merchant: 'At' })];
-    expect(incomeSpikes(yen, '2026-06-01', '2026-06-30', incomeSpikeFloor('JPY')).map((spike) => spike.merchant)).toEqual(['At']);
+    expect(incomeSpikes(yen, '2026-06-01', '2026-06-30', incomeSpikeFloor('JPY'), inSpaceAt({ currency: 'JPY', book: NO_RATES })).map((spike) => spike.merchant)).toEqual(['At']);
   });
 });
 

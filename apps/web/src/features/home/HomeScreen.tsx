@@ -44,7 +44,7 @@ import { forecastSafeToSpend, safeToSpendColor } from './useSafeToSpend';
 import { HiddenFiguresSheet } from '@/features/privacy/HiddenFiguresSheet';
 import { MASK, SENSITIVE_KINDS } from '@/features/privacy/sensitive';
 import { BAND_MODES, bandEditable, bandEligible, bandIncludes, bandModeOf } from '@/domain/balanceBand';
-import { expenseSeries, finishedAverage } from '@/domain/trends';
+import { expenseSeries, finishedAverage, inSpaceAt, windowTally } from '@/domain/trends';
 import { Bars } from '@/ui/charts/Bars';
 import { Sheet } from '@/ui/Sheet';
 import { useBudgetStatuses, useBudgets } from '@/application/budgets';
@@ -1185,9 +1185,11 @@ export function HomeScreen() {
 
   function renderTrendsBlock() {
     const periods6 = periodHistory(space?.periodType ?? 'month', space?.periodDay ?? 1, 6);
-    const spend = expenseSeries(allTxs ?? [], periods6, null);
+    const spend = expenseSeries(allTxs ?? [], periods6, null, inSpaceAt(lens));
     const current = spend.at(-1) ?? 0;
     const average = finishedAverage(spend);
+    const coverage = windowTally(allTxs ?? [], periods6[0].start, periods6.at(-1)?.end ?? periods6[0].end, lens);
+    const trendMoney = (cents: number) => markEstimated(fmt(cents, currency), coverage.estimated);
     return (
       <>
         <div className="m-cap mt-5 mb-1 flex items-baseline justify-between px-1">
@@ -1205,8 +1207,8 @@ export function HomeScreen() {
                 <Bars values={spend} height={36} color="var(--m-accent)" hollowLast decorative />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="m-num block text-[15px] font-semibold text-ink">{t('trends.thisPeriod', { amount: fmt(current, currency) })}</span>
-                <span className="block text-[11px] text-ink-4">{t('trends.avgShort', { amount: fmt(average, currency) })}</span>
+                <span className="m-num block text-[15px] font-semibold text-ink">{t('trends.thisPeriod', { amount: trendMoney(current) })}</span>
+                <span className="block text-[11px] text-ink-4">{t('trends.avgShort', { amount: trendMoney(average) })}</span>
               </span>
             </>
           ) : (
@@ -1219,6 +1221,7 @@ export function HomeScreen() {
           )}
           <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
         </button>
+        <NotCountedNote count={coverage.missing.length} testId="home-trends-not-counted" className="mt-1" />
       </>
     );
   }

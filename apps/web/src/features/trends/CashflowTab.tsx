@@ -17,7 +17,7 @@ import {
   periodLabel,
   recurringsOnAccounts,
 } from '@/domain/trends';
-import type { BalanceRange, InSpaceCurrency } from '@/domain/trends';
+import type { BalanceRange, InSpaceAt } from '@/domain/trends';
 import { AreaLine } from '@/ui/charts/AreaLine';
 import type { AreaScrub } from '@/ui/charts/AreaLine';
 import { MultiLine } from '@/ui/charts/MultiLine';
@@ -49,7 +49,7 @@ interface CardShared {
   recurrings: readonly RecurringRow[];
   today: string;
   fmt: (cents: number, opts?: { sign?: boolean }) => string;
-  inSpace: InSpaceCurrency;
+  inSpace: InSpaceAt;
   /** the space's, the one `inSpace` counts in */
   currency: string;
 }
@@ -93,10 +93,11 @@ function CashflowCard({
   const projection = useMemo(() => {
     const last = daily.at(-1);
     if (!last) return [];
-    // the pay day reads a row's whole amount only, so restating that is enough for it
-    const rows = txs.map((tx) => {
-      const cents = inSpace(tx.amountCents, tx.currency);
-      return cents === tx.amountCents ? tx : { ...tx, amountCents: cents };
+    // the pay day reads a row's whole amount only, so restating that is enough for it; a row without a rate tells nothing
+    const rows = txs.flatMap((tx) => {
+      const cents = inSpace(tx.amountCents, tx.currency, tx.date);
+      if (cents === null) return [];
+      return [cents === tx.amountCents ? tx : { ...tx, amountCents: cents }];
     });
     return balanceProjection(last.cents, to, current.end, recurrings, nextPayday(rows, today));
   }, [daily, to, current.end, recurrings, txs, today, inSpace]);

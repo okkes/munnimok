@@ -666,3 +666,42 @@ describe('Trends in a space this member only reads (#505)', () => {
     expect(screen.getByTestId('trends-cat-chart-selected').getAttribute('height')).toBe('2');
   }, 20_000);
 });
+
+describe('Trends in the space currency', () => {
+  const SPACE = 's-fx';
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase(USER_TEST_DB);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const seed = async (rows: readonly { id: string; currency: string; cents: number }[], perEur: Record<string, string> | null) => {
+    const { localToday } = await import('@/application/recurring');
+    const today = localToday();
+    const db = new MunniDB(USER_TEST_DB);
+    await db.meta.put({ key: 'activeSpaceId', value: SPACE });
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-fx'), { trackOutbox: false });
+    await repo.upsert('space', SPACE, SPACE, { name: 'Travel', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    for (const row of rows) {
+      await repo.upsert('transaction', SPACE, `t-${row.id}`, { accountId: 'a1', date: today, amountCents: row.cents, currency: row.currency, merchant: 'Corner shop', catId: 'groceries', needsReview: 0 });
+    }
+    if (perEur) await db.meta.put({ key: 'fxRates', value: { v: 2, fixings: { [today]: perEur }, asked: {} } });
+    db.close();
+    renderAppAsUser('/trends', { spaces: [{ id: SPACE, name: 'Travel', kind: 'shared', role: 'owner' }] });
+  };
+
+  it('a row in dollars counts at its rate and the figures say ≈; a row with no rate is left out and the screen says so', async () => {
+    await seed([{ id: 'eur', currency: 'EUR', cents: -1000 }, { id: 'usd', currency: 'USD', cents: -1250 }, { id: 'chf', currency: 'CHF', cents: -5000 }], { USD: '1.25' });
+    await waitFor(() => expect(screen.getByTestId('trends-cat-current').textContent).toContain('≈ €20.00'), { timeout: 8000 });
+    expect(screen.getByTestId('trends-not-counted').textContent).toBe('1 amount without an exchange rate is not counted');
+  }, 20_000);
+
+  it('a space whose rows are all in its own currency shows its figures as before, with no mark and no note', async () => {
+    await seed([{ id: 'eur', currency: 'EUR', cents: -1000 }, { id: 'eur2', currency: 'EUR', cents: -500 }], null);
+    await waitFor(() => expect(screen.getByTestId('trends-cat-current').textContent).toContain('€15.00'), { timeout: 8000 });
+    expect(screen.getByTestId('trends-cat-current').textContent).not.toContain('≈');
+    expect(screen.queryByTestId('trends-not-counted')).toBeNull();
+  }, 20_000);
+});

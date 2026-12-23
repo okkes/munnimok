@@ -3,7 +3,7 @@ import { useLang } from '@/i18n';
 import type { TxView } from '@/db/types';
 import type { Period } from '@/domain/periods';
 import { scopedBreakdown } from '@/domain/trends';
-import type { InSpaceCurrency } from '@/domain/trends';
+import type { InSpaceAt } from '@/domain/trends';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import { Icon } from '@/ui/Icon';
 
@@ -23,7 +23,7 @@ export function BreakdownView({
   txs: readonly TxView[];
   ids: ReadonlySet<string> | null;
   fmt: (cents: number) => string;
-  inSpace: InSpaceCurrency;
+  inSpace: InSpaceAt;
   onPickSub: (catId: string) => void;
 }>) {
   const { t } = useLang();

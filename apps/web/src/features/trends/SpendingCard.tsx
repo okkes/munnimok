@@ -10,7 +10,7 @@ import { localDate } from '@/domain/periods';
 import type { Period } from '@/domain/periods';
 import { netAmountCents } from '@/domain/reimbursement';
 import { expenseSeries, finishedAverage, scopeIds, scopedContribution } from '@/domain/trends';
-import type { InSpaceCurrency } from '@/domain/trends';
+import type { InSpaceAt } from '@/domain/trends';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import { Bars } from '@/ui/charts/Bars';
 import { Icon } from '@/ui/Icon';
@@ -100,7 +100,7 @@ export function SpendingCard({
   spaceId: string;
   fmt: (cents: number) => string;
   /** the sums restate another currency; the rows behind the door stay as recorded */
-  inSpace: InSpaceCurrency;
+  inSpace: InSpaceAt;
   testId?: string;
   chartTestId?: string;
   currentTestId?: string;

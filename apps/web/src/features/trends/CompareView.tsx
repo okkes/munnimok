@@ -4,7 +4,7 @@ import type { TxView } from '@/db/types';
 import type { Period } from '@/domain/periods';
 import { addDays } from '@/domain/recurring';
 import { cumulativeByDay, dayIndexOf, periodDays, reachedBy } from '@/domain/trends';
-import type { InSpaceCurrency } from '@/domain/trends';
+import type { InSpaceAt } from '@/domain/trends';
 import { useCategories } from '@/features/categories/useCategories';
 import { MultiLine } from '@/ui/charts/MultiLine';
 import type { ChartScrubTip } from '@/ui/charts/MultiLine';
@@ -42,7 +42,7 @@ export function CompareView({
   today: string;
   color: string;
   fmt: (cents: number) => string;
-  inSpace: InSpaceCurrency;
+  inSpace: InSpaceAt;
 }>) {
   const { t, lang } = useLang();
   const cats = useCategories();
