@@ -301,6 +301,41 @@ public class WatchFolderServiceTests
         Assert.Contains("\"balanceCents\":344896", account);
     }
 
+    private const string SharedClosing = "<Amt Ccy=\"EUR\">3448.96</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2026-01-08</Dt></Dt>";
+
+    private static string SharedClosingAt(string amount, string day) =>
+        Shared("entries.xml").Replace(
+            SharedClosing, $"<Amt Ccy=\"EUR\">{amount}</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>{day}</Dt></Dt>", StringComparison.Ordinal);
+
+    private static async Task<string> SharedAccountAsync(AppDbContext db) =>
+        (await db.EntityRows.FindAsync(SharedFeed, "account", ImportIds.AccountId(SharedIban)))!.DataJson;
+
+    [Fact]
+    public async Task An_older_statement_dropped_after_a_newer_one_leaves_the_newer_balance()
+    {
+        using var db = Db($"watch-{Guid.NewGuid():N}");
+        await WatchFolderService.IngestFileAsync(db, "watch-owner", Shared("entries.xml"));
+
+        await WatchFolderService.IngestFileAsync(db, "watch-owner", SharedClosingAt("1200.00", "2025-12-31"));
+
+        var account = await SharedAccountAsync(db);
+        Assert.Contains("\"balanceCents\":344896", account);
+        Assert.Contains("\"balanceAsOf\":\"2026-01-08\"", account);
+    }
+
+    [Fact]
+    public async Task A_newer_statement_brings_its_balance()
+    {
+        using var db = Db($"watch-{Guid.NewGuid():N}");
+        await WatchFolderService.IngestFileAsync(db, "watch-owner", Shared("entries.xml"));
+
+        await WatchFolderService.IngestFileAsync(db, "watch-owner", SharedClosingAt("3600.00", "2026-01-15"));
+
+        var account = await SharedAccountAsync(db);
+        Assert.Contains("\"balanceCents\":360000", account);
+        Assert.Contains("\"balanceAsOf\":\"2026-01-15\"", account);
+    }
+
     [Fact]
     public async Task Two_payments_that_only_look_alike_stay_two_rows()
     {

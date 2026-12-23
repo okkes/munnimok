@@ -133,9 +133,13 @@ public sealed class WatchFolderService(IServiceScopeFactory scopeFactory, IConfi
         string NextHlc() => ServerHlc.Now(counter++);
         var (entryOps, fillOps) = await EntryOpsAsync(db, feedId, iban, stmt, NextHlc);
 
-        var seeded = await db.EntityRows.AnyAsync(r => r.SpaceId == feedId && r.Entity == "account" && r.EntityId == ImportIds.AccountId(iban) && !r.Deleted);
+        var accountId = ImportIds.AccountId(iban);
+        var held = await db.EntityRows
+            .Where(r => r.SpaceId == feedId && r.Entity == "account" && r.EntityId == accountId && !r.Deleted)
+            .Select(r => r.DataJson)
+            .FirstOrDefaultAsync();
         var writer = new SyncWriter(db);
-        await writer.ApplyAsync(space, null, [AccountOp(feedId, iban, stmt, seeded, NextHlc())]);
+        await writer.ApplyAsync(space, null, [AccountOp(feedId, iban, stmt, held, NextHlc())]);
         if (fillOps.Count > 0) await writer.ApplyAsync(space, null, fillOps);
         // returns NEW transactions only (the account refresh and the filled fields aren't counted)
         var (_, accepted) = await writer.ApplyAsync(space, null, entryOps);
@@ -189,9 +193,9 @@ public sealed class WatchFolderService(IServiceScopeFactory scopeFactory, IConfi
 
     // name, kind and source only seed the row: re-stated, a rename was lost, and a source taken from a bank connection sent
     // its next fetch into an account of its own
-    private static SyncOpDto AccountOp(string feedId, string iban, CamtStatement stmt, bool seeded, string hlc)
+    private static SyncOpDto AccountOp(string feedId, string iban, CamtStatement stmt, string? heldJson, string hlc)
     {
-        var fields = seeded
+        var fields = heldJson is not null
             ? new Dictionary<string, JsonElement>()
             : new Dictionary<string, JsonElement>
             {
@@ -201,7 +205,7 @@ public sealed class WatchFolderService(IServiceScopeFactory scopeFactory, IConfi
                 ["currency"] = Json(stmt.Currency),
                 ["iban"] = Json(iban),
             };
-        if (stmt.ClosingBalanceCents is { } balance)
+        if (stmt.ClosingBalanceCents is { } balance && IsNews(stmt.BalanceAsOf, BalanceDayOf(heldJson)))
         {
             fields["balanceCents"] = Json(balance);
             if (stmt.BalanceAsOf is not null) fields["balanceAsOf"] = Json(stmt.BalanceAsOf);
@@ -213,6 +217,20 @@ public sealed class WatchFolderService(IServiceScopeFactory scopeFactory, IConfi
         var hundredths = stmt.ClosingBalanceCents is { } closing ? CurrencyMinorUnits.LegacyHundredths(closing, stmt.Currency).ToString(CultureInfo.InvariantCulture) : null;
         var seed = $"camtacct:{iban}:{stmt.BalanceAsOf ?? hundredths ?? "none"}";
         return new SyncOpDto(ImportIds.OpId(seed), feedId, "account", ImportIds.AccountId(iban), fields, hlc);
+    }
+
+    // the day a balance stands for decides, not the moment its file was dropped: an older statement dropped later would
+    // put its balance over a newer one. A statement that names no day is no news to an account that has one
+    private static bool IsNews(string? statementDay, string? heldDay) =>
+        heldDay is null || (statementDay is not null && string.CompareOrdinal(statementDay, heldDay) >= 0);
+
+    private static string? BalanceDayOf(string? accountJson)
+    {
+        if (accountJson is null) return null;
+        using var account = JsonDocument.Parse(accountJson);
+        return account.RootElement.TryGetProperty("balanceAsOf", out var asOf) && asOf.ValueKind == JsonValueKind.String && asOf.GetString() is { Length: >= 10 } day
+            ? day[..10]
+            : null;
     }
 
     private static SyncOpDto EntryOp(string feedId, string iban, CamtEntry entry, string hlc)

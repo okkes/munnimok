@@ -91,6 +91,13 @@ entry whose only reference was the placeholder, were stored as one row per accou
 one and are not in the account. They come back only by importing (or dropping) the same file again: the rows already
 there are recognised, the placeholder's one by its content, and exactly the entries that were collapsed are added.
 
+## The closing balance
+
+A statement states its closing balance (`Bal` of type `CLBD`) with the day it stands for. The watch folder writes it to
+the account only when that day is not before the day of the balance the account already has: an older statement
+dropped after a newer one adds its payments and leaves the balance alone. A statement that names no day brings no
+balance to an account that has one.
+
 ## Kept exceptions
 
 An imported row's id decides whether a later import recognises it. Rows already stored got their ids from the readers
