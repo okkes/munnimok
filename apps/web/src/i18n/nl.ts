@@ -768,6 +768,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'act.accountDisconnect': '{actor} verwijderde de eigen koppeling met {detail}; de rekening blijft voor de anderen die haar houden',
   'act.accountMerge': '{actor} voegde rekening {detail} samen met {detail2}',
   'act.accountMergeUnfinished': 'munni kon het samenvoegen van rekening {detail} met {detail2} hier niet voor iedereen afmaken',
+  'act.accountMergeLeft': '{actor} liet rekening {detail} hier zoals de anderen die zien, niet samengevoegd met {detail2}',
   'act.oldDataDeleted': '{actor} verwijderde {detail2} oude kopieën van rekening {detail}',
   'act.sourcePrimary': '{actor} maakte {detail2} de primaire koppeling van {detail}',
   'act.sourceSwitch': '{detail} krijgt de transacties nu van {detail2} (wissel genoteerd door {actor})',

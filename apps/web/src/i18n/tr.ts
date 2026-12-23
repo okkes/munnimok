@@ -768,6 +768,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'act.accountDisconnect': '{actor}, {detail} ile kendi bağlantısını kaldırdı; hesap onu tutan diğerleri için kalıyor',
   'act.accountMerge': '{actor}, {detail} hesabını {detail2} ile birleştirdi',
   'act.accountMergeUnfinished': 'munni, {detail} hesabını {detail2} ile birleştirmeyi burada herkes için tamamlayamadı',
+  'act.accountMergeLeft': '{actor}, {detail} hesabını burada diğerlerinin gördüğü gibi, {detail2} ile birleştirmeden bıraktı',
   'act.oldDataDeleted': '{actor}, {detail} hesabının {detail2} eski kopyasını sildi',
   'act.sourcePrimary': '{actor}, {detail2} bağlantısını {detail} hesabının birincil bağlantısı yaptı',
   'act.sourceSwitch': '{detail} artık işlemlerini {detail2} üzerinden alıyor (değişikliği {actor} kaydetti)',

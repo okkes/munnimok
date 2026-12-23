@@ -766,6 +766,7 @@ export const en = {
   'act.accountDisconnect': '{actor} removed their own connection to {detail}; it stays for the others who hold it',
   'act.accountMerge': '{actor} merged account {detail} into {detail2}',
   'act.accountMergeUnfinished': 'munni could not finish merging account {detail} into {detail2} here for everyone',
+  'act.accountMergeLeft': '{actor} left account {detail} here as the others see it, not merged into {detail2}',
   'act.oldDataDeleted': '{actor} deleted {detail2} old copies of account {detail}',
   'act.sourcePrimary': '{actor} made {detail2} the primary connection of {detail}',
   'act.sourceSwitch': '{detail} now gets its transactions from {detail2} (switch noted by {actor})',

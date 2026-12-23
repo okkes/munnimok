@@ -265,10 +265,10 @@ function afterFailedTry(step: ServerStep, error: unknown, now: number): ServerSt
   return { ...tried, state: 'waiting' };
 }
 
-async function tellUnfinished(store: StorageBackend, repo: Repo, step: ServerStep): Promise<void> {
+async function tellStep(store: StorageBackend, repo: Repo, step: ServerStep, kind: 'accountMergeUnfinished' | 'accountMergeLeft'): Promise<void> {
   const old = await store.get('account', step.link.accountId);
   const stay = await store.get('account', step.stayId);
-  await logActivity(store, repo, step.link.spaceId, 'accountMergeUnfinished', old?.name, { detail2: stay?.name });
+  await logActivity(store, repo, step.link.spaceId, kind, old?.name, { detail2: stay?.name });
 }
 
 /** one try of one step: done leaves the record, anything else is written back with its tries and state */
@@ -278,7 +278,7 @@ async function tryStep(store: StorageBackend, repo: Repo, step: ServerStep, now:
   } catch (error) {
     const next = afterFailedTry(step, error, now);
     await rewriteStep(store, step, next);
-    if (next.state === 'failed') void tellUnfinished(store, repo, next);
+    if (next.state === 'failed') void tellStep(store, repo, next, 'accountMergeUnfinished');
     return next;
   }
   await rewriteStep(store, step, null);
@@ -370,7 +370,10 @@ export async function finishMergesThenMirror(store: StorageBackend, repo: Repo, 
 /** "Leave it as it is elsewhere": the merged account's unfinished spaces stop waiting and show what the server holds */
 export async function leaveMergeAsOthersHaveIt(store: StorageBackend, repo: Repo, oldAccountId: string): Promise<void> {
   const mine = (await serverSteps(store)).filter((step) => step.link.accountId === oldAccountId);
-  for (const step of mine) await rewriteStep(store, step, null);
+  for (const step of mine) {
+    await rewriteStep(store, step, null);
+    void tellStep(store, repo, step, 'accountMergeLeft');
+  }
   for (const spaceId of new Set(mine.map((step) => step.link.spaceId))) await reconcileSpaceLinks(store, repo, spaceId).catch(() => undefined);
 }
 

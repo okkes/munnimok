@@ -153,6 +153,7 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string; bare?: Tra
   accountDisconnect: { key: 'act.accountDisconnect', icon: 'bank-minus' },
   accountMerge: { key: 'act.accountMerge', icon: 'source-merge' },
   accountMergeUnfinished: { key: 'act.accountMergeUnfinished', icon: 'alert-circle-outline' },
+  accountMergeLeft: { key: 'act.accountMergeLeft', icon: 'call-split' },
   oldDataDeleted: { key: 'act.oldDataDeleted', icon: 'delete-outline' },
   sourcePrimary: { key: 'act.sourcePrimary', icon: 'swap-horizontal' },
   sourceSwitch: { key: 'act.sourceSwitch', icon: 'swap-horizontal' },

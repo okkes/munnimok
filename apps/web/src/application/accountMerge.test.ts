@@ -389,6 +389,10 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
     expect(await unfinishedMerges(store)).toEqual([]);
     expect(await spacesAwaitingMerge(store)).toEqual([]);
     expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('IA');
+    await vi.waitFor(async () => {
+      const lines = (await store.bySpace('activity', SPACE)).filter((a) => a.kind === 'accountMergeLeft');
+      expect(lines.map((a) => [a.detail, a.detail2])).toEqual([['Import', 'Bank']]);
+    });
   });
 
   it('a profile that does not sync records no step and shows none waiting', async () => {
