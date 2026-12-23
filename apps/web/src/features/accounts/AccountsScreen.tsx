@@ -13,6 +13,7 @@ import { EditAccountSheet } from './EditAccountSheet';
 import { ReconcileSheet } from './ReconcileSheet';
 import { MergeFlow } from './MergeFlow';
 import { MergeUnfinishedCards, MergeUnfinishedSheet, stillFinishing, useUnfinishedMerges } from './MergeUnfinished';
+import type { UnfinishedMerge } from '@/application/accountMerge';
 import { SameAccountAsk, SameAccountCards, useSameAccountQuestions } from './SameAccountAsk';
 import { StatementImportFlow } from './StatementImportFlow';
 import { normalizeIban } from '@/domain/feedIds';
@@ -40,6 +41,8 @@ import { Picture } from '@/ui/Picture';
 import { Sheet } from '@/ui/Sheet';
 
 import { typeDef } from './accountTypes';
+
+const NO_MERGES: UnfinishedMerge[] = [];
 
 /** #227 r2: matches the m-row-flash animation in styles.css */
 const FLASH_MS = 1600;
@@ -674,7 +677,7 @@ export function AccountsScreen() {
   // by id: the sheet's entry is the row as it was tapped, and the lists are read anew with every change
   const isAttaching = (entry: GlobalAccount): boolean => entry.account.id === attaching?.account.id;
   const mergeOffers = useMemo(() => mergeOffersOf(held), [held]);
-  const unfinished = useUnfinishedMerges();
+  const unfinished = useUnfinishedMerges() ?? NO_MERGES;
   const finishing = useMemo(() => stillFinishing(unfinished), [unfinished]);
   const heldAccounts = useMemo(() => held.map((entry) => entry.account), [held]);
   const same = useSameAccountQuestions(heldAccounts);

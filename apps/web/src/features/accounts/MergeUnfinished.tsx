@@ -12,10 +12,11 @@ import { Sheet } from '@/ui/Sheet';
 
 const DAY_MS = 86_400_000;
 
-/** the merges this device made that the server has not taken everywhere yet; a profile that never syncs has none */
-export function useUnfinishedMerges(): UnfinishedMerge[] {
+/** the merges this device made that the server has not taken everywhere yet, undefined until read; a profile that
+ *  never syncs has none */
+export function useUnfinishedMerges(): UnfinishedMerge[] | undefined {
   const { store, engine } = useData();
-  return useQuery(store, async () => (engine ? unfinishedMerges(store) : []), [engine], []);
+  return useQuery(store, async () => (engine ? unfinishedMerges(store) : []), [engine]);
 }
 
 /** the merged accounts munni still finishes by itself: their row says so quietly */

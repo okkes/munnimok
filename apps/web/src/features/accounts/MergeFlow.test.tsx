@@ -9,8 +9,9 @@ import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
 import { txMetaId } from '@/domain/feedIds';
 import type { AccountRow } from '@/db/types';
-import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
+import { USER_TEST_DB, renderApp, renderAppAsUser, renderWithData } from '@/test/harness';
 import { sourceKindOf } from './MergeFlow';
+import { useUnfinishedMerges } from './MergeUnfinished';
 
 const FEED = 'feed-merge';
 const WAIT = { timeout: 10_000 };
@@ -189,19 +190,16 @@ describe('Merge into…', () => {
     expect(screen.queryByTestId('merge-unfinished-sheet')).toBeNull();
   }, 40_000);
 
-  it('a profile without an account has no server part: a step left on the device shows nothing', async () => {
-    const first = renderApp('/accounts');
-    await screen.findByTestId('accounts-space-head-demo_space', {}, WAIT);
-    await seed('munni_demo', 'demo_space');
+  it('a profile without an account has no server part: a step left on the device reads as none', async () => {
     const db = new MunniDB('munni_demo');
     await db.meta.put({ key: 'mergeServerSteps', value: [{ link: { id: 'link-1', spaceId: 'demo_space', feedSpaceId: FEED, accountId: 'file-1' }, sameFeed: true, shows: false, stayId: 'bank-1', state: 'failed', why: 'refused' }] } as never);
-    await db.accounts.update('file-1', { mergedInto: 'bank-1' });
     db.close();
-    first.unmount();
-    renderApp('/accounts');
-    await screen.findByTestId('account-merged-file-1', {}, WAIT);
-    expect(screen.queryByTestId('merge-unfinished-file-1')).toBeNull();
-    expect(screen.queryByTestId('account-merge-pending-file-1')).toBeNull();
+    function Unfinished() {
+      const merges = useUnfinishedMerges();
+      return <p data-testid="unfinished-count">{merges === undefined ? 'reading' : String(merges.length)}</p>;
+    }
+    renderWithData(<Unfinished />);
+    await waitFor(() => expect(screen.getByTestId('unfinished-count').textContent).toBe('0'), WAIT);
   }, 40_000);
 
   it('by hand, without an IBAN: the pick and the plan name each account by its number; a score near zero warns, Merge stays', async () => {
