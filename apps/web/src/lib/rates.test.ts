@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   MANUAL_RATES_META_KEY,
   MANUAL_RATE_MAX,
@@ -7,24 +7,20 @@ import {
   RANGE_MAX_CURRENCIES,
   RATES_META_KEY,
   convertCents,
-  convertOnDay,
   dayRatesOn,
   dayView,
   emptyFxCache,
-  ensureRates,
-  fmtDisplay,
   fxCacheOf,
   inSpaceLens,
   moveRatesCache,
   rangeAsks,
   readFxCache,
   readManualRates,
-  readRatesCache,
   sumCents,
   withRange,
   withTypedRate,
 } from './rates';
-import type { DayRates, DisplayContext, FxCache, RatesCache } from './rates';
+import type { DayRates, DisplayContext, RatesCache } from './rates';
 
 function memStore() {
   const meta = new Map<string, unknown>();
@@ -154,45 +150,6 @@ describe('a day’s fixing (#712)', () => {
     expect(dayRatesOn(cache, '2026-07-01')).toBeUndefined();
     expect(dayRatesOn(cache, 'someday')).toBeUndefined();
   });
-
-  it('converts at that fixing, or by a pinned pair where the cache has none', () => {
-    const convert = convertOnDay(cache, { 'USD>EUR': 0.9 });
-    expect(convert(1700, 'GBP', 'EUR', '2026-07-12')).toBe(2000);
-    expect(convert(1000, 'USD', 'EUR', '2026-07-12')).toBe(900);
-    expect(convert(1000, 'GBP', 'EUR', '2026-06-01')).toBeNull();
-    expect(convert(1000, 'EUR', 'EUR', '2026-06-01')).toBe(1000);
-  });
-});
-
-describe('fmtDisplay', () => {
-  const display: DisplayContext = {
-    currency: 'TRY',
-    cache: { days: { latest: DAY, '2026-01-05': { date: '2026-01-05', rates: { EUR: 1, TRY: 34 } } } },
-    manual: {},
-  };
-
-  it('renders as recorded without a display currency, converted-with-≈ with one', () => {
-    expect(fmtDisplay(1234, 'EUR', 'en', null)).toBe(fmtDisplay(1234, 'EUR', 'en', { ...display, currency: null }));
-    expect(fmtDisplay(1234, 'EUR', 'en', null)).toContain('12.34');
-    const converted = fmtDisplay(1000, 'EUR', 'en', display);
-    expect(converted.startsWith('≈ ')).toBe(true);
-    expect(converted).toContain('375.00');
-  });
-
-  it('same-currency amounts never get the marker', () => {
-    expect(fmtDisplay(1000, 'TRY', 'en', display).includes('≈')).toBe(false);
-  });
-
-  it('a dated amount converts at that day, not at the latest fixing', () => {
-    const dated = fmtDisplay(1000, 'EUR', 'en', display, { date: '2026-01-05' });
-    expect(dated).toContain('340.00');
-  });
-
-  it('an unknown rate renders the true amount unconverted and unmarked', () => {
-    const out = fmtDisplay(1000, 'CHF', 'en', display);
-    expect(out.includes('≈')).toBe(false);
-    expect(out).toContain('10.00');
-  });
 });
 
 describe('the cache the device keeps', () => {
@@ -233,7 +190,7 @@ describe('the cache the device keeps', () => {
     const store = memStore();
     store.meta.set(RATES_META_KEY, OLD);
     expect((await readFxCache(store)).fixings['2026-07-17']).toEqual({ USD: '1.08' });
-    expect((await readRatesCache(store)).days['2026-07-17'].rates).toEqual({ EUR: 1, USD: 1.08 });
+    expect(dayView(await readFxCache(store)).days['2026-07-17'].rates).toEqual({ EUR: 1, USD: 1.08 });
   });
 
   it('the per-day view keys each fixing day and gives each currency its newest fixing within a week as the latest', () => {
@@ -301,46 +258,7 @@ describe('filling the cache by range', () => {
   });
 });
 
-describe('ensureRates', () => {
-  const fetchMock = vi.fn();
-  beforeEach(() => {
-    fetchMock.mockReset();
-    vi.stubGlobal('fetch', fetchMock);
-    localStorage.setItem(
-      'munni_session',
-      JSON.stringify({ kind: 'user', sub: 'rates-test', name: 'R', testAuth: true }),
-    );
-  });
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    localStorage.clear();
-  });
-
-  const ok = (body: unknown) =>
-    Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } }));
-
-  it('asks a day the cache has no fixing near once, files it under the real fixing day, and keeps what it held', async () => {
-    const store = memStore();
-    store.meta.set(RATES_META_KEY, { v: 2, fixings: { '2026-06-01': { USD: '1.1' } }, asked: {} });
-    fetchMock.mockImplementation(() => ok({ date: '2026-07-17', rates: { EUR: 1, USD: 1.08 } }));
-
-    await ensureRates(store, ['2026-07-18']);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect((store.meta.get(RATES_META_KEY) as FxCache).fixings).toEqual({ '2026-06-01': { USD: '1.1' }, '2026-07-17': { USD: '1.08' } });
-
-    await ensureRates(store, ['2026-07-18', '2026-07-17']);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  it('a failed fetch keeps the existing cache intact', async () => {
-    const store = memStore();
-    const held = { v: 2, fixings: { '2026-07-22': { USD: '1.085' } }, asked: {} };
-    store.meta.set(RATES_META_KEY, held);
-    fetchMock.mockImplementation(() => Promise.resolve(new Response('down', { status: 503 })));
-    await ensureRates(store, ['2026-08-15']);
-    expect(store.meta.get(RATES_META_KEY)).toBe(held);
-  });
-
+describe('the pairs a person typed', () => {
   it('readManualRates tolerates a missing key', async () => {
     const store = memStore();
     expect(await readManualRates(store)).toEqual({});

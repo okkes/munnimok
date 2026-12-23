@@ -17,7 +17,6 @@ export interface DisplayMoney {
   display: DisplayContext | null;
   fmt: (cents: number, currency: string, opts?: { sign?: boolean; date?: string }) => string;
   /** asks nothing: the rate book's range fill already holds every day the device holds */
-  ensureDates: (dates: readonly string[]) => void;
   /** #530: the device hides the sensitive figures */
   hideSensitive: boolean;
   /** `fmt` for a sensitive figure (balances and totals built from them): stars while hidden;
@@ -43,7 +42,6 @@ export function fmtThroughLens(
   return out.kind === 'noRate' ? fmtCents(cents, currency, lang, opts) : fmtCents(out.cents, target, lang, opts);
 }
 
-const NO_FETCH = (): void => undefined;
 
 // subscriptions live once in the provider: per-row hooks re-read the rates cache on every write and slowed sync pulls
 function useDisplayMoneyStandalone(): DisplayMoney {
@@ -86,7 +84,7 @@ function useDisplayMoneyStandalone(): DisplayMoney {
   );
 
   return useMemo(
-    () => ({ displayCurrency, display, fmt, ensureDates: NO_FETCH, hideSensitive, fmtSensitive, sensitive }),
+    () => ({ displayCurrency, display, fmt, hideSensitive, fmtSensitive, sensitive }),
     [displayCurrency, display, fmt, hideSensitive, fmtSensitive, sensitive],
   );
 }
@@ -109,7 +107,6 @@ export function useDisplayMoney(): DisplayMoney {
       displayCurrency: null,
       display: null,
       fmt,
-      ensureDates: NO_FETCH,
       hideSensitive: false,
       fmtSensitive: fmt,
       sensitive: (format) => format,

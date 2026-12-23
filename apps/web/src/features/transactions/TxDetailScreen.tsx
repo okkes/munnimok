@@ -1964,13 +1964,9 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   }, [reimbNow, bulkOffer]);
 
   // display-currency lens: the headline converts at THIS day's fixing
-  const { fmt, ensureDates, fmtSensitive } = useDisplayMoney();
+  const { fmt, fmtSensitive } = useDisplayMoney();
   const pairFailure = useWriteFailure('tx-pair');
   const categoryFailure = useWriteFailure('tx-category');
-  const txDate = tx?.date;
-  useEffect(() => {
-    if (txDate) ensureDates([txDate]);
-  }, [txDate, ensureDates]);
 
   if (!tx)
     return <div className="h-full" data-testid="screen-tx-detail" />;

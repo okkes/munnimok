@@ -1,7 +1,5 @@
 import { convertMinor, decimalText, minorUnits } from '@/domain/currency';
-import { apiFetch } from '@/lib/api';
-import { fmtCents, knownCents, parseDecimal } from '@/lib/money';
-import type { Lang } from '@/i18n';
+import { knownCents, parseDecimal } from '@/lib/money';
 
 // conversion is a rendering aid, never applied in storage; the device keeps the ECB fixings of every currency it holds,
 // per day and as the server's decimal text, so an old flow converts at its own day and offline still has the last ones
@@ -140,10 +138,6 @@ export function dayView(cache: FxCache): RatesCache {
   return { days };
 }
 
-export async function readRatesCache(store: MetaStore): Promise<RatesCache> {
-  return dayView(await readFxCache(store));
-}
-
 export async function readManualRates(store: MetaStore): Promise<Record<string, number>> {
   const raw = (await store.metaGet(MANUAL_RATES_META_KEY))?.value as Record<string, number> | undefined;
   return raw && typeof raw === 'object' ? raw : {};
@@ -233,25 +227,6 @@ export function withRange(cache: FxCache, ask: RangeAsk, answer: unknown, now: n
   return { v: 2, fixings, asked };
 }
 
-// a day the cache has no fixing near is asked by itself, so a receipt's day can be matched before the range fill ran;
-// signed-in identities only, callers guard
-export async function ensureRates(store: MetaStore, dates: readonly string[]): Promise<void> {
-  const cache = await readFxCache(store);
-  const view = dayView(cache);
-  const wanted = [...new Set(dates)].filter((d) => DAY_KEY.test(d) && !dayRatesOn(view, d));
-  let changed = false;
-  for (const d of wanted) {
-    const res = await apiFetch(`/rates?date=${d}`).catch(() => null);
-    if (!res?.ok) continue; // offline/unavailable — the cache keeps serving
-    const day = (await res.json()) as Partial<DayRates> | null;
-    const before = cache.fixings[String(day?.date)];
-    mergeDay(cache.fixings, day?.date, day?.rates);
-    changed = changed || cache.fixings[String(day?.date)] !== before;
-  }
-  if (changed) await store.metaPut(RATES_META_KEY, cache);
-}
-
-
 /** null when no rate is known: callers then render the original amount unconverted */
 export function convertCents(
   cents: number,
@@ -298,11 +273,6 @@ export function dayRatesOn(cache: RatesCache, date: string): DayRates | undefine
   return nearest?.[1];
 }
 
-/** cents of one currency in another at a given day's fixing (pinned pairs where the cache has none); null when unknown */
-export function convertOnDay(cache: RatesCache, manual: Record<string, number>): (cents: number, from: string, to: string, date: string) => number | null {
-  return (cents, from, to, date) => convertCents(cents, from, to, dayRatesOn(cache, date), manual);
-}
-
 /** with no rate known an amount counts as the same figure of the target currency, as it always has: its digits
  *  alone would count a yen as a cent */
 export function asRecorded(cents: number, from: string | undefined, to: string): number {
@@ -346,21 +316,4 @@ export interface DisplayContext {
 export function inSpaceLens(display: DisplayContext | null | undefined, currency: string): (cents: number, from: string | undefined) => number {
   const day = display?.cache.days.latest;
   return (cents, from) => (from && from !== currency ? (convertCents(cents, from, currency, day, display?.manual) ?? asRecorded(cents, from, currency)) : cents);
-}
-
-// `date` picks that day's cached fixing for historically honest lists;
-// totals and balances omit it and use the latest rate
-export function fmtDisplay(
-  cents: number,
-  currency: string,
-  lang: Lang,
-  display: DisplayContext | null | undefined,
-  opts?: { sign?: boolean; date?: string },
-): string {
-  const target = display?.currency;
-  if (!display || !target || target === currency || !Number.isFinite(cents)) return fmtCents(cents, currency, lang, opts);
-  const day = (opts?.date ? display.cache.days[opts.date] : undefined) ?? display.cache.days.latest;
-  const converted = convertCents(cents, currency, target, day, display.manual);
-  if (converted === null) return fmtCents(cents, currency, lang, opts);
-  return `≈ ${fmtCents(converted, target, lang, opts)}`;
 }

@@ -396,11 +396,7 @@ export function TransactionsScreen() {
     return map;
   }, [shownTxs, allTxs, accountNames, filters.accountIds]);
 
-  // rows convert at their own day's fixing: warm the rate cache for every date shown
-  const { fmt, ensureDates } = useDisplayMoney();
-  useEffect(() => {
-    ensureDates([...new Set((shownTxs ?? []).map((tx) => tx.date))]);
-  }, [shownTxs, ensureDates]);
+  const { fmt } = useDisplayMoney();
 
   const groups = groupByDate(shownTxs ?? []);
   const remainingRows = (txs?.length ?? 0) - (shownTxs?.length ?? 0);

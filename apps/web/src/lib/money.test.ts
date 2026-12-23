@@ -30,7 +30,6 @@ describe('evalAmountCents (little arithmetic in amount fields)', () => {
   });
 });
 import { fmtCents, knownCents, parseCents } from './money';
-import { fmtDisplay } from './rates';
 
 describe('parseCents (user input -> integer cents)', () => {
   it('parses EU format (comma decimal, dot thousands)', () => {
@@ -112,7 +111,6 @@ describe('fmtCents (integer cents -> localized string)', () => {
   it('#656: an amount that is not known prints a dash, never "NaN"; a sum reads it as nothing', () => {
     expect(fmtCents(undefined as unknown as number, 'EUR', 'en')).toBe('—');
     expect(fmtCents(Number.NaN, 'EUR', 'nl', { sign: true })).toBe('—');
-    expect(fmtDisplay(undefined as unknown as number, 'EUR', 'en', { currency: 'USD', cache: { days: {} }, manual: {} } as never)).toBe('—');
     expect(knownCents(undefined)).toBe(0);
     expect(knownCents(Number.NaN)).toBe(0);
     expect(knownCents(-1250)).toBe(-1250);
