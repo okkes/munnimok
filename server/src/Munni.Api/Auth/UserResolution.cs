@@ -75,6 +75,10 @@ public static class UserResolution
         var now = DateTimeOffset.UtcNow;
         if (device is null)
         {
+            // two first requests of one person at once must not both make room
+            using var gate = await KeyedLock.AcquireAsync("devices:" + userId, http.RequestAborted);
+            if (await db.UserDevices.FindAsync([userId, deviceId], http.RequestAborted) is not null) return true;
+            await MakeRoomAsync(http, db, userId, http.RequestAborted);
             var platform = http.Request.Headers["X-Munni-Platform"].FirstOrDefault();
             db.UserDevices.Add(new UserDevice
             {
@@ -94,6 +98,19 @@ public static class UserResolution
             await db.SaveChangesAsync();
         }
         return true;
+    }
+
+    // a new device never waits for a person to tidy up: the one not seen for the longest time gives way. Its row goes, not
+    // revoked: a revoked device erases itself, and one that gave way is only a new device again when it comes back.
+    // A disconnected device keeps its row, since it still has to learn that it erases itself
+    private static async Task MakeRoomAsync(HttpContext http, AppDbContext db, Guid userId, CancellationToken ct)
+    {
+        var room = http.RequestServices.GetRequiredService<Sync.SyncLimits>().DevicesKept - 1;
+        var kept = await db.UserDevices.Where(d => d.UserId == userId && d.RevokedAt == null).OrderBy(d => d.LastSeenAt).ToListAsync(ct);
+        if (kept.Count <= room) return;
+        db.UserDevices.RemoveRange(kept.Take(kept.Count - room));
+        http.RequestServices.GetRequiredService<ILogger<UserDevice>>()
+            .LogInformation("sync limit devices-kept reached: {Gone} of {Kept} devices not seen for the longest time gave way", kept.Count - room, kept.Count);
     }
 
     // last-seen is throttled to one write per quarter hour; a new sign-in on the same device is written at once

@@ -110,6 +110,41 @@ public class DeviceEndpointsTests : IClassFixture<DevicesApiFactory>
         Assert.Equal(HttpStatusCode.NotFound, (await laptop.PostAsync("/me/devices/ghost/revoke", null)).StatusCode);
     }
 
+    [Fact]
+    public async Task At_the_device_cap_the_device_not_seen_longest_gives_way_and_a_new_one_always_syncs()
+    {
+        using var host = _factory.WithWebHostBuilder(b => b.UseSetting("SyncLimits:DevicesKept", "2"));
+        var sub = $"dev_{Guid.NewGuid():N}";
+        HttpClient Device(string id)
+        {
+            var client = host.CreateClient();
+            client.DefaultRequestHeaders.Add("X-User-Sub", sub);
+            client.DefaultRequestHeaders.Add("X-Munni-Device", id);
+            return client;
+        }
+        await Device("lost-phone").GetAsync("/me/devices");
+        Assert.Equal(HttpStatusCode.OK, (await Device("old-phone").PostAsync("/me/devices/lost-phone/revoke", null)).StatusCode);
+        await Device("tablet").GetAsync("/me/devices");
+        using (var scope = host.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var userId = await db.Users.Where(u => u.Sub == sub).Select(u => u.Id).SingleAsync();
+            var old = await db.UserDevices.SingleAsync(d => d.UserId == userId && d.Id == "old-phone");
+            old.LastSeenAt = DateTimeOffset.UtcNow.AddDays(-400);
+            await db.SaveChangesAsync();
+        }
+
+        var arrived = await Device("new-phone").GetAsync("/me/devices");
+        Assert.Equal(HttpStatusCode.OK, arrived.StatusCode);
+        var devices = await arrived.Content.ReadFromJsonAsync<List<DeviceDto>>();
+        Assert.Equal(["lost-phone", "new-phone", "tablet"], devices!.Select(d => d.Id).Order());
+        // a disconnected device keeps its row: it still has to learn that it erases itself
+        Assert.True(devices!.Single(d => d.Id == "lost-phone").Revoked);
+
+        // the device that gave way is simply new again when it comes back
+        Assert.Equal(HttpStatusCode.OK, (await Device("old-phone").GetAsync("/me/devices")).StatusCode);
+    }
+
     private async Task<bool> StandsRevoked(string sub, string deviceId)
     {
         var answer = await _factory.CreateClient().PostAsJsonAsync("/devices/standing", new DeviceStandingRequest(sub, deviceId));
