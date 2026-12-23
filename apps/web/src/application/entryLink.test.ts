@@ -146,6 +146,21 @@ describe('your entry and the bank’s transaction read as one', () => {
     expect((await rowOf('e1')).linkedAccountId).toBe('wallet');
   });
 
+  it('linked first and given a counterparty after: that account holds one leg, linked or taken apart', async () => {
+    const { writeTxTransform } = await import('@/db/joined');
+    await entry('e1', '2026-11-10', -5000, 'ATM');
+    await feedRow('b1', '2026-11-10', -5000, 'GELDAUTOMAAT 12');
+    await linkEntry(store, repo, SPACE, await rowOf('e1'), await bankRef('b1'), false);
+    const [bank] = await viewed();
+    await writeTxTransform(repo, bank, { catId: 'cashWithdrawal', linkedAccountId: 'wallet' });
+    const walletLegs = async () =>
+      (await store.bySpace('transaction', SPACE)).filter((row) => row.deleted === 0 && row.accountId === 'wallet').map((row) => [row.id, row.amountCents]);
+    expect(await walletLegs()).toEqual([[mirrorTxId('b1'), 5000]]);
+
+    await unlinkEntry(repo, SPACE, await rowOf('e1'), await bankRef('b1'));
+    expect(await walletLegs()).toEqual([[mirrorTxId('e1'), 5000]]);
+  });
+
   it('an entry whose part has a counterparty: that account holds one leg for the part, linked or taken apart', async () => {
     const { writeTxTransform } = await import('@/db/joined');
     const { partMirrorSourceId } = await import('@/domain/feedIds');
