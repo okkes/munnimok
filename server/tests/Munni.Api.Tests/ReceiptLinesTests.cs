@@ -483,6 +483,20 @@ public class ReceiptLinesTests
         Assert.Equal(ReceiptLineCats.Hash("MADE-UP CAR\u00013000000000"), ReceiptLineCats.Mark("MADE-UP CAR", 3_000_000_000L));
     }
 
+    /// <summary>A line whose price is missing is marked as the device writes a null into its text, and an answer said
+    /// for it is found again.</summary>
+    [Fact]
+    public void A_line_without_a_price_is_marked_as_the_device_marks_it()
+    {
+        var catalog = ReaderCatalog.Bundled;
+        Assert.Equal(ReceiptLineCats.Hash("MADE-UP TEA\u0001null"), ReceiptLineCats.Mark("MADE-UP TEA", null));
+
+        var mark = ReceiptLineCats.Mark("MADE-UP TEA", null);
+        var row = "{\"items\":[{\"name\":\"MADE-UP TEA\",\"totalCents\":null}],\"lineCats\":{\"0\":{\"of\":\"" + mark + "\",\"s\":\"na\"}}}";
+
+        Assert.Empty(ReceiptLineCats.Load(row, catalog).Open);
+    }
+
     /// <summary>A failed line is tried again until it failed too often under this list; a new list starts it afresh.</summary>
     [Fact]
     public void A_failed_line_is_open_until_it_failed_too_often_under_the_same_list()
@@ -510,6 +524,12 @@ public class ReceiptLinesTests
         Assert.False(unreconciled.Context.LinesAddUp);
         var shortOf = ReceiptLineCats.Load(JsonSerializer.Serialize(new { totalCents = 900, items = new[] { new { name = "A", totalCents = 500 } } }), catalog);
         Assert.False(shortOf.Context.LinesAddUp);
+        // a missing price or a worked-out total gives nothing to add up, and is shown to the reader as not known
+        var missing = ReceiptLineCats.Load("""{"totalCents":null,"items":[{"name":"A","totalCents":500},{"name":"B","totalCents":null}]}""", catalog);
+        Assert.False(missing.Context.LinesAddUp);
+        Assert.Equal(((int?)null, (int?)null), (missing.Context.TotalCents, missing.Context.Lines[1].TotalCents));
+        var estimated = ReceiptLineCats.Load("""{"totalCents":500,"totalSure":"est","items":[{"name":"A","totalCents":500}]}""", catalog);
+        Assert.False(estimated.Context.LinesAddUp);
         // a line's own discount counts towards what it adds up to
         var discounted = ReceiptLineCats.Load(JsonSerializer.Serialize(new { totalCents = 450, items = new[] { new { name = "A", totalCents = 500, discountCents = -50 } } }), catalog);
         Assert.True(discounted.Context.LinesAddUp);

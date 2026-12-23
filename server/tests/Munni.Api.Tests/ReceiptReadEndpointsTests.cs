@@ -300,7 +300,6 @@ public class ReceiptReadEndpointsTests
                 new ReadLine("Statiegeld", 2, 25, 50, "deposit", "category", "made-up"),
                 new ReadLine("Tas", null, null, 25, "bag", "category", "nowhere"),
                 new ReadLine("", null, null, 999, "item", "category", "groceries"),
-                new ReadLine("No amount", null, null, null, "item", "category", "groceries"),
             ]),
             Catalog)!;
 
@@ -320,11 +319,52 @@ public class ReceiptReadEndpointsTests
         Assert.Equal(1500, checkedReceipt.TotalCents);
 
         var summed = ReceiptReadCheck.Normalize(new ReadReceipt(null, "2026-11-12", "EUR", null, [new ReadLine("A", null, null, 300, "item")]), Catalog)!;
-        Assert.Equal((300, true, "2026-11-12", "EUR"), (summed.TotalCents, summed.Reconciled, summed.Date, summed.Currency));
+        Assert.Equal(("2026-11-12", "EUR"), (summed.Date, summed.Currency));
         // an answer that says nothing of the line is no answer either
         Assert.Equal("failed", summed.Lines[0].Result);
         Assert.Null(ReceiptReadCheck.Normalize(null, Catalog));
         Assert.Null(ReceiptReadCheck.Normalize(new ReadReceipt("Shop", null, null, 100, []), Catalog));
+    }
+
+    /// <summary>A receipt without a printed total is worth what its lines are, said as an estimate; lines summed into
+    /// the total they make cannot be checked against it.</summary>
+    [Fact]
+    public void A_receipt_without_a_printed_total_is_worth_its_lines_as_an_estimate()
+    {
+        var read = ReceiptReadCheck.Normalize(
+            new ReadReceipt("Shop", "2026-11-12", "EUR", null, [new ReadLine("A", null, null, 300, "item"), new ReadLine("B", null, null, 150, "item")]), Catalog)!;
+
+        Assert.Equal((450, "est", (bool?)null), (read.TotalCents, read.TotalSure, read.Reconciled));
+    }
+
+    /// <summary>A line whose price cannot be read is kept for its name with the price missing, never a zero; a total
+    /// is then not summed from the lines, and the printed one cannot be checked.</summary>
+    [Fact]
+    public void A_line_whose_price_cannot_be_read_is_kept_with_the_price_missing()
+    {
+        ReadLine[] lines = [new ReadLine("Kaas", null, null, 547, "item", "category", "groceryDairy"), new ReadLine("Brood", null, null, null, "item", "category", "groceryBread")];
+
+        var printed = ReceiptReadCheck.Normalize(new ReadReceipt("Shop", "2026-11-12", "EUR", 1000, lines), Catalog)!;
+        var unprinted = ReceiptReadCheck.Normalize(new ReadReceipt("Shop", "2026-11-12", "EUR", null, lines), Catalog)!;
+
+        Assert.Equal(2, printed.Lines.Count);
+        var bread = printed.Lines[1];
+        Assert.Equal(("Brood", (int?)null, (int?)null, (string?)null), (bread.Name, bread.TotalCents, bread.UnitCents, bread.Sure));
+        Assert.Equal((1000, (string?)null, (bool?)null), (printed.TotalCents, printed.TotalSure, printed.Reconciled));
+        Assert.Equal(((int?)null, (string?)null, (bool?)null), (unprinted.TotalCents, unprinted.TotalSure, unprinted.Reconciled));
+    }
+
+    /// <summary>A line that shows its quantity and unit price but no total of its own is worth the two together, said as
+    /// an estimate.</summary>
+    [Fact]
+    public void A_line_without_its_own_total_is_its_quantity_times_its_unit_price_as_an_estimate()
+    {
+        var read = ReceiptReadCheck.Normalize(
+            new ReadReceipt("Shop", "2026-11-12", "EUR", 300, [new ReadLine("Appels", 2, 150, null, "item", "category", "groceryFruit")]), Catalog)!;
+
+        var apples = Assert.Single(read.Lines);
+        Assert.Equal((300, 150, "est"), (apples.TotalCents, apples.UnitCents, apples.Sure));
+        Assert.True(read.Reconciled);
     }
 
     /// <summary>bottles handed in and a product brought back lower the receipt: turned into a charge, the lines would
@@ -560,6 +600,9 @@ public class ReceiptReadEndpointsTests
         Assert.Equal("Shop", read.Merchant);
         Assert.Equal(new ReadLine("Bananen", 0.85m, 199, 169, "item", "category", "groceryFruit", null, "kg"), read.Lines![0]);
         Assert.Equal(("lines", 0), (read.Lines[1].DiscountOf!.Scope, Assert.Single(read.Lines[1].DiscountOf!.Lines!)));
+        var unread = ClaudeReceiptReader.Parse(
+            """{"merchant":null,"date":null,"currency":null,"total_cents":null,"lines":[{"name":"Brood","quantity":null,"quantity_unit":null,"unit_cents":null,"total_cents":null,"kind":"item","result":"category","category":"groceryBread","discount_of":null}]}""")!;
+        Assert.Equal(((int?)null, (int?)null), (unread.TotalCents, Assert.Single(unread.Lines!).TotalCents));
         Assert.Null(ClaudeReceiptReader.Parse("I could not read this receipt."));
         Assert.Null(ClaudeReceiptReader.Parse(""));
 
@@ -827,7 +870,10 @@ public class ReceiptReadEndpointsTests
         foreach (var amount in new[] { schema.GetProperty("properties").GetProperty("total_cents"), line.GetProperty("unit_cents"), line.GetProperty("total_cents") })
         {
             Assert.Contains("minor units of the receipt's currency", amount.GetProperty("description").GetString());
+            // a figure the model cannot read may be left out rather than guessed
+            Assert.Equal(["integer", "null"], amount.GetProperty("type").EnumerateArray().Select(t => t.GetString()));
         }
+        Assert.Contains("never a guess", task);
     }
 
     /// <summary>a refusal or an answer cut off is no answer at all — every asked line then failed.</summary>

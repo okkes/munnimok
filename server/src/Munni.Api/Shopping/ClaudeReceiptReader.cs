@@ -53,7 +53,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
         - lines: every line of the purchase, in the order printed. Leave out subtotals, VAT summaries, payment, change and loyalty-point lines. A line's number is its place in your lines array, counted from 0.
         - kind: "item" for a product, a carrier bag included; "discount" for a discount, bonus or coupon line, with total_cents the amount it takes off as a positive number; "deposit" for a deposit such as statiegeld; "fee" for a service or delivery charge and for a tip.
         - quantity, quantity_unit and unit_cents when the receipt shows them: 2 x 1.99 gives quantity 2, quantity_unit "count" and unit_cents 199; 0.456 kg at 2.99 per kg gives quantity 0.456, quantity_unit "kg" and unit_cents 299. Use "g", "l" or "ml" only where the receipt states the quantity in that unit. A line without a quantity has null in all three.
-        - total_cents: what the line adds to the receipt.
+        - total_cents: what the line adds to the receipt. A figure you cannot read with certainty is null, never a guess: a line whose price cannot be read keeps its name with total_cents null, and the same holds for unit_cents and for the receipt's total_cents.
         - result, category and discount_of: for every line, by the rules above.
         - merchant: the shop's name as a person would say it. date: the day of the purchase as yyyy-mm-dd. currency: the ISO code when the receipt shows a currency (the euro sign is EUR). total_cents: the total that was paid.
         - time: the time of the purchase as hh:mm. receipt_number: the receipt's, ticket's or transaction's own number as printed (not a phone, VAT, store or loyalty-card number).
@@ -197,7 +197,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
         text.Append("Date: ").Append(receipt.Date ?? NotShown);
         if (receipt.Time is { } time) text.Append(' ').Append(time);
         text.Append("   Currency: ").Append(receipt.Currency ?? NotShown)
-            .Append("   Total paid: ").Append(Amount(receipt.TotalCents, receipt.Currency))
+            .Append("   Total paid: ").Append(receipt.TotalCents is null ? NotShown : Amount(receipt.TotalCents, receipt.Currency))
             .Append("   Lines add up: ").Append(receipt.LinesAddUp ? "yes" : "no").Append('\n');
         text.Append("Lines (line | kind | name | quantity | unit price | line total | discount on the line):\n");
         foreach (var line in receipt.Lines)
@@ -269,7 +269,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
                   "quantity": { "type": ["number", "null"] },
                   "quantity_unit": { "anyOf": [{ "type": "string", "enum": ["count", "kg", "g", "l", "ml"] }, { "type": "null" }] },
                   "unit_cents": { "type": ["integer", "null"], "description": "{{MinorUnits}}" },
-                  "total_cents": { "type": "integer", "description": "{{MinorUnits}}" },
+                  "total_cents": { "type": ["integer", "null"], "description": "{{MinorUnits}}" },
                   "kind": { "type": "string", "enum": ["item", "discount", "deposit", "fee"] },
                   {{AnswerFields(catalog)}}
                 }
