@@ -59,7 +59,7 @@ public sealed class RatesFetchService(
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            logger.LogWarning("rates: the fixings could not be stored ({Error}), tried again later", ex.GetType().Name);
+            logger.LogWarning(ex, "rates: the fixings could not be stored, tried again later");
             return new RateCycle(true, 0, newest);
         }
     }
@@ -94,7 +94,7 @@ public sealed class RatesFetchService(
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
         {
-            logger.LogWarning("rates: the ECB's {File} file could not be fetched ({Error}), tried again later", file, ex.GetType().Name);
+            logger.LogWarning(ex, "rates: the ECB's {File} file could not be fetched, tried again later", file);
             return null;
         }
         if (days is null)
