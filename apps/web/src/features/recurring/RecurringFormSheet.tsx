@@ -151,7 +151,9 @@ async function refileIfMoved(
   initial: { catId?: string; linkedAccountId?: string },
 ): Promise<boolean> {
   if (!form.id || (form.catId === initial.catId && form.linkedAccountId === initial.linkedAccountId)) return true;
-  return propagateRecurringCategory(deps.store, deps.repo, deps.spaceId, form.id, form.catId, form.linkedAccountId || undefined).then(
+  const recurringId = form.id;
+  // the payments move as one set: a failed write leaves every one of them where it was, so Save again starts clean
+  return deps.repo.atomic((set) => propagateRecurringCategory(set.store, set, deps.spaceId, recurringId, form.catId, form.linkedAccountId || undefined)).then(
     () => true,
     (err: unknown) => {
       reportError('recurring-refile', err);

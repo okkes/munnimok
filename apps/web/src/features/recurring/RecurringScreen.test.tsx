@@ -583,6 +583,51 @@ describe('RecurringScreen editing (demo identity)', () => {
     expect(refile).toHaveBeenCalledTimes(2);
   }, 15_000);
 
+  it('a new category reaches every payment of the cost or none of them', async () => {
+    const db = new MunniDB('munni_demo');
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-refile'), { trackOutbox: false });
+    await repo.upsert('recurring', DEMO_SPACE_ID, 'rec-refile', {
+      name: 'Reading club', kind: 'subscription', amountCents: 1_500, every: 'month', everyN: 1, dueDay: 3, active: 1, catId: 'subs',
+    });
+    for (const id of ['refile-a', 'refile-b']) {
+      await repo.upsert('transaction', DEMO_SPACE_ID, id, {
+        accountId: 'demo_main', date: id === 'refile-a' ? monthsAgo(1, 3) : monthsAgo(2, 3), amountCents: -1_500, currency: 'EUR',
+        merchant: 'Reading club', catId: 'subs', needsReview: 0, recurringId: 'rec-refile',
+      });
+    }
+    cleanup();
+    renderApp('/recurring/rec-refile');
+    fireEvent.click(await screen.findByTestId('recdetail-edit', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('recform-cat'));
+    fireEvent.click(await screen.findByTestId('catpicker-restaurants'));
+
+    const upsert = Repo.prototype.upsert;
+    let refused = 0;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      if (args[2] !== 'refile-b') return upsert.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof upsert);
+    try {
+      fireEvent.click(screen.getByTestId('recform-save'));
+      await waitFor(() => expect(refused).toBe(1), { timeout: 5000 });
+      await db.transaction('rw', db.transactions, async () => undefined);
+    } finally {
+      failing.mockRestore();
+    }
+    expect((await db.transactions.get('refile-a'))?.catId).toBe('subs');
+    expect((await db.transactions.get('refile-b'))?.catId).toBe('subs');
+    await screen.findByTestId('recform-refile-failed');
+    fireEvent.click(screen.getByTestId('recform-save'));
+    await waitFor(async () => {
+      expect((await db.transactions.get('refile-a'))?.catId).toBe('restaurants');
+      expect((await db.transactions.get('refile-b'))?.catId).toBe('restaurants');
+    }, { timeout: 5000 });
+    db.close();
+  }, 20_000);
+
   it('year view multiplies, editing toggles active, delete needs a second tap', async () => {
     renderApp('/recurring');
     await screen.findByTestId('screen-recurring');
