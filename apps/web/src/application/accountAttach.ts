@@ -90,10 +90,12 @@ async function liveTwinOf(store: StorageBackend, link: AccountLinkRow): Promise<
 }
 
 /** a live account a bank connection feeds, one not synced here yet, a live statement import, a deleted one */
-async function linkRank(store: StorageBackend, link: ServerSpaceLink): Promise<number> {
+async function linkRank(store: StorageBackend, link: ServerSpaceLink, shown: ReadonlySet<string>): Promise<number> {
   const account = await store.get('account', link.accountId);
   if (!account) return 1;
   if (account.deleted !== 0) return 3;
+  // the space already shows the account this one was merged into: it is a merge ahead of the server, not a link to mirror
+  if (account.mergedInto && shown.has(account.mergedInto)) return 3;
   return account.source === 'camt053' ? 2 : 0;
 }
 
@@ -101,14 +103,14 @@ async function linkRank(store: StorageBackend, link: ServerSpaceLink): Promise<n
 // import beside the bank's account) settle on one, else every start flipped the space between them
 async function linkShownFor(store: StorageBackend, links: readonly ServerSpaceLink[], local: readonly AccountLinkRow[]): Promise<ServerSpaceLink | null> {
   const shown = new Set(local.map((l) => l.accountId));
-  const ranked = await Promise.all(links.map(async (link) => ({ link, rank: await linkRank(store, link) })));
+  const ranked = await Promise.all(links.map(async (link) => ({ link, rank: await linkRank(store, link, shown) })));
   ranked.sort(
     (a, b) =>
       a.rank - b.rank ||
       Number(shown.has(b.link.accountId)) - Number(shown.has(a.link.accountId)) ||
       a.link.accountId.localeCompare(b.link.accountId),
   );
-  // an account the device knows is deleted shows nothing: the space keeps what it has
+  // an account the device knows is deleted, or merged into the one the space shows, shows nothing: the space keeps what it has
   return ranked[0] && ranked[0].rank < 3 ? ranked[0].link : null;
 }
 

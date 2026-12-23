@@ -393,6 +393,61 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
       const lines = (await store.bySpace('activity', SPACE)).filter((a) => a.kind === 'accountMergeLeft');
       expect(lines.map((a) => [a.detail, a.detail2])).toEqual([['Import', 'Bank']]);
     });
+    // a later start leaves it so, and the server keeps the old account there
+    await finishMergesThenMirror(store, repo, [SPACE]);
+    expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('IA');
+    expect(server.links.map((l) => l.accountId)).toEqual(['IA']);
+  });
+
+  it('another device of the person, without the merge’s record, keeps the merge at its start and has the server finish it', async () => {
+    // the merge's rows and links arrived by sync: the record of what the server still has to do stayed on the first device
+    const { store, repo } = await sameFeed();
+    await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: false });
+    expect(await unfinishedMerges(store)).toEqual([]);
+    expect(server.links.map((l) => l.accountId)).toEqual(['IA']);
+
+    await finishMergesThenMirror(store, repo, [SPACE]);
+    expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('BA');
+    expect(server.links.map((l) => l.accountId)).toEqual(['BA']);
+  });
+
+  it('a space that shows the old account is mirrored as before, merged account or not', async () => {
+    const { store, repo, seeder } = device('shows-old');
+    await seeder.upsert('space', SPACE, SPACE, { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month' });
+    await seeder.upsert('space', READ, READ, { name: 'R', kind: 'shared', currency: 'EUR', periodType: 'month' });
+    await seeder.upsert('account', FEED, 'BA', { name: 'Bank', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+    await seeder.upsert('account', FEED, 'IA', { name: 'Import', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0, mergedInto: 'BA' });
+    await seeder.upsert('accountLink', SPACE, accountLinkId(SPACE, FEED), { feedSpaceId: FEED, accountId: 'IA', historyFrom: '2020-01-01' });
+    server.links.push(
+      { id: 'srv-ia', spaceId: SPACE, feedSpaceId: FEED, accountId: 'IA', historyFrom: '2020-01-01', type: 'checking' },
+      { id: 'srv-ia-2', spaceId: READ, feedSpaceId: FEED, accountId: 'IA', historyFrom: '2020-01-01', type: 'checking' },
+    );
+    await reconcileSpaceLinks(store, repo, SPACE);
+    await reconcileSpaceLinks(store, repo, READ);
+    expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('IA');
+    // a space without a link of that feed gets the server's
+    expect((await store.get('accountLink', accountLinkId(READ, FEED)))?.accountId).toBe('IA');
+    expect(server.attaches).toBe(0);
+    expect(server.links.map((l) => l.id)).toEqual(['srv-ia', 'srv-ia-2']);
+  });
+
+  it('a step another device already finished on the server ends as done here', async () => {
+    const first = await sameFeed();
+    server.down = true;
+    await applyAccountMerge(first.store, first.repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
+    const tried = (await unfinishedMerges(first.store))[0].lastTryAt!;
+    server.down = false;
+
+    const second = await sameFeed();
+    server.links.splice(1);
+    await applyAccountMerge(second.store, second.repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: false });
+    await finishMergesThenMirror(second.store, second.repo, [SPACE]);
+    expect(server.links.map((l) => l.accountId)).toEqual(['BA']);
+
+    // the first device's try: the attach is there already, the old link gone: the server is as asked
+    expect(await finishMergesOnServer(first.store, first.repo, { now: tried + RETRY_FIRST_GAP_MS })).toBe(0);
+    expect(await unfinishedMerges(first.store)).toEqual([]);
+    expect(server.links.map((l) => l.accountId)).toEqual(['BA']);
   });
 
   it('a profile that does not sync records no step and shows none waiting', async () => {

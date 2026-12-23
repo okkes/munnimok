@@ -367,11 +367,19 @@ export async function finishMergesThenMirror(store: StorageBackend, repo: Repo, 
   }
 }
 
+// the mirror never takes a space back from the account a merge folded into, so the space's link goes back by hand; once
+// it shows the old account again, every device's mirror leaves it there
+async function showOldAgain(store: StorageBackend, repo: Repo, step: ServerStep): Promise<void> {
+  const link = await store.get('accountLink', step.link.id);
+  if (link?.deleted === 0 && link.accountId === step.stayId) await repo.upsert('accountLink', link.spaceId, link.id, { accountId: step.link.accountId });
+}
+
 /** "Leave it as it is elsewhere": the merged account's unfinished spaces stop waiting and show what the server holds */
 export async function leaveMergeAsOthersHaveIt(store: StorageBackend, repo: Repo, oldAccountId: string): Promise<void> {
   const mine = (await serverSteps(store)).filter((step) => step.link.accountId === oldAccountId);
   for (const step of mine) {
     await rewriteStep(store, step, null);
+    if (step.sameFeed) await showOldAgain(store, repo, step);
     void tellStep(store, repo, step, 'accountMergeLeft');
   }
   for (const spaceId of new Set(mine.map((step) => step.link.spaceId))) await reconcileSpaceLinks(store, repo, spaceId).catch(() => undefined);
