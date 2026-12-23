@@ -811,6 +811,43 @@ describe('TxFormSheet (demo identity)', () => {
     db.close();
   }, 20_000);
 
+  it('#547: an entry on a bank account with a hand-kept counterparty, linked to the bank’s row at save, moves that account once', async () => {
+    const { db } = await openFormOnBankAccount();
+    const { mirrorTxId } = await import('@/domain/feedIds');
+    const potBefore = (await shownBalance(db, 'demo_save'))!;
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '4,20' } });
+    fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Coffee to the pot' } });
+    await pickMovement('savingDeposit', 'demo_save');
+    fireEvent.click(screen.getByTestId('txform-save'));
+    fireEvent.click(await screen.findByTestId('txform-link-yes', {}, { timeout: 5000 }));
+
+    const entry = await waitFor(async () => {
+      const row = (await db.transactions.toArray()).find((r) => r.merchant === 'Coffee to the pot');
+      expect(row).toMatchObject({ bankTxId: 'dm102', deleted: 0 });
+      return row!;
+    }, { timeout: 5000 });
+    await screen.findByTestId('screen-tx-detail', {}, { timeout: 5000 });
+    const legs = async () =>
+      (await db.transactions.toArray())
+        .filter((r) => r.deleted === 0 && r.accountId === 'demo_save' && [mirrorTxId(entry.id), mirrorTxId('dm102')].includes(r.id))
+        .map((r) => [r.id, r.amountCents]);
+    expect(await legs()).toEqual([[mirrorTxId('dm102'), 420]]);
+    expect((await shownBalance(db, 'demo_save'))!).toBe(potBefore + 420);
+
+    // taken apart again, the entry's own leg is back in the bank row's place
+    const [{ DexieBackend }, { Repo }, { HlcClock }, { unlinkEntry }] = await Promise.all([
+      import('@/db/backend'),
+      import('@/db/repo'),
+      import('@/sync/hlc'),
+      import('@/application/entryLink'),
+    ]);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('apart'), { trackOutbox: false });
+    await unlinkEntry(repo, 'demo_space', (await db.transactions.get(entry.id))!, { raw: (await db.transactions.get('dm102'))! });
+    expect(await legs()).toEqual([[mirrorTxId(entry.id), 420]]);
+    expect((await shownBalance(db, 'demo_save'))!).toBe(potBefore + 420);
+    db.close();
+  }, 20_000);
+
   it('#547: kept separate, the two stay two — and are not linked behind the person’s back later', async () => {
     const { db } = await openFormOnBankAccount();
     fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '4,20' } });

@@ -974,8 +974,9 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
       await repo.atomic(async (set) => {
         await set.upsert('transaction', spaceId, rowId, { ...fields, ...entryFieldsFor(onBank, tx, canCount && countIn, bank?.apart) });
         if (resized) await writeTxTransform(set, { id: rowId, spaceId, feedSpaceId: undefined, needsReview: 0 }, { splits: resized });
-        await linkSavedEntry(set.store, set, spaceId, rowId, bank?.link);
+        // the leg first: a link to the bank's row then retires the entry's leg and mints the bank row's, never both
         await followCounterLeg({ store: set.store, repo: set, spaceId }, legSource, { prev: prevLinked, next: nextLinked, peerId: tx?.transferPeerId });
+        await linkSavedEntry(set.store, set, spaceId, rowId, bank?.link);
       });
       // after the set: an entry that could not be written is not told in the history
       void logActivity(store, repo, spaceId, tx ? 'txEdit' : 'txAdd', merchant.trim());
