@@ -1,4 +1,5 @@
 using Connector.Kit.Errors;
+using Connector.Kit.Normalization;
 using ShopConnector.Adapters.Fixtures;
 using ShopConnector.Adapters.Jumbo;
 using ShopConnector.Adapters.Tests.Support;
@@ -56,6 +57,16 @@ public sealed class JumboReceiptLayoutTests
 
         // Dutch comma decimals are major units (euros) by construction
         Assert.Equal(PrintedItemTotals, contents.Items.Select(i => i.Total.Value));
+    }
+
+    // the printed deposit is charged and counts, but it is handed back and is no product
+    [Fact]
+    public void The_printed_deposit_line_is_a_deposit()
+    {
+        var contents = Parser.Parse(Layout("jumbo/digital-receipt.json"), Options, "EUR");
+
+        Assert.Equal(ReceiptLineKind.Deposit, Assert.Single(contents.Items, i => i.Name == "STATIEGELD").Kind);
+        Assert.Equal(3, contents.Items.Count(i => i.Kind == ReceiptLineKind.Product));
     }
 
     // "2 X 0,94" restates the line above as count and unit price; as an item it would add 94 cents nobody bought

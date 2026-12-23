@@ -299,11 +299,16 @@ internal sealed partial class JumboPrintLayoutParser : IJumboReceiptLayoutParser
             // a single-column line that is only a number is not an item
             if (PrintedAmount.IsMatch(name)) continue;
 
-            items.Add(new ReceiptItem { Name = name, Total = amount });
+            items.Add(new ReceiptItem { Name = name, Kind = KindOf(name, options), Total = amount });
         }
 
         return items;
     }
+
+    private static ReceiptLineKind KindOf(string name, JumboOptions options) =>
+        string.Equals(name, options.DepositLabel, StringComparison.OrdinalIgnoreCase)
+            ? ReceiptLineKind.Deposit
+            : ReceiptLineKind.Product;
 
     private static int HeaderIndex(IReadOnlyList<PrintLine> lines, JumboOptions options)
     {
