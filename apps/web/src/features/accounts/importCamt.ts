@@ -490,13 +490,9 @@ async function importTargetAccountId(store: StorageBackend, feedId: string, iban
 async function keepFeedAccount(
   repo: Repo,
   feedId: string,
-  accountId: string,
-  account: AccountRow | undefined,
-  stmt: ParsedStatement,
-  iban: string,
-  keptApart: boolean,
-  batchId: string,
+  kept: { accountId: string; account: AccountRow | undefined; stmt: ParsedStatement; iban: string; keptApart: boolean; batchId: string },
 ): Promise<void> {
+  const { accountId, account, stmt, iban, keptApart, batchId } = kept;
   if (account?.spaceId !== feedId) await createStatementAccount(repo, feedId, accountId, stmt, iban, batchId, keptApart);
   else {
     if (keptApart && account.keptApart !== 1) await repo.upsert('account', feedId, accountId, { keptApart: 1 });
@@ -570,7 +566,7 @@ async function importStatement(run: FeedRun, stmt: ParsedStatement, feedId: stri
   const keptApart = apart !== undefined;
   const account = await store.get('account', accountId);
   const batchId = crypto.randomUUID();
-  await keepFeedAccount(repo, feedId, accountId, account, stmt, iban, keptApart, batchId);
+  await keepFeedAccount(repo, feedId, { accountId, account, stmt, iban, keptApart, batchId });
   if (apart?.bankAccountId) await rememberChoice(run, feedId, apart.bankAccountId, 'apart');
 
   const txCount = await importEntries(run, { feedId, accountId, iban, forkFeedId }, stmt.entries, batchId);

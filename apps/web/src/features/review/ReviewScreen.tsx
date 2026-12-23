@@ -2261,29 +2261,28 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
       // released or orphaned lets its peer leg go first, else a stale peer keeps collapsing the pair in the list
       const { releasePeer, pairNew } = pairReleasePlan(tx, draft, pickedPeer, releaseStored);
       const bulkPeers = bulkCounterPeers({ picked: !!pickedPeer, walletFeed, counterAcct, rows: allTxs, bulk, cardPeerId: autoPeerId });
+      // the card, its similar rows and every pairing stand or fall together: a failed write leaves them as they were
+      const writeSet = async (set: Repo): Promise<void> => {
+        if (releasePeer) await releasePeerLeg(set.store, set, spaceId, tx, allTxs);
+        await writeConfirmation({
+          tx,
+          draft,
+          recurringId,
+          eventId,
+          note,
+          bulk: pickedPeer ? [] : bulk,
+          set,
+          pairPeerId: pickedPeer?.txId ?? autoPeerId,
+          releasePeer: releasePeer && !pickedPeer,
+          bulkPeers,
+        });
+        await pairReviewPicks({ store: set.store, repo: set, spaceId }, tx, pairNew ?? autoPeerId, partPeers);
+        await pairBulkPeers({ store: set.store, repo: set, spaceId }, bulk, bulkPeers, allTxs);
+        await reimbs.writeStaged(set);
+      };
       // the confirm's writes are one burst, so the screens refresh once when all has landed (Confirm took 3–4 s)
       const landed = await repo.batch(async () => {
-        // the card, its similar rows and every pairing stand or fall together: a failed write leaves them as they were
-        const written = await confirmFailure.run(() =>
-          repo.atomic(async (set) => {
-            if (releasePeer) await releasePeerLeg(set.store, set, spaceId, tx, allTxs);
-            await writeConfirmation({
-              tx,
-              draft,
-              recurringId,
-              eventId,
-              note,
-              bulk: pickedPeer ? [] : bulk,
-              set,
-              pairPeerId: pickedPeer?.txId ?? autoPeerId,
-              releasePeer: releasePeer && !pickedPeer,
-              bulkPeers,
-            });
-            await pairReviewPicks({ store: set.store, repo: set, spaceId }, tx, pairNew ?? autoPeerId, partPeers);
-            await pairBulkPeers({ store: set.store, repo: set, spaceId }, bulk, bulkPeers, allTxs);
-            await reimbs.writeStaged(set);
-          }),
-        );
+        const written = await confirmFailure.run(() => repo.atomic(writeSet));
         if (!written) return false;
         await settleReceipt();
         return true;

@@ -74,7 +74,7 @@ function useDetails(oldId: string | undefined, merges: readonly UnfinishedMerge[
       const spaces: string[] = [];
       for (const merge of mine) spaces.push((await store.get('space', merge.spaceId))?.name ?? '');
       const first = Math.min(...mine.map((merge) => merge.firstTryAt ?? Date.now()));
-      const lasting = mine.find((merge) => merge.why === 'refused');
+      const lasting = mine.some((merge) => merge.why === 'refused');
       return { oldName, stayName, spaces: spaces.join(', '), why: lasting ? 'refused' : 'tooLong', days: Math.max(1, Math.round((Date.now() - first) / DAY_MS)) };
     },
     [oldId, JSON.stringify(mine)],

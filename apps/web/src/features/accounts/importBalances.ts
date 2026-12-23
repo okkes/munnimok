@@ -55,8 +55,8 @@ export async function balanceAfterRollback(
   if (taken?.accountId !== account.id || !sameStated(account, taken.wrote)) return undefined;
   const ofAccount = Object.entries(all).filter(([, entry]) => entry.accountId === account.id);
   const remaining = ofAccount.filter(([id]) => id !== batchId && liveBatches.has(id)).map(([, entry]) => entry);
-  const newest = remaining.sort(newerFirst)[0];
-  if (newest) return newest.wrote;
+  remaining.sort(newerFirst);
+  if (remaining.length > 0) return remaining[0].wrote;
   const first = ofAccount.map(([, entry]) => entry).sort((a, b) => a.at - b.at)[0];
   return first.before ?? { balanceCents: 0 };
 }
