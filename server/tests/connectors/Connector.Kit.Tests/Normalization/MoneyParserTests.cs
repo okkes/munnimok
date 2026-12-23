@@ -11,6 +11,22 @@ public sealed class MoneyParserTests
 {
     private static decimal Dec(string raw) => decimal.Parse(raw, CultureInfo.InvariantCulture);
 
+    // a number no purchase or balance can be is a changed payload: thrown as anything else, the job retries it for ever
+    [Theory]
+    [InlineData("99999999999999999999")]
+    [InlineData("79228162514264337593543950335")]
+    public void An_amount_too_large_to_be_one_is_a_changed_payload_and_its_digits_stay_out_of_the_error(string raw)
+    {
+        var text = Assert.Throws<ConnectorException>(
+            () => MoneyParser.ToMinor(raw, MoneyUnit.MajorString, "total", MoneyFormat.Machine));
+        var number = Assert.Throws<ConnectorException>(() => MoneyParser.ToMinor(Dec(raw), MoneyUnit.MajorDecimal, "EUR", "total"));
+        var minor = Assert.Throws<ConnectorException>(() => MoneyParser.ToMinor(Dec(raw), MoneyUnit.Minor));
+
+        Assert.All(new[] { text, number, minor }, error => Assert.Equal(ErrorCode.ProviderChanged, error.Code));
+        Assert.All(new[] { text, number, minor }, error => Assert.DoesNotContain(raw, error.Detail, StringComparison.Ordinal));
+        Assert.Contains("total", number.Detail, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("1234", 1234L)]
     [InlineData("0", 0L)]

@@ -45,10 +45,6 @@ internal static partial class AmazonMoney
         {
             return null;
         }
-        catch (OverflowException)
-        {
-            return null;
-        }
     }
 
     // tells a price that is there and unreadable from a header or a spacer, which holds no amount at all
@@ -81,10 +77,6 @@ internal static partial class AmazonMoney
             return Row(raw, unit, currency, field, options);
         }
         catch (ConnectorException error) when (error.Code == ErrorCode.ProviderChanged)
-        {
-            return (string.Empty, null);
-        }
-        catch (OverflowException)
         {
             return (string.Empty, null);
         }

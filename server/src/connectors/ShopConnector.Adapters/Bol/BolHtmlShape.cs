@@ -201,10 +201,6 @@ internal sealed class BolHtmlShape : IBolOrdersShape
         {
             return null;
         }
-        catch (OverflowException)
-        {
-            return null;
-        }
     }
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

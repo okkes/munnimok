@@ -108,13 +108,24 @@ public static class MoneyParser
 {
     private static readonly string[] DecimalWords = ["zero", "one", "two", "three", "four"];
 
-    // no currency named is a two-decimal one: every source read today states EUR-like amounts
-    public static long ToMinor(decimal raw, MoneyUnit unit, string? currency = null) => unit switch
+    // no currency named is a two-decimal one: every source read today states EUR-like amounts.
+    // A number too large to be an amount is the payload's fault: as an overflow the job would retry it for ever
+    public static long ToMinor(decimal raw, MoneyUnit unit, string? currency = null, string field = "amount")
     {
-        MoneyUnit.Minor => checked((long)decimal.Truncate(raw)),
-        MoneyUnit.MajorDecimal or MoneyUnit.MajorString => CurrencyMinorUnits.ToMinor(raw, currency),
-        _ => throw new ArgumentOutOfRangeException(nameof(unit), unit, null),
-    };
+        try
+        {
+            return unit switch
+            {
+                MoneyUnit.Minor => checked((long)decimal.Truncate(raw)),
+                MoneyUnit.MajorDecimal or MoneyUnit.MajorString => CurrencyMinorUnits.ToMinor(raw, currency),
+                _ => throw new ArgumentOutOfRangeException(nameof(unit), unit, null),
+            };
+        }
+        catch (OverflowException)
+        {
+            throw ConnectorException.ProviderChanged($"{field}: a money value under {unit} is too large to be an amount");
+        }
+    }
 
     // a stated format is read by its own rules only; with none, a lone separator followed by exactly three digits is refused,
     // never guessed. A third decimal is refused unless the caller reads a price per kilo or litre (allowSubCent)
@@ -165,14 +176,27 @@ public static class MoneyParser
                 $"{field}: cannot parse a money value of {raw.Length} character(s) under {unit}");
         }
 
-        var factor = CurrencyMinorUnits.Factor(currency);
-        if (unit != MoneyUnit.Minor && !allowSubCent && decimal.Truncate(parsed * factor) != parsed * factor)
+        if (unit != MoneyUnit.Minor && !allowSubCent && HasSubCent(parsed, currency))
         {
             throw ConnectorException.ProviderChanged(
                 $"{field}: a money value of {raw.Length} character(s) under {unit} has more than {DecimalWords[CurrencyMinorUnits.Of(currency)]} decimals");
         }
 
-        return ToMinor(parsed, unit, currency);
+        return ToMinor(parsed, unit, currency, field);
+    }
+
+    // a number past what a decimal holds once scaled has no cents to judge: the size check that follows refuses it
+    private static bool HasSubCent(decimal parsed, string? currency)
+    {
+        try
+        {
+            var scaled = parsed * CurrencyMinorUnits.Factor(currency);
+            return decimal.Truncate(scaled) != scaled;
+        }
+        catch (OverflowException)
+        {
+            return false;
+        }
     }
 
     // both marks: the last one is the decimal point. One mark once: the decimal point, unless exactly three digits follow,

@@ -226,10 +226,6 @@ internal static partial class CoolblueHtmlOrders
         {
             return null;
         }
-        catch (OverflowException)
-        {
-            return null;
-        }
     }
 
     /// An h3 wrapping a link: the tag is semantic and the href real; the /product/ link tells an ordered product from other
@@ -311,10 +307,6 @@ internal static partial class CoolblueHtmlOrders
             return new Money(MoneyParser.ToMinor(text, unit, "line total", MoneyFormat.DecimalComma, currency: currency), currency);
         }
         catch (ConnectorException error) when (error.Code == ErrorCode.ProviderChanged)
-        {
-            return null;
-        }
-        catch (OverflowException)
         {
             return null;
         }

@@ -8,25 +8,11 @@ namespace ShopConnector.Adapters.Support;
 /// corrupts money silently. The declared unit governs and Reconciliation checks the result.
 internal static class MoneyReader
 {
-    // an amount a decimal holds but minor units in a long do not is a changed payload: as an overflow it would leave the job
-    // as an internal error to retry, and IfReadable could not leave the figure out
-    public static Money Read(JsonElement element, MoneyUnit unit, MoneyFormat format, string currency, string field)
-    {
-        try
-        {
-            return ReadChecked(element, unit, format, currency, field);
-        }
-        catch (OverflowException)
-        {
-            throw ConnectorException.ProviderChanged($"{field}: an amount too large for minor units");
-        }
-    }
-
     // a JSON number has one reading; an amount sent as text is read by the format its adapter states, as a page's would be
-    private static Money ReadChecked(JsonElement element, MoneyUnit unit, MoneyFormat format, string currency, string field) => element.ValueKind switch
+    public static Money Read(JsonElement element, MoneyUnit unit, MoneyFormat format, string currency, string field) => element.ValueKind switch
     {
         JsonValueKind.Number => element.Decimal() is { } number
-            ? new Money(MoneyParser.ToMinor(number, unit, currency), currency)
+            ? new Money(MoneyParser.ToMinor(number, unit, currency, field), currency)
             : throw ConnectorException.ProviderChanged($"{field}: a number no amount can hold"),
         JsonValueKind.String => new Money(MoneyParser.ToMinor(element.GetString(), unit, field, format, currency: currency), currency),
         _ => throw ConnectorException.ProviderChanged($"{field}: expected a money value, got {element.ValueKind}"),

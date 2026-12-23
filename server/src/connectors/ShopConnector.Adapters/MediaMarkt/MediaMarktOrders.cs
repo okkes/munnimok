@@ -295,7 +295,7 @@ internal static class MediaMarktOrders
         {
             return MoneyParser.ToMinor(value, Unit, currency);
         }
-        catch (OverflowException)
+        catch (ConnectorException error) when (error.Code == ErrorCode.ProviderChanged)
         {
             return null;
         }
