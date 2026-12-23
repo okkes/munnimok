@@ -8,6 +8,7 @@ import {
   creditPartGivenCents,
   currencyIndex,
   creditRemainingCents,
+  givenByCredit,
   givenCents,
   hasUnsettledReimbursement,
   largestOpenPartId,
@@ -532,5 +533,19 @@ describe('a link with an amount on each side, each in its own payment\'s currenc
     ]);
     expect(carriedLinks(links, 9_000)).toEqual(links);
     expect(carriedLinks([{ txId: 'b', amountCents: 3_000, creditCents: 2, creditCurrency: 'KWD' }], 1)).toEqual([]);
+  });
+
+  it('what every credit of a list gave reads in the credit\'s own currency, and a link to confirm gives nothing', () => {
+    const rows = [
+      { id: 'e1', currency: 'EUR', reimbursements: [{ txId: 'usd', amountCents: 1_000, creditCents: 1_100, creditCurrency: 'USD' }, { txId: 'eur', amountCents: 300 }] },
+      { id: 'e2', currency: 'EUR', reimbursements: [{ txId: 'usd', amountCents: 2_000 }, { txId: 'eur', amountCents: 200 }, { txId: 'gone', amountCents: 70 }] },
+      { id: 'usd', currency: 'USD' },
+      { id: 'eur', currency: 'EUR' },
+    ];
+    expect([...givenByCredit(rows)]).toEqual([
+      ['usd', 1_100],
+      ['eur', 500],
+      ['gone', 70],
+    ]);
   });
 });

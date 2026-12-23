@@ -12,7 +12,7 @@ import { EMPTY_FILTERS, FilterSheet, countActive } from './FilterSheet';
 import type { SheetFilters } from './FilterSheet';
 import { useLang } from '@/i18n';
 import { filterTxs, matchingPartIndexes } from '@/domain/txFilter';
-import { currencyIndex, hasUnsettledReimbursement, linkCreditCents, partNetCents } from '@/domain/reimbursement';
+import { givenByCredit as givenByCreditOf, hasUnsettledReimbursement, partNetCents } from '@/domain/reimbursement';
 import { kindOf } from '@/domain/txKind';
 import { HelpButton } from '@/features/help/HelpButton';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -311,17 +311,7 @@ export function TransactionsScreen() {
   const canEdit = useCanEdit(); // #505
   const accountNames = useMemo(() => new Map((accounts ?? []).map((a) => [a.id, a.name])), [accounts]);
   // credits net out what they refunded, each link's credit side in the credit's currency: one pass for the whole list
-  const givenByCredit = useMemo(() => {
-    const map = new Map<string, number>();
-    const currencyOf = currencyIndex(allTxs ?? []);
-    for (const item of allTxs ?? []) {
-      for (const link of item.reimbursements ?? []) {
-        const cents = linkCreditCents(link, { expenseCurrency: item.currency, creditCurrency: currencyOf(link.txId) }) ?? 0;
-        map.set(link.txId, (map.get(link.txId) ?? 0) + cents);
-      }
-    }
-    return map;
-  }, [allTxs]);
+  const givenByCredit = useMemo(() => givenByCreditOf(allTxs ?? []), [allTxs]);
   // when embedded as a master pane (§4.2) the open detail's row lights up
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const openTxId = /^\/transactions\/([^/]+)$/.exec(pathname)?.[1];

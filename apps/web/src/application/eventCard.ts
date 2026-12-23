@@ -11,7 +11,7 @@ import { isPictureData, maskedCard } from '@/domain/eventCard';
 import type { CardCategory, CardPart, CardReceipt, CardReceiptItem, CardReimbursement, EventTxCard } from '@/domain/eventCard';
 import type { CardPicture, Unit } from '@/domain/eventClaims';
 import { eventFileId } from '@/domain/eventIds';
-import { creditRemainingCents, givenCents, partNetCents, remainingCents, totalReimbursedCents } from '@/domain/reimbursement';
+import { creditRemainingCents, currencyIndex, givenCents, linkCreditCents, linkExpenseCents, openCentsOf, partNetCents, reimbursedCentsOf } from '@/domain/reimbursement';
 import { partyName } from '@/features/connectors/logos';
 import { CATALOG_BASELINE } from '@/generated/catalogBaseline';
 import { cleanBankText, humanizeBankKeys } from '@/lib/text';
@@ -98,8 +98,9 @@ function partsOf(source: CardSource, tx: SpaceTx, unit: Unit, eventId: string): 
 class Lines {
   readonly byTx = new Map<string, { other: SpaceTx; cents: number }>();
   constructor(private readonly stamps: Stamps) {}
-  add(other: SpaceTx | undefined, cents: number): void {
-    if (!other) return;
+  /** a link whose amounts are still to confirm (null) is no line: the card states no figure nobody gave */
+  add(other: SpaceTx | undefined, cents: number | null): void {
+    if (!other || cents === null) return;
     this.stamps.add(other);
     this.byTx.set(other.id, { other, cents: (this.byTx.get(other.id)?.cents ?? 0) + cents });
   }
@@ -108,14 +109,23 @@ class Lines {
 /** an expense: the payments that paid it (or this part of it) back */
 function paidBack(source: CardSource, tx: SpaceTx, part: TxSplit | undefined, lines: Lines): boolean {
   const byId = new Map(source.txs.map((row) => [row.id, row]));
-  for (const link of tx.reimbursements ?? []) if (!part || link.partId === part.id) lines.add(byId.get(link.txId), link.amountCents);
-  return totalReimbursedCents(tx) > 0 && remainingCents(tx) === 0;
+  for (const link of tx.reimbursements ?? []) {
+    if (part && link.partId !== part.id) continue;
+    const credit = byId.get(link.txId);
+    lines.add(credit, linkExpenseCents(link, { expenseCurrency: tx.currency, creditCurrency: link.creditCurrency ?? credit?.currency }));
+  }
+  const currencyOf = currencyIndex(source.txs);
+  return reimbursedCentsOf(tx, currencyOf) > 0 && openCentsOf(tx, currencyOf) === 0;
 }
 
 /** money that came in: the expenses it (or this part of it) paid back */
 function payingBack(source: CardSource, tx: SpaceTx, part: TxSplit | undefined, lines: Lines): boolean {
   for (const expense of source.txs) {
-    for (const link of expense.reimbursements ?? []) if (link.txId === tx.id && (!part || link.creditPartId === part.id)) lines.add(expense, -link.amountCents);
+    for (const link of expense.reimbursements ?? []) {
+      if (link.txId !== tx.id || (part && link.creditPartId !== part.id)) continue;
+      const gave = linkCreditCents(link, { expenseCurrency: expense.currency, creditCurrency: tx.currency });
+      lines.add(expense, gave === null ? null : -gave);
+    }
   }
   const given = givenCents(source.txs, tx.id);
   return given > 0 && creditRemainingCents(tx, given) === 0;

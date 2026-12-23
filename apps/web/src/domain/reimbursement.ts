@@ -182,6 +182,18 @@ export function givenCents(allTxs: readonly LinkRow[], creditId: string): number
   return creditSideSum(allTxs, creditId, () => true);
 }
 
+/** what every credit of a list gave, each in its own currency: one pass where a list nets all its credits */
+export function givenByCredit(rows: readonly Pick<TransactionRow, 'id' | 'currency' | 'reimbursements'>[]): Map<string, number> {
+  const given = new Map<string, number>();
+  const currencyOf = currencyIndex(rows);
+  for (const row of rows) {
+    for (const link of row.reimbursements ?? []) {
+      given.set(link.txId, (given.get(link.txId) ?? 0) + (linkCreditCents(link, endsOf(row, link, currencyOf)) ?? 0));
+    }
+  }
+  return given;
+}
+
 /** #197: only links naming the part explicitly; whole-credit links never count here */
 export function creditPartGivenCents(allTxs: readonly LinkRow[], creditId: string, creditPartId: string): number {
   return creditSideSum(allTxs, creditId, (link) => link.creditPartId === creditPartId);

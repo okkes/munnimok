@@ -111,6 +111,28 @@ describe('the card: what the other spaces of a shared event read of a payment', 
     });
   });
 
+  it('#804: money paid back in another currency reads on each payment in that payment’s own currency, and a link to confirm is left out', async () => {
+    const d = await device();
+    tick();
+    await d.repo.upsert('transaction', FEED, 'tx-dollars', { accountId: 'acct-joint', date: '2026-07-04', amountCents: 1_100, currency: 'USD', merchant: 'Sam in dollars', needsReview: 0 });
+    await d.repo.upsert('transaction', FEED, 'tx-older', { accountId: 'acct-joint', date: '2026-07-05', amountCents: 500, currency: 'USD', merchant: 'Older dollars', needsReview: 0 });
+    tick();
+    await writeTxTransform(d.repo, view(HOME), {
+      catId: 'cat-picnic',
+      eventId: E,
+      needsReview: 0,
+      reimbursements: [
+        { txId: 'tx-dollars', amountCents: 1_000, creditCents: 1_100, creditCurrency: 'USD' },
+        { txId: 'tx-older', amountCents: 500 },
+      ],
+    });
+    await writeTxTransform(d.repo, { id: 'tx-dollars', spaceId: HOME, feedSpaceId: FEED, needsReview: 0, amountCents: 1_100 }, { eventId: E, needsReview: 0 });
+    await followEvents(d.store, d.repo.upkeep());
+    expect((await claim(d))?.card?.reimbursements).toEqual([{ label: 'Sam in dollars', cents: 1_000, date: '2026-07-04' }]);
+    const dollars = await claim(d, eventTxId(E, 'tx-dollars', '1100#0', HOME));
+    expect(dollars?.card?.reimbursements).toEqual([expect.objectContaining({ cents: -1_100, date: '2026-07-01' })]);
+  });
+
   it('carries no account number and no id of a row of the space, only the ids of its own pictures', async () => {
     const d = await device();
     await fileTheBoat(d);

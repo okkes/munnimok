@@ -26,7 +26,7 @@ import { EventFormSheet, eventPicture, eventPictureStyle } from './EventsScreen'
 import { EventSpacesBlock } from './EventShareSheet';
 import { SplitEventSummary } from '@/features/splits/SplitEventSummary';
 import { REIMBURSED_ID } from '@/domain/categories';
-import { partNetCents } from '@/domain/reimbursement';
+import { givenByCredit as givenByCreditOf, partNetCents } from '@/domain/reimbursement';
 import type { EventTxRow, TransactionRow, TxSplit } from '@/db/types';
 
 /** the breakdown's and the filter's key for another space's payments */
@@ -199,13 +199,7 @@ export function EventDetailScreen() {
   const money = (cents: number) => fmt(cents, currency);
 
   // #493: a credit nets out what it paid back, struck through like the expense it settled
-  const givenByCredit = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const item of txs ?? []) {
-      for (const link of item.reimbursements ?? []) map.set(link.txId, (map.get(link.txId) ?? 0) + link.amountCents);
-    }
-    return map;
-  }, [txs]);
+  const givenByCredit = useMemo(() => givenByCreditOf(txs ?? []), [txs]);
 
   const view = useMemo(() => {
     if (!event || !txs) return undefined;
