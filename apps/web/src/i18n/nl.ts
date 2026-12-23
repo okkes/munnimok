@@ -1163,6 +1163,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'common.or': 'of',
   'common.month': 'Maand',
   'common.year': 'Jaar',
+  'common.notSaved': 'Niet opgeslagen: er is niets veranderd. Probeer het opnieuw.',
   'settings.currency': 'Valuta',
   'settings.currencySub': 'Bepaalt hoe bedragen worden weergegeven',
   'settings.changeLanguage': 'Taal',

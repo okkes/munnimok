@@ -19,6 +19,7 @@ import { cycleKeyOf, recurringAmountMatches } from '@/domain/recurring';
 import { Button } from '@/ui/Button';
 import { Sheet } from '@/ui/Sheet';
 import { TxRow } from '@/ui/TxRow';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 
 // #257: accepting a detected cost lists its candidate payments (the reconciler's rules) with the reconciler's picks
 // pre-checked; the user prunes before anything is written
@@ -30,6 +31,7 @@ export function RecurringMatchSheet({ recId, onClose }: Readonly<{ recId: string
   const rec = useQuery(store, async () => (recId ? store.get('recurring', recId) : undefined), [recId]);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const linkFailure = useWriteFailure('recurring-match');
   // #274: per-row counter-match queue for a bank-fed counterparty, run after the links land
   const [counterQueue, setCounterQueue] = useState<SpaceTx[] | null>(null);
   const counterAcct = accounts?.find((a) => a.id === rec?.linkedAccountId);
@@ -81,12 +83,14 @@ export function RecurringMatchSheet({ recId, onClose }: Readonly<{ recId: string
     setBusy(true);
     try {
       const chosen = candidates.filter((tx) => picked.has(tx.id));
+      const linked: SpaceTx[] = [];
       // the picked payments go under the cost together: a write that fails leaves none of them moved
-      const linked = await repo.atomic(async (set) => {
-        const done: SpaceTx[] = [];
-        for (const tx of chosen) if (await writeRecurringLink(set, tx, recId)) done.push(tx);
-        return done;
-      });
+      const landed = await linkFailure.run(() =>
+        repo.atomic(async (set) => {
+          for (const tx of chosen) if (await writeRecurringLink(set, tx, recId)) linked.push(tx);
+        }),
+      );
+      if (!landed) return;
       for (const tx of linked) void logActivity(store, repo, spaceId, 'txLink', txTitle(tx));
       // #274: a bank-fed counterparty can't mint its legs: each linked row picks its own counter tx
       // manual counters mint inside the link
@@ -95,8 +99,6 @@ export function RecurringMatchSheet({ recId, onClose }: Readonly<{ recId: string
         return;
       }
       onClose();
-    } catch (err) {
-      reportError('recurring-match', err);
     } finally {
       setBusy(false);
     }
@@ -145,6 +147,7 @@ export function RecurringMatchSheet({ recId, onClose }: Readonly<{ recId: string
           </label>
         ))}
       </div>
+      <WriteFailedNote show={linkFailure.failed} testId="recmatch-failed" className="mt-3" />
       {candidates.length > 0 && (
         <Button className="mt-3 w-full" data-testid="recmatch-apply" disabled={busy || picked.size === 0} onClick={() => void apply()}>
           {t('recurring.matchApply', { n: picked.size })}

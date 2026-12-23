@@ -1161,6 +1161,7 @@ export const en = {
   'common.or': 'or',
   'common.month': 'Month',
   'common.year': 'Year',
+  'common.notSaved': 'Not saved: nothing was changed. Try again.',
   'settings.currency': 'Currency',
   'settings.currencySub': 'Affects how amounts are displayed',
   'settings.changeLanguage': 'Language',

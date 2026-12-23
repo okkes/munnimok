@@ -1163,6 +1163,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'common.or': 'veya',
   'common.month': 'Ay',
   'common.year': 'Yıl',
+  'common.notSaved': 'Kaydedilmedi: hiçbir şey değişmedi. Tekrar dene.',
   'settings.currency': 'Para birimi',
   'settings.currencySub': 'Tutarların nasıl görüntüleneceğini belirler',
   'settings.changeLanguage': 'Dil',

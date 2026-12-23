@@ -495,6 +495,11 @@ describe('RecurringScreen (demo identity)', () => {
     }
     expect(await db.transactions.filter((t) => !!t.recurringId).count()).toBe(0);
     expect(await db.transactions.filter((t) => t.id.startsWith('nfx_') && t.needsReview === 1).count()).toBe(4);
+    // said where the person tapped; a second try puts all four under the cost and the line goes
+    expect((await screen.findByTestId('recmatch-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    fireEvent.click(screen.getByTestId('recmatch-apply'));
+    await waitFor(async () => expect(await db.transactions.filter((t) => !!t.recurringId).count()).toBe(4), { timeout: 5000 });
+    expect(screen.queryByTestId('recmatch-failed')).toBeNull();
     db.close();
   }, 20_000);
 
