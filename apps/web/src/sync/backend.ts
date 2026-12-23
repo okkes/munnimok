@@ -85,7 +85,7 @@ export class ApiSyncBackend implements SyncBackend {
   private async failed(res: Response): Promise<SyncHttpError> {
     await noticeDeviceRevoked(res);
     await noticeClientOutdated(res);
-    return new SyncHttpError(res.status, retryAfterMs(res.headers.get('Retry-After')), await deniedReason(res));
+    return new SyncHttpError(res.status, retryAfterMs(res.headers.get('Retry-After')), await deniedReason(res), await limitOf(res));
   }
 
   async push(spaceId: string, clientId: string, ops: Op[]): Promise<PushResult> {
@@ -178,11 +178,27 @@ export const SPACE_DELETED = 'space-deleted';
 /** the 409 of a push into an event's scope whose link names a space the server has not seen yet: nothing was kept */
 export const SPACE_UNBORN = 'space-unborn';
 
+/**
+ * A limit of the server, the same shape for every one (server/src/Munni.Api/Sync/SyncLimits.cs): a 429 means later (a
+ * day's share is spent, Retry-After says until when), a 413 never as it is (a change too large, a space past the count).
+ */
+export interface SyncLimit {
+  code: string;
+  max: number;
+  used: number;
+}
+
+/** a daily share of the person's: every push waits for the time the server named */
+export const DAILY_PUSH_LIMITS: ReadonlySet<string> = new Set(['push-bytes-per-day', 'push-rows-per-day']);
+/** a new space past the person's count: nothing of the space will be taken, so its whole queue is kept aside at once */
+export const SPACES_TOTAL = 'spaces-total';
+
 export class SyncHttpError extends Error {
   constructor(
     readonly status: number,
     readonly retryAfterMs?: number,
     readonly reason?: string,
+    readonly limit?: SyncLimit,
   ) {
     super(`sync request failed: ${status}`);
   }
@@ -194,6 +210,18 @@ async function deniedReason(res: Response): Promise<string | undefined> {
   try {
     const body = (await res.clone().json()) as { error?: unknown };
     return typeof body.error === 'string' ? body.error : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** the limit a 413 or a 429 names; a proxy's or the rate limiter's answer names none */
+async function limitOf(res: Response): Promise<SyncLimit | undefined> {
+  if (res.status !== 413 && res.status !== 429) return undefined;
+  try {
+    const body = (await res.clone().json()) as { error?: unknown; limit?: unknown; max?: unknown; used?: unknown };
+    if (body.error !== 'limit' || typeof body.limit !== 'string') return undefined;
+    return { code: body.limit, max: Number(body.max) || 0, used: Number(body.used) || 0 };
   } catch {
     return undefined;
   }

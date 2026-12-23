@@ -8,7 +8,7 @@ import { ENTITY_NAMES } from '@/db/types';
 import type { EntityName, OutboxRow } from '@/db/types';
 import type { Repo } from '@/db/repo';
 import type { SyncBackend } from './backend';
-import { SPACE_DELETED, SPACE_UNBORN, SyncHttpError, isLostConnection } from './backend';
+import { DAILY_PUSH_LIMITS, SPACES_TOTAL, SPACE_DELETED, SPACE_UNBORN, SyncHttpError, isLostConnection } from './backend';
 import { cursorKey, drainPull, snapshotKey } from './drain';
 import { evictedKey, pushChunks } from './push';
 import { dropUnstamped, unstampWrites } from './merge';
@@ -18,6 +18,8 @@ import { followFeedAttention } from './feedAttention';
 import { noteUnsavedUndone } from './spaceAccess';
 import type { SpaceAccess } from './spaceAccess';
 import { parkedKey, purgeSpaceData, undoKey } from './purge';
+import { sendable } from './refused';
+import type { ParkedRow } from './refused';
 import { isScopeShaped } from '@/domain/eventIds';
 import { heldScopeIds, scopesLast } from './scopes';
 import { reopenSkippedSpaces, retakeScopesOnce } from './skippedKinds';
@@ -77,6 +79,8 @@ export class SyncEngine {
   private rerun = false;
   /** #569: until when the server asked for quiet (Retry-After); no request leaves before it */
   private pausedUntil = 0;
+  /** a limit of the server that means later: no push leaves until then, for every space ('*') or for one */
+  private readonly pushHolds = new Map<string, { until: number; code: string }>();
   private pauseTimer: ReturnType<typeof setTimeout> | null = null;
   /** the identity is leaving sync: a round now would read its ended memberships as evictions and purge */
   private halted = false;
@@ -389,30 +393,70 @@ export class SyncEngine {
     }, ms);
   }
 
+  /** the longest hold a limit of the server put on pushes and that still lasts; the Sync page names it */
+  pushHold(): { until: number; code: string } | null {
+    let longest: { until: number; code: string } | null = null;
+    for (const [key, hold] of this.pushHolds) {
+      if (hold.until <= this.now()) this.pushHolds.delete(key);
+      else if (!longest || hold.until > longest.until) longest = hold;
+    }
+    return longest;
+  }
+
+  private heldFor(spaceId: string): boolean {
+    this.pushHold();
+    return this.pushHolds.has('*') || this.pushHolds.has(spaceId);
+  }
+
+  // a day's share of the person's holds every space; a new space past the day's count holds only that space
+  private hold(spaceId: string, err: SyncHttpError & { limit: { code: string } }): void {
+    const key = DAILY_PUSH_LIMITS.has(err.limit.code) ? '*' : spaceId;
+    this.pushHolds.set(key, { until: this.now() + (err.retryAfterMs ?? DEFAULT_PAUSE_MS), code: err.limit.code });
+  }
+
   // a 400 means the server REJECTS an op in the chunk, and endless retries wedge the space as "offline" until reinstall
   // bisect to the guilty op(s) and QUARANTINE them in meta (kept: a later server fix can rescue them), so the rest syncs
-  private async pushChunk(spaceId: string, chunk: OutboxRow[]): Promise<void> {
+  // false: the space takes nothing more in this round
+  private async pushChunk(spaceId: string, chunk: OutboxRow[]): Promise<boolean> {
     try {
       await this.backend.push(spaceId, this.clientId, chunk);
       await this.store.outboxDelete(chunk.map((o) => o.opId));
       this.pushed += chunk.length;
+      return true;
     } catch (err) {
       // 413: the request outgrew what the server or a proxy before it takes — the same ops fit in smaller pushes
       if (!(err instanceof SyncHttpError) || (err.status !== 400 && err.status !== 413)) throw err;
+      if (err.limit?.code === SPACES_TOTAL) {
+        await this.parkSpace(spaceId, err.limit.code);
+        return false;
+      }
       if (chunk.length === 1) {
-        const op = chunk[0];
-        const parked = ((await this.store.metaGet(parkedKey(spaceId)))?.value as OutboxRow[] | undefined) ?? [];
-        // no cut-off: a refused change is the person's data, and the Sync page counts and lists every one
-        await this.store.metaPut(parkedKey(spaceId), [...parked, op]);
-        await this.store.outboxDelete([op.opId]);
-        // the kind and the answer are enough to find the server rule: a row's or space's id is the person's
-        reportError('sync', new Error(`server rejected op (${err.status}), parked: entity=${op.entity}`));
-        return;
+        await this.park(spaceId, chunk[0], err);
+        return true;
       }
       const mid = Math.ceil(chunk.length / 2);
-      await this.pushChunk(spaceId, chunk.slice(0, mid));
-      await this.pushChunk(spaceId, chunk.slice(mid));
+      return (await this.pushChunk(spaceId, chunk.slice(0, mid))) && this.pushChunk(spaceId, chunk.slice(mid));
     }
+  }
+
+  private async park(spaceId: string, op: OutboxRow, err: SyncHttpError): Promise<void> {
+    const parked = ((await this.store.metaGet(parkedKey(spaceId)))?.value as ParkedRow[] | undefined) ?? [];
+    // no cut-off: a refused change is the person's data, and the Sync page counts and lists every one
+    await this.store.metaPut(parkedKey(spaceId), [...parked, err.limit ? { ...op, refusedFor: err.limit.code } : op]);
+    await this.store.outboxDelete([op.opId]);
+    // a limit is the server's rule working, and its log says so; anything else may be a rule that is wrong
+    // the kind and the answer are enough to find the server rule: a row's or space's id is the person's
+    if (!err.limit) reportError('sync', new Error(`server rejected op (${err.status}), parked: entity=${op.entity}`));
+  }
+
+  // nothing of a space past the person's count is taken: its whole queue is kept aside at once, not change by change
+  private async parkSpace(spaceId: string, code: string): Promise<void> {
+    const queued = await this.store.outboxBySpace(spaceId);
+    await this.store.transact(['outbox', 'meta'], async (tx) => {
+      const parked = ((await tx.metaGet(parkedKey(spaceId)))?.value as ParkedRow[] | undefined) ?? [];
+      await tx.metaPut(parkedKey(spaceId), [...parked, ...queued.map((op) => ({ ...op, refusedFor: code }))]);
+      await tx.outboxDelete(queued.map((op) => op.opId));
+    });
   }
 
   /** once per app session, parked ops are offered back to the server: a fixed validator accepts them */
@@ -420,16 +464,17 @@ export class SyncEngine {
   private async retryParked(spaceId: string): Promise<void> {
     if (this.parkedRetried.has(spaceId)) return;
     this.parkedRetried.add(spaceId);
-    const parked = ((await this.store.metaGet(parkedKey(spaceId)))?.value as OutboxRow[] | undefined) ?? [];
+    const parked = ((await this.store.metaGet(parkedKey(spaceId)))?.value as ParkedRow[] | undefined) ?? [];
     if (!parked.length) return;
-    const stillParked: OutboxRow[] = [];
+    const stillParked: ParkedRow[] = [];
     for (const [i, op] of parked.entries()) {
       try {
-        await this.backend.push(spaceId, this.clientId, [op]);
+        await this.backend.push(spaceId, this.clientId, [sendable(op)]);
       } catch (err) {
         stillParked.push(op);
         // #306: 403 = the space denies us as a whole (read-only role or lost membership): the rest would fail identically
-        if (err instanceof SyncHttpError && err.status === 403) {
+        // a 429 = later, for the rest as much as for this one
+        if (err instanceof SyncHttpError && (err.status === 403 || err.status === 429)) {
           stillParked.push(...parked.slice(i + 1));
           break;
         }
@@ -453,10 +498,16 @@ export class SyncEngine {
       await this.undoUnsaved(spaceId);
       return { queued: 0, writeDenied: false };
     }
+    // the queue waits for the time the server named; the pull goes on
+    if (this.heldFor(spaceId)) return { queued: 0, writeDenied: false };
     await this.retryParked(spaceId);
     try {
       return { queued: await this.pushOutbox(spaceId, round), writeDenied: false };
     } catch (err) {
+      if (err instanceof SyncHttpError && err.status === 429 && err.limit) {
+        this.hold(spaceId, err as SyncHttpError & { limit: { code: string } });
+        return { queued: 0, writeDenied: false };
+      }
       // a scope's link names a space the server has not seen yet: the queue waits for the round that brings it
       if (err instanceof SyncHttpError && err.status === 409 && err.reason === SPACE_UNBORN) return { queued: 0, writeDenied: false, unborn: true };
       if (!(err instanceof SyncHttpError) || err.status !== 403) throw err;
@@ -502,7 +553,9 @@ export class SyncEngine {
       async (push) => {
         const outbox = await this.store.outboxBySpace(spaceId);
         push.setAttribute('sync.ops', outbox.length);
-        for (const chunk of pushChunks(outbox)) await this.pushChunk(spaceId, chunk);
+        for (const chunk of pushChunks(outbox)) {
+          if (!(await this.pushChunk(spaceId, chunk))) break;
+        }
         return outbox.length;
       },
       undefined,

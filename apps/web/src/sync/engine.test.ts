@@ -66,11 +66,15 @@ class InMemoryServer implements SyncBackend {
   maxOpsPerPush: number | null = null;
   /** every push REQUEST that arrived, denied ones included */
   pushAttempts: string[] = [];
+  /** a limit of the server a push to this space (or to any, '*') runs into */
+  limits = new Map<string, SyncHttpError>();
 
   async push(spaceId: string, _clientId: string, ops: Op[]): Promise<PushResult> {
     this.pushAttempts.push(spaceId);
     this.denied(spaceId);
     if (this.pushStatus !== null) throw new SyncHttpError(this.pushStatus, this.retryAfterMs);
+    const refusal = this.limits.get(spaceId) ?? this.limits.get('*');
+    if (refusal) throw refusal;
     if (this.readerSpaces.has(spaceId)) throw new SyncHttpError(403);
     if (this.rejectedSpaces.has(spaceId)) throw new SyncHttpError(400);
     if (this.maxOpsPerPush !== null && ops.length > this.maxOpsPerPush) throw new SyncHttpError(413);
@@ -1491,6 +1495,96 @@ describe('SyncEngine', () => {
     expect(server.pushCalls).toEqual([3, 2, 3, 2]);
     expect(await a.db.meta.get('parkedOps_s1')).toBeUndefined();
     expect((await server.pull('s1', 0)).ops.filter((op) => op.entity === 'receipt')).toHaveLength(9);
+  });
+
+  it('a day\'s share of the server that is spent holds every push until the time asked, keeps the queue, still pulls and says nothing', async () => {
+    let w = 1_000_000;
+    let now = 0;
+    const a = device('devA', () => ++w, server, () => now);
+    dbs.push(a.db);
+    await a.repo.upsert('space', 's1', 's1', { name: 'Busy', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await a.engine.syncAll();
+    for (const n of [1, 2]) await a.repo.upsert('account', 's1', `acc-${n}`, { name: `Account ${n}` });
+    const queued = await a.db.outbox.count();
+    vi.mocked(reportError).mockClear();
+
+    server.limits.set('*', new SyncHttpError(429, 3_600_000, undefined, { code: 'push-rows-per-day', max: 10, used: 10 }));
+    await a.engine.syncAll();
+    expect(await a.db.outbox.count()).toBe(queued);
+    expect(a.engine.getStatus()).toBe('idle');
+    expect(a.engine.pushHold()).toEqual({ until: 3_600_000, code: 'push-rows-per-day' });
+    expect(reportError).not.toHaveBeenCalled();
+
+    // what others write still arrives, and no push leaves while the hold lasts
+    let wb = 2_000_000;
+    const b = device('devB', () => ++wb, server);
+    dbs.push(b.db);
+    server.limits.clear();
+    await b.engine.syncAll();
+    await b.repo.upsert('account', 's1', 'acc-b', { name: 'From B' });
+    await b.engine.syncAll();
+    const attempts = server.pushAttempts.length;
+    now += 60_000;
+    await a.engine.syncAll();
+    expect(server.pushAttempts).toHaveLength(attempts);
+    expect((await a.db.accounts.toArray()).map((row) => row.name)).toContain('From B');
+
+    now = 3_600_001;
+    await a.engine.syncAll();
+    expect(await a.db.outbox.count()).toBe(0);
+    expect(a.engine.pushHold()).toBeNull();
+  });
+
+  it('a new space past the server\'s count is kept aside whole at once with the reason, and every other space goes on', async () => {
+    let w = 1_000_000;
+    const a = device('devA', () => ++w, server);
+    dbs.push(a.db);
+    await a.repo.upsert('space', 's1', 's1', { name: 'Home', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await a.repo.upsert('space', 's-many', 's-many', { name: 'One more', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    for (const n of [1, 2, 3]) await a.repo.upsert('account', 's-many', `acc-${n}`, { name: `Account ${n}` });
+    const queued = (await a.db.outbox.toArray()).filter((o) => o.spaceId === 's-many').length;
+    server.limits.set('s-many', new SyncHttpError(413, undefined, undefined, { code: 'spaces-total', max: 50, used: 50 }));
+    vi.mocked(reportError).mockClear();
+
+    await a.engine.syncAll();
+    expect(await a.db.outbox.count()).toBe(0);
+    expect(server.pushAttempts.filter((space) => space === 's-many')).toHaveLength(1);
+    const parked = (await a.db.meta.get('parkedOps_s-many'))?.value as { refusedFor?: string }[];
+    expect(parked).toHaveLength(queued);
+    expect(parked.every((op) => op.refusedFor === 'spaces-total')).toBe(true);
+    expect((await server.pull('s1', 0)).ops.length).toBeGreaterThan(0);
+    expect(reportError).not.toHaveBeenCalled();
+    expect(a.engine.getStatus()).toBe('idle');
+
+    // offered again once the person made room: the reason is never sent along
+    server.limits.clear();
+    await a.engine.retryRefused();
+    expect(await a.db.meta.get('parkedOps_s-many')).toEqual(expect.objectContaining({ value: [] }));
+    expect((await server.pull('s-many', 0)).ops.every((op) => !('refusedFor' in op))).toBe(true);
+  });
+
+  it('a change too large for the server is kept aside with the reason, without a report, and the rest goes on', async () => {
+    let w = 1_000_000;
+    const a = device('devA', () => ++w, server);
+    dbs.push(a.db);
+    await a.repo.upsert('space', 's1', 's1', { name: 'Scans', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await a.engine.syncAll();
+    await a.repo.upsert('receiptFile', 's1', 'huge', { ownerId: 'link-huge', dataUrl: 'p'.repeat(100) });
+    await a.repo.upsert('account', 's1', 'acc-1', { name: 'After it' });
+    const tooLarge = new SyncHttpError(413, undefined, undefined, { code: 'change-bytes', max: 16, used: 17 });
+    const push = server.push.bind(server);
+    vi.spyOn(server, 'push').mockImplementation(async (spaceId, clientId, ops) => {
+      if (ops.some((op) => op.entityId === 'huge')) throw tooLarge;
+      return push(spaceId, clientId, ops);
+    });
+    vi.mocked(reportError).mockClear();
+
+    await a.engine.syncAll();
+    const parked = (await a.db.meta.get('parkedOps_s1'))?.value as { entityId: string; refusedFor?: string }[];
+    expect(parked.map((op) => [op.entityId, op.refusedFor])).toEqual([['huge', 'change-bytes']]);
+    expect(await a.db.outbox.count()).toBe(0);
+    expect((await server.pull('s1', 0)).ops.some((op) => op.entityId === 'acc-1')).toBe(true);
+    expect(reportError).not.toHaveBeenCalled();
   });
 
   it('parked (400-rejected) ops are re-offered and catch up once the server accepts them', async () => {
