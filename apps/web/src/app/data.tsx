@@ -269,6 +269,9 @@ async function bootHeals(store: StorageBackend, upkeep: Repo, confirmed: boolean
   // what an ended claim or picture held leaves the device, on any copy: nothing is written, only emptied here
   const { stripGone } = await import('@/application/eventCard');
   await stripGone(store).catch((err: unknown) => reportError('eventStrip', err));
+  // the device's own rate cache takes the per-day shape once; no sync change, so any copy may do it
+  const { moveRatesCache } = await import('@/lib/rates');
+  await moveRatesCache(store).catch((err: unknown) => reportError('ratesMove', err));
 }
 
 async function startFirstSync(
