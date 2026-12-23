@@ -48,8 +48,12 @@ export interface MatchableReceipt {
 }
 
 /** #797: a receipt's total as far as it is known; a photo kept before this kept 0 for "nobody gave an amount yet" */
-export const knownTotal = (receipt: { source: string; totalCents: number | null }): number | null =>
-  receipt.source === 'photo' && receipt.totalCents !== null && receipt.totalCents <= 0 ? null : receipt.totalCents;
+export function knownTotal(receipt: { source: string; totalCents: number | null }): number | null {
+  const cents = receipt.totalCents;
+  // a row that came without the field at all is read as not known too
+  if (typeof cents !== 'number') return null;
+  return receipt.source === 'photo' && cents <= 0 ? null : cents;
+}
 
 export type AccountTailOf = (tx: TxView) => string | undefined;
 
@@ -92,7 +96,7 @@ export interface ReceiptAsk {
 export function receiptAsk(receipt: Pick<MatchableReceipt, 'date' | 'totalCents' | 'currency'>, currency: string | undefined, convert?: ConvertOnDay): ReceiptAsk | null {
   const total = receipt.totalCents;
   // #797: found by its shop and day alone, and attached by hand
-  if (total === null) return null;
+  if (typeof total !== 'number') return null;
   const from = receipt.currency;
   if (!from || !currency || from === currency) return { cents: total, low: total - AMOUNT_SLACK_CENTS, high: total + AMOUNT_SLACK_CENTS, converted: false };
   const cents = convert?.(total, from, currency, receipt.date) ?? null;

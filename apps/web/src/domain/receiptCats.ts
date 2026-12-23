@@ -22,7 +22,7 @@ export interface ReceiptLine {
 type PricedItem = ReceiptItem & { totalCents: number };
 
 /** #797: a line whose price is not known is kept for its name; it neither costs nor takes off anything here */
-const priced = (item: ReceiptItem): item is PricedItem => item.totalCents !== null;
+const priced = (item: ReceiptItem): item is PricedItem => typeof item.totalCents === 'number';
 
 /** a discount the shop states on a line is that line's alone */
 const ownCents = (item: PricedItem): number => Math.max(0, item.totalCents + Math.min(0, item.discountCents ?? 0));
@@ -90,7 +90,7 @@ export interface UnpricedLine {
 }
 
 export const unpricedLines = (items: readonly ReceiptItem[] | undefined): UnpricedLine[] =>
-  (items ?? []).flatMap((item, index) => (item.totalCents === null && item.kind !== 'discount' ? [{ index, name: item.name }] : []));
+  (items ?? []).flatMap((item, index) => (!priced(item) && item.kind !== 'discount' ? [{ index, name: item.name }] : []));
 
 // #712: a receipt in another currency than its payment is carried over in proportion — what its lines leave of the
 // receipt they leave of the payment too, so the parts and the rest add up to the payment to the cent

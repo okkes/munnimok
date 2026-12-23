@@ -284,6 +284,10 @@ describe('#797: a receipt whose total is estimated or not known', () => {
     expect(knownTotal({ source: 'ah', totalCents: null })).toBeNull();
     expect(knownTotal({ source: 'photo', totalCents: 0 })).toBeNull();
     expect(knownTotal({ source: 'photo', totalCents: 450 })).toBe(450);
+    // a row that came without the field at all
+    const bare = { id: 'r-bare', source: 'ah', date: '2026-07-05' } as MatchableReceipt;
+    expect(knownTotal(bare)).toBeNull();
+    expect(receiptAsk(bare, 'EUR')).toBeNull();
   });
 
   it('in another currency with no total its lines carry over by themselves', () => {

@@ -281,6 +281,10 @@ describe('#797: figures a receipt does not state', () => {
 
   it('a line without a price is offered by its name to take a typed amount; a discount of no known size is not; a pick on it stands', () => {
     expect(unpricedLines(LINES)).toEqual([{ index: 1, name: 'Made-up cheese' }]);
+    // a line that came without the field at all is one without its price
+    const bare = [{ name: 'Made-up salt' } as ReceiptItem, { name: 'Made-up oil', totalCents: 500 }];
+    expect(unpricedLines(bare)).toEqual([{ index: 0, name: 'Made-up salt' }]);
+    expect(receiptLines(bare).map((line) => line.index)).toEqual([1]);
     const picks = [{ line: 1, catId: 'groceryCheese', amountCents: 400 }];
     expect(picksStand(picks, LINES, new Map([['groceryCheese', 400]]))).toBe(true);
     expect(picksStand([{ line: 3, catId: 'groceryCheese', amountCents: 400 }], LINES, new Map([['groceryCheese', 400]]))).toBe(false);

@@ -7,7 +7,7 @@ import { fmtCents } from '@/lib/money';
 
 /** the figure as one line of text says it: the amount, "≈ amount" when worked out, the words for one not known */
 export function receiptFigureText(cents: number | null, sure: FigureSure | undefined, currency: string, lang: Lang, t: TFunc): string {
-  if (cents === null) return t('receipt.figure.missing');
+  if (typeof cents !== 'number') return t('receipt.figure.missing');
   const money = fmtCents(cents, currency, lang);
   return sure === 'est' ? `≈ ${money}` : money;
 }
@@ -33,7 +33,7 @@ export function ReceiptFigure({
   className?: string;
 }>) {
   const { t, lang } = useLang();
-  if (cents === null) {
+  if (typeof cents !== 'number') {
     const words = t('receipt.figure.missing');
     return (
       <span className={className} data-testid={testId} data-figure="missing" title={words}>
