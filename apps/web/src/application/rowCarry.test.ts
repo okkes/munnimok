@@ -98,6 +98,14 @@ describe('one carry moves a person’s work onto the row that takes its place, a
     expect(await balance()).toBe(1800);
   });
 
+  it('a link paid back in another currency moves onto a smaller row with both sides cut in proportion', async () => {
+    await feedRow('smaller', '2026-06-11', -2500, 'BAKERY');
+    const fx = { derived: 'creditCents' as const, rate: '1.1', on: '2026-06-12', source: 'ECB' as const };
+    await opinion('old', { reimbursements: [{ txId: 'refund', amountCents: 5000, creditCents: 5500, creditCurrency: 'USD', fx }] });
+    await carryBetween('old', 'smaller');
+    expect((await metaOf('smaller'))?.reimbursements).toEqual([{ txId: 'refund', amountCents: 2500, creditCents: 2750, creditCurrency: 'USD', fx }]);
+  });
+
   it('the review flag stays the new row’s own unless the feature says otherwise', async () => {
     await opinion('old', { catId: 'groceries' }, 0);
     await opinion('new', { catId: 'coffee' }, 0);

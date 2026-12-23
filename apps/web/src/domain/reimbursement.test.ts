@@ -1,17 +1,27 @@
 import { describe, expect, it } from 'vitest';
+import type { TxReimbursement } from '@/db/types';
 import {
+  carriedLinks,
   catsAroundSettled,
-  clampReimbursement,
+  clampLinkSides,
   creditPartGivenCents,
+  currencyIndex,
   creditRemainingCents,
   givenCents,
   hasUnsettledReimbursement,
   largestOpenPartId,
+  linkCreditCents,
+  linkExpenseCents,
+  linksToConfirm,
+  mergedLink,
   netAmountCents,
   netCreditCents,
+  netCentsOf,
+  openCentsOf,
   partNetCents,
   reimbCentsByPart,
   reimbSettleFields,
+  reimbursedCentsOf,
   remainingCents,
   rowNetCents,
   settleContainerParts,
@@ -27,11 +37,11 @@ const expense = (amountCents: number, reimbursements?: { txId: string; amountCen
 
 describe('#197: credit-part links', () => {
   it('withLink keys on (txId, partId, creditPartId) and stores the credit part', () => {
-    const links = withLink(undefined, 'c1', 1000, undefined, 'cp1');
+    const links = withLink(undefined, { txId: 'c1', amountCents: 1000, creditPartId: 'cp1' });
     expect(links).toEqual([{ txId: 'c1', amountCents: 1000, creditPartId: 'cp1' }]);
-    const both = withLink(links, 'c1', 500, undefined, 'cp2');
+    const both = withLink(links, { txId: 'c1', amountCents: 500, creditPartId: 'cp2' });
     expect(both).toHaveLength(2);
-    expect(withLink(both, 'c1', 700, undefined, 'cp1').find((l) => l.creditPartId === 'cp1')?.amountCents).toBe(700);
+    expect(withLink(both, { txId: 'c1', amountCents: 700, creditPartId: 'cp1' }).find((l) => l.creditPartId === 'cp1')?.amountCents).toBe(700);
   });
 
   it('creditPartGivenCents counts only the links naming the part; whole-credit math is unchanged', () => {
@@ -92,28 +102,31 @@ describe('reimbursement math', () => {
     expect(remainingCents(expense(500))).toBe(0);
   });
 
-  it('clamps to the smallest of request, remainder, credit size', () => {
-    expect(clampReimbursement(expense(-1000), 400, 999)).toBe(400);
-    expect(clampReimbursement(expense(-300), 400, 999)).toBe(300);
-    expect(clampReimbursement(expense(-1000), 400, 250)).toBe(250);
-    expect(clampReimbursement(expense(-1000, [{ txId: 'a', amountCents: 900 }]), 400, 400)).toBe(100);
+  it('in one currency a link is held to the smallest of request, what the expense has open and what the credit can give', () => {
+    const same = (requested: number, open: number, giveable: number) =>
+      clampLinkSides({ expenseCents: requested, creditCents: requested }, { expenseCents: open, creditCents: giveable }, true);
+    expect(same(999, 1000, 400)).toEqual({ expenseCents: 400, creditCents: 400 });
+    expect(same(999, 300, 400)).toEqual({ expenseCents: 300, creditCents: 300 });
+    expect(same(250, 1000, 400)).toEqual({ expenseCents: 250, creditCents: 250 });
+    expect(same(400, 100, 400)).toEqual({ expenseCents: 100, creditCents: 100 });
   });
 
   it('refuses impossible links', () => {
-    expect(clampReimbursement(expense(500), 400, 400)).toBe(0);
-    expect(clampReimbursement(expense(-1000), -50, 400)).toBe(0);
-    expect(clampReimbursement(expense(-1000), 400, 0)).toBe(0);
-    expect(clampReimbursement(expense(-1000, [{ txId: 'a', amountCents: 1000 }]), 400, 100)).toBe(0);
+    const none = { expenseCents: 0, creditCents: 0 };
+    expect(clampLinkSides({ expenseCents: 400, creditCents: 400 }, { expenseCents: 1000, creditCents: -50 }, true)).toEqual(none);
+    expect(clampLinkSides({ expenseCents: 0, creditCents: 0 }, { expenseCents: 1000, creditCents: 400 }, true)).toEqual(none);
+    expect(clampLinkSides({ expenseCents: 100, creditCents: 100 }, { expenseCents: 0, creditCents: 400 }, true)).toEqual(none);
+    expect(clampLinkSides({ expenseCents: 100, creditCents: 0 }, { expenseCents: 500, creditCents: 400 }, false)).toEqual(none);
   });
 
   it('withLink adds, replaces, and removes', () => {
-    const one = withLink(undefined, 'a', 300);
+    const one = withLink(undefined, { txId: 'a', amountCents: 300 });
     expect(one).toEqual([{ txId: 'a', amountCents: 300 }]);
-    const replaced = withLink(one, 'a', 200);
+    const replaced = withLink(one, { txId: 'a', amountCents: 200 });
     expect(replaced).toEqual([{ txId: 'a', amountCents: 200 }]);
-    const two = withLink(replaced, 'b', 100);
+    const two = withLink(replaced, { txId: 'b', amountCents: 100 });
     expect(two).toHaveLength(2);
-    expect(withLink(two, 'a', 0)).toEqual([{ txId: 'b', amountCents: 100 }]);
+    expect(withLink(two, { txId: 'a', amountCents: 0 })).toEqual([{ txId: 'b', amountCents: 100 }]);
   });
 });
 
@@ -342,6 +355,7 @@ describe('#228: reimbursement stays ON the split (user ss)', () => {
       ],
       'partId',
       splits,
+      (link) => link.amountCents,
     );
     expect(map.get('p1')).toBe(500);
     expect(map.get('p2')).toBe(800);
@@ -381,5 +395,133 @@ describe('#228: reimbursement stays ON the split (user ss)', () => {
     );
     expect(special.cats).toBeNull();
     expect(special.catId).toBe('savingDeposit');
+  });
+});
+
+describe('a link with an amount on each side, each in its own payment\'s currency', () => {
+  const row = (id: string, amountCents: number, currency: string, reimbursements?: TxReimbursement[]) => ({ id, amountCents, currency, reimbursements });
+  const estimate = { derived: 'creditCents' as const, rate: '1.08', on: '2026-11-02', source: 'ECB' as const };
+
+  it('a link between payments of one currency reads its one amount on both sides', () => {
+    const link = { txId: 'c', amountCents: 2_000 };
+    expect(linkExpenseCents(link, { expenseCurrency: 'EUR', creditCurrency: 'EUR' })).toBe(2_000);
+    expect(linkCreditCents(link, { expenseCurrency: 'EUR', creditCurrency: 'EUR' })).toBe(2_000);
+  });
+
+  it('a link between two currencies reads each side as stored, whatever rate it was suggested at', () => {
+    const link = { txId: 'c', amountCents: 2_000, creditCents: 2_160, creditCurrency: 'USD', fx: estimate };
+    const ends = { expenseCurrency: 'EUR', creditCurrency: 'USD' };
+    expect(linkExpenseCents(link, ends)).toBe(2_000);
+    expect(linkCreditCents(link, ends)).toBe(2_160);
+    expect(linkCreditCents({ ...link, fx: { ...estimate, rate: '1.50' } }, ends)).toBe(2_160);
+  });
+
+  it('an older link between two currencies has amounts to confirm on both sides and is never rewritten', () => {
+    const link = Object.freeze({ txId: 'c', amountCents: 2_000 });
+    const ends = { expenseCurrency: 'EUR', creditCurrency: 'USD' };
+    expect(linkExpenseCents(link, ends)).toBeNull();
+    expect(linkCreditCents(link, ends)).toBeNull();
+    const expense = row('e', -5_000, 'EUR', [link]);
+    const currencyOf = currencyIndex([expense, row('c', 2_500, 'USD')]);
+    expect(reimbursedCentsOf(expense, currencyOf)).toBe(0);
+    expect(openCentsOf(expense, currencyOf)).toBe(5_000);
+    expect(netCentsOf(expense, currencyOf)).toBe(-5_000);
+    expect(linksToConfirm(expense, currencyOf)).toEqual([link]);
+    expect(givenCents([expense, row('c', 2_500, 'USD')], 'c')).toBe(0);
+    expect(expense.reimbursements).toEqual([{ txId: 'c', amountCents: 2_000 }]);
+  });
+
+  it('a link whose credit is out of sight counts as it stands', () => {
+    const expense = row('e', -5_000, 'EUR', [{ txId: 'gone', amountCents: 1_000 }]);
+    expect(reimbursedCentsOf(expense, currencyIndex([expense]))).toBe(1_000);
+    expect(linksToConfirm(expense, currencyIndex([expense]))).toEqual([]);
+  });
+
+  it('across accounts and currencies, one euro expense paid back by a euro and a dollar credit', () => {
+    const expense = row('e', -10_000, 'EUR', [
+      { txId: 'eur', amountCents: 3_000 },
+      { txId: 'usd', amountCents: 5_000, creditCents: 5_400, creditCurrency: 'USD' },
+    ]);
+    const rows = [expense, row('eur', 3_000, 'EUR'), row('usd', 9_000, 'USD')];
+    const currencyOf = currencyIndex(rows);
+    expect(reimbursedCentsOf(expense, currencyOf)).toBe(8_000);
+    expect(openCentsOf(expense, currencyOf)).toBe(2_000);
+    expect(netCentsOf(expense, currencyOf)).toBe(-2_000);
+    expect(givenCents(rows, 'eur')).toBe(3_000);
+    expect(givenCents(rows, 'usd')).toBe(5_400);
+  });
+
+  it('one dollar credit paying two euro expenses gives the sum of its own sides, in dollars', () => {
+    const rows = [
+      row('e1', -2_000, 'EUR', [{ txId: 'usd', amountCents: 2_000, creditCents: 2_150, creditCurrency: 'USD' }]),
+      row('e2', -1_000, 'EUR', [{ txId: 'usd', amountCents: 600, creditCents: 650, creditCurrency: 'USD', creditPartId: 'p1' }]),
+      row('usd', 4_000, 'USD'),
+    ];
+    expect(givenCents(rows, 'usd')).toBe(2_800);
+    expect(creditPartGivenCents(rows, 'usd', 'p1')).toBe(650);
+    const byPart = reimbCentsByPart(
+      rows.flatMap((r) => r.reimbursements ?? []),
+      'creditPartId',
+      [{ id: 'p1', catId: 'incomeOther', amountCents: 1_000 }, { id: 'p2', catId: 'incomeOther', amountCents: 3_000 }],
+      (link) => linkCreditCents(link, { expenseCurrency: 'EUR', creditCurrency: 'USD' }) ?? 0,
+    );
+    expect(byPart.get('p1')).toBe(650);
+    expect(byPart.get('p2')).toBe(2_150);
+  });
+
+  it('a yen expense and a dinar credit keep their own minor units', () => {
+    const expense = row('jpy', -12_345, 'JPY', [{ txId: 'kwd', amountCents: 12_000, creditCents: 24_675, creditCurrency: 'KWD' }]);
+    const rows = [expense, row('kwd', 30_000, 'KWD')];
+    expect(openCentsOf(expense, currencyIndex(rows))).toBe(345);
+    expect(givenCents(rows, 'kwd')).toBe(24_675);
+  });
+
+  it('across currencies each side is held to its own payment, and a side cut back takes the other with it', () => {
+    expect(clampLinkSides({ expenseCents: 6_000, creditCents: 6_600 }, { expenseCents: 5_000, creditCents: 9_000 }, false)).toEqual({
+      expenseCents: 5_000,
+      creditCents: 5_500,
+    });
+    expect(clampLinkSides({ expenseCents: 6_000, creditCents: 6_600 }, { expenseCents: 9_000, creditCents: 3_300 }, false)).toEqual({
+      expenseCents: 3_000,
+      creditCents: 3_300,
+    });
+    expect(clampLinkSides({ expenseCents: 6_000, creditCents: 6_600 }, { expenseCents: 9_000, creditCents: 9_000 }, false)).toEqual({
+      expenseCents: 6_000,
+      creditCents: 6_600,
+    });
+  });
+
+  it('a second link of the pair adds both sides; an estimate stays marked until every part is typed', () => {
+    const ends = { expenseCurrency: 'EUR', creditCurrency: 'USD' };
+    const first = { txId: 'c', amountCents: 1_000, creditCents: 1_080, creditCurrency: 'USD', fx: estimate };
+    expect(mergedLink(first, { txId: 'c', amountCents: 500, creditCents: 560, creditCurrency: 'USD' }, ends)).toEqual({
+      txId: 'c',
+      amountCents: 1_500,
+      creditCents: 1_640,
+      creditCurrency: 'USD',
+      fx: estimate,
+    });
+    expect(mergedLink({ txId: 'c', amountCents: 300 }, { txId: 'c', amountCents: 200 }, { expenseCurrency: 'EUR', creditCurrency: 'EUR' })).toEqual({
+      txId: 'c',
+      amountCents: 500,
+    });
+  });
+
+  it('a link whose amounts were to confirm is answered by the next one, not added to', () => {
+    const answer = { txId: 'c', amountCents: 1_000, creditCents: 1_100, creditCurrency: 'USD' };
+    expect(mergedLink({ txId: 'c', amountCents: 2_000 }, answer, { expenseCurrency: 'EUR', creditCurrency: 'USD' })).toEqual(answer);
+  });
+
+  it('a row replaced by a smaller one caps the expense side and scales the credit side once', () => {
+    const links = [
+      { txId: 'a', amountCents: 3_000 },
+      { txId: 'b', amountCents: 3_000, creditCents: 3_333, creditCurrency: 'USD', fx: estimate },
+    ];
+    expect(carriedLinks(links, 4_000)).toEqual([
+      { txId: 'a', amountCents: 3_000 },
+      { txId: 'b', amountCents: 1_000, creditCents: 1_111, creditCurrency: 'USD', fx: estimate },
+    ]);
+    expect(carriedLinks(links, 9_000)).toEqual(links);
+    expect(carriedLinks([{ txId: 'b', amountCents: 3_000, creditCents: 2, creditCurrency: 'KWD' }], 1)).toEqual([]);
   });
 });

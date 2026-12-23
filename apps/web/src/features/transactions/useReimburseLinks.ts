@@ -7,11 +7,12 @@ import type { Repo } from '@/db/repo';
 import { txTitle } from '@/lib/text';
 import { useLang } from '@/i18n';
 import {
-  clampReimbursement,
+  clampLinkSides,
   givenCents,
   isReimbContainer,
   reimbCentsByPart,
   reimbSettleFields,
+  remainingCents,
   totalReimbursedCents,
   withLink,
 } from '@/domain/reimbursement';
@@ -50,7 +51,7 @@ export function useReimburseLinks(allTxs: SpaceTx[] | undefined) {
     ...(reimbSettleFields(
       expense,
       totalReimbursedCents({ reimbursements: newLinks }),
-      reimbCentsByPart(newLinks, 'partId', expense.splits),
+      reimbCentsByPart(newLinks, 'partId', expense.splits, (link) => link.amountCents),
       nameOf,
     ) as Record<string, never>),
   });
@@ -65,7 +66,7 @@ export function useReimburseLinks(allTxs: SpaceTx[] | undefined) {
     const naming = [...rows.flatMap((row) => nextLinks.get(row.id) ?? row.reimbursements ?? []), ...unseen].filter((link) => link.txId === creditId);
     return {
       total: naming.reduce((sum, link) => sum + link.amountCents, 0),
-      byPart: (splits: SpaceTx['splits']) => reimbCentsByPart(naming, 'creditPartId', splits),
+      byPart: (splits: SpaceTx['splits']) => reimbCentsByPart(naming, 'creditPartId', splits, (link) => link.amountCents),
     };
   };
 
@@ -96,11 +97,12 @@ export function useReimburseLinks(allTxs: SpaceTx[] | undefined) {
     for (const entry of entries) {
       const current = nextLinks.get(entry.expense.id) ?? entry.expense.reimbursements ?? [];
       const spent = givenInGesture.get(entry.credit.id) ?? 0;
-      const clamped = clampReimbursement({ ...entry.expense, reimbursements: current }, giveableCents(entry.credit) - spent, entry.cents);
+      const room = { expenseCents: remainingCents({ ...entry.expense, reimbursements: current }), creditCents: giveableCents(entry.credit) - spent };
+      const clamped = entry.expense.amountCents < 0 ? clampLinkSides({ expenseCents: entry.cents, creditCents: entry.cents }, room, true).expenseCents : 0;
       if (clamped <= 0) continue;
       const prev =
         current.find((r) => r.txId === entry.credit.id && r.partId === entry.partId && r.creditPartId === entry.creditPartId)?.amountCents ?? 0;
-      nextLinks.set(entry.expense.id, withLink(current, entry.credit.id, prev + clamped, entry.partId, entry.creditPartId));
+      nextLinks.set(entry.expense.id, withLink(current, { txId: entry.credit.id, amountCents: prev + clamped, partId: entry.partId, creditPartId: entry.creditPartId }));
       expenses.set(entry.expense.id, entry.expense);
       credits.set(entry.credit.id, entry.credit);
       givenInGesture.set(entry.credit.id, spent + clamped);

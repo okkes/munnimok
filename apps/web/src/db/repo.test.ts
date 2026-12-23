@@ -5,6 +5,7 @@ import { SpaceReadOnlyError } from '@/sync/spaceAccess';
 import { MunniDB } from './schema';
 import { Repo, derivedStamp } from './repo';
 import { DexieBackend } from './backend';
+import { rowProblems } from './invariants';
 import type { AccountRow } from './types';
 
 let dbCounter = 0;
@@ -276,6 +277,22 @@ describe('Repo', () => {
 
     await dbA.delete();
     await dbB.delete();
+  });
+
+  it('a link with an amount on each side names the credit\'s currency with it, and a rate only beside it', () => {
+    const tx = (reimbursements: unknown[]) => ({
+      id: 't', accountId: 'a', date: '2026-07-01', amountCents: -1_000, currency: 'EUR', merchant: 'X', needsReview: 0, reimbursements,
+    });
+    const fx = { derived: 'creditCents', rate: '1.08', on: '2026-07-01', source: 'ECB' };
+    expect(rowProblems('transaction', tx([{ txId: 'c', amountCents: 500 }]))).toEqual([]);
+    expect(rowProblems('transaction', tx([{ txId: 'c', amountCents: 500, creditCents: 540, creditCurrency: 'USD', fx }]))).toEqual([]);
+    expect(rowProblems('transaction', tx([{ txId: 'c', amountCents: 500, creditCents: 540 }]))).toHaveLength(1);
+    expect(rowProblems('transaction', tx([{ txId: 'c', amountCents: 500, creditCurrency: 'USD' }]))).toHaveLength(1);
+    expect(rowProblems('transaction', tx([{ txId: 'c', amountCents: 500, creditCents: 0, creditCurrency: 'USD' }]))).toHaveLength(1);
+    expect(rowProblems('transaction', tx([{ txId: 'c', amountCents: 500, creditCents: 5.5, creditCurrency: 'USD' }]))).toHaveLength(1);
+    expect(rowProblems('transaction', tx([{ txId: 'c', amountCents: 500, fx }]))).toHaveLength(1);
+    expect(rowProblems('transaction', tx([{ txId: 'c', amountCents: 500, creditCents: 540, creditCurrency: 'USD', fx: { ...fx, rate: 'x' } }]))).toHaveLength(1);
+    expect(rowProblems('transaction', tx([{ txId: 'c', amountCents: 500, creditCents: 540, creditCurrency: 'USD', fx: { ...fx, source: 'guess' } }]))).toHaveLength(1);
   });
 
   it('model invariants block a malformed local write, whole and clean', async () => {

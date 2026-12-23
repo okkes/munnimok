@@ -69,11 +69,44 @@ function rowCatsProblems(row: Record<string, unknown>): string[] {
   return problems;
 }
 
-function reimbursementProblems(links: { txId?: unknown; amountCents?: unknown }[]): string[] {
+interface StoredLink {
+  txId?: unknown;
+  amountCents?: unknown;
+  creditCents?: unknown;
+  creditCurrency?: unknown;
+  fx?: { derived?: unknown; rate?: unknown; on?: unknown; source?: unknown } | null;
+}
+
+const CURRENCY_CODE = /^[A-Z]{3}$/;
+const DECIMAL_TEXT = /^\d+(\.\d+)?$/;
+
+/** the credit's side comes with the credit's currency, and a rate's mark only with the side it worked out */
+function creditSideProblems(link: StoredLink): string[] {
+  const problems: string[] = [];
+  const hasSide = link.creditCents !== undefined && link.creditCents !== null;
+  const hasCurrency = link.creditCurrency !== undefined && link.creditCurrency !== null;
+  if (hasSide && (!isIntCents(link.creditCents) || link.creditCents <= 0)) problems.push('reimbursement credit side must be positive integer cents');
+  if (hasSide !== hasCurrency) problems.push('reimbursement credit side and its currency come together');
+  else if (hasCurrency && (typeof link.creditCurrency !== 'string' || !CURRENCY_CODE.test(link.creditCurrency))) problems.push('reimbursement credit currency must be a currency code');
+  if (link.fx !== undefined && link.fx !== null && !(hasSide && soundEstimate(link.fx))) {
+    problems.push('reimbursement estimate must name its side, rate, day and source');
+  }
+  return problems;
+}
+
+function soundEstimate(fx: NonNullable<StoredLink['fx']>): boolean {
+  const side = fx.derived === 'amountCents' || fx.derived === 'creditCents';
+  const rate = typeof fx.rate === 'string' && DECIMAL_TEXT.test(fx.rate) && Number(fx.rate) > 0;
+  const source = fx.source === 'ECB' || fx.source === 'manual';
+  return side && rate && source && typeof fx.on === 'string' && fx.on.length > 0;
+}
+
+function reimbursementProblems(links: StoredLink[]): string[] {
   const problems: string[] = [];
   for (const link of links) {
     if (typeof link.txId !== 'string' || link.txId.length === 0) problems.push('reimbursement without a counterpart');
     if (!isIntCents(link.amountCents) || link.amountCents <= 0) problems.push('reimbursement amount must be positive integer cents');
+    problems.push(...creditSideProblems(link));
   }
   return problems;
 }
@@ -84,7 +117,7 @@ function transactionProblems(row: Record<string, unknown>): string[] {
     ...amountAndDateProblems(row),
     ...rowCatsProblems(row),
     ...splitProblems((row.splits as { catId?: unknown; amountCents?: unknown }[] | null | undefined) ?? []),
-    ...reimbursementProblems((row.reimbursements as { txId?: unknown; amountCents?: unknown }[] | null | undefined) ?? []),
+    ...reimbursementProblems((row.reimbursements as StoredLink[] | null | undefined) ?? []),
     ...(reviewFlagOk ? [] : ['needsReview must be 0 or 1']),
   ];
 }

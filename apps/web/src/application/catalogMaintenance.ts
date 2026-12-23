@@ -193,7 +193,7 @@ async function normalizeSpaceReimbursements(store: StorageBackend, repo: Repo, a
     if (!own.length && !named.length && !hasReimbRemnant(tx)) continue;
     const side = tx.amountCents > 0 ? named : own;
     const total = side.reduce((sum, link) => sum + link.amountCents, 0);
-    const byPart = reimbCentsByPart(side, tx.amountCents > 0 ? 'creditPartId' : 'partId', tx.splits);
+    const byPart = reimbCentsByPart(side, tx.amountCents > 0 ? 'creditPartId' : 'partId', tx.splits, (link) => link.amountCents);
     const fields = settleDiffFields(tx, reimbSettleFields(tx, total, byPart, nameOf));
     if (!Object.keys(fields).length) continue;
     await writeTxTransform(repo, tx, fields);

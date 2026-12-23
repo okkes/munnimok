@@ -243,10 +243,26 @@ export interface TxSplitCat {
   txType?: TxType;
 }
 
+/** where a link's figure came from when a rate worked it out; absent = typed or confirmed by the person */
+export interface ReimbursementFx {
+  derived: 'amountCents' | 'creditCents';
+  /** decimal text: units of the derived side's currency one unit of the other buys */
+  rate: string;
+  on: string;
+  source: 'ECB' | 'manual';
+}
+
 /** money received back against an expense (owned by the expense side) */
 export interface TxReimbursement {
   txId: string;
+  /** what the link takes from the expense, in the expense row's currency */
   amountCents: number;
+  /** what the link takes from the credit, in `creditCurrency`: written only when the two rows' currencies differ, so a
+   *  link between payments of one currency keeps one number */
+  creditCents?: number;
+  creditCurrency?: string;
+  /** present = one side is an estimate from a rate */
+  fx?: ReimbursementFx;
   /** which PART of a split expense it pays back (#126 r5) — absent =
    *  the whole transaction; container math is unchanged either way */
   partId?: string;

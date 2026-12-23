@@ -2,10 +2,11 @@ import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import { writeTxTransform } from '@/db/joined';
 import type { SpaceTx, TxTransformFields } from '@/db/joined';
-import type { ReceiptLinkRow, StoredCarry, TransactionRow, TxMetaRow, TxReimbursement, TxSplit } from '@/db/types';
+import type { ReceiptLinkRow, StoredCarry, TransactionRow, TxMetaRow, TxSplit } from '@/db/types';
 import { opinionBeforeFill } from '@/domain/autoFill';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
 import { mirrorTxId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
+import { carriedLinks } from '@/domain/reimbursement';
 import { scaleCatsTo } from '@/domain/txSlices';
 import { loanLetsGo, mintMirrorForExistingLink, removeMirrorForDeletedSource } from './mirrorMint';
 
@@ -36,18 +37,6 @@ function rescaledParts(parts: readonly TxSplit[], targetAbs: number): TxSplit[] 
   }));
 }
 
-function cappedLinks(links: readonly TxReimbursement[], targetAbs: number): TxReimbursement[] {
-  let left = targetAbs;
-  const out: TxReimbursement[] = [];
-  for (const link of links) {
-    const cents = Math.min(link.amountCents, left);
-    if (cents <= 0) break;
-    out.push({ ...link, amountCents: cents });
-    left -= cents;
-  }
-  return out;
-}
-
 type AmountBoundFields = Pick<TxTransformFields, 'cats' | 'splits' | 'reimbursements'>;
 
 /** category split, parts and links are resized onto the other row's amount when it differs (S3776) */
@@ -58,7 +47,7 @@ function amountBoundFields(meta: Partial<Story>, same: boolean, targetAbs: numbe
     if (cats?.length) fields.cats = cats;
   }
   if (meta.splits?.length) fields.splits = same ? meta.splits : rescaledParts(meta.splits, targetAbs);
-  if (meta.reimbursements?.length) fields.reimbursements = same ? meta.reimbursements : cappedLinks(meta.reimbursements, targetAbs);
+  if (meta.reimbursements?.length) fields.reimbursements = same ? meta.reimbursements : carriedLinks(meta.reimbursements, targetAbs);
   return fields;
 }
 
