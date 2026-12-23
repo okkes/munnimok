@@ -56,6 +56,17 @@ const refusedWhyKey = (code: string | undefined): TranslationKey | null => {
   return code?.startsWith('change-') ? 'sync.page.refusedTooLarge' : null;
 };
 
+function RefusedWhy({ code }: Readonly<{ code: string | undefined }>) {
+  const { t } = useLang();
+  const key = refusedWhyKey(code);
+  if (!key) return null;
+  return (
+    <span className="block text-[12px] text-ink-2" data-testid="sync-page-refused-why">
+      {t(key)}
+    </span>
+  );
+}
+
 /** a hold shorter than this is the server catching its breath, not worth a word */
 const HELD_WORTH_SAYING_MS = 60_000;
 
@@ -169,11 +180,7 @@ function RefusedCard({ engine }: Readonly<{ engine: SyncEngine }>) {
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] text-ink">{t(refusedKindKey(change.entity))}</span>
                   {change.at > 0 && <span className="block text-[12px] text-ink-3">{when(change.at)}</span>}
-                  {refusedWhyKey(change.refusedFor) && (
-                    <span className="block text-[12px] text-ink-2" data-testid="sync-page-refused-why">
-                      {t(refusedWhyKey(change.refusedFor)!)}
-                    </span>
-                  )}
+                  <RefusedWhy code={change.refusedFor} />
                 </span>
                 <Button size="sm" variant="outline" data-testid="sync-page-dismiss" onClick={() => void dismiss(change)}>
                   {t('sync.page.dismiss')}
