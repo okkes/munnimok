@@ -432,6 +432,12 @@ describe('TxFormSheet (demo identity)', () => {
     await waitFor(() => expect(screen.getByTestId('txform-amount').getAttribute('aria-label')).toBe('Amount (JPY)'));
     fireEvent.focus(screen.getByTestId('txform-amount'));
     typeAmountKeys('900');
+    // opened before the save, the spread already shows what the save will keep: no stale figure read in the new currency
+    fireEvent.click(screen.getByTestId('txform-category'));
+    await waitFor(() => expect((screen.getByTestId('part-cat-amount-0') as HTMLInputElement).value).toBe('600'));
+    expect((screen.getByTestId('part-cat-amount-1') as HTMLInputElement).value).toBe('300');
+    expect(screen.queryByTestId('part-cat-remainder')).toBeNull();
+    fireEvent.click(screen.getByTestId('part-cat-save'));
     fireEvent.click(screen.getByTestId('txform-save'));
     await waitFor(async () => {
       expect(await db.transactions.get('tx-spread')).toMatchObject({

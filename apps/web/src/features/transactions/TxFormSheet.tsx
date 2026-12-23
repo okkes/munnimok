@@ -316,6 +316,18 @@ function manualTxFields(args: {
   };
 }
 
+/** The staged spread as the save will keep it: shared out over the amount as it reads now, each part keeping the percent
+ *  it was typed as. Opened after the amount or its currency changed, the sheet showed figures of before. */
+function spreadAtAmount(staged: TxSplitCat[] | null, catId: string, absCents: number): TxSplitCat[] | null {
+  if (!staged || absCents <= 0) return staged;
+  const shared = catsAtAmount(staged, catId, absCents);
+  if (!shared) return staged;
+  return shared.map((entry) => {
+    const pct = staged.find((before) => before.catId === entry.catId)?.pct;
+    return pct === undefined ? entry : { ...entry, pct };
+  });
+}
+
 function storyFields(
   tx: TransactionRow | undefined,
   story: { notes: string; eventId: string | null } | undefined,
@@ -1267,7 +1279,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
           id: tx?.id ?? 'new',
           label: merchant.trim() || undefined,
           catId,
-          cats: stagedCats ?? undefined,
+          cats: spreadAtAmount(stagedCats, catId, Math.abs(cents ?? 0)) ?? undefined,
           amountCents: Math.abs(cents ?? 0),
           linkedAccountId: linkedAccountId ?? undefined,
         }}
