@@ -13,7 +13,7 @@ import { ownsFeed } from '@/domain/accountCoverage';
 import { useReconnectReader } from '@/features/connectors/useReconnect';
 import { ReconnectNote } from './ReconnectNote';
 import { hasNoFixedPayment, isDebtTracked } from '@/domain/debts';
-import { amountPlaceholder, centsToInput, parseCents, parseDecimal } from '@/lib/money';
+import { amountPlaceholder, centsToInput, fieldCents, parseDecimal } from '@/lib/money';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import type { AccountRow, RecurringEvery } from '@/db/types';
 import { BrandIconPicker } from '@/features/recurring/BrandIconPicker';
@@ -27,6 +27,7 @@ import { sourceKeyFor, sourceParamsFor } from './AttachSheet';
 import { AccountTypeRow } from './AccountTypeRow';
 import { isLiability, manualBalanceDate, statedBalance, typeDef } from './accountTypes';
 import { isCustomCadence, LoanCadenceControl, offersNoPlan, parsedDueDay } from './LoanCadenceControl';
+import { AmountInput } from '@/ui/AmountInput';
 import { DecimalInput } from '@/ui/DecimalInput';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 
@@ -35,14 +36,25 @@ const unreadable = (text: string, read: (text: string) => number | null): boolea
 
 /** the fields whose text reads as no number (a save past one would clear what is stored), and the ones to mark once
  *  a save was tried */
-function unreadFields(form: { manual: boolean; liability: boolean; whenever: boolean; attempted: boolean; balance: string; apr: string; payment: string; currency: string }) {
-  const readAmount = (text: string) => parseCents(text, form.currency);
+function unreadFields(form: {
+  manual: boolean;
+  liability: boolean;
+  whenever: boolean;
+  attempted: boolean;
+  balance: string;
+  original: string;
+  apr: string;
+  payment: string;
+  currency: string;
+}) {
+  const readAmount = (text: string) => fieldCents(text, form.currency);
   const balance = form.manual && unreadable(form.balance, readAmount);
+  const original = form.liability && unreadable(form.original, readAmount);
   const apr = form.liability && unreadable(form.apr, parseDecimal);
   const payment = form.liability && !form.whenever && unreadable(form.payment, readAmount);
-  const any = balance || apr || payment;
+  const any = balance || original || apr || payment;
   const marked = (bad: boolean) => form.attempted && bad;
-  return { any, marked: { balance: marked(balance), apr: marked(apr), payment: marked(payment), any: marked(any) } };
+  return { any, marked: { balance: marked(balance), original: marked(original), apr: marked(apr), payment: marked(payment), any: marked(any) } };
 }
 
 /** an emptied field must clear the row (null): undefined would drop from the op and leave the stale value */
@@ -50,7 +62,7 @@ const orClear = <T,>(value: T | undefined): T | null => value ?? null;
 
 /** what the form says about paying: "whenever" is a payment of 0 with no rhythm (hasNoFixedPayment reads it) */
 function paymentPlanChanges(plan: { whenever: boolean; payment: string; every: RecurringEvery; everyN: number; day: string; currency: string }): Partial<AccountRow> {
-  const paymentCents = parseCents(plan.payment, plan.currency);
+  const paymentCents = fieldCents(plan.payment, plan.currency);
   const hasPayment = !plan.whenever && !!paymentCents && paymentCents > 0;
   const amount = orClear(hasPayment ? paymentCents : undefined);
   return {
@@ -64,7 +76,7 @@ function paymentPlanChanges(plan: { whenever: boolean; payment: string; every: R
 
 /** #269: the signed cents the adjustment row of a save holds; null while unparseable or unchanged */
 const balanceDelta = (account: AccountRow, balance: string, negative: boolean): number | null => {
-  const cents = parseCents(balance || '', account.currency);
+  const cents = fieldCents(balance || '', account.currency);
   if (cents === null) return null;
   const signed = statedBalance(cents, negative);
   return signed === account.balanceCents ? null : signed - account.balanceCents;
@@ -124,8 +136,6 @@ const stressLabel = (t: (key: 'debtplan.stress1' | 'debtplan.stress5') => string
 
 const deletableAccount = (manual: boolean, defaultFor?: string): boolean =>
   manual && (!defaultFor || defaultFor === 'cash');
-
-const moneyInputType = (hide: boolean, plain: 'text' | 'number'): 'password' | 'text' | 'number' => (hide ? 'password' : plain);
 
 const typeIconOf = (account: AccountRow | null): string => (account ? typeDef(account.type).icon : 'bank-outline');
 
@@ -221,7 +231,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
     );
 
   const storyChanges = (currency: string): Partial<AccountRow> => {
-    const originalCents = parseCents(original, currency);
+    const originalCents = fieldCents(original, currency);
     const aprNumber = parseDecimal(apr) ?? Number.NaN;
     return {
       ...(manual ? { iban: orClear(iban.trim() || undefined) as never } : {}),
@@ -235,7 +245,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
     };
   };
 
-  const unread = unreadFields({ manual, liability, whenever, attempted, balance, apr, payment, currency: account?.currency ?? 'EUR' });
+  const unread = unreadFields({ manual, liability, whenever, attempted, balance, original, apr, payment, currency: account?.currency ?? 'EUR' });
 
   const save = async () => {
     if (!account || !name.trim()) return;
@@ -321,9 +331,9 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
           {manual && (
             <>
               <div className="m-cap px-1 pt-1">{t('acct.sectionBalance')}</div>
-              <div className="flex gap-2">
+              <div className="flex items-start gap-2">
                 {/* #327: halves own their corners so the inset focus ring follows the group's rounding */}
-                <div className="flex overflow-hidden rounded-input border border-line">
+                <div className="flex h-12 overflow-hidden rounded-input border border-line">
                   <button
                     data-testid="acctedit-neg"
                     onClick={() => setNegative(true)}
@@ -339,16 +349,19 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                     +
                   </button>
                 </div>
-                <input
-                  data-testid="acctedit-balance"
-                  aria-invalid={unread.marked.balance}
+                <AmountInput
+                  testId="acctedit-balance"
+                  entry="plain"
+                  currency={account?.currency ?? 'EUR'}
+                  label={t('acct.balanceNow')}
+                  invalid={unread.marked.balance}
                   value={balance}
-                  onChange={(e) => setBalance(e.target.value)}
-                  type={moneyInputType(hideSensitive, 'text')}
+                  onValue={setBalance}
+                  masked={hideSensitive}
                   autoComplete="off"
-                  inputMode="decimal"
-                  placeholder={`${t('acct.balanceNow')} (${account?.currency ?? 'EUR'})`}
-                  className={`h-12 min-w-0 flex-1 rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(unread.marked.balance)}`}
+                  placeholder={t('acct.balanceNow')}
+                  wrapClassName="min-w-0 flex-1"
+                  className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(unread.marked.balance)}`}
                 />
               </div>
               {account && adjustDelta !== null && (
@@ -381,17 +394,19 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
               <div className="flex gap-2">
                 <label className="min-w-0 flex-1 text-[12px] text-ink-3">
                   {t('debts.original')}
-                  <input
-                    data-testid="acctedit-original"
-                    type={moneyInputType(hideSensitive, 'number')}
+                  <AmountInput
+                    testId="acctedit-original"
+                    entry="decimal"
+                    currency={account?.currency ?? 'EUR'}
+                    label={t('debts.original')}
+                    invalid={unread.marked.original}
+                    masked={hideSensitive}
                     autoComplete="off"
-                    inputMode="decimal"
-                    step="0.01"
-                    min="0"
                     value={original}
-                    onChange={(e) => setOriginal(e.target.value)}
+                    onValue={setOriginal}
                     placeholder={amountPlaceholder(account?.currency ?? 'EUR', '.')}
-                    className="mt-1 h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
+                    wrapClassName="mt-1"
+                    className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4${blockerRing(unread.marked.original)}`}
                   />
                 </label>
                 <label className="min-w-0 flex-1 text-[12px] text-ink-3">
@@ -421,13 +436,17 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                 amount={
                   <label className="text-[12px] text-ink-3">
                     {t('debts.payment')}
-                    <DecimalInput
-                      data-testid="acctedit-payment"
-                      aria-invalid={unread.marked.payment}
+                    <AmountInput
+                      testId="acctedit-payment"
+                      entry="decimal"
+                      currency={account?.currency ?? 'EUR'}
+                      label={t('debts.payment')}
+                      invalid={unread.marked.payment}
                       value={payment}
                       onValue={setPayment}
                       placeholder={amountPlaceholder(account?.currency ?? 'EUR', '.')}
-                      className={`mt-1 h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4${blockerRing(unread.marked.payment)}`}
+                      wrapClassName="mt-1"
+                      className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4${blockerRing(unread.marked.payment)}`}
                     />
                   </label>
                 }

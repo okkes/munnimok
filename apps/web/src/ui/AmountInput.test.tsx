@@ -113,7 +113,7 @@ describe('AmountInput', () => {
     expect(screen.getByTestId('amount-currency').textContent).toBe('KWD');
   });
 
-  it('a sum field keeps its operators; a decimal field drops what is no number', () => {
+  it('a sum field keeps its operators, a decimal field drops what is no number, a plain one keeps the text as typed', () => {
     render(<Harness entry="sum" />);
     fireEvent.change(field(), { target: { value: '10+2,50 euro' } });
     expect(field().value).toBe('10+2,50 ');
@@ -121,5 +121,9 @@ describe('AmountInput', () => {
     render(<Harness entry="decimal" />);
     fireEvent.change(field(), { target: { value: '10+2,50' } });
     expect(field().value).toBe('102,50');
+    cleanup();
+    render(<Harness entry="plain" />);
+    fireEvent.change(field(), { target: { value: '4500 or so' } });
+    expect(field().value).toBe('4500 or so');
   });
 });

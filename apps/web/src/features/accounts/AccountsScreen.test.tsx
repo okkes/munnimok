@@ -1252,10 +1252,25 @@ describe('AccountsScreen (demo identity)', () => {
       await screen.findByTestId('acctedit-name');
       expect((screen.getByTestId('acctedit-original') as HTMLInputElement).value, currency).toBe(shown);
       expect((screen.getByTestId('acctedit-payment') as HTMLInputElement).value, currency).toBe(shown);
+      expect(screen.getByTestId('acctedit-original').getAttribute('aria-label')).toBe(`Original amount (${currency})`);
+      expect(screen.getByTestId('acctedit-payment-currency').textContent).toBe(currency);
       fireEvent.change(screen.getByTestId('acctedit-payment'), { target: { value: typed } });
       fireEvent.click(screen.getByTestId('acctedit-save'));
       await waitFor(async () => expect((await db.accounts.get(`loan-${currency}`))?.paymentCents, currency).toBe(2500), { timeout: 5000 });
     }
+
+    // a fraction the currency cannot hold is shown as invalid and saves nothing: the stored amount is never cleared or rounded
+    cleanup();
+    renderApp('/accounts');
+    await openDemoCluster();
+    fireEvent.click(await screen.findByTestId('account-row-loan-JPY', {}, { timeout: 10_000 }));
+    await screen.findByTestId('acctedit-name');
+    fireEvent.change(screen.getByTestId('acctedit-original'), { target: { value: '12,5' } });
+    expect(screen.getByTestId('acctedit-original-decimals').textContent).toBe('JPY has no decimals.');
+    fireEvent.change(screen.getByTestId('acctedit-name'), { target: { value: 'Loan in yen' } });
+    fireEvent.click(screen.getByTestId('acctedit-save'));
+    await waitFor(() => expect(screen.getByTestId('acctedit-original').getAttribute('aria-invalid')).toBe('true'));
+    expect(await db.accounts.get('loan-JPY')).toMatchObject({ name: 'Loan JPY', originalCents: 1234 });
     db.close();
   }, 40_000);
 

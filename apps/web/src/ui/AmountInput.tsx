@@ -8,8 +8,9 @@ import type { AmountEntryMode } from '@/lib/amountRegister';
 import { finerThanCurrency } from '@/lib/money';
 import { decimalText } from '@/ui/DecimalInput';
 
-/** register: digits fill the minor units from the right; decimal: a plain amount; sum: a little sum the screen works out */
-export type AmountInputEntry = 'register' | 'decimal' | 'sum';
+/** register: digits fill the minor units from the right; decimal: digits and marks only; sum: a little sum the screen
+ *  works out; plain: the text as typed, for a screen that marks what it cannot read rather than refuse the key */
+export type AmountInputEntry = 'register' | 'decimal' | 'sum' | 'plain';
 
 type Props = Omit<
   InputHTMLAttributes<HTMLInputElement>,
@@ -23,11 +24,18 @@ type Props = Omit<
   label: string;
   testId: string;
   invalid?: boolean;
+  /** hidden like a password while the person hides their amounts */
+  masked?: boolean;
   /** layout of the whole field (width, margin); className styles the input itself */
   wrapClassName?: string;
 };
 
 const sumText = (raw: string): string => raw.replaceAll(/[^\d.,+\-*/() ]/gu, '');
+
+function typedText(entry: Exclude<AmountInputEntry, 'register'>, raw: string): string {
+  if (entry === 'sum') return sumText(raw);
+  return entry === 'decimal' ? decimalText(raw) : raw;
+}
 
 const decimalsNote = (t: TFunc, code: string): string => {
   const decimals = minorUnits(code);
@@ -47,6 +55,7 @@ export function AmountInput({
   label,
   testId,
   invalid = false,
+  masked = false,
   wrapClassName = '',
   className = '',
   onFocus,
@@ -74,7 +83,7 @@ export function AmountInput({
       onValue(next.text);
       return;
     }
-    onValue(entry === 'sum' ? sumText(raw) : decimalText(raw));
+    onValue(typedText(entry, raw));
   };
 
   const notes = [switchedTo ? `${noteId}-switched` : '', tooFine ? `${noteId}-decimals` : ''].filter(Boolean).join(' ');
@@ -84,7 +93,7 @@ export function AmountInput({
         <input
           {...rest}
           data-testid={testId}
-          type="text"
+          type={masked ? 'password' : 'text'}
           inputMode="decimal"
           value={value}
           aria-label={`${label} (${code})`}
