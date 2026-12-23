@@ -19,6 +19,19 @@ public static class RatesEndpoints
 
     private sealed record RangeAsk(DateOnly From, DateOnly To, IReadOnlyList<string> Currencies);
 
+    public static IServiceCollection AddRates(this IServiceCollection services, IConfiguration config)
+    {
+        services.AddHttpClient(EcbClientName, client =>
+        {
+            client.BaseAddress = new Uri("https://www.ecb.europa.eu"); // NOSONAR(S1075) vendor API base
+            // the full-history file is a few MB — allow it time on slow links
+            client.Timeout = TimeSpan.FromSeconds(30);
+        });
+        // the rates table is filled in the background; a test host starts it only by hand (Rates:Fetch)
+        if (RatesFetchService.Enabled(config)) services.AddHostedService<RatesFetchService>();
+        return services;
+    }
+
     public static void MapRates(this IEndpointRouteBuilder app)
     {
         // builds already installed read this shape: numbers, EUR at 1, the fixing's own date
