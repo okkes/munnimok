@@ -173,7 +173,6 @@ internal sealed class BolGraphQlShape : IBolOrdersShape
         if (string.IsNullOrWhiteSpace(reference)) return null;
 
         var items = new List<ReceiptItem>();
-        var total = 0L;
         var unread = 0;
         string? seller = null;
 
@@ -186,7 +185,6 @@ internal sealed class BolGraphQlShape : IBolOrdersShape
             }
 
             items.Add(item);
-            if (item.Total is { } price) total += price.Value;
 
             // bol is a marketplace and the seller is per LINE: naming the first never claims to be the only one
             seller ??= lineSeller;
@@ -197,8 +195,9 @@ internal sealed class BolGraphQlShape : IBolOrdersShape
             Id = reference,
             PlacedAt = BolDate.Parse(JsonAccess.StrOf(order, "creationDateTime"), zone, "creationDateTime"),
             // the answer holds no delivery charge, coupon or order discount to add: the sum is the lines at their list price,
-            // and the derived mark, never reconciled, is what tells a consumer a charge may be missing
-            Total = new Money(total, options.Currency),
+            // and the derived mark, never reconciled, is what tells a consumer a charge may be missing. A line without a price,
+            // or one left out, leaves the sum unknown: missing, never short
+            Total = unread == 0 ? ReceiptFigures.SumOfLines(items) : null,
             SellerName = seller,
             Items = items,
             UnreadLines = unread,
@@ -217,13 +216,13 @@ internal sealed class BolGraphQlShape : IBolOrdersShape
         var name = JsonAccess.StrOf(offer, "productTitle");
         if (string.IsNullOrWhiteSpace(name)) return false;
 
-        // a nullable GraphQL field arrives as JSON null: a line without a stated price is skipped, not an internal failure
+        // a nullable GraphQL field arrives as JSON null: a line without a stated or readable price is kept with its price
+        // missing, not an internal failure. Major units, declared not sniffed: BolOptions.ItemUnit exists so a unit is never
+        // inferred from a value
         var incl = offer.Child("listPrice").Child("priceInclVat");
-
-        if (incl.ValueKind != JsonValueKind.Object) return false;
-
-        // major units, declared not sniffed: BolOptions.ItemUnit exists so a unit is never inferred from a value
-        var unit = MoneyReader.Require(incl, options.GraphQlAmountUnit, options.GraphQlAmountFormat, options.Currency, "listPrice.priceInclVat", "amount");
+        var unit = incl.ValueKind == JsonValueKind.Object
+            ? MoneyReader.IfReadable(incl, options.GraphQlAmountUnit, options.GraphQlAmountFormat, options.Currency, "listPrice.priceInclVat", "amount")
+            : null;
 
         var quantity = line.Int32("quantity") ?? 1;
         if (quantity < 1) quantity = 1;
@@ -236,7 +235,9 @@ internal sealed class BolGraphQlShape : IBolOrdersShape
             Name = name,
             Quantity = quantity,
             UnitPrice = unit,
-            Total = new Money(unit.Value * quantity, unit.Currency),
+            Total = unit is { } each ? new Money(each.Value * quantity, each.Currency) : null,
+            // the list price times the count: worked out where the line counts more than one
+            TotalIsDerived = unit is not null && quantity > 1,
         };
 
         return true;

@@ -13,7 +13,8 @@ internal sealed record BolOrder
     /// <summary>Carries a real offset. See <see cref="BolDate"/> for why that is not optional.</summary>
     public required DateTimeOffset PlacedAt { get; init; }
 
-    public required Money Total { get; init; }
+    // null where the order states none and its lines cannot be summed: never a zero
+    public required Money? Total { get; init; }
 
     /// <summary>Lands in the receipt's store_name; null when the order page names none (bol ships many itself).</summary>
     public string? SellerName { get; init; }
@@ -22,7 +23,7 @@ internal sealed record BolOrder
 
     public IReadOnlyList<ReceiptItem> Items { get; init; } = [];
 
-    /// <summary>Lines the order listed without a name or a stated price: left out, so a summed total is short by them.</summary>
+    /// <summary>Lines the order listed without a name: left out, so no summed total is given.</summary>
     public int UnreadLines { get; init; }
 
     /// <summary>Verbatim payload, null unless requested: a purchase not held cannot leak</summary>

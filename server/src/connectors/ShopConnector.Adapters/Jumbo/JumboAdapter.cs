@@ -693,7 +693,7 @@ public sealed class JumboAdapter : IProviderAdapter
             ReceiptExternalId(summary.TransactionId),
             JumboReceipts.Merchant(storeName),
             summary.PurchasedAt,
-            contents.Total,
+            ReceiptFactory.Worked(contents.Total, contents.Items),
             _options.Currency,
             ReceiptFactory.Payment(contents.PaymentMethod),
             contents.Items);

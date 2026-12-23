@@ -28,13 +28,13 @@ public sealed class BolParsingTests
         var orders = ParseHtml("bol/orders-page.html");
 
         // 54,97 = 5497; the plausible wrong reads are 54 (comma as group separator) and 549700 (major read as minor)
-        Assert.Equal(5497, orders[0].Total.Value);
-        Assert.Equal("EUR", orders[0].Total.Currency);
+        Assert.Equal(5497, orders[0].Total?.Value);
+        Assert.Equal("EUR", orders[0].Total?.Currency);
 
         // thousands dot plus decimal comma: where an English-minded parser divides by a thousand
-        Assert.Equal(124_900, orders[1].Total.Value);
+        Assert.Equal(124_900, orders[1].Total?.Value);
 
-        Assert.Equal(3294, orders[2].Total.Value);
+        Assert.Equal(3294, orders[2].Total?.Value);
     }
 
     [Fact]
@@ -44,8 +44,8 @@ public sealed class BolParsingTests
         var asEuros = ParseJson("bol/orders.json", Json);
         var asCents = ParseJson("bol/orders.json", Json with { JsonAmountUnit = MoneyUnit.Minor });
 
-        Assert.Equal(5497, asEuros[0].Total.Value);
-        Assert.Equal(54, asCents[0].Total.Value);
+        Assert.Equal(5497, asEuros[0].Total?.Value);
+        Assert.Equal(54, asCents[0].Total?.Value);
     }
 
     // a line that states its total keeps it when its unit price cannot be read; without a total the unit price is its money
@@ -69,7 +69,7 @@ public sealed class BolParsingTests
     {
         var body = FixtureCatalog.Read("bol/orders.json").Replace("\"54,97\"", "\"1.250\"", StringComparison.Ordinal);
 
-        Assert.Equal(125_000, ParseJson(body, Json, raw: true)[0].Total.Value);
+        Assert.Equal(125_000, ParseJson(body, Json, raw: true)[0].Total?.Value);
         Assert.Throws<ConnectorException>(() => ParseJson(body, Json with { JsonAmountFormat = MoneyFormat.Unstated }, raw: true));
     }
 

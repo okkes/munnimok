@@ -30,22 +30,23 @@ internal static class ReceiptFactory
         IReadOnlyList<ReceiptItem> items) =>
         Make(sessionId, externalId, merchant, purchasedAt, total, null, payment, items);
 
-    // a total the party does not state is the sum of the lines, as an estimate, or missing when a line has no price;
-    // the receipt still names its currency
+    // a null total is missing, never a zero: the receipt then names its currency
     public static Receipt Build(
         string sessionId,
         string externalId,
         Merchant merchant,
         DateTimeOffset purchasedAt,
-        Money? statedTotal,
+        ReceiptTotal? total,
         string currency,
         ReceiptPayment payment,
-        IReadOnlyList<ReceiptItem> items)
-    {
-        if (statedTotal is { } stated) return Make(sessionId, externalId, merchant, purchasedAt, new ReceiptTotal(stated), null, payment, items);
+        IReadOnlyList<ReceiptItem> items) =>
+        Make(sessionId, externalId, merchant, purchasedAt, total, total is null ? currency : null, payment, items);
 
-        var worked = ReceiptFigures.SumOfLines(items) is { } sum ? new ReceiptTotal(sum, IsDerived: true) : (ReceiptTotal?)null;
-        return Make(sessionId, externalId, merchant, purchasedAt, worked, worked is null ? currency : null, payment, items);
+    // the party's total, else the sum of lines that all have a price, as an estimate; else none
+    public static ReceiptTotal? Worked(Money? stated, IReadOnlyList<ReceiptItem> items)
+    {
+        if (stated is { } total) return new ReceiptTotal(total);
+        return ReceiptFigures.SumOfLines(items) is { } sum ? new ReceiptTotal(sum, IsDerived: true) : null;
     }
 
     private static Receipt Make(

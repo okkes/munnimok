@@ -182,8 +182,8 @@ public sealed class BolGraphQlShapeTests
     {
         var order = Parse().Single(o => o.Id == "A000TEST002");
 
-        Assert.Equal(4248 + 1199, order.Total.Value);
-        Assert.Equal(order.Items.Sum(i => i.Total?.Value), order.Total.Value);
+        Assert.Equal(4248 + 1199, order.Total?.Value);
+        Assert.Equal(order.Items.Sum(i => i.Total?.Value), order.Total?.Value);
     }
 
     [Fact]

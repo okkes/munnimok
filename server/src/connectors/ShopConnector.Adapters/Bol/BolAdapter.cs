@@ -330,29 +330,28 @@ public sealed class BolAdapter : IProviderAdapter
         return await NormalizeAsync(ctx, request, shape, cookies, ordered, complete, ct).ConfigureAwait(false);
     }
 
-    // where the total is our own sum, an order with no priced line has no total at all: a zero would read as a free order.
-    // Lines left out shorten the sum; both are said aloud and leave the pass partial
+    // where the total is our own sum, an order whose lines cannot all be summed has its total missing: a zero would read as
+    // a free order and a short sum as a cheaper one. The order is kept, since it still proves the purchase; lines left out
+    // are said aloud and leave the pass partial
     private static (List<BolOrder> Kept, bool Whole) Screen(IJobContext ctx, IBolOrdersShape shape, List<BolOrder> orders)
     {
         if (!shape.TotalIsDerived) return (orders, true);
 
-        var kept = orders.Where(o => o.Items.Count > 0).ToList();
-        var dropped = orders.Count - kept.Count;
-        var shortened = kept.Count(o => o.UnreadLines > 0);
+        var shortened = orders.Count(o => o.UnreadLines > 0);
+        var unpriced = orders.Count(o => o.Total is null && o.UnreadLines == 0);
 
-        if (dropped > 0)
+        if (unpriced > 0)
         {
-            ctx.Note($"{ProviderId}: {dropped} order(s) listed no line with a name and a price, so they have no total; " +
-                     "they are not in this pass, so it is partial");
+            ctx.Note($"{ProviderId}: {unpriced} receipt(s) hold a line without a price or no line at all, so their total is missing");
         }
 
         if (shortened > 0)
         {
-            ctx.Note($"{ProviderId}: {shortened} receipt(s) miss lines bol listed without a name or a price; their summed " +
-                     "totals are short by those lines, so the pass is partial");
+            ctx.Note($"{ProviderId}: {shortened} receipt(s) miss lines bol listed without a name; their totals are missing " +
+                     "and the lines are not in this pass, so it is partial");
         }
 
-        return (kept, dropped == 0 && shortened == 0);
+        return (orders, shortened == 0);
     }
 
     private static bool IsRefusedOperation(ConnectorException ex) =>
@@ -540,7 +539,7 @@ public sealed class BolAdapter : IProviderAdapter
                 }
             }
 
-            receipts.Add(ToReceipt(ctx, request, shape, order) with
+            receipts.Add(ToReceipt(ctx, request, shape, order, _options.Currency) with
             {
                 Documents = documents,
             });
@@ -562,7 +561,7 @@ public sealed class BolAdapter : IProviderAdapter
     }
 
     private static Receipt ToReceipt(
-        IJobContext ctx, ResourceRequest request, IBolOrdersShape shape, BolOrder order) =>
+        IJobContext ctx, ResourceRequest request, IBolOrdersShape shape, BolOrder order, string currency) =>
         ReceiptFactory.Build(
             ctx.SessionId,
             order.Id,
@@ -570,7 +569,8 @@ public sealed class BolAdapter : IProviderAdapter
             order.PlacedAt,
             // the payload states no order total: this is our own sum, flagged derived so the reconciliation flag keeps meaning
             // "a stated total was checked and agreed" on every provider
-            new ReceiptTotal(order.Total, shape.TotalIsDerived),
+            order.Total is { } total ? new ReceiptTotal(total, shape.TotalIsDerived) : null,
+            currency,
             order.Payment,
             // no items asked: a receipt with none reconciles trivially, there is nothing to check a total against
             request.WantsItems ? order.Items : []);
