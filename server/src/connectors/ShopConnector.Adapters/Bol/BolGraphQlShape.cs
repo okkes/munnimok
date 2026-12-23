@@ -196,6 +196,8 @@ internal sealed class BolGraphQlShape : IBolOrdersShape
         {
             Id = reference,
             PlacedAt = BolDate.Parse(JsonAccess.StrOf(order, "creationDateTime"), zone, "creationDateTime"),
+            // the answer holds no delivery charge, coupon or order discount to add: the sum is the lines at their list price,
+            // and the derived mark, never reconciled, is what tells a consumer a charge may be missing
             Total = new Money(total, options.Currency),
             SellerName = seller,
             Items = items,

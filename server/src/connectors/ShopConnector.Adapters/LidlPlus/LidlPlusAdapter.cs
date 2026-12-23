@@ -188,6 +188,8 @@ public sealed class LidlPlusAdapter : IProviderAdapter
                 // a v3 detail is "ticketType": "HTML" with no line-item collection (confirmed 2026-08-04); lines are in htmlPrintedReceipt
                 var printed = JsonAccess.StrOf(root, "htmlPrintedReceipt");
 
+                // a till receipt has no delivery charge; the recorded ticket's couponsUsed is an empty list whose entries nobody
+                // has seen, so a coupon is read only as the printed line under its article, and the stated total checks the rest
                 items = LidlPrintedReceipt.Items(printed, _options, total.Currency);
                 payment = LidlPrintedReceipt.Payment(printed, _options);
 

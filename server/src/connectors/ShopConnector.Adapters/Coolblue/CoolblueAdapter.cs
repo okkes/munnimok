@@ -215,8 +215,9 @@ public sealed class CoolblueAdapter : IProviderAdapter
                 order.Items);
 
             // some orders itemise less than charged (399 of 463, reason unstated; another agrees exactly): a per-order fact, not a
-            // parse failure. The derived line is deliberately not called a fee (amount known, reason not); the total stays
-            // Coolblue's own, which is what a bank transaction matches.
+            // parse failure. The recorded page states no delivery charge, discount or deposit to tell the gap by, so the derived
+            // line is deliberately not called a fee (amount known, reason not); the total stays Coolblue's own, which is what a
+            // bank transaction matches.
             if (receipt.Items.Count > 0) receipt = receipt.WithUnattributedLine(CoolblueMessageKeys.Unattributed);
 
             receipts.Add(receipt with
