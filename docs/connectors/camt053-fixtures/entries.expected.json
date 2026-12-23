@@ -71,7 +71,7 @@
         "derived": true,
         "bank": []
       },
-      "keptException": "3: each reader builds an id from the content its own way"
+      "keptException": "2: each reader builds an id from the content its own way"
     },
     {
       "amountCents": -150,
@@ -86,7 +86,7 @@
         "derived": true,
         "bank": []
       },
-      "keptException": "3: each reader builds an id from the content its own way"
+      "keptException": "2: each reader builds an id from the content its own way"
     },
     {
       "amountCents": -725,
@@ -101,7 +101,7 @@
         "derived": true,
         "bank": []
       },
-      "keptException": "3: each reader builds an id from the content its own way"
+      "keptException": "2: each reader builds an id from the content its own way"
     },
     {
       "amountCents": -150,
@@ -116,7 +116,7 @@
         "derived": true,
         "bank": []
       },
-      "keptException": "3: each reader builds an id from the content its own way"
+      "keptException": "2: each reader builds an id from the content its own way"
     }
   ]
 }
