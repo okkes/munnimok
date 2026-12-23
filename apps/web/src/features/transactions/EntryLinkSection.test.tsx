@@ -122,6 +122,31 @@ describe('your entry on the transaction page', () => {
     await waitFor(() => expect(screen.queryByTestId('review-entry-row')).toBeNull(), { timeout: 5000 });
   }, 25_000);
 
+  it('taking it apart in the review failing says so on the card and leaves the link standing', async () => {
+    await seed('auto');
+    renderApp('/review');
+    await screen.findByTestId('review-entry-row', {}, { timeout: 8000 });
+    const upsert = Repo.prototype.upsert;
+    let refused = 0;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      if ((args[3] as { bankTxId?: string | null }).bankTxId !== null) return upsert.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof upsert);
+    try {
+      fireEvent.click(screen.getByTestId('review-entry-unlink'));
+      expect((await screen.findByTestId('review-entry-failed', {}, { timeout: 8000 })).textContent).toBe('Not saved: nothing was changed. Try again.');
+    } finally {
+      failing.mockRestore();
+    }
+    expect(refused).toBe(1);
+    expect(await entryRow()).toMatchObject({ bankTxId: 'dm102' });
+    // a second tap takes the pair apart and the line goes with the row
+    fireEvent.click(screen.getByTestId('review-entry-unlink'));
+    await waitFor(async () => expect((await entryRow())?.bankTxId).toBeNull(), { timeout: 5000 });
+    await waitFor(() => expect(screen.queryByTestId('review-entry-failed')).toBeNull(), { timeout: 5000 });
+  }, 25_000);
+
   it('in a list the linked row wears a link mark and the entry stays behind it', async () => {
     await seed(true);
     renderApp('/transactions');

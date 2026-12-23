@@ -44,43 +44,49 @@ export function EntryReviewRow({ tx }: Readonly<{ tx: SpaceTx }>) {
   const { store, repo, spaceId } = useData();
   const { fmt } = useDisplayMoney();
   const [busy, setBusy] = useState(false);
+  const unlinkFailure = useWriteFailure('entry-unlink');
   const linked = tx.entry;
   if (!linked) return null;
   const takeApart = async () => {
     if (busy) return;
     setBusy(true);
     try {
-      const entry = await store.get('transaction', linked.id);
-      if (!entry?.bankTxId) return;
-      const raw = await store.get('transaction', entry.bankTxId);
-      await unlinkEntry(repo, spaceId, entry, raw ? { raw, feedSpaceId: raw.spaceId === spaceId ? undefined : raw.spaceId } : undefined);
-      void logActivity(store, repo, spaceId, 'entryUnlink', linked.title);
+      const done = await unlinkFailure.run(async () => {
+        const entry = await store.get('transaction', linked.id);
+        if (!entry?.bankTxId) return;
+        const raw = await store.get('transaction', entry.bankTxId);
+        await unlinkEntry(repo, spaceId, entry, raw ? { raw, feedSpaceId: raw.spaceId === spaceId ? undefined : raw.spaceId } : undefined);
+      });
+      if (done) void logActivity(store, repo, spaceId, 'entryUnlink', linked.title);
     } finally {
       setBusy(false);
     }
   };
   const day = parseLocalDate(linked.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
   return (
-    <div className="flex items-center" data-testid="review-entry-row">
-      <button
-        type="button"
-        data-testid="review-entry-open"
-        onClick={() => void navigate({ to: '/transactions/$txId', params: { txId: tx.id } })}
-        className="m-tap flex min-w-0 flex-1 items-center gap-2.5 border-none bg-transparent py-2.5 pr-1 pl-4 text-left text-[14px] text-ink"
-      >
-        <Icon name="link-variant" size={18} color="var(--m-accent-deep)" />
-        <span className="min-w-0 flex-1 truncate">{t('review.linkedEntry', { date: day, amount: fmt(linked.amountCents, tx.currency) })}</span>
-      </button>
-      <button
-        type="button"
-        data-testid="review-entry-unlink"
-        disabled={busy}
-        onClick={() => void takeApart()}
-        className="m-tap mr-3 shrink-0 border-none bg-transparent text-[12px] font-semibold text-accent-deep"
-      >
-        {t('entry.unlink')}
-      </button>
-    </div>
+    <>
+      <div className="flex items-center" data-testid="review-entry-row">
+        <button
+          type="button"
+          data-testid="review-entry-open"
+          onClick={() => void navigate({ to: '/transactions/$txId', params: { txId: tx.id } })}
+          className="m-tap flex min-w-0 flex-1 items-center gap-2.5 border-none bg-transparent py-2.5 pr-1 pl-4 text-left text-[14px] text-ink"
+        >
+          <Icon name="link-variant" size={18} color="var(--m-accent-deep)" />
+          <span className="min-w-0 flex-1 truncate">{t('review.linkedEntry', { date: day, amount: fmt(linked.amountCents, tx.currency) })}</span>
+        </button>
+        <button
+          type="button"
+          data-testid="review-entry-unlink"
+          disabled={busy}
+          onClick={() => void takeApart()}
+          className="m-tap mr-3 shrink-0 border-none bg-transparent text-[12px] font-semibold text-accent-deep"
+        >
+          {t('entry.unlink')}
+        </button>
+      </div>
+      <WriteFailedNote show={unlinkFailure.failed} testId="review-entry-failed" className="px-4 pb-2" />
+    </>
   );
 }
 
