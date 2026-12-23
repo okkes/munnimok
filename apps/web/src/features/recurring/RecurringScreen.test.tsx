@@ -2,7 +2,7 @@
 import 'fake-indexeddb/auto';
 import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
 import { resetApiCapabilitiesCache } from '@/lib/api';
 import { DEMO_SPACE_ID } from '@/db/seed';
@@ -50,12 +50,24 @@ async function seedNetflixPattern(db: MunniDB, needsReview: 0 | 1 = 0) {
   }
 }
 
+// the fill pass writes munni's guess into a payment that waits for review, a recurring cost it fits included, whenever
+// it gets there: held off where a test reads what is linked before the person applied
+const holdFillPass = (): void => {
+  vi.doMock('@/application/autoFill', async (original) => ({
+    ...(await original<typeof import('@/application/autoFill')>()),
+    autoFillSpaces: () => Promise.resolve(0),
+  }));
+};
+
 describe('RecurringScreen (demo identity)', () => {
   beforeEach(() => {
     localStorage.clear();
     sessionStorage.clear();
     indexedDB.deleteDatabase('munni_demo');
     clearRecurringView(); // #168 r5: the tab memory outlives renderApp by design
+  });
+  afterEach(() => {
+    vi.doUnmock('@/application/autoFill');
   });
 
   it('a sustained price change badges the row and the detail while the cost’s own amount waits for it; taken over, the list lets go and the detail keeps the news (#682)', async () => {
@@ -426,6 +438,7 @@ describe('RecurringScreen (demo identity)', () => {
   }, 15_000);
 
   it('accepting a suggestion prefills the sheet, links past payments as reviewed, detail lists them', async () => {
+    holdFillPass();
     const db = new MunniDB('munni_demo');
     const first = renderApp('/recurring');
     await screen.findByTestId('screen-recurring');
@@ -468,6 +481,7 @@ describe('RecurringScreen (demo identity)', () => {
   }, 20_000);
 
   it('the picked payments are put under the cost together or not at all', async () => {
+    holdFillPass();
     const db = new MunniDB('munni_demo');
     renderApp('/recurring');
     await screen.findByTestId('screen-recurring');
