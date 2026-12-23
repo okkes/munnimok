@@ -569,8 +569,7 @@ public sealed class BolAdapter : IProviderAdapter
             order.PlacedAt,
             // the payload states no order total: this is our own sum, flagged derived so the reconciliation flag keeps meaning
             // "a stated total was checked and agreed" on every provider
-            order.Total is { } total ? new ReceiptTotal(total, shape.TotalIsDerived) : null,
-            currency,
+            new ReceiptAmount(order.Total is { } total ? new ReceiptTotal(total, shape.TotalIsDerived) : null, currency),
             order.Payment,
             // no items asked: a receipt with none reconciles trivially, there is nothing to check a total against
             request.WantsItems ? order.Items : []);
