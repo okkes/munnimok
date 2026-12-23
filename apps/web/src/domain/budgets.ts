@@ -2,6 +2,8 @@ import type { BudgetRow, SpacePeriodType, TxSplit, TxView, WeekStart } from '@/d
 import { txSliceViews } from './txSlices';
 import type { Period } from './periods';
 import { localIsoDay, nextPeriod } from './periods';
+import { addInto, emptyTally, missingAcross } from './spaceLens';
+import type { SpaceLens, Tally } from './spaceLens';
 
 /** budget math is pure: carry-over is REPLAYED from history, never stored, so every device computes the same numbers */
 
@@ -101,24 +103,28 @@ export function budgetFamily(catIds: readonly string[], catalog: CatalogLookup):
 }
 
 // slice-aware: a split transaction contributes only its family slices, so reimbursed value never counts as spending;
-// a typed part answers to its OWN kind (a loan part in the phone bill never eats the telecom budget)
-export function budgetSpentCents(
+// a typed part answers to its OWN kind (a loan part in the phone bill never eats the telecom budget); each payment
+// converts at its own day's rate, and one without a rate is left out and named
+export function budgetSpent(
   txs: readonly TxView[],
   family: ReadonlySet<string>,
   period: Period,
-): number {
-  let total = 0;
+  lens: SpaceLens,
+): Tally {
+  const tally = emptyTally();
   for (const tx of txs) {
     if (tx.deleted !== 0) continue;
     if (tx.date < period.start || tx.date > period.end) continue;
+    let own = 0;
     for (const view of txSliceViews(tx)) {
       if (view.effType !== 'expense' || !family.has(view.catId ?? '')) continue;
       // whole-row views (a category spread included, #211) contribute
       // SIGNED — refunds keep reducing spend; parts are magnitudes
-      total += view.fromParts ? Math.abs(view.amountCents) : -view.amountCents;
+      own += view.fromParts ? Math.abs(view.amountCents) : -view.amountCents;
     }
+    addInto(tally, lens, { id: tx.id, currency: tx.currency, on: tx.date }, own);
   }
-  return total;
+  return tally;
 }
 
 /** one line of a budget's payments: the transaction, the split part the
@@ -130,7 +136,7 @@ export interface BudgetPayment {
   spentCents: number;
 }
 
-// #579: the payments behind budgetSpentCents (same slices), newest first:
+// #579: the payments behind budgetSpent (same slices, each in its own currency), newest first:
 // a split whose part is in the budget is listed even when the rest belongs elsewhere
 export function budgetPayments(
   txs: readonly TxView[],
@@ -164,11 +170,24 @@ export function carriedCents(
   txs: readonly TxView[],
   family: ReadonlySet<string>,
   today: string,
+  lens: SpaceLens,
   opts: BudgetPeriodOpts = {},
 ): number {
-  if (budget.carryOver !== 1) return 0;
+  return carryReplay(budget, txs, family, today, lens, opts).cents;
+}
+
+/** the carried leftover, with what the replayed periods converted or had no rate for */
+function carryReplay(
+  budget: BudgetRow,
+  txs: readonly TxView[],
+  family: ReadonlySet<string>,
+  today: string,
+  lens: SpaceLens,
+  opts: BudgetPeriodOpts,
+): Tally {
+  if (budget.carryOver !== 1) return emptyTally();
   const current = cycleIndex(budget, today, opts);
-  if (current <= 0) return 0;
+  if (current <= 0) return emptyTally();
 
   const window =
     budget.carryMode === 'periods'
@@ -177,12 +196,14 @@ export function carriedCents(
   const cap = budget.carryMode === 'cap' ? Math.max(0, budget.carryCapCents ?? 0) : Number.POSITIVE_INFINITY;
 
   let carried = 0;
+  const replayed: Tally[] = [];
   for (let index = current - window; index < current; index++) {
-    const spent = budgetSpentCents(txs, family, budgetPeriodAt(budget, index, opts));
-    const leftover = budget.amountCents + carried - spent;
+    const spent = budgetSpent(txs, family, budgetPeriodAt(budget, index, opts), lens);
+    replayed.push(spent);
+    const leftover = budget.amountCents + carried - spent.cents;
     carried = Math.min(Math.max(leftover, 0), cap);
   }
-  return carried;
+  return { cents: carried, estimated: replayed.some((t) => t.estimated), missing: missingAcross(replayed) };
 }
 
 export interface BudgetStatus {
@@ -195,6 +216,10 @@ export interface BudgetStatus {
   leftCents: number;
   /** spent / limit; 0 when the limit is 0 */
   ratio: number;
+  /** a payment in another currency is in the figures, converted */
+  estimated: boolean;
+  /** payments in another currency without a rate, left out of this period and of the carried leftover */
+  missing: string[];
 }
 
 export function budgetStatus(
@@ -202,21 +227,25 @@ export function budgetStatus(
   txs: readonly TxView[],
   catalog: CatalogLookup,
   today: string,
+  lens: SpaceLens,
   opts: BudgetPeriodOpts = {},
 ): BudgetStatus {
   const family = budgetFamily(budget.catIds, catalog);
   const period = currentBudgetPeriod(budget, today, opts);
-  const carried = carriedCents(budget, txs, family, today, opts);
-  const spent = budgetSpentCents(txs, family, period);
-  const limit = budget.amountCents + carried;
+  const carry = carryReplay(budget, txs, family, today, lens, opts);
+  const now = budgetSpent(txs, family, period, lens);
+  const spent = now.cents;
+  const limit = budget.amountCents + carry.cents;
   return {
     budget,
     period,
     spentCents: spent,
-    carriedCents: carried,
+    carriedCents: carry.cents,
     limitCents: limit,
     leftCents: limit - spent,
     ratio: limit > 0 ? spent / limit : 0,
+    estimated: now.estimated || carry.estimated,
+    missing: missingAcross([now, carry]),
   };
 }
 

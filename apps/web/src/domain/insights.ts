@@ -1,5 +1,5 @@
 import type { AccountRow, BudgetRow, RecurringRow } from '@/db/types';
-import { budgetFamily, budgetOptsFor, budgetPeriodAt, budgetSpentCents, cycleIndex } from './budgets';
+import { budgetFamily, budgetOptsFor, budgetPeriodAt, budgetSpent, cycleIndex } from './budgets';
 import { simulateDebtAlone, toPlanDebts } from './debtPlan';
 import { loanRemainingCents, monthlyPaymentCents } from './debts';
 import { billChanged, duplicateCharge, isFundingRec, missedCharge, salaryLate } from './insightCharges';
@@ -8,6 +8,7 @@ import { PERIODS_PER_YEAR, inCurrency, mainOf, spentCents } from './insightModel
 import { categoryDrift, expensiveWeekday, noSpendDays, spendingPace } from './insightSpending';
 import { minorOfMajor, roundToMajor } from './currency';
 import { cycleMonths } from './recurring';
+import { NO_RATE_BOOK } from './spaceLens';
 import { detectPriceChange } from './recurringPrice';
 import { merchantKey } from './merchantKey';
 import { txTitle } from '@/lib/text';
@@ -137,7 +138,9 @@ export function budgetRealityCheck(inputs: InsightInputs): Insight[] {
     const current = cycleIndex(budget, inputs.today, opts);
     if (current < 3) continue;
     const family = budgetFamily(budget.catIds, inputs.catalog);
-    const spends = [1, 2, 3].map((back) => budgetSpentCents(inputs.txs, family, budgetPeriodAt(budget, current - back, opts)));
+    // like every insight, a payment in another currency stays out (inCurrency): no rate book is read here
+    const lens = { currency: inputs.currency, book: NO_RATE_BOOK };
+    const spends = [1, 2, 3].map((back) => budgetSpent(inputs.txs, family, budgetPeriodAt(budget, current - back, opts), lens).cents);
     if (!spends.every((spent) => spent > budget.amountCents)) continue;
     const suggested = roundToMajor(spends.reduce((sum, s) => sum + s, 0) / spends.length, inputs.currency);
     out.push({

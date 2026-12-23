@@ -67,6 +67,17 @@ describe('collectBudgetAlerts (budgets design P4)', () => {
     db.close();
   });
 
+  it('a budget holding a payment in another currency is not warned about on a figure that leaves it out', async () => {
+    const db = new MunniDB(DB);
+    await seed(db, { spentCents: 8500, notifyAtPct: 80 });
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t3'), { trackOutbox: false });
+    await repo.upsert('transaction', SPACE, 't-usd', {
+      accountId: 'a2', date: localIso(), amountCents: -1000, currency: 'USD', merchant: 'Corner shop', catId: 'groceries', needsReview: 0,
+    });
+    expect(await collectBudgetAlerts(new DexieBackend(db), SPACE, 'en')).toHaveLength(0);
+    db.close();
+  });
+
   it('over-budget wording carries the overshoot amount (dutch)', async () => {
     const db = new MunniDB(DB);
     await seed(db, { spentCents: 12_000, notifyAtPct: 100 });

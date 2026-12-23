@@ -6,12 +6,14 @@ import { LOCALES, useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { useBudgets } from '@/application/budgets';
+import { useRateBook } from '@/application/fxBook';
 import { useSpaceTransactions } from '@/application/transactions';
 import { localToday } from '@/application/recurring';
-import { budgetFamily, budgetOptsFor, budgetPayments, budgetPeriodAt, budgetSpentCents, budgetStatus, cycleIndex } from '@/domain/budgets';
+import { budgetFamily, budgetOptsFor, budgetPayments, budgetPeriodAt, budgetSpent, budgetStatus, cycleIndex } from '@/domain/budgets';
 import { REIMBURSED_ID } from '@/domain/categories';
 import { netAmountCents } from '@/domain/reimbursement';
 import { catName, useCategories } from '@/features/categories/useCategories';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Bars } from '@/ui/charts/Bars';
@@ -37,39 +39,43 @@ export function BudgetDetailScreen() {
   const today = localToday();
 
   const [catFilter, setCatFilter] = useState<string | null>(null);
+  const book = useRateBook();
 
   const view = useMemo(() => {
     if (!budget || !txs) return undefined;
     const family = budgetFamily(budget.catIds, cats);
     const opts = budgetOptsFor(space);
-    const status = budgetStatus(budget, txs, cats, today, opts);
+    const lens = { currency: space?.currency ?? 'EUR', book };
+    const status = budgetStatus(budget, txs, cats, today, lens, opts);
     const currentIndex = cycleIndex(budget, today, opts);
     const shownIndex = Math.max(0, currentIndex + offset);
     const period = budgetPeriodAt(budget, shownIndex, opts);
-    const spent = offset === 0 ? status.spentCents : budgetSpentCents(txs, family, period);
+    const shown = offset === 0 ? { cents: status.spentCents, estimated: status.estimated, missing: status.missing } : budgetSpent(txs, family, period, lens);
+    const spent = shown.cents;
     const limit = offset === 0 ? status.limitCents : budget.amountCents;
     const listFamily = catFilter ? budgetFamily([catFilter], cats) : family;
     // #579: the payments are the slices the spending counts — a split's
     // part in the budget stands as its own line
     const list = budgetPayments(txs, listFamily, period);
-    const perCat = budget.catIds.map((catId) => ({
-      catId,
-      spentCents: budgetSpentCents(txs, budgetFamily([catId], cats), period),
-    }));
+    const perCat = budget.catIds.map((catId) => {
+      const own = budgetSpent(txs, budgetFamily([catId], cats), period, lens);
+      return { catId, spentCents: own.cents, estimated: own.estimated };
+    });
     const historyStart = Math.max(0, currentIndex - 7);
     const history = [];
     for (let i = historyStart; i <= currentIndex; i += 1) {
       const p = budgetPeriodAt(budget, i, opts);
-      history.push({ start: p.start, spentCents: budgetSpentCents(txs, family, p) });
+      history.push({ start: p.start, spentCents: budgetSpent(txs, family, p, lens).cents });
     }
-    return { status, period, spent, limit, list, perCat, history, historyStart, currentIndex, atStart: shownIndex === 0 };
-  }, [budget, txs, cats, today, offset, catFilter, space]);
+    const { estimated, missing } = shown;
+    return { status, period, spent, estimated, missing, limit, list, perCat, history, historyStart, currentIndex, atStart: shownIndex === 0 };
+  }, [budget, txs, cats, today, offset, catFilter, space, book]);
 
   const { fmt } = useDisplayMoney();
   if (!budget || !view)
     return <div className="h-full" data-testid="screen-budget-detail" />;
 
-  const { period, spent, limit, list, perCat, history, historyStart, currentIndex, status, atStart } = view;
+  const { period, spent, estimated, missing, limit, list, perCat, history, historyStart, currentIndex, status, atStart } = view;
   const daysLeft = Math.max(0, Math.round((Date.parse(period.end) - Date.parse(today)) / 86_400_000)) + 1;
   const ratio = limit > 0 ? spent / limit : 0;
   const over = ratio > 1;
@@ -130,13 +136,13 @@ export function BudgetDetailScreen() {
           tile={<Tile size={48} icon={budget.icon ?? 'wallet-outline'} bg={budgetSoft(ratio)} color={color} />}
           number={
             <span style={{ color: over ? color : undefined }} data-testid="budgetdetail-spent">
-              {money(spent)}
+              {markEstimated(money(spent), estimated)}
             </span>
           }
           sub={t('budgets.of', { amount: money(limit) })}
           right={
             <span className="m-num shrink-0 text-[14px] font-semibold" style={{ color }} data-testid="budgetdetail-left">
-              {t(over ? 'budgets.over' : 'budgets.left', { amount: money(Math.abs(limit - spent)) })}
+              {t(over ? 'budgets.over' : 'budgets.left', { amount: markEstimated(money(Math.abs(limit - spent)), estimated) })}
             </span>
           }
           progress={
@@ -160,6 +166,8 @@ export function BudgetDetailScreen() {
             ) : undefined
           }
         />
+
+        <NotCountedNote count={missing.length} testId="budgetdetail-not-counted" className="mt-2" />
 
         {/* weekly budgets get weekly bars, the running cycle is hollow, the dashed line is the limit */}
         {history.length > 1 && (
@@ -188,7 +196,7 @@ export function BudgetDetailScreen() {
 
         <div className="m-cap mt-5 mb-1 px-1">{t('screen.categories')}</div>
         <div className="rounded-card border border-line bg-surface px-4 py-1" data-testid="budgetdetail-cats">
-          {perCat.map(({ catId, spentCents }) => {
+          {perCat.map(({ catId, spentCents, estimated: catEstimated }) => {
             const cat = cats.byId(catId);
             const active = catFilter === catId;
             return (
@@ -202,7 +210,7 @@ export function BudgetDetailScreen() {
               >
                 <Icon name={cat.icon} size={17} color={cat.color ?? cats.byId(cat.parentId)?.color ?? 'var(--m-ink-3)'} />
                 <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{catName(cat, t)}</span>
-                <span className="m-num text-[14px] font-semibold text-ink">{money(spentCents)}</span>
+                <span className="m-num text-[14px] font-semibold text-ink">{markEstimated(money(spentCents), catEstimated)}</span>
                 <Icon
                   name={active ? 'filter-check' : 'filter-outline'}
                   size={14}

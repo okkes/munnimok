@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useRateBook } from './fxBook';
 import { useData } from '@/app/data';
 import { logActivity, logRowActivity } from './activity';
 import { useQuery } from '@/db/useQuery';
@@ -31,12 +32,14 @@ export function useBudgetStatuses(): BudgetStatus[] | undefined {
   const cats = useCategories();
   // the space's first weekday and period shape steer the cycles (#369, #370)
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId], undefined, `space:${spaceId}`);
+  const book = useRateBook();
   return useMemo(() => {
     if (!budgets || !txs) return undefined;
     const today = localToday();
     const opts = budgetOptsFor(space);
-    return sortByUrgency(budgets.filter((b) => b.active === 1).map((b) => budgetStatus(b, txs, cats, today, opts)));
-  }, [budgets, txs, cats, space]);
+    const lens = { currency: space?.currency ?? 'EUR', book };
+    return sortByUrgency(budgets.filter((b) => b.active === 1).map((b) => budgetStatus(b, txs, cats, today, lens, opts)));
+  }, [budgets, txs, cats, space, book]);
 }
 
 export interface BudgetOps {

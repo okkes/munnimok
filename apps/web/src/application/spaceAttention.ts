@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { rateBookFor } from './fxBook';
 import { useData } from '@/app/data';
 import { visibleTransactions } from '@/db/joined';
 import type { StorageBackend } from '@/db/backend';
@@ -25,7 +26,8 @@ export async function spaceAttention(store: StorageBackend, spaceId: string): Pr
     const catalog = buildCatalog(vis.rows, vis.sharedScope, vis.hiddenMains, await cachedCatalog(store));
     const today = localToday();
     const space = await store.get('space', spaceId);
-    budgetOver = budgets.some((b) => budgetStatus(b, txs, catalog, today, budgetOptsFor(space)).leftCents < 0);
+    const lens = { currency: space?.currency ?? 'EUR', book: await rateBookFor(store) };
+    budgetOver = budgets.some((b) => budgetStatus(b, txs, catalog, today, lens, budgetOptsFor(space)).leftCents < 0);
   }
   return { reviewCount, budgetOver };
 }

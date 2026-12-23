@@ -853,7 +853,7 @@ export function HomeScreen() {
                       </span>
                       <span className="m-num text-[12px] font-semibold" style={{ color }}>
                         {t(over ? 'budgets.over' : 'budgets.left', {
-                          amount: fmt(Math.abs(status.leftCents), currency),
+                          amount: markEstimated(fmt(Math.abs(status.leftCents), currency), status.estimated),
                         })}
                       </span>
                     </span>

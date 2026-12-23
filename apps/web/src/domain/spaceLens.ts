@@ -19,6 +19,9 @@ export interface Tally {
 
 export const emptyTally = (): Tally => ({ cents: 0, estimated: false, missing: [] });
 
+/** a book that knows no rate: every amount of another currency is left out and named, never added as it stands */
+export const NO_RATE_BOOK: RateBook = { between: () => null };
+
 /** `on` is the flow's own day, or 'latest' for a balance */
 export const inLens = (lens: SpaceLens, cents: number, currency: string, on: string): Converted =>
   convert({ cents, currency }, lens.currency, on, lens.book);
