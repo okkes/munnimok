@@ -655,7 +655,8 @@ public class EventClaimTests : IClassFixture<SyncApiFactory>
         Assert.Contains(OtherPictureBytes, await ReadableAsync(w.Yara, w.Scope));
     }
 
-    // a copied receipt keeps what is known of its figures: a missing one stays missing, a worked-out one keeps its mark
+    // a copied receipt keeps what is known of its figures: a missing one stays missing, a worked-out one keeps its mark,
+    // a weighed line the unit its quantity is in
     [Fact]
     public async Task A_claim_card_s_receipt_keeps_its_missing_and_worked_out_figures()
     {
@@ -664,7 +665,7 @@ public class EventClaimTests : IClassFixture<SyncApiFactory>
         {
             ["card"] = JsonSerializer.SerializeToElement(System.Text.Json.Nodes.JsonNode.Parse("""
                 {"receipts":[{"merchant":"Seaside Inn","totalCents":1250,"totalSure":"est",
-                  "items":[{"name":"Tea","cents":null},{"name":"Cake","cents":1250,"sure":"est"}]}]}
+                  "items":[{"name":"Tea","cents":null},{"name":"Cake","qty":0.5,"unit":"kg","cents":1250,"sure":"est"}]}]}
                 """)),
         };
         var claim = Op(w.Scope, EventScopes.TxEntity, ClaimId(w.EventId, "tx-1", w.X, 1250), "000000200-0000-devA", fields);
@@ -676,6 +677,7 @@ public class EventClaimTests : IClassFixture<SyncApiFactory>
         Assert.Equal("est", receipt.GetProperty("totalSure").GetString());
         Assert.Equal(JsonValueKind.Null, receipt.GetProperty("items")[0].GetProperty("cents").ValueKind);
         Assert.Equal("est", receipt.GetProperty("items")[1].GetProperty("sure").GetString());
+        Assert.Equal("kg", receipt.GetProperty("items")[1].GetProperty("unit").GetString());
     }
 
     [Fact]
