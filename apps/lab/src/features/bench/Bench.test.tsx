@@ -2,7 +2,7 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AGENTS, BENCH_SESSIONS, CATALOGUE, HAPPY, HOSTED_AGENT, JOBS, renderLab, scriptFetch } from '../../test/harness';
 import { signingInLine } from './BenchScreen';
-import { cellText, columnsOf, encodeTaps, paramsBody } from './benchFacts';
+import { cellText, columnsOf, encodeTaps, figureText, paramsBody } from './benchFacts';
 import { agentWhere, waitingLine } from './ConnectScreen';
 import { parseSize } from './LiveView';
 
@@ -238,6 +238,13 @@ describe('Bench', () => {
     expect(cellText(null)).toBe('');
     expect(cellText('x'.repeat(100))).toBe(`${'x'.repeat(77)}…`);
     expect(cellText([{ a: 1 }])).toBe('[{"a":1}]');
+    // a receipt's total the party never stated: worked out from the lines it reads "≈", missing a dash, never blank or 0
+    const receipt = RECEIPTS[0];
+    expect(figureText(receipt, 'total')).toBe('12.50 EUR');
+    expect(figureText({ ...receipt, totalIsDerived: true }, 'total')).toBe('≈ 12.50 EUR');
+    expect(figureText({ ...receipt, total: undefined }, 'total')).toBe('–');
+    expect(figureText(receipt, 'merchant')).toBe('Mock store');
+    expect(figureText({ id: 'acc_1', balance: null }, 'total')).toBe('');
     expect(encodeTaps([])).toBe('tap.v1:');
     expect(encodeTaps([{ x: 1.2, y: -0.1 }])).toBe('tap.v1:1.0000,0.0000;submit');
     expect(parseSize(null)).toEqual({ width: 390, height: 844 });
