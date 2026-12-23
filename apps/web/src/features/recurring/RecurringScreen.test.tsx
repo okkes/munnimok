@@ -467,6 +467,37 @@ describe('RecurringScreen (demo identity)', () => {
     db.close();
   }, 20_000);
 
+  it('the picked payments are put under the cost together or not at all', async () => {
+    const db = new MunniDB('munni_demo');
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+    await seedNetflixPattern(db, 1);
+    fireEvent.click(await screen.findByTestId('recurring-suggestions-banner', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('recurring-accept-netflix com'));
+    fireEvent.click(await screen.findByTestId('recform-save'));
+    await screen.findByTestId('recmatch-list', {}, { timeout: 5000 });
+    await waitFor(() => expect(document.querySelectorAll('[data-testid^="recmatch-pick-"]:checked')).toHaveLength(4));
+
+    const upsert = Repo.prototype.upsert;
+    let refused = 0;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      if (args[2] !== 'nfx_2') return upsert.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof upsert);
+    try {
+      fireEvent.click(screen.getByTestId('recmatch-apply'));
+      await waitFor(() => expect(refused).toBe(1), { timeout: 5000 });
+      // a write of its own takes its turn after the sheet's
+      await db.transaction('rw', db.transactions, async () => undefined);
+    } finally {
+      failing.mockRestore();
+    }
+    expect(await db.transactions.filter((t) => !!t.recurringId).count()).toBe(0);
+    expect(await db.transactions.filter((t) => t.id.startsWith('nfx_') && t.needsReview === 1).count()).toBe(4);
+    db.close();
+  }, 20_000);
+
   it('a steady loan-shaped pattern (DUO) is offered on the debts screen and tracks in place, prefilled', async () => {
     const db = new MunniDB('munni_demo');
     renderApp('/debts');

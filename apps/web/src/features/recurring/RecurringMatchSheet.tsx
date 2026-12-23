@@ -9,7 +9,10 @@ import { pairWithExistingRow } from '@/application/counterPair';
 import { writeTxTransform } from '@/db/joined';
 import type { TransactionRow } from '@/db/types';
 import { BulkCounterQueue } from '@/features/transactions/TxKindSheet';
-import { useRecurringOps } from '@/application/recurring';
+import { writeRecurringLink } from '@/application/recurring';
+import { logActivity } from '@/application/activity';
+import { reportError } from '@/lib/report';
+import { txTitle } from '@/lib/text';
 import { REIMBURSED_ID } from '@/domain/categories';
 import { merchantKey } from '@/domain/merchantKey';
 import { cycleKeyOf, recurringAmountMatches } from '@/domain/recurring';
@@ -22,7 +25,6 @@ import { TxRow } from '@/ui/TxRow';
 export function RecurringMatchSheet({ recId, onClose }: Readonly<{ recId: string | null; onClose: () => void }>) {
   const { t } = useLang();
   const { store, repo, spaceId } = useData();
-  const ops = useRecurringOps();
   const txs = useSpaceTransactions();
   const accounts = useSpaceAccounts();
   const rec = useQuery(store, async () => (recId ? store.get('recurring', recId) : undefined), [recId]);
@@ -78,29 +80,36 @@ export function RecurringMatchSheet({ recId, onClose }: Readonly<{ recId: string
     if (!recId || busy) return;
     setBusy(true);
     try {
-      const linked: SpaceTx[] = [];
-      for (const tx of candidates) {
-        if (!picked.has(tx.id)) continue;
-        await ops.linkTx(tx, recId);
-        linked.push(tx);
-      }
+      const chosen = candidates.filter((tx) => picked.has(tx.id));
+      // the picked payments go under the cost together: a write that fails leaves none of them moved
+      const linked = await repo.atomic(async (set) => {
+        const done: SpaceTx[] = [];
+        for (const tx of chosen) if (await writeRecurringLink(set, tx, recId)) done.push(tx);
+        return done;
+      });
+      for (const tx of linked) void logActivity(store, repo, spaceId, 'txLink', txTitle(tx));
       // #274: a bank-fed counterparty can't mint its legs: each linked row picks its own counter tx
-      // manual counters mint inside linkTx
+      // manual counters mint inside the link
       if (counterAcct && counterAcct.source !== 'manual' && linked.length > 0) {
         setCounterQueue(linked);
         return;
       }
       onClose();
+    } catch (err) {
+      reportError('recurring-match', err);
     } finally {
       setBusy(false);
     }
   };
 
   const resolveCounter = async (item: TransactionRow, peerId: string | null) => {
-    if (!peerId) return; // link-and-wait: linkTx already wrote the link
+    if (!peerId) return; // link-and-wait: the link is written already
     const row = txs?.find((tx) => tx.id === item.id) ?? (item as SpaceTx);
-    await writeTxTransform(repo, row, { transferPeerId: peerId });
-    await pairWithExistingRow(store, repo, spaceId, row, peerId, txs);
+    // the row and the picked one point at each other, or neither does
+    await repo.atomic(async (set) => {
+      await writeTxTransform(set, row, { transferPeerId: peerId });
+      await pairWithExistingRow(set.store, set, spaceId, row, peerId, txs);
+    });
   };
 
   return (
@@ -148,7 +157,7 @@ export function RecurringMatchSheet({ recId, onClose }: Readonly<{ recId: string
           queue={counterQueue}
           target={{ id: counterAcct.id, name: counterAcct.name }}
           rows={txs ?? []}
-          onResolve={(item, peerId) => void resolveCounter(item, peerId)}
+          onResolve={(item, peerId) => void resolveCounter(item, peerId).catch((err: unknown) => reportError('recurring-match', err))}
           onDone={() => {
             setCounterQueue(null);
             onClose();

@@ -149,26 +149,32 @@ export function useRecurringOps(): RecurringOps {
     dismissSuggestion: (key) =>
       repo.upsert('recurringDismiss', spaceId, recurringDismissId(spaceId, key), { merchantKey: key }),
     linkTx: async (tx, recurringId) => {
-      if (recurringId && !canBeRecurringCost(tx.amountCents)) return;
-      // the recurring OWNS the category: linking re-files, unless filed as expected reimbursement or reimbursed
-      const rec = recurringId ? await store.get('recurring', recurringId) : undefined;
-      const refile =
-        rec?.catId && tx.catId !== rec.catId && tx.catId !== 'reimbursed' && tx.catId !== 'expenseReimburse'
-          ? { catId: rec.catId }
-          : {};
-      // #784: a payment the person puts under a recurring cost is reviewed by that, whatever its category was; the
-      // automatic linker never writes the flag
-      const reviewed = recurringId ? { needsReview: 0 as const } : {};
-      // #274: the recurring's counterparty rides to its rows; for a manual counter the choke mints the leg here
-      const counter =
-        rec?.linkedAccountId && tx.linkedAccountId !== rec.linkedAccountId
-          ? { linkedAccountId: rec.linkedAccountId }
-          : {};
-      await writeTxTransform(repo, tx, { recurringId, ...refile, ...reviewed, ...counter });
-      void logActivity(store, repo, spaceId, 'txLink', txTitle(tx));
+      if (await writeRecurringLink(repo, tx, recurringId)) void logActivity(store, repo, spaceId, 'txLink', txTitle(tx));
     },
     reconcile: () => reconcileRecurringLinks(store, repo, spaceId),
   };
+}
+
+/** the writes of putting a payment under a recurring cost ('' takes it out); reads through the Repo it is handed, so a
+ *  caller may run several in one set. False: income is never a recurring cost, nothing was written */
+export async function writeRecurringLink(repo: Repo, tx: SpaceTx, recurringId: string): Promise<boolean> {
+  if (recurringId && !canBeRecurringCost(tx.amountCents)) return false;
+  // the recurring OWNS the category: linking re-files, unless filed as expected reimbursement or reimbursed
+  const rec = recurringId ? await repo.store.get('recurring', recurringId) : undefined;
+  const refile =
+    rec?.catId && tx.catId !== rec.catId && tx.catId !== 'reimbursed' && tx.catId !== 'expenseReimburse'
+      ? { catId: rec.catId }
+      : {};
+  // #784: a payment the person puts under a recurring cost is reviewed by that, whatever its category was; the
+  // automatic linker never writes the flag
+  const reviewed = recurringId ? { needsReview: 0 as const } : {};
+  // #274: the recurring's counterparty rides to its rows; for a manual counter the choke mints the leg here
+  const counter =
+    rec?.linkedAccountId && tx.linkedAccountId !== rec.linkedAccountId
+      ? { linkedAccountId: rec.linkedAccountId }
+      : {};
+  await writeTxTransform(repo, tx, { recurringId, ...refile, ...reviewed, ...counter });
+  return true;
 }
 
 const reconcilableRow = (tx: SpaceTx): boolean =>
