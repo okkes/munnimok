@@ -2,7 +2,6 @@ import { createContext, useCallback, useContext, useMemo } from 'react';
 import type { ReactNode } from 'react';
 import { useQuery } from '@/db/useQuery';
 import { useData } from '@/app/data';
-import { useSession } from '@/app/session';
 import { useRateBook } from '@/application/fxBook';
 import { convert } from '@/domain/fx';
 import type { RateBook } from '@/domain/fx';
@@ -44,14 +43,12 @@ export function fmtThroughLens(
   return out.kind === 'noRate' ? fmtCents(cents, currency, lang, opts) : fmtCents(out.cents, target, lang, opts);
 }
 
-const NO_DAYS = { days: {} };
 const NO_FETCH = (): void => undefined;
 
 // subscriptions live once in the provider: per-row hooks re-read the rates cache on every write and slowed sync pulls
 function useDisplayMoneyStandalone(): DisplayMoney {
   const { lang } = useLang();
   const { store } = useData();
-  const online = useSession((s) => s.identity?.kind === 'user');
   const profile = useQuery(
     store,
     async () => (await store.metaGet('profile'))?.value as { displayCurrency?: string } | undefined,
@@ -62,10 +59,10 @@ function useDisplayMoneyStandalone(): DisplayMoney {
   const cache = useQuery(store, async () => readFxCache(store), [], undefined, 'rates:fx');
   const manual = useQuery(store, async () => readManualRates(store), [], undefined, 'rates:manual');
 
-  // the older sums read the same sources as the book: an identity that never calls out has its typed pairs only
+  // the older sums read the same sources as the book: what the device keeps, and the typed pairs
   const display: DisplayContext | null = useMemo(
-    () => (displayCurrency && cache ? { currency: displayCurrency, cache: online ? dayView(cache) : NO_DAYS, manual: manual ?? {} } : null),
-    [displayCurrency, cache, manual, online],
+    () => (displayCurrency && cache ? { currency: displayCurrency, cache: dayView(cache), manual: manual ?? {} } : null),
+    [displayCurrency, cache, manual],
   );
 
   const fmt = useCallback(
