@@ -1,9 +1,10 @@
 import type { TransactionRow, TxSplit } from '@/db/types';
 import { EXPECTED_REIMBURSE_ID, RECEIVED_REIMBURSE_ID } from '@/domain/categories';
+import { merchantKey } from '@/domain/merchantKey';
 import { creditRemainingCents, netAmountCents, remainingCents } from '@/domain/reimbursement';
 
-// link-screen candidate scoring from timing, Dutch P2P wording, reimbursement-category filing and size
-// a repayment is never much more than what it repays
+// link-screen candidate scoring from timing, Dutch P2P wording, reimbursement-category filing, the sender and size
+// a repayment is never much more than what it repays, and never comes in before what it repays
 
 /** P2P repayment vocabulary Dutch banks stamp on transfers */
 const REPAY_WORDS = /tikkie|betaalverzoek|payment request|terugbetaling|terugstorting/i;
@@ -82,10 +83,35 @@ function amountScore(candidateCents: number, neededCents: number): number {
   return 0; // a repayment far bigger than the expense is a different story
 }
 
-// amounts of two currencies are not compared without a rate: such a candidate is scored on everything but its size
-function sizeScore(anchor: TransactionRow, tx: TransactionRow, anchorIsExpense: boolean, needed: number, givenOf: (id: string) => number): number {
-  if (anchor.currency.trim().toUpperCase() !== tx.currency.trim().toUpperCase()) return 0;
-  return anchorIsExpense ? amountScore(creditRemainingCents(tx, givenOf(tx.id)), needed) : amountScore(needed, remainingCents(tx));
+/** a bank may book money back a day or two ahead of the payment it repays; earlier than that it is other money */
+const EARLY_SLACK_DAYS = 2;
+/** how long after a payment an amount equal to what the person expects back still speaks for itself */
+const EXPECTED_WINDOW_DAYS = 60;
+
+interface ExpectedBack {
+  cents: number;
+  /** the person filed that amount under a reimbursement category themselves */
+  said: boolean;
+}
+
+function expectedBack(expense: TransactionRow, partId: string | undefined): ExpectedBack {
+  const part = partId ? (expense.splits ?? []).find((p) => p.id === partId) : undefined;
+  const said = part ? partEarmarkCents(part) !== null : reimbEarmarkCents(expense) !== null;
+  return { cents: expenseNeedCents(expense, partId), said };
+}
+
+// #809: exactly what the person marked as expected back is the strongest sign there is, and leads the list.
+// Amounts of two currencies are not compared without a rate: such a candidate is scored on everything but its size
+function sizeScore(expense: TransactionRow, credit: TransactionRow, expected: ExpectedBack, giveCents: number, days: number): { score: number; expectedExact: boolean } {
+  if (expense.currency.trim().toUpperCase() !== credit.currency.trim().toUpperCase()) return { score: 0, expectedExact: false };
+  const expectedExact = expected.said && giveCents > 0 && giveCents === expected.cents && days <= EXPECTED_WINDOW_DAYS;
+  return { score: expectedExact ? 5 : amountScore(giveCents, expected.cents), expectedExact };
+}
+
+/** the shop that was paid paying back, or the person who was paid */
+function sameSender(expense: TransactionRow, credit: TransactionRow): boolean {
+  const key = merchantKey(expense.merchant);
+  return key !== '' && key === merchantKey(credit.merchant);
 }
 
 function timingScore(days: number): number {
@@ -100,23 +126,31 @@ export interface ScoredCandidate<T extends TransactionRow> {
 }
 
 // direction follows the anchor's sign: an expense looks forward at credits, a credit back at expenses
-// only a score of at least 4 qualifies: one weak signal alone never makes a suggestion
+// only a score of at least 4 qualifies: one weak signal alone never makes a suggestion.
+// `partId` = the part of an expense anchor the link is for: it is measured by what that part expects back
 export function suggestCounterparts<T extends TransactionRow>(
   anchor: TransactionRow,
   candidates: readonly T[],
   givenOf: (id: string) => number,
+  partId?: string,
 ): ScoredCandidate<T>[] {
   const anchorIsExpense = anchor.amountCents < 0;
-  const needed = anchorIsExpense ? remainingCents(anchor) : creditRemainingCents(anchor, givenOf(anchor.id));
-  const scored = candidates.map((tx) => {
+  const scored = candidates.flatMap((tx) => {
+    const expense = anchorIsExpense ? anchor : tx;
+    const credit = anchorIsExpense ? tx : anchor;
+    const days = dayDiff(expense.date, credit.date);
+    // #809: money that came in before the payment is not what pays it back, however it is filed
+    if (days < -EARLY_SLACK_DAYS) return [];
+    const expected = expectedBack(expense, anchorIsExpense ? partId : undefined);
+    const size = sizeScore(expense, credit, expected, creditRemainingCents(credit, givenOf(credit.id)), days);
     const filed = filedAsReimbursement(tx) ? 3 : 0;
     const worded = REPAY_WORDS.test(tx.merchant) ? 2 : 0;
-    const days = anchorIsExpense ? dayDiff(anchor.date, tx.date) : dayDiff(tx.date, anchor.date);
-    const size = sizeScore(anchor, tx, anchorIsExpense, needed, givenOf);
-    return { tx, score: filed + worded + timingScore(days) + size };
+    const sender = sameSender(expense, credit) ? 2 : 0;
+    const score = filed + worded + sender + timingScore(days) + size.score;
+    return score >= 4 ? [{ tx, score, lead: size.expectedExact }] : [];
   });
   return scored
-    .filter((entry) => entry.score >= 4)
-    .sort((a, b) => b.score - a.score || b.tx.date.localeCompare(a.tx.date))
-    .slice(0, 2);
+    .sort((a, b) => Number(b.lead) - Number(a.lead) || b.score - a.score || b.tx.date.localeCompare(a.tx.date))
+    .slice(0, 2)
+    .map(({ tx, score }) => ({ tx, score }));
 }

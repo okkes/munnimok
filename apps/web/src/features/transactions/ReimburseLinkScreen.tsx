@@ -303,9 +303,9 @@ export function ReimburseLinkPicker({
   }, [allTxs, tx?.id, anchorIsExpense]);
 
   const suggested = useMemo(
-    () => (tx ? suggestCounterparts(tx, candidates, givenOf) : []),
+    () => (tx ? suggestCounterparts(tx, candidates, givenOf, anchorPart?.id) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tx, candidates],
+    [tx, candidates, anchorPart?.id],
   );
   const suggestedIds = useMemo(() => new Set(suggested.map((s) => s.tx.id)), [suggested]);
 

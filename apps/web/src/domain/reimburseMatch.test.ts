@@ -63,6 +63,66 @@ describe('reimbursement suggestions', () => {
   });
 });
 
+describe('#809: what the person marked as expected back leads the suggestions', () => {
+  // made-up: 200.00 paid at a web shop, of which 75.00 is expected back
+  const paid = tx({
+    id: 'p',
+    amountCents: -20_000,
+    date: '2026-07-01',
+    merchant: 'Example Webshop',
+    catId: 'homeGoods',
+    cats: [
+      { catId: 'homeGoods', amountCents: 12_500 },
+      { catId: 'expenseReimburse', amountCents: 7_500 },
+    ],
+  });
+  const refund = tx({ id: 'r', amountCents: 7_500, date: '2026-07-13', merchant: 'Example Webshop' });
+
+  it('the shop paying back exactly that amount is suggested, twelve days later and filed nowhere', () => {
+    expect(suggestCounterparts(paid, [refund], noGiven).map((s) => s.tx.id)).toEqual(['r']);
+  });
+
+  it('money that came in before the payment is never suggested, however it is filed', () => {
+    const early = tx({ id: 'early', amountCents: 300, date: '2026-06-21', merchant: 'Somebody', catId: 'reimburse' });
+    expect(suggestCounterparts(paid, [early], noGiven)).toEqual([]);
+    // two days of slack: a bank may book the money back a day ahead of the payment
+    const sameWeekend = tx({ id: 'near', amountCents: 7_500, date: '2026-06-30', merchant: 'Example Webshop' });
+    expect(suggestCounterparts(paid, [sameWeekend], noGiven).map((s) => s.tx.id)).toEqual(['near']);
+  });
+
+  it('the exact amount leads a credit that is filed as a reimbursement but is some other amount', () => {
+    const other = tx({ id: 'o', amountCents: 2_000, date: '2026-07-03', merchant: 'Tikkie J. Jansen', catId: 'reimburse' });
+    expect(suggestCounterparts(paid, [other, refund], noGiven).map((s) => s.tx.id)).toEqual(['r', 'o']);
+  });
+
+  it('the same amount with nothing marked as expected stays an ordinary size match', () => {
+    const plain = tx({ id: 'plain', amountCents: -20_000, date: '2026-07-01', merchant: 'Example Webshop' });
+    const late = tx({ id: 'late', amountCents: 7_500, date: '2026-08-20', merchant: 'Somebody Else' });
+    // fifty days on, another sender, a part of the amount: nothing ties it to the payment
+    expect(suggestCounterparts(plain, [late], noGiven)).toEqual([]);
+  });
+
+  it('money that came in looks back at the payment whose expected amount it is', () => {
+    const nearby = tx({ id: 'x', amountCents: -7_600, date: '2026-07-10', merchant: 'Elsewhere' });
+    expect(suggestCounterparts(refund, [nearby, paid], noGiven).map((s) => s.tx.id)).toEqual(['p', 'x']);
+  });
+
+  it('a part that is expected back is measured by its own amount', () => {
+    const parted = tx({
+      id: 'sp',
+      amountCents: -20_000,
+      date: '2026-07-01',
+      merchant: 'Example Webshop',
+      splits: [
+        { id: 'keep', catId: 'homeGoods', amountCents: 12_500 },
+        { id: 'back', catId: 'expenseReimburse', amountCents: 7_500 },
+      ],
+    });
+    const far = tx({ id: 'far', amountCents: 7_500, date: '2026-07-25', merchant: 'Example Webshop' });
+    expect(suggestCounterparts(parted, [far], noGiven, 'back').map((s) => s.tx.id)).toEqual(['far']);
+  });
+});
+
 describe('reimbursement earmarks', () => {
   it('a split earmarks its expected/received slice value', () => {
     const row = tx({

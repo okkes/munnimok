@@ -1874,6 +1874,39 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
   }, 20_000);
 });
 
+describe('#809: the link screen suggests what the person marked as expected back', () => {
+  beforeEach(async () => {
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+  });
+
+  it('the shop paying back exactly the expected amount stands under Suggested; money from before the payment does not', async () => {
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-809'), { trackOutbox: false });
+    const row = { accountId: 'demo_main', currency: 'EUR', needsReview: 0 as const };
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'shop-paid', {
+      ...row, date: isoDaysAgo(40), amountCents: -20_000, merchant: 'Example Webshop', catId: 'groceries',
+      cats: [
+        { catId: 'groceries', amountCents: 12_500 },
+        { catId: 'expenseReimburse', amountCents: 7_500 },
+      ],
+    });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'shop-back', { ...row, date: isoDaysAgo(28), amountCents: 7_500, merchant: 'Example Webshop', catId: 'uncategorized' });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'early-in', { ...row, date: isoDaysAgo(50), amountCents: 300, merchant: 'Somebody Early', catId: 'reimburse' });
+    db.close();
+
+    renderApp('/transactions/shop-paid');
+    fireEvent.click(await screen.findByTestId('reimb-add', {}, { timeout: 5000 }));
+    const suggested = await screen.findByTestId('reimb-link-suggested', {}, { timeout: 5000 });
+    expect(suggested.textContent).toContain('Example Webshop');
+    expect(suggested.textContent).not.toContain('Somebody Early');
+    // still there to pick by hand
+    expect(screen.getByTestId('reimb-link-list').textContent).toContain('Somebody Early');
+  }, 20_000);
+});
+
 describe('#815: an account outside the space as the other side of a movement (demo tx dm6, -€52.40)', () => {
   beforeEach(async () => {
     await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
