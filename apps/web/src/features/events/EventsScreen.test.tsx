@@ -20,6 +20,32 @@ vi.mock('@/lib/image', async (importOriginal) => ({
   downscaleImage: vi.fn(async () => FAKE_PHOTO),
 }));
 
+// the names of an event's spaces are a read of their own: a test holds it back to see what a screen shows until it answers
+const spaceNameRead = vi.hoisted(() => ({ hold: undefined as Promise<void> | undefined }));
+vi.mock('@/application/spaceNames', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/application/spaceNames')>();
+  return {
+    ...real,
+    readSpaceNames: async (...args: Parameters<typeof real.readSpaceNames>) => {
+      await spaceNameRead.hold;
+      return real.readSpaceNames(...args);
+    },
+  };
+});
+
+function holdSpaceNames(): () => void {
+  let release: () => void = () => undefined;
+  spaceNameRead.hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return () => {
+    spaceNameRead.hold = undefined;
+    release();
+  };
+}
+
+const nameBarIn = (el: HTMLElement): Element | null => el.querySelector('[data-testid="space-name-loading"]');
+
 async function createEvent(name: string, from?: string, to?: string, budget?: string) {
   fireEvent.click(await screen.findByTestId('events-add'));
   await screen.findByTestId('eventform-name');
@@ -36,6 +62,7 @@ async function createEvent(name: string, from?: string, to?: string, budget?: st
 
 describe('Events (demo identity)', () => {
   beforeEach(() => {
+    spaceNameRead.hold = undefined;
     localStorage.clear();
     sessionStorage.clear();
     indexedDB.deleteDatabase('munni_demo');
@@ -782,7 +809,8 @@ describe('Events (demo identity)', () => {
     await waitFor(() => expect(screen.getByTestId('eventdetail-total').textContent).toMatch(/€65[.,]00/));
   }, 45_000);
 
-  it('a payment another space holds in the event split differently says so, cannot be picked for it, and is left as it is until it is split alike', async () => {
+  /** the boat both spaces show, split 60/40 by Demo with the 60 in the shared event; looked at from Family */
+  async function seedBoatHeldByDemo() {
     renderApp('/events');
     await screen.findByTestId('screen-events');
     const db = new MunniDB('munni_demo');
@@ -793,7 +821,6 @@ describe('Events (demo identity)', () => {
       await repo.upsert('accountLink', space, accountLinkId(space, 'feed-joint'), { feedSpaceId: 'feed-joint', accountId: 'acct-joint', historyFrom: isoDaysAgo(400) });
     }
     await repo.upsert('transaction', 'feed-joint', 'tx-boat', { accountId: 'acct-joint', date: isoDaysAgo(3), amountCents: -10_000, currency: 'EUR', merchant: 'Boat rental', needsReview: 0 });
-    // Demo split the boat 60/40 and put the 60 in the event
     await repo.upsert('txMeta', DEMO_SPACE_ID, txMetaId(DEMO_SPACE_ID, 'tx-boat'), {
       txId: 'tx-boat', needsReview: 0, catId: 'transport', cats: null as never,
       splits: [{ id: 'a', catId: 'transport', amountCents: 6_000, eventId: 'ev-lake' }, { id: 'b', catId: 'restaurants', amountCents: 4_000 }],
@@ -803,8 +830,25 @@ describe('Events (demo identity)', () => {
     await db.meta.put({ key: 'activeSpaceId', value: 'family' });
     db.close();
     cleanup();
+  }
+  const heldLine = 'Demo has this payment in this event, split differently. To add it here, split it so a part has the same amount as there.';
 
-    const line = 'Demo has this payment in this event, split differently. To add it here, split it so a part has the same amount as there.';
+  it('the picker lists its payments while the event’s spaces are still read: the space that holds one is a placeholder until its name is in', async () => {
+    await seedBoatHeldByDemo();
+    const release = holdSpaceNames();
+    renderApp('/events/ev-lake/add');
+    const held = await screen.findByTestId('eventpick-held-tx-boat', {}, { timeout: 15_000 });
+    expect(nameBarIn(held)).toBeTruthy();
+    expect(held.textContent).toBe(heldLine.replace('Demo', ''));
+    expect((screen.getByTestId('eventpick-tx-boat') as HTMLButtonElement).disabled).toBe(true);
+    release();
+    await waitFor(() => expect(screen.getByTestId('eventpick-held-tx-boat').textContent).toBe(heldLine));
+    expect(screen.queryByTestId('space-name-loading')).toBeNull();
+  }, 30_000);
+
+  it('a payment another space holds in the event split differently says so, cannot be picked for it, and is left as it is until it is split alike', async () => {
+    await seedBoatHeldByDemo();
+    const line = heldLine;
     renderApp('/events/ev-lake/add');
     expect((await screen.findByTestId('eventpick-held-tx-boat', {}, { timeout: 15_000 })).textContent).toBe(line);
     expect((screen.getByTestId('eventpick-tx-boat') as HTMLButtonElement).disabled).toBe(true);
@@ -1089,20 +1133,21 @@ describe('another space’s payment in a shared event opens read-only (demo iden
   const PHOTO = 'data:image/jpeg;base64,aGFyYm91cg==';
 
   beforeEach(() => {
+    spaceNameRead.hold = undefined;
     localStorage.clear();
     sessionStorage.clear();
     indexedDB.deleteDatabase('munni_demo');
   });
 
   /** the event shared between Demo and Family, Family's payment in it as Family's writers wrote it: this device holds
-   *  none of Family's own rows, only what the event holds */
-  async function seedFamilyClaim(write: (repo: Repo) => Promise<void> = async () => undefined) {
+   *  none of Family's own rows, only what the event holds; a link written without a name names no space */
+  async function seedFamilyClaim(write: (repo: Repo) => Promise<void> = async () => undefined, link: { spaceName?: string } = { spaceName: 'Family' }) {
     renderApp('/events');
     await screen.findByTestId('screen-events');
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('family-writer'), { trackOutbox: false });
     await saveEvent(repo, DEMO_SPACE_ID, E, { name: 'Lake weekend' });
-    await repo.upsert('eventSpace', SCOPE, eventSpaceId(E, 'family'), { eventId: E, linkedSpaceId: 'family', spaceName: 'Family' });
+    await repo.upsert('eventSpace', SCOPE, eventSpaceId(E, 'family'), { eventId: E, linkedSpaceId: 'family', ...link });
     await repo.upsert('eventTx', SCOPE, FUEL, {
       eventId: E, txId: 'tx-fuel', key: '2500#0', claimSpaceId: 'family', home: 'family', txAbsCents: 2_500, absCents: 2_500, at: '2026-07-01T10:00:00.000Z',
       title: 'Harbour lunch', date: isoDaysAgo(2), amountCents: -2_500, currency: 'EUR', txType: 'expense', spentCents: 2_500, receivedCents: 0,
@@ -1151,6 +1196,65 @@ describe('another space’s payment in a shared event opens read-only (demo iden
     expect(screen.getByTestId('screen-event-payment')).toBeTruthy();
     app.router.history.back();
     await screen.findByTestId('screen-event-detail');
+  }, 30_000);
+
+  it('until the event’s spaces are read, a placeholder stands where another space is named on the event and its payment; once read, the payment names it at once', async () => {
+    await seedFamilyClaim();
+    const release = holdSpaceNames();
+    renderApp(`/events/${E}`);
+    const pill = await screen.findByTestId(`eventdetail-other-space-${FUEL}`, {}, { timeout: 8000 });
+    expect(nameBarIn(pill)).toBeTruthy();
+    expect(pill.textContent).toBe('');
+    const from = screen.getByTestId('eventdetail-from-family');
+    expect(nameBarIn(from)).toBeTruthy();
+    expect(from.textContent).not.toContain('another space');
+    fireEvent.click(from);
+    await waitFor(() => expect(nameBarIn(screen.getByTestId('eventdetail-filter-clear'))).toBeTruthy());
+    release();
+    await waitFor(() => expect(screen.getByTestId('eventdetail-filter-clear').textContent).toBe('From Family'));
+    expect(screen.getByTestId(`eventdetail-other-space-${FUEL}`).textContent).toBe('Family');
+
+    // read once, the name is there on the next screen before that screen's own read answers
+    const releaseAgain = holdSpaceNames();
+    fireEvent.click(screen.getByTestId(`eventdetail-other-${FUEL}`));
+    const belongs = await screen.findByTestId('eventpay-belongs');
+    expect(belongs.textContent).toBe('This payment belongs to Family. It is shown here as it is there, and it cannot be changed here.');
+    expect(screen.getByTestId('eventpay-space').textContent).toBe('Family');
+    releaseAgain();
+  }, 30_000);
+
+  it('the payment’s page shows itself while its space’s name is read, a placeholder in the name’s place; a space with no name to show is “another space”', async () => {
+    await seedFamilyClaim(undefined, {});
+    const release = holdSpaceNames();
+    renderApp(`/events/${E}/payment/${FUEL}`);
+    const belongs = await screen.findByTestId('eventpay-belongs', {}, { timeout: 8000 });
+    expect(nameBarIn(belongs)).toBeTruthy();
+    expect(belongs.textContent).toBe('This payment belongs to . It is shown here as it is there, and it cannot be changed here.');
+    expect(nameBarIn(screen.getByTestId('eventpay-space'))).toBeTruthy();
+    expect(screen.getByTestId('eventpay-amount').textContent).toMatch(/€25[.,]00/);
+    release();
+    await waitFor(() =>
+      expect(screen.getByTestId('eventpay-belongs').textContent).toBe('This payment belongs to another space. It is shown here as it is there, and it cannot be changed here.'),
+    );
+    expect(screen.getByTestId('eventpay-space').textContent).toBe('another space');
+  }, 30_000);
+
+  it('the switch to the payment’s space works while that space’s name is still read', async () => {
+    await seedFamilyClaim(async (repo) => {
+      await repo.upsert('space', 'family', 'family', { name: 'Family', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+      await repo.upsert('account', 'family', 'family-wallet', { name: 'Family wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0 });
+      await repo.upsert('transaction', 'family', 'tx-fuel', {
+        accountId: 'family-wallet', date: isoDaysAgo(2), amountCents: -2_500, currency: 'EUR', merchant: 'Harbour lunch', catId: 'restaurants', needsReview: 0, eventId: E,
+      });
+    });
+    const release = holdSpaceNames();
+    renderApp(`/events/${E}/payment/${FUEL}`);
+    const button = await screen.findByTestId('eventpay-switch', {}, { timeout: 8000 });
+    expect(nameBarIn(button)).toBeTruthy();
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(button);
+    expect((await screen.findByTestId('tx-detail-title', {}, { timeout: 8000 })).textContent).toContain('Harbour lunch');
+    release();
   }, 30_000);
 
   it('a member of the payment’s space switches there from the page and lands on the payment itself', async () => {

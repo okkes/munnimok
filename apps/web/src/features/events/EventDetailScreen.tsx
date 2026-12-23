@@ -5,7 +5,9 @@ import { useNavigate, useParams } from '@tanstack/react-router';
 import { LOCALES, useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useCanEdit, useCanEditEvent } from '@/app/useCanEdit';
-import { useEventSpaces, useEvents, useSharedClaims } from '@/application/events';
+import { useEventSpaceName, useEvents, useSharedClaims } from '@/application/events';
+import type { SpaceName } from '@/application/spaceNames';
+import { SpaceNameText, SpaceSentence } from '@/features/spaces/SpaceNameText';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useSpaceTransactions } from '@/application/transactions';
 import { unitRefsIn, wholeEvent } from '@/domain/eventClaims';
@@ -31,7 +33,7 @@ import type { EventTxRow, TransactionRow, TxSplit } from '@/db/types';
 const FROM = 'from:';
 
 /** another space's payment in this event: what it is, when, how much, and whose; it opens that space's details read-only */
-function OtherPaymentRow({ claim, spaceName, onOpen }: Readonly<{ claim: EventTxRow; spaceName: string; onOpen: () => void }>) {
+function OtherPaymentRow({ claim, spaceName, onOpen }: Readonly<{ claim: EventTxRow; spaceName: SpaceName; onOpen: () => void }>) {
   const { lang } = useLang();
   const { fmt } = useDisplayMoney();
   const day = localDate(claim.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
@@ -50,7 +52,7 @@ function OtherPaymentRow({ claim, spaceName, onOpen }: Readonly<{ claim: EventTx
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-4">
           <span className="shrink-0">{day}</span>
           <span className="inline-block min-w-0 truncate rounded-full bg-bg-2 px-1.5 py-0.5 text-[10px] font-semibold text-ink-2" data-testid={`eventdetail-other-space-${claim.id}`}>
-            {spaceName}
+            <SpaceNameText name={spaceName} />
           </span>
         </span>
       </span>
@@ -65,7 +67,7 @@ function OtherPaymentRow({ claim, spaceName, onOpen }: Readonly<{ claim: EventTx
 }
 
 /** the other spaces' payments, after this space's own */
-function OtherPayments({ others, nameOf, onOpen }: Readonly<{ others: readonly OtherPayment[]; nameOf: (spaceId: string) => string; onOpen: (claimId: string) => void }>) {
+function OtherPayments({ others, nameOf, onOpen }: Readonly<{ others: readonly OtherPayment[]; nameOf: (spaceId: string) => SpaceName; onOpen: (claimId: string) => void }>) {
   const { t } = useLang();
   if (others.length === 0) return null;
   return (
@@ -87,8 +89,7 @@ function FromSpaceSlices({
   nameOf,
   money,
   onDrill,
-}: Readonly<{ slices: readonly { spaceId: string; spentCents: number }[]; drillMain: string | null; nameOf: (spaceId: string) => string; money: (cents: number) => string; onDrill: (key: string | null) => void }>) {
-  const { t } = useLang();
+}: Readonly<{ slices: readonly { spaceId: string; spentCents: number }[]; drillMain: string | null; nameOf: (spaceId: string) => SpaceName; money: (cents: number) => string; onDrill: (key: string | null) => void }>) {
   return (
     <>
       {slices.map(({ spaceId, spentCents }) => {
@@ -102,7 +103,9 @@ function FromSpaceSlices({
               className={`m-tap flex w-full items-center gap-3 border-none bg-transparent py-2.5 text-left ${active ? 'text-accent-deep' : ''}`}
             >
               <Icon name="account-group-outline" size={17} color="var(--m-ink-3)" />
-              <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{t('events.other.from', { space: nameOf(spaceId) })}</span>
+              <span className="min-w-0 flex-1 truncate text-[14px] text-ink">
+                <SpaceSentence k="events.other.from" name={nameOf(spaceId)} />
+              </span>
               <span className="m-num text-[14px] font-semibold text-ink">{money(spentCents)}</span>
               {active && <Icon name="check" size={15} color="var(--m-accent)" />}
             </button>
@@ -172,7 +175,7 @@ export function EventDetailScreen() {
   const events = useEvents();
   const txs = useSpaceTransactions();
   const sharedClaims = useSharedClaims();
-  const eventSpaces = useEventSpaces(eventId);
+  const spaceNameOf = useEventSpaceName(eventId);
   const cats = useCategories();
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
   // every tap on Edit is an opening of its own; the form reads the live row, so what a save wrote is what it shows next
@@ -238,8 +241,7 @@ export function EventDetailScreen() {
   });
   // another space's payments carry no category of this space: a category filter leaves them out
   const filteredOthers = view.whole.others.filter(({ claim }) => !drillMain || claim.claimSpaceId === fromSpace);
-  const spaceNameOf = (id: string): string => eventSpaces?.find((one) => one.spaceId === id)?.name ?? t('events.share.anotherSpace');
-  const drillLabel = fromSpace ? t('events.other.from', { space: spaceNameOf(fromSpace) }) : catName(cats.byId(drillSub ?? drillMain ?? undefined), t);
+  const drillLabel = fromSpace ? <SpaceSentence k="events.other.from" name={spaceNameOf(fromSpace)} /> : catName(cats.byId(drillSub ?? drillMain ?? undefined), t);
 
   const fmtDate = (iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
   const fmtDay = (iso: string) => new Intl.DateTimeFormat(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'short' }).format(localDate(iso));

@@ -5,7 +5,8 @@ import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import type { TFunc, TranslationKey } from '@/i18n';
 import { useData } from '@/app/data';
-import { useEventSpaces } from '@/application/events';
+import { useEventSpaceName } from '@/application/events';
+import type { SpaceName } from '@/application/spaceNames';
 import { eventLinks } from '@/application/eventStore';
 import { useQuery } from '@/db/useQuery';
 import type { EventTxRow } from '@/db/types';
@@ -23,6 +24,7 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Pill } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
+import { SpaceNameText, SpaceSentence } from '@/features/spaces/SpaceNameText';
 
 // another space's payment in a shared event, as that space's writers wrote it into the event: the screen shows the card
 // and nothing else, so nothing of the other space is looked up here by an id the claim names
@@ -86,21 +88,26 @@ function Line({ icon, label, value, testId }: Readonly<{ icon: string; label: st
 }
 
 /** whose payment this is, and for a member of that space the way there */
-function Belongs({ spaceName, member, onSwitch }: Readonly<{ spaceName: string; member: boolean; onSwitch: () => void }>) {
-  const { t } = useLang();
+function Belongs({ spaceName, member, onSwitch }: Readonly<{ spaceName: SpaceName; member: boolean; onSwitch: () => void }>) {
   return (
     <div className="mt-3 rounded-card border border-line bg-bg-2 px-4 py-3" data-testid="eventpay-belongs">
       <div className="flex items-start gap-2.5 text-[13px] leading-snug text-ink-2">
         <Icon name="account-group-outline" size={18} color="var(--m-ink-3)" />
         <span className="min-w-0 flex-1">
-          {t('events.other.belongs', { space: spaceName })}
-          {member && <span className="mt-1 block">{t('events.other.switchHint', { space: spaceName })}</span>}
+          <SpaceSentence k="events.other.belongs" name={spaceName} />
+          {member && (
+            <span className="mt-1 block">
+              <SpaceSentence k="events.other.switchHint" name={spaceName} />
+            </span>
+          )}
         </span>
       </div>
       {member && (
         <Button size="sm" className="mt-2.5 w-full" data-testid="eventpay-switch" onClick={onSwitch}>
           <Icon name="swap-horizontal" size={16} />
-          {t('events.other.switch', { space: spaceName })}
+          <span>
+            <SpaceSentence k="events.other.switch" name={spaceName} />
+          </span>
         </Button>
       )}
     </div>
@@ -297,7 +304,7 @@ export function EventPaymentScreen() {
   const { setActiveSpace } = useData();
   const { eventId, claimId } = useParams({ strict: false }) as { eventId: string; claimId: string };
   const shown = useShownPayment(eventId, claimId);
-  const spaces = useEventSpaces(eventId);
+  const spaceNameOf = useEventSpaceName(eventId);
   const { fmt } = useDisplayMoney();
   const switching = useRef(false);
 
@@ -308,7 +315,7 @@ export function EventPaymentScreen() {
 
   if (!shown) return <div className="h-full" data-testid="screen-event-payment" />;
   const { claim, card, pictures, member } = shown;
-  const spaceName = spaces?.find((space) => space.spaceId === claim.claimSpaceId)?.name ?? t('events.share.anotherSpace');
+  const spaceName = spaceNameOf(claim.claimSpaceId);
   const switchThere = async () => {
     switching.current = true;
     await setActiveSpace(claim.claimSpaceId);
@@ -335,7 +342,7 @@ export function EventPaymentScreen() {
           </div>
           <div className="mt-1 text-sm text-ink-3">{localDate(claim.date).toLocaleDateString(LOCALES[lang], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div>
           <Pill className="mt-2" testId="eventpay-space">
-            {spaceName}
+            <SpaceNameText name={spaceName} />
           </Pill>
         </div>
         {card ? (
