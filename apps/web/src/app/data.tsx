@@ -397,6 +397,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     let openedStore: StorageBackend | null = null;
     let releaseHeals: () => void = () => undefined;
     let stopStanding: () => void = () => undefined;
+    let stopMergeRetries: () => void = () => undefined;
     // a write that changes what a shared event holds reaches its other spaces at once, not at the next start or round
     let follow: FollowTrigger | null = null;
     // #363: the remount cache is per identity; a sign-in after a wipe must never seed a screen with the last user's rows
@@ -496,7 +497,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
       if (import.meta.env.VITEST) (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain = bootChain;
       void bootChain;
       // bank-connect completions attach server-side from an anonymous page: mirror any link no device saw being made
-      if (identity.kind === 'user') void mirrorSpaceLinks(store, upkeep).catch(() => undefined);
+      if (identity.kind === 'user') {
+        const watching = (stop: () => void) => {
+          if (cancelled) stop();
+          else stopMergeRetries = stop;
+        };
+        void mirrorSpaceLinks(store, upkeep, watching).catch(() => undefined);
+      }
       if (identity.kind === 'offline') await askFirstRun(store);
       {
         const profile = (await store.metaGet('profile'))?.value as { country?: string } | undefined;
@@ -523,6 +530,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       follow?.close();
       releaseHeals();
       stopStanding();
+      stopMergeRetries();
       engine?.stop();
       openedStore?.close();
       if (liveStore === openedStore) liveStore = null;
@@ -577,16 +585,10 @@ async function hydrateProfile(store: StorageBackend): Promise<void> {
   await hydrateProfileMeta(store);
 }
 
-async function mirrorSpaceLinks(store: StorageBackend, repo: Repo): Promise<void> {
-  const { reconcileSpaceLinks } = await loadCode(() => import('@/application/accountAttach'), 'accountAttach');
-  const { finishMergesOnServer, spacesAwaitingMerge } = await loadCode(() => import('@/application/accountMerge'), 'accountMerge');
-  await finishMergesOnServer(store);
-  // the server still attaches the account a merge folded away there: mirroring that back would undo the merge
-  const waiting = new Set(await spacesAwaitingMerge(store));
-  for (const space of await liveSpaces(store)) {
-    if (waiting.has(space.id)) continue;
-    await reconcileSpaceLinks(store, repo, space.id).catch(() => undefined);
-  }
+async function mirrorSpaceLinks(store: StorageBackend, repo: Repo, watching: (stop: () => void) => void): Promise<void> {
+  const { finishMergesThenMirror, watchMergeRetries } = await loadCode(() => import('@/application/accountMerge'), 'accountMerge');
+  watching(watchMergeRetries(store, repo));
+  await finishMergesThenMirror(store, repo, (await liveSpaces(store)).map((space) => space.id));
 }
 
 // the connecting screen names a broken API/proxy after repeated failed rounds

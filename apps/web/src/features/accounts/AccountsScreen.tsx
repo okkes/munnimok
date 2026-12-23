@@ -12,6 +12,7 @@ import { AccountConnections } from './AccountConnections';
 import { EditAccountSheet } from './EditAccountSheet';
 import { ReconcileSheet } from './ReconcileSheet';
 import { MergeFlow } from './MergeFlow';
+import { MergeUnfinishedCards, MergeUnfinishedSheet, stillFinishing, useUnfinishedMerges } from './MergeUnfinished';
 import { SameAccountAsk, SameAccountCards, useSameAccountQuestions } from './SameAccountAsk';
 import { StatementImportFlow } from './StatementImportFlow';
 import { normalizeIban } from '@/domain/feedIds';
@@ -120,6 +121,7 @@ function AccountRowButton({
   showType,
   onOpen,
   mergedIntoName,
+  finishing,
 }: {
   entry: GlobalAccount;
   lang: ReturnType<typeof useLang>['lang'];
@@ -128,6 +130,8 @@ function AccountRowButton({
   onOpen: (entry: GlobalAccount) => void;
   /** the account a merge folded this one into */
   mergedIntoName?: string;
+  /** the merge is done here and munni still finishes it for the other devices */
+  finishing: boolean;
 }) {
   const { t } = useLang();
   const { fmtSensitive } = useDisplayMoney();
@@ -189,6 +193,11 @@ function AccountRowButton({
             {t('merge.mergedInto', { name: mergedIntoName })}
           </span>
         )}
+        {finishing && (
+          <span className="block text-[11px] text-ink-4" data-testid={`account-merge-pending-${account.id}`}>
+            {t('merge.pendingLine')}
+          </span>
+        )}
         {feedSpaceId && unattached && mergedIntoName === undefined && (
           <span className="block truncate text-[11px] text-ink-4" data-testid={`account-via-${account.id}`}>
             <span
@@ -246,12 +255,15 @@ function AccountSection({
   lang,
   showType,
   onOpen,
+  finishing,
 }: {
   title: string;
   list: GlobalAccount[];
   lang: ReturnType<typeof useLang>['lang'];
   showType?: boolean;
   onOpen: (entry: GlobalAccount) => void;
+  /** merged accounts munni still finishes for the other devices */
+  finishing: ReadonlySet<string>;
 }) {
   const names = new Map(list.map((entry) => [entry.account.id, entry.account.name]));
   if (list.length === 0) return null;
@@ -269,6 +281,7 @@ function AccountSection({
               showType={showType}
               onOpen={onOpen}
               mergedIntoName={entry.account.mergedInto ? (names.get(entry.account.mergedInto) ?? '') : undefined}
+              finishing={finishing.has(entry.account.id)}
             />
           </div>
         ))}
@@ -493,7 +506,7 @@ function SpaceSection({
           {regular.map((entry, i) => (
             <div key={entry.account.id} id={`acct-row-${entry.account.id}`}>
               {i > 0 && <div className="mx-4 h-px bg-line-2" />}
-              <AccountRowButton entry={entry} lang={lang} showType onOpen={onOpen} />
+              <AccountRowButton entry={entry} lang={lang} showType onOpen={onOpen} finishing={false} />
             </div>
           ))}
           {echoes.map((echo, i) => (
@@ -661,6 +674,8 @@ export function AccountsScreen() {
   // by id: the sheet's entry is the row as it was tapped, and the lists are read anew with every change
   const isAttaching = (entry: GlobalAccount): boolean => entry.account.id === attaching?.account.id;
   const mergeOffers = useMemo(() => mergeOffersOf(held), [held]);
+  const unfinished = useUnfinishedMerges();
+  const finishing = useMemo(() => stillFinishing(unfinished), [unfinished]);
   const heldAccounts = useMemo(() => held.map((entry) => entry.account), [held]);
   const same = useSameAccountQuestions(heldAccounts);
   // an account fed by both a bank connection and statement uploads reconciles in place (linked = truth)
@@ -774,9 +789,10 @@ export function AccountsScreen() {
                 <Icon name="chevron-right" size={16} />
               </button>
             ))}
+            <MergeUnfinishedCards merges={unfinished} />
             <SameAccountCards questions={same.questions} />
             {/* global first: bank connections and statement imports are user-level, manual accounts live in their space (#212) */}
-            <AccountSection title={t('acct.globalCap')} list={mine} lang={lang} onOpen={openEntry} />
+            <AccountSection title={t('acct.globalCap')} list={mine} lang={lang} onOpen={openEntry} finishing={finishing} />
             {renderableSections.length > 0 && (
               <>
                 <div className="m-cap mt-5 mb-1 px-1">{t('acct.inSpacesCap')}</div>
@@ -816,6 +832,7 @@ export function AccountsScreen() {
       />
 
       <MergeFlow held={held} myFeedIds={myFeedIds} />
+      <MergeUnfinishedSheet merges={unfinished} />
       <SameAccountAsk state={same} />
 
       <StatementImportFlow

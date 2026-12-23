@@ -294,6 +294,7 @@ const accountsSearch = (search: Record<string, unknown>) => {
     merged: text(search.merged),
     same: text(search.same),
     sameAs: text(search.sameAs),
+    unfinished: text(search.unfinished),
   };
   return { ...hubSearch(search), ...Object.fromEntries(Object.entries(flow).filter(([, value]) => value !== undefined)) };
 };

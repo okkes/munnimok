@@ -209,6 +209,11 @@ function RunNotes({ run, plan }: Readonly<{ run: Run; plan: MergePlan }>) {
             {t('merge.serverWaiting', { stayName, n: run.outcome.serverWaiting })}
           </p>
         )}
+        {run.outcome.serverFailed > 0 && (
+          <p className="rounded-card bg-warning-soft px-3 py-2 text-[12px] text-ink" data-testid="merge-server-failed">
+            {t('merge.serverFailed', { n: run.outcome.serverFailed })}
+          </p>
+        )}
         <p className="text-[12px] text-ink-3">{t('merge.doneHint')}</p>
         <Button variant="outline" data-testid="merge-close" onClick={leave}>
           {t('action.done')}

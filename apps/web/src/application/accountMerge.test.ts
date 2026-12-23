@@ -12,35 +12,54 @@ import type { AccountRow, AccountType } from '@/db/types';
 import { reconcileSpaceLinks } from './accountAttach';
 import { repairDanglingCounterparties } from './accountRelease';
 import {
+  GIVE_UP_DAYS,
+  GIVE_UP_TRIES,
+  RETRY_FIRST_GAP_MS,
   applyAccountMerge,
   deleteOldData,
   finishMergesOnServer,
+  finishMergesThenMirror,
+  leaveMergeAsOthersHaveIt,
   overlapOfAccounts,
   planMerge,
   replacedPairs,
+  retryMergesNow,
   spacesAwaitingMerge,
   stayingSide,
   takePairApart,
+  unfinishedMerges,
 } from './accountMerge';
 import type { MergeSide } from './accountMerge';
 import { shownBalanceIn } from '@/test/balances';
 
 // the server's attachments, as the merge leaves them for the next start to read
-const server = vi.hoisted(() => ({ links: [] as (ServerSpaceLink & { spaceId: string })[], down: false }));
-vi.mock('@/features/accounts/feedGateway', () => ({
-  fetchSpaceLinks: vi.fn(async (spaceId: string) => server.links.filter((l) => l.spaceId === spaceId)),
-  attachAccount: vi.fn(async (spaceId: string, feedSpaceId: string, accountId: string, historyFrom?: string, type?: AccountType) => {
-    if (server.down) throw new Error('offline');
-    if (server.links.some((l) => l.spaceId === spaceId && l.feedSpaceId === feedSpaceId && l.accountId === accountId)) return;
-    server.links.push({ id: `srv-${spaceId}-${accountId}`, spaceId, feedSpaceId, accountId, historyFrom: historyFrom ?? '', type: type ?? 'checking' });
-  }),
-  detachAccount: vi.fn(async (spaceId: string, id: string) => {
-    const at = server.links.findIndex((l) => l.spaceId === spaceId && l.id === id);
-    if (at >= 0) server.links.splice(at, 1);
-    return true;
-  }),
-}));
+const server = vi.hoisted(() => ({ links: [] as (ServerSpaceLink & { spaceId: string })[], down: false, refuse: 0, attaches: 0 }));
+vi.mock('@/features/accounts/feedGateway', () => {
+  class AttachRefused extends Error {
+    constructor(readonly status: number) {
+      super(`attach failed (${status})`);
+    }
+  }
+  return {
+    AttachRefused,
+    fetchSpaceLinks: vi.fn(async (spaceId: string) => server.links.filter((l) => l.spaceId === spaceId)),
+    attachAccount: vi.fn(async (spaceId: string, feedSpaceId: string, accountId: string, historyFrom?: string, type?: AccountType) => {
+      server.attaches += 1;
+      if (server.down) throw new TypeError('Failed to fetch');
+      if (server.refuse) throw new AttachRefused(server.refuse);
+      // the server answers a repeated attach as it answered the first: the link is there, nothing changes
+      if (server.links.some((l) => l.spaceId === spaceId && l.feedSpaceId === feedSpaceId && l.accountId === accountId)) return;
+      server.links.push({ id: `srv-${spaceId}-${accountId}`, spaceId, feedSpaceId, accountId, historyFrom: historyFrom ?? '', type: type ?? 'checking' });
+    }),
+    detachAccount: vi.fn(async (spaceId: string, id: string) => {
+      const at = server.links.findIndex((l) => l.spaceId === spaceId && l.id === id);
+      if (at >= 0) server.links.splice(at, 1);
+      return true;
+    }),
+  };
+});
 
+const DAY = 86_400_000;
 const FEED = 'feed-1';
 const SPACE = 'space-1';
 const READ = 'space-read';
@@ -50,6 +69,8 @@ afterEach(async () => {
   for (const s of stores.splice(0)) await s.destroy();
   server.links.splice(0);
   server.down = false;
+  server.refuse = 0;
+  server.attaches = 0;
 });
 
 function device(name: string, readOnly?: string) {
@@ -123,7 +144,7 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
   it('moves the space on the server first, then folds: the history reads as the bank account’s, the doubles hide behind it', async () => {
     const { store, repo } = await sameFeed();
     const outcome = await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
-    expect(outcome).toEqual({ replaced: 2, kept: 1, unconfirmed: 0, spaces: 1, serverWaiting: 0 });
+    expect(outcome).toEqual({ replaced: 2, kept: 1, unconfirmed: 0, spaces: 1, serverWaiting: 0, serverFailed: 0 });
     expect(server.links.map((l) => l.accountId)).toEqual(['BA']);
     // the next start reads the bank account from the server and keeps it
     await reconcileSpaceLinks(store, repo, SPACE);
@@ -224,27 +245,139 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
     expect((await store.get('space', SPACE))?.balanceBandAccounts).toEqual(['IA', 'SAV']);
     expect(await store.outboxAll()).toHaveLength(queued);
     expect(server.links.map((l) => l.accountId)).toEqual(['IA']);
-    expect(await finishMergesOnServer(store)).toBe(0);
+    expect(await finishMergesOnServer(store, repo)).toBe(0);
   });
 
   it('a server out of reach: the merge lands here, and the server’s part is finished at the next start', async () => {
     const { store, repo } = await sameFeed();
     server.down = true;
     const outcome = await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
-    expect(outcome).toMatchObject({ replaced: 2, spaces: 1, serverWaiting: 1 });
+    expect(outcome).toMatchObject({ replaced: 2, spaces: 1, serverWaiting: 1, serverFailed: 0 });
     expect((await store.get('account', 'IA'))?.mergedInto).toBe('BA');
     expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('BA');
     expect(server.links.map((l) => l.accountId)).toEqual(['IA']);
     expect(await spacesAwaitingMerge(store)).toEqual([SPACE]);
+    const [step] = await unfinishedMerges(store);
+    expect(step).toMatchObject({ spaceId: SPACE, oldId: 'IA', stayId: 'BA', state: 'waiting', tries: 1 });
     // still out of reach: the step stays recorded
-    expect(await finishMergesOnServer(store)).toBe(1);
+    const later = step.lastTryAt! + RETRY_FIRST_GAP_MS;
+    expect(await finishMergesOnServer(store, repo, { now: later })).toBe(1);
 
     server.down = false;
-    expect(await finishMergesOnServer(store)).toBe(0);
+    expect(await finishMergesOnServer(store, repo, { now: later + 2 * RETRY_FIRST_GAP_MS })).toBe(0);
     expect(server.links.map((l) => l.accountId)).toEqual(['BA']);
     expect(await spacesAwaitingMerge(store)).toEqual([]);
+    expect(await unfinishedMerges(store)).toEqual([]);
     await reconcileSpaceLinks(store, repo, SPACE);
     expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('BA');
+  });
+
+  it('a step out of reach is asked again only after a gap that grows with every try, never at once', async () => {
+    const { store, repo } = await sameFeed();
+    server.down = true;
+    await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
+    const first = (await unfinishedMerges(store))[0].lastTryAt!;
+    const asked = server.attaches;
+    // a start or a returning connection right after the try leaves the step alone
+    expect(await finishMergesOnServer(store, repo, { now: first + 1000 })).toBe(1);
+    expect(server.attaches).toBe(asked);
+    await finishMergesOnServer(store, repo, { now: first + RETRY_FIRST_GAP_MS });
+    expect(server.attaches).toBe(asked + 1);
+    expect((await unfinishedMerges(store))[0]).toMatchObject({ tries: 2, lastTryAt: first + RETRY_FIRST_GAP_MS });
+    // the second gap is twice the first
+    await finishMergesOnServer(store, repo, { now: first + 2 * RETRY_FIRST_GAP_MS });
+    expect(server.attaches).toBe(asked + 1);
+    await finishMergesOnServer(store, repo, { now: first + 3 * RETRY_FIRST_GAP_MS });
+    expect(server.attaches).toBe(asked + 2);
+  });
+
+  it('an answer that tries cannot change ends the step at once, says so in the space, and the start leaves the merge standing', async () => {
+    const { store, repo } = await sameFeed();
+    server.refuse = 403;
+    const outcome = await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
+    expect(outcome).toMatchObject({ serverWaiting: 0, serverFailed: 1 });
+    expect((await unfinishedMerges(store))[0]).toMatchObject({ spaceId: SPACE, oldId: 'IA', stayId: 'BA', state: 'failed', why: 'refused' });
+    await vi.waitFor(async () => {
+      const lines = (await store.bySpace('activity', SPACE)).filter((a) => a.kind === 'accountMergeUnfinished');
+      expect(lines.map((a) => [a.detail, a.detail2])).toEqual([['Import', 'Bank']]);
+    });
+    // never asked again by itself, however much later
+    const asked = server.attaches;
+    expect(await finishMergesOnServer(store, repo, { now: Date.now() + 30 * DAY })).toBe(1);
+    expect(server.attaches).toBe(asked);
+    // the next start does not mirror the server's old link back over the merge
+    await finishMergesThenMirror(store, repo, [SPACE]);
+    expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('BA');
+    expect((await store.get('account', 'IA'))?.mergedInto).toBe('BA');
+  });
+
+  it('a busy server, an outdated app, a server error or a lost connection wait; a refusal or a conflict ends the step', async () => {
+    const { store, repo } = await sameFeed();
+    server.down = true;
+    await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
+    server.down = false;
+    for (const status of [426, 429, 500, 503, 408]) {
+      server.refuse = status;
+      await retryMergesNow(store, repo, 'IA');
+      expect((await unfinishedMerges(store))[0]).toMatchObject({ state: 'waiting' });
+    }
+    for (const status of [404, 409]) {
+      server.refuse = status;
+      await retryMergesNow(store, repo, 'IA');
+      expect((await unfinishedMerges(store))[0]).toMatchObject({ state: 'failed', why: 'refused' });
+    }
+  });
+
+  it('a step failing on the connection for many tries and many days ends as failed; trying again now finishes it', async () => {
+    const { store, repo } = await sameFeed();
+    server.down = true;
+    await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
+    let now = (await unfinishedMerges(store))[0].lastTryAt!;
+    // many tries inside a short time: still waiting
+    for (let i = 1; i < GIVE_UP_TRIES; i++) {
+      now += 13 * 3_600_000;
+      await finishMergesOnServer(store, repo, { now });
+    }
+    expect((await unfinishedMerges(store))[0]).toMatchObject({ state: 'waiting', tries: GIVE_UP_TRIES });
+    now += GIVE_UP_DAYS * DAY;
+    await finishMergesOnServer(store, repo, { now });
+    expect((await unfinishedMerges(store))[0]).toMatchObject({ state: 'failed', why: 'tooLong' });
+
+    server.down = false;
+    expect(await retryMergesNow(store, repo, 'IA')).toBe(0);
+    expect(server.links.map((l) => l.accountId)).toEqual(['BA']);
+    expect(await unfinishedMerges(store)).toEqual([]);
+  });
+
+  it('a step the server already took counts as done when it is sent again', async () => {
+    const { store, repo } = await sameFeed();
+    server.down = true;
+    await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
+    // the server took the move, the answer was lost on the way back
+    server.down = false;
+    server.links.splice(0, server.links.length, { id: 'srv-ba', spaceId: SPACE, feedSpaceId: FEED, accountId: 'BA', historyFrom: '2020-01-01', type: 'checking' });
+    expect(await retryMergesNow(store, repo, 'IA')).toBe(0);
+    expect(server.links.map((l) => l.id)).toEqual(['srv-ba']);
+    expect(await unfinishedMerges(store)).toEqual([]);
+  });
+
+  it('leaving it as the other devices have it: the space shows the old account again and nothing waits any more', async () => {
+    const { store, repo } = await sameFeed();
+    server.refuse = 403;
+    await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
+    server.refuse = 0;
+    await leaveMergeAsOthersHaveIt(store, repo, 'IA');
+    expect(await unfinishedMerges(store)).toEqual([]);
+    expect(await spacesAwaitingMerge(store)).toEqual([]);
+    expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('IA');
+  });
+
+  it('a profile that does not sync records no step and shows none waiting', async () => {
+    const { store, repo } = await sameFeed();
+    server.down = true;
+    await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: false });
+    expect(await unfinishedMerges(store)).toEqual([]);
+    expect(server.attaches).toBe(0);
   });
 
   it('a space the person only reads is left to its writers', async () => {

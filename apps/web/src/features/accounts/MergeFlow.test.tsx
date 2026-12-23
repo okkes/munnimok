@@ -140,23 +140,68 @@ describe('Merge into…', () => {
     expect(await read((db) => db.transactions.get('F1'))).toMatchObject({ replacedBy: 'B1' });
   }, 40_000);
 
-  it('a merge the server cannot take yet lands on this device and says the server’s part still waits', async () => {
+  const userServer = (attach: () => Response) => ({
+    spaces: [{ id: 's-user', name: 'Personal' }],
+    api: {
+      'GET /health': () => ({ status: 'ok', capabilities: {}, protocol: CLIENT_PROTOCOL, minClientProtocol: 1 }),
+      'GET /me/spaces': () => ['s-user', FEED],
+      'GET /me/feeds': () => [{ feedSpaceId: FEED }, { feedSpaceId: 'feed-other' }],
+      'GET /spaces/s-user/accounts': () => [{ id: 'srv-1', feedSpaceId: FEED, accountId: 'file-1', historyFrom: '2020-01-01', type: 'checking' }],
+      'POST /spaces/s-user/accounts': attach,
+    },
+  });
+
+  it('a merge the server cannot take yet lands on this device, says the server’s part still waits, and the account says so quietly', async () => {
     indexedDB.deleteDatabase(USER_TEST_DB);
     await seed(USER_TEST_DB, 's-user');
-    renderAppAsUser('/accounts', {
-      spaces: [{ id: 's-user', name: 'Personal' }],
-      api: {
-        'GET /health': () => ({ status: 'ok', capabilities: {}, protocol: CLIENT_PROTOCOL, minClientProtocol: 1 }),
-        'GET /me/spaces': () => ['s-user', FEED],
-        'GET /me/feeds': () => [{ feedSpaceId: FEED }, { feedSpaceId: 'feed-other' }],
-        'GET /spaces/s-user/accounts': () => [{ id: 'srv-1', feedSpaceId: FEED, accountId: 'file-1', historyFrom: '2020-01-01', type: 'checking' }],
-      },
-    });
+    renderAppAsUser('/accounts', userServer(() => new Response('{}', { status: 503 })));
     fireEvent.click(await screen.findByTestId('account-merge-offer-file-1', {}, WAIT));
     fireEvent.click(await screen.findByTestId('merge-go', {}, WAIT));
     expect((await screen.findByTestId('merge-server-waiting', {}, WAIT)).textContent).toContain('has not yet moved 1 of your spaces over to Bank account');
     expect((await read((db) => db.accounts.get('file-1'), USER_TEST_DB))?.mergedInto).toBe('bank-1');
     expect((await read((db) => db.accountLinks.get('link-1'), USER_TEST_DB))?.accountId).toBe('bank-1');
+    fireEvent.click(screen.getByTestId('merge-close'));
+    expect((await screen.findByTestId('account-merge-pending-file-1', {}, WAIT)).textContent).toContain('still finishing it for your other devices');
+    expect(screen.queryByTestId('merge-unfinished-file-1')).toBeNull();
+  }, 40_000);
+
+  it('a merge the server refuses: a notice that stays names what is merged and what not; trying again now finishes it', async () => {
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    await seed(USER_TEST_DB, 's-user');
+    const answer = { status: 403 };
+    renderAppAsUser('/accounts', userServer(() => new Response('{}', { status: answer.status })));
+    fireEvent.click(await screen.findByTestId('account-merge-offer-file-1', {}, WAIT));
+    fireEvent.click(await screen.findByTestId('merge-go', {}, WAIT));
+    expect((await screen.findByTestId('merge-server-failed', {}, WAIT)).textContent).toContain('could not finish it for 1 of your spaces');
+    fireEvent.click(screen.getByTestId('merge-close'));
+
+    fireEvent.click(await screen.findByTestId('merge-unfinished-file-1', {}, WAIT));
+    await screen.findByTestId('merge-unfinished-sheet', {}, WAIT);
+    expect(screen.getByTestId('merge-unfinished-done').textContent).toContain('Statement file is merged into Bank account');
+    expect(screen.getByTestId('merge-unfinished-not').textContent).toContain('In Personal, your other devices');
+    expect(screen.getByTestId('merge-unfinished-why').textContent).toContain('not allowed');
+    // still refused: the notice stays and says so
+    fireEvent.click(screen.getByTestId('merge-unfinished-retry'));
+    await screen.findByTestId('merge-unfinished-still', {}, WAIT);
+    answer.status = 200;
+    fireEvent.click(screen.getByTestId('merge-unfinished-retry'));
+    await waitFor(() => expect(screen.queryByTestId('merge-unfinished-file-1')).toBeNull(), WAIT);
+    expect(screen.queryByTestId('merge-unfinished-sheet')).toBeNull();
+  }, 40_000);
+
+  it('a profile without an account has no server part: a step left on the device shows nothing', async () => {
+    const first = renderApp('/accounts');
+    await screen.findByTestId('accounts-space-head-demo_space', {}, WAIT);
+    await seed('munni_demo', 'demo_space');
+    const db = new MunniDB('munni_demo');
+    await db.meta.put({ key: 'mergeServerSteps', value: [{ link: { id: 'link-1', spaceId: 'demo_space', feedSpaceId: FEED, accountId: 'file-1' }, sameFeed: true, shows: false, stayId: 'bank-1', state: 'failed', why: 'refused' }] } as never);
+    await db.accounts.update('file-1', { mergedInto: 'bank-1' });
+    db.close();
+    first.unmount();
+    renderApp('/accounts');
+    await screen.findByTestId('account-merged-file-1', {}, WAIT);
+    expect(screen.queryByTestId('merge-unfinished-file-1')).toBeNull();
+    expect(screen.queryByTestId('account-merge-pending-file-1')).toBeNull();
   }, 40_000);
 
   it('by hand, without an IBAN: the pick and the plan name each account by its number; a score near zero warns, Merge stays', async () => {
