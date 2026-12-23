@@ -40,6 +40,13 @@ describe('reimbursement suggestions', () => {
     expect(scored[0].tx.id).toBe('f');
   });
 
+  it('a credit in another currency is never scored on its size: two currencies are not compared without a rate', () => {
+    const same = tx({ id: 'eur', amountCents: 5_000, date: '2026-07-03', merchant: 'J Doe' });
+    const dollars = tx({ id: 'usd', amountCents: 5_000, currency: 'USD', date: '2026-07-03', merchant: 'J Doe' });
+    expect(suggestCounterparts(expense, [same], noGiven).map((s) => s.tx.id)).toEqual(['eur']);
+    expect(suggestCounterparts(expense, [dollars], noGiven)).toEqual([]);
+  });
+
   it('caps at the two best candidates', () => {
     const many = [1, 2, 3, 4].map((i) =>
       tx({ id: `c${i}`, amountCents: 8_000, date: '2026-07-02', merchant: `Betaalverzoek ${i}` }),

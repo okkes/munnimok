@@ -82,6 +82,12 @@ function amountScore(candidateCents: number, neededCents: number): number {
   return 0; // a repayment far bigger than the expense is a different story
 }
 
+// amounts of two currencies are not compared without a rate: such a candidate is scored on everything but its size
+function sizeScore(anchor: TransactionRow, tx: TransactionRow, anchorIsExpense: boolean, needed: number, givenOf: (id: string) => number): number {
+  if (anchor.currency.trim().toUpperCase() !== tx.currency.trim().toUpperCase()) return 0;
+  return anchorIsExpense ? amountScore(creditRemainingCents(tx, givenOf(tx.id)), needed) : amountScore(needed, remainingCents(tx));
+}
+
 function timingScore(days: number): number {
   if (days >= 0 && days <= 7) return 2; // same day … a week later (user rule)
   if (days >= -2 && days <= 14) return 1;
@@ -106,9 +112,7 @@ export function suggestCounterparts<T extends TransactionRow>(
     const filed = filedAsReimbursement(tx) ? 3 : 0;
     const worded = REPAY_WORDS.test(tx.merchant) ? 2 : 0;
     const days = anchorIsExpense ? dayDiff(anchor.date, tx.date) : dayDiff(tx.date, anchor.date);
-    const size = anchorIsExpense
-      ? amountScore(creditRemainingCents(tx, givenOf(tx.id)), needed)
-      : amountScore(needed, remainingCents(tx));
+    const size = sizeScore(anchor, tx, anchorIsExpense, needed, givenOf);
     return { tx, score: filed + worded + timingScore(days) + size };
   });
   return scored
