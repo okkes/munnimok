@@ -1456,6 +1456,8 @@ export const en = {
   'reimb.estimateNote': 'Estimate at {rate} ({source}, {day}): type the real amount to replace it.',
   'reimb.sourceManual': 'your own rate',
   'reimb.noRateNote': 'No rate is known for that day: type the amount in {currency}.',
+  'reimb.toConfirm': 'Amounts to confirm: unlink, then link again with each side’s own amount',
+  'reimb.estimated': 'estimate',
   'reimb.maxError': 'Too much — at most {max} can link here.',
   'reimb.noneYet': 'Nothing linked yet — money that comes back nets this expense down.',
   'reimb.noneOutYet': 'This money reimburses nothing yet.',

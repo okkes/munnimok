@@ -7,7 +7,18 @@ import { visibleTransactions } from '@/db/joined';
 import type { Repo } from '@/db/repo';
 import type { TxSplit } from '@/db/types';
 import { REIMBURSED_ID } from '@/domain/categories';
-import { creditPartGivenCents, creditRemainingCents, givenCents, partNetCents, remainingCents, rowNetCents } from '@/domain/reimbursement';
+import {
+  creditPartGivenCents,
+  creditRemainingCents,
+  currencyIndex,
+  givenCents,
+  linkCreditCents,
+  linkExpenseCents,
+  openCentsOf,
+  partNetCents,
+  reimbursedCentsOf,
+  rowNetCents,
+} from '@/domain/reimbursement';
 import { partOpenCents } from '@/domain/reimburseMatch';
 import type { ReviewDraft } from '@/domain/reviewDraft';
 import { useLang } from '@/i18n';
@@ -20,17 +31,12 @@ import { useReimburseLinks } from '@/features/transactions/useReimburseLinks';
 /** the staged picks' key for the whole card; a part's picks go under the part's id */
 const WHOLE = '';
 
-const centsOf = (links: readonly { amountCents: number }[]): number => links.reduce((sum, link) => sum + link.amountCents, 0);
-
 const pickedCents = (picks: readonly PickedLink[]): number => picks.reduce((sum, pick) => sum + pick.cents, 0);
 
 /** the card's amount as its Confirm leaves it: the net every list and the payment's page show, the picks counted in —
  *  an expense holds its links, a credit is named by the expenses it pays back */
 function cardNetCents(card: SpaceTx, picks: readonly PickedLink[], allTxs: readonly SpaceTx[]): number {
-  if (card.amountCents < 0) {
-    const links = picks.map((pick) => ({ txId: pick.row.id, amountCents: pick.cents }));
-    return rowNetCents({ ...card, reimbursements: [...(card.reimbursements ?? []), ...links] }, 0);
-  }
+  if (card.amountCents < 0) return Math.min(0, card.amountCents + reimbursedCentsOf(card, currencyIndex(allTxs)) + pickedCents(picks));
   return rowNetCents(card, givenCents(allTxs, card.id) + pickedCents(picks));
 }
 
@@ -38,21 +44,39 @@ function cardNetCents(card: SpaceTx, picks: readonly PickedLink[], allTxs: reado
 const partNetWith = (part: TxSplit, picks: readonly PickedLink[]): number =>
   partNetCents(picks.length ? { ...part, cats: [...(part.cats ?? []), { catId: REIMBURSED_ID, amountCents: pickedCents(picks) }] } : part);
 
-/** what is linked already: an expense holds its links, a credit is named by the expenses it pays back */
-function linkedSoFar(card: SpaceTx, partId: string | undefined, allTxs: readonly SpaceTx[]): { n: number; cents: number } {
+interface LinkedSoFar {
+  n: number;
+  /** in the card's own currency */
+  cents: number;
+  /** links whose amounts the person still has to give */
+  toConfirm: number;
+}
+
+const tally = (sides: readonly (number | null)[]): LinkedSoFar => ({
+  n: sides.length,
+  cents: sides.reduce<number>((sum, cents) => sum + (cents ?? 0), 0),
+  toConfirm: sides.filter((cents) => cents === null).length,
+});
+
+/** what is linked already, each link read on the card's side: an expense holds its links, a credit is named by the
+ *  expenses it pays back */
+function linkedSoFar(card: SpaceTx, partId: string | undefined, allTxs: readonly SpaceTx[]): LinkedSoFar {
   if (card.amountCents < 0) {
+    const currencyOf = currencyIndex(allTxs);
     const own = (card.reimbursements ?? []).filter((link) => !partId || link.partId === partId);
-    return { n: own.length, cents: centsOf(own) };
+    return tally(own.map((link) => linkExpenseCents(link, { expenseCurrency: card.currency, creditCurrency: link.creditCurrency ?? currencyOf(link.txId) })));
   }
-  const naming = allTxs.flatMap((row) =>
-    (row.reimbursements ?? []).filter((link) => link.txId === card.id && (!partId || link.creditPartId === partId)),
+  const sides = allTxs.flatMap((row) =>
+    (row.reimbursements ?? [])
+      .filter((link) => link.txId === card.id && (!partId || link.creditPartId === partId))
+      .map((link) => linkCreditCents(link, { expenseCurrency: row.currency, creditCurrency: card.currency })),
   );
-  return { n: naming.length, cents: centsOf(naming) };
+  return tally(sides);
 }
 
 function openCents(card: SpaceTx, partId: string | undefined, allTxs: readonly SpaceTx[]): number {
   const part = partId ? (card.splits ?? []).find((p) => p.id === partId) : undefined;
-  if (card.amountCents < 0) return part ? partOpenCents(card, part) : remainingCents(card);
+  if (card.amountCents < 0) return part ? partOpenCents(card, part) : openCentsOf(card, currencyIndex(allTxs));
   if (part?.id) return Math.max(0, Math.abs(part.amountCents) - creditPartGivenCents(allTxs, card.id, part.id));
   return creditRemainingCents(card, givenCents(allTxs, card.id));
 }
@@ -60,13 +84,14 @@ function openCents(card: SpaceTx, partId: string | undefined, allTxs: readonly S
 function rowFace(
   card: SpaceTx,
   staged: readonly PickedLink[],
-  linked: { n: number; cents: number },
+  linked: LinkedSoFar,
   t: ReturnType<typeof useLang>['t'],
   lang: ReturnType<typeof useLang>['lang'],
 ): { text: string; quiet: boolean } {
   if (staged.length > 0) {
-    return { text: t('review.reimbStaged', { n: staged.length, amount: fmtCents(centsOf(staged.map((s) => ({ amountCents: s.cents }))), card.currency, lang) }), quiet: false };
+    return { text: t('review.reimbStaged', { n: staged.length, amount: fmtCents(pickedCents(staged), card.currency, lang) }), quiet: false };
   }
+  if (linked.toConfirm > 0) return { text: t('reimb.toConfirm'), quiet: false };
   if (linked.n > 0) return { text: t('review.reimbLinked', { n: linked.n, amount: fmtCents(linked.cents, card.currency, lang) }), quiet: false };
   return { text: t(card.amountCents < 0 ? 'txform.reimbExpense' : 'txform.reimbCredit'), quiet: true };
 }

@@ -33,7 +33,7 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Pill } from '@/ui/primitives';
 import { Sheet, hasOpenSheet } from '@/ui/Sheet';
-import { catsAroundSettled, givenCents, partNetCents, reimbursedInCats, rowNetCents, totalReimbursedCents } from '@/domain/reimbursement';
+import { catsAroundSettled, currencyIndex, givenCents, linkCreditCents, netCentsOf, partNetCents, reimbursedCentsOf, reimbursedInCats, rowNetCents, totalReimbursedCents } from '@/domain/reimbursement';
 import { EXPECTED_REIMBURSE_ID, REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType, stampMovementSub } from '@/domain/categories';
 import { cashWalletId, defaultFamilyFor } from '@/domain/defaultAccounts';
 import { isEventMoney } from '@/domain/events';
@@ -1151,7 +1151,7 @@ function PartDetailBody({
   const givenLinks = (allTxs ?? []).flatMap((row) =>
     (row.reimbursements ?? [])
       .filter((r) => r.txId === tx.id && r.creditPartId === part.id)
-      .map((r) => ({ rowId: row.id, amountCents: r.amountCents })),
+      .map((r) => ({ rowId: row.id, amountCents: linkCreditCents(r, { expenseCurrency: row.currency, creditCurrency: tx.currency }) ?? 0 })),
   );
   const rowTitleOf = (id: string) => {
     const row = allTxs?.find((item) => item.id === id);
@@ -1958,7 +1958,8 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   }, [tx, allTxs, reversePeer, repo]);
 
   // a settlement after the bulk offer armed makes its premise stale: retire it
-  const reimbNow = tx ? totalReimbursedCents(tx) + givenOut : 0;
+  const currencyOf = useMemo(() => currencyIndex(allTxs ?? []), [allTxs]);
+  const reimbNow = tx ? reimbursedCentsOf(tx, currencyOf) + givenOut : 0;
   useEffect(() => {
     if (bulkOffer && reimbNow !== bulkArmedReimbRef.current) setBulkOffer(null);
   }, [reimbNow, bulkOffer]);
@@ -1971,7 +1972,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   if (!tx)
     return <div className="h-full" data-testid="screen-tx-detail" />;
 
-  const netCents = rowNetCents(tx, givenOut);
+  const netCents = tx.amountCents > 0 ? rowNetCents(tx, givenOut) : netCentsOf(tx, currencyOf);
   const headlineAmount = fmt(netCents, tx.currency, { sign: true, date: tx.date });
 
   const cat = cats.byId(tx.catId);

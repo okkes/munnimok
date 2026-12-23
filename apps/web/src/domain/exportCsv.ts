@@ -3,7 +3,7 @@ import type { Cat, Catalog } from './catalog';
 import { fromMinor } from './currency';
 import { periodHistory } from './periods';
 import { cleanBankText } from '@/lib/text';
-import { givenCents, netAmountCents, netCreditCents } from './reimbursement';
+import { currencyIndex, givenCents, netCentsOf, netCreditCents } from './reimbursement';
 
 // munni reads your banks, so it must let you leave; splits expand to one row per part so spreadsheet pivots work
 
@@ -101,11 +101,12 @@ export function toCsvRows(txs: readonly TxView[], ctx: ExportContext): string[][
   const header = [...spaceColumn, ...CSV_COLUMNS];
   const rows: string[][] = [header];
 
+  const currencyOf = currencyIndex(txs);
   const sorted = [...txs].sort((a, b) => a.date.localeCompare(b.date) || (a.time ?? '').localeCompare(b.time ?? ''));
   for (const tx of sorted) {
     const cat = ctx.catalog.byId(tx.catId);
     const main = cat.parentId ? ctx.catalog.byId(cat.parentId) : cat;
-    const net = tx.amountCents > 0 ? netCreditCents(tx, givenCents(txs, tx.id)) : netAmountCents(tx);
+    const net = tx.amountCents > 0 ? netCreditCents(tx, givenCents(txs, tx.id)) : netCentsOf(tx, currencyOf);
     const base = (split: string, catOf: Cat, mainOf: Cat, amount: number, typeOf = tx.txType, eventOf = tx.eventId): string[] => [
       ...(ctx.spaceName === undefined ? [] : [ctx.spaceName]),
       tx.date,

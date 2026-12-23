@@ -83,6 +83,20 @@ describe('toCsvRows', () => {
     expect(rows[2][CSV_COLUMNS.indexOf('net_amount')]).toBe('0.00');
   });
 
+  it('net amounts across two currencies take each side in its own currency; amounts to confirm net nothing', () => {
+    const rows = toCsvRows(
+      [
+        tx({ id: 'exp', amountCents: -1000, reimbursements: [{ txId: 'usd', amountCents: 400, creditCents: 440, creditCurrency: 'USD' }] }),
+        tx({ id: 'usd', amountCents: 1000, currency: 'USD', txType: 'income', date: '2026-07-02' }),
+        tx({ id: 'old', amountCents: -800, date: '2026-07-03', reimbursements: [{ txId: 'jpy', amountCents: 300 }] }),
+        tx({ id: 'jpy', amountCents: 5000, currency: 'JPY', txType: 'income', date: '2026-07-04' }),
+      ],
+      ctx,
+    );
+    const net = (i: number) => rows[i][CSV_COLUMNS.indexOf('net_amount')];
+    expect([net(1), net(2), net(3), net(4)]).toEqual(['-6.00', '5.60', '-8.00', '5000']);
+  });
+
   it('splits fan out as part rows with the parent sign', () => {
     const rows = toCsvRows(
       [tx({ splits: [{ catId: 'alcohol', amountCents: 500 }, { catId: 'groceries', amountCents: 750 }] })],

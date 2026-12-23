@@ -2320,7 +2320,7 @@ describe('reimbursements on the review card', () => {
   });
 
   /** oldest-first queue: an old date makes the first row the CURRENT card */
-  async function seedRows(rows: Record<string, { date: string; amountCents: number; merchant: string; catId: string; needsReview: 0 | 1 }>) {
+  async function seedRows(rows: Record<string, { date: string; amountCents: number; merchant: string; catId: string; needsReview: 0 | 1; currency?: string; reimbursements?: { txId: string; amountCents: number }[] }>) {
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('seed-reimb'), { trackOutbox: false });
     for (const [id, row] of Object.entries(rows)) {
@@ -2500,6 +2500,18 @@ describe('reimbursements on the review card', () => {
     expect((await db.transactions.get('rn-old'))?.reimbursements ?? null).toBeNull();
     expect((await db.transactions.get('rn-exp'))?.reimbursements ?? null).toBeNull();
     db.close();
+  }, 25_000);
+
+  it('a dollar card named by an older euro link says its amounts are to confirm and counts nothing as linked', async () => {
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await seedRows({
+      'rx-cred': { date: '2020-03-01', amountCents: 1500, currency: 'USD', merchant: 'DOLLARBACK', catId: 'uncategorized', needsReview: 1 },
+      'rx-exp': { date: '2020-02-27', amountCents: -3000, merchant: 'EUROTICKETS', catId: 'restaurants', needsReview: 0, reimbursements: [{ txId: 'rx-cred', amountCents: 1500 }] },
+    });
+    await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('DOLLARBACK'), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('review-reimb-row').textContent).toContain('Amounts to confirm'));
+    expect(screen.getByTestId('review-card-amount').textContent).toBe('+$15.00');
   }, 25_000);
 
   it('a split card links a reimbursement to one part: the confirm writes it on that part', async () => {

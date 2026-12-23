@@ -170,11 +170,11 @@ export function useReimburseLinks(allTxs: SpaceTx[] | undefined) {
     return repo.atomic((set) => writeAll(set, writes));
   };
 
-  /** the person accepts the figure a rate worked out: the link keeps its amounts and loses its estimate mark */
-  const confirmLink = (expense: SpaceTx, link: TxReimbursement): Promise<void> => {
-    const nextLinks = (expense.reimbursements ?? []).map((r) => (sameLinkKey(r, link) ? confirmedLink(r) : r));
+  /** the person accepts the figures a rate worked out for a pair: its links keep their amounts and lose the estimate mark */
+  const confirmLinks = (expense: SpaceTx, creditId: string): Promise<void> => {
+    const nextLinks = (expense.reimbursements ?? []).map((r) => (r.txId === creditId ? confirmedLink(r) : r));
     return repo.atomic((set) => writeAll(set, [{ tx: expense, fields: { reimbursements: nextLinks }, activity: 'reimburse' }]));
   };
 
-  return { linkMany, linkManyIn, unlink, confirmLink, giveableCents };
+  return { linkMany, linkManyIn, unlink, confirmLinks, giveableCents };
 }

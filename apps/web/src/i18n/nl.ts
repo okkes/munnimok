@@ -1458,6 +1458,8 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'reimb.estimateNote': 'Schatting tegen {rate} ({source}, {day}): typ het echte bedrag om het te vervangen.',
   'reimb.sourceManual': 'je eigen koers',
   'reimb.noRateNote': 'Voor die dag is geen koers bekend: typ het bedrag in {currency}.',
+  'reimb.toConfirm': 'Bedragen te bevestigen: ontkoppel en koppel opnieuw met het eigen bedrag van elke kant',
+  'reimb.estimated': 'schatting',
   'reimb.maxError': 'Te veel — hier kan maximaal {max} gekoppeld worden.',
   'reimb.noneYet': 'Nog niets gekoppeld — geld dat terugkomt verlaagt deze uitgave netto.',
   'reimb.noneOutYet': 'Dit geld vergoedt nog niets.',

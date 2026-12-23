@@ -284,6 +284,26 @@ describe('TransactionsScreen (demo identity)', () => {
     await waitFor(() => expect(rows().length).toBeGreaterThan(3));
   });
 
+  it('a dollar refund that paid back part of a euro expense nets its own dollar side in the list', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    await waitFor(() => expect(rows().length).toBeGreaterThan(3));
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-usd-net'), { trackOutbox: false });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'eur-trip', {
+      accountId: 'demo_main', date: '2026-06-22', amountCents: -5000, currency: 'EUR',
+      merchant: 'Trip hotel', catId: 'travel', needsReview: 0,
+      reimbursements: [{ txId: 'usd-back', amountCents: 2000, creditCents: 2200, creditCurrency: 'USD' }],
+    });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'usd-back', {
+      accountId: 'demo_save', date: '2026-06-23', amountCents: 9000, currency: 'USD',
+      merchant: 'Trip refund', catId: 'reimburse', needsReview: 0,
+    });
+    db.close();
+    await waitFor(() => expect(screen.getByTestId('tx-row-usd-back').textContent).toContain('$68.00'), { timeout: 8000 });
+    expect(screen.getByTestId('tx-row-eur-trip').textContent).toContain('€30.00');
+  }, 15_000);
+
   it('the filter sheet narrows by account — the cash wallet among the others', async () => {
     renderApp('/transactions');
     await screen.findByTestId('tx-list');

@@ -1458,6 +1458,8 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'reimb.estimateNote': '{rate} kuruyla tahmin ({source}, {day}): yerine gerçek tutarı yazın.',
   'reimb.sourceManual': 'kendi kurunuz',
   'reimb.noRateNote': 'O gün için bilinen bir kur yok: tutarı {currency} olarak yazın.',
+  'reimb.toConfirm': 'Onaylanacak tutarlar: bağlantıyı kaldırıp her iki tarafın kendi tutarıyla yeniden bağlayın',
+  'reimb.estimated': 'tahmin',
   'reimb.maxError': 'Çok fazla — buraya en fazla {max} bağlanabilir.',
   'reimb.noneYet': 'Henüz bağlantı yok — geri gelen para bu harcamayı netleştirir.',
   'reimb.noneOutYet': 'Bu para henüz bir şeyi karşılamıyor.',

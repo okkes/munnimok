@@ -1692,6 +1692,54 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
     expect((screen.getByTestId('reimb-counter-usd-refund') as HTMLInputElement).value).toBe('57,64');
   });
 
+  // a link written on the expense the way an earlier build or another device left it
+  const linkOnDm6 = async (link: Record<string, unknown>) => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-reimb-link'), { trackOutbox: false });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'dm6', { reimbursements: [link] } as never);
+    db.close();
+    cleanup();
+  };
+
+  it('a link made earlier between the euro expense and a dollar refund has amounts to confirm on both payments and counts as nothing', async () => {
+    await seedDollarRefund(null);
+    await linkOnDm6({ txId: 'usd-refund', amountCents: 2000 });
+    renderApp('/transactions/dm6');
+    expect((await screen.findByTestId('reimb-confirm-usd-refund')).textContent).toContain('Amounts to confirm');
+    expect(screen.getByTestId('tx-detail-amount').textContent).toContain('-€52.40');
+    cleanup();
+    renderApp('/transactions/usd-refund');
+    expect((await screen.findByTestId('reimb-confirm-out-dm6')).textContent).toContain('Amounts to confirm');
+    expect((await storedLink()).link).toEqual({ txId: 'usd-refund', amountCents: 2000 });
+  });
+
+  it('an estimated dollar side shows on both payments in its own currency until confirmed, and unlinking frees both', async () => {
+    await seedDollarRefund('1.1');
+    const fx = { derived: 'creditCents', rate: '1.1', on: isoDaysAgo(170), source: 'ECB' };
+    await linkOnDm6({ txId: 'usd-refund', amountCents: 2000, creditCents: 2200, creditCurrency: 'USD', fx });
+    renderApp('/transactions/usd-refund');
+    await waitFor(() => expect(screen.getByTestId('reimb-reverse-dm6').textContent).toContain('$22.00'));
+    expect(screen.getByTestId('reimb-estimate-out-dm6')).toBeTruthy();
+    cleanup();
+    renderApp('/transactions/dm6');
+    await waitFor(() => expect(screen.getByTestId('reimb-row-usd-refund').textContent).toContain('$22.00'));
+    expect(screen.getByTestId('reimb-row-usd-refund').textContent).toContain('€20.00');
+    fireEvent.click(screen.getByTestId('reimb-confirm-amounts-usd-refund'));
+    await waitFor(async () => expect((await storedLink()).link).toEqual({ txId: 'usd-refund', amountCents: 2000, creditCents: 2200, creditCurrency: 'USD' }));
+    await waitFor(() => expect(screen.queryByTestId('reimb-estimate-usd-refund')).toBeNull());
+
+    fireEvent.click(screen.getByTestId('reimb-unlink-usd-refund'));
+    await waitFor(async () => {
+      const { link, expense, credit } = await storedLink();
+      expect(link).toBeUndefined();
+      expect(expense?.cats?.find((s) => s.catId === 'reimbursed')).toBeUndefined();
+      expect(credit?.cats?.find((s) => s.catId === 'reimbursed')).toBeUndefined();
+    });
+  });
+
   it('#197 r2 (user: "include the other side too"): a split CREDIT funds per PART — the link carries creditPartId', async () => {
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('seed-reimb-cpart'), { trackOutbox: false });
