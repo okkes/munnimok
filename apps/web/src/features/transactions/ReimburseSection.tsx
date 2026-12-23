@@ -9,6 +9,7 @@ import { cleanBankText } from '@/lib/text';
 import { creditRemainingCents, givenCents, netAmountCents, remainingCents, totalReimbursedCents } from '@/domain/reimbursement';
 import { useReimburseLinks } from './useReimburseLinks';
 import { Icon } from '@/ui/Icon';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 
 /** candidates come from what the SPACE sees: reimbursements pair only transactions of accounts in the same space */
 export const fmtLinkDay = (iso: string, lang: keyof typeof LOCALES): string =>
@@ -20,6 +21,7 @@ export function ReimburseSection({ tx }: { tx: SpaceTx }) {
 
   const allTxs = useSpaceTransactions();
   const { unlink } = useReimburseLinks(allTxs);
+  const unlinking = useWriteFailure('reimburse.unlink');
   const linkedIds = useMemo(() => (tx.reimbursements ?? []).map((r) => r.txId), [tx.reimbursements]);
   const linkedTxs = useMemo(() => allTxs?.filter((c) => linkedIds.includes(c.id)), [allTxs, linkedIds]);
   const reimburses = useMemo(
@@ -74,7 +76,7 @@ export function ReimburseSection({ tx }: { tx: SpaceTx }) {
               <button
                 aria-label={t('action.delete')}
                 data-testid={`reimb-unlink-out-${expense.id}`}
-                onClick={() => unlink(expense, tx)}
+                onClick={() => void unlinking.run(() => unlink(expense, tx))}
                 className="m-tap border-none bg-transparent text-ink-4"
               >
                 <Icon name="close" size={16} />
@@ -93,6 +95,7 @@ export function ReimburseSection({ tx }: { tx: SpaceTx }) {
             </div>
           )}
         </div>
+        <WriteFailedNote show={unlinking.failed} testId="reimb-unlink-failed" className="pt-1" />
       </>
     );
   }
@@ -140,7 +143,7 @@ export function ReimburseSection({ tx }: { tx: SpaceTx }) {
                 data-testid={`reimb-unlink-${linked.id}`}
                 onClick={() => {
                   const credit = allTxs?.find((c) => c.id === linked.id);
-                  if (credit) unlink(tx, credit);
+                  if (credit) void unlinking.run(() => unlink(tx, credit));
                 }}
                 className="m-tap border-none bg-transparent text-ink-4"
               >
@@ -161,6 +164,7 @@ export function ReimburseSection({ tx }: { tx: SpaceTx }) {
           </div>
         )}
       </div>
+      <WriteFailedNote show={unlinking.failed} testId="reimb-unlink-failed" className="pt-1" />
     </>
   );
 }

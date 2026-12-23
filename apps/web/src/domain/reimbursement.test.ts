@@ -4,6 +4,7 @@ import {
   carriedLinks,
   catsAroundSettled,
   clampLinkSides,
+  confirmedLink,
   creditPartGivenCents,
   currencyIndex,
   creditRemainingCents,
@@ -22,6 +23,7 @@ import {
   reimbCentsByPart,
   reimbSettleFields,
   reimbursedCentsOf,
+  sameLinkKey,
   remainingCents,
   rowNetCents,
   settleContainerParts,
@@ -505,6 +507,13 @@ describe('a link with an amount on each side, each in its own payment\'s currenc
       txId: 'c',
       amountCents: 500,
     });
+  });
+
+  it('confirming an estimate keeps both amounts and drops only the mark', () => {
+    const link = { txId: 'c', amountCents: 1_000, creditCents: 1_080, creditCurrency: 'USD', fx: estimate, partId: 'p' };
+    expect(confirmedLink(link)).toEqual({ txId: 'c', amountCents: 1_000, creditCents: 1_080, creditCurrency: 'USD', partId: 'p' });
+    expect(sameLinkKey(link, { txId: 'c', amountCents: 1, partId: 'p' })).toBe(true);
+    expect(sameLinkKey(link, { txId: 'c', amountCents: 1 })).toBe(false);
   });
 
   it('a link whose amounts were to confirm is answered by the next one, not added to', () => {

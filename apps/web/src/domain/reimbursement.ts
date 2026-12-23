@@ -121,6 +121,16 @@ export function withLink(reimbursements: TxReimbursement[] | undefined, link: Tx
   ];
 }
 
+/** the link as the person confirmed it: the same amounts, no estimate mark */
+export function confirmedLink(link: TxReimbursement): TxReimbursement {
+  const { fx, ...kept } = link;
+  return fx ? kept : link;
+}
+
+/** the same link: one pair of payments, one part on each side */
+export const sameLinkKey = (a: TxReimbursement, b: TxReimbursement): boolean =>
+  a.txId === b.txId && a.partId === b.partId && a.creditPartId === b.creditPartId;
+
 /** a second link of the same pair adds to the first; a link whose amounts were to confirm is answered by the next, not
  *  added to. The sum stays an estimate while any part of it is one */
 export function mergedLink(prev: TxReimbursement | undefined, next: TxReimbursement, ends: LinkEnds): TxReimbursement {

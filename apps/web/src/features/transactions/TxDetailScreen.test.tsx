@@ -1587,6 +1587,111 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
     expect(await partText('EUR')).toContain('€30.00');
   }, 15_000);
 
+  // a refund in dollars on the savings account, and the day's euro fixings the device keeps
+  const seedDollarRefund = async (perEur: string | null) => {
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-reimb-usd'), { trackOutbox: false });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'usd-refund', {
+      accountId: 'demo_save', date: isoDaysAgo(170), amountCents: 9000, currency: 'USD',
+      merchant: 'Dollar refund', catId: 'reimburse', needsReview: 0,
+    });
+    if (perEur) await db.meta.put({ key: 'fxRates', value: { v: 2, fixings: { [isoDaysAgo(170)]: { USD: perEur } }, asked: {} } });
+    db.close();
+  };
+  const pickDollarRefund = async () => {
+    renderApp('/transactions/dm6');
+    fireEvent.click(await screen.findByTestId('reimb-add'));
+    await screen.findByTestId('reimb-link-list');
+    await waitFor(() => expect(screen.queryAllByTestId('reimb-pick-usd-refund-check').length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByTestId('reimb-pick-usd-refund-check').at(-1)!);
+  };
+  const storedLink = async () => {
+    const db = new MunniDB('munni_demo');
+    const expense = await db.transactions.get('dm6');
+    const credit = await db.transactions.get('usd-refund');
+    db.close();
+    return { link: expense?.reimbursements?.find((r) => r.txId === 'usd-refund'), expense, credit };
+  };
+
+  it('a euro expense links a dollar refund of another account: each side in its own currency, the dollar side an estimate at the refund’s day until typed over', async () => {
+    await seedDollarRefund('1.1');
+    await pickDollarRefund();
+    expect(((await screen.findByTestId('reimb-amount-usd-refund')) as HTMLInputElement).value).toBe('52,40');
+    const counter = (await screen.findByTestId('reimb-counter-usd-refund')) as HTMLInputElement;
+    expect(counter.getAttribute('aria-label')).toBe('In its own currency (USD)');
+    expect(counter.value).toBe('57,64');
+    expect(screen.getByTestId('reimb-counter-usd-refund-estimate').textContent).toContain('1.1');
+    // a new amount on the euro side moves the estimate with it
+    fireEvent.change(screen.getByTestId('reimb-amount-usd-refund'), { target: { value: '20,00' } });
+    await waitFor(() => expect((screen.getByTestId('reimb-counter-usd-refund') as HTMLInputElement).value).toBe('22,00'));
+    fireEvent.click(screen.getByTestId('reimb-save'));
+
+    await waitFor(async () => expect((await storedLink()).link).toBeTruthy());
+    const { link, expense, credit } = await storedLink();
+    expect(link).toEqual({
+      txId: 'usd-refund', amountCents: 2000, creditCents: 2200, creditCurrency: 'USD',
+      fx: { derived: 'creditCents', rate: '1.1', on: isoDaysAgo(170), source: 'ECB' },
+    });
+    expect(expense?.cats?.find((s) => s.catId === 'reimbursed')?.amountCents).toBe(2000);
+    expect(credit?.cats?.find((s) => s.catId === 'reimbursed')?.amountCents).toBe(2200);
+
+    // a later fixing moves nothing that is stored
+    const db = new MunniDB('munni_demo');
+    await db.meta.put({ key: 'fxRates', value: { v: 2, fixings: { [isoDaysAgo(170)]: { USD: '1.5' } }, asked: {} } });
+    db.close();
+    cleanup();
+    renderApp('/transactions/dm6');
+    await screen.findByTestId('reimb-list');
+    expect((await storedLink()).link).toMatchObject({ amountCents: 2000, creditCents: 2200 });
+  });
+
+  it('typing the dollar side makes it the person’s figure: no estimate is kept', async () => {
+    await seedDollarRefund('1.1');
+    await pickDollarRefund();
+    fireEvent.change(await screen.findByTestId('reimb-counter-usd-refund'), { target: { value: '58,00' } });
+    expect(screen.queryByTestId('reimb-counter-usd-refund-estimate')).toBeNull();
+    fireEvent.click(screen.getByTestId('reimb-save'));
+    await waitFor(async () => expect((await storedLink()).link).toEqual({ txId: 'usd-refund', amountCents: 5240, creditCents: 5800, creditCurrency: 'USD' }));
+  });
+
+  it('with no rate for the refund’s day the dollar side is empty and must be typed; more than the refund holds is refused', async () => {
+    await seedDollarRefund(null);
+    await pickDollarRefund();
+    const counter = (await screen.findByTestId('reimb-counter-usd-refund')) as HTMLInputElement;
+    expect(counter.value).toBe('');
+    expect(screen.getByTestId('reimb-counter-usd-refund-norate').textContent).toContain('USD');
+    fireEvent.click(screen.getByTestId('reimb-save'));
+    expect(screen.getByTestId('reimb-amount-error').textContent).toBeTruthy();
+    fireEvent.change(counter, { target: { value: '95,00' } });
+    fireEvent.click(screen.getByTestId('reimb-save'));
+    expect(screen.getByTestId('reimb-amount-error').textContent).toContain('$90.00');
+    fireEvent.change(counter, { target: { value: '50,00' } });
+    fireEvent.click(screen.getByTestId('reimb-save'));
+    await waitFor(async () => expect((await storedLink()).link).toEqual({ txId: 'usd-refund', amountCents: 5240, creditCents: 5000, creditCurrency: 'USD' }));
+  });
+
+  it('a link whose second side cannot be written keeps both payments as they were, says so, and keeps the picks', async () => {
+    await seedDollarRefund('1.1');
+    await pickDollarRefund();
+    await screen.findByTestId('reimb-counter-usd-refund');
+    const upsert = Repo.prototype.upsert;
+    let refused = 0;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      if (args[2] !== 'usd-refund') return upsert.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof upsert);
+    try {
+      fireEvent.click(screen.getByTestId('reimb-save'));
+      await waitFor(() => expect(refused).toBe(1), { timeout: 8000 });
+      expect((await screen.findByTestId('reimb-write-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    } finally {
+      failing.mockRestore();
+    }
+    expect((await storedLink()).link).toBeUndefined();
+    expect((screen.getByTestId('reimb-counter-usd-refund') as HTMLInputElement).value).toBe('57,64');
+  });
+
   it('#197 r2 (user: "include the other side too"): a split CREDIT funds per PART — the link carries creditPartId', async () => {
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('seed-reimb-cpart'), { trackOutbox: false });
