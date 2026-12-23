@@ -44,7 +44,7 @@ export function RecurringMatchSheet({ recId, onClose }: Readonly<{ recId: string
       if (tx.recurringId && tx.recurringId !== rec.id) return false;
       // container rule mirrors the reconciler: parts link from their own pages
       if ((tx.splits ?? []).filter((s) => s.catId !== REIMBURSED_ID).length > 1) return false;
-      return merchantKey(tx.merchant) === rec.merchantKey && recurringAmountMatches(rec, tx.amountCents);
+      return merchantKey(tx.merchant) === rec.merchantKey && recurringAmountMatches(rec, tx.amountCents, tx.currency);
     });
     rows.sort((a, b) => b.date.localeCompare(a.date));
     return rows;

@@ -1,4 +1,5 @@
 import type { RecurringKind, RecurringRow } from '@/db/types';
+import { minorOfMajor } from '@/domain/currency';
 
 // all date arithmetic is calendar-based (year/month/day), never millisecond diffs: DST burned us once
 
@@ -148,9 +149,10 @@ export const cycleMonths = (rec: Pick<RecurringRow, 'every' | 'everyN'>): number
 /** #649: a recurring COST is money going out — money coming in is never one, however alike the party and the amount */
 export const canBeRecurringCost = (txAmountCents: number): boolean => txAmountCents < 0;
 
-/** an actual payment within 25% (or €1 for small amounts) of the estimate */
-export const recurringAmountMatches = (rec: Pick<RecurringRow, 'amountCents'>, txAmountCents: number): boolean =>
-  canBeRecurringCost(txAmountCents) && Math.abs(Math.abs(txAmountCents) - rec.amountCents) <= Math.max(100, rec.amountCents * 0.25);
+/** an actual payment within 25% (or one major unit of `currency`, the one the two amounts are weighed in, for small ones) of the estimate */
+export const recurringAmountMatches = (rec: Pick<RecurringRow, 'amountCents'>, txAmountCents: number, currency: string): boolean =>
+  canBeRecurringCost(txAmountCents) &&
+  Math.abs(Math.abs(txAmountCents) - rec.amountCents) <= Math.max(minorOfMajor(1, currency), rec.amountCents * 0.25);
 
 export const isDueWithin = (
   rec: Pick<RecurringRow, 'active'> & CadenceFields,

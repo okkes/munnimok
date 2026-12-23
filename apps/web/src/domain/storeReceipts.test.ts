@@ -170,6 +170,9 @@ describe('#712: a receipt in another currency', () => {
     expect(receiptAsk(deli, 'EUR')).toBeNull();
     expect(receiptAsk(deli, 'USD', POUND)).toBeNull();
     expect(receiptAsk(deli, 'GBP', POUND)).toEqual({ cents: 2350, low: 2348, high: 2352, converted: false });
+    // the band in a receipt's own currency is two hundredths of its major unit, and at least one minor unit
+    expect(receiptAsk({ ...deli, currency: 'JPY', totalCents: 1500 }, 'JPY')).toEqual({ cents: 1500, low: 1499, high: 1501, converted: false });
+    expect(receiptAsk({ ...deli, currency: 'KWD', totalCents: 2350 }, 'KWD')).toEqual({ cents: 2350, low: 2330, high: 2370, converted: false });
     expect(receiptAsk({ ...deli, currency: undefined }, 'EUR', POUND)).toMatchObject({ cents: 2350, converted: false });
     expect(inOtherCurrency(deli, 'EUR')).toBe(true);
     expect(inOtherCurrency(deli, '')).toBe(false);

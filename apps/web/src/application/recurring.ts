@@ -227,7 +227,7 @@ export async function reconcileRecurringLinks(store: StorageBackend, repo: Repo,
     // #126 r7: a split container never takes a row-level recurring link —
     // its parts carry their own (linked by hand from the part surfaces)
     if ((tx.splits ?? []).filter((s) => s.catId !== 'reimbursed').length > 1) continue;
-    const rec = (byKey.get(merchantKey(tx.merchant)) ?? []).find((r) => recurringAmountMatches(r, tx.amountCents));
+    const rec = (byKey.get(merchantKey(tx.merchant)) ?? []).find((r) => recurringAmountMatches(r, tx.amountCents, tx.currency));
     if (!rec) continue;
     const cycle = cycleKeyOf(rec, tx.date);
     const cycles = linkedCycles.get(rec.id) ?? new Set();

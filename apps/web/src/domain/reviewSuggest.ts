@@ -96,7 +96,7 @@ export function resolveTransferPrediction(
   return { ...withType({ ...draft, linkedAccountId: undefined }, standardTypeFor(tx.amountCents), cats), catId: UNCATEGORIZED_ID };
 }
 
-type LoanAccount = ClueAccount & Pick<AccountRow, 'merchantKey' | 'paymentCents' | 'paymentEvery' | 'paymentEveryN' | 'trackAsDebt'>;
+type LoanAccount = ClueAccount & Pick<AccountRow, 'currency' | 'merchantKey' | 'paymentCents' | 'paymentEvery' | 'paymentEveryN' | 'trackAsDebt'>;
 
 const isDebtAccount = (a: LoanAccount): boolean =>
   a.type === 'loan' || a.type === 'mortgage' || (a.type === 'credit' && a.trackAsDebt === 1);

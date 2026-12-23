@@ -159,11 +159,20 @@ describe('every-N and weekly cadences', () => {
 describe('recurring amounts and summaries', () => {
   it('#649: a payment near the estimate matches; the same amount coming in never does', () => {
     const rec = { amountCents: 6_973 };
-    expect(recurringAmountMatches(rec, -6_973)).toBe(true);
-    expect(recurringAmountMatches(rec, -8_000)).toBe(true);
-    expect(recurringAmountMatches(rec, -9_000)).toBe(false);
-    expect(recurringAmountMatches(rec, 6_973)).toBe(false);
+    expect(recurringAmountMatches(rec, -6_973, 'EUR')).toBe(true);
+    expect(recurringAmountMatches(rec, -8_000, 'EUR')).toBe(true);
+    expect(recurringAmountMatches(rec, -9_000, 'EUR')).toBe(false);
+    expect(recurringAmountMatches(rec, 6_973, 'EUR')).toBe(false);
     expect(canBeRecurringCost(0)).toBe(false);
+  });
+
+  it('a small cost may lie one major unit off whatever its currency: one euro, one yen, one dinar', () => {
+    expect(recurringAmountMatches({ amountCents: 200 }, -300, 'EUR')).toBe(true);
+    expect(recurringAmountMatches({ amountCents: 100 }, -125, 'JPY')).toBe(true);
+    expect(recurringAmountMatches({ amountCents: 100 }, -150, 'JPY')).toBe(false);
+    expect(recurringAmountMatches({ amountCents: 2 }, -3, 'JPY')).toBe(true);
+    expect(recurringAmountMatches({ amountCents: 2_000 }, -3_000, 'KWD')).toBe(true);
+    expect(recurringAmountMatches({ amountCents: 2_000 }, -3_001, 'KWD')).toBe(false);
   });
 
   it('the amount is the USER value — linked actuals never rewrite it (2026-07-24 ruling)', () => {

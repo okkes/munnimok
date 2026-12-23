@@ -268,7 +268,7 @@ function suggestRow(row: SpaceTx, ctx: RowContext): ReviewSuggestion {
   const debtPayment = counterType === 'loan' || counterType === 'mortgage' || specialCatType(composed.catId) === 'debtPayment';
   const recurring = debtPayment
     ? undefined // a debt payment is no recurring cost (user 2026-07-29)
-    : ctx.liveRecurrings.find((r) => r.merchantKey === key && recurringAmountMatches(r, tx.amountCents));
+    : ctx.liveRecurrings.find((r) => r.merchantKey === key && recurringAmountMatches(r, tx.amountCents, tx.currency));
   // the recurring cost owns its category (user rule 2026-07-28) — the card opens filed by it
   const draft = withRecurringCategory(composed, recurring, ctx.cats);
   const tied = ctx.tied.get(tx.id);

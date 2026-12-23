@@ -46,7 +46,7 @@ describe('resolveTransferPrediction', () => {
 
 describe('#565 the loan a payment belongs to', () => {
   const loan = (id: string, paymentCents: number, over: object = {}) => ({
-    id, name: `ING Loan ${id}`, type: 'loan' as const, paymentCents, paymentEvery: 'month' as const, merchantKey: 'ing bank', ...over,
+    id, name: `ING Loan ${id}`, type: 'loan' as const, currency: 'EUR', paymentCents, paymentEvery: 'month' as const, merchantKey: 'ing bank', ...over,
   });
   const loans = [loan('l1', 5520), loan('l2', 6324), loan('l3', 43792)];
   const payment = { accountId: 'a-main', amountCents: -5520, merchant: 'ING BANK NV', description: 'Incasso Persoonlijke lening R10000001' };
@@ -70,7 +70,7 @@ describe('#565 the loan a payment belongs to', () => {
   });
 
   it('the bank text names the loan when the amounts cannot tell', () => {
-    const duo = { id: 'duo', name: 'DUO Studieschuld', type: 'loan' as const };
+    const duo = { id: 'duo', name: 'DUO Studieschuld', type: 'loan' as const, currency: 'EUR' };
     const draft = { catId: 'loanRepayment', txType: 'debtPayment' as const };
     const tuition = { accountId: 'a-main', amountCents: -5208, merchant: 'DUO Hoofdrekening', description: 'DUO langlopende studieschuld termijn 10/2026' };
     expect(suggestLoanCounter(draft, tuition, [...loans, duo], catalog)?.linkedAccountId).toBe('duo');
@@ -93,7 +93,7 @@ describe('suggestDraft — the card\'s starting point', () => {
   it('the prediction, then the loan it pays', () => {
     const draft = suggestDraft(row(), {
       cats: catalog,
-      accounts: [{ id: 'l1', name: 'ING Loan', type: 'loan', paymentCents: 5520, merchantKey: 'ing bank' }],
+      accounts: [{ id: 'l1', name: 'ING Loan', type: 'loan', currency: 'EUR', paymentCents: 5520, merchantKey: 'ing bank' }],
       sourceType: 'checking',
       prediction: { catId: 'bankFees', source: 'keyword' },
     });
@@ -103,7 +103,7 @@ describe('suggestDraft — the card\'s starting point', () => {
   it('a remembered counterparty files its own movement — an ordinary prediction never stands beside it', () => {
     const draft = suggestDraft(row({ linkedAccountId: 'pot', merchant: 'Pot top-up', amountCents: -2500 }), {
       cats: catalog,
-      accounts: [{ id: 'pot', name: 'Pot', type: 'savings' }],
+      accounts: [{ id: 'pot', name: 'Pot', type: 'savings', currency: 'EUR' }],
       prediction: { catId: 'groceries', source: 'keyword' },
     });
     expect(draft).toMatchObject({ linkedAccountId: 'pot', catId: 'savingDeposit' });

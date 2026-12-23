@@ -1,6 +1,7 @@
 import { titleLikeness } from './entryMatch';
 import { daysApart } from './rowMatch';
 import { parseCents } from '@/lib/money';
+import { minorOfMajor } from '@/domain/currency';
 import type { ReceiptItem, ReceiptPayment, TxView } from '@/db/types';
 
 /** merchant fingerprints keyed by connector provider id */
@@ -60,7 +61,6 @@ export type AccountTailOf = (tx: TxView) => string | undefined;
 /** cents of one currency in another at a given day's rate; null when no rate is known */
 export type ConvertOnDay = (cents: number, from: string, to: string, date: string) => number | null;
 
-const AMOUNT_SLACK_CENTS = 2;
 /** days between a receipt and the payment the matcher proposes it for */
 export const MATCH_DAYS = 2;
 // #712: a card payment abroad is booked at the bank's own rate, not the ECB reference, mostly with a surcharge on top
@@ -98,7 +98,11 @@ export function receiptAsk(receipt: Pick<MatchableReceipt, 'date' | 'totalCents'
   // #797: found by its shop and day alone, and attached by hand
   if (typeof total !== 'number') return null;
   const from = receipt.currency;
-  if (!from || !currency || from === currency) return { cents: total, low: total - AMOUNT_SLACK_CENTS, high: total + AMOUNT_SLACK_CENTS, converted: false };
+  if (!from || !currency || from === currency) {
+    // a till rounds: two hundredths of the major unit, at least the one minor unit a currency without decimals has
+    const slack = Math.max(1, minorOfMajor(0.02, currency ?? from));
+    return { cents: total, low: total - slack, high: total + slack, converted: false };
+  }
   const cents = convert?.(total, from, currency, receipt.date) ?? null;
   if (cents === null || cents <= 0) return null;
   return { cents, low: Math.ceil(cents * (1 - FOREIGN_UNDER)), high: Math.floor(cents * (1 + FOREIGN_OVER)), converted: true };
