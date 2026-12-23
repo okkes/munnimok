@@ -5,13 +5,15 @@ import type { CamtEntry } from './parse';
 // "One payment, two routes"; the C# twin is server/src/Munni.Api/ImportWatch/SameEntry.cs
 
 type HeldRow = Pick<TransactionRow, 'id' | 'accountId' | 'date' | 'amountCents' | 'currency' | 'merchant' | 'importRef' | 'deleted'> &
-  Partial<Pick<TransactionRow, 'pending' | 'adjustment'>>;
+  Partial<Pick<TransactionRow, 'pending' | 'adjustment' | 'description'>>;
 
 type Entry = Pick<CamtEntry, 'date' | 'amountCents' | 'currency' | 'counterpartyName' | 'description'> & { bankRefs: readonly string[] };
 
-/** references some reader built from content: the connector's (`syn-`, `ing-d-`), the file readers' and the old placeholder */
-export const isBuiltRef = (ref: string): boolean =>
-  /^(?:syn-|ing-d-)/.test(ref) || /^(?:\d{4}-\d{2}-\d{2})?:\d+:/.test(ref) || ref.toUpperCase() === 'NOTPROVIDED';
+/** references a file reader built from content, the old placeholder included */
+const isFileBuiltRef = (ref: string): boolean => /^(?:\d{4}-\d{2}-\d{2})?:\d+:/.test(ref) || ref.toUpperCase() === 'NOTPROVIDED';
+
+/** references some reader built from content: the connector's (`syn-`, `ing-d-`) and the file readers' */
+export const isBuiltRef = (ref: string): boolean => /^(?:syn-|ing-d-)/.test(ref) || isFileBuiltRef(ref);
 
 /** the name a row of this entry shows, as every route writes it */
 export const merchantFace = (entry: Pick<CamtEntry, 'counterpartyName' | 'description'>): string =>
@@ -31,12 +33,13 @@ function sameFacts(entry: Entry, row: HeldRow): boolean {
   );
 }
 
-/** a row two references tell apart is another payment; where either side built its own, the name decides */
+/** a row two references tell apart is another payment; where either side built its own, the name decides, and for a row
+ *  a file reader built its id for, the text too: that reader wrote the entry's own */
 function samePayment(entry: Entry, row: HeldRow): boolean {
-  const ref = row.importRef!;
+  const ref = row.importRef ?? '';
   if (entry.bankRefs.includes(ref)) return true;
   if (entry.bankRefs.length > 0 && !isBuiltRef(ref)) return false;
-  return face(row.merchant) === face(merchantFace(entry));
+  return face(row.merchant) === face(merchantFace(entry)) && (!isFileBuiltRef(ref) || row.description === entry.description);
 }
 
 /**
@@ -51,5 +54,5 @@ export function heldRowFor<R extends HeldRow>(
   own: ReadonlySet<string>,
 ): R | undefined {
   const free = rows.filter((row) => !taken.has(row.id) && !own.has(row.id) && sameFacts(entry, row));
-  return free.find((row) => entry.bankRefs.includes(row.importRef!)) ?? free.find((row) => samePayment(entry, row));
+  return free.find((row) => entry.bankRefs.includes(row.importRef ?? '')) ?? free.find((row) => samePayment(entry, row));
 }

@@ -67,7 +67,8 @@ the watch folder) look for a row the account already holds under another id:
 3. When both carry a bank reference and they differ, it is another payment. A reference some reader built (the
    connector's `syn-…` and `ing-d-…`, the file readers' built ones, the old `NOTPROVIDED`) is not a bank reference.
 4. Otherwise the name decides: the row's merchant and the entry's counterparty name (else the first 40 characters of
-   its description), compared without case and outer spaces.
+   its description), compared without case and outer spaces. A row whose id a file reader built (the placeholder's
+   included) must also carry the entry's description: that reader wrote it from the same entry.
 5. Each row is taken once, in the file's order. Two identical entries take two identical rows; when the account holds
    fewer, the rest become rows of their own. When nothing decides, both rows stay: a visible duplicate a person can
    merge is better than a lost payment.

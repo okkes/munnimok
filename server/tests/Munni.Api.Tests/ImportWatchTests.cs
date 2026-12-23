@@ -307,11 +307,12 @@ public class WatchFolderServiceTests
         using var db = Db($"watch-{Guid.NewGuid():N}");
         await HoldAsync(db, "conn", "syn-0000000000000002", "2026-01-08", -150, "Test Kiosk", "Test coffee");
         await HoldAsync(db, "conn", "OTHER-BANK-REF", "2026-01-05", -1234, "Test Utility Company", "Test invoice 0001");
+        await HoldAsync(db, "camt", "2026-01-07:500:Test Bakery:Test cake", "2026-01-07", -500, "Test Bakery", "Test cake");
 
         var (accepted, _) = await WatchFolderService.IngestFileAsync(db, "watch-owner", Shared("entries.xml"));
 
         Assert.Equal(6, accepted);
-        Assert.Equal(8, (await SharedRowsAsync(db)).Count);
+        Assert.Equal(9, (await SharedRowsAsync(db)).Count);
     }
 
     [Fact]

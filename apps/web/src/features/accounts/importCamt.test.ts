@@ -851,14 +851,16 @@ describe('one CAMT.053 payment through a file and a bank connection', () => {
       expect(await db.txMeta.get(txMetaId('s1', salaryId))).toMatchObject({ catId: 'salary', needsReview: 0 });
     });
 
-    it('two payments that only look alike stay two: the numbering and a differing reference keep them apart', async () => {
+    it('two payments that only look alike stay two: the numbering, a differing reference and a file row\'s own text keep them apart', async () => {
       await held(FEED, BANK, kiosk, 'syn-0000000000000002');
       await held(FEED, BANK, utility, 'OTHER-BANK-REF');
+      await held(FEED, BANK, { ...bakery, description: 'Test cake' }, '2026-01-07:500:Test Bakery:Test cake');
 
       const result = await importCamtStatements(repo, store, 's1', [file()], gateway, undefined, older);
 
       expect(result).toMatchObject({ imported: 6, skipped: 1 });
       const rows = await rowsOf(BANK);
+      expect(rows.filter((tx) => tx.merchant === 'Test Bakery')).toHaveLength(2);
       expect(rows.filter((tx) => tx.merchant === 'Test Kiosk').map((tx) => tx.importRef).sort()).toEqual([
         '2026-01-08:150:Test Kiosk:Test coffee#2',
         'syn-0000000000000002',

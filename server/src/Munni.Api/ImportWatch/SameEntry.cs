@@ -36,12 +36,16 @@ public sealed record HeldRow(
 // "One payment, two routes"; the TypeScript twin is apps/web/src/lib/camt053/sameEntry.ts
 public static partial class SameEntry
 {
-    [GeneratedRegex(@"^(?:syn-|ing-d-)|^(?:\d{4}-\d{2}-\d{2})?:\d+:", RegexOptions.CultureInvariant)]
-    private static partial Regex BuiltPattern();
+    [GeneratedRegex(@"^(?:\d{4}-\d{2}-\d{2})?:\d+:", RegexOptions.CultureInvariant)]
+    private static partial Regex FileBuiltPattern();
 
-    /// <summary>References some reader built from content: the connector's, the file readers' and the old placeholder.</summary>
+    /// <summary>References a file reader built from content, the old placeholder included.</summary>
+    private static bool IsFileBuiltRef(string reference) =>
+        FileBuiltPattern().IsMatch(reference) || string.Equals(reference, "NOTPROVIDED", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>References some reader built from content: the connector's and the file readers'.</summary>
     public static bool IsBuiltRef(string reference) =>
-        BuiltPattern().IsMatch(reference) || string.Equals(reference, "NOTPROVIDED", StringComparison.OrdinalIgnoreCase);
+        reference.StartsWith("syn-", StringComparison.Ordinal) || reference.StartsWith("ing-d-", StringComparison.Ordinal) || IsFileBuiltRef(reference);
 
     /// <summary>The name a row of this entry shows, as every route writes it.</summary>
     public static string MerchantFace(CamtEntry entry) =>
@@ -61,12 +65,14 @@ public static partial class SameEntry
     private static bool SameFacts(CamtEntry entry, HeldRow row) =>
         row.Date == entry.Date && row.AmountCents == entry.AmountCents && row.Currency == entry.Currency;
 
-    // a row two references tell apart is another payment; where either side built its own, the name decides
+    // a row two references tell apart is another payment; where either side built its own, the name decides, and for a row
+    // a file reader built its id for, the text too: that reader wrote the entry's own
     private static bool SamePayment(CamtEntry entry, HeldRow row)
     {
         if (entry.BankRefs.Contains(row.ImportRef)) return true;
         if (entry.BankRefs.Count > 0 && !IsBuiltRef(row.ImportRef)) return false;
-        return string.Equals(Face(row.Merchant), Face(MerchantFace(entry)), StringComparison.Ordinal);
+        return string.Equals(Face(row.Merchant), Face(MerchantFace(entry)), StringComparison.Ordinal)
+               && (!IsFileBuiltRef(row.ImportRef) || row.Description == entry.Description);
     }
 
     private static string Face(string? text) => (text ?? string.Empty).Trim().ToUpperInvariant();
