@@ -26,18 +26,17 @@ import { setSpaceAddAccountIntent } from '@/features/spaces/spaceAccountsHandoff
 import { applyHistoryMove } from '@/application/historyStart';
 import { catName, catParts, useCategories } from '@/features/categories/useCategories';
 import { localToday, useRecurrings } from '@/application/recurring';
-import { centsToInput, fmtCents, parseCents } from '@/lib/money';
+import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
 import { planMirrorChange } from '@/application/mirrorMint';
 import { loanOwedOf, wouldOverpayCents } from '@/application/loanBalance';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { Chip } from '@/ui/primitives';
-import { focusEntryMode, nextAmountEntry } from '@/lib/amountRegister';
-import type { AmountEntryMode } from '@/lib/amountRegister';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import type { AccountRow, RecurringRow, TransactionRow, TxSplitCat, TxType } from '@/db/types';
 import { RecurringVisual } from '@/features/recurring/RecurringVisual';
 import { typeDef } from '@/features/accounts/accountTypes';
+import { AmountInput } from '@/ui/AmountInput';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
@@ -241,8 +240,14 @@ const amountMissing = (cents: number | null, zeroCounts: boolean): boolean => ce
 
 /** links already on an entry: corrected below what came back, or turned into money in, the money that paid it back
  *  would stay used up and count nowhere */
-function linkedBlockFor(t: TFunc, lang: Lang, entry: { linkedCents: number; isExpense: boolean; cents: number | null; currency: string }): string | undefined {
+function linkedBlockFor(
+  t: TFunc,
+  lang: Lang,
+  entry: { linkedCents: number; linkedCurrency: string; isExpense: boolean; cents: number | null; currency: string },
+): string | undefined {
   if (entry.linkedCents <= 0) return undefined;
+  // what was paid back is in the entry's own currency: no rate is at hand to weigh it against another
+  if (entry.linkedCurrency !== entry.currency) return t('txform.linkedCurrency', { currency: entry.linkedCurrency });
   if (!entry.isExpense) return t('txform.linkedFlip');
   if (entry.cents === null || entry.linkedCents <= entry.cents) return undefined;
   return t('txform.linkedOver', { amount: fmtCents(entry.linkedCents, entry.currency, lang) });
@@ -746,6 +751,12 @@ function useStagedReimbursements(args: {
     setStaged([]);
     setAsked(false);
   }, [args.resetKey]);
+  // a pick is sized in the currency it was made in: another currency lets the picks go, as a flipped sign does
+  const [pickedIn, setPickedIn] = useState(args.typed.currency);
+  if (pickedIn !== args.typed.currency) {
+    setPickedIn(args.typed.currency);
+    setStaged([]);
+  }
   const held = active ? staged : [];
   const cents = held.reduce((sum, link) => sum + link.cents, 0);
   const anchor = reimbAnchorFor(active, args.spaceId, args.typed, t('txform.addTitle'));
@@ -811,7 +822,6 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const [eventId, setEventId] = useState<string | null>(null);
   const [eventOpen, setEventOpen] = useState(false);
   const [amount, setAmount] = useState('');
-  const [amountEntryMode, setAmountEntryMode] = useState<AmountEntryMode>('register');
   const [isExpense, setIsExpense] = useState(true);
   const [merchant, setMerchant] = useState('');
   const [date, setDate] = useState(localToday());
@@ -889,8 +899,9 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const effectiveAccount = accountId ?? soleAccountId(writable.filter((a) => a.source === 'manual'));
   const selectedAccount = writable.find((a) => a.id === effectiveAccount);
   const { onBank, futureOnBank, canCount } = bankEntryFacts(selectedAccount, date);
-  const formCurrency = accounts?.find((a) => a.id === effectiveAccount)?.currency ?? 'EUR';
-  const cents = parseCents(amount, formCurrency);
+  // the entry's own currency until the accounts are read, so an edited amount is never shown in a currency it then leaves
+  const formCurrency = accounts?.find((a) => a.id === effectiveAccount)?.currency ?? tx?.currency ?? 'EUR';
+  const cents = fieldCents(amount, formCurrency);
   const linkedAccount = (accounts ?? []).find((a) => a.id === linkedAccountId);
   // the counterparty's row may load after the seed: the category is derived, never stored ahead of it
   const followed = catFromCounter ? counterCat(linkedAccount, isExpense) : null;
@@ -919,7 +930,13 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     typed: { accountId: effectiveAccount, date, cents, isExpense, currency: formCurrency, merchant, catId, cats: stagedCats },
     onOpen: onLinkReimb,
   });
-  const linkedBlock = linkedBlockFor(t, lang, { linkedCents: totalReimbursedCents(tx ?? {}), isExpense, cents, currency: formCurrency });
+  const linkedBlock = linkedBlockFor(t, lang, {
+    linkedCents: totalReimbursedCents(tx ?? {}),
+    linkedCurrency: tx?.currency ?? formCurrency,
+    isExpense,
+    cents,
+    currency: formCurrency,
+  });
   const valid =
     isValidManualTx({ merchant, cents, zeroCounts, account: effectiveAccount, date, counterMissing, beforeStart: !!startGateBlocking, futureOnBank }) &&
     !adjustNoop &&
@@ -1060,9 +1077,9 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     </div>
   ) : (
         <>
-          <div className="flex gap-2">
+          <div className="flex items-start gap-2">
             {/* #327: halves own their corners so the inset focus ring follows the group's rounding */}
-            <div className="flex overflow-hidden rounded-input border border-line">
+            <div className="flex h-12 overflow-hidden rounded-input border border-line">
               <button
                 data-testid="txform-expense"
                 onClick={() => flipSign(true)}
@@ -1078,19 +1095,18 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
                 +
               </button>
             </div>
-            <input
-              data-testid="txform-amount"
+            <AmountInput
+              key={`${open}:${tx?.id ?? ''}`}
+              testId="txform-amount"
+              entry="register"
+              label={t('txform.amount')}
+              currency={formCurrency}
               value={amount}
-              onFocus={() => setAmountEntryMode(focusEntryMode(amount, formCurrency))}
-              onChange={(e) => {
-                const next = nextAmountEntry(amountEntryMode, amount, e.target.value, formCurrency);
-                setAmountEntryMode(next.mode);
-                setAmount(next.text);
-              }}
-              inputMode="decimal"
-              placeholder={`${t('txform.amount')} (${formCurrency})`}
-              aria-invalid={attempted && noAmount}
-              className={`h-12 min-w-0 flex-1 rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && noAmount)}`}
+              onValue={setAmount}
+              placeholder={t('txform.amount')}
+              invalid={attempted && noAmount}
+              wrapClassName="min-w-0 flex-1"
+              className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && noAmount)}`}
             />
           </div>
           <FormBlockerNote show={blockerField === 'amount'} text={blockerText} testId="txform-save-blocker" />

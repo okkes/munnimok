@@ -337,7 +337,8 @@ describe('TxFormSheet (demo identity)', () => {
       await screen.findByTestId('txform-save');
       const amount = screen.getByTestId('txform-amount') as HTMLInputElement;
       expect(amount.value, currency).toBe(shown);
-      expect(amount.placeholder).toBe(`Amount (${currency})`);
+      expect(amount.getAttribute('aria-label')).toBe(`Amount (${currency})`);
+      expect(screen.getByTestId('txform-amount-currency').textContent).toBe(currency);
       fireEvent.focus(amount);
       fireEvent.change(amount, { target: { value: `${shown}5` } });
       expect(amount.value, currency).toBe(next);
@@ -346,6 +347,123 @@ describe('TxFormSheet (demo identity)', () => {
       expect(amount.value, currency).toBe(fresh);
     }
   }, 40_000);
+
+  /** a hand-kept account in yen beside the demo's euro accounts */
+  const seedYenAccount = async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }] = await Promise.all([
+      import('@/db/schema'),
+      import('@/db/backend'),
+      import('@/db/repo'),
+      import('@/sync/hlc'),
+    ]);
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('yen'), { trackOutbox: false });
+    await repo.upsert('account', 'demo_space', 'acc-yen', { name: 'Yen pot', type: 'checking', source: 'manual', balanceCents: 0, currency: 'JPY' });
+    return { db, repo };
+  };
+  const pickAccount = async (id: string) => {
+    fireEvent.click(screen.getByTestId('txform-account'));
+    fireEvent.click(await screen.findByTestId(`txform-account-${id}`));
+  };
+  const typeAmountKeys = (keys: string) => {
+    const amount = screen.getByTestId('txform-amount') as HTMLInputElement;
+    for (const key of keys) fireEvent.change(amount, { target: { value: amount.value + key } });
+  };
+
+  it('another account in another currency keeps the typed amount as typed and reads it in that currency, both ways', async () => {
+    const { db } = await seedYenAccount();
+    cleanup();
+    renderApp('/transactions');
+    fireEvent.click(await screen.findByTestId('tx-add'));
+    await screen.findByTestId('txform-save');
+    await pickAccount('demo_main');
+    fireEvent.focus(screen.getByTestId('txform-amount'));
+    typeAmountKeys('550');
+    fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Noodle bar' } });
+    await pickAccount('acc-yen');
+    const amount = screen.getByTestId('txform-amount') as HTMLInputElement;
+    await waitFor(() => expect(amount.getAttribute('aria-label')).toBe('Amount (JPY)'));
+    expect(amount.value).toBe('5,50');
+    expect(amount.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByTestId('txform-amount-switched').textContent).toBe('The amount is now in JPY.');
+    typeAmountKeys('1200');
+    expect(amount.value).toBe('1200');
+    expect(screen.queryByTestId('txform-amount-switched')).toBeNull();
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => {
+      const row = (await db.transactions.toArray()).find((r) => r.merchant === 'Noodle bar');
+      expect(row).toMatchObject({ amountCents: -1200, currency: 'JPY', accountId: 'acc-yen' });
+    }, { timeout: 8000 });
+
+    cleanup();
+    renderApp('/transactions');
+    fireEvent.click(await screen.findByTestId('tx-add'));
+    await screen.findByTestId('txform-save');
+    await pickAccount('acc-yen');
+    fireEvent.focus(screen.getByTestId('txform-amount'));
+    typeAmountKeys('550');
+    fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Tea house' } });
+    await pickAccount('demo_main');
+    await waitFor(() => expect(screen.getByTestId('txform-amount').getAttribute('aria-label')).toBe('Amount (EUR)'));
+    expect((screen.getByTestId('txform-amount') as HTMLInputElement).value).toBe('550');
+    expect(screen.getByTestId('txform-amount-switched').textContent).toBe('The amount is now in EUR.');
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => {
+      const row = (await db.transactions.toArray()).find((r) => r.merchant === 'Tea house');
+      expect(row).toMatchObject({ amountCents: -55_000, currency: 'EUR', accountId: 'demo_main' });
+    }, { timeout: 8000 });
+    db.close();
+  }, 40_000);
+
+  it('a spread picked in one currency is shared out again over the amount the new currency reads', async () => {
+    const { db, repo } = await seedYenAccount();
+    const { localToday } = await import('@/application/recurring');
+    await repo.upsert('transaction', 'demo_space', 'tx-spread', {
+      accountId: 'demo_main', date: localToday(), currency: 'EUR', needsReview: 0, amountCents: -600, merchant: 'Market stall', catId: 'groceries',
+      cats: [{ catId: 'groceries', amountCents: 400 }, { catId: 'transport', amountCents: 200 }],
+    });
+    cleanup();
+    renderApp('/transactions/tx-spread');
+    fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+    await screen.findByTestId('txform-save');
+    await pickAccount('acc-yen');
+    await waitFor(() => expect(screen.getByTestId('txform-amount').getAttribute('aria-label')).toBe('Amount (JPY)'));
+    fireEvent.focus(screen.getByTestId('txform-amount'));
+    typeAmountKeys('900');
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => {
+      expect(await db.transactions.get('tx-spread')).toMatchObject({
+        amountCents: -900,
+        currency: 'JPY',
+        cats: [{ catId: 'groceries', amountCents: 600 }, { catId: 'transport', amountCents: 300 }],
+      });
+    }, { timeout: 8000 });
+    db.close();
+  }, 30_000);
+
+  it('an entry with reimbursements linked in its currency is not moved to an account in another one', async () => {
+    const { db, repo } = await seedYenAccount();
+    const { localToday } = await import('@/application/recurring');
+    const base = { accountId: 'demo_main', date: localToday(), currency: 'EUR', needsReview: 0 as const };
+    await repo.upsert('transaction', 'demo_space', 'back-yen', { ...base, amountCents: 1_000, merchant: 'Paid me back', catId: 'receivedReimbursement' });
+    await repo.upsert('transaction', 'demo_space', 'lent-yen', {
+      ...base, amountCents: -4_000, merchant: 'Lent out', catId: 'groceries', reimbursements: [{ txId: 'back-yen', amountCents: 1_000 }],
+      cats: [{ catId: 'groceries', amountCents: 3_000 }, { catId: 'reimbursed', amountCents: 1_000 }],
+    });
+    cleanup();
+    renderApp('/transactions/lent-yen');
+    fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+    await screen.findByTestId('txform-save');
+    await pickAccount('acc-yen');
+    fireEvent.focus(screen.getByTestId('txform-amount'));
+    typeAmountKeys('9000');
+    fireEvent.click(screen.getByTestId('txform-save'));
+    expect((await screen.findByTestId('txform-save-blocker')).textContent).toContain('are in EUR');
+    expect(await db.transactions.get('lent-yen')).toMatchObject({ amountCents: -4_000, currency: 'EUR', accountId: 'demo_main' });
+    db.close();
+  }, 30_000);
 
   it('an entry that was paid back is not corrected below what came back, nor turned into money in', async () => {
     renderApp('/transactions');
@@ -639,6 +757,20 @@ describe('TxFormSheet (demo identity)', () => {
       expect((await db.transactions.get('back796'))?.catId).toBe('reimbursed');
       expect((await db.activities.toArray()).slice(logged).map((a) => a.kind).sort()).toEqual(['reimburse', 'txAdd']);
     }, { timeout: 8000 });
+    db.close();
+  }, 30_000);
+
+  it('a reimbursement picked in one currency is let go when the entry moves to an account in another', async () => {
+    const db = await stageRepaidExpense('Shared taxi');
+    const { DexieBackend } = await import('@/db/backend');
+    const { Repo } = await import('@/db/repo');
+    const { HlcClock } = await import('@/sync/hlc');
+    await new Repo(new DexieBackend(db), new HlcClock('yen2'), { trackOutbox: false }).upsert('account', 'demo_space', 'acc-yen', {
+      name: 'Yen pot', type: 'checking', source: 'manual', balanceCents: 0, currency: 'JPY',
+    });
+    fireEvent.click(screen.getByTestId('txform-account'));
+    fireEvent.click(await screen.findByTestId('txform-account-acc-yen'));
+    await waitFor(() => expect(screen.queryByTestId('txform-reimb-staged-back796')).toBeNull());
     db.close();
   }, 30_000);
 
