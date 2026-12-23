@@ -230,6 +230,24 @@ describe('service-worker background sync', () => {
     reopened.close();
   });
 
+  it('a limit of the server that means later leaves the queue to the app and ends the flush without a failure', async () => {
+    const db = new MunniDB(identityDbName(SESSION.identityKey));
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('dev'), { trackOutbox: true });
+    await repo.upsert('space', 'sp1', 'sp1', { name: 'Home', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    db.close();
+
+    const backend = new FakeBackend();
+    backend.push = async () => {
+      throw new SyncHttpError(429, 3_600_000, undefined, { code: 'push-bytes-per-day', max: 10, used: 10 });
+    };
+    expect(await flushOutbox({ backend, session: SESSION })).toBe(0);
+    const reopened = new MunniDB(identityDbName(SESSION.identityKey));
+    expect(await reopened.outbox.count()).toBe(1);
+    reopened.close();
+  });
+
   it('#505: leaves a space this identity only reads to the app, which undoes and tells', async () => {
     const db = new MunniDB(identityDbName(SESSION.identityKey));
     const { Repo } = await import('@/db/repo');

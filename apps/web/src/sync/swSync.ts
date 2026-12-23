@@ -155,7 +155,9 @@ async function flushSpace(store: DexieBackend, backend: SyncBackend, spaceId: st
   return pushed;
 }
 
-// what is left waits for the app's next round: a scope whose link names a space the server has not seen yet, and a
-// change the server turns down, which only the app's push finds within its chunk and sets aside
+// what is left waits for the app's next round: a scope whose link names a space the server has not seen yet, a
+// change the server turns down, which only the app's push finds within its chunk and sets aside, and a limit that means
+// later, which the app waits out
 const leftForApp = (err: unknown): boolean =>
-  err instanceof SyncHttpError && ((err.status === 409 && err.reason === SPACE_UNBORN) || err.status === 400 || err.status === 413);
+  err instanceof SyncHttpError &&
+  ((err.status === 409 && err.reason === SPACE_UNBORN) || err.status === 400 || err.status === 413 || (err.status === 429 && !!err.limit));
