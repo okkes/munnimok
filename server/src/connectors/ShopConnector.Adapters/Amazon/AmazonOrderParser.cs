@@ -67,10 +67,6 @@ internal static partial class AmazonOrderParser
     // the page's word and the normalised record's method name coincide
     private const string Ideal = "ideal";
 
-    /// <summary>The card schemes an instrument's name may carry; every one of them is <c>card</c>.</summary>
-    private static readonly string[] CardSchemes =
-        ["mastercard", "visa", "maestro", "american express", "amex", "card"];
-
     /// <param name="skipped">ids of cards with no readable date (prod 2026-10-05): left out, not a shape change</param>
     public static IReadOnlyList<AmazonOrderSummary> ParseList(
         HtmlNode dom, AmazonOptions options, TimeZoneInfo zone, ICollection<string>? skipped = null)
@@ -497,7 +493,7 @@ internal static partial class AmazonOrderParser
             && LeadingFour.Match(HtmlText.Normalize(stated)) is { Success: true } four)
         {
             return ReceiptFactory.Payment(
-                method: Method(HtmlQuery.TextOf(node, options.PaymentNameSelectors)),
+                method: PaymentWords.Method(HtmlQuery.TextOf(node, options.PaymentNameSelectors)),
                 cardLast4: JsonAccess.Tail(four.Groups[1].Value));
         }
 
@@ -524,17 +520,6 @@ internal static partial class AmazonOrderParser
         // unknown rather than guessed: receipts are matched to transactions partly on the tail,
         // and the consumer must know the match is weaker
         return ReceiptFactory.Payment();
-    }
-
-    // card covers every scheme (the record's vocabulary; the tail is what is matched on).
-    // unrecognised is null, never an invented method
-    private static string? Method(string? name)
-    {
-        if (name is null) return null;
-
-        if (name.Contains(Ideal, StringComparison.OrdinalIgnoreCase)) return Ideal;
-
-        return Any(name, CardSchemes) ? "card" : null;
     }
 
     private static HtmlNode? FirstOtherThan(HtmlNode row, IReadOnlyList<string> selectors, HtmlNode exclude) =>

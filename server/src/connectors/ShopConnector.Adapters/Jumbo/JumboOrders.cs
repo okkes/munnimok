@@ -281,23 +281,5 @@ internal static class JumboReceipts
     };
 
     // mapped onto the four normalized names; null stays null, a guess weakens the consumer's receipt-to-transaction match
-    public static string? Method(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
-
-        if (raw.Contains("ideal", StringComparison.OrdinalIgnoreCase)) return "ideal";
-        if (raw.Contains("cash", StringComparison.OrdinalIgnoreCase) ||
-            raw.Contains("contant", StringComparison.OrdinalIgnoreCase))
-        {
-            return "cash";
-        }
-
-        return raw.Contains("card", StringComparison.OrdinalIgnoreCase) ||
-               PaymentWords.Starts(raw, "pin") ||
-               raw.Contains("maestro", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("visa", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("mastercard", StringComparison.OrdinalIgnoreCase)
-            ? "card"
-            : "other";
-    }
+    public static string? Method(string? raw) => PaymentWords.MethodOrOther(raw);
 }

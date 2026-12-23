@@ -34,13 +34,6 @@ internal static class BolNormalize
             return "giftcard";
         }
 
-        return raw.Contains("creditcard", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("credit card", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("visa", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("mastercard", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("maestro", StringComparison.OrdinalIgnoreCase) ||
-               PaymentWords.Starts(raw, "pin")
-            ? "card"
-            : "other";
+        return PaymentWords.MethodOrOther(raw);
     }
 }

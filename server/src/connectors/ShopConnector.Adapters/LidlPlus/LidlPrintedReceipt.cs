@@ -170,30 +170,8 @@ internal static partial class LidlPrintedReceipt
         };
     }
 
-    /// null stays null: a guess weakens the receipt-to-transaction match;
-    /// "Bankpas" (Dutch debit) would be "other" in the shared mapping
-    private static string? Method(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
-
-        if (raw.Contains("ideal", StringComparison.OrdinalIgnoreCase)) return "ideal";
-
-        if (raw.Contains("contant", StringComparison.OrdinalIgnoreCase) ||
-            raw.Contains("cash", StringComparison.OrdinalIgnoreCase))
-        {
-            return "cash";
-        }
-
-        return raw.Contains("bankpas", StringComparison.OrdinalIgnoreCase)
-               || PaymentWords.Starts(raw, "pin")
-               || raw.Contains("card", StringComparison.OrdinalIgnoreCase)
-               || raw.Contains("kaart", StringComparison.OrdinalIgnoreCase)
-               || raw.Contains("maestro", StringComparison.OrdinalIgnoreCase)
-               || raw.Contains("visa", StringComparison.OrdinalIgnoreCase)
-               || raw.Contains("mastercard", StringComparison.OrdinalIgnoreCase)
-            ? "card"
-            : "other";
-    }
+    /// null stays null: a guess weakens the receipt-to-transaction match
+    private static string? Method(string? raw) => PaymentWords.MethodOrOther(raw);
 
     private static bool StartsWithDescription(Line line) =>
         line.Description is { Length: > 0 } description &&

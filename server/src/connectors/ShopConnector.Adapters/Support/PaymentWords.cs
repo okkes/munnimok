@@ -4,6 +4,35 @@ namespace ShopConnector.Adapters.Support;
 /// brand, "pin" in "shopping") it names the wrong method, and the method decides how a receipt meets its bank line
 internal static class PaymentWords
 {
+    private const StringComparison AnyCase = StringComparison.OrdinalIgnoreCase;
+
+    private static readonly string[] CashWords = ["cash", "contant"];
+
+    private static readonly string[] GiftWords = ["cadeau", "gift"];
+
+    private static readonly string[] CardWords = ["card", "kaart", "bankpas", "maestro", "visa", "american express", "amex"];
+
+    /// the method a shop's payment text names, in the record's four words; null when it names none. One table for
+    /// every shop, so a word learned from one shop's receipt is known on every other's
+    public static string? Method(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+
+        if (raw.Contains("ideal", AnyCase)) return "ideal";
+        if (Any(raw, CashWords) || Has(raw, "bar") || Has(raw, "bargeld")) return "cash";
+
+        // before the cards: a gift card is one in name only, and no bank line answers it
+        if (Any(raw, GiftWords)) return "other";
+
+        return Any(raw, CardWords) || Starts(raw, "pin") ? "card" : null;
+    }
+
+    /// for a shop whose text always names how it was paid: a word nobody knows is "other", no text stays null
+    public static string? MethodOrOther(string? raw) =>
+        string.IsNullOrWhiteSpace(raw) ? null : Method(raw) ?? "other";
+
+    private static bool Any(string text, string[] words) => Array.Exists(words, word => text.Contains(word, AnyCase));
+
     public static bool Has(string text, string word) =>
         Words(text).Any(w => w.Equals(word, StringComparison.OrdinalIgnoreCase));
 

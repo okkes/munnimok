@@ -230,22 +230,5 @@ internal static class AlbertHeijnReceiptParser
     }
 
     /// <summary>Provider payment words mapped onto the four the schema allows.</summary>
-    private static string? Normalize(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
-
-        if (raw.Contains("cash", StringComparison.OrdinalIgnoreCase) ||
-            raw.Contains("contant", StringComparison.OrdinalIgnoreCase))
-        {
-            return "cash";
-        }
-
-        if (raw.Contains("ideal", StringComparison.OrdinalIgnoreCase)) return "ideal";
-
-        return raw.Contains("card", StringComparison.OrdinalIgnoreCase) ||
-               PaymentWords.Starts(raw, "pin") ||
-               raw.Contains("maestro", StringComparison.OrdinalIgnoreCase)
-            ? "card"
-            : "other";
-    }
+    private static string? Normalize(string? raw) => PaymentWords.MethodOrOther(raw);
 }

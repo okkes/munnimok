@@ -167,22 +167,5 @@ internal static class LidlPlusTicketParser
         return total.Value == 0 ? null : new ReceiptDiscount { Amount = total, Label = label };
     }
 
-    private static string? Normalize(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
-
-        if (raw.Contains("cash", StringComparison.OrdinalIgnoreCase) ||
-            PaymentWords.Has(raw, "bar") ||
-            PaymentWords.Has(raw, "bargeld"))
-        {
-            return "cash";
-        }
-
-        return raw.Contains("card", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("maestro", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("visa", StringComparison.OrdinalIgnoreCase) ||
-               PaymentWords.Starts(raw, "pin")
-            ? "card"
-            : "other";
-    }
+    private static string? Normalize(string? raw) => PaymentWords.MethodOrOther(raw);
 }
