@@ -191,11 +191,13 @@ public static class Camt053Parser
         var description = Description(entry, details);
         var counterparty = WithShopName(Counterparty(details, sign), entry, details);
 
-        var externalId = ExternalId(entry, details, accountId, bookedAt, amount, description, synthesized);
+        var (externalId, derived) = ExternalId(entry, details, accountId, bookedAt, amount, description, synthesized);
 
         return BankRecords.NewTransaction(options.SessionId, accountId, new TransactionDraft
         {
             ExternalId = externalId,
+            // a built id carries the session through the account id: marked, the ingest follows it to the row it already holds
+            IdIsDerived = derived,
             BookedAt = bookedAt,
             Amount = amount,
             ValueAt = value,
@@ -265,7 +267,7 @@ public static class Camt053Parser
 
     // stable id in the order banks populate them; when none (older exports) synthesized from content plus an occurrence counter,
     // so identical rows on one day stay distinct and a re-fetch deduplicates
-    private static string ExternalId(
+    private static (string Id, bool Derived) ExternalId(
         XElement entry,
         List<XElement> details,
         string accountId,
@@ -284,7 +286,7 @@ public static class Camt053Parser
         // and treating it as an id would collapse every such row onto one.
         if (stated is not null && !string.Equals(stated, "NOTPROVIDED", StringComparison.OrdinalIgnoreCase))
         {
-            return stated;
+            return (stated, false);
         }
 
         // hundredths in every currency, as before amounts were scaled by theirs: a statement read again keeps its ids
@@ -296,7 +298,7 @@ public static class Camt053Parser
 
         var digest = SHA256.HashData(Encoding.UTF8.GetBytes(
             string.Create(CultureInfo.InvariantCulture, $"{seed}|{occurrence}")));
-        return "syn-" + Convert.ToHexStringLower(digest.AsSpan(0, 10));
+        return ("syn-" + Convert.ToHexStringLower(digest.AsSpan(0, 10)), true);
     }
 
     // a UI hint only: an unrecognised code degrades to Other instead of failing the run, unlike an unparseable amount

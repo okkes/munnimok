@@ -388,6 +388,7 @@ public sealed partial class Camt053ParserTests
             var id = want.GetProperty("ref").GetProperty("connector").GetString()!;
             if (id == "syn-*") Assert.StartsWith("syn-", tx.ExternalId, StringComparison.Ordinal);
             else Assert.Equal(id, tx.ExternalId);
+            Assert.Equal(id == "syn-*", tx.IdIsDerived);
         }
     }
 

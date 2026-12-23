@@ -97,6 +97,36 @@ public class DerivedRowsTests : IClassFixture<FeedsApiFactory>
         Assert.Equal("other", resolved[4]);
     }
 
+    // docs/connectors/camt053.md, "One payment, two routes": a statement file brought the payments first
+    [Fact]
+    public async Task A_derived_row_lands_on_the_row_a_statement_file_brought_for_the_same_payment_and_each_file_row_is_taken_once()
+    {
+        var feedId = $"feed_{Guid.NewGuid():N}";
+        var client = ClientFor($"derived_{Guid.NewGuid():N}");
+        const string account = "acct-current";
+        await PushAsync(client, feedId, new SyncOpDto(Guid.NewGuid().ToString("N"), feedId, "space", feedId, Fields(("name", "Feed")), "000000100-0000-dev1"));
+        await PushAsync(client, feedId,
+            FeedRow(feedId, "file-bakery", 1_000_000, account, "2026-01-07", -500, "Test Bakery", "2026-01-07:500:Test Bakery:Test bread"),
+            FeedRow(feedId, "file-kiosk-1", 1_000_100, account, "2026-01-08", -150, "Test Kiosk", "2026-01-08:150:Test Kiosk:Test coffee"),
+            FeedRow(feedId, "file-kiosk-2", 1_000_200, account, "2026-01-08", -150, "Test Kiosk", "2026-01-08:150:Test Kiosk:Test coffee#2"));
+
+        var resolved = await WithDbAsync(async db =>
+        {
+            var reconciler = new DerivedRowReconciler(db, new HashSet<string>(StringComparer.Ordinal));
+            var reference = Reference(feedId, account);
+            var kiosk = DerivedRowReconciler.Key("2026-01-08", -150, "EUR", "Test Kiosk");
+            return new[]
+            {
+                await reconciler.ResolveAsync(reference, "fetched-1", "syn-0000000000000001", DerivedRowReconciler.Key("2026-01-07", -500, "EUR", "Test Bakery"), CancellationToken.None),
+                await reconciler.ResolveAsync(reference, "fetched-2", "syn-0000000000000002", kiosk, CancellationToken.None),
+                await reconciler.ResolveAsync(reference, "fetched-3", "syn-0000000000000003", kiosk, CancellationToken.None),
+                await reconciler.ResolveAsync(reference, "fetched-4", "syn-0000000000000004", kiosk, CancellationToken.None),
+            };
+        });
+
+        Assert.Equal(["file-bakery", "file-kiosk-1", "file-kiosk-2", "fetched-4"], resolved);
+    }
+
     // a pending row is the party's unbooked mirror, settled apart: a booked row taking its id would keep its pending mark
     [Fact]
     public async Task A_derived_booked_row_never_takes_the_id_of_a_pending_row_on_the_same_day()
