@@ -530,6 +530,18 @@ public sealed class AmazonAdapterTests
         Assert.DoesNotContain(invoice.Items, item => item.Name.Contains("Porto", StringComparison.Ordinal));
     }
 
+    // postage is a charge beside the products, never one of them; with it the lines meet what was charged
+    [Fact]
+    public void Postage_is_a_fee_line_and_the_lines_meet_the_charged_total()
+    {
+        var invoice = AmazonOrderParser.ParseInvoice(Dom("invoice-402-postage"), Options);
+
+        var postage = Assert.Single(invoice.Items, item => item.Kind == ReceiptLineKind.Fee);
+        Assert.Equal(new Money(399, "EUR"), postage.Total);
+        Assert.Equal(new Money(2_997, "EUR"), invoice.StatedTotal);
+        Assert.Equal(2_997, invoice.Items.Sum(item => item.Total.Value + (item.Discount?.Amount.Value ?? 0)));
+    }
+
     /// "Totaal" is what the order came to, "Eindtotaal" what was charged: they diverge when a gift card pays part
     [Fact]
     public void The_stated_total_is_what_was_charged()

@@ -292,9 +292,11 @@ internal static partial class AmazonOrderParser
         {
             if (kind == AmazonTotalKind.Tax && options.TaxIsIncludedInItemPrices) continue;
 
+            var lineKind = kind == AmazonTotalKind.Shipping ? ReceiptLineKind.Fee : ReceiptLineKind.Product;
+
             foreach (var row in totals.Where(r => r.Kind == kind && r.Amount.Value != 0))
             {
-                items.Add(new ReceiptItem { Name = row.Label, Total = row.Amount });
+                items.Add(new ReceiptItem { Name = row.Label, Kind = lineKind, Total = row.Amount });
             }
         }
 
