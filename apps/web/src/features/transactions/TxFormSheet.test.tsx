@@ -991,6 +991,39 @@ describe('TxFormSheet (demo identity)', () => {
     db.close();
   }, 20_000);
 
+  it('#547: a save that fails at the link to the bank’s row keeps nothing: no entry, no counter leg, the bank’s row as it was', async () => {
+    const { db } = await openFormOnBankAccount();
+    const { Repo } = await import('@/db/repo');
+    const potBefore = (await shownBalance(db, 'demo_save'))!;
+    const bankBefore = await db.transactions.get('dm102');
+    const logged = await db.activities.count();
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '4,20' } });
+    fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Never linked' } });
+    await pickMovement('savingDeposit', 'demo_save');
+    fireEvent.click(screen.getByTestId('txform-save'));
+    const write = Repo.prototype.upsert;
+    let refused = 0;
+    const spy = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: InstanceType<typeof Repo>, ...args: Parameters<typeof write>) {
+      if (!(args[0] === 'transaction' && Object.hasOwn(args[3], 'bankTxId'))) return write.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof write);
+    try {
+      fireEvent.click(await screen.findByTestId('txform-link-yes', {}, { timeout: 5000 }));
+      await waitFor(() => expect(refused).toBe(1), { timeout: 5000 });
+      await db.transaction('rw', db.transactions, db.activities, async () => undefined);
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect((await db.transactions.toArray()).some((row) => row.merchant === 'Never linked')).toBe(false);
+    expect(await db.transactions.get('dm102')).toEqual(bankBefore);
+    expect((await shownBalance(db, 'demo_save'))!).toBe(potBefore);
+    expect(await db.activities.count()).toBe(logged);
+    expect(screen.getByTestId('screen-tx-create')).toBeTruthy();
+    db.close();
+  }, 20_000);
+
   it('a manual-counter transfer writes the mirror; the list collapses the pair', async () => {
     await openForm();
     fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '100,00' } });
