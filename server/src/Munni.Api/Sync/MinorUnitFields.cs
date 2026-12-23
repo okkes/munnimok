@@ -39,6 +39,7 @@ public static class MinorUnitFields
     public static readonly IReadOnlyDictionary<string, Rule> ByEntity = new Dictionary<string, Rule>(StringComparer.Ordinal)
     {
         ["account"] = new(CurrencyFrom.Own, ["balanceCents", "openingCents", "originalCents", "paymentCents", "bankTerms.originalCents", "bankTerms.paymentCents"]),
+        // a link's creditCents is left out on purpose: only a build past this move writes it, already in minor units
         [Transaction] = new(CurrencyFrom.Own, [AmountField, "splits[].amountCents", "splits[].cats[].amountCents", "cats[].amountCents", "reimbursements[].amountCents"]),
         ["txMeta"] = new(CurrencyFrom.Transaction, ["splits[].amountCents", "splits[].cats[].amountCents", "cats[].amountCents", "reimbursements[].amountCents"]),
         ["receipt"] = new(CurrencyFrom.Own, ["totalCents", "items[].unitCents", "items[].totalCents", "items[].discountCents"]),

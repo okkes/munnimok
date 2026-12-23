@@ -25,9 +25,10 @@ public static class ApiProtocol
     // v14 (#799): an amount is kept in the minor units of its own currency, a row in one without two decimals says so
     // v15 (#797): a person's share of the sync server answers "later" (429) or "never as it is" (413) in one shape
     // v16 (#797): a receipt's total or a line's price may be missing, and a figure that was worked out says so
-    public const int Version = 16;
-    /// <summary>oldest client protocol this server still speaks — v16: a v15
-    /// client reads a receipt's missing total as nothing owed, matches and
-    /// files by it, and shows a worked-out figure as printed</summary>
-    public const int MinClient = 16;
+    // v17 (#804): a reimbursement between two currencies holds an amount for each of its two payments
+    public const int Version = 17;
+    /// <summary>oldest client protocol this server still speaks — v17: a v16
+    /// client rewrites a payment's reimbursements without the second amount,
+    /// and reads the first as the amount of both payments</summary>
+    public const int MinClient = 17;
 }

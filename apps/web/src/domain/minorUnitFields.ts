@@ -22,6 +22,7 @@ export interface MinorUnitRule {
 // have has two decimals, and a receipt without a currency of its own is one of them
 export const MINOR_UNIT_RULES: Readonly<Partial<Record<EntityName, MinorUnitRule>>> = {
   account: { from: 'own', paths: ['balanceCents', 'openingCents', 'originalCents', 'paymentCents', 'bankTerms.originalCents', 'bankTerms.paymentCents'] },
+  // a link's `creditCents` is left out on purpose: only a build past this move writes it, already in minor units
   transaction: { from: 'own', paths: ['amountCents', 'splits[].amountCents', 'splits[].cats[].amountCents', 'cats[].amountCents', 'reimbursements[].amountCents'] },
   txMeta: { from: 'transaction', paths: ['splits[].amountCents', 'splits[].cats[].amountCents', 'cats[].amountCents', 'reimbursements[].amountCents'] },
   receipt: { from: 'own', paths: ['totalCents', 'items[].unitCents', 'items[].totalCents', 'items[].discountCents'] },
