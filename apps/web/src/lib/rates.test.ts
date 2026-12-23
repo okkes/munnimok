@@ -278,6 +278,12 @@ describe('filling the cache by range', () => {
     expect(asks).toHaveLength(4);
   });
 
+  it('a row dated before the first ECB fixing asks nothing older than that fixing', () => {
+    expect(rangeAsks(emptyFxCache(), { from: '1900-01-01', currencies: ['USD'] }, '2000-06-01', NOW)).toEqual([
+      { from: '1999-01-04', to: '2000-06-01', currencies: ['USD'] },
+    ]);
+  });
+
   it('merges the answer as text; a currency the answer leaves out has no fixing but counts as asked', () => {
     const ask = { from: '2026-12-01', to: TODAY, currencies: ['TRY', 'USD'] };
     const answer = { source: 'ECB', base: 'EUR', from: ask.from, to: TODAY, days: [{ date: '2026-12-01', rates: { USD: '1.0523' } }, { date: '2026-12-02', rates: { USD: '1.0530', EUR: '1' } }] };

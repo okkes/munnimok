@@ -184,6 +184,9 @@ function cutAsks(from: string, to: string, currencies: readonly string[]): Range
   return asks;
 }
 
+/** the ECB's first reference rates: a row dated earlier (a slip, an old import) has nothing older to ask for */
+const ECB_FIRST_DAY = '1999-01-04';
+
 /** what is still to ask so every currency in use has its fixings from `need.from` to today, the newest edge fresh;
  *  currencies with the same gap share a request */
 export function rangeAsks(cache: FxCache, need: { from: string; currencies: readonly string[] }, today: string, now: number): RangeAsk[] {
@@ -193,7 +196,8 @@ export function rangeAsks(cache: FxCache, need: { from: string; currencies: read
     const key = `${from}|${to}`;
     gaps.set(key, [...(gaps.get(key) ?? []), code]);
   };
-  const from = need.from < today ? need.from : today;
+  const wanted = need.from > ECB_FIRST_DAY ? need.from : ECB_FIRST_DAY;
+  const from = wanted < today ? wanted : today;
   for (const code of [...new Set(need.currencies)].filter(isRateCurrency).sort((a, b) => a.localeCompare(b))) {
     const asked = cache.asked[code];
     if (!asked) {
