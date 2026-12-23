@@ -64,8 +64,8 @@ describe('Payoff planner (#413)', () => {
     expect((screen.getByTestId('debtplan-extra') as HTMLInputElement).value).toBe('125');
   }, 20_000);
 
-  it('the extra per month is written in whole units of the plan’s currency', async () => {
-    for (const [currency, shown] of [['JPY', '10000'], ['KWD', '10']]) {
+  it('the extra per month is written in whole units of the plan’s currency, and a preset is whole units of it: 100 yen, 100 dinar', async () => {
+    for (const [currency, chip, shown] of [['JPY', '100', '100'], ['KWD', '100000', '100']]) {
       indexedDB.deleteDatabase('munni_demo');
       renderApp('/debts/plan');
       await screen.findByTestId('screen-debtplan');
@@ -73,7 +73,7 @@ describe('Payoff planner (#413)', () => {
       await demoRepo(db).upsert('space', 'demo_space', 'demo_space', { currency });
       db.close();
       await seedLoans();
-      fireEvent.click(await screen.findByTestId('debtplan-extra-chip-10000'));
+      fireEvent.click(await screen.findByTestId(`debtplan-extra-chip-${chip}`));
       await waitFor(() => expect((screen.getByTestId('debtplan-extra') as HTMLInputElement).value).toBe(shown));
       cleanup();
       // opened again, the kept extra is written once the space has said its currency

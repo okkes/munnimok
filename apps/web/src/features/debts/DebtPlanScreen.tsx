@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { fromMinor, roundToMajor } from '@/domain/currency';
+import { fromMinor, minorOfMajor, roundToMajor } from '@/domain/currency';
 import { localDate } from '@/domain/periods';
 import { parseCents } from '@/lib/money';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
@@ -112,11 +112,14 @@ function writeInputs(spaceId: string, inputs: PlanInputs) {
   }
 }
 
-const EXTRA_CHIPS = [2_500, 5_000, 10_000, 25_000];
-const DEBT_EXTRA_CHIPS = [2_500, 5_000, 10_000];
-const LADDER = [2_500, 5_000, 10_000, 25_000];
-const SLIDER_STEP = 500;
-const DEBT_SLIDER_REACH = 50_000;
+// whole units of the plan's currency, in minor units only once that currency is known
+const EXTRA_CHIPS = [25, 50, 100, 250];
+const DEBT_EXTRA_CHIPS = [25, 50, 100];
+const LADDER = [25, 50, 100, 250];
+const SLIDER_STEP = 5;
+const DEBT_SLIDER_REACH = 500;
+const PLAN_SLIDER_REACH = 1000;
+const inMinor = (majors: readonly number[], currency: string): number[] => majors.map((major) => minorOfMajor(major, currency));
 const STRATEGY_COPY: Record<PayoffStrategy, { name: TranslationKey; sub: TranslationKey }> = {
   avalanche: { name: 'debtplan.avalanche', sub: 'debtplan.avalancheSub' },
   snowball: { name: 'debtplan.snowball', sub: 'debtplan.snowballSub' },
@@ -364,7 +367,7 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
   const minimum = useMemo(() => simulateDebtAlone(debt, 0), [debt]);
   const chart = useMemo(() => chartModel(alone.balances, alone.months, minimum.balances, minimum.months, today, lang), [alone, minimum, today, lang]);
   const date: MonthName = (months) => monthName(lang, today, months);
-  const sliderMax = Math.max(DEBT_SLIDER_REACH, debt.minMonthlyCents * 2);
+  const sliderMax = Math.max(minorOfMajor(DEBT_SLIDER_REACH, currency), debt.minMonthlyCents * 2);
   const [byDate, setByDate] = useState<ByDate | null>(null);
   const setAmount = (amount: number) => {
     setText(wholeText(amount, currency));
@@ -439,7 +442,7 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
         type="range"
         min={0}
         max={sliderMax}
-        step={SLIDER_STEP}
+        step={minorOfMajor(SLIDER_STEP, currency)}
         value={Math.min(extraCents, sliderMax)}
         onChange={(e) => pick(Number(e.target.value))}
         aria-label={t('debtplan.slider')}
@@ -460,7 +463,7 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
         />
       </label>
       <div className="mt-2 flex flex-wrap gap-2">
-        {DEBT_EXTRA_CHIPS.map((amount) => (
+        {inMinor(DEBT_EXTRA_CHIPS, currency).map((amount) => (
           <Chip key={amount} selected={extraCents === amount} onClick={() => pick(amount)} testId={`debtplan-debt-extra-chip-${outcome.id}-${amount}`}>
             +{money(amount)}
           </Chip>
@@ -703,7 +706,10 @@ export function DebtPlanScreen() {
   const plan = useMemo(() => simulatePlan(debts, { ...options, strategy: inputs.strategy }), [debts, options, inputs.strategy]);
   const baseline = useMemo(() => simulateBaseline(debts), [debts]);
   const compared = useMemo(() => compareStrategies(debts, options), [debts, options]);
-  const ladder = useMemo(() => extraLadder(debts, { ...options, strategy: inputs.strategy }, LADDER), [debts, options, inputs.strategy]);
+  const ladder = useMemo(
+    () => extraLadder(debts, { ...options, strategy: inputs.strategy }, inMinor(LADDER, currency)),
+    [debts, options, inputs.strategy, currency],
+  );
 
   const date: MonthName = (months) => monthName(lang, today, months);
   const freeLabel = (r: PlanResult) => (r.months === null ? t('debtplan.freeNever') : t('debtplan.freeIn', { date: date(r.months) }));
@@ -712,7 +718,7 @@ export function DebtPlanScreen() {
     if (earlier <= 0 && less <= 0) return t('debtplan.ladderNone');
     return t('debtplan.ladderGain', { months: earlier, interest: money(Math.max(0, less)) });
   };
-  const sliderMax = Math.max(100_000, plan.minimumsCents * 2);
+  const sliderMax = Math.max(minorOfMajor(PLAN_SLIDER_REACH, currency), plan.minimumsCents * 2);
   const budget = plan.minimumsCents + inputs.extraCents + sumExtras(inputs.extraByDebt, debts);
   const overall = chartModel(plan.balances, plan.months, baseline.balances, baseline.months, today, lang);
   /** #514: a debt-free month instead of an amount — the plan's own order, per-debt extras and one-off stay as they are */
@@ -854,14 +860,14 @@ export function DebtPlanScreen() {
                 type="range"
                 min={0}
                 max={sliderMax}
-                step={SLIDER_STEP}
+                step={minorOfMajor(SLIDER_STEP, currency)}
                 value={Math.min(inputs.extraCents, sliderMax)}
                 onChange={(e) => setExtra(Number(e.target.value))}
                 aria-label={t('debtplan.extra')}
                 className="mt-3 w-full accent-[var(--m-accent)]"
               />
               <div className="mt-2 flex flex-wrap gap-2">
-                {EXTRA_CHIPS.map((amount) => (
+                {inMinor(EXTRA_CHIPS, currency).map((amount) => (
                   <Chip key={amount} selected={inputs.extraCents === amount} onClick={() => setExtra(amount)} testId={`debtplan-extra-chip-${amount}`}>
                     +{money(amount)}
                   </Chip>
