@@ -5,13 +5,12 @@ import { writeTxTransform } from '@/db/joined';
 import type { SpaceTx, TxTransformFields } from '@/db/joined';
 import { fillPlan, opinionHash, opinionOf, readMark, stillOwnFill } from '@/domain/autoFill';
 import { receiptLinkId, txMetaId } from '@/domain/feedIds';
-import { attachableReceiptsOf } from './connections';
-import type { AttachableReceipts } from './connections';
+import { attachableReceiptsOf, attachReceiptTo, isLinkedTo, writeReceiptLink } from './receiptLinkRows';
+import type { AttachableReceipts } from './receiptLinkRows';
 import { memoViews } from './prediction';
 import type { SpaceViews } from './prediction';
-import { attachReceiptTo, isLinkedTo, writeReceiptLink } from './receiptLinks';
-import { awaitsOpinion, storedSuggestions, suggestionFor } from './reviewSuggestions';
-import type { ReviewSuggestion } from './reviewSuggestions';
+import { awaitsOpinion, storedSuggestions, suggestionFor } from './reviewPass';
+import type { ReviewSuggestion } from './reviewPass';
 import type { Reach } from './wholeRounds';
 
 // #565 (user 2026-11-26): what munni works out about a transaction — its title, its category, its counterparty (with

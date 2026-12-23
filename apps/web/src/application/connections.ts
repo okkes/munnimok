@@ -6,7 +6,12 @@ import { readSessionIdentity } from '@/app/session';
 import { pullConnections, pushAllConnections, pushConnection, removeConnectionCipher } from './connectionSync';
 import { ensureReceiptFeed, ensureScansFeed, ensureStoreFeed, myReceiptFeedId, myReceiptFeeds, myScansFeedId, SCANS_STORE, shareFeed, unshareFeed } from './storeFeed';
 import { reevaluateSpace, useReceiptMatchTriggers } from './receiptMatching';
-import { linkedTxIds, paymentsHolding, receiptsInSpace, removeLinksTo } from './receiptLinks';
+import { paymentsHolding, removeLinksTo } from './receiptLinks';
+import { attachableReceiptsOf } from './receiptLinkRows';
+import type { AttachableReceipts } from './receiptLinkRows';
+
+export { attachableReceiptsOf } from './receiptLinkRows';
+export type { AttachableReceipts } from './receiptLinkRows';
 import { logActivity } from './activity';
 import { dropRemoval, queueRemoval, relayAnswered, sendRemovals } from './connectionRemovals';
 import { deleteReceipt } from './receiptFiles';
@@ -138,33 +143,6 @@ export function useConnectorAccounts(): ConnectorAccountView[] | undefined {
   );
 }
 
-async function linkFacts(
-  store: StorageBackend,
-  spaceId: string,
-): Promise<{ attachedTo: Map<string, string[]>; rejectedFor: Map<string, string[]>; heldTxIds: Set<string> }> {
-  const attachedTo = new Map<string, string[]>();
-  const rejectedFor = new Map<string, string[]>();
-  const heldTxIds = new Set<string>();
-  for (const link of await store.bySpace('receiptLink', spaceId)) {
-    if (link.deleted !== 0) continue;
-    const held = linkedTxIds(link);
-    for (const txId of held) heldTxIds.add(txId);
-    if (held.length > 0) attachedTo.set(link.receiptId, held);
-    if (link.rejectedTxIds?.length) rejectedFor.set(link.receiptId, link.rejectedTxIds);
-  }
-  return { attachedTo, rejectedFor, heldTxIds };
-}
-
-/** a receipt attached elsewhere is still on offer and says where it is */
-export interface AttachableReceipts {
-  rows: ReceiptRow[];
-  /** the transactions each receipt is attached to in this space, by receipt id — absent = not attached */
-  attachedTo: Map<string, string[]>;
-  /** #496: the transactions each receipt was taken off or turned down for — never suggested there again */
-  rejectedFor: Map<string, string[]>;
-  heldTxIds: Set<string>;
-}
-
 // several payments can share one receipt: the picker lists it under each and says where it already sits
 export function useAttachableReceipts(): AttachableReceipts | undefined {
   const { store, spaceId } = useData();
@@ -176,10 +154,6 @@ export function useAttachableReceipts(): AttachableReceipts | undefined {
 }
 
 /** #565: the same inventory outside a screen — the review's suggestion pass reads it when rows land */
-export async function attachableReceiptsOf(store: StorageBackend, spaceId: string): Promise<AttachableReceipts> {
-  return { rows: await receiptsInSpace(store, spaceId), ...(await linkFacts(store, spaceId)) };
-}
-
 /** #648: the spaces that read this identity's own scans */
 export function useScansSpaces(): string[] | undefined {
   const { store } = useData();
