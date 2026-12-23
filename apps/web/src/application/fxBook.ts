@@ -112,9 +112,17 @@ async function ratesNeeded(store: RatesStore, today: string): Promise<{ from: st
 
 const rangePath = (ask: RangeAsk): string => `/rates/range?from=${ask.from}&to=${ask.to}&currencies=${ask.currencies.join(',')}`;
 
-async function fillRates(store: RatesStore): Promise<void> {
+/** a currency a form wants that the device may not hold yet, from the day it is wanted */
+export interface RatesWanted {
+  from: string;
+  currencies: readonly string[];
+}
+
+async function fillRates(store: RatesStore, wanted: RatesWanted | null): Promise<void> {
   const today = localToday();
-  const asks = rangeAsks(await readFxCache(store), await ratesNeeded(store, today), today, Date.now());
+  const held = await ratesNeeded(store, today);
+  const need = wanted ? { from: wanted.from < held.from ? wanted.from : held.from, currencies: [...held.currencies, ...wanted.currencies] } : held;
+  const asks = rangeAsks(await readFxCache(store), need, today, Date.now());
   const answers: { ask: RangeAsk; body: unknown }[] = [];
   for (const ask of asks) {
     const res = await apiFetch(rangePath(ask)).catch(() => null);
@@ -131,11 +139,17 @@ async function fillRates(store: RatesStore): Promise<void> {
 const running = new WeakMap<object, Promise<void>>();
 
 /** fills the cache for what the device holds; nothing for an identity that may not call out */
-export function refreshRates(store: RatesStore): Promise<void> {
+export function refreshRates(store: RatesStore, wanted: RatesWanted | null = null): Promise<void> {
   if (!mayAsk()) return Promise.resolve();
   const already = running.get(store);
-  if (already) return already;
-  const run = fillRates(store).finally(() => running.delete(store));
+  if (already && !wanted) return already;
+  // a wanted currency waits for the fill running now, so the two never ask the same span twice
+  const run: Promise<void> = (already ?? Promise.resolve())
+    .catch(() => undefined)
+    .then(() => fillRates(store, wanted))
+    .finally(() => {
+      if (running.get(store) === run) running.delete(store);
+    });
   running.set(store, run);
   return run;
 }

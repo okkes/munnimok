@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { v7 as uuidv7 } from 'uuid';
 import { LOCALES, useLang } from '@/i18n';
 import { useData } from '@/app/data';
-import { useSession } from '@/app/session';
+import { refreshRates, useRateBook } from '@/application/fxBook';
 import { localToday } from '@/application/recurring';
 import type { SplitEntry, SplitEntryDraft, SplitMember, SplitShareMode, SplitsApi } from '@/application/splitsApi';
 import { CURRENCIES } from '@/domain/countries';
+import { convert } from '@/domain/fx';
 import { downscaleImage } from '@/lib/image';
 import { amountPlaceholder, centsToInput, fmtCents, parseCents, parsePct } from '@/lib/money';
-import { convertCents, ensureRates, readRatesCache } from '@/lib/rates';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
@@ -177,28 +177,24 @@ function ForeignAmount({
 }: Readonly<{ draft: Draft; currency: string; onChange: (patch: Partial<Draft>) => void }>) {
   const { t } = useLang();
   const { store } = useData();
-  const { identity } = useSession();
+  const book = useRateBook();
   const foreign = draft.foreign;
   const original = foreign ? parseCents(foreign.amount, foreign.currency) : null;
   const foreignCurrency = foreign?.currency;
 
   const paid = foreignCurrency && original ? paidElsewhere(foreignCurrency, original, draft.date) : null;
+  const wantsRate = !!foreignCurrency && !!original && paid !== draft.countedFor;
 
   // the day's reference rate fills in what it counts as; typing over it afterwards stands until the original changes
   useEffect(() => {
-    if (!foreignCurrency || !original || identity?.kind !== 'user' || paid === draft.countedFor) return;
-    let stale = false;
-    void (async () => {
-      await ensureRates(store, [draft.date]).catch(() => undefined);
-      const day = (await readRatesCache(store)).days[draft.date];
-      const counted = convertCents(original, foreignCurrency, currency, day);
-      if (!stale && counted !== null) onChange({ amount: centsToInput(counted, ',', currency), countedFor: paid });
-    })();
-    return () => {
-      stale = true;
-    };
+    if (wantsRate && foreignCurrency) void refreshRates(store, { from: draft.date, currencies: [foreignCurrency, currency] }).catch(() => undefined);
+  }, [wantsRate, foreignCurrency, currency, draft.date, store]);
+  useEffect(() => {
+    if (!wantsRate || !foreignCurrency || !original) return;
+    const counted = convert({ cents: original, currency: foreignCurrency }, currency, draft.date, book);
+    if (counted.kind === 'estimated') onChange({ amount: centsToInput(counted.cents, ',', currency), countedFor: paid });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [foreignCurrency, original, draft.date, currency]);
+  }, [wantsRate, foreignCurrency, original, draft.date, currency, book]);
 
   const others = CURRENCIES.filter((code) => code !== currency);
   return (

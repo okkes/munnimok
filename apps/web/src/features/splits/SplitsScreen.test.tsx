@@ -1212,7 +1212,7 @@ describe('Splits: entering an expense', () => {
 
   it('another currency keeps what was paid there next to what it counts as; a receipt photo rides along', async () => {
     const { api, sent } = server();
-    renderAppAsUser(`/splits/${ID}`, { api: { ...api, 'GET /rates': () => ({ date: '2026-11-10', base: 'EUR', rates: { EUR: 1, CHF: 0.5 } }) } });
+    renderAppAsUser(`/splits/${ID}`, { api: { ...api, 'GET /rates/range': () => ({ source: 'ECB', base: 'EUR', days: [{ date: '2026-11-10', rates: { CHF: '0.5' } }] }) } });
     fireEvent.click(await screen.findByTestId('split-add-entry'));
     fireEvent.click(await screen.findByTestId('split-add-manual'));
     type('split-entry-desc', 'Raclette');
@@ -1234,10 +1234,10 @@ describe('Splits: entering an expense', () => {
   }, 15_000);
 
   it('an expense in another currency that is opened again keeps what it counts as, until what was paid there changes', async () => {
-    const rates = vi.fn(() => ({ date: '2026-11-10', base: 'EUR', rates: { EUR: 1, CHF: 0.5 } }));
+    const rates = vi.fn(() => ({ source: 'ECB', base: 'EUR', days: [{ date: '2026-11-10', rates: { CHF: '0.5' } }] }));
     const changed: unknown[] = [];
     const { api } = server({ entries: [entry('e-souvenirs', 'Souvenirs', 5120, ME, [[ME, 2560], [ANNA, 2560]], { originalCurrency: 'CHF', originalCents: 4900 })] });
-    renderAppAsUser(`/splits/${ID}`, { api: { ...api, 'GET /rates': rates, [`PUT /splits/${ID}/entries/e-souvenirs`]: (body) => void changed.push(body) } });
+    renderAppAsUser(`/splits/${ID}`, { api: { ...api, 'GET /rates/range': rates, [`PUT /splits/${ID}/entries/e-souvenirs`]: (body) => void changed.push(body) } });
     const counts = () => (screen.getByTestId('split-entry-amount') as HTMLInputElement).value;
 
     fireEvent.click(await screen.findByTestId('split-entry-open-e-souvenirs'));

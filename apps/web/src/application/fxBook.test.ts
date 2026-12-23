@@ -111,6 +111,23 @@ describe('filling the rates a device holds', () => {
     expect((await rateBookFor(store)).between('EUR', 'USD', 'latest')).toEqual({ rate: 1.0523, on: '2026-12-22', source: 'ECB' });
   });
 
+  it('a currency the device does not hold yet is asked from the day it is wanted, after a fill already running', async () => {
+    signIn('user');
+    const store = fakeStore({ account: [{ currency: 'USD' }], transaction: [{ date: '2026-12-01', currency: 'USD' }] });
+    api.apiFetch.mockImplementation(async (path: string) =>
+      answer({ days: path.includes('CHF') ? [{ date: '2026-11-10', rates: { CHF: '0.93' } }] : [{ date: '2026-12-22', rates: { USD: '1.05' } }] }),
+    );
+    const plain = refreshRates(store);
+    await refreshRates(store, { from: '2026-11-10', currencies: ['CHF', 'EUR'] });
+    await plain;
+    expect(api.apiFetch.mock.calls.map((call) => call[0])).toEqual([
+      '/rates/range?from=2026-12-01&to=2026-12-23&currencies=USD',
+      '/rates/range?from=2026-11-10&to=2026-12-23&currencies=CHF',
+      '/rates/range?from=2026-11-10&to=2026-11-30&currencies=USD',
+    ]);
+    expect((await rateBookFor(store)).between('CHF', 'EUR', '2026-11-12')).toEqual({ rate: 1 / 0.93, on: '2026-11-10', source: 'ECB' });
+  });
+
   it('a refused request changes nothing and is asked again next time', async () => {
     signIn('user');
     const store = fakeStore(HELD);
