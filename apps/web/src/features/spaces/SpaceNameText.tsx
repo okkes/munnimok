@@ -17,8 +17,7 @@ const MARK = '\u0000';
 function NamePlaceholder() {
   const { t } = useLang();
   return (
-    <span
-      role="img"
+    <output
       aria-label={t('pwa.screenLoading')}
       data-testid="space-name-loading"
       className="inline-block h-[0.85em] w-[4.5em] max-w-full rounded-full bg-current align-[-0.05em] opacity-20"

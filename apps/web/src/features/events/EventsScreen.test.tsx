@@ -1234,7 +1234,7 @@ describe('another space’s payment in a shared event opens read-only (demo iden
     expect(nameBarIn(belongs)).toBeTruthy();
     expect(belongs.textContent).toBe('This payment belongs to . It is shown here as it is there, and it cannot be changed here.');
     // read aloud, the gap in the sentence says that the name is loading
-    expect(within(belongs).getByRole('img', { name: 'Loading…' })).toBe(nameBarIn(belongs));
+    expect(within(belongs).getByRole('status', { name: 'Loading…' })).toBe(nameBarIn(belongs));
     expect(nameBarIn(screen.getByTestId('eventpay-space'))).toBeTruthy();
     expect(screen.getByTestId('eventpay-amount').textContent).toMatch(/€25[.,]00/);
     release();
