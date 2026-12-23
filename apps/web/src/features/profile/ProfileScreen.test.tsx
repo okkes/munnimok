@@ -295,6 +295,36 @@ describe('ProfileScreen (user identity, scripted server)', () => {
     await waitFor(() => expect(screen.getByTestId('settings-profile-row').textContent).toContain('Server Name'));
     expect(puts).toHaveLength(1);
   }, 15_000);
+
+  it('offers a rate to type for a currency the ECB does not publish, and keeps it on the device', async () => {
+    const db = new MunniDB(USER_TEST_DB);
+    await db.accounts.put({ id: 'acc-peso', spaceId: 'sp-peso', deleted: 0, name: 'Peso wallet', currency: 'ARS' } as never);
+    db.close();
+    const asked: string[] = [];
+    renderAppAsUser('/profile', {
+      spaces: [{ id: 'sp-peso', name: 'Pesos' }],
+      api: {
+        'GET /me': () => ({ userId: 'uid-123', displayName: 'Server Name', picture: null }),
+        // the server answers without the peso: the ECB publishes none
+        'GET /rates/range': (_body, url) => {
+          asked.push(url.searchParams.get('currencies') ?? '');
+          return { source: 'ECB', base: 'EUR', days: [] };
+        },
+      },
+    });
+
+    const rate = await screen.findByTestId('manual-rate-ARS-EUR');
+    expect(asked[0]).toBe('ARS');
+    expect(screen.getByText(/The ECB publishes no rate/)).toBeTruthy();
+    fireEvent.change(rate, { target: { value: '0,001' } });
+    fireEvent.blur(rate);
+    await waitFor(async () => {
+      const kept = new MunniDB(USER_TEST_DB);
+      const value = (await kept.meta.get('fxManualRates'))?.value;
+      kept.close();
+      expect(value).toEqual({ 'ARS>EUR': 0.001 });
+    });
+  }, 15_000);
 });
 
 describe('saveProfile — a device that cannot keep the edit', () => {

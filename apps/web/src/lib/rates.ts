@@ -92,6 +92,10 @@ export function fxCacheOf(raw: unknown): FxCache {
   return cache;
 }
 
+/** a currency the server was asked for and gave no fixing on any day: the ECB does not publish it */
+export const unpublished = (cache: FxCache, code: string): boolean =>
+  isRateCurrency(code) && !!cache.asked[code] && !Object.values(cache.fixings).some((rates) => code in rates);
+
 export async function readFxCache(store: MetaStore): Promise<FxCache> {
   return fxCacheOf((await store.metaGet(RATES_META_KEY))?.value);
 }

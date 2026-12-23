@@ -85,29 +85,47 @@ export function bookOf(cache: FxCache, manual: Readonly<Record<string, number>>,
 const liveRows = async <E extends 'account' | 'transaction' | 'receipt' | 'space'>(store: RatesStore, entity: E) =>
   (await store.allRows(entity)).filter((row) => row.deleted === 0);
 
-/** the span and currencies the device holds: its oldest dated row to today, every currency a row, account, receipt,
- *  space or the display setting names */
-async function ratesNeeded(store: RatesStore, today: string): Promise<{ from: string; currencies: string[] }> {
-  const [accounts, txs, receipts, spaces, profile] = await Promise.all([
+const CODE = /^[A-Z]{3}$/;
+
+/** the device's oldest dated row (or today) and every currency a row, account, receipt or space names, EUR included */
+async function holdings(store: RatesStore, today: string): Promise<{ from: string; currencies: string[] }> {
+  const [accounts, txs, receipts, spaces] = await Promise.all([
     liveRows(store, 'account'),
     liveRows(store, 'transaction'),
     liveRows(store, 'receipt'),
     liveRows(store, 'space'),
-    store.metaGet('profile'),
   ]);
   const codes = new Set<string>();
-  const add = (code: string | null | undefined) => {
-    const clean = (code ?? '').trim().toUpperCase();
-    if (isRateCurrency(clean)) codes.add(clean);
-  };
   let from = today;
   for (const row of [...txs, ...receipts]) {
-    add(row.currency);
+    codes.add((row.currency ?? '').trim().toUpperCase());
     if (row.date && row.date < from) from = row.date;
   }
-  for (const row of [...accounts, ...spaces]) add(row.currency);
-  add((profile?.value as { displayCurrency?: string } | undefined)?.displayCurrency);
-  return { from, currencies: [...codes] };
+  for (const row of [...accounts, ...spaces]) codes.add((row.currency ?? '').trim().toUpperCase());
+  return { from, currencies: [...codes].filter((code) => CODE.test(code)).sort((a, b) => a.localeCompare(b)) };
+}
+
+export async function currenciesHeld(store: RatesStore): Promise<string[]> {
+  return (await holdings(store, localToday())).currencies;
+}
+
+/** what the cache should cover: the holdings and the display setting, from the oldest dated row to today */
+async function ratesNeeded(store: RatesStore, today: string): Promise<{ from: string; currencies: string[] }> {
+  const [held, profile] = await Promise.all([holdings(store, today), store.metaGet('profile')]);
+  const display = (profile?.value as { displayCurrency?: string } | undefined)?.displayCurrency;
+  return { from: held.from, currencies: [...held.currencies, ...(display ? [display] : [])].filter(isRateCurrency) };
+}
+
+/** the pairs a person may type: into the display currency first, then any other two the device holds; `needsPair`
+ *  narrows them to pairs with a side the ECB has nothing for */
+export function typedRatePairs(held: readonly string[], display: string | null, needsPair: (code: string) => boolean): [string, string][] {
+  const codes = [...new Set([...held, ...(display ? [display] : [])])].sort((a, b) => a.localeCompare(b));
+  const intoDisplay: [string, string][] = display ? codes.filter((code) => code !== display).map((code) => [code, display]) : [];
+  const others: [string, string][] = [];
+  codes.forEach((a, i) => {
+    for (const b of codes.slice(i + 1)) if (a !== display && b !== display) others.push([a, b]);
+  });
+  return [...intoDisplay, ...others].filter(([a, b]) => needsPair(a) || needsPair(b));
 }
 
 const rangePath = (ask: RangeAsk): string => `/rates/range?from=${ask.from}&to=${ask.to}&currencies=${ask.currencies.join(',')}`;

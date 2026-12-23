@@ -16,7 +16,9 @@ import { downscaleImage, isDataImage } from '@/lib/image';
 import { usePictureSource } from '@/ui/PictureSource';
 import { COUNTRIES, CURRENCIES } from '@/domain/countries';
 import { setPredictionCountry } from '@/domain/predictCategory';
-import { MANUAL_RATES_META_KEY, readManualRates, withTypedRate } from '@/lib/rates';
+import { MANUAL_RATES_META_KEY, readFxCache, readManualRates, unpublished, withTypedRate } from '@/lib/rates';
+import { currenciesHeld, typedRatePairs } from '@/application/fxBook';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { PROFILE_META_KEY, adoptServerProfile, saveProfile, type LocalProfile, type MeAnswer, type ProfileSaveState } from '@/application/profileSync';
 import { useQuery } from '@/db/useQuery';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -361,7 +363,7 @@ export function ProfileScreen() {
           <Icon name="chevron-down" size={18} color="var(--m-ink-4)" />
         </button>
         <p className="mt-1 px-1 text-[12px] leading-snug text-ink-4">{t('profile.displayCurrencyInfo')}</p>
-        {identity?.kind !== 'user' && displayCurrency && <ManualRatesEditor display={displayCurrency} />}
+        <ManualRatesEditor display={displayCurrency} />
 
         <Sheet open={displayCurrencyOpen} onOpenChange={setDisplayCurrencyOpen} title={t('profile.displayCurrency')} size="form" dragHandle>
           <div className="flex flex-col pt-1">
@@ -541,39 +543,48 @@ export function ProfileScreen() {
   );
 }
 
-// offline profiles have no rate feed (zero network by design): they pin a manual rate per currency pair
-function ManualRatesEditor({ display }: Readonly<{ display: string }>) {
+// an offline profile never fetches a rate, and the ECB publishes none for some currencies: there a typed pair is the
+// only source, kept on the device because it only ever gives an estimate
+function ManualRatesEditor({ display }: Readonly<{ display: string | null }>) {
   const { t } = useLang();
   const { store } = useData();
-  const accounts = useQuery(store, async () => (await store.allRows('account')).filter((a) => a.deleted === 0), []);
-  const manual = useQuery(store, async () => readManualRates(store), []);
-  const froms = [...new Set((accounts ?? []).map((a) => a.currency))].filter((c) => c && c !== display).sort((a, b) => a.localeCompare(b));
-  if (froms.length === 0 || !manual) return null;
+  const online = useSession((s) => s.identity?.kind === 'user');
+  const held = useQuery(store, async () => currenciesHeld(store), []);
+  const cache = useQuery(store, async () => readFxCache(store), [], undefined, 'rates:fx');
+  const manual = useQuery(store, async () => readManualRates(store), [], undefined, 'rates:manual');
+  const { failed, run } = useWriteFailure('manual-rates');
+  if (!held || !cache || !manual) return null;
+  const pairs = typedRatePairs(held, display, online ? (code) => unpublished(cache, code) : () => true);
+  if (pairs.length === 0) return null;
 
-  const saveRate = async (from: string, raw: string) => {
-    const next = withTypedRate(manual, `${from}>${display}`, raw);
-    if (next) await store.metaPut(MANUAL_RATES_META_KEY, next);
+  const saveRate = (from: string, to: string, raw: string) => {
+    const next = withTypedRate(manual, `${from}>${to}`, raw);
+    if (!next) return;
+    // one pair, one direction: a value typed here replaces one kept the other way round
+    if (raw.trim()) delete next[`${to}>${from}`];
+    void run(() => store.metaPut(MANUAL_RATES_META_KEY, next));
   };
 
   return (
     <div className="mt-3 flex flex-col gap-2">
       <div className="m-cap px-1">{t('profile.manualRates')}</div>
-      <p className="-mt-1 px-1 text-[12px] leading-snug text-ink-4">{t('profile.manualRatesInfo', { currency: display })}</p>
-      {froms.map((from) => (
-        <label key={from} className="flex items-center gap-3 text-[13px] text-ink-2">
+      <p className="-mt-1 px-1 text-[12px] leading-snug text-ink-4">{t(online ? 'profile.manualRatesInfoUnpublished' : 'profile.manualRatesInfo')}</p>
+      {pairs.map(([from, to]) => (
+        <label key={`${from}>${to}`} className="flex items-center gap-3 text-[13px] text-ink-2">
           <span className="w-24 font-mono">1 {from} =</span>
           <input
-            data-testid={`manual-rate-${from}`}
+            data-testid={to === display ? `manual-rate-${from}` : `manual-rate-${from}-${to}`}
             type="text"
             inputMode="decimal"
-            defaultValue={manual[`${from}>${display}`] ?? ''}
-            onBlur={(e) => void saveRate(from, e.target.value)}
+            defaultValue={manual[`${from}>${to}`] ?? ''}
+            onBlur={(e) => saveRate(from, to, e.target.value)}
             placeholder="0,00"
             className="h-10 w-28 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-4"
           />
-          <span className="font-mono text-ink-3">{display}</span>
+          <span className="font-mono text-ink-3">{to}</span>
         </label>
       ))}
+      <WriteFailedNote show={failed} testId="manual-rates-failed" />
     </div>
   );
 }

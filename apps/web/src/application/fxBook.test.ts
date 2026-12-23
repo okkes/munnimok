@@ -2,9 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StorageBackend } from '@/db/backend';
 import { convert } from '@/domain/fx';
-import { MANUAL_RATES_META_KEY, RATES_META_KEY, emptyFxCache, fxCacheOf } from '@/lib/rates';
+import { MANUAL_RATES_META_KEY, RATES_META_KEY, emptyFxCache, fxCacheOf, unpublished } from '@/lib/rates';
 import type { FxCache } from '@/lib/rates';
-import { bookOf, rateBookFor, refreshRates } from './fxBook';
+import { bookOf, rateBookFor, refreshRates, typedRatePairs } from './fxBook';
 
 const api = vi.hoisted(() => ({ apiFetch: vi.fn() }));
 vi.mock('@/lib/api', () => api);
@@ -51,6 +51,33 @@ describe('the rate book', () => {
   it('gives the service an estimate it can tell apart from no rate', () => {
     expect(convert({ cents: 1000, currency: 'EUR' }, 'USD', '2026-12-05', book)).toMatchObject({ kind: 'estimated', cents: 1100, on: '2026-12-04' });
     expect(convert({ cents: 1000, currency: 'EUR' }, 'ARS', '2026-12-05', book)).toEqual({ kind: 'noRate' });
+  });
+});
+
+describe('the pairs a person may type', () => {
+  const all = () => true;
+
+  it('every two currencies the device holds, those into the display currency first', () => {
+    expect(typedRatePairs(['USD', 'EUR', 'TRY'], 'TRY', all)).toEqual([
+      ['EUR', 'TRY'],
+      ['USD', 'TRY'],
+      ['EUR', 'USD'],
+    ]);
+    expect(typedRatePairs(['USD', 'EUR'], null, all)).toEqual([['EUR', 'USD']]);
+    expect(typedRatePairs(['EUR'], 'EUR', all)).toEqual([]);
+  });
+
+  it('for a signed-in device only where one side has no ECB rate', () => {
+    const cache: FxCache = {
+      v: 2,
+      fixings: { '2026-12-22': { USD: '1.05' } },
+      asked: { USD: { from: '2026-12-01', to: '2026-12-23', at: 1 }, ARS: { from: '2026-12-01', to: '2026-12-23', at: 1 } },
+    };
+    expect([unpublished(cache, 'ARS'), unpublished(cache, 'USD'), unpublished(cache, 'EUR'), unpublished(cache, 'GBP')]).toEqual([true, false, false, false]);
+    expect(typedRatePairs(['EUR', 'USD', 'ARS'], 'EUR', (code) => unpublished(cache, code))).toEqual([
+      ['ARS', 'EUR'],
+      ['ARS', 'USD'],
+    ]);
   });
 });
 
