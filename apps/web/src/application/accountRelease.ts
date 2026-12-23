@@ -153,15 +153,12 @@ export async function repointAccountReferences(
 
 // accounts positively lost: row deleted, or the space's attachment deleted with none live; an account this device
 // does not know is left alone, its attachment may not have arrived
-async function lostAccountIds(store: StorageBackend, spaceId: string, named: ReadonlySet<string>): Promise<Set<string>> {
-  const links = await store.bySpace('accountLink', spaceId);
+// #815: an account the space stopped showing is still there to be named; only a deleted one is lost
+async function lostAccountIds(store: StorageBackend, named: ReadonlySet<string>): Promise<Set<string>> {
   const lost = new Set<string>();
   for (const accountId of named) {
     const account = await store.get('account', accountId);
-    const live = links.some((l) => l.deleted === 0 && l.accountId === accountId);
-    const detached = links.some((l) => l.deleted !== 0 && l.accountId === accountId);
-    const deleted = account !== undefined && account.deleted !== 0;
-    if (deleted || (detached && !live && account?.spaceId !== spaceId)) lost.add(accountId);
+    if (account !== undefined && account.deleted !== 0) lost.add(accountId);
   }
   return lost;
 }
@@ -176,7 +173,7 @@ function namedAccounts(rows: readonly StoredRow[]): Set<string> {
   return named;
 }
 
-/** #544: references to accounts that left before releases existed, or arriving from an older device, let go every boot */
+/** #544: references to accounts deleted before releases existed, or arriving from an older device, let go every boot */
 export async function repairDanglingCounterparties(store: StorageBackend, repo: Repo): Promise<number> {
   const spaces = (await store.allRows('space')).filter((s) => s.deleted === 0 && !!s.kind);
   let released = 0;
@@ -185,7 +182,7 @@ export async function repairDanglingCounterparties(store: StorageBackend, repo: 
     const recurringNamed = (await store.bySpace('recurring', space.id))
       .filter((r) => r.deleted === 0 && !!r.linkedAccountId)
       .map((r) => r.linkedAccountId!);
-    const lost = await lostAccountIds(store, space.id, new Set([...namedAccounts(rows), ...recurringNamed]));
+    const lost = await lostAccountIds(store, new Set([...namedAccounts(rows), ...recurringNamed]));
     if (lost.size === 0) continue;
     for (const row of rows) released += await releaseLostAccounts(store, repo, row, lost);
     await releaseRecurrings(store, repo, space.id, lost);

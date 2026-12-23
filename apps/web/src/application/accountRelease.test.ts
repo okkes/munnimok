@@ -116,7 +116,7 @@ describe('#544: an account leaving a space takes its counterparty references wit
     expect((await store.get('transaction', 'onLoan'))?.deleted).toBe(0);
   });
 
-  it('repairs what earlier detaches and deletes left behind — and leaves an account it does not know alone', async () => {
+  it('repairs what earlier deletes left behind, and leaves alone an account it does not know and one the space only stopped showing (#815)', async () => {
     const { store, repo } = await fresh();
     await attachedFeed(repo);
     await repo.upsert('account', SPACE, 'old', { name: 'Old loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -5000, openingCents: -5000 });
@@ -134,9 +134,10 @@ describe('#544: an account leaving a space takes its counterparty references wit
     await repo.remove('accountLink', SPACE, accountLinkId(SPACE, FEED));
     await repo.remove('account', SPACE, 'old');
 
-    expect(await repairDanglingCounterparties(store, repo)).toBe(2);
-    expect((await store.get('transaction', 'toFeed'))?.linkedAccountId ?? undefined).toBeUndefined();
-    expect((await store.get('transaction', 'toFeed'))?.needsReview).toBe(1);
+    expect(await repairDanglingCounterparties(store, repo)).toBe(1);
+    // the account is still the person's: the payment goes on naming it, as one outside the space
+    expect((await store.get('transaction', 'toFeed'))?.linkedAccountId).toBe('pp');
+    expect((await store.get('transaction', 'toFeed'))?.needsReview).toBe(0);
     expect((await store.get('transaction', 'toOld'))?.linkedAccountId ?? undefined).toBeUndefined();
     expect((await store.get('transaction', mirrorTxId('toOld')))?.deleted).toBe(1);
     expect((await store.get('transaction', 'toUnknown'))?.linkedAccountId).toBe('ghost');
