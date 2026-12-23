@@ -856,6 +856,51 @@ describe('ReviewScreen (demo identity)', () => {
     db.close();
   }, 15_000);
 
+  it('a confirm with similar payments ticked lands on all of them or on none', async () => {
+    // the fill pass writes beside the person whenever it gets there: held off, so the only writes are the confirm's
+    vi.doMock('@/application/autoFill', async (original) => ({
+      ...(await original<typeof import('@/application/autoFill')>()),
+      autoFillSpaces: () => Promise.resolve(0),
+    }));
+    try {
+      renderApp('/review');
+      await screen.findByTestId('review-card');
+      const db = new MunniDB('munni_demo');
+      const repo = new Repo(new DexieBackend(db), new HlcClock('seed-whole'), { trackOutbox: false });
+      for (const [id, day] of [['whole-a', '01'], ['whole-b', '02']] as const) {
+        await repo.upsert('transaction', DEMO_SPACE_ID, id, {
+          accountId: 'demo_main', date: `2020-01-${day}`, amountCents: -2000, currency: 'EUR',
+          merchant: 'CORNER BAKERY', catId: 'groceries', needsReview: 1,
+        });
+      }
+      await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('CORNER BAKERY'), { timeout: 5000 });
+      await screen.findByTestId('review-bulk');
+      fireEvent.click(screen.getByTestId('review-bulk-toggle'));
+      await waitFor(() => expect(screen.getByTestId('review-bulk').textContent).toContain('Also apply to 1 similar'));
+
+      const upsert = Repo.prototype.upsert;
+      let refused = 0;
+      const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+        if (args[2] !== 'whole-b') return upsert.apply(this, args);
+        refused += 1;
+        return Promise.reject(new Error('the device is full'));
+      } as typeof upsert);
+      try {
+        fireEvent.click(screen.getByTestId('review-confirm-btn'));
+        await waitFor(() => expect(refused).toBe(1), { timeout: 5000 });
+        // a write of its own takes its turn after the confirm's
+        await db.transaction('rw', db.transactions, async () => undefined);
+      } finally {
+        failing.mockRestore();
+      }
+      expect((await db.transactions.get('whole-a'))?.needsReview).toBe(1);
+      expect((await db.transactions.get('whole-b'))?.needsReview).toBe(1);
+      db.close();
+    } finally {
+      vi.doUnmock('@/application/autoFill');
+    }
+  }, 20_000);
+
   it('no auto-match: the manual chip opens the picker and confirm links the choice', async () => {
     renderApp('/review');
     await screen.findByTestId('review-card');

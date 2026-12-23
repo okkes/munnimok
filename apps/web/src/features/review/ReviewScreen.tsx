@@ -3,8 +3,12 @@ import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { useSpaceAccount, useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransactions, useTxTransform } from '@/application/transactions';
+import { useSpaceAccount, useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
+import { writeTxTransform } from '@/db/joined';
+import type { TxTransformFields } from '@/db/joined';
+import type { Repo } from '@/db/repo';
+import { reportError } from '@/lib/report';
 import { useReviewedSettle } from './useReviewedSettle';
 import { ReviewReimbRow, useReviewReimbursements } from './ReviewReimbursements';
 import { useReviewReceiptLines } from './useReviewReceiptLines';
@@ -375,7 +379,8 @@ async function writeConfirmation(args: {
   /** #324 (user): the staged note — undefined leaves the row's own alone */
   note?: string;
   bulk: SpaceTx[];
-  transform: ReturnType<typeof useTxTransform>;
+  /** the confirm's set: the card and its similar rows are written in it */
+  set: Repo;
   pairPeerId?: string;
   /** a stored pair released on the card: the row forgets its peer; the peer leg was released beforehand */
   releasePeer?: boolean;
@@ -391,7 +396,8 @@ async function writeConfirmation(args: {
     ? { cats: null as never }
     : replacing('cats', draftCatEntries, !!args.tx.cats?.length);
   const linkField = replacing('linkedAccountId', draft.linkedAccountId, !!args.tx.linkedAccountId);
-  await args.transform(args.tx, {
+  // confirm logs its own richer 'review' line (with bulk count)
+  await writeTxTransform(args.set, args.tx, {
     catId: draft.catId,
     needsReview: 0,
     ...splitsField,
@@ -402,10 +408,10 @@ async function writeConfirmation(args: {
     ...replacing('recurringId', args.recurringId, !!args.tx.recurringId),
     ...replacing('eventId', args.eventId, !!args.tx.eventId),
     ...(args.note !== undefined ? { notes: args.note } : {}),
-  }, null); // confirm logs its own richer 'review' line (with bulk count)
+  });
   for (const item of args.bulk) {
-    const fields = bulkFieldsFor(item, draft, args.recurringId, args.eventId, args.note);
-    await args.transform(item, { ...fields, ...peerWriteFor(args.bulkPeers?.get(item.id), false) }, null);
+    const fields: TxTransformFields = bulkFieldsFor(item, draft, args.recurringId, args.eventId, args.note);
+    await writeTxTransform(args.set, item, { ...fields, ...peerWriteFor(args.bulkPeers?.get(item.id), false) });
   }
 }
 
@@ -1612,7 +1618,7 @@ interface CardWalk {
   skip: (txId: string) => void;
   /** arms the exit flight: it takes off when the next card is up */
   leave: () => void;
-  hold: (tx: SpaceTx) => void;
+  hold: (tx: SpaceTx | null) => void;
   startBulkWalks: (queued: CounterBulk | null, receiptWalk: SpaceTx[]) => void;
   /** the create-category detour comes back to its card with the editor open (#275) */
   takeReopenCats: (txId: string) => boolean;
@@ -1621,7 +1627,6 @@ interface CardWalk {
 export function ReviewScreen() {
   const { t } = useLang();
   const { store, repo, spaceId } = useData();
-  const transform = useTxTransform();
   const deck = useDeckReads();
   const { allTxs, suggestions } = deck;
   const suggestionsReady = suggestions !== undefined;
@@ -1688,15 +1693,14 @@ export function ReviewScreen() {
 
   const resolveCounterBulk = async (item: SpaceTx, peerId: string | null) => {
     if (!counterBulk) return;
-    await transform(
-      item,
-      {
+    // the similar row and the counter row picked for it are written together or not at all
+    await repo.atomic(async (set) => {
+      await writeTxTransform(set, item, {
         ...bulkFieldsFor(item, counterBulk.draft, counterBulk.recurringId, counterBulk.eventId, counterBulk.note),
         ...(peerId ? { transferPeerId: peerId } : {}),
-      },
-      null,
-    );
-    if (peerId) await pairWithExistingRow(store, repo, spaceId, item, peerId, allTxs);
+      });
+      if (peerId) await pairWithExistingRow(set.store, set, spaceId, item, peerId, allTxs);
+    });
     counterSettled.current.add(item.id);
   };
 
@@ -1783,7 +1787,7 @@ export function ReviewScreen() {
           queue={counterBulk.items}
           target={counterBulk.target}
           rows={allTxs ?? []}
-          onResolve={(item, peerId) => void resolveCounterBulk(item as SpaceTx, peerId)}
+          onResolve={(item, peerId) => void resolveCounterBulk(item as SpaceTx, peerId).catch((err: unknown) => reportError('review-confirm', err))}
           onDone={(resolved) => {
             if (resolved > 0) void logActivity(store, repo, spaceId, 'review', `+${resolved}`);
             setCounterBulk(null);
@@ -1820,7 +1824,6 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
   const { store, repo, spaceId } = useData();
   const { allTxs, suggestions, cats, spaceAccounts, recurrings, events, attachableReceipts, receiptProposals, convertReceipt, settlements } = deck;
   const { queue, skipped, onPicking } = walk;
-  const transform = useTxTransform();
   const recurringOps = useRecurringOps();
   // #505 (user): a space this identity only reads shows its cards, never confirms them
   const canEdit = useCanEdit();
@@ -2257,25 +2260,42 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
       const { releasePeer, pairNew } = pairReleasePlan(tx, draft, pickedPeer, releaseStored);
       const bulkPeers = bulkCounterPeers({ picked: !!pickedPeer, walletFeed, counterAcct, rows: allTxs, bulk, cardPeerId: autoPeerId });
       // the confirm's writes are one burst, so the screens refresh once when all has landed (Confirm took 3–4 s)
-      await repo.batch(async () => {
-        if (releasePeer) await releasePeerLeg(store, repo, spaceId, tx, allTxs);
-        await writeConfirmation({
-          tx,
-          draft,
-          recurringId,
-          eventId,
-          note,
-          bulk: pickedPeer ? [] : bulk,
-          transform,
-          pairPeerId: pickedPeer?.txId ?? autoPeerId,
-          releasePeer: releasePeer && !pickedPeer,
-          bulkPeers,
-        });
-        await pairReviewPicks({ store, repo, spaceId }, tx, pairNew ?? autoPeerId, partPeers);
-        await pairBulkPeers({ store, repo, spaceId }, bulk, bulkPeers, allTxs);
+      const landed = await repo.batch(async () => {
+        // the card, its similar rows and every pairing stand or fall together: a failed write leaves them as they were
+        const written = await repo
+          .atomic(async (set) => {
+            if (releasePeer) await releasePeerLeg(set.store, set, spaceId, tx, allTxs);
+            await writeConfirmation({
+              tx,
+              draft,
+              recurringId,
+              eventId,
+              note,
+              bulk: pickedPeer ? [] : bulk,
+              set,
+              pairPeerId: pickedPeer?.txId ?? autoPeerId,
+              releasePeer: releasePeer && !pickedPeer,
+              bulkPeers,
+            });
+            await pairReviewPicks({ store: set.store, repo: set, spaceId }, tx, pairNew ?? autoPeerId, partPeers);
+            await pairBulkPeers({ store: set.store, repo: set, spaceId }, bulk, bulkPeers, allTxs);
+          })
+          .then(
+            () => true,
+            (err: unknown) => {
+              reportError('review-confirm', err);
+              return false;
+            },
+          );
+        if (!written) return false;
         await settleReceipt();
         await reimbs.writeStaged();
+        return true;
       });
+      if (!landed) {
+        walk.hold(null);
+        return;
+      }
       walk.startBulkWalks(queued, receiptWalk);
       // other billing cycles of a linked recurring adopt the link in an idle moment, off the tap's path (#554)
       if (recurringId || draft.splits?.some((s) => !!s.recurringId)) runWhenIdle(() => void recurringOps.reconcile().catch(() => undefined));
