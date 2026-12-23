@@ -12,9 +12,18 @@ const wordsOf = (name: AnsweredName, t: TFunc): string => answeredSpaceName(name
 // a mark no translation holds: the sentence is split there and the placeholder stands in its place
 const MARK = '\u0000';
 
-/** where the name will be: one line high so the line keeps its height when the name comes; a screen reader skips it */
+/** where the name will be: one line high so the line keeps its height when the name comes; a screen reader hears
+ *  that it is loading, or the sentence around it would have a hole */
 function NamePlaceholder() {
-  return <span aria-hidden="true" data-testid="space-name-loading" className="inline-block h-[0.85em] w-[4.5em] max-w-full rounded-full bg-current align-[-0.05em] opacity-20" />;
+  const { t } = useLang();
+  return (
+    <span
+      role="img"
+      aria-label={t('pwa.screenLoading')}
+      data-testid="space-name-loading"
+      className="inline-block h-[0.85em] w-[4.5em] max-w-full rounded-full bg-current align-[-0.05em] opacity-20"
+    />
+  );
 }
 
 /** another space's name, or the placeholder while it is read */

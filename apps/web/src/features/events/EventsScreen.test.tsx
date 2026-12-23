@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { OFFLINE_TEST_SPACE, USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
 import { DEMO_SPACE_ID, isoDaysAgo } from '@/db/seed';
@@ -1230,6 +1230,8 @@ describe('another space’s payment in a shared event opens read-only (demo iden
     const belongs = await screen.findByTestId('eventpay-belongs', {}, { timeout: 8000 });
     expect(nameBarIn(belongs)).toBeTruthy();
     expect(belongs.textContent).toBe('This payment belongs to . It is shown here as it is there, and it cannot be changed here.');
+    // read aloud, the gap in the sentence says that the name is loading
+    expect(within(belongs).getByRole('img', { name: 'Loading…' })).toBe(nameBarIn(belongs));
     expect(nameBarIn(screen.getByTestId('eventpay-space'))).toBeTruthy();
     expect(screen.getByTestId('eventpay-amount').textContent).toMatch(/€25[.,]00/);
     release();
