@@ -203,7 +203,7 @@ public sealed class MediaMarktAdapter : IProviderAdapter
             receipts = await WithInvoicesAsync(ctx, portal, receipts, ct).ConfigureAwait(false);
         }
 
-        var unreconciled = receipts.Count(receipt => !receipt.Reconciled);
+        var unreconciled = receipts.Count(receipt => receipt.Reconciled == false);
 
         if (unreconciled > 0)
         {

@@ -186,7 +186,7 @@ internal sealed class BolGraphQlShape : IBolOrdersShape
             }
 
             items.Add(item);
-            total += item.Total.Value;
+            if (item.Total is { } price) total += price.Value;
 
             // bol is a marketplace and the seller is per LINE: naming the first never claims to be the only one
             seller ??= lineSeller;

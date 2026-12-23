@@ -69,9 +69,35 @@ public sealed class ReceiptLinesTests
         var back = JsonSerializer.Deserialize<ReceiptItem>(line, ConnectorWireJson.Options);
 
         Assert.NotNull(back);
-        Assert.Equal(600, back.Total.Value);
+        Assert.Equal(600, back.Total?.Value);
         Assert.Equal("p-1", back.ProductId);
         Assert.Null(back.QuantityUnit);
+        Assert.False(back.TotalIsDerived);
+    }
+
+    // a line kept for its name alone: the price is absent on the wire, never a zero a consumer would add up
+    [Fact]
+    public void A_line_without_a_price_goes_out_without_a_total_and_reads_back_so()
+    {
+        var line = Make.Item("Bezorging", 0) with { Total = null };
+
+        var json = JsonSerializer.Serialize(line, ConnectorWireJson.Options);
+        var back = JsonSerializer.Deserialize<ReceiptItem>(json, ConnectorWireJson.Options);
+
+        Assert.DoesNotContain("\"total\"", json, StringComparison.Ordinal);
+        Assert.Null(back?.Total);
+        Assert.Equal(line, back);
+    }
+
+    [Fact]
+    public void A_worked_out_line_total_says_so_on_the_wire()
+    {
+        var line = Make.Item("Kaas", 1_200) with { TotalIsDerived = true };
+
+        var json = JsonSerializer.Serialize(line, ConnectorWireJson.Options);
+
+        Assert.Contains("\"total_is_derived\":true", json, StringComparison.Ordinal);
+        Assert.True(JsonSerializer.Deserialize<ReceiptItem>(json, ConnectorWireJson.Options)?.TotalIsDerived);
     }
 
     [Fact]

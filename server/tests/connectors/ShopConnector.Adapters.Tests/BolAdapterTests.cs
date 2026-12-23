@@ -738,7 +738,7 @@ public sealed class BolAdapterTests
         var receipt = Assert.Single(result.Receipts);
         Assert.Single(receipt.Items);
         Assert.True(receipt.TotalIsDerived);
-        Assert.NotEqual(0, receipt.Total.Value);
+        Assert.NotEqual(0, receipt.Total?.Value);
         Assert.False(result.Complete);
         Assert.Contains(ctx.Notes, n => n.Contains("1 order(s)", StringComparison.Ordinal));
         Assert.Contains(ctx.Notes, n => n.Contains("1 receipt(s)", StringComparison.Ordinal));
@@ -1112,10 +1112,10 @@ public sealed class BolAdapterTests
 
         Assert.NotEmpty(result.Receipts);
         Assert.All(result.Receipts, r => Assert.True(r.TotalIsDerived));
-        Assert.All(result.Receipts, r => Assert.False(r.Reconciled));
+        Assert.All(result.Receipts, r => Assert.Null(r.Reconciled));
 
         var order = result.Receipts.Single(r => r.ExternalId == "A000TEST002");
-        Assert.Equal(4248 + 1199, order.Total.Value);
+        Assert.Equal(4248 + 1199, order.Total?.Value);
     }
 
     [Fact]

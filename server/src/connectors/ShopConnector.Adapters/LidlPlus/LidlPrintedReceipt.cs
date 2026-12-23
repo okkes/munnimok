@@ -108,7 +108,7 @@ internal static partial class LidlPrintedReceipt
 
         var last = items[^1];
         if (Decimal(printed.Groups["weight"].Value) != last.Quantity) return;
-        if (!WeighedLine.QuantityIsTheMeasure(last.Quantity, last.UnitPrice, last.Total)) return;
+        if (last.Total is not { } printedTotal || !WeighedLine.QuantityIsTheMeasure(last.Quantity, last.UnitPrice, printedTotal)) return;
 
         items[^1] = last with { QuantityUnit = QuantityUnits.Kilogram };
     }

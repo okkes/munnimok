@@ -118,7 +118,7 @@ public sealed class MediaMarktOrdersTests
     {
         var order = Order(id);
 
-        var sum = order.Items.Sum(item => item.Total.Value + (item.Discount?.Amount.Value ?? 0));
+        var sum = order.Items.Sum(item => item.Total?.Value + (item.Discount?.Amount.Value ?? 0));
 
         Assert.Equal(expected, sum);
         Assert.Equal(expected, order.Total.Value);
@@ -135,7 +135,7 @@ public sealed class MediaMarktOrdersTests
         Assert.Equal(new Money(499, "EUR"), fee.Total);
         Assert.Equal("receipt.line.shipping", fee.Name);
         Assert.Equal(new Money(5_199, "EUR"), order.Total);
-        Assert.Equal(order.Total.Value, order.Items.Sum(item => item.Total.Value + (item.Discount?.Amount.Value ?? 0)));
+        Assert.Equal(order.Total.Value, order.Items.Sum(item => item.Total?.Value + (item.Discount?.Amount.Value ?? 0)));
     }
 
     [Fact]

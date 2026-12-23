@@ -48,7 +48,7 @@ public sealed class JumboParsingTests
         var milk = JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90211").Items[0];
 
         Assert.Null(milk.UnitPrice);
-        Assert.Equal(258, milk.Total.Value);
+        Assert.Equal(258, milk.Total?.Value);
     }
 
     // a decimal comma would make the same text 1250 euros
@@ -209,12 +209,12 @@ public sealed class JumboParsingTests
         Assert.Contains(detail.Items, i => i.Name == "SMALL_ORDER_FEE");
 
         var milk = Assert.Single(detail.Items, i => i.Name == "Jumbo Halfvolle Melk 1L");
-        Assert.Equal(258, milk.Total.Value);
+        Assert.Equal(258, milk.Total?.Value);
         Assert.Equal(2m, milk.Quantity);
         Assert.Equal(129, milk.UnitPrice?.Value);
 
         var deposit = Assert.Single(detail.Items, i => i.Name == "Statiegeld fles");
-        Assert.Equal(30, deposit.Total.Value);          // 2 x 0.15
+        Assert.Equal(30, deposit.Total?.Value);          // 2 x 0.15
 
         Assert.Equal("ideal", detail.Payment.Method);
 
@@ -289,7 +289,7 @@ public sealed class JumboParsingTests
         Assert.Equal("Jumbo Kipfilet 500g", discounted.Name);
 
         // 7.99 before, 6.99 after.
-        Assert.Equal(799, discounted.Total.Value);
+        Assert.Equal(799, discounted.Total?.Value);
         Assert.Equal(-100, discounted.Discount!.Amount.Value);
         Assert.Equal("2e halve prijs", discounted.Discount.Label);
 
@@ -329,7 +329,7 @@ public sealed class JumboParsingTests
         var milk = JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90211").Items[0];
 
         Assert.Null(milk.ProductId);
-        Assert.Equal(258, milk.Total.Value);
+        Assert.Equal(258, milk.Total?.Value);
     }
 
     [Fact]
@@ -377,8 +377,8 @@ public sealed class JumboParsingTests
             summary.PurchasedAt, summary.Total, detail.Payment, detail.Items);
 
         // 32.13 in lines less a 1.00 promotion is the stated 31.13; total from the list, lines from the detail, so a real pair
-        Assert.Equal(3213, detail.Items.Sum(i => i.Total.Value));
-        Assert.Equal(3113, receipt.Total.Value);
+        Assert.Equal(3213, detail.Items.Sum(i => i.Total?.Value));
+        Assert.Equal(3113, receipt.Total?.Value);
         Assert.True(receipt.Reconciled);
     }
 

@@ -156,6 +156,37 @@ public sealed class ContentHashTests
             "sha256:305bba739afaad144cbd884b4c06d1a5ed2882fffc6b87ff9a9d5d075a7d26a0", ContentHash.Of(receipt));
     }
 
+    // a figure that becomes known, or turns from worked out to stated, is new content from the shop
+    [Theory]
+    [InlineData("total-missing")]
+    [InlineData("total-worked-out")]
+    [InlineData("line-missing")]
+    [InlineData("line-worked-out")]
+    public void A_receipt_hash_moves_when_a_figure_is_stated_worked_out_or_missing(string change)
+    {
+        var stated = Make.Rcp(1_000, Make.Item("Kaas", 600), Make.Item("Melk", 400));
+
+        var changed = change switch
+        {
+            "total-missing" => stated with { Total = null, Currency = "EUR" },
+            "total-worked-out" => stated with { TotalIsDerived = true },
+            "line-missing" => Make.Rcp(1_000, Make.Item("Kaas", 600), Make.Item("Melk", 400) with { Total = null }),
+            _ => Make.Rcp(1_000, Make.Item("Kaas", 600), Make.Item("Melk", 400) with { TotalIsDerived = true }),
+        };
+
+        Assert.NotEqual(ContentHash.Of(stated), ContentHash.Of(changed));
+    }
+
+    // a missing price is not a price of nothing: the two must never pass for each other
+    [Fact]
+    public void A_line_without_a_price_does_not_hash_as_a_line_of_zero()
+    {
+        var zero = Make.Rcp(600, Make.Item("Kaas", 600), Make.Item("Tas", 0));
+        var missing = Make.Rcp(600, Make.Item("Kaas", 600), Make.Item("Tas", 0) with { Total = null });
+
+        Assert.NotEqual(ContentHash.Of(zero), ContentHash.Of(missing));
+    }
+
     // the api writes a re-fetched receipt again only under a new hash: a line that learned its product must move it
     [Theory]
     [InlineData("product")]

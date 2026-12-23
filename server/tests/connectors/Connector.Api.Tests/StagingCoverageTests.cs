@@ -107,6 +107,42 @@ public sealed class StagingCoverageTests
         Assert.Contains($"\"amount\":{amount}", staged.PayloadJson, StringComparison.Ordinal);
     }
 
+    // a receipt whose figures are partly missing is staged as it came, with no verdict nobody could have reached
+    [Fact]
+    public void A_receipt_without_a_total_is_staged_with_its_currency_and_no_verdict()
+    {
+        const string wire =
+            """{"receipts":[{"id":"x","external_id":"r-1","merchant":{"id":"m","name":"Winkel"},"purchased_at":"2026-07-19T17:42:00+02:00","currency":"EUR","reconciled":true,"items":[{"name":"Kaas"},{"name":"Melk","total":{"value":238,"currency":"EUR"}}]}]}""";
+        var result = JsonSerializer.Deserialize<JobResultRequest>(wire, ConnectorJson.Options)!;
+
+        var staged = Assert.Single(ResultService.Enumerate(result, Session));
+        using var payload = JsonDocument.Parse(staged.PayloadJson);
+        var receipt = payload.RootElement;
+
+        Assert.False(receipt.TryGetProperty("total", out _));
+        Assert.False(receipt.TryGetProperty("reconciled", out _));
+        Assert.Equal("EUR", receipt.GetProperty("currency").GetString());
+        Assert.False(receipt.GetProperty("items")[0].TryGetProperty("total", out _));
+    }
+
+    [Fact]
+    public void A_receipt_s_stated_currency_is_staged_as_its_total_s()
+    {
+        var receipt = new Receipt
+        {
+            Id = "x", ExternalId = "rcp-1",
+            Merchant = new Merchant { Id = "m", Name = "Fixture" },
+            PurchasedAt = new DateTimeOffset(2026, 8, 10, 12, 0, 0, TimeSpan.Zero),
+            Total = Money.Eur(100),
+            Currency = "USD",
+        };
+
+        var staged = Assert.Single(ResultService.Enumerate(new JobResultRequest { Receipts = [receipt] }, Session));
+
+        Assert.Contains("\"currency\":\"EUR\"", staged.PayloadJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("USD", staged.PayloadJson, StringComparison.Ordinal);
+    }
+
     private static StudentDebt Debt() => new()
     {
         Id = "x",

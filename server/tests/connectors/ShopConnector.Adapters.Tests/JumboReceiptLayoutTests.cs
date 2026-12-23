@@ -56,7 +56,7 @@ public sealed class JumboReceiptLayoutTests
         Assert.Equal(PrintedItemNames, contents.Items.Select(i => i.Name));
 
         // Dutch comma decimals are major units (euros) by construction
-        Assert.Equal(PrintedItemTotals, contents.Items.Select(i => i.Total.Value));
+        Assert.Equal(PrintedItemTotals, contents.Items.Select(i => i.Total?.Value ?? 0));
     }
 
     // the printed deposit is charged and counts, but it is handed back and is no product
@@ -80,7 +80,7 @@ public sealed class JumboReceiptLayoutTests
         Assert.Equal(2m, milk.Quantity);
         Assert.Equal(94, milk.UnitPrice?.Value);
 
-        Assert.Equal(188, milk.Total.Value);
+        Assert.Equal(188, milk.Total?.Value);
     }
 
     // the layout prints a promoted line at its discounted price, never the promotion's value.
@@ -94,7 +94,7 @@ public sealed class JumboReceiptLayoutTests
         Assert.All(contents.Items, i => Assert.Null(i.Discount));
 
         var chicken = Assert.Single(contents.Items, i => i.Name == "KIPFILET");
-        Assert.Equal(699, chicken.Total.Value);
+        Assert.Equal(699, chicken.Total?.Value);
     }
 
     [Fact]
@@ -102,7 +102,7 @@ public sealed class JumboReceiptLayoutTests
     {
         var contents = Parser.Parse(Layout("jumbo/digital-receipt.json"), Options, "EUR");
 
-        Assert.Equal(contents.Total?.Value, contents.Items.Sum(i => i.Total.Value));
+        Assert.Equal(contents.Total?.Value, contents.Items.Sum(i => i.Total?.Value));
     }
 
     [Fact]
@@ -153,8 +153,8 @@ public sealed class JumboReceiptLayoutTests
 
         var item = Assert.Single(contents.Items);
         Assert.Equal("COCA COLA 1,5L", item.Name);
-        Assert.Equal(219, item.Total.Value);
-        Assert.Equal(contents.Total?.Value, contents.Items.Sum(i => i.Total.Value));
+        Assert.Equal(219, item.Total?.Value);
+        Assert.Equal(contents.Total?.Value, contents.Items.Sum(i => i.Total?.Value));
     }
 
     // a till prints a credit with the sign on the right, and a big shop without a thousands separator; both are money
@@ -170,9 +170,9 @@ public sealed class JumboReceiptLayoutTests
             Options,
             "EUR");
 
-        Assert.Equal(new[] { 123456L, -25L }, contents.Items.Select(i => i.Total.Value));
+        Assert.Equal(new long?[] { 123456L, -25L }, contents.Items.Select(i => i.Total?.Value));
         Assert.Equal(123431, contents.Total?.Value);
-        Assert.Equal(contents.Total?.Value, contents.Items.Sum(i => i.Total.Value));
+        Assert.Equal(contents.Total?.Value, contents.Items.Sum(i => i.Total?.Value));
     }
 
     private static string Build(params string[][] lines)

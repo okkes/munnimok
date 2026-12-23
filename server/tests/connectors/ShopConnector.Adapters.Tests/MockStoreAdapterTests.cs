@@ -87,7 +87,7 @@ public sealed class MockStoreAdapterTests
 
         var newest = result.Receipts[0];
         Assert.Equal("mock-2026-07-19-0001", newest.ExternalId);
-        Assert.Equal(1085, newest.Total.Value);
+        Assert.Equal(1085, newest.Total?.Value);
         Assert.Equal(TimeSpan.FromHours(2), newest.PurchasedAt.Offset);
         Assert.Equal("card", newest.Payment?.Method);
         Assert.Equal("1234", newest.Payment?.CardLast4);
@@ -118,7 +118,7 @@ public sealed class MockStoreAdapterTests
 
         // the quantity is the weight itself: 1.2 kg at 1,99 a kilo is the 2,39 charged
         Assert.Equal(1.2m, weighed.Quantity);
-        Assert.Equal(weighed.Total.Value, decimal.Round(weighed.Quantity!.Value * weighed.UnitPrice!.Value.Value));
+        Assert.Equal((decimal?)weighed.Total?.Value, decimal.Round(weighed.Quantity!.Value * weighed.UnitPrice!.Value.Value));
     }
 
     [Fact]
@@ -131,10 +131,10 @@ public sealed class MockStoreAdapterTests
 
         // 329 in line items against a stated total of 500: dropping it hides a real purchase,
         // trusting it hands over a total known to disagree
-        var suspect = Assert.Single(result.Receipts, r => !r.Reconciled);
+        var suspect = Assert.Single(result.Receipts, r => r.Reconciled == false);
         Assert.Equal("mock-2026-06-28-0003", suspect.ExternalId);
-        Assert.Equal(500, suspect.Total.Value);
-        Assert.Equal(329, suspect.Items.Sum(i => i.Total.Value));
+        Assert.Equal(500, suspect.Total?.Value);
+        Assert.Equal(329, suspect.Items.Sum(i => i.Total?.Value));
 
         Assert.All(result.Receipts.Where(r => r.ExternalId != suspect.ExternalId), r => Assert.True(r.Reconciled));
     }

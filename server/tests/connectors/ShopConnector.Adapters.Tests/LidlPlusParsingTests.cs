@@ -77,7 +77,7 @@ public sealed class LidlPlusParsingTests
         var item = Assert.Single(LidlPlusTicketParser.ParseItems(document.RootElement, Options));
 
         Assert.Null(item.UnitPrice);
-        Assert.Equal(249, item.Total.Value);
+        Assert.Equal(249, item.Total?.Value);
     }
 
     [Fact]
@@ -109,7 +109,7 @@ public sealed class LidlPlusParsingTests
         Assert.Equal(3, items.Count);
         Assert.Equal(["Bruin brood", "Halfvolle melk", "Bananen"], items.Select(i => i.Name));
 
-        Assert.Equal(129, items[0].Total.Value);
+        Assert.Equal(129, items[0].Total?.Value);
         Assert.Equal(1m, items[0].Quantity);
         Assert.Equal(129, items[0].UnitPrice?.Value);
         Assert.Null(items[0].Discount);
@@ -123,9 +123,9 @@ public sealed class LidlPlusParsingTests
 
         Assert.Equal(0.850m, bananas.Quantity);
         Assert.Equal(179, bananas.UnitPrice?.Value);
-        Assert.Equal(152, bananas.Total.Value);
+        Assert.Equal(152, bananas.Total?.Value);
 
-        Assert.Equal(152, bananas.Total.Value);
+        Assert.Equal(152, bananas.Total?.Value);
     }
 
     // constructed: seen receipts happen not to distinguish read from computed totals
@@ -141,11 +141,11 @@ public sealed class LidlPlusParsingTests
 
         var item = Assert.Single(LidlPrintedReceipt.Items(printed, Options, "EUR"));
 
-        Assert.Equal(149, item.Total.Value);
+        Assert.Equal(149, item.Total?.Value);
         Assert.Equal(0.500m, item.Quantity);
         Assert.Equal(300, item.UnitPrice?.Value);
 
-        Assert.NotEqual(150, item.Total.Value);
+        Assert.NotEqual(150, item.Total?.Value);
     }
 
     // the weighed article's two printed rows are two line ids (purchase_list_line_5 and _6) sharing one article id:
@@ -184,7 +184,7 @@ public sealed class LidlPlusParsingTests
 
         var item = Assert.Single(LidlPrintedReceipt.Items(printed, Options, "EUR"));
 
-        Assert.Equal(140, item.Total.Value);
+        Assert.Equal(140, item.Total?.Value);
         Assert.Equal("0009999", item.ProductId);
         Assert.Null(item.QuantityUnit);
     }
@@ -203,7 +203,7 @@ public sealed class LidlPlusParsingTests
         Assert.Equal("In prijs verlaagd", discount.Label);
 
         // the line total stays as printed; the discount carries the difference
-        Assert.Equal(115, milk.Total.Value);
+        Assert.Equal(115, milk.Total?.Value);
 
         Assert.All(Items().Where(i => i.Name != "Halfvolle melk"), i => Assert.Null(i.Discount));
     }
@@ -232,7 +232,7 @@ public sealed class LidlPlusParsingTests
         var total = detail.RootElement.GetProperty("totalAmount").GetDecimal();
 
         // 1,29 + 1,15 - 0,20 + 1,52 = 3,76.
-        var sum = items.Sum(i => i.Total.Value + (i.Discount?.Amount.Value ?? 0));
+        var sum = items.Sum(i => (i.Total?.Value ?? 0) + (i.Discount?.Amount.Value ?? 0));
         Assert.Equal(376, sum);
         Assert.Equal((long)(total * 100), sum);
 
@@ -350,7 +350,7 @@ public sealed class LidlPlusParsingTests
 
         var milk = Assert.Single(LidlPrintedReceipt.Items(printed, Options, "EUR"));
 
-        Assert.Equal(115, milk.Total.Value);
+        Assert.Equal(115, milk.Total?.Value);
         Assert.Equal(-60, milk.Discount?.Amount.Value);
         // the first label names the discount, as on a ticket read from the JSON
         Assert.Equal("In prijs verlaagd", milk.Discount?.Label);

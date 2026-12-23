@@ -193,8 +193,8 @@ public sealed class AlbertHeijnAdapterTests
         // the confirmed operations select no store: null, not a guess
         Assert.Null(receipt.Merchant.StoreName);
 
-        Assert.Equal(636, receipt.Total.Value);
-        Assert.Equal("EUR", receipt.Total.Currency);
+        Assert.Equal(636, receipt.Total?.Value);
+        Assert.Equal("EUR", receipt.Total?.Currency);
         Assert.Equal(TimeSpan.FromHours(2), receipt.PurchasedAt.Offset);
 
         // three products and the bonus, which AH states in its own array with nothing linking it to a product

@@ -318,7 +318,7 @@ public sealed class AmazonAdapterTests
 
         var receipt = Assert.Single(result.Receipts);
 
-        Assert.Equal(2_598, receipt.Total.Value);
+        Assert.Equal(2_598, receipt.Total?.Value);
 
         Assert.Empty(receipt.Items);
 
@@ -433,7 +433,7 @@ public sealed class AmazonAdapterTests
         Assert.Equal(1_299, item.UnitPrice?.Value);
 
         Assert.Equal(2m, item.Quantity);
-        Assert.Equal(2_598, item.Total.Value);
+        Assert.Equal(2_598, item.Total?.Value);
 
         Assert.Equal("card", invoice.Payment.Method);
         Assert.Equal("4242", invoice.Payment.CardLast4);
@@ -539,7 +539,7 @@ public sealed class AmazonAdapterTests
         var postage = Assert.Single(invoice.Items, item => item.Kind == ReceiptLineKind.Fee);
         Assert.Equal(new Money(399, "EUR"), postage.Total);
         Assert.Equal(new Money(2_997, "EUR"), invoice.StatedTotal);
-        Assert.Equal(2_997, invoice.Items.Sum(item => item.Total.Value + (item.Discount?.Amount.Value ?? 0)));
+        Assert.Equal(2_997, invoice.Items.Sum(item => item.Total?.Value + (item.Discount?.Amount.Value ?? 0)));
     }
 
     /// "Totaal" is what the order came to, "Eindtotaal" what was charged: they diverge when a gift card pays part
@@ -604,22 +604,22 @@ public sealed class AmazonAdapterTests
         var first = result.Receipts[0];
         Assert.Equal(OrderOne, first.ExternalId);
         Assert.Equal(new DateTimeOffset(2026, 6, 21, 0, 0, 0, TimeSpan.FromHours(2)), first.PurchasedAt);
-        Assert.Equal(2_598, first.Total.Value);
-        Assert.Equal("EUR", first.Total.Currency);
+        Assert.Equal(2_598, first.Total?.Value);
+        Assert.Equal("EUR", first.Total?.Currency);
         Assert.Equal("amazon-nl", first.Merchant.Id);
         Assert.Equal("card", first.Payment?.Method);
         Assert.Equal("4242", first.Payment?.CardLast4);
 
         var only = Assert.Single(first.Items);
         Assert.Equal(2m, only.Quantity);
-        Assert.Equal(2_598, only.Total.Value);
+        Assert.Equal(2_598, only.Total?.Value);
 
         // every fixture pairs a card with the invoice of that order, so reconciliation is a real check
         Assert.True(first.Reconciled, "the invoice lines must sum to the total the list card stated");
         Assert.All(result.Receipts, receipt => Assert.True(receipt.Reconciled));
 
         Assert.Equal(2, result.Receipts[1].Items.Count);
-        Assert.Equal(4_498, result.Receipts[1].Total.Value);
+        Assert.Equal(4_498, result.Receipts[1].Total?.Value);
 
         DateOnly[] days = [new(2026, 6, 21), new(2026, 6, 2), new(2026, 3, 6)];
         Assert.Equal(days, result.Receipts.Select(r => DateOnly.FromDateTime(r.PurchasedAt.Date)));
@@ -670,8 +670,8 @@ public sealed class AmazonAdapterTests
             result.Receipts, r => string.Equals(r.ExternalId, OrderTwo, StringComparison.Ordinal));
 
         Assert.False(shortened.Reconciled);
-        Assert.Equal(4_498, shortened.Total.Value);                         // the list card's figure is kept
-        Assert.NotEqual(4_498, shortened.Items.Sum(item => item.Total.Value));
+        Assert.Equal(4_498, shortened.Total?.Value);                         // the list card's figure is kept
+        Assert.NotEqual(4_498, shortened.Items.Sum(item => item.Total?.Value));
 
         // still emitted: dropping hides a purchase, trusting it hands over a total that disagrees with its lines
         Assert.Equal(3, result.Receipts.Count);

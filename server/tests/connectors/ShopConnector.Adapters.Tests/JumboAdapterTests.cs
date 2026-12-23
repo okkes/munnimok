@@ -58,8 +58,8 @@ public sealed class JumboAdapterTests
         Assert.Equal(3, result.Receipts.Count);
         Assert.Equal(NewestFirstIds, result.Receipts.Select(r => r.ExternalId));
 
-        Assert.Equal(NewestFirstTotals, result.Receipts.Select(r => r.Total.Value));
-        Assert.All(result.Receipts, r => Assert.Equal("EUR", r.Total.Currency));
+        Assert.Equal(NewestFirstTotals, result.Receipts.Select(r => r.Total?.Value ?? 0));
+        Assert.All(result.Receipts, r => Assert.Equal("EUR", r.Total?.Currency));
         Assert.All(result.Receipts, r => Assert.True(r.Reconciled));
         Assert.All(result.Receipts, r => Assert.Equal(TimeSpan.FromHours(2), r.PurchasedAt.Offset));
 
@@ -278,12 +278,12 @@ public sealed class JumboAdapterTests
 
         Assert.DoesNotContain(graphql.Calls, c => c.OperationName == "OrderPagesOrder");
 
-        Assert.Equal(3113, result.Receipts.First(r => r.ExternalId == "order-90211").Total.Value);
+        Assert.Equal(3113, result.Receipts.First(r => r.ExternalId == "order-90211").Total?.Value);
 
         // a till receipt's list entry has no total, so its detail is fetched whether or not items were asked for
         Assert.Single(graphql.Calls, c => c.OperationName == "GetDigitalReceipt");
         Assert.Equal(1106, result.Receipts.First(r => r.ExternalId.StartsWith("receipt-", StringComparison.Ordinal))
-            .Total.Value);
+            .Total?.Value);
     }
 
     // a total without items is still a purchase: emitted and flagged, never claiming to reconcile
@@ -299,7 +299,7 @@ public sealed class JumboAdapterTests
 
         var till = Assert.Single(result.Receipts, r => r.ExternalId == "receipt-TX-2026-07-19-778812");
 
-        Assert.Equal(1106, till.Total.Value);
+        Assert.Equal(1106, till.Total?.Value);
         Assert.Empty(till.Items);
         Assert.False(till.Reconciled);
 

@@ -160,8 +160,8 @@ public sealed class BolGraphQlShapeTests
 
         Assert.Equal(2, twoOf.Quantity);
         Assert.Equal(new Money(2124, "EUR"), twoOf.UnitPrice);
-        Assert.Equal(4248, twoOf.Total.Value);
-        Assert.Equal("EUR", twoOf.Total.Currency);
+        Assert.Equal(4248, twoOf.Total?.Value);
+        Assert.Equal("EUR", twoOf.Total?.Currency);
     }
 
     // an item's id is the order_item_id its own url carries, a line's; offerInformation names no product, so none is stated
@@ -183,7 +183,7 @@ public sealed class BolGraphQlShapeTests
         var order = Parse().Single(o => o.Id == "A000TEST002");
 
         Assert.Equal(4248 + 1199, order.Total.Value);
-        Assert.Equal(order.Items.Sum(i => i.Total.Value), order.Total.Value);
+        Assert.Equal(order.Items.Sum(i => i.Total?.Value), order.Total.Value);
     }
 
     [Fact]
@@ -197,7 +197,7 @@ public sealed class BolGraphQlShapeTests
         var item = Assert.Single(order.Items);
         Assert.Equal("Wall mounts", item.Name);
         Assert.Equal(1, item.Quantity);
-        Assert.Equal(3175, item.Total.Value);
+        Assert.Equal(3175, item.Total?.Value);
     }
 
     // GraphQL sends a number today; should it send text, it is an API's text, and a decimal comma would make it 1250 euros
@@ -206,11 +206,11 @@ public sealed class BolGraphQlShapeTests
     {
         var body = Fixture().Replace("\"amount\": 31.75", "\"amount\": \"1.250\"", StringComparison.Ordinal);
 
-        Assert.Equal(125, Shape.Parse(body, Options, Zone).Single(o => o.Id == "A000TEST001").Items[0].Total.Value);
+        Assert.Equal(125, Shape.Parse(body, Options, Zone).Single(o => o.Id == "A000TEST001").Items[0].Total?.Value);
         Assert.Equal(
             125_000,
             Shape.Parse(body, Options with { GraphQlAmountFormat = MoneyFormat.DecimalComma }, Zone)
-                .Single(o => o.Id == "A000TEST001").Items[0].Total.Value);
+                .Single(o => o.Id == "A000TEST001").Items[0].Total?.Value);
     }
 
     // the seller is stated per line, so one order can carry several
@@ -400,8 +400,8 @@ public sealed class BolGraphQlShapeTests
             ],
         };
 
-        // the lines agree because they are where the total came from: still not reconciled, nothing independent was checked
-        Assert.False(receipt.WithReconciliation().Reconciled);
+        // the lines agree because they are where the total came from: no verdict, nothing independent was checked
+        Assert.Null(receipt.WithReconciliation().Reconciled);
     }
 
     // TryGetProperty THROWS on a JSON null: one unpriced line raised InvalidOperationException (retriable, blamed on us)
@@ -423,6 +423,6 @@ public sealed class BolGraphQlShapeTests
         var orders = Shape.Parse(payload.ToJsonString(), Options, Zone);
 
         Assert.NotEmpty(orders);
-        Assert.DoesNotContain(orders.SelectMany(o => o.Items), line => line.Total.Value == 0);
+        Assert.DoesNotContain(orders.SelectMany(o => o.Items), line => line.Total?.Value == 0);
     }
 }

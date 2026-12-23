@@ -33,8 +33,8 @@ public static class ContentHash
             receipt.ExternalId,
             receipt.Merchant.Id,
             receipt.PurchasedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
-            receipt.Total.Value.ToString(CultureInfo.InvariantCulture),
-            receipt.Total.Currency,
+            receipt.Total?.Value.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+            receipt.Total?.Currency ?? receipt.Currency ?? string.Empty,
             receipt.Items.Count.ToString(CultureInfo.InvariantCulture),
         };
 
@@ -42,7 +42,7 @@ public static class ContentHash
         foreach (var item in receipt.Items)
         {
             parts.Add(item.Name);
-            parts.Add(item.Total.Value.ToString(CultureInfo.InvariantCulture));
+            parts.Add(item.Total?.Value.ToString(CultureInfo.InvariantCulture) ?? string.Empty);
             parts.Add((item.Quantity ?? 0m).ToString(CultureInfo.InvariantCulture));
         }
 
@@ -70,8 +70,24 @@ public static class ContentHash
             }
         }
 
+        // what each figure is, only when one is not stated: a receipt of stated figures keeps its old hash, and a figure that
+        // becomes known or turns from worked out to stated moves it. The leading word keeps this tail apart from the others
+        if (receipt.Total is null || receipt.TotalIsDerived || receipt.Items.Any(item => item.Total is null || item.TotalIsDerived))
+        {
+            parts.Add("figures");
+            parts.Add(FigureState(receipt.Total, receipt.TotalIsDerived));
+            parts.AddRange(receipt.Items.Select(item => FigureState(item.Total, item.TotalIsDerived)));
+        }
+
         return Compute([.. parts]);
     }
+
+    private static string FigureState(Money? figure, bool derived) => (figure, derived) switch
+    {
+        (null, _) => "none",
+        (_, true) => "derived",
+        _ => "stated",
+    };
 
     // status participates, unlike a receipt's reconciliation verdict: running -> ended is the registry saying something new
     public static string Of(CreditRegistration credit)

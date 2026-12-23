@@ -133,23 +133,23 @@ public sealed class AlbertHeijnParsingTests
         Assert.Equal(4, items.Count);
 
         Assert.Equal("AH Melk halfvol 1L", items[0].Name);
-        Assert.Equal(238, items[0].Total.Value);
+        Assert.Equal(238, items[0].Total?.Value);
         Assert.Equal(2m, items[0].Quantity);
         Assert.Equal(119, items[0].UnitPrice?.Value);
 
         Assert.Equal("AH Volkorenbrood heel", items[1].Name);
-        Assert.Equal(189, items[1].Total.Value);
+        Assert.Equal(189, items[1].Total?.Value);
 
         // by weight: the unit price is AH's own, never a total divided by a weight
         Assert.Equal("Bananen los", items[2].Name);
-        Assert.Equal(239, items[2].Total.Value);
+        Assert.Equal(239, items[2].Total?.Value);
         Assert.Equal(1.2m, items[2].Quantity);
         Assert.Equal(199, items[2].UnitPrice?.Value);
 
         // its own line: nothing in the payload says which product it belongs to
         var bonus = items[3];
         Assert.Equal("BONUS 2e halve prijs", bonus.Name);
-        Assert.Equal(-30, bonus.Total.Value);
+        Assert.Equal(-30, bonus.Total?.Value);
         Assert.Null(bonus.Discount);
         Assert.Equal(ReceiptLineKind.Discount, bonus.Kind);
         Assert.All(items.Take(3), item => Assert.Equal(ReceiptLineKind.Product, item.Kind));
@@ -184,7 +184,7 @@ public sealed class AlbertHeijnParsingTests
 
         Assert.Equal(4, items.Count);
         Assert.Null(items[0].UnitPrice);
-        Assert.Equal(238, items[0].Total.Value);
+        Assert.Equal(238, items[0].Total?.Value);
     }
 
     [Fact]
@@ -197,7 +197,7 @@ public sealed class AlbertHeijnParsingTests
 
         // the schema wants discounts negative so that summing a receipt is unconditional
         var items = AlbertHeijnReceiptParser.ParseItems(reparsed.RootElement, Options);
-        Assert.Equal(-30, items[3].Total.Value);
+        Assert.Equal(-30, items[3].Total?.Value);
     }
 
     [Fact]
@@ -268,7 +268,7 @@ public sealed class AlbertHeijnParsingTests
         var items = AlbertHeijnReceiptParser.ParseItems(detail.RootElement, Options);
 
         // the detail states no total of its own, which makes the two operations a real check
-        var sum = items.Sum(i => i.Total.Value + (i.Discount?.Amount.Value ?? 0));
+        var sum = items.Sum(i => i.Total?.Value + (i.Discount?.Amount.Value ?? 0));
         Assert.Equal(636, sum);
         Assert.Equal(636, summary.Total.Value);
 

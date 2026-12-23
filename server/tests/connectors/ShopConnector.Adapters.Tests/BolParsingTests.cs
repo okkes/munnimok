@@ -55,7 +55,7 @@ public sealed class BolParsingTests
         var body = FixtureCatalog.Read("bol/orders.json")
             .Replace("\"unitPrice\": \"17,99\"", "\"unitPrice\": \"17.99\"", StringComparison.Ordinal);
 
-        var cable = ParseJson(body, Json, raw: true).SelectMany(o => o.Items).Single(i => i.Total.Value == 1799);
+        var cable = ParseJson(body, Json, raw: true).SelectMany(o => o.Items).Single(i => i.Total?.Value == 1799);
         Assert.Null(cable.UnitPrice);
 
         var withoutTotal = body.Replace("\"totalPrice\": \"17,99\",", string.Empty, StringComparison.Ordinal);
@@ -149,18 +149,18 @@ public sealed class BolParsingTests
         Assert.Equal("Philips Hue White E27 - 2-pack", lamps.Name);
         Assert.Equal(2m, lamps.Quantity);
         Assert.Equal(1999, lamps.UnitPrice!.Value.Value);
-        Assert.Equal(3998, lamps.Total.Value);
+        Assert.Equal(3998, lamps.Total?.Value);
         Assert.Null(lamps.Discount);
 
         var cable = order.Items[1];
-        Assert.Equal(1799, cable.Total.Value);
+        Assert.Equal(1799, cable.Total?.Value);
 
         // negative, always: without discount lines items do not sum to the total and promo orders flag as suspect
         Assert.NotNull(cable.Discount);
         Assert.Equal(-300, cable.Discount.Amount.Value);
         Assert.Equal("2e halve prijs", cable.Discount.Label);
 
-        Assert.Equal(3998 + 1799 - 300, order.Total.Value);
+        Assert.Equal(3998 + 1799 - 300, order.Total?.Value);
     }
 
     [Fact]
@@ -171,8 +171,8 @@ public sealed class BolParsingTests
 
         // the total carries shipping the lines lack: dropping hides a purchase, trusting is wrong, so emit it marked
         Assert.False(order.Reconciled);
-        Assert.Equal(3294, order.Total.Value);
-        Assert.Equal(1295 + 1500, order.Items.Sum(i => i.Total.Value));
+        Assert.Equal(3294, order.Total?.Value);
+        Assert.Equal(1295 + 1500, order.Items.Sum(i => i.Total?.Value));
     }
 
     [Fact]

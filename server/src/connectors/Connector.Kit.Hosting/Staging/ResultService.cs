@@ -148,7 +148,7 @@ public sealed class ResultService(
         foreach (var receipt in result.Receipts)
         {
             // reconciliation applied here so the flag is a platform fact, not the adapter's opinion
-            var verified = receipt.WithReconciliation();
+            var verified = receipt.Agreed().WithReconciliation();
             var hash = ContentHash.Of(verified);
             var withIds = verified with
             {

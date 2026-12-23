@@ -173,6 +173,30 @@ A line without them is written exactly as before, and its receipt keeps the
 same `content_hash`; a line that gains one moves the hash, so a consumer that
 keys on it takes the line in again.
 
+Every money figure of a receipt (its `total`, a line's `total`) is one of
+three kinds, and a consumer must keep them apart:
+
+- **confirmed** — the party states it (the shop's own total, a printed line
+  price): the figure, with `total_is_derived` false or absent.
+- **estimated** — worked out, not stated: the receipt's `total` summed from
+  its lines where the shop states none, or a line's `total` as quantity times
+  unit price. The figure, with `total_is_derived: true` on the receipt or on
+  the line.
+- **missing** — not known: the source holds none, or it could not be read
+  without guessing. The field is absent; it is never sent as zero and never
+  guessed. A line whose price is missing is still sent, for its name.
+
+A receipt is sent whenever it proves a purchase (a merchant and a date), even
+with a missing total; it then states its `currency` where the source does.
+Where both `currency` and `total` are present they agree; the control plane
+stages a contradicting `currency` as the total's. `reconciled` is a verdict on
+a check: present only when the total is confirmed and every line has a price
+(`false`: the lines do not add up to the stated total). It is absent where no
+check could be made, and no `unattributed` line is made up there. An older
+agent that sends none of this keeps working: every figure it sends reads as
+confirmed. The kind of each figure takes part in the `content_hash`, so a
+figure that becomes known later moves it.
+
 ## Idempotency and streams
 
 A login repeated with the same `Idempotency-Key` for the same subject and

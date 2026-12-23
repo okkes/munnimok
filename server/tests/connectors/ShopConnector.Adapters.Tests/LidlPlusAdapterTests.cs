@@ -58,7 +58,7 @@ public sealed class LidlPlusAdapterTests
         Assert.Equal("lidl", receipt.Merchant.Id);
         // the branch NAME from the detail's store object, not its code: reading `store` as a string gave "NL0263"
         Assert.Equal("Testdorp", receipt.Merchant.StoreName);
-        Assert.Equal(376, receipt.Total.Value);
+        Assert.Equal(376, receipt.Total?.Value);
 
         // the detail's wall-clock date in the store's country zone; the list's date put every receipt two hours late
         Assert.Equal(TimeSpan.FromHours(2), receipt.PurchasedAt.Offset);
@@ -84,7 +84,7 @@ public sealed class LidlPlusAdapterTests
             ctx, Requests.Receipts(since: Requests.Day(2026, 7, 10)), CancellationToken.None);
 
         var receipt = Assert.Single(result.Receipts);
-        Assert.Equal(1427, receipt.Total.Value);
+        Assert.Equal(1427, receipt.Total?.Value);
         Assert.Equal(3, receipt.Items.Count);
         Assert.Equal("4321", receipt.Payment?.CardLast4);
         Assert.True(result.Complete);

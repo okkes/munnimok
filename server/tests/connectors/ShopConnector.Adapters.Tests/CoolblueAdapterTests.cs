@@ -601,8 +601,8 @@ public sealed class CoolblueAdapterTests
         Assert.Equal(
             new DateTimeOffset(2025, 12, 15, 0, 0, 0, TimeSpan.FromHours(1)), fridge.PurchasedAt);
 
-        Assert.Equal(46_300L, fridge.Total.Value);
-        Assert.Equal("EUR", fridge.Total.Currency);
+        Assert.Equal(46_300L, fridge.Total?.Value);
+        Assert.Equal("EUR", fridge.Total?.Currency);
 
         // no items, so no reconciliation claim: the page itemises 399 of 463 and does not say what the rest is
         Assert.Empty(fridge.Items);
@@ -808,7 +808,7 @@ public sealed class CoolblueAdapterTests
 
         var product = receipt.Items[0];
         Assert.Equal("Testmerk Koelkast RB100", product.Name);
-        Assert.Equal(39_900L, product.Total.Value);
+        Assert.Equal(39_900L, product.Total?.Value);
         Assert.Equal(ReceiptLineKind.Product, product.Kind);
 
         // quantity 1: this page writes "3x" when it sells three, so nothing before the name means one
@@ -824,13 +824,13 @@ public sealed class CoolblueAdapterTests
         // the remainder is derived and named by a copy KEY: the connector may not invent prose in anybody's language
         var remainder = receipt.Items[1];
         Assert.Equal(ReceiptLineKind.Unattributed, remainder.Kind);
-        Assert.Equal(6_400L, remainder.Total.Value);
+        Assert.Equal(6_400L, remainder.Total?.Value);
         Assert.Equal("receipt.line.unattributed", remainder.Name);
         Assert.Null(remainder.ProductId);
 
         // the remainder is an estimate: the lines Coolblue listed did not add up to what it charged
         Assert.False(receipt.Reconciled);
-        Assert.Equal(46_300L, receipt.Total.Value);
+        Assert.Equal(46_300L, receipt.Total?.Value);
 
         // the total stays Coolblue's own figure: what a bank transaction is matched against
         Assert.False(receipt.TotalIsDerived);
@@ -857,7 +857,7 @@ public sealed class CoolblueAdapterTests
         var item = Assert.Single(receipt.Items);
 
         Assert.Equal(ReceiptLineKind.Product, item.Kind);
-        Assert.Equal(46_300L, item.Total.Value);
+        Assert.Equal(46_300L, item.Total?.Value);
         Assert.True(receipt.Reconciled);
     }
 
@@ -887,8 +887,8 @@ public sealed class CoolblueAdapterTests
         var product = result.Receipts[0].Items[0];
 
         Assert.Equal(3m, product.Quantity);
-        Assert.Equal(40_497L, product.Total.Value);
-        Assert.NotEqual(121_491L, product.Total.Value);
+        Assert.Equal(40_497L, product.Total?.Value);
+        Assert.NotEqual(121_491L, product.Total?.Value);
 
         // unit price not invented even where the arithmetic would work
         Assert.Null(product.UnitPrice);
