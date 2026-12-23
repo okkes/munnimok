@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { LinesReply } from '@/application/receiptCategorise';
-import type { LineCat, ReceiptItem } from '@/db/types';
+import type { FigureSure, LineCat, ReceiptItem } from '@/db/types';
 import { NO_CATALOG, answeredLineCat } from '@/domain/receiptLineCats';
 import type { LineSaid } from '@/domain/receiptLineCats';
 import { useSession } from '@/app/session';
@@ -14,8 +14,12 @@ export interface ReadLine extends LineSaid {
   quantity: number;
   /** what the quantity measures; null = a count of pieces */
   unit?: NonNullable<ReceiptItem['unit']> | null;
-  unitCents: number;
-  totalCents: number;
+  unitCents?: number | null;
+  /** null or absent: the reader could not read the line's price */
+  totalCents?: number | null;
+  /** the price was worked out (quantity times unit price), not printed: either name an answer may carry */
+  sure?: FigureSure | null;
+  totalIsDerived?: boolean;
   kind: 'item' | 'discount' | 'deposit' | 'fee';
 }
 
@@ -23,7 +27,11 @@ export interface ReadReceipt {
   merchant: string | null;
   date: string | null;
   currency: string | null;
-  totalCents: number;
+  /** null or absent: no total could be read */
+  totalCents?: number | null;
+  /** the total was worked out (the lines' sum), not printed: either name an answer may carry */
+  totalSure?: FigureSure | null;
+  totalIsDerived?: boolean;
   lines: ReadLine[];
   reconciled: boolean;
   /** #726: hh:mm and the receipt's own number, when printed (absent from a server that does not read them yet) */
@@ -57,12 +65,29 @@ export async function readReceiptPhotos(images: readonly string[]): Promise<Rece
   return (await res.json()) as ReceiptReadReply;
 }
 
+// #797: an answer that carries no mark (a server that does not say yet) is read as stated
+const worked = (mark: FigureSure | null | undefined, derived: boolean | undefined): boolean => mark === 'est' || derived === true;
+
+const figure = (cents: number | null | undefined): number | null => (typeof cents === 'number' ? cents : null);
+
+/** the receipt's total as the reading found it: missing, worked out or stated; a 0 is no total found */
+export function readTotal(receipt: Pick<ReadReceipt, 'totalCents' | 'totalSure' | 'totalIsDerived'>): { totalCents: number | null; totalSure?: FigureSure } {
+  const cents = figure(receipt.totalCents);
+  if (cents === null || cents <= 0) return { totalCents: null };
+  return worked(receipt.totalSure, receipt.totalIsDerived) ? { totalCents: cents, totalSure: 'est' } : { totalCents: cents };
+}
+
+function priceOf(line: ReadLine): Pick<ReceiptItem, 'totalCents' | 'sure'> {
+  const cents = figure(line.totalCents);
+  return cents !== null && worked(line.sure, line.totalIsDerived) ? { totalCents: cents, sure: 'est' } : { totalCents: cents };
+}
+
 /** a plain product carries no kind, a single piece no quantity; a weight or a volume keeps its amount */
 const itemOf = (line: ReadLine): ReceiptItem => ({
   name: line.name,
-  ...(line.quantity === 1 && !line.unit ? {} : { qty: line.quantity, unitCents: line.unitCents }),
+  ...(line.quantity === 1 && !line.unit ? {} : { qty: line.quantity, ...(typeof line.unitCents === 'number' ? { unitCents: line.unitCents } : {}) }),
   ...(line.unit ? { unit: line.unit } : {}),
-  totalCents: line.totalCents,
+  ...priceOf(line),
   ...(line.kind === 'item' ? {} : { kind: line.kind }),
 });
 
@@ -149,8 +174,8 @@ export function setReceiptPhotoCleanup(mode: PhotoCleanup): void {
 }
 
 /** a reading the photo may go on by itself: every line counted, and they make the total the receipt prints */
-export const readingAddsUp = (read: { reconciled: boolean; totalCents: number; items: readonly unknown[] }): boolean =>
-  read.reconciled && read.totalCents > 0 && read.items.length > 0;
+export const readingAddsUp = (read: { reconciled: boolean; totalCents: number | null; totalSure?: FigureSure; items: readonly unknown[] }): boolean =>
+  read.reconciled && read.totalCents !== null && read.totalCents > 0 && read.totalSure !== 'est' && read.items.length > 0;
 
 // the photos just taken on this device; the read door that shows one of them starts by itself, once
 const fresh = new Set<string>();

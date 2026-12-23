@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { LOCALES, useLang } from '@/i18n';
-import type { LineCat, ReceiptItem } from '@/db/types';
+import type { FigureSure, LineCat, ReceiptItem } from '@/db/types';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
-import { itemsFromRead, readReceiptPhotos, receiptAiChoice, setReceiptAiChoice, takeFreshPhoto, useFreshPhoto } from './receiptAi';
+import { itemsFromRead, readReceiptPhotos, readTotal, receiptAiChoice, setReceiptAiChoice, takeFreshPhoto, useFreshPhoto } from './receiptAi';
 import type { ReadReceipt, ReceiptReadReply } from './receiptAi';
 
 export interface ReceiptReadOutcome {
@@ -12,7 +12,9 @@ export interface ReceiptReadOutcome {
   /** the reader's answer per line, written with the lines */
   lineCats: Record<string, LineCat>;
   reconciled: boolean;
-  totalCents: number;
+  /** null: the reading found no total */
+  totalCents: number | null;
+  totalSure?: FigureSure;
   currency?: string;
   /** the shop and the day as printed — a receipt kept without a transaction has no other source for them */
   merchant?: string;
@@ -53,7 +55,7 @@ export function ReceiptAiConsentSheet({
 const outcomeOf = (receipt: ReadReceipt): ReceiptReadOutcome => ({
   ...itemsFromRead(receipt, new Date().toISOString()),
   reconciled: receipt.reconciled,
-  totalCents: receipt.totalCents,
+  ...readTotal(receipt),
   ...(receipt.currency ? { currency: receipt.currency } : {}),
   ...(receipt.merchant ? { merchant: receipt.merchant } : {}),
   ...(receipt.date ? { date: receipt.date } : {}),

@@ -1252,7 +1252,8 @@ describe('Receipts (demo identity)', () => {
     const { DEMO_SCANS_FEED_ID } = await import('@/application/storeFeed');
     const scans = (await repo.store.bySpace('receipt', DEMO_SCANS_FEED_ID)).filter((r) => r.deleted === 0);
     expect(scans).toHaveLength(1);
-    expect(scans[0]).toMatchObject({ source: 'photo', totalCents: 0 });
+    // #797: its total is not known until it is typed or read — never a 0
+    expect(scans[0]).toMatchObject({ source: 'photo', totalCents: null });
     // one picture is written as a receipt always was
     expect(scans[0].moreImageIds).toBeUndefined();
     expect((await repo.store.get('receiptFile', scans[0].imageId ?? ''))?.dataUrl).toBe(FAKE_PHOTO);
@@ -2019,6 +2020,41 @@ describe('#797: a receipt’s figures as they are known', () => {
     expect(missing.textContent).toBe('—Not known');
     expect(screen.getByTestId('receipt-item-amount-2').textContent).toBe('≈ €4.50, Worked out, not stated');
     expect(screen.getByTestId('receipt-item-amount-0').textContent).toBe('€2.50');
+  });
+
+  it('a reading writes the total it found with its mark, leaves the total alone when it found none, and a typed total is stated', async () => {
+    const { useReceiptOps } = await import('@/application/receipts');
+    const { useData } = await import('@/app/data');
+    let ops: ReceiptOps | undefined;
+    let data: ReturnType<typeof useData> | undefined;
+    function Probe() {
+      ops = useReceiptOps();
+      data = useData();
+      return null;
+    }
+    renderWithData(<Probe />);
+    await waitFor(() => expect(ops && data).toBeTruthy());
+    const at = { id: 'r-photo', spaceId: 'demo_space' };
+    await data!.repo.upsert('receipt', 'demo_space', 'r-photo', { source: 'photo', date: '2026-07-03', totalCents: 1500 });
+    const read = { lineCats: {}, reconciled: false };
+    const stored = () => data!.store.get('receipt', 'r-photo');
+
+    await ops!.setRead(at, { ...read, items: [{ name: 'Made-up figs', totalCents: 1400, sure: 'est' }], totalCents: 1400, totalSure: 'est' });
+    expect(await stored()).toMatchObject({ totalCents: 1400, totalSure: 'est', items: [{ name: 'Made-up figs', totalCents: 1400, sure: 'est' }] });
+    // a check never made is no failed check: the field is cleared
+    expect([undefined, null]).toContain((await stored())?.reconciled);
+
+    await ops!.setRead(at, { ...read, items: [{ name: 'Made-up figs', totalCents: null }], totalCents: null });
+    expect(await stored()).toMatchObject({ totalCents: 1400, items: [{ name: 'Made-up figs', totalCents: null }] });
+
+    await ops!.setRead(at, { lineCats: {}, reconciled: true, items: [{ name: 'Made-up figs', totalCents: 1450 }], totalCents: 1450 });
+    expect(await stored()).toMatchObject({ totalCents: 1450, reconciled: true });
+    expect([undefined, null]).toContain((await stored())?.totalSure);
+
+    await data!.repo.upsert('receipt', 'demo_space', 'r-photo', { totalSure: 'est' });
+    await ops!.setOwnFacts(at, { totalCents: 1475 });
+    expect(await stored()).toMatchObject({ totalCents: 1475 });
+    expect([undefined, null]).toContain((await stored())?.totalSure);
   });
 
   it('in the list a total not known is a dash, and a search by an amount’s digits leaves it out', async () => {

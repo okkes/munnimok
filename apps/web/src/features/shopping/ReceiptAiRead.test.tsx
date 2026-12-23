@@ -107,6 +107,39 @@ describe('reading a receipt photo', () => {
     });
   });
 
+  it('#797: a figure the reader could not read stays unknown, one it worked out keeps its mark; neither is a reading that adds up', async () => {
+    receiptAi.setReceiptAiChoice('yes');
+    const read = vi.spyOn(receiptAi, 'readReceiptPhotos');
+    const onRead = vi.fn(async () => undefined);
+    renderWithData(<ReceiptAiRead images={[PHOTO]} hasItems={false} onRead={onRead} />);
+    const lines = [
+      { name: 'Made-up plums', quantity: 1, unitCents: 0, totalCents: null, kind: 'item' as const, result: 'none' as const, key: null },
+      { name: 'Made-up pears', quantity: 2, unitCents: 150, totalCents: 300, totalIsDerived: true, kind: 'item' as const, result: 'none' as const, key: null },
+    ];
+    read.mockResolvedValueOnce(reply({ receipt: receipt({ totalCents: 300, totalIsDerived: true, reconciled: false, lines }) }));
+    fireEvent.click(await screen.findByTestId('receipt-ai-read'));
+    await waitFor(() => expect(onRead).toHaveBeenCalledTimes(1));
+    expect(onRead.mock.calls[0]).toEqual([
+      expect.objectContaining({
+        totalCents: 300,
+        totalSure: 'est',
+        items: [
+          { name: 'Made-up plums', totalCents: null },
+          { name: 'Made-up pears', qty: 2, unitCents: 150, totalCents: 300, sure: 'est' },
+        ],
+      }),
+    ]);
+    read.mockResolvedValueOnce(reply({ receipt: receipt({ totalCents: null, totalSure: null, reconciled: false, lines: [{ ...lines[0] }] }) }));
+    fireEvent.click(await screen.findByTestId('receipt-ai-read'));
+    await waitFor(() => expect(onRead).toHaveBeenCalledTimes(2));
+    expect(onRead.mock.calls[1]).toEqual([expect.objectContaining({ totalCents: null })]);
+    expect(onRead.mock.calls[1]).not.toEqual([expect.objectContaining({ totalSure: expect.anything() })]);
+    const items = [{ name: 'Made-up pears', totalCents: 300 }];
+    expect(receiptAi.readingAddsUp({ reconciled: true, totalCents: 300, items })).toBe(true);
+    expect(receiptAi.readingAddsUp({ reconciled: true, totalCents: 300, totalSure: 'est', items })).toBe(false);
+    expect(receiptAi.readingAddsUp({ reconciled: true, totalCents: null, items })).toBe(false);
+  });
+
   it('a reading’s amounts are kept as the reader gave them, in minor units of the currency it read', async () => {
     receiptAi.setReceiptAiChoice('yes');
     const line = { name: 'Test Tea', quantity: 1, unitCents: 1234, totalCents: 1234, kind: 'item' as const, result: 'none' as const, key: null };

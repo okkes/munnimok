@@ -11,7 +11,7 @@ import type { ReceiptRef } from './receiptLinks';
 import { matchReceiptEverywhere } from './receiptMatching';
 import { localToday } from './recurring';
 import { ensureScansFeed, shareScansLocally } from './storeFeed';
-import type { ReceiptLinkRow, ReceiptPick, ReceiptRow } from '@/db/types';
+import type { FigureSure, ReceiptLinkRow, ReceiptPick, ReceiptRow } from '@/db/types';
 import type { SpaceTx } from '@/db/joined';
 
 // #648: a receipt lives once, where it was made — a photo taken on a payment in that payment's space, a scan in its
@@ -38,6 +38,17 @@ export interface Twin {
 }
 
 export const isTwin = (kept: unknown): kept is Twin => typeof kept === 'object' && kept !== null && 'twinOf' in kept;
+
+type ReadFigures = { totalCents: number | null; totalSure?: FigureSure; reconciled: boolean; items: NonNullable<ReceiptRow['items']> };
+
+// #797: a total the reading found replaces the one before with its mark; none found leaves the one before (a typed one,
+// or the payment's amount a photo starts with)
+const foundTotal = (read: ReadFigures): Partial<ReceiptRow> =>
+  read.totalCents !== null && read.totalCents > 0 ? { totalCents: read.totalCents, totalSure: read.totalSure ?? (null as never) } : {};
+
+/** whether the lines add up is a claim only about a stated total with every line price known */
+const checked = (read: ReadFigures): boolean =>
+  read.totalCents !== null && read.totalCents > 0 && read.totalSure !== 'est' && read.items.every((item) => item.totalCents !== null);
 
 const pictureList = (pictures: ReceiptPictures): readonly Blob[] => (Array.isArray(pictures) ? (pictures as readonly Blob[]) : [pictures as Blob]);
 
@@ -71,7 +82,9 @@ export interface ReceiptOps {
       items: NonNullable<ReceiptRow['items']>;
       lineCats: NonNullable<ReceiptRow['lineCats']>;
       reconciled: boolean;
-      totalCents: number;
+      /** null: the reading found no total */
+      totalCents: number | null;
+      totalSure?: FigureSure;
       currency?: string;
       merchant?: string;
       date?: string;
@@ -189,8 +202,8 @@ export function useReceiptOps(): ReceiptOps {
       await repo.upsert('receipt', receipt.spaceId, receipt.id, {
         items: read.items,
         lineCats: read.lineCats,
-        reconciled: read.reconciled,
-        ...(read.totalCents > 0 ? { totalCents: read.totalCents } : {}),
+        reconciled: checked(read) ? read.reconciled : (null as never),
+        ...foundTotal(read),
         ...(read.currency ? { currency: read.currency } : {}),
         ...(scan && read.merchant ? { merchant: read.merchant } : {}),
         ...(scan && read.date ? { date: read.date } : {}),
@@ -277,7 +290,7 @@ export function useReceiptOps(): ReceiptOps {
       await repo.upsert('receipt', feedId, id, {
         source: 'photo',
         date: localToday(),
-        totalCents: 0,
+        totalCents: null,
         ...(hash ? { pictureHash: hash } : {}),
         ...(await writeReceiptPhotos(repo, feedId, id, images)),
       });
@@ -287,7 +300,8 @@ export function useReceiptOps(): ReceiptOps {
       return id;
     },
     setOwnFacts: async (receipt, facts) => {
-      await repo.upsert('receipt', receipt.spaceId, receipt.id, facts);
+      // a total a person typed is stated
+      await repo.upsert('receipt', receipt.spaceId, receipt.id, { ...facts, ...(facts.totalCents === undefined ? {} : { totalSure: null as never }) });
       void completeActivity(store, repo, scanActivityId(receipt.id), facts.merchant);
       await offer(receipt);
     },
