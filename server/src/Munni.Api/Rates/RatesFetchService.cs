@@ -94,7 +94,8 @@ public sealed class RatesFetchService(
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
         {
-            logger.LogWarning(ex, "rates: the ECB's {File} file could not be fetched, tried again later", file);
+            // an outage of the ECB is expected and tried again every half hour: one line with its kind, no trace each time
+            logger.LogWarning("rates: the ECB's {File} file could not be fetched ({Error}), tried again later", file, ex.GetType().Name); // NOSONAR(S6667) an expected outage
             return null;
         }
         if (days is null)
