@@ -655,6 +655,29 @@ public class EventClaimTests : IClassFixture<SyncApiFactory>
         Assert.Contains(OtherPictureBytes, await ReadableAsync(w.Yara, w.Scope));
     }
 
+    // a copied receipt keeps what is known of its figures: a missing one stays missing, a worked-out one keeps its mark
+    [Fact]
+    public async Task A_claim_card_s_receipt_keeps_its_missing_and_worked_out_figures()
+    {
+        var w = await SharedEventAsync(Tag());
+        var fields = new Dictionary<string, JsonElement>(Claim(w.EventId, "tx-1", w.X, 1250, "000000200-0000-devA").Fields)
+        {
+            ["card"] = JsonSerializer.SerializeToElement(System.Text.Json.Nodes.JsonNode.Parse("""
+                {"receipts":[{"merchant":"Seaside Inn","totalCents":1250,"totalSure":"est",
+                  "items":[{"name":"Tea","cents":null},{"name":"Cake","cents":1250,"sure":"est"}]}]}
+                """)),
+        };
+        var claim = Op(w.Scope, EventScopes.TxEntity, ClaimId(w.EventId, "tx-1", w.X, 1250), "000000200-0000-devA", fields);
+
+        Assert.Equal(1, (await Pushed(w.Alice, w.Scope, claim)).Accepted);
+
+        var row = EventScopes.Parse((await RowAsync(w.Scope, EventScopes.TxEntity, claim.EntityId))!.DataJson);
+        var receipt = row["card"].GetProperty("receipts")[0];
+        Assert.Equal("est", receipt.GetProperty("totalSure").GetString());
+        Assert.Equal(JsonValueKind.Null, receipt.GetProperty("items")[0].GetProperty("cents").ValueKind);
+        Assert.Equal("est", receipt.GetProperty("items")[1].GetProperty("sure").GetString());
+    }
+
     [Fact]
     public async Task No_account_number_of_a_payment_reaches_the_other_spaces()
     {

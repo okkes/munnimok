@@ -153,6 +153,27 @@ public class MinorUnitFoldTests
         Assert.Equal(before, await db.EntityRows.AsNoTracking().ToDictionaryAsync(r => r.EntityId, r => r.DataJson, ct));
     }
 
+    // a receipt's missing figure is a null: no amount to rescale, and it stays a null rather than becoming a zero
+    [Fact]
+    public void Rescaling_passes_over_a_missing_receipt_figure_and_leaves_the_marks_alone()
+    {
+        var receipt = new JsonObject
+        {
+            ["totalCents"] = null,
+            ["totalSure"] = "est",
+            ["items"] = new JsonArray(
+                new JsonObject { ["name"] = "Made-up tea", ["totalCents"] = null },
+                new JsonObject { ["name"] = "Made-up rice", ["totalCents"] = 123400, ["sure"] = "est" }),
+        };
+
+        var rounded = MinorUnitFields.Rescale(receipt, MinorUnitFields.ByEntity["receipt"], "JPY");
+
+        Assert.Equal(0, rounded);
+        Assert.Equal(
+            """{"totalCents":null,"totalSure":"est","items":[{"name":"Made-up tea","totalCents":null},{"name":"Made-up rice","totalCents":1234,"sure":"est"}]}""",
+            receipt.ToJsonString());
+    }
+
     [Fact]
     public void Rescaling_follows_the_currencys_decimals_and_leaves_what_a_device_cannot_hold()
     {
