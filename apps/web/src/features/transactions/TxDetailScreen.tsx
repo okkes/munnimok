@@ -59,7 +59,6 @@ import { kindOf } from '@/domain/txKind';
 import { mintMirrorForExistingLink, removeMirrorForDeletedSource } from '@/application/mirrorMint';
 import { pairWithExistingRow, releasePeerLeg } from '@/application/counterPair';
 import { asSpaceAccount, writeTxTransform } from '@/db/joined';
-import { reportError } from '@/lib/report';
 import type { Repo } from '@/db/repo';
 import type { TxTransformFields } from '@/db/joined';
 import { accountStamp, counterTypesFor, movementCatFor } from '@/domain/txType';
@@ -76,6 +75,7 @@ import {
 import { resolveTxDetailBlocks } from './TxDetailCustomizeScreen';
 import type { TxDetailBlockId } from './TxDetailCustomizeScreen';
 import { TxRow } from '@/ui/TxRow';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import type { SpaceTx } from '@/application/transactions';
 import type { AccountRow, EventRow, RecurringRow, TxSplit, TxSplitCat } from '@/db/types';
 
@@ -1138,6 +1138,7 @@ function PartDetailBody({
   const [spreadOpen, setSpreadOpen] = useState(false);
   const [counterOpen, setCounterOpen] = useState(false);
   const [partMatchOpen, setPartMatchOpen] = useState(false);
+  const partPairFailure = useWriteFailure('tx-pair');
   const { store, repo, spaceId } = useData();
 
   const sign = tx.amountCents < 0 ? -1 : 1;
@@ -1179,13 +1180,16 @@ function PartDetailBody({
   const partSigned = sign * Math.abs(part.amountCents);
   // the part and the row picked for it name each other in one set, or neither does
   const patchPartPaired = (patch: Partial<TxSplit>, pickedTxId: string): void =>
-    void repo
-      .atomic(async (set) => {
-        await writeTxTransform(set, tx, partFields(patch));
-        await pairWithExistingRow(set.store, set, spaceId, { id: tx.id, accountId: tx.accountId, amountCents: partSigned }, pickedTxId, allTxs);
-      })
-      .then(() => void logActivity(store, repo, spaceId, 'txCategory', txTitle(tx)))
-      .catch((err: unknown) => reportError('tx-pair', err));
+    void partPairFailure
+      .run(() =>
+        repo.atomic(async (set) => {
+          await writeTxTransform(set, tx, partFields(patch));
+          await pairWithExistingRow(set.store, set, spaceId, { id: tx.id, accountId: tx.accountId, amountCents: partSigned }, pickedTxId, allTxs);
+        }),
+      )
+      .then((landed) => {
+        if (landed) void logActivity(store, repo, spaceId, 'txCategory', txTitle(tx));
+      });
   const applyPartCounter = (picked: { id: string; type: AccountRow['type'] }, peer?: { txId: string }): void => {
     const derived = movementCatFor(picked.type, partSigned);
     const patch: Partial<TxSplit> = {
@@ -1285,6 +1289,7 @@ function PartDetailBody({
           </>
         )}
       </div>
+      <WriteFailedNote show={partPairFailure.failed} testId="tx-part-pair-failed" className="mt-2" />
 
       {/* opens the whole-transaction category editor scoped to this part; the counter lives in the property row (#228) */}
       <div className="mt-3 overflow-hidden rounded-card border border-line bg-surface" data-testid="tx-part-category">
@@ -1960,6 +1965,8 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
 
   // display-currency lens: the headline converts at THIS day's fixing
   const { fmt, ensureDates, fmtSensitive } = useDisplayMoney();
+  const pairFailure = useWriteFailure('tx-pair');
+  const categoryFailure = useWriteFailure('tx-category');
   const txDate = tx?.date;
   useEffect(() => {
     if (txDate) ensureDates([txDate]);
@@ -1979,13 +1986,16 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   // the peer is fetched from the STORE when the live snapshot hasn't emitted it (CI-only flake)
   // letting a pair go is one set: neither row is left naming a peer that no longer names it back
   const letPairGo = (release: (set: Repo) => Promise<void>): Promise<void> =>
-    repo
-      .atomic(async (set) => {
-        await release(set);
-        await writeTxTransform(set, tx, { transferPeerId: null as never });
-      })
-      .then(() => void logActivity(store, repo, spaceId, 'txLink', txTitle(tx)))
-      .catch((err: unknown) => reportError('tx-pair', err));
+    pairFailure
+      .run(() =>
+        repo.atomic(async (set) => {
+          await release(set);
+          await writeTxTransform(set, tx, { transferPeerId: null as never });
+        }),
+      )
+      .then((landed) => {
+        if (landed) void logActivity(store, repo, spaceId, 'txLink', txTitle(tx));
+      });
   // unpairing releases both legs; a reverse-only pair releases from this side by clearing the pointing side (#237)
   const releasePair = () => {
     if (tx.transferPeerId) {
@@ -2103,13 +2113,15 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   const singleCatFields = (catId: string) => singleCatPartitionFields(tx, multiPart, settledPartitionCents, catId);
 
   const applySingleEntry = (entry: CatsApplyEntry) =>
-    void writeRowSingleEntry(
-      {
-        tx, cats, store, repo, spaceId, allTxs, reimbNow, bulkArmedReimbRef, singleCatFields,
-        setSplitBulk, setCatsBulk, setBulkOffer, setBulkSelected,
-      },
-      entry,
-    ).catch((err: unknown) => reportError('tx-category', err));
+    void categoryFailure.run(() =>
+      writeRowSingleEntry(
+        {
+          tx, cats, store, repo, spaceId, allTxs, reimbNow, bulkArmedReimbRef, singleCatFields,
+          setSplitBulk, setCatsBulk, setBulkOffer, setBulkSelected,
+        },
+        entry,
+      ),
+    );
 
   // the account's KIND names the category (bijection re-pick rule: doors overwrite deliberately);
   // a stamped row forces its movement sub (#228)
@@ -2347,6 +2359,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
           onDropLeg={canEdit && tx.transferPeerId === mirrorTxId(tx.id) ? () => void removeGeneratedLeg() : undefined}
           readOnly={!canEdit}
         />
+        <WriteFailedNote show={pairFailure.failed} testId="tx-detail-pair-failed" className="mt-2" />
 
         {!partView && <EntryLinkSection tx={tx} account={account} readOnly={!canEdit} />}
 
@@ -2379,6 +2392,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
             onEdit={categoryLocked || !canEdit ? undefined : openCategoriesEditor}
             onOpenPart={(id) => open(tx.id, id)}
           />
+          <WriteFailedNote show={categoryFailure.failed} testId="tx-detail-category-failed" className="px-4 pb-3" />
           {bulkOffer && (
             <DetailBulkBar
               targets={bulkTargets}
@@ -2515,7 +2529,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
           target={{ id: linkedAccount.id, name: counterAccountFace(linkedAccount, spaceAccounts).name }}
           anchor={{ id: tx.id, amountCents: tx.amountCents, date: tx.date, accountId: tx.accountId }}
           rows={allTxs ?? []}
-          onPick={(pickedTxId) => void pairWithPicked(pickedTxId).catch((err: unknown) => reportError('tx-pair', err))}
+          onPick={(pickedTxId) => void pairFailure.run(() => pairWithPicked(pickedTxId))}
         />
       )}
       {counterBulk && (
@@ -2523,7 +2537,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
           queue={counterBulk.items}
           target={{ id: counterBulk.accountId, name: linkedAccount?.id === counterBulk.accountId ? linkedAccount.name : '' }}
           rows={allTxs ?? []}
-          onResolve={(item, peerId) => void resolveCounterBulk(item as SpaceTx, peerId).catch((err: unknown) => reportError('tx-pair', err))}
+          onResolve={(item, peerId) => void pairFailure.run(() => resolveCounterBulk(item as SpaceTx, peerId))}
           onDone={(resolved) => {
             if (resolved > 0) void logActivity(store, repo, spaceId, 'txCategory', `${txTitle(tx)} +${resolved}`);
             setCounterBulk(null);

@@ -494,6 +494,12 @@ describe('TxDetailScreen (demo identity)', () => {
     const stored = (await db.transactions.get('tx-ph'))?.splits?.find((sp) => sp.id === 'ph2');
     expect(stored?.transferPeerId ?? null).toBeNull();
     expect((await db.transactions.get('pot-half'))?.transferPeerId ?? null).toBeNull();
+    // said on the part's page; picking again pairs both and the line goes
+    expect((await screen.findByTestId('tx-part-pair-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    fireEvent.click(await screen.findByTestId('tx-part-countertx-edit', {}, { timeout: 10_000 }));
+    fireEvent.click((await screen.findByTestId('counter-dup-pot-half', {}, { timeout: 10_000 })).querySelector('button')!);
+    await waitFor(async () => expect((await db.transactions.get('pot-half'))?.transferPeerId).toBe('tx-ph'), { timeout: 10_000 });
+    await waitFor(() => expect(screen.queryByTestId('tx-part-pair-failed')).toBeNull());
     db.close();
   }, 30_000);
 
@@ -2582,8 +2588,58 @@ describe('detail sections customize (user request)', () => {
     }
     expect(await db.transactions.get('out-half')).toMatchObject({ transferPeerId: leg, linkedAccountId: 'demo_save' });
     expect(await db.transactions.get(leg)).toMatchObject({ deleted: 0, transferPeerId: 'out-half', linkedAccountId: 'demo_main' });
+    // said on the page; a second try lets the pair go and the line goes with it
+    expect((await screen.findByTestId('tx-detail-pair-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    fireEvent.click(screen.getByTestId('tx-detail-unpair'));
+    fireEvent.click(await screen.findByTestId(button));
+    await waitFor(async () => expect((await db.transactions.get('out-half'))?.transferPeerId ?? null).toBeNull(), { timeout: 8000 });
+    await waitFor(() => expect(screen.queryByTestId('tx-detail-pair-failed')).toBeNull());
     db.close();
   }, 25_000);
+
+  it('a category that could not be saved is said under the categories, and a second try files it', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('cat-failed'), { trackOutbox: false });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'cat-fail', {
+      accountId: 'demo_main', date: isoDaysAgo(1), amountCents: -1_250, currency: 'EUR',
+      merchant: 'Lantern Books', catId: 'groceries', needsReview: 0,
+    });
+    seed.close();
+    cleanup();
+    renderApp('/transactions/cat-fail');
+    await screen.findByTestId('screen-tx-detail');
+    const pick = async () => {
+      fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));
+      fireEvent.click(await screen.findByTestId('part-cat-0'));
+      fireEvent.click(await screen.findByTestId('catpicker-restaurants'));
+      fireEvent.click(await screen.findByTestId('part-cat-save'));
+    };
+
+    const db = new MunniDB('munni_demo');
+    const upsert = Repo.prototype.upsert;
+    let refused = 0;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      if (args[2] !== 'cat-fail') return upsert.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof upsert);
+    try {
+      await pick();
+      await waitFor(() => expect(refused).toBe(1), { timeout: 8000 });
+      await db.transaction('rw', db.transactions, async () => undefined);
+    } finally {
+      failing.mockRestore();
+    }
+    expect((await db.transactions.get('cat-fail'))?.catId).toBe('groceries');
+    expect((await screen.findByTestId('tx-detail-category-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    await pick();
+    await waitFor(async () => expect((await db.transactions.get('cat-fail'))?.catId).toBe('restaurants'), { timeout: 8000 });
+    await waitFor(() => expect(screen.queryByTestId('tx-detail-category-failed')).toBeNull());
+    db.close();
+  }, 30_000);
 
   it('#237: Remove on the unpair question tombstones the generated leg and refunds its balance', async () => {
     renderApp('/transactions');
