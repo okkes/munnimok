@@ -6,6 +6,7 @@ import { buildCatalog, isOtherSub, visibleCategoryRows } from '@/domain/catalog'
 import type { Catalog } from '@/domain/catalog';
 import type { CatalogDoc } from '@/domain/catalogDoc';
 import { REIMBURSED_ID } from '@/domain/categories';
+import { knownTotal } from '@/domain/storeReceipts';
 import { isPictureData, maskedCard } from '@/domain/eventCard';
 import type { CardCategory, CardPart, CardReceipt, CardReceiptItem, CardReimbursement, EventTxCard } from '@/domain/eventCard';
 import type { CardPicture, Unit } from '@/domain/eventClaims';
@@ -170,8 +171,10 @@ const cardItem = (item: ReceiptItem): CardReceiptItem => ({
   ...(item.totalCents === null ? {} : { cents: item.totalCents, ...(item.sure ? { sure: item.sure } : {}) }),
 });
 
-const cardTotal = (receipt: ReceiptRow): Pick<CardReceipt, 'totalCents' | 'totalSure'> =>
-  receipt.totalCents === null ? {} : { totalCents: receipt.totalCents, ...(receipt.totalSure ? { totalSure: receipt.totalSure } : {}) };
+function cardTotal(receipt: ReceiptRow): Pick<CardReceipt, 'totalCents' | 'totalSure'> {
+  const cents = knownTotal(receipt);
+  return cents === null ? {} : { totalCents: cents, ...(receipt.totalSure ? { totalSure: receipt.totalSure } : {}) };
+}
 
 async function receiptsOf(store: StorageBackend, source: CardSource, tx: SpaceTx, pictures: Pictures, stamps: Stamps, out: CardPicture[]): Promise<CardReceipt[] | undefined> {
   const links = source.links.filter((link) => linksTo(link, tx.id));

@@ -2057,6 +2057,15 @@ describe('#797: a receipt’s figures as they are known', () => {
     expect([undefined, null]).toContain((await stored())?.totalSure);
   });
 
+  it('a scan kept before with 0 for “no amount yet” shows its total as not known, on its page and in the list', async () => {
+    const scan = row('r-scan', { source: 'photo', totalCents: 0 });
+    renderWithData(<ReceiptBody receipt={shownReceipt(scan)} currency="EUR" />);
+    expect((await screen.findByTestId('receipt-view-total')).textContent).toContain('Not known');
+    cleanup();
+    renderWithData(<ReceiptList items={[{ receipt: scan }]} fallbackCurrency="EUR" onOpen={() => undefined} empty={null} />);
+    expect((await screen.findByTestId('receipt-total-r-scan')).textContent).toBe('—Not known');
+  });
+
   it('in the list a total not known is a dash, and a search by an amount’s digits leaves it out', async () => {
     const items = [{ receipt: row('r-a', { totalCents: null }) }, { receipt: row('r-b', { totalCents: 1250, totalSure: 'est', date: '2026-07-02' }) }];
     renderWithData(<ReceiptList items={items} fallbackCurrency="EUR" onOpen={() => undefined} empty={null} />);

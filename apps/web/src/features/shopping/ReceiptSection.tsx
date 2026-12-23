@@ -12,7 +12,7 @@ import { useReceiptConverter } from '@/application/receiptMatching';
 import { useSpaceTransactions } from '@/application/transactions';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
 import { leftoverCat, picksSpread, picksStand, receiptLines, suggestedPicks, txMoneyOf, unpricedLines } from '@/domain/receiptCats';
-import { foreignTotal } from '@/domain/storeReceipts';
+import { foreignTotal, knownTotal } from '@/domain/storeReceipts';
 import { useCategories } from '@/features/categories/useCategories';
 import { partyName } from '@/features/connectors/logos';
 import type { ReceiptPick, ReceiptRow, TxSplitCat } from '@/db/types';
@@ -83,7 +83,7 @@ function AttachedReceiptCard({
         <span className="flex items-center gap-2 px-4 py-2.5">
           <Icon name={photo ? 'camera-outline' : 'storefront-outline'} size={15} color="var(--m-ink-3)" />
           <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink">{`${who}${items}`}</span>
-          <ReceiptFigure cents={receipt.totalCents} sure={receipt.totalSure} currency={own} total testId="receipt-card-total" className="m-num text-[12px] font-semibold text-ink" />
+          <ReceiptFigure cents={knownTotal(receipt)} sure={receipt.totalSure} currency={own} total testId="receipt-card-total" className="m-num text-[12px] font-semibold text-ink" />
         </span>
       </button>
       {!!receipt.items?.length && (

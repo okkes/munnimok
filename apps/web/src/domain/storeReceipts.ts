@@ -47,6 +47,10 @@ export interface MatchableReceipt {
   merchant?: string;
 }
 
+/** #797: a receipt's total as far as it is known; a photo kept before this kept 0 for "nobody gave an amount yet" */
+export const knownTotal = (receipt: { source: string; totalCents: number | null }): number | null =>
+  receipt.source === 'photo' && receipt.totalCents !== null && receipt.totalCents <= 0 ? null : receipt.totalCents;
+
 export type AccountTailOf = (tx: TxView) => string | undefined;
 
 /** cents of one currency in another at a given day's rate; null when no rate is known */

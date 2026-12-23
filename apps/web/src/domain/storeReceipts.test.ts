@@ -9,6 +9,7 @@ import {
   foreignReceiptDays,
   foreignTotal,
   inOtherCurrency,
+  knownTotal,
   matchCandidates,
   parseReceiptText,
   rateDaysOf,
@@ -276,6 +277,13 @@ describe('#797: a receipt whose total is estimated or not known', () => {
     const ladder = candidateLadder(unknown, [payment]);
     expect(ladder.primary).toEqual([]);
     expect(ladder.more.map((t) => t.id)).toEqual(['p']);
+  });
+
+  it('a total is known unless it is null, or the 0 a photo of before kept for “nobody gave an amount yet”', () => {
+    expect(knownTotal({ source: 'ah', totalCents: 1200 })).toBe(1200);
+    expect(knownTotal({ source: 'ah', totalCents: null })).toBeNull();
+    expect(knownTotal({ source: 'photo', totalCents: 0 })).toBeNull();
+    expect(knownTotal({ source: 'photo', totalCents: 450 })).toBe(450);
   });
 
   it('in another currency with no total its lines carry over by themselves', () => {

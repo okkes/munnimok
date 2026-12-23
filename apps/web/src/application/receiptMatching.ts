@@ -5,7 +5,7 @@ import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import { useQuery } from '@/db/useQuery';
 import type { ReceiptLinkRow, ReceiptRow, TransactionRow } from '@/db/types';
-import { MATCH_DAYS, bestMatch, expensesByCost, foreignReceiptDays } from '@/domain/storeReceipts';
+import { MATCH_DAYS, bestMatch, expensesByCost, foreignReceiptDays, knownTotal } from '@/domain/storeReceipts';
 import type { AccountTailOf, ConvertOnDay } from '@/domain/storeReceipts';
 import { receiptLinkId } from '@/domain/feedIds';
 import { spaceAccountLinks, visibleTransactions } from '@/db/joined';
@@ -77,7 +77,7 @@ export function useReceiptConverter(days: readonly string[] = []): ConvertOnDay 
 
 /** a receipt without a known total (and a photo nobody gave an amount yet) has nothing to be recognised by: it waits
  *  for a person to attach it; a receipt attached or asked about is settled */
-const hasAmount = (receipt: ReceiptRow): boolean => receipt.totalCents !== null && !(receipt.source === 'photo' && receipt.totalCents <= 0);
+const hasAmount = (receipt: ReceiptRow): boolean => knownTotal(receipt) !== null;
 
 const awaitsMatch = (receipt: ReceiptRow, link: ReceiptLinkRow | undefined): boolean =>
   receipt.deleted === 0 && hasAmount(receipt) && !link?.txId && !link?.proposedTxId;

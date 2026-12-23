@@ -12,6 +12,7 @@ import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import { ImageZoomView } from './ImageZoomView';
 import { PdfView } from './PdfView';
+import { knownTotal } from '@/domain/storeReceipts';
 import { ReceiptFigure } from './ReceiptFigure';
 import { ReceiptItems } from './ReceiptItems';
 import { useReaderVersion } from './useCategoriser';
@@ -143,7 +144,7 @@ export function ReceiptBody({
         <div className="mt-3 flex items-baseline justify-between gap-3">
           <span className="text-[12px] text-ink-3">{t('receipt.total')}</span>
           <ReceiptFigure
-            cents={receipt.totalCents}
+            cents={knownTotal(receipt)}
             sure={receipt.totalSure}
             currency={currency}
             total

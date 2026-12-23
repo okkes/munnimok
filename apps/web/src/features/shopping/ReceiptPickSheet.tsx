@@ -14,6 +14,7 @@ import { Icon } from '@/ui/Icon';
 import { Chip } from '@/ui/primitives';
 import { SearchField } from '@/ui/SearchField';
 import { Sheet } from '@/ui/Sheet';
+import { knownTotal } from '@/domain/storeReceipts';
 import { ReceiptFigure } from './ReceiptFigure';
 import { ReceiptPeekSheet } from './ReceiptPeekSheet';
 import { filterReceipts, itemCount, receiptFilter, receiptParties } from './receiptPick';
@@ -149,7 +150,7 @@ export function ReceiptProposalCard({
         color="var(--m-accent-deep)"
         title={link.merchant ?? partyName(link.source)}
         sub={`${t('receipts.proposedBadge')} · ${fmtReceiptDay(link.date, lang)}${items}`}
-        amount={<ReceiptFigure cents={link.totalCents} sure={link.totalSure} currency={link.currency ?? currency} total />}
+        amount={<ReceiptFigure cents={knownTotal(link)} sure={link.totalSure} currency={link.currency ?? currency} total />}
         testId={ids.open ?? `${ids.card}-open`}
         onOpen={onOpenReceipt}
       />
@@ -225,7 +226,7 @@ function ReceiptPickRow({
           )}
         </span>
         <ReceiptFigure
-          cents={receipt.totalCents}
+          cents={knownTotal(receipt)}
           sure={receipt.totalSure}
           currency={receipt.currency ?? currency}
           total

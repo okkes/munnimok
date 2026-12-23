@@ -7,6 +7,7 @@ import { Icon } from '@/ui/Icon';
 import { Chip } from '@/ui/primitives';
 import { SearchField } from '@/ui/SearchField';
 import type { ReceiptRow } from '@/db/types';
+import { knownTotal } from '@/domain/storeReceipts';
 import { ReceiptFigure } from './ReceiptFigure';
 import { itemCount, receiptFilter, receiptParties } from './receiptPick';
 
@@ -113,7 +114,7 @@ export function ReceiptList({
           </span>
         )}
         <ReceiptFigure
-          cents={receipt.totalCents}
+          cents={knownTotal(receipt)}
           sure={receipt.totalSure}
           currency={receipt.currency ?? fallbackCurrency}
           total
