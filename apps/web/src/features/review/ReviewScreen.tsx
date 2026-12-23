@@ -2281,11 +2281,11 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
             });
             await pairReviewPicks({ store: set.store, repo: set, spaceId }, tx, pairNew ?? autoPeerId, partPeers);
             await pairBulkPeers({ store: set.store, repo: set, spaceId }, bulk, bulkPeers, allTxs);
+            await reimbs.writeStaged(set);
           }),
         );
         if (!written) return false;
         await settleReceipt();
-        await reimbs.writeStaged();
         return true;
       });
       if (!landed) {

@@ -2380,6 +2380,60 @@ describe('reimbursements on the review card', () => {
     db.close();
   }, 25_000);
 
+  it('a confirm whose paid-back link cannot be written keeps nothing: the card stays, and a second confirm links both sides', async () => {
+    // the fill pass writes beside the person whenever it gets there: held off, so the only writes are the confirm's
+    vi.doMock('@/application/autoFill', async (original) => ({
+      ...(await original<typeof import('@/application/autoFill')>()),
+      autoFillSpaces: () => Promise.resolve(0),
+    }));
+    try {
+      renderApp('/review');
+      await screen.findByTestId('review-card');
+      await seedRows({
+        'rf-exp': { date: '2020-03-01', amountCents: -2000, merchant: 'OFFICELUNCH', catId: 'restaurants', needsReview: 1 },
+        'rf-cred': { date: '2020-03-04', amountCents: 1200, merchant: 'PAYSBACKLATER', catId: 'uncategorized', needsReview: 0 },
+      });
+      await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('OFFICELUNCH'), { timeout: 5000 });
+      fireEvent.click(screen.getByTestId('review-reimb-row'));
+      await pickInPicker('rf-cred', 'PAYSBACKLATER');
+      expect(screen.getByTestId('review-reimb-row').textContent).toContain('1 picked');
+
+      const db = new MunniDB('munni_demo');
+      const upsert = Repo.prototype.upsert;
+      let refused = 0;
+      const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+        if (args[2] !== 'rf-cred') return upsert.apply(this, args);
+        refused += 1;
+        return Promise.reject(new Error('the device is full'));
+      } as typeof upsert);
+      try {
+        fireEvent.click(screen.getByTestId('review-confirm-btn'));
+        await waitFor(() => expect(refused).toBe(1), { timeout: 5000 });
+        // a write of its own takes its turn after the confirm's
+        await db.transaction('rw', db.transactions, async () => undefined);
+      } finally {
+        failing.mockRestore();
+      }
+      const kept = await db.transactions.get('rf-exp');
+      expect(kept?.needsReview).toBe(1);
+      expect(kept?.reimbursements ?? null).toBeNull();
+      expect((await db.transactions.get('rf-cred'))?.catId).toBe('uncategorized');
+      expect((await screen.findByTestId('review-confirm-failed')).textContent).toContain('Not saved');
+      expect(screen.getByTestId('review-card').textContent).toContain('OFFICELUNCH');
+
+      fireEvent.click(screen.getByTestId('review-confirm-btn'));
+      await waitFor(async () => {
+        const expense = await db.transactions.get('rf-exp');
+        expect(expense?.needsReview).toBe(0);
+        expect(expense?.reimbursements?.map(({ txId, amountCents }) => ({ txId, amountCents }))).toEqual([{ txId: 'rf-cred', amountCents: 1200 }]);
+        expect((await db.transactions.get('rf-cred'))?.catId).toBe('reimbursed');
+      }, { timeout: 8000 });
+      db.close();
+    } finally {
+      vi.doUnmock('@/application/autoFill');
+    }
+  }, 25_000);
+
   it('a credit card picks the expense it pays back: the card files it as a received reimbursement; × takes a pick out and Skip writes nothing', async () => {
     renderApp('/review');
     await screen.findByTestId('review-card');

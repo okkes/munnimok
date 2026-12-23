@@ -4,6 +4,7 @@ import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
 import type { SpaceTx } from '@/application/transactions';
 import { useData } from '@/app/data';
 import { visibleTransactions } from '@/db/joined';
+import type { Repo } from '@/db/repo';
 import type { TxSplit } from '@/db/types';
 import { REIMBURSED_ID } from '@/domain/categories';
 import { creditPartGivenCents, creditRemainingCents, givenCents, partNetCents, remainingCents, rowNetCents } from '@/domain/reimbursement';
@@ -132,7 +133,8 @@ export interface ReviewReimbursements {
   picking: boolean;
   picker: ReactNode;
   /** inside the confirm's burst, after the card's own writes: the links go onto the row as the confirm left it */
-  writeStaged: () => Promise<void>;
+  /** writes the staged links through the confirm's own set: they stand or fall with the card */
+  writeStaged: (set: Repo) => Promise<void>;
 }
 
 /** reimbursement links picked on a review card wait for its Confirm, like everything else the card stages */
@@ -145,11 +147,11 @@ export function useReviewReimbursements(args: {
   onCreditPicked: () => void;
 }): ReviewReimbursements {
   const { tx, draft, multiPart, allTxs } = args;
-  const { store, spaceId } = useData();
+  const { spaceId } = useData();
   const navigate = useNavigate();
   const router = useRouter();
   const search = useSearch({ strict: false }) as { space?: string; reimb?: string; part?: string };
-  const { linkMany } = useReimburseLinks(allTxs);
+  const { linkManyIn } = useReimburseLinks(allTxs);
   const [staged, setStaged] = useState<Readonly<Record<string, readonly PickedLink[]>>>({});
 
   // the picker reads the card as staged: its parts, its category's earmark; a confirmed row is what it will be
@@ -181,15 +183,16 @@ export function useReviewReimbursements(args: {
     return (draft?.splits ?? []).flatMap((part) => (part.id && stagedFor(part.id).length ? [{ partId: part.id, picks: stagedFor(part.id) }] : []));
   };
 
-  const writeStaged = async () => {
+  const writeStaged = async (set: Repo) => {
     const targets = activeTargets();
     if (!tx || targets.length === 0) return;
-    // read back what the confirm wrote: a split's parts may have gained their counter legs on the way
-    const rows = await visibleTransactions(store, spaceId);
+    // read back, inside the set, what the confirm wrote: a split's parts may have gained their counter legs on the way
+    const rows = await visibleTransactions(set.store, spaceId);
     const fresh = rows.find((row) => row.id === tx.id);
     if (!fresh) return;
     const byId = new Map(rows.map((row) => [row.id, row]));
-    linkMany(
+    await linkManyIn(
+      set,
       targets.flatMap(({ partId: target, picks }) =>
         linkEntriesFor(fresh, target, picks.map((pick) => ({ ...pick, row: byId.get(pick.row.id) ?? pick.row }))),
       ),
