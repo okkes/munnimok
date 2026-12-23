@@ -1,6 +1,6 @@
 import { localDate } from '@/domain/periods';
 import { SelectAllRow } from '@/ui/SelectAllRow';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useSpaceAccount, useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransactions } from '@/application/transactions';
@@ -9,6 +9,7 @@ import { writeTxTransform } from '@/db/joined';
 import { useCounterAccounts } from '@/application/accounts';
 import type { TxTransformFields } from '@/db/joined';
 import type { Repo } from '@/db/repo';
+import type { StorageBackend } from '@/db/backend';
 import { reportError } from '@/lib/report';
 import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { useReviewedSettle } from './useReviewedSettle';
@@ -17,10 +18,12 @@ import { useReviewReceiptLines } from './useReviewReceiptLines';
 import { requestReviewSuggestions, suggestionFor, useReviewSuggestions } from '@/application/reviewSuggestions';
 import type { ReviewSuggestion, ReviewSuggestions } from '@/application/reviewSuggestions';
 import { fileRememberedCounter, storyBasis } from '@/domain/reviewSuggest';
-import { linkAsEntry, useProposedMatches, useTxReceiptEntry } from '@/application/receiptLinks';
+import { linkAsEntry, linkedTxIds, useProposedMatches, useTxReceiptEntry } from '@/application/receiptLinks';
 import { useReceiptConverter } from '@/application/receiptMatching';
 import { useAttachableReceipts } from '@/application/connections';
-import { isTwin, useReceiptOps } from '@/application/receipts';
+import type { AttachableReceipts } from '@/application/connections';
+import { isTwin, logReceiptNotes, receiptLinkOpsIn, useReceiptOps } from '@/application/receipts';
+import type { ReceiptNote } from '@/application/receipts';
 import { applyPick, attachedElsewhere, candidatesFor, describeTxFor, dropAttached, suggestionsFor } from '@/features/shopping/receiptPick';
 import { ReceiptPickSheet } from '@/features/shopping/ReceiptPickSheet';
 import { ReceiptPeekSheet } from '@/features/shopping/ReceiptPeekSheet';
@@ -373,6 +376,26 @@ function counterTxDescriptor(
   if (!tx || !counterAcct || counterAcct.type === 'funding') return undefined;
   const face = counterTxFaceFor(peer, bankFed, tx.currency, lang, t);
   return { face, onEdit };
+}
+
+/** #802: a receipt stays the card's while it is on no payment yet (suggested, asked about) or on this one (being
+ *  attached, attached): the list of receipts says so before the card's own read of its attachment does */
+function holdsReceipt(receipts: AttachableReceipts | undefined, txId: string, receiptId: string): boolean {
+  if (!receipts) return true;
+  const on = receipts.attachedTo.get(receiptId);
+  return on ? on.includes(txId) : receipts.rows.some((row) => row.id === receiptId);
+}
+
+/** #802: the walk asks what each similar card would have asked, munni's own answers included: a receipt the matcher put on
+ *  a sibling that still waits (`auto`) — even one the fill pass took from a proposal a moment before — is asked about
+ *  like the proposal it was. Read before the bulk writes, while the siblings still wait */
+async function walkedReceipts(store: StorageBackend, spaceId: string, bulk: readonly SpaceTx[], asked: readonly SpaceTx[]): Promise<SpaceTx[]> {
+  const waiting = new Set(bulk.filter((tx) => tx.needsReview === 1).map((tx) => tx.id));
+  const ids = new Set(asked.map((tx) => tx.id));
+  for (const link of await store.bySpace('receiptLink', spaceId)) {
+    if (link.deleted === 0 && link.auto === 1) for (const txId of linkedTxIds(link)) if (waiting.has(txId)) ids.add(txId);
+  }
+  return bulk.filter((tx) => ids.has(tx.id));
 }
 
 async function writeConfirmation(args: {
@@ -1975,12 +1998,17 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
   );
   const receiptFiled = useReceiptFiled(tx, spreadDraft, stagedDraft, filingReceipt, cats);
   const linesBase = stagedDraft ?? spreadDraft;
+  const receiptOnCard = useCallback(
+    (receiptId: string) => receiptStage.kind === 'auto' && holdsReceipt(attachableReceipts, tx.id, receiptId),
+    [receiptStage.kind, attachableReceipts, tx.id],
+  );
   const lines = useReviewReceiptLines({
     tx,
     base: linesBase,
     staged: stagedDraft,
     receipt: filingReceipt,
     entry: receiptEntry,
+    holds: receiptOnCard,
     autoFiled: receiptFiled,
     settledEntry: linesBase.cats?.find((e) => e.catId === REIMBURSED_ID),
     mayFile: canEdit,
@@ -2236,16 +2264,17 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
     else setCounterRequired(true);
   };
 
-  const settleReceipt = async () => {
+  /** #802: what the Confirm settles about the card's receipt is written in the Confirm's own set */
+  const settleReceiptIn = async (set: Repo, notes: ReceiptNote[]) => {
+    const ops = { ...receiptOps, ...receiptLinkOpsIn(set, spaceId, notes) };
     const plan = receiptSettlement(receiptStage, attachedReceipt, receiptProposal, autoReceipt);
-    if (plan.kind === 'accept') await receiptOps.acceptMatch(plan.proposal);
-    else if (plan.kind === 'reject') await receiptOps.rejectMatch(plan.proposal);
+    if (plan.kind === 'accept') await ops.acceptMatch(plan.proposal);
+    else if (plan.kind === 'reject') await ops.rejectMatch(plan.proposal);
     else if (plan.kind === 'pick') {
-      if (plan.reject) await receiptOps.rejectMatch(plan.reject);
-      await applyPick(receiptOps, tx.id, receiptEntry ?? null, plan.receipt);
+      if (plan.reject) await ops.rejectMatch(plan.reject);
+      await applyPick(ops, tx.id, receiptEntry ?? null, plan.receipt);
     }
-    await keepFiledPicks(receiptOps, spaceId, tx.id, filed, { receiptId: attachedReceipt?.id, linkId: receiptEntry?.linkId });
-    await lines.settlePhoto();
+    await keepFiledPicks(ops, spaceId, tx.id, filed, { receiptId: attachedReceipt?.id, linkId: receiptEntry?.linkId });
   };
 
   // one 'review.confirm' span carries every write, so a slow Confirm shows in GlitchTip's Performance view with its waterfall
@@ -2272,7 +2301,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
     const note = stagedNoteFor(noteDraft, container, tx.notes);
     const queued = queuedCounterBulk(pickedPeer, bulk, draft, spaceAccounts, recurringId, eventId, note);
     // read now, while the siblings' review flag still stands (#495)
-    const receiptWalk = container ? receiptsToVerify(bulk, attachableReceipts, receiptProposals) : [];
+    const receiptWalk = container ? await walkedReceipts(store, spaceId, bulk, receiptsToVerify(bulk, attachableReceipts, receiptProposals)) : [];
     // a coming queue freezes the deck on this card; the exit flight plays when it finishes (#268)
     if (queued || receiptWalk.length > 0) walk.hold(tx);
     else walk.leave();
@@ -2300,12 +2329,15 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         await pairReviewPicks({ store: set.store, repo: set, spaceId }, tx, pairNew ?? autoPeerId, partPeers);
         await pairBulkPeers({ store: set.store, repo: set, spaceId }, bulk, bulkPeers, allTxs);
         await reimbs.writeStaged(set);
+        await settleReceiptIn(set, receiptNotes);
       };
+      const receiptNotes: ReceiptNote[] = [];
       // the confirm's writes are one burst, so the screens refresh once when all has landed (Confirm took 3–4 s)
       const landed = await repo.batch(async () => {
         const written = await confirmFailure.run(() => repo.atomic(writeSet));
         if (!written) return false;
-        await settleReceipt();
+        // a picture's own work (its files) is no part of the set: it waits for nothing but the store
+        await lines.settlePhoto();
         return true;
       });
       if (!landed) {
@@ -2318,6 +2350,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
       // what this card taught reaches the cards still waiting: no stored input shows that the memory moved
       if ((queue?.length ?? 0) > 1) requestReviewSuggestions(spaceId);
       logConfirmActivity({ store, repo, spaceId }, tx, !!pickedPeer, bulk.length);
+      logReceiptNotes(store, repo, spaceId, receiptNotes);
       hapticNotify('SUCCESS');
     } finally {
       walk.confirming.current = false;

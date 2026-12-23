@@ -14,6 +14,7 @@ import { ensureScansFeed, shareScansLocally } from './storeFeed';
 import type { FigureSure, ReceiptLinkRow, ReceiptPick, ReceiptRow } from '@/db/types';
 import type { SpaceTx } from '@/db/joined';
 import type { Repo } from '@/db/repo';
+import type { StorageBackend } from '@/db/backend';
 
 // #648: a receipt lives once, where it was made — a photo taken on a payment in that payment's space, a scan in its
 // owner's scans feed, a fetched one in its connection's feed. Taking it off a payment changes the space's link only;
@@ -123,7 +124,7 @@ export interface ReceiptOps {
 
 /** a history line a link change earns: written once its set has landed, never inside it */
 export interface ReceiptNote {
-  kind: 'receiptAdd' | 'receiptRemove';
+  kind: 'receiptAdd' | 'receiptRemove' | 'receiptRetake';
   txIds: readonly string[];
 }
 
@@ -171,29 +172,36 @@ export function receiptLinkOpsIn(set: Repo, spaceId: string, notes: ReceiptNote[
   };
 }
 
+/** #725: a line about a receipt names the transaction as the space shows it, its rename included */
+async function txName(store: StorageBackend, spaceId: string, txIds: readonly string[]): Promise<string | undefined> {
+  const [first] = txIds;
+  const raw = first ? await store.get('transaction', first) : undefined;
+  if (!first || !raw) return undefined;
+  const meta = await store.get('txMeta', txMetaId(spaceId, first));
+  const name = txTitle({ merchant: raw.merchant, titleOverride: meta?.titleOverride });
+  if (!name) return undefined;
+  return txIds.length > 1 ? `${name} +${txIds.length - 1}` : name;
+}
+
+/** the history lines a link change earned, written once its set has landed */
+export function logReceiptNotes(store: StorageBackend, repo: Repo, spaceId: string, notes: readonly ReceiptNote[]): void {
+  for (const note of notes) {
+    void txName(store, spaceId, note.txIds)
+      .then((name) => logActivity(store, repo, spaceId, note.kind, name))
+      .catch(() => undefined);
+  }
+}
+
 export function useReceiptOps(): ReceiptOps {
   const { store, repo, spaceId } = useData();
-  /** #725: a line about a receipt names the transaction as the space shows it, its rename included */
-  const txName = async (txIds: readonly string[]): Promise<string | undefined> => {
-    const [first] = txIds;
-    const raw = first ? await store.get('transaction', first) : undefined;
-    if (!first || !raw) return undefined;
-    const meta = await store.get('txMeta', txMetaId(spaceId, first));
-    const name = txTitle({ merchant: raw.merchant, titleOverride: meta?.titleOverride });
-    if (!name) return undefined;
-    return txIds.length > 1 ? `${name} +${txIds.length - 1}` : name;
-  };
-  const logOn = (kind: string, txIds: readonly string[]) =>
-    void txName(txIds)
-      .then((name) => logActivity(store, repo, spaceId, kind, name))
-      .catch(() => undefined);
+  const logOn = (kind: ReceiptNote['kind'], txIds: readonly string[]) => logReceiptNotes(store, repo, spaceId, [{ kind, txIds }]);
   /** a link change, then its lines; one of several writes as one set (a swap's new link and the old one letting go
    *  stand or fall together), a single write as it is */
   const linkChange = async (work: (ops: ReceiptLinkOps) => Promise<void>, several = false): Promise<void> => {
     const notes: ReceiptNote[] = [];
     if (several) await repo.together((set) => work(receiptLinkOpsIn(set, spaceId, notes)));
     else await work(receiptLinkOpsIn(repo, spaceId, notes));
-    for (const note of notes) logOn(note.kind, note.txIds);
+    logReceiptNotes(store, repo, spaceId, notes);
   };
   /** #721: under new names, the old files emptied and removed (out of the server's log), never written over */
   const replaceStored = async (receipt: ReceiptRef, images: readonly string[], quiet = false): Promise<void> => {

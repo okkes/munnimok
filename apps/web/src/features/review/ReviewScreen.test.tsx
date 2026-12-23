@@ -1836,6 +1836,8 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
   // each shop's receipts live in that connection's own feed
   const AMZ_FEED = 'demo_store_feed:demo_conn_amz';
   const CB_FEED = 'demo_store_feed:demo_conn_cb';
+  /** #802: a test that lets the fill pass run drives it: it hears when the pass would write and says when it may */
+  let fillPass: ((write: () => Promise<number>) => Promise<number>) | null = null;
   beforeEach(() => {
     localStorage.clear();
     sessionStorage.clear();
@@ -1843,15 +1845,48 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     // the photo setting belongs to whoever is signed in: set before the app starts, it is the demo's
     useSession.setState({ identity: { kind: 'demo' } });
     // the fill pass (#565) writes munni's guess into a waiting row beside the person, whenever it gets there: these
-    // tests are about the card before it did, so the pass is held off and a confirm never meets it half-way
-    vi.doMock('@/application/autoFill', async (original) => ({
-      ...(await original<typeof import('@/application/autoFill')>()),
-      autoFillSpaces: () => Promise.resolve(0),
-    }));
+    // tests are about the card before it did, so the pass is held off unless a test drives it
+    vi.doMock('@/application/autoFill', async (original) => {
+      const real = await original<typeof import('@/application/autoFill')>();
+      return {
+        ...real,
+        autoFillSpaces: (...args: Parameters<typeof real.autoFillSpaces>) => (fillPass ? fillPass(() => real.autoFillSpaces(...args)) : Promise.resolve(0)),
+      };
+    });
   });
   afterEach(() => {
+    fillPass = null;
     vi.doUnmock('@/application/autoFill');
   });
+
+  /** asks for a pass over the demo space and lets it write at once; resolves once it has written */
+  async function runFillPass(): Promise<void> {
+    let wrote!: () => void;
+    const written = new Promise<void>((resolve) => {
+      wrote = resolve;
+    });
+    fillPass = async (write) => {
+      const count = await write();
+      wrote();
+      return count;
+    };
+    const { requestReviewSuggestions } = await import('@/application/reviewSuggestions');
+    requestReviewSuggestions(DEMO_SPACE_ID);
+    await written;
+    fillPass = null;
+  }
+
+  /** files the card by its receipt's first line under Coffee, as a person does on the card */
+  async function fileFirstLineAsCoffee(): Promise<void> {
+    fireEvent.click(await screen.findByTestId('review-receipt-categorise'));
+    await screen.findByTestId('receiptcats-sheet');
+    fireEvent.click(screen.getByTestId('receiptcats-tick-0'));
+    fireEvent.click(screen.getByTestId('receiptcats-categorise'));
+    fireEvent.click((await screen.findAllByTestId('catpicker-coffee')).at(-1)!);
+    await waitFor(() => expect(screen.getByTestId('receiptcats-cat-0').textContent).toContain('Coffee'));
+    fireEvent.click(screen.getByTestId('receiptcats-apply'));
+    await waitFor(() => expect(screen.getByTestId('review-cats').textContent).toMatch(/Coffee/));
+  }
 
   async function seedShopsAndCard() {
     renderApp('/home');
@@ -2065,6 +2100,98 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     db.close();
   }, 25_000);
 
+  it('#802: a filing by the receipt’s lines stays when the fill pass attaches that receipt meanwhile; the confirm writes it, the receipt and its picks in one go', async () => {
+    await seedShopsAndCard();
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revhands'), { trackOutbox: false });
+    const { receiptLinkId } = await import('@/domain/feedIds');
+    await seedRepo.upsert('receipt', AMZ_FEED, AMAZON, { items: [{ name: 'Desk lamp', totalCents: 3956 }, { name: 'Notebook', totalCents: 2000 }] });
+    seed.close();
+
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('suggested'), { timeout: 5000 });
+    await fileFirstLineAsCoffee();
+
+    // the pass puts the suggested receipt on the payment: suggested, then attached, and the person's filing stays
+    await runFillPass();
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect((await db.receiptLinks.get(receiptLinkId(DEMO_SPACE_ID, AMAZON)))?.txId).toBe('ra1'), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).not.toContain('suggested'), { timeout: 5000 });
+    expect(screen.getByTestId('review-cats').textContent).toMatch(/Coffee/);
+
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+    await waitFor(async () => {
+      const tx = await db.transactions.get('ra1');
+      expect(tx?.needsReview).toBe(0);
+      expect(tx?.cats?.map(({ catId, amountCents }) => ({ catId, amountCents }))).toEqual([
+        { catId: 'coffee', amountCents: 3956 },
+        { catId: 'consumptionOther', amountCents: 2000 },
+      ]);
+      const link = await db.receiptLinks.get(receiptLinkId(DEMO_SPACE_ID, AMAZON));
+      expect(link?.txId).toBe('ra1');
+      expect(link?.picks).toEqual({ ra1: [{ line: 0, catId: 'coffee', amountCents: 3956 }] });
+    }, { timeout: 8000 });
+    db.close();
+  }, 30_000);
+
+  it('#802: a Confirm while the fill pass is on its way: the pass finds the card confirmed and leaves it as the person said', async () => {
+    await seedShopsAndCard();
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revmeet'), { trackOutbox: false });
+    const { receiptLinkId } = await import('@/domain/feedIds');
+    await seedRepo.upsert('receipt', AMZ_FEED, AMAZON, { items: [{ name: 'Desk lamp', totalCents: 3956 }, { name: 'Notebook', totalCents: 2000 }] });
+    seed.close();
+
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('suggested'), { timeout: 5000 });
+    await fileFirstLineAsCoffee();
+
+    // the pass has read the rows and waits to write; the person confirms; then the pass writes from what it read
+    let atWrite!: () => void;
+    const reached = new Promise<void>((resolve) => {
+      atWrite = resolve;
+    });
+    let mayWrite!: () => void;
+    const go = new Promise<void>((resolve) => {
+      mayWrite = resolve;
+    });
+    let passDone!: (count: number) => void;
+    const passed = new Promise<number>((resolve) => {
+      passDone = resolve;
+    });
+    fillPass = async (write) => {
+      atWrite();
+      await go;
+      const count = await write();
+      passDone(count);
+      return count;
+    };
+    const { requestReviewSuggestions } = await import('@/application/reviewSuggestions');
+    requestReviewSuggestions(DEMO_SPACE_ID);
+    await reached;
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect((await db.transactions.get('ra1'))?.needsReview).toBe(0), { timeout: 8000 });
+    mayWrite();
+    await passed;
+    await waitFor(async () => {
+      const tx = await db.transactions.get('ra1');
+      expect(tx?.needsReview).toBe(0);
+      expect(tx?.autoFill ?? null).toBeNull();
+      expect(tx?.cats?.map(({ catId, amountCents }) => ({ catId, amountCents }))).toEqual([
+        { catId: 'coffee', amountCents: 3956 },
+        { catId: 'consumptionOther', amountCents: 2000 },
+      ]);
+      const link = await db.receiptLinks.get(receiptLinkId(DEMO_SPACE_ID, AMAZON));
+      expect(link?.txId).toBe('ra1');
+      expect(link?.auto ?? 0).toBe(0);
+      expect(link?.picks).toEqual({ ra1: [{ line: 0, catId: 'coffee', amountCents: 3956 }] });
+    }, { timeout: 8000 });
+    db.close();
+  }, 30_000);
+
   it('a photo whose lines filed the card goes with the confirm where the person asked for that, as on the transaction page', async () => {
     await seedShopsAndCard();
     const { setReceiptPhotoCleanup } = await import('@/features/shopping/receiptAi');
@@ -2264,6 +2391,41 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     db.close();
   }, 30_000);
 
+  it('#802: a bulk confirm still asks about a sibling’s receipt the fill pass took from its proposal a moment before', async () => {
+    await seedShopsAndCard();
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revwalk2'), { trackOutbox: false });
+    const { receiptLinkId } = await import('@/domain/feedIds');
+    const SECOND = 'rcp2:amazon-nl:demo_conn_amz:a2';
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'ra2', {
+      accountId: 'demo_main', date: '2026-01-11', amountCents: -5798, currency: 'EUR', merchant: 'Amzn Mktp NL', catId: 'groceries', needsReview: 1,
+    });
+    await seedRepo.upsert('receipt', AMZ_FEED, SECOND, { source: 'amazon-nl', instanceId: 'demo_conn_amz', date: '2026-01-11', totalCents: 6100, merchant: 'Amazon.nl' });
+    await seedRepo.upsert('receiptLink', DEMO_SPACE_ID, receiptLinkId(DEMO_SPACE_ID, SECOND), { receiptId: SECOND, feedSpaceId: AMZ_FEED, proposedTxId: 'ra2', auto: 1 });
+    seed.close();
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('Amazon.nl'), { timeout: 5000 });
+    await screen.findByTestId('review-bulk', {}, { timeout: 5000 });
+
+    // the pass takes the sibling's proposal as munni's guess, the instant before the person confirms in bulk
+    await runFillPass();
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect((await db.receiptLinks.get(receiptLinkId(DEMO_SPACE_ID, SECOND)))?.txId).toBe('ra2'), { timeout: 5000 });
+    // the same pass put the card's own receipt on it: once the card shows that, the screen knows what the pass did
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).not.toContain('suggested'), { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('review-bulk-toggle'));
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+
+    const context = await screen.findByTestId('receipt-queue-context', {}, { timeout: 8000 });
+    expect(context.textContent).toContain('1/1');
+    expect(context.textContent).toContain('Amzn Mktp NL');
+    fireEvent.click(screen.getByTestId('receipt-queue-skip'));
+    await waitFor(() => expect(screen.queryByTestId('receipt-queue-context')).toBeNull(), { timeout: 5000 });
+    expect((await db.transactions.get('ra2'))?.needsReview).toBe(0);
+    db.close();
+  }, 30_000);
+
   it('a receipt attached to another payment stays on the list and says where it sits (user 2026-10-08: several payments, one receipt)', async () => {
     await seedShopsAndCard();
     const seed = new MunniDB('munni_demo');
@@ -2309,6 +2471,19 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     expect(markedReceiptId(AUTO_STAGE, 'a', 'c')).toBe('a');
     expect(markedReceiptId(AUTO_STAGE, null, 'c')).toBe('c');
     expect(markedReceiptId(AUTO_STAGE, null, null)).toBeNull();
+  });
+});
+
+describe('#802: the card’s filing by receipt lines while its receipt changes hands', () => {
+  it('stays on the receipt shown, and between the card’s two reads on the one the list says is this card’s; a pick of another receipt or of none lets it go', async () => {
+    const { keepsFiling } = await import('./useReviewReceiptLines');
+    // suggested, then attached: the same receipt is on show
+    expect(keepsFiling('r1', { id: 'r1' }, () => false)).toBe(true);
+    // the list of receipts already has it on this payment, the card's own read of it has not landed yet
+    expect(keepsFiling('r1', null, (id) => id === 'r1')).toBe(true);
+    // the person picked another receipt, or none, or it went to another payment
+    expect(keepsFiling('r1', { id: 'r2' }, () => true)).toBe(false);
+    expect(keepsFiling('r1', null, () => false)).toBe(false);
   });
 });
 
