@@ -1,6 +1,6 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import { visibleTransactions, writeTxTransform, type SpaceTx } from '@/db/joined';
+import { visibleTransactions, writeTxTransform, type SpaceTx, type TxTransformFields } from '@/db/joined';
 import { accountStamp, movementCatFor } from '@/domain/txType';
 import { autoSubFor, stampMovementSub } from '@/domain/categories';
 
@@ -69,4 +69,13 @@ export async function pairWithExistingRow(
       (sourceType ? movementCatFor(sourceType, picked.amountCents) : autoSubFor('transfer', picked.amountCents)),
     needsReview: 0,
   });
+}
+
+/** #814: a decision without an other side takes a similar row's own along, as it did on the payment it was made on: the
+ *  pair is let go on both sides here, and the fields returned clear the row's account in the write that files it */
+export async function letCounterGo(repo: Repo, spaceId: string, item: SpaceTx, rows: SpaceTx[] | undefined): Promise<TxTransformFields> {
+  if (!item.linkedAccountId) return {};
+  if (!item.transferPeerId) return { linkedAccountId: null as never };
+  await releasePeerLeg(repo.store, repo, spaceId, item, rows);
+  return { linkedAccountId: null as never, transferPeerId: null as never };
 }

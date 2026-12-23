@@ -1,6 +1,6 @@
 import { localDate } from '@/domain/periods';
 import { SelectAllRow } from '@/ui/SelectAllRow';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { useQuery } from '@/db/useQuery';
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
@@ -47,6 +47,7 @@ import { useAttachableReceipts } from '@/application/connections';
 import { useProposedMatches } from '@/application/receiptLinks';
 import { EntryLinkSection } from './EntryLinkSection';
 import { ReimburseSection } from './ReimburseSection';
+import { linkWalkOfferedFor, offerLinkWalk, startLinkWalk, subscribeLinkWalkOffer } from './linkWalk';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useCanEdit } from '@/app/useCanEdit';
 import { SplitEditorSheet } from './SplitEditorSheet';
@@ -57,7 +58,7 @@ import { TxFormSheet } from './TxFormSheet';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { kindOf } from '@/domain/txKind';
 import { mintMirrorForExistingLink, removeMirrorForDeletedSource } from '@/application/mirrorMint';
-import { pairWithExistingRow, releasePeerLeg } from '@/application/counterPair';
+import { letCounterGo, pairWithExistingRow, releasePeerLeg } from '@/application/counterPair';
 import { asSpaceAccount, writeTxTransform, type SpaceAccount, type TxTransformFields } from '@/db/joined';
 import { useAccountUnread, useCounterAccounts } from '@/application/accounts';
 import type { Repo } from '@/db/repo';
@@ -66,6 +67,7 @@ import {
   catBulkTargets,
   catsBulkTargets,
   isMultiPartRow,
+  linkWalkTargets,
   similarTo,
   splitBulkTargets,
   titleBulkTargets,
@@ -436,7 +438,10 @@ function DetailBulkBar({
   onChange,
   onApply,
   onDismiss,
+  kind,
 }: Readonly<{
+  /** #814: 'link' offers to walk the rows one by one in the link screen, where the others apply at once */
+  kind?: 'link';
   targets: SpaceTx[];
   selected: ReadonlySet<string>;
   onChange: (next: ReadonlySet<string>) => void;
@@ -451,9 +456,11 @@ function DetailBulkBar({
     else next.add(id);
     onChange(next);
   };
+  const offerText = t(kind === 'link' ? 'tx.linkWalkOffer' : 'tx.bulkOffer', { n: selected.size });
+  const applyText = t(kind === 'link' ? 'tx.linkWalkStart' : 'tx.bulkApply');
 
   return (
-    <div className="border-t border-line-2 bg-accent-soft/30" data-testid="tx-detail-bulk-offer">
+    <div className="border-t border-line-2 bg-accent-soft/30" data-testid="tx-detail-bulk-offer" data-kind={kind}>
       <div className="flex items-center gap-3 px-4 py-2.5">
         <button
           data-testid="tx-detail-bulk-expand"
@@ -461,15 +468,15 @@ function DetailBulkBar({
           className="m-tap flex min-w-0 flex-1 items-center gap-3 border-none bg-transparent p-0 text-left"
         >
           <Icon name="content-copy" size={16} color="var(--m-accent-deep)" />
-          <span className="min-w-0 flex-1 text-[13px] text-ink-2">{t('tx.bulkOffer', { n: selected.size })}</span>
+          <span className="min-w-0 flex-1 text-[13px] text-ink-2">{offerText}</span>
         </button>
         <button
           data-testid="tx-detail-bulk-apply"
           onClick={onApply}
           disabled={selected.size === 0}
-          className="m-tap border-none bg-transparent text-[13px] font-semibold text-accent-deep disabled:opacity-40"
+          className="m-tap shrink-0 border-none bg-transparent text-[13px] font-semibold text-accent-deep disabled:opacity-40"
         >
-          {t('tx.bulkApply')}
+          {applyText}
         </button>
         <button
           data-testid="tx-detail-bulk-dismiss"
@@ -481,7 +488,7 @@ function DetailBulkBar({
         </button>
       </div>
 
-      <Sheet open={open} onOpenChange={setOpen} title={t('tx.bulkOffer', { n: selected.size })} height={760} dragHandle>
+      <Sheet open={open} onOpenChange={setOpen} title={offerText} height={760} dragHandle>
         <SelectAllRow
           total={targets.length}
           selected={targets.filter((item) => selected.has(item.id)).length}
@@ -521,7 +528,7 @@ function DetailBulkBar({
           disabled={selected.size === 0}
           className="m-tap mt-3 w-full rounded-card border-none bg-accent py-3 text-[14px] font-semibold text-white disabled:opacity-40"
         >
-          {t('tx.bulkApply')}
+          {applyText}
         </button>
       </Sheet>
     </div>
@@ -1880,6 +1887,14 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   // a settlement AFTER arming rewrites the category attribution, so the stale offer must retire
   const bulkArmedReimbRef = useRef(0);
   const [bulkSelected, setBulkSelected] = useState<ReadonlySet<string>>(new Set());
+  const walkOfferFor = useSyncExternalStore(subscribeLinkWalkOffer, linkWalkOfferedFor);
+  const [linkUnticked, setLinkUnticked] = useState<ReadonlySet<string>>(new Set());
+  // like every offer it belongs to the payment it was made on: another payment's page retires it
+  useEffect(() => {
+    const offered = linkWalkOfferedFor();
+    if (offered && offered !== txId) offerLinkWalk(null);
+    setLinkUnticked(new Set());
+  }, [txId]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // #674: an offer belongs to the transaction it was made on; beside the list this screen stays mounted while another
   // row opens, and the offer stood on the next one
@@ -2202,6 +2217,17 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
 
   const titleTargets = titleBulkTargets(allTxs, tx, titleBulk);
 
+  // #814: after money that came in was linked, the rows that match it are offered for a walk through the link screen
+  const linkTargets = walkOfferFor === tx.id ? linkWalkTargets(allTxs, tx) : [];
+  const linkSelected = new Set(linkTargets.filter((item) => !linkUnticked.has(item.id)).map((item) => item.id));
+  const beginLinkWalk = () => {
+    const ids = linkTargets.filter((item) => linkSelected.has(item.id)).map((item) => item.id);
+    offerLinkWalk(null);
+    if (ids.length === 0) return;
+    startLinkWalk(ids);
+    void navigate({ to: '/transactions/$txId/link-reimb', params: { txId: ids[0] }, search: { walk: '1' } });
+  };
+
   const applyTitleBulk = async () => {
     if (!titleBulk) return;
     const picked = titleTargets.filter((target) => titleSelected.has(target.id));
@@ -2224,16 +2250,13 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
       return;
     }
     // one history line for the whole bulk; a plain account link rides along, each sibling links and waits (#268)
+    const offered = bulkOffer;
     for (const item of picked) {
-      await transform(
-        item,
-        {
-          catId: bulkOffer.catId,
-          needsReview: 0,
-          ...(bulkOffer.link ? { linkedAccountId: bulkOffer.link.accountId } : {}),
-        },
-        null,
-      );
+      // #814: a decision without an account takes the row's own along, pair and all, as it did on this payment
+      await repo.atomic(async (set) => {
+        const counter = offered.link ? { linkedAccountId: offered.link.accountId } : await letCounterGo(set, spaceId, item, allTxs);
+        await writeTxTransform(set, item, { catId: offered.catId, needsReview: 0, ...counter });
+      });
     }
     if (picked.length) void logActivity(store, repo, spaceId, 'txCategory', `${txTitle(tx)} +${picked.length}`);
     setBulkOffer(null);
@@ -2435,6 +2458,16 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
               onChange={setCatsSelected}
               onApply={() => void applyCatsBulk()}
               onDismiss={() => setCatsBulk(null)}
+            />
+          )}
+          {!bulkOffer && !splitBulk && !catsBulk && canEdit && linkTargets.length > 0 && (
+            <DetailBulkBar
+              kind="link"
+              targets={linkTargets}
+              selected={linkSelected}
+              onChange={(next) => setLinkUnticked(new Set(linkTargets.filter((item) => !next.has(item.id)).map((item) => item.id)))}
+              onApply={beginLinkWalk}
+              onDismiss={() => offerLinkWalk(null)}
             />
           )}
         </div>

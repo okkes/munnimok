@@ -38,6 +38,14 @@ export const splitBulkTargets = (allTxs: SpaceTx[] | undefined, tx: SpaceTx, sou
   );
 };
 
+/** #814: money from the same sender that pays nothing back yet, oldest first: what a link made on one of them is
+ *  offered for. A payment offers nothing: every other purchase at the same shop would come up */
+export const linkWalkTargets = (allTxs: SpaceTx[] | undefined, tx: SpaceTx): SpaceTx[] => {
+  if (tx.amountCents <= 0) return [];
+  const paying = new Set((allTxs ?? []).flatMap((row) => (row.reimbursements ?? []).map((link) => link.txId)));
+  return similarTo(allTxs, tx, (item) => !isMultiPartRow(item) && !paying.has(item.id)).sort((a, b) => a.date.localeCompare(b.date));
+};
+
 export const catsBulkTargets = (allTxs: SpaceTx[] | undefined, tx: SpaceTx, entries: readonly TxSplitCat[]): SpaceTx[] => {
   const pctSpread = entries.every((e) => e.pct != null);
   const totalCents = entries.reduce((sum, e) => sum + e.amountCents, 0);
@@ -58,7 +66,9 @@ export async function writeCatsBulk(
     const scaled = scaleCatsTo(entries as NonNullable<TxSplit['cats']>, Math.abs(item.amountCents));
     if (!scaled || scaled.length < 2) continue;
     const primary = scaled.reduce((best, e) => (e.amountCents > best.amountCents ? e : best), scaled[0]);
-    await transform(item, { cats: scaled, catId: primary.catId, needsReview: 0 }, null);
+    // #814: a spread means regular categories: the row lets its account go, as the payment the spread was made on does
+    const counter = item.linkedAccountId ? { linkedAccountId: null as never } : {};
+    await transform(item, { cats: scaled, catId: primary.catId, needsReview: 0, ...counter }, null);
     n++;
   }
   return n;

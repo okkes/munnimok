@@ -186,9 +186,12 @@ const reimburseLinkRoute = createRoute({
   getParentRoute: () => transactionsRoute,
   path: '$txId/link-reimb',
   component: ReimburseLinkScreen,
-  // #126: a link opened from a part page targets that part
-  validateSearch: (search: Record<string, unknown>): { part?: string } =>
-    typeof search.part === 'string' && search.part.length > 0 ? { part: search.part } : {},
+  validateSearch: (search: Record<string, unknown>): { part?: string; walk?: string } => ({
+    // #126: a link opened from a part page targets that part
+    ...(typeof search.part === 'string' && search.part.length > 0 ? { part: search.part } : {}),
+    // #814: a run over the matching rows; its list is not in the address, so a reload shows the plain screen
+    ...(String(search.walk) === '1' ? { walk: '1' } : {}),
+  }),
 });
 const recurringRoute = createRoute({
   getParentRoute: () => appRoute,

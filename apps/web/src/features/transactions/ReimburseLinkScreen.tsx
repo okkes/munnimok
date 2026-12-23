@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
+import { useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
 import { localDate } from '@/domain/periods';
 import { useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
@@ -24,6 +24,7 @@ import type { CurrencyOf } from '@/domain/reimbursement';
 import { expenseNeedCents, partOpenCents, suggestCounterparts } from '@/domain/reimburseMatch';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import { fmtLinkDay } from './ReimburseSection';
+import { linkWalkStep, offerLinkWalk } from './linkWalk';
 import { useReimburseLinks } from './useReimburseLinks';
 import type { LinkEntry } from './useReimburseLinks';
 import { AmountInput } from '@/ui/AmountInput';
@@ -214,19 +215,44 @@ export function ReimburseLinkScreen() {
   const navigate = useNavigate();
   const { txId } = useParams({ strict: false }) as { txId: string };
   // #126 r5: opened from a part page → the link targets that part
-  const { part: partId } = useSearch({ strict: false }) as { part?: string };
+  const { part: partId, walk } = useSearch({ strict: false }) as { part?: string; walk?: string };
+  const router = useRouter();
   const allTxs = useSpaceTransactions();
   const tx = useMemo(() => allTxs?.find((row) => row.id === txId), [allTxs, txId]);
   const { linkMany } = useReimburseLinks(allTxs);
   const failure = useWriteFailure('reimburse.link');
+  // #814: in a run over the matching rows each one takes the screen in turn; the run is one step of history, so back leaves it
+  const step = walk === '1' ? linkWalkStep(txId) : null;
+  const onward = () => {
+    if (step?.nextId) void navigate({ to: '/transactions/$txId/link-reimb', params: { txId: step.nextId }, search: { walk: '1' }, replace: true });
+    else router.history.back();
+  };
   const link = async (picks: readonly PickedLink[]): Promise<boolean> => {
     if (!tx) return false;
     const saved = await failure.run(() => linkMany(linkEntriesFor(tx, partId, picks)));
+    if (!saved) return false;
+    if (step) {
+      onward();
+      return true;
+    }
+    // money that came in was linked: the rows that match it can be linked next (#814)
+    if (!partId && tx.amountCents > 0) offerLinkWalk(tx.id);
     // replace, not back: back from the detail must not resurface a stale picker
-    if (saved) void navigate({ to: '/transactions/$txId', params: { txId }, search: partId ? { part: partId } : {}, replace: true });
-    return saved;
+    void navigate({ to: '/transactions/$txId', params: { txId }, search: partId ? { part: partId } : {}, replace: true });
+    return true;
   };
-  return <ReimburseLinkPicker tx={tx} partId={partId} allTxs={allTxs} onConfirm={link} writeFailed={failure.failed} />;
+  return (
+    <ReimburseLinkPicker
+      // each row of a run starts clean: nothing picked for the row before rides along
+      key={txId}
+      tx={tx}
+      partId={partId}
+      allTxs={allTxs}
+      onConfirm={link}
+      writeFailed={failure.failed}
+      {...(step ? { walk: { at: step.at, of: step.of, onSkip: onward }, onBack: () => router.history.back() } : {})}
+    />
+  );
 }
 
 /** also serves a transaction still being typed (#348): nothing is written here, the picks go to the caller */
@@ -238,6 +264,7 @@ export function ReimburseLinkPicker({
   onConfirm,
   onBack = () => window.history.back(),
   writeFailed = false,
+  walk,
 }: Readonly<{
   tx: SpaceTx | undefined;
   partId?: string;
@@ -248,6 +275,8 @@ export function ReimburseLinkPicker({
   onBack?: () => void;
   /** the host's write of the picks did not land */
   writeFailed?: boolean;
+  /** #814: this payment is one of a run of matching rows: where it stands, and the way past it */
+  walk?: { at: number; of: number; onSkip: () => void };
 }>) {
   const { t, lang } = useLang();
   const { store } = useData();
@@ -586,8 +615,21 @@ export function ReimburseLinkPicker({
           </IconButton>
         }
       />
+      {walk && (
+        <div className="flex shrink-0 items-center gap-3 bg-accent-soft/30 px-5 py-2" data-testid="reimb-walk">
+          <span className="min-w-0 flex-1 text-[12px] font-medium text-ink-2">{t('reimb.walkProgress', { at: walk.at, of: walk.of })}</span>
+          <button
+            type="button"
+            data-testid="reimb-walk-skip"
+            onClick={walk.onSkip}
+            className="m-tap shrink-0 border-none bg-transparent text-[13px] font-semibold text-accent-deep"
+          >
+            {t('action.skip')}
+          </button>
+        </div>
+      )}
       {tx && (
-        <div className="shrink-0 border-b border-line-2 px-5 pb-2 text-[12px] text-ink-3" data-testid="reimb-link-anchor">
+        <div className={`shrink-0 border-b border-line-2 px-5 pb-2 text-[12px] text-ink-3${walk ? ' pt-2' : ''}`} data-testid="reimb-link-anchor">
           {/* #744: the day is what the rows below are read against */}
           {cleanBankText(tx.merchant)} · {localDate(tx.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' })} ·{' '}
           {fmtCents(tx.amountCents, tx.currency, lang, { sign: true })}
