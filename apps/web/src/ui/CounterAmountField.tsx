@@ -3,6 +3,7 @@ import { localDate } from '@/domain/periods';
 import type { RateSource } from '@/domain/fx';
 import { AmountInput } from '@/ui/AmountInput';
 import { blockerRing } from '@/ui/FormBlockerNote';
+import { amountPlaceholder } from '@/lib/money';
 
 /** where a suggested figure came from, as the field says it */
 export interface CounterEstimate {
@@ -50,7 +51,7 @@ export function CounterAmountField({
           value={value}
           onValue={onValue}
           invalid={invalid}
-          placeholder={t('reimb.counterLabel')}
+          placeholder={amountPlaceholder(currency, ',')}
           wrapClassName="w-32"
           className={`h-9 w-full rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none${blockerRing(invalid)}`}
         />

@@ -6,7 +6,7 @@ import type { SpaceTx } from '@/application/transactions';
 import { refreshRates, useRateBook } from '@/application/fxBook';
 import { useData } from '@/app/data';
 import { LOCALES, useLang } from '@/i18n';
-import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
+import { amountPlaceholder, centsToInput, fieldCents, fmtCents } from '@/lib/money';
 import { cleanBankText } from '@/lib/text';
 import { filterTxs } from '@/domain/txFilter';
 import { suggestCounter } from '@/domain/counterAmount';
@@ -503,7 +503,7 @@ export function ReimburseLinkPicker({
               value={pick.text}
               onValue={(text) => setText(key, text)}
               invalid={error?.key === key}
-              placeholder={t('reimb.amountLabel')}
+              placeholder={amountPlaceholder(currency, ',')}
               wrapClassName="w-32"
               className={`h-9 w-full rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none${blockerRing(error?.key === key)}`}
             />

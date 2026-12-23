@@ -1668,6 +1668,9 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
     await pickDollarRefund();
     const counter = (await screen.findByTestId('reimb-counter-usd-refund')) as HTMLInputElement;
     expect(counter.value).toBe('');
+    // an empty field shows a figure, not its name: the name is longer than the field and ran under the currency
+    expect(counter.placeholder).toBe('0,00');
+    expect((screen.getByTestId('reimb-amount-usd-refund') as HTMLInputElement).placeholder).toBe('0,00');
     expect(screen.getByTestId('reimb-counter-usd-refund-norate').textContent).toContain('USD');
     fireEvent.click(screen.getByTestId('reimb-save'));
     expect(screen.getByTestId('reimb-amount-error').textContent).toBeTruthy();
