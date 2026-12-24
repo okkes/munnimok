@@ -807,6 +807,26 @@ describe('Receipts (demo identity)', () => {
     expect(screen.getByTestId('receipt-card-total').textContent).toBe('£24.00');
   }, 20_000);
 
+  it('a receipt that names no currency reads in the payment it is on everywhere, and one on no payment in the space’s', async () => {
+    renderApp('/receipts');
+    await screen.findByTestId('screen-receipts');
+    const { db, repo } = await demoRepo();
+    const { receiptLinkId } = await import('@/domain/feedIds');
+    await repo.upsert('transaction', 'demo_space', 'usd-pay', { accountId: 'demo_main', date: '2026-07-03', amountCents: -1250, currency: 'USD', merchant: 'Corner Diner', catId: 'groceries', needsReview: 0 });
+    await repo.upsert('receipt', 'demo_space', 'bare-on', { source: 'photo', date: '2026-07-03', totalCents: 1250 });
+    await repo.upsert('receiptLink', 'demo_space', receiptLinkId('demo_space', 'bare-on'), { receiptId: 'bare-on', feedSpaceId: 'demo_space', txId: 'usd-pay', auto: 0 });
+    await repo.upsert('receipt', 'demo_space', 'bare-alone', { source: 'photo', date: '2026-07-04', totalCents: 800 });
+    db.close();
+    await waitFor(() => expect(screen.getByTestId('receipt-total-bare-on').textContent).toBe('$12.50'), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('receipt-total-bare-alone').textContent).toBe('€8.00'));
+    cleanup();
+    renderApp('/transactions/usd-pay');
+    await waitFor(() => expect(screen.getByTestId('receipt-card-total').textContent).toBe('$12.50'), { timeout: 5000 });
+    cleanup();
+    renderApp('/receipts/bare-on');
+    await waitFor(() => expect(screen.getByTestId('receipt-view-total').textContent).toContain('$12.50'), { timeout: 5000 });
+  }, 20_000);
+
   it('a match to check opens the receipt and the transaction it fits, so the answer is not a guess (user ss 2026-10-05)', async () => {
     const txId = await openFirstTx();
     const { db, repo } = await demoRepo();
@@ -2073,13 +2093,13 @@ describe('#797: a receipt’s figures as they are known', () => {
     renderWithData(<ReceiptBody receipt={shownReceipt(scan)} currency="EUR" />);
     expect((await screen.findByTestId('receipt-view-total')).textContent).toContain('Not known');
     cleanup();
-    renderWithData(<ReceiptList items={[{ receipt: scan }]} fallbackCurrency="EUR" onOpen={() => undefined} empty={null} />);
+    renderWithData(<ReceiptList items={[{ receipt: scan }]} onOpen={() => undefined} empty={null} />);
     expect((await screen.findByTestId('receipt-total-r-scan')).textContent).toBe('—Not known');
   });
 
   it('in the list a total not known is a dash, and a search by an amount’s digits leaves it out', async () => {
     const items = [{ receipt: row('r-a', { totalCents: null }) }, { receipt: row('r-b', { totalCents: 1250, totalSure: 'est', date: '2026-07-02' }) }];
-    renderWithData(<ReceiptList items={items} fallbackCurrency="EUR" onOpen={() => undefined} empty={null} />);
+    renderWithData(<ReceiptList items={items} onOpen={() => undefined} empty={null} />);
     expect((await screen.findByTestId('receipt-total-r-a')).textContent).toContain('Not known');
     expect(screen.getByTestId('receipt-total-r-b').textContent).toMatch(/^≈ €12\.50/);
     fireEvent.change(screen.getByTestId('receipts-search'), { target: { value: '1250' } });

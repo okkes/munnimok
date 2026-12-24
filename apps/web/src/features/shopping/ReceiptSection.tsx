@@ -30,6 +30,7 @@ import { markFreshPhoto, receiptPhotoCleanup } from './receiptAi';
 import { ReceiptPickSheet, ReceiptProposalCard } from './ReceiptPickSheet';
 import { applyPick, attachedElsewhere, candidatesFor, describeTxFor, dropAttached, itemCount, suggestionsFor } from './receiptPick';
 import { useFileByReceipt } from './useFileByReceipt';
+import { useReceiptCurrencyOf } from './useReceiptCurrency';
 
 // the ranking lives in receiptPick.ts so the review's helpers share it without importing this component
 export { rankForTx } from './receiptPick';
@@ -49,6 +50,7 @@ function AttachedReceiptCard({
   freshId,
 }: Readonly<{
   receipt: ReceiptRow;
+  /** the receipt's own, by `receiptCurrency` */
   currency: string;
   /** what the space filed the lines under on this payment */
   chosen?: ReadonlyMap<number, string>;
@@ -65,7 +67,6 @@ function AttachedReceiptCard({
   const items = receipt.items?.length ? ` · ${itemCount(receipt.items.length, t)}` : '';
   const pictures = useReceiptFiles(receiptImageIds(receipt)) ?? NO_PICTURES;
   const picture = pictures[0];
-  const own = receipt.currency ?? currency;
   return (
     <div className="overflow-hidden rounded-card border border-line bg-surface">
       <button data-testid="receipt-card" onClick={onOpen} className="m-tap block w-full border-none bg-transparent p-0 text-left">
@@ -83,12 +84,12 @@ function AttachedReceiptCard({
         <span className="flex items-center gap-2 px-4 py-2.5">
           <Icon name={photo ? 'camera-outline' : 'storefront-outline'} size={15} color="var(--m-ink-3)" />
           <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink">{`${who}${items}`}</span>
-          <ReceiptFigure cents={knownTotal(receipt)} sure={receipt.totalSure} currency={own} total testId="receipt-card-total" className="m-num text-[12px] font-semibold text-ink" />
+          <ReceiptFigure cents={knownTotal(receipt)} sure={receipt.totalSure} currency={currency} total testId="receipt-card-total" className="m-num text-[12px] font-semibold text-ink" />
         </span>
       </button>
       {!!receipt.items?.length && (
         <div className="border-t border-line-2 px-4" data-testid="receipt-card-items">
-          <ReceiptItems items={receipt.items} currency={own} lineCats={receipt.lineCats} chosen={chosen} testIdPrefix="receipt-card" limit={CARD_LINES} />
+          <ReceiptItems items={receipt.items} currency={currency} lineCats={receipt.lineCats} chosen={chosen} testIdPrefix="receipt-card" limit={CARD_LINES} />
         </div>
       )}
       {onCategorise && (
@@ -189,6 +190,8 @@ export function ReceiptSection({
   const candidates = useMemo(() => candidatesFor(tx, attachable, proposal?.receiptId, convert), [tx, attachable, proposal?.receiptId, convert]);
   const elsewhere = useMemo(() => attachedElsewhere(attachable?.attachedTo, tx.id), [attachable, tx.id]);
   const describeTx = useMemo(() => describeTxFor(txs, lang, tx.currency), [txs, lang, tx.currency]);
+  const currencyOf = useReceiptCurrencyOf([receipt], tx.currency);
+  const shownIn = receipt ? currencyOf(receipt) : undefined;
 
   const openReceipt = (receiptId: string) => void navigate({ to: '/receipts/$receiptId', params: { receiptId }, search: { from: tx.id } });
 
@@ -251,16 +254,18 @@ export function ReceiptSection({
           )}
         </button>
       ) : (
-        <AttachedReceiptCard
-          receipt={receipt}
-          currency={tx.currency}
-          chosen={chosen}
-          onOpen={() => openReceipt(receipt.id)}
-          onChange={() => setAttachOpen(true)}
-          onCategorise={categorisable ? () => setCatsOpen(true) : undefined}
-          onRead={aiReader && canEdit && entry && receiptOps.canEdit(entry.data) ? dup.keep : undefined}
-          freshId={entry?.linkId}
-        />
+        shownIn && (
+          <AttachedReceiptCard
+            receipt={receipt}
+            currency={shownIn}
+            chosen={chosen}
+            onOpen={() => openReceipt(receipt.id)}
+            onChange={() => setAttachOpen(true)}
+            onCategorise={categorisable ? () => setCatsOpen(true) : undefined}
+            onRead={aiReader && canEdit && entry && receiptOps.canEdit(entry.data) ? dup.keep : undefined}
+            freshId={entry?.linkId}
+          />
+        )
       )}
       {dup.panel && <div className="mt-2">{dup.panel}</div>}
       {dupNote && (

@@ -19,16 +19,17 @@ import { receiptFigureText } from './ReceiptFigure';
 import { ReceiptPeekSheet } from './ReceiptPeekSheet';
 import { keepRead } from './keepRead';
 import { useFileByReceipt } from './useFileByReceipt';
+import { useReceiptCurrencyOf } from './useReceiptCurrency';
 
 type T = ReturnType<typeof useLang>['t'];
 
 /** the receipt as one sentence names it: "from <shop> of <day>" */
-function describe(receipt: Pick<ReceiptRow, 'merchant' | 'date' | 'totalCents' | 'totalSure' | 'currency'>, t: T, lang: ReturnType<typeof useLang>['lang']) {
+function describe(receipt: Pick<ReceiptRow, 'merchant' | 'date' | 'totalCents' | 'totalSure'>, currency: string | undefined, t: T, lang: ReturnType<typeof useLang>['lang']) {
   const date = receipt.date ? new Date(`${receipt.date.slice(0, 10)}T12:00:00`).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'long' }) : '';
   return {
     shop: receipt.merchant?.trim() || t('receipt.dup.someShop'),
     date,
-    amount: receipt.totalCents !== null && receipt.totalCents > 0 ? receiptFigureText(receipt.totalCents, receipt.totalSure, receipt.currency ?? 'EUR', lang, t) : '',
+    amount: currency && receipt.totalCents !== null && receipt.totalCents > 0 ? receiptFigureText(receipt.totalCents, receipt.totalSure, currency, lang, t) : '',
   };
 }
 
@@ -49,7 +50,8 @@ export function TwinNote({
   onOpen,
 }: Readonly<{ twin: ReceiptRow; testIdPrefix: string; onUse?: () => void; onOpen?: () => void }>) {
   const { t, lang } = useLang();
-  const said = describe(twin, t, lang);
+  const currencyOf = useReceiptCurrencyOf([twin], undefined);
+  const said = describe(twin, currencyOf(twin), t, lang);
   return (
     <div className="flex flex-col gap-2 rounded-card border border-line bg-surface p-3 text-left" data-testid={`${testIdPrefix}-twin`}>
       <p className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
@@ -142,6 +144,7 @@ export function useDuplicateKeeper(
   // #743: the receipt the question is about can be looked at first; it outlives the close flag so the look never empties mid-slide
   const [peeked, setPeeked] = useState<ReceiptRow | null>(null);
   const [peekOpen, setPeekOpen] = useState(false);
+  const currencyOf = useReceiptCurrencyOf([pending?.kept], undefined);
 
   const keptOnHere = async (receipt: ReceiptRow): Promise<string[]> => {
     const link = await store.get('receiptLink', receiptLinkId(spaceId, receipt.id));
@@ -204,7 +207,7 @@ export function useDuplicateKeeper(
 
   let panel: ReactNode = null;
   if (pending?.step === 'ask') {
-    const said = describe(pending.kept, t, lang);
+    const said = describe(pending.kept, currencyOf(pending.kept), t, lang);
     const look = () => {
       setPeeked(pending.kept);
       setPeekOpen(true);
@@ -234,7 +237,7 @@ export function useDuplicateKeeper(
           open={peekOpen}
           onOpenChange={setPeekOpen}
           receipt={peeked}
-          currency={pending.kept.currency ?? 'EUR'}
+          currency={undefined}
           testIdPrefix={`${testIdPrefix}-peek`}
         />
       </div>

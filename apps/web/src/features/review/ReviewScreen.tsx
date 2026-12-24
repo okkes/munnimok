@@ -27,6 +27,7 @@ import { applyPick, attachedElsewhere, candidatesFor, describeTxFor, dropAttache
 import { ReceiptPickSheet } from '@/features/shopping/ReceiptPickSheet';
 import { ReceiptPeekSheet } from '@/features/shopping/ReceiptPeekSheet';
 import { receiptFigureText } from '@/features/shopping/ReceiptFigure';
+import { useReceiptCurrencyOf } from '@/features/shopping/useReceiptCurrency';
 import { knownTotal } from '@/domain/storeReceipts';
 import { ReceiptShotsStep, useReceiptShots } from '@/features/shopping/ReceiptShots';
 import { OfferedTwinNote } from '@/features/shopping/ReceiptDuplicate';
@@ -542,12 +543,16 @@ function receiptRowFor(
     stage: ReceiptStage;
     auto: ReceiptRow | null;
   },
-  currency: string,
+  currencyOf: (receipt: ReceiptRow) => string | undefined,
   lang: ReturnType<typeof useLang>['lang'],
   t: ReturnType<typeof useLang>['t'],
 ): { face: string; receipt?: ReceiptRow; asks: boolean } {
   const { attached, proposal, stage, auto } = state;
-  const name = (r: ReceiptRow) => `${r.merchant ?? partyName(r.source)} · ${receiptFigureText(knownTotal(r), r.totalSure, r.currency ?? currency, lang, t)}`;
+  const name = (r: ReceiptRow) => {
+    const who = r.merchant ?? partyName(r.source);
+    const shownIn = currencyOf(r);
+    return shownIn ? `${who} · ${receiptFigureText(knownTotal(r), r.totalSure, shownIn, lang, t)}` : who;
+  };
   const none = { face: t('review.receiptNone'), asks: false };
   if (stage.kind === 'picked') return { face: name(stage.receipt), receipt: stage.receipt, asks: true };
   if (stage.kind === 'none') return none;
@@ -2056,7 +2061,11 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
   });
   const { filed } = lines;
   const draft = stagedDraft ?? filed?.draft ?? spreadDraft;
-  const receiptRow = receiptRowFor({ attached: attachedReceipt, proposal: receiptProposal, stage: receiptStage, auto: autoReceipt }, tx.currency, lang, t);
+  const receiptCurrencyOf = useReceiptCurrencyOf(
+    [attachedReceipt, receiptStage.kind === 'picked' ? receiptStage.receipt : null, receiptProposal ? { id: receiptProposal.receiptId, currency: receiptProposal.currency } : null, autoReceipt],
+    tx.currency,
+  );
+  const receiptRow = receiptRowFor({ attached: attachedReceipt, proposal: receiptProposal, stage: receiptStage, auto: autoReceipt }, receiptCurrencyOf, lang, t);
   const lookAtReceipt = (receipt: ReceiptRow) => {
     setReceiptLook(receipt);
     setReceiptLookOpen(true);

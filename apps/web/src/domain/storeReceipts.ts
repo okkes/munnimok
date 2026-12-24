@@ -42,7 +42,7 @@ export interface MatchableReceipt {
   date: string;
   /** null = not known: such a receipt is never matched by its amount */
   totalCents: number | null;
-  /** ISO; absent = the payment's own */
+  /** ISO; absent = the payment's it is matched with (see `receiptCurrency`) */
   currency?: string;
   payment?: ReceiptPayment;
   merchant?: string;
@@ -69,7 +69,12 @@ export const FOREIGN_UNDER = 0.02;
 /** how far over it: the bank's margin on the rate plus a card surcharge */
 export const FOREIGN_OVER = 0.05;
 
-/** a missing currency on either side is taken to be the other side's */
+/** the one rule for the currency a receipt's figures are in: its own; a row that names none (older photos and scans) is
+ *  in the payment it is on or is offered for, and one on no payment in the space's */
+export const receiptCurrency = (receipt: { currency?: string }, paymentCurrency: string | undefined, spaceCurrency: string): string =>
+  receipt.currency ?? paymentCurrency ?? spaceCurrency;
+
+/** against the payment it is on or is offered for (`currency`): a receipt that names none is in that payment's */
 export const inOtherCurrency = (receipt: { currency?: string }, currency: string | undefined): boolean =>
   !!receipt.currency && !!currency && receipt.currency !== currency;
 

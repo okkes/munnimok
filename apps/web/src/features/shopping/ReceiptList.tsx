@@ -10,6 +10,7 @@ import type { ReceiptRow } from '@/db/types';
 import { knownTotal } from '@/domain/storeReceipts';
 import { ReceiptFigure } from './ReceiptFigure';
 import { itemCount, receiptFilter, receiptParties } from './receiptPick';
+import { useReceiptCurrencyOf } from './useReceiptCurrency';
 
 /** the source a photo carries; its chip reads "Scanned" */
 export const PHOTO_SOURCE = 'photo';
@@ -38,7 +39,6 @@ const byDay = (items: readonly ReceiptListItem[]): [string, ReceiptListItem[]][]
 export function ReceiptList({
   items,
   linkState = false,
-  fallbackCurrency,
   onOpen,
   empty,
   children,
@@ -47,8 +47,6 @@ export function ReceiptList({
   items: readonly ReceiptListItem[] | undefined;
   /** a space's list says which receipts hold no transaction yet and offers them as a filter */
   linkState?: boolean;
-  /** what a receipt that names no currency is shown in */
-  fallbackCurrency: string;
   onOpen: (receipt: ReceiptRow) => void;
   empty: ReactNode;
   /** stands between the filters and the days (a space's matches to check) */
@@ -63,6 +61,8 @@ export function ReceiptList({
   const shops = useMemo(() => receiptParties(all.map((item) => item.receipt).filter((r) => r.source !== PHOTO_SOURCE)), [all]);
   const scanned = all.some((item) => item.receipt.source === PHOTO_SOURCE);
   const unlinkedCount = linkState ? all.filter((item) => !item.txIds?.length).length : 0;
+  const receipts = useMemo(() => all.map((item) => item.receipt), [all]);
+  const currencyOf = useReceiptCurrencyOf(receipts, undefined);
 
   const days = useMemo(() => {
     const matches = receiptFilter(query, source);
@@ -74,6 +74,7 @@ export function ReceiptList({
   const pick = (next: string) => setSource((current) => (current === next ? null : next));
 
   const renderRow = ({ receipt, txIds, scope }: ReceiptListItem) => {
+    const shownIn = currencyOf(receipt);
     const photo = receipt.source === PHOTO_SOURCE;
     const holders = txIds?.length ?? 0;
     const facts = [
@@ -113,14 +114,16 @@ export function ReceiptList({
             {`× ${holders}`}
           </span>
         )}
-        <ReceiptFigure
-          cents={knownTotal(receipt)}
-          sure={receipt.totalSure}
-          currency={receipt.currency ?? fallbackCurrency}
-          total
-          testId={`receipt-total-${receipt.id}`}
-          className="m-num text-[13px] font-semibold text-ink"
-        />
+        {shownIn && (
+          <ReceiptFigure
+            cents={knownTotal(receipt)}
+            sure={receipt.totalSure}
+            currency={shownIn}
+            total
+            testId={`receipt-total-${receipt.id}`}
+            className="m-num text-[13px] font-semibold text-ink"
+          />
+        )}
       </button>
     );
   };

@@ -9,6 +9,7 @@ import { Button } from '@/ui/Button';
 import { Sheet } from '@/ui/Sheet';
 import { ReceiptBody, receiptTitle } from './ReceiptBody';
 import { filedLines } from './ReceiptItems';
+import { useReceiptCurrencyOf } from './useReceiptCurrency';
 
 /** what the space filed the receipt's lines under, on the first payment it put the receipt on; read only while the look
  *  is open, as the picker holds the sheet the whole time */
@@ -36,7 +37,8 @@ export function ReceiptPeekSheet({
   onOpenChange: (next: boolean) => void;
   /** the receipt on show — kept through the close animation, so the body never empties mid-slide */
   receipt: ReceiptRow | null;
-  currency: string;
+  /** the payment's currency where the receipt is looked at for one; undefined where it is not */
+  currency: string | undefined;
   /** "Attach this one": the receipt is picked and the host closes both sheets; absent = a look only */
   onPick?: (receipt: ReceiptRow) => void;
   /** #786: the look comes first and the way to another receipt is on it */
@@ -47,6 +49,8 @@ export function ReceiptPeekSheet({
   const metas = useStoreConnMetas();
   const connection = receipt?.instanceId ? metas?.find((m) => m.id === receipt.instanceId) : undefined;
   const chosen = useFiledHere(receipt, open);
+  const currencyOf = useReceiptCurrencyOf([receipt], currency);
+  const shownIn = receipt ? currencyOf(receipt) : undefined;
   return (
     <Sheet
       open={open}
@@ -73,11 +77,11 @@ export function ReceiptPeekSheet({
     >
       {/* the body owns the pull: a finger on the picture or the items scrolls, the title bar still dismisses */}
       <div className="flex flex-col gap-3 pt-1" data-sheet-no-drag data-testid={testIdPrefix}>
-        {receipt && (
+        {receipt && shownIn && (
           <ReceiptBody
             key={receipt.id}
             receipt={receipt}
-            currency={receipt.currency ?? currency}
+            currency={shownIn}
             connectionName={connection?.displayName}
             chosen={chosen}
             testIdPrefix={testIdPrefix}

@@ -19,6 +19,7 @@ import { Sheet } from '@/ui/Sheet';
 import { knownTotal } from '@/domain/storeReceipts';
 import { ReceiptFigure } from './ReceiptFigure';
 import { ReceiptPeekSheet } from './ReceiptPeekSheet';
+import { useReceiptCurrencyOf } from './useReceiptCurrency';
 import { filterReceipts, itemCount, receiptFilter, receiptParties } from './receiptPick';
 
 /** the sheet only reports picks: the review stages one for its confirm, the detail and the bulk walk link or swap at once */
@@ -145,6 +146,9 @@ export function ReceiptProposalCard({
 }>) {
   const { t, lang } = useLang();
   const items = link.items?.length ? ` · ${itemCount(link.items.length, t)}` : '';
+  const shown = { id: link.receiptId, currency: link.currency };
+  const currencyOf = useReceiptCurrencyOf([shown], currency);
+  const shownIn = currencyOf(shown);
   return (
     <div className={`overflow-hidden rounded-card border border-line bg-surface ${className}`} data-testid={ids.card}>
       <ProposalRow
@@ -152,7 +156,7 @@ export function ReceiptProposalCard({
         color="var(--m-accent-deep)"
         title={link.merchant ?? partyName(link.source)}
         sub={`${t('receipts.proposedBadge')} · ${fmtReceiptDay(link.date, lang)}${items}`}
-        amount={<ReceiptFigure cents={knownTotal(link)} sure={link.totalSure} currency={link.currency ?? currency} total />}
+        amount={shownIn && <ReceiptFigure cents={knownTotal(link)} sure={link.totalSure} currency={shownIn} total />}
         testId={ids.open ?? `${ids.card}-open`}
         onOpen={onOpenReceipt}
       />
@@ -191,7 +195,8 @@ function ReceiptPickRow({
   lit: boolean;
   /** a suggestion: its group carries the tint, the row's own marks stand out against it */
   tinted?: boolean;
-  currency: string;
+  /** the receipt's own, by `receiptCurrency`; undefined while it is read */
+  currency: string | undefined;
   note?: string;
   pickTestId: string;
   onSelect: () => void;
@@ -227,14 +232,16 @@ function ReceiptPickRow({
             </span>
           )}
         </span>
-        <ReceiptFigure
-          cents={knownTotal(receipt)}
-          sure={receipt.totalSure}
-          currency={receipt.currency ?? currency}
-          total
-          testId={`${pickTestId}-total`}
-          className="m-num shrink-0 text-[14px] font-semibold text-ink"
-        />
+        {currency && (
+          <ReceiptFigure
+            cents={knownTotal(receipt)}
+            sure={receipt.totalSure}
+            currency={currency}
+            total
+            testId={`${pickTestId}-total`}
+            className="m-num shrink-0 text-[14px] font-semibold text-ink"
+          />
+        )}
         <Icon name={selected ? 'radiobox-marked' : 'radiobox-blank'} size={20} color={selected ? 'var(--m-accent)' : 'var(--m-ink-4)'} />
       </button>
       {/* the look is offered on the chosen row only: one target a row, and the receipt is a tap away before it is attached */}
@@ -296,6 +303,7 @@ export function ReceiptPickSheet({
   const [span, setSpan] = useState({ from: 0, count: WINDOW });
   const [flashId, setFlashId] = useState<string | null>(null);
   const others = useRef<HTMLDivElement>(null);
+  const currencyOf = useReceiptCurrencyOf([...candidates, ...all], currency);
   const fresh = useRef<HTMLDivElement>(null);
   // the way to a new receipt opens at the top of a list that may be scrolled far down
   useEffect(() => {
@@ -368,7 +376,7 @@ export function ReceiptPickSheet({
         selected={chosenId === r.id}
         lit={(peekOpen && peeked?.id === r.id) || flashId === r.id}
         tinted={tinted}
-        currency={currency}
+        currency={currencyOf(r)}
         note={attachedNote(r.id)}
         pickTestId={`${rowPrefix}-${r.id}`}
         onSelect={() => setChosenId(r.id)}

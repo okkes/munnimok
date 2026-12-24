@@ -14,6 +14,7 @@ import {
   parseReceiptText,
   rateDaysOf,
   receiptAsk,
+  receiptCurrency,
   receiptFit,
   receiptParty,
   setCatalogStorePatterns,
@@ -250,6 +251,14 @@ describe('#712: a receipt in another currency', () => {
     expect(foreignTotal(pounds, 'EUR')).toBe(2350);
     expect(foreignTotal(pounds, 'GBP')).toBeUndefined();
     expect(foreignTotal(null, 'EUR')).toBeUndefined();
+  });
+});
+
+describe('which currency a receipt is in', () => {
+  it('its own; one that names none is in the payment it is on, else in the space’s', () => {
+    expect(receiptCurrency({ currency: 'TRY' }, 'EUR', 'EUR')).toBe('TRY');
+    expect(receiptCurrency({}, 'USD', 'EUR')).toBe('USD');
+    expect(receiptCurrency({}, undefined, 'EUR')).toBe('EUR');
   });
 });
 

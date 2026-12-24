@@ -724,7 +724,7 @@ export interface ReceiptRow extends SyncEnvelope, MinorUnitMark {
   totalCents: number | null;
   /** present = the total is estimated; absent = confirmed (or missing when `totalCents` is null) */
   totalSure?: FigureSure;
-  /** the party's currency (ISO); absent on photo receipts = the space's */
+  /** the party's currency (ISO); absent on older photos and scans: read through `receiptCurrency` */
   currency?: string;
   merchant?: string;
   items?: ReceiptItem[];
