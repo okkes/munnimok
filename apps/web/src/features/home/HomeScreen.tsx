@@ -369,7 +369,7 @@ export function HomeScreen() {
   );
   const debtStatuses = useLoanStatuses();
   const activeDebts = useMemo(() => (debtStatuses ?? []).filter((s) => s.account.archived !== 1), [debtStatuses]);
-  const debtTotals = useMemo(() => debtsOverview(activeDebts.map((s) => s.account)), [activeDebts]);
+  const debtTotals = useMemo(() => debtsOverview(activeDebts.map((s) => s.account), currency, book), [activeDebts, currency, book]);
   const insights = useInsights();
   const insightText = useInsightText(currency);
   const planning = usePlanning();
@@ -1169,13 +1169,20 @@ export function HomeScreen() {
           <Tile icon="hand-coin-outline" tone="negative" />
           <span className="min-w-0 flex-1">
             <span className="m-num block text-[15px] font-semibold text-ink" data-testid="home-debts-owed">
-              {fmtSensitive(debtTotals.totalOwedCents, currency)}
+              {markEstimated(fmtSensitive(debtTotals.owed.cents, currency), debtTotals.owed.estimated)}
             </span>
+            {/* loans in several currencies: each one's own sum beside the total it was converted into */}
+            {debtTotals.byCurrency.length > 1 && (
+              <span className="m-num block truncate text-[11px] text-ink-3" data-testid="home-debts-by-currency">
+                {debtTotals.byCurrency.map((group) => fmtSensitive(group.owedCents, group.currency, { asRecorded: true })).join(' · ')}
+              </span>
+            )}
             <span className="block text-[11px] text-ink-4">
-              {debtTotals.totalMonthlyCents > 0
-                ? t('debts.perMonth', { amount: fmt(debtTotals.totalMonthlyCents, currency) })
+              {debtTotals.monthly.cents > 0
+                ? t('debts.perMonth', { amount: markEstimated(fmt(debtTotals.monthly.cents, currency), debtTotals.monthly.estimated) })
                 : t('debts.count', { n: activeDebts.length })}
             </span>
+            <NotCountedNote count={debtTotals.owed.missing.length} testId="home-debts-not-counted" />
           </span>
           <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
         </button>

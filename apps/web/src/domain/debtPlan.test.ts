@@ -1,3 +1,4 @@
+import type { RateBook } from './fx';
 import { describe, expect, it } from 'vitest';
 import type { AccountRow } from '@/db/types';
 import {
@@ -23,6 +24,7 @@ import {
   simulateDebtAlone,
   simulatePlan,
   toPlanDebts,
+  planDebtsIn,
   yearTicks,
 } from './debtPlan';
 import type { PlanDebt } from './debtPlan';
@@ -459,6 +461,22 @@ describe('the end-date search counts in whole units of the debt’s own currency
 describe('from the accounts', () => {
   const account = (partial: Partial<AccountRow>): AccountRow =>
     ({ id: 'x', spaceId: 's', name: 'x', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 0, deleted: 0, fieldVersions: {}, ...partial }) as AccountRow;
+
+  it('a plan over loans in several currencies is walked in the space\'s currency at the latest rate; a loan without a rate is left out and named', () => {
+    const book: RateBook = { between: (from, to, on) => (from === 'USD' && to === 'EUR' && on === 'latest' ? { rate: 0.8, on: '2026-12-23', source: 'ECB' } : null) };
+    const plan = planDebtsIn([
+      { account: account({ id: 'eur', paymentCents: 10_000 }), remainingCents: 100_000 },
+      { account: account({ id: 'usd', currency: 'USD', paymentCents: 5_000 }), remainingCents: 50_000 },
+      { account: account({ id: 'kwd', currency: 'KWD', paymentCents: 10_000 }), remainingCents: 100_000 },
+    ], 'EUR', book);
+    expect(plan.debts.map((d) => [d.id, d.currency, d.balanceCents, d.minMonthlyCents, d.paymentCents])).toEqual([
+      ['eur', 'EUR', 100_000, 10_000, 10_000],
+      ['usd', 'EUR', 40_000, 4_000, 4_000],
+    ]);
+    expect(plan.estimated).toBe(true);
+    expect(plan.missing).toEqual([{ cents: 100_000, currency: 'KWD' }]);
+    expect(planDebtsIn([{ account: account({ id: 'eur', paymentCents: 10_000 }), remainingCents: 100_000 }], 'EUR', book)).toMatchObject({ estimated: false, missing: [] });
+  });
 
   it('the active tracked loans become plan debts: remaining as the balance, the APR (unknown = 0, said so), the cadence-normalized payment, the weight', () => {
     const debts = toPlanDebts([

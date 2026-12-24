@@ -54,6 +54,23 @@ describe('Debts (demo identity)', () => {
     indexedDB.deleteDatabase('munni_demo');
   });
 
+  it('loans in two currencies are each summed in their own; the total leaves out the one without a rate and says so', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const repo = demoRepo(db);
+    await repo.upsert('account', 'demo_space', 'eur-loan', { name: 'Euro loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -120_000, openingCents: -120_000, paymentCents: 10_000 });
+    await repo.upsert('account', 'demo_space', 'usd-loan', { name: 'Dollar loan', type: 'loan', source: 'manual', currency: 'USD', balanceCents: -50_000, openingCents: -50_000, paymentCents: 5_000 });
+    db.close();
+    cleanup();
+    renderApp('/debts');
+    await waitFor(() => expect(screen.getByTestId('debts-not-counted').textContent).toMatch(/not counted|rate/i), { timeout: 5000 });
+    expect(screen.getByTestId('debts-by-currency-USD').textContent).toContain('500');
+    expect(screen.getByTestId('debts-by-currency-EUR').textContent).toContain('1,200');
+    expect(screen.getByTestId('debts-total-owed').textContent).not.toContain('1,700');
+  });
+
   it('#693: a loan paid back beyond what it owed says so — on the list, on the loan with the payment that went past zero, and on that payment', async () => {
     renderApp('/home');
     await screen.findByTestId('screen-home');

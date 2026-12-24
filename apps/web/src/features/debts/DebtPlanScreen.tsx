@@ -31,7 +31,7 @@ import {
   simulateBaseline,
   simulateDebtAlone,
   simulatePlan,
-  toPlanDebts,
+  planDebtsIn,
 } from '@/domain/debtPlan';
 import type {
   AloneResult,
@@ -47,6 +47,8 @@ import type {
 } from '@/domain/debtPlan';
 import type { AccountRow, RecurringEvery } from '@/db/types';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
+import { useRateBook } from '@/application/fxBook';
 import { compactMoney } from '@/features/trends/format';
 import { HelpButton } from '@/features/help/HelpButton';
 import { LoanTile } from './DebtsScreen';
@@ -662,7 +664,10 @@ export function DebtPlanScreen() {
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
   const currency = space?.currency ?? 'EUR';
   const { fmt } = useDisplayMoney();
-  const money: Money = (amount) => fmt(amount, currency);
+  const rates = useRateBook();
+  // loans in other currencies are walked in the space's, converted at the latest rate; one without a rate is left out
+  const planned = useMemo(() => planDebtsIn(statuses ?? [], currency, rates), [statuses, currency, rates]);
+  const money: Money = (amount) => markEstimated(fmt(amount, currency), planned.estimated);
   const short: Money = (amount) => compactMoney(amount, currency, lang);
   const today = localToday();
   // #505: the plan stays a what-if for a reader — what it writes to the loans does not
@@ -704,7 +709,7 @@ export function DebtPlanScreen() {
     });
   };
 
-  const debts: PlanDebt[] = useMemo(() => toPlanDebts(statuses ?? []), [statuses]);
+  const debts: PlanDebt[] = planned.debts;
   const options = useMemo(
     () => ({ extraMonthlyCents: inputs.extraCents, lumpSumCents: inputs.lumpCents, extraByDebtCents: inputs.extraByDebt, rollover: inputs.rollover }),
     [inputs.extraCents, inputs.lumpCents, inputs.extraByDebt, inputs.rollover],
@@ -779,6 +784,7 @@ export function DebtPlanScreen() {
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-8">
         <ReadOnlyNote className="mb-3" testId="debtplan-readonly-note" />
+        <NotCountedNote count={planned.missing.length} testId="debtplan-not-counted" className="mb-3" />
         {statuses && debts.length === 0 && (
           <div className="flex flex-col items-center gap-2 px-6 pt-16 text-center" data-testid="debtplan-empty">
             <Icon name="hand-coin-outline" size={34} color="var(--m-ink-4)" />

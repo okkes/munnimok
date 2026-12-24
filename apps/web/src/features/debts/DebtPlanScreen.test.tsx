@@ -11,15 +11,16 @@ import { HlcClock } from '@/sync/hlc';
 const demoRepo = (db: MunniDB) => new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
 
 /** two loans the three orders disagree on: the card carries the higher rate, the car the smaller balance */
-async function seedLoans() {
+/** the loans in the space's currency: a plan walks one currency, and the demo profile holds no rate */
+async function seedLoans(currency = 'EUR') {
   const db = new MunniDB('munni_demo');
   const repo = demoRepo(db);
   await repo.upsert('account', 'demo_space', 'loan-car', {
-    name: 'Car loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -400_000,
+    name: 'Car loan', type: 'loan', source: 'manual', currency, balanceCents: -400_000,
     interestPctYear: 5, paymentCents: 20_000, paymentEvery: 'month',
   });
   await repo.upsert('account', 'demo_space', 'loan-card', {
-    name: 'Credit card', type: 'credit', source: 'manual', currency: 'EUR', balanceCents: -600_000,
+    name: 'Credit card', type: 'credit', source: 'manual', currency, balanceCents: -600_000,
     interestPctYear: 12, paymentCents: 15_000, paymentEvery: 'month', trackAsDebt: 1,
   });
   db.close();
@@ -72,7 +73,7 @@ describe('Payoff planner (#413)', () => {
       const db = new MunniDB('munni_demo');
       await demoRepo(db).upsert('space', 'demo_space', 'demo_space', { currency });
       db.close();
-      await seedLoans();
+      await seedLoans(currency);
       fireEvent.click(await screen.findByTestId(`debtplan-extra-chip-${chip}`));
       await waitFor(() => expect((screen.getByTestId('debtplan-extra') as HTMLInputElement).value).toBe(shown));
       expect(screen.getByTestId('debtplan-extra').getAttribute('aria-label')).toBe(`Extra per month (${currency})`);
@@ -85,6 +86,20 @@ describe('Payoff planner (#413)', () => {
       cleanup();
     }
   }, 30_000);
+
+  it('a loan in another currency than the space\'s, with no rate known, is left out of the plan and named as not counted', async () => {
+    renderApp('/debts/plan');
+    await screen.findByTestId('screen-debtplan');
+    await seedLoans();
+    const db = new MunniDB('munni_demo');
+    await demoRepo(db).upsert('account', 'demo_space', 'loan-usd', {
+      name: 'Dollar loan', type: 'loan', source: 'manual', currency: 'USD', balanceCents: -300_000, interestPctYear: 7, paymentCents: 10_000, paymentEvery: 'month',
+    });
+    db.close();
+    await waitFor(() => expect(screen.getByTestId('debtplan-not-counted')).toBeTruthy(), { timeout: 5000 });
+    await waitFor(() => expect(orderNames()).toHaveLength(2));
+    expect(orderNames().join(' ')).not.toMatch(/Dollar loan/);
+  });
 
   it('tsunami: the weight chips write to the loan and the heaviest goes first', async () => {
     renderApp('/debts/plan');

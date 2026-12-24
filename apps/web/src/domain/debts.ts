@@ -2,6 +2,8 @@ import type { AccountRow, AccountType, RecurringEvery } from '@/db/types';
 import { knownCents } from '@/lib/money';
 import { decodeHlc } from '@/sync/hlc';
 import { isRetiredDefault } from './defaultAccounts';
+import { sumIn } from './fx';
+import type { RateBook } from './fx';
 import { nextDueDate } from './recurring';
 
 // loans v2: the liability ACCOUNT is the debt: its balance is the remaining truth and the story fields live on it;
@@ -155,14 +157,24 @@ export function monthlyPaymentCents(loan: Pick<AccountRow, 'paymentCents' | 'pay
 }
 
 export interface DebtsOverview {
-  totalOwedCents: number;
-  totalMonthlyCents: number;
+  /** what is owed and paid a month, per currency, each in its own */
+  byCurrency: { currency: string; owedCents: number; monthlyCents: number }[];
+  /** the totals in the space's currency at the latest rates; a currency without a rate is missing, never added */
+  owed: ReturnType<typeof sumIn>;
+  monthly: ReturnType<typeof sumIn>;
 }
 
-export function debtsOverview(loans: readonly AccountRow[]): DebtsOverview {
+export function debtsOverview(loans: readonly AccountRow[], to: string, book: RateBook): DebtsOverview {
   const active = loans.filter((a) => a.deleted === 0 && a.archived !== 1 && isDebtTracked(a));
-  return {
-    totalOwedCents: active.reduce((sum, a) => sum + loanRemainingCents(a), 0),
-    totalMonthlyCents: active.reduce((sum, a) => sum + monthlyPaymentCents(a), 0),
-  };
+  const groups = new Map<string, { owedCents: number; monthlyCents: number }>();
+  for (const loan of active) {
+    const currency = (loan.currency || to).trim().toUpperCase();
+    const group = groups.get(currency) ?? { owedCents: 0, monthlyCents: 0 };
+    groups.set(currency, { owedCents: group.owedCents + loanRemainingCents(loan), monthlyCents: group.monthlyCents + monthlyPaymentCents(loan) });
+  }
+  const byCurrency = [...groups.entries()].map(([currency, sums]) => ({ currency, ...sums }));
+  byCurrency.sort((a, b) => a.currency.localeCompare(b.currency));
+  const totalOf = (field: 'owedCents' | 'monthlyCents') =>
+    sumIn(byCurrency.map((group) => ({ money: { cents: group[field], currency: group.currency }, on: 'latest' })), to, book);
+  return { byCurrency, owed: totalOf('owedCents'), monthly: totalOf('monthlyCents') };
 }

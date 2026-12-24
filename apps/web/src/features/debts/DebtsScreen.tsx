@@ -15,12 +15,14 @@ import { useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransactions, us
 import type { SpaceTx } from '@/application/transactions';
 import { localToday, useDismissedKeys, useRecurringOps, useRecurrings } from '@/application/recurring';
 import { debtsOverview, hasNoFixedPayment } from '@/domain/debts';
-import { loanPayoff, monthAfter, simulateBaseline, toPlanDebts } from '@/domain/debtPlan';
+import { loanPayoff, monthAfter, planDebtsIn, simulateBaseline } from '@/domain/debtPlan';
 import { detectRecurring } from '@/domain/detectRecurring';
 import type { RecurringSuggestion } from '@/domain/detectRecurring';
 import { looksLikeDebtCreditor } from '@/domain/detectDebts';
 import type { AccountRow } from '@/db/types';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
+import { fmtCents } from '@/lib/money';
 import { AddAccountChooser } from '@/features/accounts/AddAccountChooser';
 import { typeDef } from '@/features/accounts/accountTypes';
 import { HelpButton } from '@/features/help/HelpButton';
@@ -173,18 +175,18 @@ export function DebtsScreen() {
   const paidOff = (statuses ?? []).filter((s) => s.account.archived === 1 && (s.paidOffYear ?? thisYear) === thisYear);
   const [showPaidOff, setShowPaidOff] = useState(false);
   // cadence-normalized (arc 3): a weekly €100 reads as ~€433 here
-  const { totalOwedCents: totalOwed, totalMonthlyCents: totalMonthly } = debtsOverview(active.map((s) => s.account));
+  const rates = useRateBook();
+  const totals = debtsOverview(active.map((s) => s.account), currency, rates);
   // planner teaser: where the minimums alone land; one cheap walk, reads as a tool's promise rather than another loan's figure
   const planPreview = useMemo(() => {
-    const debts = toPlanDebts(statuses ?? []);
+    const { debts } = planDebtsIn(statuses ?? [], currency, rates);
     if (debts.length === 0) return '';
     const base = simulateBaseline(debts);
     if (base.months === null) return t('debtplan.previewNever');
     const date = localDate(`${monthAfter(today, base.months)}-01`).toLocaleDateString(LOCALES[lang], { month: 'short', year: 'numeric' });
     return t('debtplan.previewFree', { date });
-  }, [statuses, today, t, lang]);
+  }, [statuses, today, t, lang, currency, rates]);
 
-  const rates = useRateBook();
   const overpaidById = useMemo(
     () => new Map((statuses ?? []).map((status) => [status.account.id, loanOverpaidOf(status.account, historyTxs ?? [], rates)])),
     [statuses, historyTxs, rates],
@@ -306,13 +308,25 @@ export function DebtsScreen() {
             <div>
               <div className="text-[10px] font-semibold tracking-wide text-ink-4 uppercase">{t('debts.totalOwed')}</div>
               <div className="mt-0.5 font-mono text-[15px] font-semibold text-ink" data-testid="debts-total-owed">
-                {owed(totalOwed)}
+                {markEstimated(owed(totals.owed.cents), totals.owed.estimated)}
               </div>
             </div>
             <div>
               <div className="text-[10px] font-semibold tracking-wide text-ink-4 uppercase">{t('debts.totalMonthly')}</div>
-              <div className="mt-0.5 font-mono text-[15px] font-semibold text-ink">{money(totalMonthly)}</div>
+              <div className="mt-0.5 font-mono text-[15px] font-semibold text-ink">{markEstimated(money(totals.monthly.cents), totals.monthly.estimated)}</div>
             </div>
+            {/* loans in several currencies: each one's own sums beside the totals they were converted into */}
+            {totals.byCurrency.length > 1 && (
+              <ul className="col-span-2 flex flex-col gap-0.5 text-[12px] text-ink-3" data-testid="debts-by-currency">
+                {totals.byCurrency.map((group) => (
+                  <li key={group.currency} className="flex justify-between gap-3 font-mono" data-testid={`debts-by-currency-${group.currency}`}>
+                    <span>{fmtSensitive(group.owedCents, group.currency, { asRecorded: true })}</span>
+                    <span>{fmtCents(group.monthlyCents, group.currency, lang)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <NotCountedNote count={totals.owed.missing.length} testId="debts-not-counted" className="col-span-2" />
           </div>
         )}
         {/* #413: the planner is a tool, not another loan: accent tint, Tool badge, no progress bar, teaser from the minimums */}

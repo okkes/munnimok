@@ -1,5 +1,7 @@
 import type { AccountRow } from '@/db/types';
 import { minorOfMajor } from './currency';
+import { convert } from './fx';
+import type { Money, RateBook } from './fx';
 import { estimatePaymentPlan, hasNoFixedPayment, monthlyPaymentCents, paymentsPerYear } from './debts';
 import type { PaymentEstimate } from './debts';
 
@@ -502,6 +504,37 @@ export const extraForDebtBy = (debt: PlanDebt, targetMonths: number): number | n
 
 export const extraForPlanBy = (debts: readonly PlanDebt[], options: PlanOptions, targetMonths: number): number | null =>
   smallestExtra((extra) => simulatePlan(debts, { ...options, extraMonthlyCents: extra }).months, targetMonths, ceilingOf(debts), planCurrency(debts));
+
+export interface PlanDebtsIn {
+  debts: PlanDebt[];
+  /** a figure was converted at a rate */
+  estimated: boolean;
+  /** what a loan still owes where no rate reaches the plan's currency: left out of the plan */
+  missing: Money[];
+}
+
+/** the plan's debts in one currency, the space's: a plan shares one pool of money between them, so a loan in another
+ *  currency is converted at the latest rate, and one without a rate is left out and named rather than walked as it stands */
+export function planDebtsIn(loans: readonly { account: AccountRow; remainingCents: number }[], to: string, book: RateBook): PlanDebtsIn {
+  const out: PlanDebtsIn = { debts: [], estimated: false, missing: [] };
+  for (const debt of toPlanDebts(loans)) {
+    const from = debt.currency ?? to;
+    const inPlan = (cents: number): number | null => {
+      const moved = convert({ cents, currency: from }, to, 'latest', book);
+      return moved.kind === 'noRate' ? null : moved.cents;
+    };
+    const balance = inPlan(debt.balanceCents);
+    const minimum = inPlan(debt.minMonthlyCents);
+    const payment = debt.paymentCents === undefined ? undefined : inPlan(debt.paymentCents);
+    if (balance === null || minimum === null || payment === null) {
+      out.missing.push({ cents: debt.balanceCents, currency: from });
+      continue;
+    }
+    out.estimated = out.estimated || from.toUpperCase() !== to.toUpperCase();
+    out.debts.push({ ...debt, balanceCents: balance, minMonthlyCents: minimum, ...(payment === undefined ? {} : { paymentCents: payment }), currency: to });
+  }
+  return out;
+}
 
 export function toPlanDebts(loans: readonly { account: AccountRow; remainingCents: number }[]): PlanDebt[] {
   return loans
