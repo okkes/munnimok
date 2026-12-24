@@ -760,6 +760,48 @@ describe('Receipts (demo identity)', () => {
     check.close();
   }, 30_000);
 
+  it('#806: the bulk walk ticks several receipts and attaches them together, turning down what munni asked about', async () => {
+    await openFirstTx();
+    cleanup();
+    await (globalThis as { __munniSuggestPass?: Promise<unknown> }).__munniSuggestPass;
+    const { db, repo } = await demoRepo();
+    const PART_1 = 'rcp2:ah:demo_conn_ah:x1';
+    const PART_2 = 'rcp2:ah:demo_conn_ah:x2';
+    const ASKED = 'rcp2:ah:demo_conn_ah:x3';
+    await repo.upsert('transaction', 'demo_space', 'walk-a', { accountId: 'demo_main', date: '2026-03-02', amountCents: -1250, currency: 'EUR', merchant: 'AH Walkshop', catId: 'groceries', needsReview: 1 });
+    await repo.upsert('transaction', 'demo_space', 'walk-x', { accountId: 'demo_main', date: '2026-03-09', amountCents: -5000, currency: 'EUR', merchant: 'AH Walkshop', catId: 'groceries', needsReview: 0 });
+    const feed = await seedShopReceipt(repo, 'demo_conn_ah', 'ah', PART_1, { date: '2026-03-09', totalCents: 2000, merchant: 'Albert Heijn' });
+    await seedShopReceipt(repo, 'demo_conn_ah', 'ah', PART_2, { date: '2026-03-09', totalCents: 3000, merchant: 'Albert Heijn' });
+    await seedShopReceipt(repo, 'demo_conn_ah', 'ah', ASKED, { date: '2026-03-09', totalCents: 5100, merchant: 'Albert Heijn' });
+    await seedLink(repo, ASKED, feed, { proposedTxId: 'walk-x' });
+    db.close();
+    renderApp('/transactions/walk-a');
+    fireEvent.click(await screen.findByTestId('tx-detail-category-row'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId('catpicker-hobby'));
+    fireEvent.click(screen.getByTestId('part-cat-save'));
+    await screen.findByTestId('tx-detail-bulk-offer', {}, { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('tx-detail-bulk-apply'));
+
+    await screen.findByTestId('receipt-queue-context', {}, { timeout: 5000 });
+    fireEvent.click(await screen.findByTestId(`receipt-queue-pick-${PART_1}`, {}, { timeout: 5000 }));
+    fireEvent.click(screen.getByTestId(`receipt-queue-pick-${PART_2}`));
+    expect(screen.getByTestId('receipt-queue-marked').textContent).toBe('2 receipts · €50.00, as paid');
+    expect(screen.getByTestId('receipt-queue-confirm').textContent).toBe('Attach 2 receipts');
+    fireEvent.click(screen.getByTestId('receipt-queue-confirm'));
+    await waitFor(() => expect(screen.queryByTestId('receipt-queue-context')).toBeNull(), { timeout: 5000 });
+    const { db: check } = await demoRepo();
+    await waitFor(async () => {
+      const links = await check.receiptLinks.toArray();
+      expect(links.find((l) => l.receiptId === PART_1)?.txId).toBe('walk-x');
+      expect(links.find((l) => l.receiptId === PART_2)?.txId).toBe('walk-x');
+      const asked = links.find((l) => l.receiptId === ASKED);
+      expect(asked?.proposedTxId ?? null).toBeNull();
+      expect(asked?.rejectedTxIds).toEqual(['walk-x']);
+    }, { timeout: 5000 });
+    check.close();
+  }, 30_000);
+
   it('the picker’s rules (#496, #542): suggestions skip receipts attached elsewhere or turned down here, three at most, an attached one first with one more; the bulk walk asks only where a review card would have (#495)', async () => {
     const { candidatesFor, suggestionsFor, receiptFilter } = await import('./receiptPick');
     const { receiptsToVerify } = await import('./receiptWalk');
