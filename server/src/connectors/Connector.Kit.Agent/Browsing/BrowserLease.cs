@@ -446,7 +446,7 @@ public sealed class BrowserLease : IChallengeSurface
 
     // a full Chromium gives a frame of another origin the window's scale, not the imitated device's: at a phone's 2.75
     // an embedded puzzle drew a third of itself and took presses beside what was shown (#812); so the window takes the device's
-    private IReadOnlyList<string>? ArgsFor(BrowserNewContextOptions? device)
+    private List<string>? ArgsFor(BrowserNewContextOptions? device)
     {
         List<string> args = [.. _options.Args];
         if (device?.DeviceScaleFactor is { } scale && Math.Abs(scale - 1) > 0.001f)
