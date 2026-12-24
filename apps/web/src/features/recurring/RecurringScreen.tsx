@@ -178,7 +178,7 @@ export function RecurringScreen() {
           )}
           {(() => {
             // the list marks what waits for the person; a price they already took over is no news here
-            const change = detectPriceChange(linkedByRec.get(c.rec.id) ?? []);
+            const change = detectPriceChange(linkedByRec.get(c.rec.id) ?? [], c.currency);
             if (!change || !priceUpdateWaits(c.rec, change)) return null;
             const up = change.toCents > change.fromCents;
             return (

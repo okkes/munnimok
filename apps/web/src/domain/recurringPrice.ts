@@ -21,12 +21,14 @@ function priceBefore(earlier: readonly number[]): number | null {
   return earlier.length === 1 ? earlier[0] : null;
 }
 
-// SUSTAINED = the two newest charges agree; one-off deltas (proration, a partial refund month) never trigger
+// SUSTAINED = the two newest charges agree; one-off deltas (proration, a partial refund month) never trigger.
+// Only charges in the cost's own `currency` (`recurringCurrency`) speak: a converted one moves with the rate every month
 export function detectPriceChange(
-  charges: readonly { date: string; amountCents: number }[],
+  charges: readonly { date: string; amountCents: number; currency: string }[],
+  currency: string,
 ): PriceChange | null {
   const paid = charges
-    .filter((charge) => charge.amountCents < 0)
+    .filter((charge) => charge.amountCents < 0 && charge.currency === currency)
     .sort((a, b) => a.date.localeCompare(b.date));
   if (paid.length < 3) return null;
   const amounts = paid.map((charge) => -charge.amountCents);

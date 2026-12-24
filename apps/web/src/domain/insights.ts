@@ -7,7 +7,7 @@ import type { Insight, InsightInputs, InsightKind, InsightSeverity } from './ins
 import { PERIODS_PER_YEAR, inCurrency, mainOf, spentCents } from './insightModel';
 import { categoryDrift, expensiveWeekday, noSpendDays, spendingPace } from './insightSpending';
 import { minorOfMajor, roundToMajor } from './currency';
-import { cycleMonths } from './recurring';
+import { cycleMonths, recurringCurrency } from './recurring';
 import { NO_RATE_BOOK } from './spaceLens';
 import { detectPriceChange } from './recurringPrice';
 import { merchantKey } from './merchantKey';
@@ -27,12 +27,12 @@ export function priceCreep(inputs: InsightInputs): Insight[] {
       .filter((tx) => tx.deleted === 0 && tx.recurringId === rec.id && tx.amountCents < 0)
       .sort((a, b) => a.date.localeCompare(b.date));
     // two consecutive charges at the new amount — one-off prorations stay silent
-    const change = detectPriceChange(charges);
+    const currency = recurringCurrency(rec, inputs.currency);
+    const change = detectPriceChange(charges, currency);
     if (!change || change.toCents <= change.fromCents) continue;
     const deltaMonthly = Math.round((change.toCents - change.fromCents) / cycleMonths(rec));
-    const currency = charges.at(-1)?.currency;
-    if (deltaMonthly < minorOfMajor(0.5, currency ?? inputs.currency)) continue;
-    const money = (cents: number) => ({ money: cents, ...(currency ? { currency } : {}) });
+    if (deltaMonthly < minorOfMajor(0.5, currency)) continue;
+    const money = (cents: number) => ({ money: cents, currency });
     out.push({
       id: `creep:${rec.id}:${change.toCents}`,
       kind: 'creep',
@@ -45,7 +45,7 @@ export function priceCreep(inputs: InsightInputs): Insight[] {
       lineKey: 'ins.creep.line',
       params: { name: rec.name, from: money(change.fromCents), to: money(change.toCents), year: money(deltaMonthly * 12) },
       about: rec.name,
-      chart: charges.slice(-8).map((tx) => -tx.amountCents),
+      chart: charges.filter((tx) => tx.currency === currency).slice(-8).map((tx) => -tx.amountCents),
       actionTo: `/recurring/${rec.id}`,
     });
   }

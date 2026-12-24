@@ -86,7 +86,7 @@ export function RecurringDetailScreen() {
     [txs, recId],
   );
 
-  const priceChange = useMemo(() => detectPriceChange(payments), [payments]);
+  const priceChange = useMemo(() => detectPriceChange(payments, currency), [payments, currency]);
 
   const stats = useMemo(
     () => recurringPaymentStats(payments, recId, localToday().slice(0, 4), { currency, book }),
