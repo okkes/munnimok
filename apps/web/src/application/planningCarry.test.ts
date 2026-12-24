@@ -10,6 +10,9 @@ import { byBirth, mirroredSubjectId, planId } from '@/domain/planning';
 import { buildOps } from './planning';
 import { carriedStamp, carriedWrites, orderStamp } from './planningCarry';
 import { buildPlanning, loadPlanningData } from './planningModel';
+import { NO_RATES } from '@/test/rateBooks';
+
+const LENS = { currency: 'EUR', book: NO_RATES };
 
 const SPACE = 's1';
 const IN_MARCH = '2026-03-15';
@@ -44,7 +47,7 @@ async function ship(from: Device, to: Device): Promise<void> {
   await to.repo.applyRemoteOps(ops);
 }
 
-const modelOf = async (d: Device, today = IN_MARCH) => buildPlanning(await loadPlanningData(d.store, SPACE), today);
+const modelOf = async (d: Device, today = IN_MARCH) => buildPlanning(await loadPlanningData(d.store, SPACE), LENS, today);
 
 async function twoDevices(): Promise<{ a: Device; b: Device }> {
   const a = device('devA');

@@ -22,6 +22,8 @@ import { isDebtTracked } from '@/domain/debts';
 import { goalPaidTxs, goalsAllocated } from '@/domain/goals';
 import { localIsoDay, nextPeriod, periodHistory } from '@/domain/periods';
 import type { Period } from '@/domain/periods';
+import type { RateBook } from '@/domain/fx';
+import type { SpaceLens } from '@/domain/spaceLens';
 import { slackCents,
   OPTIONAL_SEGMENTS,
   SEGMENT_ORDER,
@@ -55,6 +57,7 @@ import type {
   UnplannedRow,
 } from '@/domain/planning';
 import { CATALOG_BASELINE } from '@/generated/catalogBaseline';
+import { storedRateBook } from './storedRates';
 
 // the rows and model every reader shares (tab, home block, dot, picker, service worker alert) so surfaces agree;
 // no React in here: the worker imports it
@@ -133,6 +136,8 @@ export type PlanEditability = 'full' | 'moveOnly' | 'readOnly';
 
 export interface PlanningModel {
   data: PlanningData;
+  /** the space's currency, the plan's money, and the rates other currencies reach it by */
+  lens: SpaceLens;
   today: string;
   period: Period;
   previousPeriod: Period;
@@ -284,7 +289,7 @@ function fundedOnlyRow(key: string, data: PlanningData, loansById: ReadonlyMap<s
   }
 }
 
-export function buildPlanning(data: PlanningData, today = localIsoDay()): PlanningModel {
+export function buildPlanning(data: PlanningData, lens: SpaceLens, today = localIsoDay()): PlanningModel {
   const space = data.space ?? DEFAULT_SPACE;
   const history = periodHistory(space.periodType, space.periodDay, PAST_PERIODS + 1, parseLocalDate(today));
   const period = history.at(-1)!;
@@ -386,6 +391,7 @@ export function buildPlanning(data: PlanningData, today = localIsoDay()): Planni
     const spentBefore = new Map<string, number>();
     const ctx: SubjectContext = {
       space,
+      lens,
       period: forPeriod,
       ledger: ledgerFor(forPeriod),
       catalog: data.catalog,
@@ -517,6 +523,7 @@ export function buildPlanning(data: PlanningData, today = localIsoDay()): Planni
 
   return {
     data,
+    lens,
     today,
     period,
     previousPeriod,
@@ -554,6 +561,14 @@ export function buildPlanning(data: PlanningData, today = localIsoDay()): Planni
   };
 }
 
+/** the plan's lens: the space's currency, which a plan is kept in, and the given rates */
+export const planLens = (data: Pick<PlanningData, 'space'>, book: RateBook): SpaceLens => ({ currency: data.space?.currency ?? 'EUR', book });
+
+/** a pass that must not load the page or ask the server converts by the rates the device keeps */
+export async function storedPlanLens(store: StorageBackend, data: Pick<PlanningData, 'space'>, today: string): Promise<SpaceLens> {
+  return planLens(data, await storedRateBook(store, today));
+}
+
 export async function hasCurrentPlan(store: StorageBackend, spaceId: string): Promise<boolean> {
   const space = (await store.get('space', spaceId)) ?? DEFAULT_SPACE;
   const current = periodHistory(space.periodType, space.periodDay, 1)[0];
@@ -583,7 +598,7 @@ function familyOf(subject: PlanSubjectRow, data: PlanningData, budgetsById: Read
 export function availabilityByCat(model: PlanningModel): Map<string, CategoryAvailability> {
   const out = new Map<string, CategoryAvailability>();
   if (!model.plan) return out;
-  const currency = model.data.space?.currency ?? 'EUR';
+  const currency = model.lens.currency;
   const views = new Map(model.viewsOf(model.plan).map((v) => [v.subject.id, v]));
   // a category answers to the subject that holds it — the one that came into the plan first (#535)
   for (const [catId, holder] of model.reservationsOf(model.plan)) {

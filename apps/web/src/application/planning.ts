@@ -25,7 +25,9 @@ import { measure } from '@/lib/perf';
 import { logActivity } from './activity';
 import type { ActivityFigures } from './activity';
 import { carriedWrites, orderStamp } from './planningCarry';
-import { availabilityByCat, buildPlanning, hasCurrentPlan, loadPlanningData, loadPlanningRows, sortSubjects } from './planningModel';
+import { useRateBook } from './fxBook';
+import { availabilityByCat, buildPlanning, hasCurrentPlan, loadPlanningData, loadPlanningRows, planLens, sortSubjects, storedPlanLens } from './planningModel';
+import { localToday } from './recurring';
 import type { CategoryAvailability, PlanningData, PlanningModel } from './planningModel';
 import { useSpaceTransactions } from './transactions';
 
@@ -47,7 +49,8 @@ function usePlanningData(active = true): PlanningData | undefined {
 
 export function usePlanning(): PlanningModel | undefined {
   const data = usePlanningData();
-  return useMemo(() => (data ? measure('planning.build', () => buildPlanning(data)) : undefined), [data]);
+  const book = useRateBook();
+  return useMemo(() => (data ? measure('planning.build', () => buildPlanning(data, planLens(data, book))) : undefined), [data, book]);
 }
 
 /** the tab's dot: does the current plan hold a subject in the red? Without a current plan it reads no transaction */
@@ -55,12 +58,14 @@ export function usePlanningDot(): boolean {
   const { store, spaceId } = useData();
   const current = useQuery(store, () => hasCurrentPlan(store, spaceId), [spaceId], false, `planCurrent:${spaceId}`) ?? false;
   const data = usePlanningData(current);
-  return useMemo(() => !!data && buildPlanning(data).attention.length > 0, [data]);
+  const book = useRateBook();
+  return useMemo(() => !!data && buildPlanning(data, planLens(data, book)).attention.length > 0, [data, book]);
 }
 
 export function useCategoryAvailability(active: boolean): ReadonlyMap<string, CategoryAvailability> {
   const data = usePlanningData(active);
-  return useMemo(() => (data ? availabilityByCat(buildPlanning(data)) : new Map<string, CategoryAvailability>()), [data]);
+  const book = useRateBook();
+  return useMemo(() => (data ? availabilityByCat(buildPlanning(data, planLens(data, book))) : new Map<string, CategoryAvailability>()), [data, book]);
 }
 
 export type PlanStart =
@@ -235,7 +240,11 @@ export function buildOps(store: StorageBackend, repo: Repo, spaceId: string, tod
 }
 
 function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string | undefined, act: Act): PlanningOps {
-  const fresh = async (): Promise<PlanningModel> => buildPlanning(await loadPlanningData(store, spaceId), today);
+  // the rates the device keeps, read through the store it is given: inside a set nothing waits on the network
+  const fresh = async (): Promise<PlanningModel> => {
+    const data = await loadPlanningData(store, spaceId);
+    return buildPlanning(data, await storedPlanLens(store, data, localToday()), today);
+  };
   const nameOf = async (subjectId: string): Promise<string | undefined> => (await store.get('planSubject', subjectId))?.name;
   const write = (id: string, fields: Partial<SubjectFields>) => repo.upsert('planSubject', spaceId, id, fields);
 

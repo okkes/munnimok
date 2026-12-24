@@ -59,6 +59,9 @@ import {
 import type { PeriodLedger, SliceOwners, SubjectContext, SubjectView } from './planning';
 import { OWN_CURRENCY, eventTotals } from './events';
 import type { TxSliceView } from './txSlices';
+import { NO_RATES } from '@/test/rateBooks';
+
+const LENS = { currency: 'EUR', book: NO_RATES };
 
 const space = { periodType: 'month' as const, periodDay: 1 };
 const period = { start: '2026-10-01', end: '2026-10-31' };
@@ -580,6 +583,7 @@ describe('status', () => {
 describe('the subject view', () => {
   const ctx = (over: Partial<SubjectContext> = {}): SubjectContext => ({
     space,
+    lens: LENS,
     period,
     ledger: ledgerOf([]),
     catalog,

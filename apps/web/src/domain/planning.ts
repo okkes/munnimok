@@ -21,6 +21,7 @@ import { isEventMoney } from './events';
 import { nextDueDate, occurrencesBetween, previousDueDate } from './recurring';
 import { nextPeriod, periodHistory } from './periods';
 import type { Period } from './periods';
+import type { SpaceLens } from './spaceLens';
 import { txSliceViews } from './txSlices';
 import type { TxSliceView } from './txSlices';
 import { bornAtMs } from './userState';
@@ -776,6 +777,8 @@ export const canSkipPeriod = (view: Pick<SubjectView, 'subject' | 'dueThisPeriod
 
 export interface SubjectContext {
   space: PeriodSpace & Pick<SpaceRow, 'weekStart'>;
+  /** the plan's money is the space's currency: every amount of another currency reaches it through these rates */
+  lens: SpaceLens;
   period: Period;
   ledger: PeriodLedger;
   catalog: CatalogLookup;

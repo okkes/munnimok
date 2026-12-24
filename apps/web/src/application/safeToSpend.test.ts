@@ -8,6 +8,9 @@ import { mirroredSubjectId, planId } from '@/domain/planning';
 import { HlcClock } from '@/sync/hlc';
 import { buildPlanning, loadPlanningData } from './planningModel';
 import { buildSafeToSpendOps, planHeld } from './safeToSpend';
+import { NO_RATES } from '@/test/rateBooks';
+
+const LENS = { currency: 'EUR', book: NO_RATES };
 
 const SPACE = 's1';
 const TODAY = '2026-03-10';
@@ -50,7 +53,7 @@ describe('safe to spend settings (#541)', () => {
   it('reads what the plan still holds per set-aside — nothing to offer while the space plans nothing', async () => {
     const { store, repo } = await fixture();
     expect(planHeld(undefined)).toBeNull();
-    expect(planHeld(buildPlanning(await loadPlanningData(store, SPACE), TODAY))).toBeNull();
+    expect(planHeld(buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY))).toBeNull();
 
     const march = planId(SPACE, 'actual', '2026-03-01');
     await repo.upsert('plan', SPACE, march, { kind: 'actual', periodStart: '2026-03-01' });
@@ -63,7 +66,7 @@ describe('safe to spend settings (#541)', () => {
     await repo.upsert('planSubject', SPACE, 'food-apr', { planId: april, segment: 'expenses', order: 0, name: 'Food', catIds: ['groceries'], fundedCents: 30_000 });
 
     // the trip keeps its 250, the food what it did not spend yet; April's 300 is funded ahead
-    expect(planHeld(buildPlanning(await loadPlanningData(store, SPACE), TODAY))).toEqual({
+    expect(planHeld(buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY))).toEqual({
       goals: 25_000,
       events: 0,
       expenses: 25_000,

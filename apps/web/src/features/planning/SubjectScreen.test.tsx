@@ -11,6 +11,9 @@ import { mirroredSubjectId, planId } from '@/domain/planning';
 import type { PlanEditability, PlanningOps } from '@/application/planning';
 import { buildPlanning, loadPlanningData } from '@/application/planningModel';
 import { SubjectScreen } from './SubjectScreen';
+import { NO_RATES } from '@/test/rateBooks';
+
+const LENS = { currency: 'EUR', book: NO_RATES };
 
 const SPACE = 's1';
 vi.mock('@/app/data', () => ({ useData: () => ({ spaceId: SPACE }) }));
@@ -63,7 +66,7 @@ async function show(opts: Shown = {}) {
   }
   await repo.upsert('plan', SPACE, OCTOBER, { kind: 'actual', periodStart: '2026-10-01' });
   await subject(OCTOBER, opts.funded ?? 0, opts.pace);
-  const model = buildPlanning(await loadPlanningData(store, SPACE), '2026-10-15');
+  const model = buildPlanning(await loadPlanningData(store, SPACE), LENS, '2026-10-15');
   const ops = { setPace: vi.fn(async () => undefined), fund: vi.fn(async () => undefined), snooze: vi.fn(async () => undefined), cover: vi.fn(async () => undefined) };
   const onClose = vi.fn();
   const view = model.viewsOf(model.plan!)[0];

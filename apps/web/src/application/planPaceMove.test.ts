@@ -9,6 +9,9 @@ import { mirroredSubjectId, planId } from '@/domain/planning';
 import { buildOps } from './planning';
 import { buildPlanning, loadPlanningData } from './planningModel';
 import { markRestartedPlans, movePlanPaces } from './planPaceMove';
+import { NO_RATES } from '@/test/rateBooks';
+
+const LENS = { currency: 'EUR', book: NO_RATES };
 
 const SPACE = 's1';
 const OCTOBER = planId(SPACE, 'actual', '2026-10-01');
@@ -81,7 +84,7 @@ describe('#692: a plan that was started over before the reset rule existed begin
     await repo.upsert('planSubject', SPACE, subjectOf(FEBRUARY, 'ins'), { planId: FEBRUARY, segment: 'recurring', order: 0, name: 'Insurance', sourceId: 'ins', fundedCents: 30_000 });
     const marchSubject = () => repo.upsert('planSubject', SPACE, subjectOf(MARCH, 'ins'), { planId: MARCH, segment: 'recurring', order: 0, name: 'Insurance', sourceId: 'ins', fundedCents: 0 });
     const held = async () => {
-      const model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+      const model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
       return model.viewsOf(model.plan!)[0].fundedCents;
     };
     return { store, repo, marchSubject, held };
