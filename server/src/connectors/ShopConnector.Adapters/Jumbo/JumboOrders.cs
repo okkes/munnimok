@@ -218,18 +218,18 @@ internal static class JumboOrders
 
                 var quantity = JsonAccess.Quantity(deposit, "quantity") ?? 1m;
 
+                // multiplied: the document states a unit price and a count but no line total. Without a readable unit price
+                // the deposit is kept with its price missing
+                var total = LineTotal.Times(unit, quantity);
+
                 items.Add(new ReceiptItem
                 {
                     Name = name,
                     Kind = ReceiptLineKind.Deposit,
                     Quantity = quantity,
                     UnitPrice = unit,
-                    // multiplied: the document states a unit price and a count but no line total; rounded away from zero like
-                    // MoneyParser. Without a readable unit price the deposit is kept with its price missing
-                    Total = unit is { } price
-                        ? new Money((long)decimal.Round(price.Value * quantity, 0, MidpointRounding.AwayFromZero), price.Currency)
-                        : null,
-                    TotalIsDerived = unit is not null,
+                    Total = total,
+                    TotalIsDerived = total is not null,
                 });
             }
         }

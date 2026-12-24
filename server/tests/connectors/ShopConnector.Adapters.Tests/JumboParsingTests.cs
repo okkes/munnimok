@@ -446,6 +446,28 @@ public sealed class JumboParsingTests
         Assert.Null(Assert.Single(detail.Items, i => i.Name == "BAG_FEE").Total);
     }
 
+    // made-up count: no recording holds a deposit this large
+    [Fact]
+    public void A_deposit_whose_worked_out_total_is_too_large_to_be_an_amount_keeps_its_name_without_one()
+    {
+        var root = Fixture.Object("jumbo/order-detail.json");
+        var items = root["data"]!["order"]!["items"]!.AsArray();
+        items[1]!["deposits"] = new JsonArray(new JsonObject
+        {
+            ["quantity"] = 1000000000000000000L,
+            ["unitPrice"] = new JsonObject { ["amount"] = "0.25", ["currency"] = "EUR" },
+            ["description"] = "Statiegeld krat",
+        });
+
+        using var document = Fixture.Reparse(root);
+        var detail = JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90211");
+
+        var crate = Assert.Single(detail.Items, i => i.Name == "Statiegeld krat");
+        Assert.Null(crate.Total);
+        Assert.False(crate.TotalIsDerived);
+        Assert.Equal(25, crate.UnitPrice?.Value);
+    }
+
     [Fact]
     public void A_detail_document_with_nothing_at_the_confirmed_path_raises_provider_changed()
     {
