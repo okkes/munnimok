@@ -1168,6 +1168,49 @@ describe('Receipts (demo identity)', () => {
     db.close();
   }, 30_000);
 
+  const ORDER_A = 'rcp2:amazon-nl:demo_conn_amz:o1';
+  const ORDER_B = 'rcp2:amazon-nl:demo_conn_amz:o2';
+  const ORDER_C = 'rcp2:amazon-nl:demo_conn_amz:o3';
+
+  /** a payment the shop charged once for two of its invoices, and a third invoice of the shop that is no part of it */
+  async function seedOrderInParts() {
+    const { db, repo } = await demoRepo();
+    await seedShopReceipt(repo, 'demo_conn_amz', 'amazon-nl', ORDER_A, { date: '2026-05-27', totalCents: 4000, merchant: 'Amazon.nl' });
+    await seedShopReceipt(repo, 'demo_conn_amz', 'amazon-nl', ORDER_B, { date: '2026-05-28', totalCents: 6000, merchant: 'Amazon.nl' });
+    await seedShopReceipt(repo, 'demo_conn_amz', 'amazon-nl', ORDER_C, { date: '2026-05-26', totalCents: 2500, merchant: 'Amazon.nl' });
+    await repo.upsert('transaction', 'demo_space', 'pay-order', { accountId: 'demo_main', date: '2026-05-29', amountCents: -10000, currency: 'EUR', merchant: 'AMZN Mktp NL', catId: 'shopping', needsReview: 0 });
+    db.close();
+  }
+
+  it('#806: two receipts of the shop that only together are the payment are suggested together and marked; one press attaches both', async () => {
+    await openFirstTx();
+    await seedOrderInParts();
+    cleanup();
+    renderApp('/transactions/pay-order');
+    await waitFor(() => expect(screen.getByTestId('receipt-candidate-count').textContent).toBe('3'), { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('receipt-empty'));
+    await waitFor(() => expect(screen.getByTestId(`receipt-pick-${ORDER_A}`).getAttribute('aria-pressed')).toBe('true'));
+    expect(screen.getByTestId(`receipt-pick-${ORDER_B}`).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId(`receipt-pick-${ORDER_C}`).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByTestId('receipt-pick-together').textContent).toBe('Together these 2 receipts add up to the payment.');
+    const rows = [...screen.getByTestId('receipt-pick-list').querySelectorAll('[data-testid$="-row"]')].map((row) => row.getAttribute('data-receipt'));
+    expect(rows.slice(0, 2).sort()).toEqual([ORDER_A, ORDER_B].sort());
+    expect(screen.getByTestId('receipt-pick-marked').textContent).toBe('2 receipts · €100.00, as paid');
+    // nothing is attached before the press
+    {
+      const { db } = await demoRepo();
+      expect((await db.receiptLinks.toArray()).filter((l) => l.txId === 'pay-order')).toHaveLength(0);
+      db.close();
+    }
+    fireEvent.click(screen.getByTestId('receipt-pick-confirm'));
+    const { db } = await demoRepo();
+    await waitFor(async () => {
+      const held = (await db.receiptLinks.toArray()).filter((l) => l.txId === 'pay-order').map((l) => l.receiptId);
+      expect(held.sort()).toEqual([ORDER_A, ORDER_B].sort());
+    }, { timeout: 5000 });
+    db.close();
+  }, 30_000);
+
   const BOL = 'rcp2:bol:demo_conn_bol:b1';
 
   async function seedOneReceiptTwoPayments(linked: boolean) {

@@ -42,6 +42,8 @@ export interface ReceiptPickSheetProps {
   /** the receipts already attached to the transaction — their look offers no second attach */
   attachedIds: readonly string[];
   several: boolean;
+  /** #806: the receipts munni suggests together, because only together they are the payment; empty: none */
+  together: readonly string[];
   /** what the payment cost, in `currency`: the marked receipts are summed against it */
   paymentCents: number;
   noneSelected?: boolean;
@@ -313,6 +315,7 @@ export function ReceiptPickSheet({
   selectedIds,
   attachedIds,
   several,
+  together,
   paymentCents,
   noneSelected = false,
   showNone = true,
@@ -526,6 +529,11 @@ export function ReceiptPickSheet({
                 <Icon name="creation-outline" size={15} color="var(--m-accent-deep)" />
                 {proposal ? t('review.receiptPick') : t('receipt.suggested')}
               </div>
+              {together.length > 1 && (
+                <p className="px-1 text-[12px] leading-snug text-ink-3" data-testid={id('together')}>
+                  {t('receipt.together', { n: together.length })}
+                </p>
+              )}
               <div className="overflow-hidden rounded-card border border-accent/15 bg-accent-soft" data-testid={`${pickPrefix}-list`}>
                 {rows(suggested, pickPrefix, true)}
               </div>

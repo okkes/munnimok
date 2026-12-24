@@ -17,6 +17,7 @@ import {
   receiptCurrency,
   receiptFit,
   receiptParty,
+  receiptSetFor,
   setCatalogStorePatterns,
 } from './storeReceipts';
 import type { ConvertOnDay, MatchableReceipt } from './storeReceipts';
@@ -319,6 +320,36 @@ describe('#797: a receipt whose total is estimated or not known', () => {
   it('in another currency with no total its lines carry over by themselves', () => {
     expect(foreignTotal({ totalCents: null, currency: 'GBP' }, 'EUR')).toBeNull();
     expect(foreignTotal({ totalCents: null, currency: 'EUR' }, 'EUR')).toBeUndefined();
+  });
+});
+
+describe('#806: receipts that only together are a payment', () => {
+  const pay = { date: '2026-07-05', amountCents: -5000, currency: 'EUR', merchant: 'AMZN Mktp NL*2K4' };
+  const shop = (id: string, totalCents: number | null, extra: Partial<MatchableReceipt> & { totalSure?: 'est' } = {}) =>
+    ({ id, source: 'amazon-nl', date: '2026-07-03', totalCents, currency: 'EUR', ...extra });
+
+  it('the one set of two to four of the shop’s receipts that adds up to the payment to the cent, while none does alone', () => {
+    expect(receiptSetFor(pay, [shop('a', 2000), shop('b', 3000), shop('c', 1250)], 14)).toEqual(['a', 'b']);
+    expect(receiptSetFor(pay, [shop('a', 1000), shop('b', 1500), shop('c', 2500), shop('d', 999)], 14)).toEqual(['a', 'b', 'c']);
+    expect(receiptSetFor(pay, [shop('a', 1000), shop('b', 1000), shop('c', 1500), shop('d', 1500)], 14)).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('nothing when one receipt alone is the payment, when two sets fit, or when none does', () => {
+    expect(receiptSetFor(pay, [shop('a', 5000), shop('b', 2000), shop('c', 3000)], 14)).toBeNull();
+    expect(receiptSetFor(pay, [shop('a', 2000), shop('b', 3000), shop('c', 2000)], 14)).toBeNull();
+    expect(receiptSetFor(pay, [shop('a', 2000), shop('b', 2999)], 14)).toBeNull();
+    // five would be needed: more than a suggestion goes by
+    expect(receiptSetFor(pay, ['a', 'b', 'c', 'd', 'e'].map((id) => shop(id, 1000)), 14)).toBeNull();
+  });
+
+  it('only the shop’s receipts of the payment’s currency, near its day, with a stated total', () => {
+    const fits = [shop('a', 2000), shop('b', 3000)];
+    expect(receiptSetFor(pay, [shop('a', 2000), shop('b', 3000, { source: 'bol' })], 14)).toBeNull();
+    expect(receiptSetFor(pay, [shop('a', 2000), shop('b', 3000, { currency: 'GBP' })], 14)).toBeNull();
+    expect(receiptSetFor(pay, [shop('a', 2000), shop('b', 3000, { date: '2026-06-01' })], 14)).toBeNull();
+    expect(receiptSetFor(pay, [shop('a', 2000), shop('b', 3000, { totalSure: 'est' })], 14)).toBeNull();
+    expect(receiptSetFor(pay, [shop('a', 2000), shop('b', null), shop('c', 3000)], 14)).toEqual(['a', 'c']);
+    expect(receiptSetFor(pay, fits, 14)).toEqual(['a', 'b']);
   });
 });
 

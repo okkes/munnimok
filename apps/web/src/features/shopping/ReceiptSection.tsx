@@ -12,8 +12,9 @@ import { useReceiptConverter } from '@/application/receiptMatching';
 import { useSpaceTransactions } from '@/application/transactions';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
 import { leftoverCat, picksSpread, picksStand, receiptLines, suggestedPicks, txMoneyOf, unpricedLines } from '@/domain/receiptCats';
-import { foreignTotal, knownTotal } from '@/domain/storeReceipts';
+import { foreignTotal, knownTotal, receiptSetFor } from '@/domain/storeReceipts';
 import { useCategories } from '@/features/categories/useCategories';
+import { AUTO_DAYS } from '@/features/review/reviewReceipt';
 import { partyName } from '@/features/connectors/logos';
 import type { ReceiptPick, ReceiptRow, TxSplitCat } from '@/db/types';
 import type { SpaceTx } from '@/db/joined';
@@ -194,6 +195,11 @@ export function ReceiptSection({
   const convert = useReceiptConverter();
   const candidates = useMemo(() => candidatesFor(tx, attachable, proposal?.receiptId, convert), [tx, attachable, proposal?.receiptId, convert]);
   const elsewhere = useMemo(() => attachedElsewhere(attachable?.attachedTo, tx.id), [attachable, tx.id]);
+  // #806: suggested together only while the payment holds none; nothing is attached before the person says so
+  const together = useMemo(
+    () => (held.length === 0 && !proposal ? (receiptSetFor(tx, candidates, AUTO_DAYS) ?? []) : []),
+    [held.length, proposal, tx, candidates],
+  );
   const describeTx = useMemo(() => describeTxFor(txs, lang, tx.currency), [txs, lang, tx.currency]);
   const currencyOf = useReceiptCurrencyOf([receipt], tx.currency);
   const shownIn = receipt ? currencyOf(receipt) : undefined;
@@ -230,8 +236,10 @@ export function ReceiptSection({
   };
 
   if (entry === undefined) return null;
-  // #496: the attached receipts lead with one more beside them; nothing attached shows the best three (#542)
-  const suggested = suggestionsFor(held, candidates);
+  // #496: the attached receipts lead with one more beside them, as a set suggested together does; nothing attached
+  // shows the best three (#542)
+  const leading = held.length > 0 ? held : candidates.filter((row) => together.includes(row.id));
+  const suggested = suggestionsFor(leading, candidates);
   const all = [...held, ...others];
   const heldIds = held.map((row) => row.id);
 
@@ -306,9 +314,10 @@ export function ReceiptSection({
         proposalTx={proposal ? tx : undefined}
         candidates={suggested}
         all={all}
-        selectedIds={heldIds}
+        selectedIds={held.length > 0 ? heldIds : together}
         attachedIds={heldIds}
         several
+        together={together}
         paymentCents={Math.abs(tx.amountCents)}
         showNone={held.length > 0}
         noneLabel={t('review.receiptNoneOption')}

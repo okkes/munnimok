@@ -2,7 +2,7 @@ import { titleLikeness } from './entryMatch';
 import { daysApart } from './rowMatch';
 import { parseCents } from '@/lib/money';
 import { minorOfMajor } from '@/domain/currency';
-import type { ReceiptItem, ReceiptPayment, TxView } from '@/db/types';
+import type { FigureSure, ReceiptItem, ReceiptPayment, TxView } from '@/db/types';
 
 /** merchant fingerprints keyed by connector provider id */
 const STORE_MERCHANT: Partial<Record<string, RegExp>> = {
@@ -288,6 +288,46 @@ export const receiptFit = (
     converted: !!ask?.converted,
   };
 };
+
+/** #806: the most receipts suggested together for one payment */
+export const SET_MOST = 4;
+// beyond this many of the shop's receipts around one payment, no set is suggested rather than searched for long
+const SET_SEARCH_MOST = 40;
+
+type SetReceipt = NamedReceipt & Pick<MatchableReceipt, 'id' | 'date' | 'totalCents' | 'currency'> & { totalSure?: FigureSure };
+
+/** how many sets of 2 to SET_MOST of `totals` (ascending), from `from` on, make `left`; counted up to two */
+function setsMaking(totals: readonly number[], from: number, left: number, taken: number[], found: number[][]): void {
+  for (let at = from; at < totals.length && found.length < 2; at++) {
+    if (totals[at] > left) return;
+    const chosen = [...taken, at];
+    if (totals[at] === left) {
+      if (chosen.length >= 2) found.push(chosen);
+    } else if (chosen.length < SET_MOST) setsMaking(totals, at + 1, left - totals[at], chosen, found);
+  }
+}
+
+// #806: a shop that charges once for several invoices. Only a set munni cannot mistake is offered: the shop's own
+// receipts, stated totals in the payment's currency, near its day, and no single receipt that is the payment by itself
+export function receiptSetFor(
+  tx: PaymentText & Pick<TxView, 'date' | 'amountCents'> & { currency?: string },
+  open: readonly SetReceipt[],
+  maxDays: number,
+): string[] | null {
+  const cost = Math.abs(tx.amountCents);
+  const usable = open.flatMap((receipt) => {
+    const total = knownTotal(receipt);
+    const ok = total !== null && total > 0 && receipt.totalSure !== 'est' && !inOtherCurrency(receipt, tx.currency);
+    return ok && daysApart(tx.date, receipt.date) <= maxDays && receiptParty(receipt, tx) === 'same' ? [{ id: receipt.id, total }] : [];
+  });
+  if (usable.length > SET_SEARCH_MOST || usable.some((receipt) => receipt.total === cost)) return null;
+  usable.sort((a, b) => a.total - b.total);
+  const found: number[][] = [];
+  setsMaking(usable.map((receipt) => receipt.total), 0, cost, [], found);
+  if (found.length !== 1) return null;
+  const ids = new Set(found[0].map((at) => usable[at].id));
+  return open.filter((receipt) => ids.has(receipt.id)).map((receipt) => receipt.id);
+}
 
 const PARTY_RANK: Record<ReceiptParty, number> = { same: 0, unknown: 1, other: 2 };
 

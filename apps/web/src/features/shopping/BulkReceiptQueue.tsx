@@ -115,6 +115,7 @@ function ReceiptQueueStep({
       selectedIds={idsOf(attached?.id ?? auto?.id)}
       attachedIds={idsOf(attached?.id)}
       several={false}
+      together={[]}
       paymentCents={Math.abs(tx.amountCents)}
       currency={tx.currency}
       attachedTo={elsewhere}

@@ -2759,6 +2759,7 @@ export const en = {
   'receipt.title': 'Receipt',
   'receipt.attach': 'Attach receipt',
   'receipt.suggested': 'Suggested matches',
+  'receipt.together': 'Together these {n} receipts add up to the payment.',
   'receipt.without': 'Continue without receipt',
   'receipt.attachPick': 'Attach receipt',
   'receipt.attachN': 'Attach {n} receipts',

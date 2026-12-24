@@ -2866,6 +2866,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         selectedIds={idsOf(markedReceiptId(receiptStage, attachedReceipt?.id, autoReceipt?.id))}
         attachedIds={idsOf(attachedReceipt?.id)}
         several={false}
+        together={[]}
         paymentCents={Math.abs(tx.amountCents)}
         noneSelected={receiptStage.kind === 'none'}
         currency={tx.currency}
