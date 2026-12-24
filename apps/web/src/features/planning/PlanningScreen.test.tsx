@@ -667,10 +667,13 @@ describe('Planning with an account in another currency (#804)', () => {
   it('with a rate the dollar account counts and the plan’s figures and the pool’s total read ≈', async () => {
     await seedDemo(async (repo) => {
       await dollars(repo);
+      await repo.upsert('transaction', DEMO_SPACE_ID, 'usd_rent', { accountId: 'usd_plan', date: localToday(), amountCents: -25_00, currency: 'USD', merchant: 'Landlord', catId: 'housingRent', needsReview: 0 });
       await repo.store.metaPut('fxRates', { v: 2, fixings: { [localToday()]: { USD: '1.25' } }, asked: {} });
     });
     await startEmptyPlan();
     await waitFor(() => expect(screen.getByTestId('plan-toallocate').textContent).toMatch(/^≈ €[1-9]/));
+    // the Unplanned row of a payment in dollars reads its spending in euro, marked
+    expect(screen.getByTestId('plan-unplanned-housing').textContent).toMatch(/≈ €20\.00/);
     expect(screen.getByTestId('plan-pool-line').textContent).toMatch(/≈ €[1-9]/);
     expect(screen.queryByTestId('plan-not-counted')).toBeNull();
     fireEvent.click(screen.getByTestId('plan-menu'));

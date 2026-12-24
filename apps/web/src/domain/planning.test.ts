@@ -623,6 +623,16 @@ describe('targets', () => {
       const november = { start: '2026-11-01', end: '2026-11-30' };
       expect(unplannedSources([], sources, ledgerOf([], {}, november), november)).toEqual([]);
     });
+
+    it('a row whose spending holds a payment converted from another currency says so; rows all in euro say nothing', () => {
+      const book = datedBook({ '2026-10-01': { USD: 1.25 } });
+      const owners = { ...NO_OWNERS, recurringIds: new Set(['rec1', 'rec2']), loanIds: new Set(['loan']), eventIds: new Set(['ev1']) };
+      const dollars = [...txs, tx({ id: 'u2', date: '2026-10-04', currency: 'USD', amountCents: -12_50, catId: 'groceries' }), tx({ id: 'n3', currency: 'USD', amountCents: -12_50, recurringId: 'rec1' })];
+      const rows = unplannedRows([], sources, periodLedger(dollars, period, owners, { currency: 'EUR', book }), period, new Set(), flat);
+      expect(rows.filter((r) => r.estimated).map(unplannedKey)).toEqual(['recurring:rec1', 'category:consumption']);
+      expect(rows.find((r) => r.kind === 'category')?.cents).toBe(50_00);
+      expect(unplannedRows([], sources, ledger, period, new Set(), flat).some((r) => 'estimated' in r)).toBe(false);
+    });
   });
 
   it('a goal spreads what is left over the periods before its date; an undated goal has no target', () => {

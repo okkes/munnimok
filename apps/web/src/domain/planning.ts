@@ -385,7 +385,12 @@ export function familySpentCents(family: ReadonlySet<string>, ledger: PeriodLedg
 /** money a row of the Unplanned segment holds for this period only (#494) — the model fills it in from the plan's one-offs */
 interface UnplannedFunding {
   fundedCents?: number;
+  /** what it spent holds a payment converted from another currency (absent = no) */
+  estimated?: boolean;
 }
+
+/** only where it is so: a row all in the plan's own currency carries no mark */
+const markedRow = <R extends UnplannedFunding>(row: R, estimated: boolean): R => (estimated ? { ...row, estimated: true } : row);
 
 export interface UnplannedMain extends UnplannedFunding {
   kind: 'category';
@@ -447,12 +452,17 @@ export function unplannedByCategory(ledger: PeriodLedger, covered: ReadonlySet<s
     byMain.set(mainId, subs);
   }
   return [...byMain]
-    .map(([mainId, subs]) => ({
-      kind: 'category' as const,
-      mainId,
-      cents: [...subs.values()].reduce((sum, v) => sum + v, 0),
-      subs: [...subs].map(([catId, cents]) => ({ catId, cents })).sort((a, b) => b.cents - a.cents),
-    }))
+    .map(([mainId, subs]) =>
+      markedRow<UnplannedMain>(
+        {
+          kind: 'category',
+          mainId,
+          cents: [...subs.values()].reduce((sum, v) => sum + v, 0),
+          subs: [...subs].map(([catId, cents]) => ({ catId, cents })).sort((a, b) => b.cents - a.cents),
+        },
+        [...subs.keys()].some((catId) => ledger.estimated.has(ownerKey({ kind: 'category', catId }))),
+      ),
+    )
     .filter((main) => main.cents > 0)
     .sort((a, b) => b.cents - a.cents);
 }
@@ -484,23 +494,24 @@ export function unplannedSources(
   period: Period,
 ): UnplannedSource[] {
   const held = (segment: PlanSegmentKind) => mirroredIds(subjects, segment);
+  const converted = (kind: 'recurring' | 'debt' | 'event', id: string) => ledger.estimated.has(ownerKey({ kind, id }));
   const recurringHeld = held('recurring');
   const recurring = byCents(
     sources.recurrings
       .filter((r) => r.deleted === 0 && !recurringHeld.has(r.id))
-      .map((r): UnplannedRecurring => ({ kind: 'recurring', sourceId: r.id, name: r.name, icon: r.icon, cents: ledger.byRecurring.get(r.id) ?? 0 })),
+      .map((r) => markedRow<UnplannedRecurring>({ kind: 'recurring', sourceId: r.id, name: r.name, icon: r.icon, cents: ledger.byRecurring.get(r.id) ?? 0 }, converted('recurring', r.id))),
   );
   const debtHeld = held('debts');
   const debts = byCents(
     sources.loans
       .filter((a) => a.deleted === 0 && !debtHeld.has(a.id))
-      .map((a): UnplannedDebt => ({ kind: 'debt', sourceId: a.id, name: a.name, color: a.color, cents: ledger.byDebt.get(a.id) ?? 0 })),
+      .map((a) => markedRow<UnplannedDebt>({ kind: 'debt', sourceId: a.id, name: a.name, color: a.color, cents: ledger.byDebt.get(a.id) ?? 0 }, converted('debt', a.id))),
   );
   const eventHeld = held('events');
   const events = byCents(
     sources.events
       .filter((e) => e.deleted === 0 && !eventHeld.has(e.id))
-      .map((e): UnplannedEvent => ({ kind: 'event', sourceId: e.id, name: e.name, icon: e.icon, color: e.color, cents: ledger.byEvent.get(e.id) ?? 0 })),
+      .map((e) => markedRow<UnplannedEvent>({ kind: 'event', sourceId: e.id, name: e.name, icon: e.icon, color: e.color, cents: ledger.byEvent.get(e.id) ?? 0 }, converted('event', e.id))),
   );
   const goalHeld = held('goals');
   const goals = byCents(

@@ -8,6 +8,7 @@ import type { PlanningModel, PlanningOps } from '@/application/planning';
 import { unplannedKey } from '@/domain/planning';
 import type { UnplannedMain, UnplannedRow } from '@/domain/planning';
 import { catName, useCategories } from '@/features/categories/useCategories';
+import { markEstimated } from '@/features/currency/NotCountedNote';
 import { centsToInput, parseCents } from '@/lib/money';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
@@ -23,7 +24,7 @@ import { SEGMENT_META, UNPLANNED_SEGMENT } from './planningUi';
 type UnplannedSource = Exclude<UnplannedRow, { kind: 'category' }>;
 
 export function unplannedAmount(row: UnplannedRow, t: TFunc, fmt: MoneyFmt, currency: string): string {
-  const amount = fmt(row.cents, currency);
+  const amount = markEstimated(fmt(row.cents, currency), row.estimated === true);
   return row.kind === 'goal' ? t('plan.unplannedSaved', { amount }) : t('plan.unplannedSpent', { amount });
 }
 
@@ -119,7 +120,7 @@ function CategoryBody({
         <Tile icon={main.icon} size={48} bg={`color-mix(in srgb, ${main.color} 14%, transparent)`} color={main.color} />
         <div className="min-w-0 flex-1">
           <div className="text-[13px] text-negative" data-testid="plan-unplanned-sheet-spent">
-            {t('plan.unplannedSpent', { amount: fmt(row.cents, currency) })}
+            {t('plan.unplannedSpent', { amount: markEstimated(fmt(row.cents, currency), row.estimated === true) })}
           </div>
           {subs.length > 0 && (
             <div className="mt-0.5 text-[11px] text-ink-4">{subs.map((s) => `${catName(cats.byId(s.catId), t)} ${fmt(s.cents, currency)}`).join(' · ')}</div>
