@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { AccountRow, GoalRow, TxView } from '@/db/types';
-import { eventBudgetIn, eventCategoryBreakdown, eventNetText, eventPerDayCents, eventSpentCents, eventSubcategoryBreakdown, eventTally, eventTotals, eventTxInCategory, isEventMoney, suggestableTxs } from './events';
+import { eventBudgetIn, eventCategoryBreakdown, eventFlowsEstimated, eventNetText, eventPerDayCents, eventSpentCents, eventSubcategoryBreakdown, eventTally, eventTotals, eventTxInCategory, isEventMoney, suggestableTxs } from './events';
 import { goalOverview, goalProgress, paceCentsPerPeriod, savingsTotal } from './goals';
 import { NO_RATE_BOOK } from './spaceLens';
 import { inSpaceAt } from './trends';
 import { NO_RATES, datedBook } from '@/test/rateBooks';
 
 /** rows of the space's own currency only */
-const SAME = inSpaceAt({ currency: 'EUR', book: NO_RATE_BOOK });
+const SAME_LENS = { currency: 'EUR', book: NO_RATE_BOOK };
+const SAME = inSpaceAt(SAME_LENS);
 
 const tx = (partial: Partial<TxView>): TxView =>
   ({
@@ -64,6 +65,8 @@ describe('an event in the space currency', () => {
     const txs = [tx({ eventId: 'e1', amountCents: -1000 }), tx({ eventId: 'e1', amountCents: 300, txType: 'income' })];
     expect(eventTotals(txs, 'e1', inSpace)).toEqual({ spentCents: 1000, receivedCents: 300, netCents: 700 });
     expect(eventTally(txs, 'e1', lens)).toMatchObject({ estimated: false, missing: [] });
+    expect(eventFlowsEstimated(txs, 'e1', lens)).toEqual({ spent: false, received: false });
+    expect(eventCategoryBreakdown(txs, 'e1', { byId: (id) => ({ id: id ?? '' }) }, lens)).toEqual([{ catId: '', totalCents: 1000, estimated: false }]);
   });
 });
 
@@ -109,7 +112,7 @@ describe('events math', () => {
     ];
     expect(eventTotals(txs, 'e1', SAME)).toEqual({ spentCents: 4500, receivedCents: 20_000, netCents: -15_500 });
     expect(eventSpentCents(txs, 'e1', SAME)).toBe(4500);
-    expect(eventCategoryBreakdown(txs, 'e1', catalog, SAME)).toEqual([{ catId: 'food', totalCents: 3500 }]);
+    expect(eventCategoryBreakdown(txs, 'e1', catalog, SAME_LENS)).toEqual([{ catId: 'food', totalCents: 3500, estimated: false }]);
     expect(eventTotals(txs, 'e2', SAME)).toEqual({ spentCents: 0, receivedCents: 0, netCents: 0 });
   });
 
@@ -124,9 +127,9 @@ describe('events math', () => {
       tx({ eventId: 'e1', catId: 'transport', amountCents: -2000, cats: [{ catId: 'transport', amountCents: 1000 }, { catId: 'reimbursed', amountCents: 1000 }] }),
     ];
     expect(eventTotals(txs, 'e1', SAME)).toEqual({ spentCents: 2646, receivedCents: 0, netCents: 2646 });
-    expect(eventCategoryBreakdown(txs, 'e1', catalog, SAME)).toEqual([
-      { catId: 'transport', totalCents: 1976 },
-      { catId: 'food', totalCents: 670 },
+    expect(eventCategoryBreakdown(txs, 'e1', catalog, SAME_LENS)).toEqual([
+      { catId: 'transport', totalCents: 1976, estimated: false },
+      { catId: 'food', totalCents: 670, estimated: false },
     ]);
   });
 
@@ -142,19 +145,25 @@ describe('events math', () => {
     ];
 
     expect(eventTotals(txs, 'e1', inSpace)).toEqual({ spentCents: 39_200, receivedCents: 6_000, netCents: 33_200 });
-    expect(eventCategoryBreakdown(txs, 'e1', catalog, inSpace)).toEqual([
-      { catId: 'hotel', totalCents: 20_000 },
-      { catId: 'food', totalCents: 18_000 },
+    // a row made of euros only is not marked; one that holds the converted pounds is
+    expect(eventCategoryBreakdown(txs, 'e1', catalog, lens)).toEqual([
+      { catId: 'hotel', totalCents: 20_000, estimated: false },
+      { catId: 'food', totalCents: 18_000, estimated: true },
     ]);
-    expect(eventSubcategoryBreakdown(txs, 'e1', catalog, 'food', inSpace)).toEqual([{ catId: 'restaurants', totalCents: 18_000 }]);
+    expect(eventSubcategoryBreakdown(txs, 'e1', catalog, 'food', lens)).toEqual([{ catId: 'restaurants', totalCents: 18_000, estimated: true }]);
     expect(eventTally(txs, 'e1', lens)).toMatchObject({ estimated: true, missing: [] });
+    expect(eventFlowsEstimated(txs, 'e1', lens)).toEqual({ spent: true, received: true });
+    expect(eventFlowsEstimated(txs.slice(0, 2), 'e1', lens)).toEqual({ spent: true, received: false });
+    expect(eventFlowsEstimated([txs[0], txs[2]], 'e1', lens)).toEqual({ spent: false, received: true });
+    expect(eventFlowsEstimated(txs, 'e1', SAME_LENS)).toEqual({ spent: false, received: false });
     // without a rate the pound rows are left out and named, never counted as euros
     expect(eventTotals(txs, 'e1', SAME)).toEqual({ spentCents: 20_000, receivedCents: 0, netCents: 20_000 });
     expect(eventTally(txs, 'e1', { currency: 'EUR', book: NO_RATE_BOOK }).missing).toHaveLength(3);
   });
 
   it('the parts of a payment in another currency are each converted, zero and very large amounts included', () => {
-    const inSpace = inSpaceAt({ currency: 'EUR', book: datedBook({ '2026-07-01': { USD: 2 } }) });
+    const lens = { currency: 'EUR', book: datedBook({ '2026-07-01': { USD: 2 } }) };
+    const inSpace = inSpaceAt(lens);
     const split = tx({
       eventId: 'e1',
       amountCents: -9_999_999_999_98,
@@ -165,7 +174,7 @@ describe('events math', () => {
       ],
     });
     expect(eventTotals([split], 'e1', inSpace).spentCents).toBe(4_999_999_999_99);
-    expect(eventCategoryBreakdown([split], 'e1', catalog, inSpace)[0]).toEqual({ catId: 'hotel', totalCents: 4_999_999_999_99 });
+    expect(eventCategoryBreakdown([split], 'e1', catalog, lens)[0]).toEqual({ catId: 'hotel', totalCents: 4_999_999_999_99, estimated: true });
   });
 
   it('a category picked from the breakdown finds every payment with an entry in it, not only by the payment’s own category', () => {
@@ -175,7 +184,7 @@ describe('events math', () => {
     const plain = tx({ eventId: 'e1', catId: 'transport', amountCents: -900 });
     const inFood = [shared, parted, elsewhere, plain].filter((one) => eventTxInCategory(one, 'e1', catalog, 'food'));
     expect(inFood).toEqual([shared, parted]);
-    expect(eventCategoryBreakdown([shared, parted, elsewhere, plain], 'e1', catalog, SAME)).toContainEqual({ catId: 'food', totalCents: 9_000 });
+    expect(eventCategoryBreakdown([shared, parted, elsewhere, plain], 'e1', catalog, SAME_LENS)).toContainEqual({ catId: 'food', totalCents: 9_000, estimated: false });
     expect(eventTxInCategory(shared, 'e1', catalog, 'food', 'restaurants')).toBe(true);
     expect(eventTxInCategory(shared, 'e1', catalog, 'food', 'cafes')).toBe(false);
     expect(eventTxInCategory(plain, 'e1', catalog, 'transport')).toBe(true);
@@ -186,9 +195,9 @@ describe('events math', () => {
       tx({ eventId: 'e1', catId: 'restaurants', amountCents: -3000 }),
       tx({ eventId: 'e1', catId: 'transport', amountCents: -1000 }),
     ];
-    expect(eventCategoryBreakdown(txs, 'e1', catalog, SAME)).toEqual([
-      { catId: 'food', totalCents: 3000 },
-      { catId: 'transport', totalCents: 1000 },
+    expect(eventCategoryBreakdown(txs, 'e1', catalog, SAME_LENS)).toEqual([
+      { catId: 'food', totalCents: 3000, estimated: false },
+      { catId: 'transport', totalCents: 1000, estimated: false },
     ]);
     expect(eventPerDayCents(7000, '2026-07-01', '2026-07-07')).toBe(1000);
     expect(eventPerDayCents(7000)).toBeNull();
@@ -200,11 +209,11 @@ describe('events math', () => {
       tx({ eventId: 'e1', catId: 'restaurants', amountCents: -500 }),
       tx({ eventId: 'e1', catId: 'transport', amountCents: -1000 }),
     ];
-    expect(eventSubcategoryBreakdown(txs, 'e1', catalog, 'food', SAME)).toEqual([
-      { catId: 'restaurants', totalCents: 3500 },
+    expect(eventSubcategoryBreakdown(txs, 'e1', catalog, 'food', SAME_LENS)).toEqual([
+      { catId: 'restaurants', totalCents: 3500, estimated: false },
     ]);
-    expect(eventSubcategoryBreakdown(txs, 'e1', catalog, 'transport', SAME)).toEqual([
-      { catId: 'transport', totalCents: 1000 },
+    expect(eventSubcategoryBreakdown(txs, 'e1', catalog, 'transport', SAME_LENS)).toEqual([
+      { catId: 'transport', totalCents: 1000, estimated: false },
     ]);
   });
 

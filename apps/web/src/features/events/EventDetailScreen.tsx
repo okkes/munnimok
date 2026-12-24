@@ -12,10 +12,12 @@ import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useSpaceTransactions } from '@/application/transactions';
 import { unitRefsIn, wholeEvent } from '@/domain/eventClaims';
 import type { OtherPayment } from '@/domain/eventClaims';
-import { eventBudgetIn, eventCategoryBreakdown, eventNetText, eventPerDayCents, eventSubcategoryBreakdown, eventTally, eventTotals, eventTxInCategory, suggestableTxs } from '@/domain/events';
+import { eventBudgetIn, eventCategoryBreakdown, eventFlowsEstimated, eventNetText, eventPerDayCents, eventSubcategoryBreakdown, eventTally, eventTotals, eventTxInCategory, suggestableTxs } from '@/domain/events';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import { useRateBook } from '@/application/fxBook';
 import { inSpaceAt } from '@/domain/trends';
+import { inLens } from '@/domain/spaceLens';
+import type { SpaceLens } from '@/domain/spaceLens';
 import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -84,14 +86,27 @@ function OtherPayments({ others, nameOf, onOpen }: Readonly<{ others: readonly O
   );
 }
 
+/** the figures other spaces' payments put a converted amount in: a payment counted from another currency went through a rate */
+function othersEstimated(others: readonly OtherPayment[], lens: SpaceLens): { spent: boolean; received: boolean; spaces: Set<string> } {
+  const seen = { spent: false, received: false, spaces: new Set<string>() };
+  for (const { claim, counted } of others) {
+    if (!counted || inLens(lens, claim.spentCents, claim.currency, claim.date).kind !== 'estimated') continue;
+    seen.spent ||= claim.spentCents !== 0;
+    seen.received ||= claim.receivedCents !== 0;
+    if (claim.txType === 'expense' && claim.spentCents !== 0) seen.spaces.add(claim.claimSpaceId);
+  }
+  return seen;
+}
+
 /** one slice per other space in the breakdown: its payments are its own, so they stand apart from this space's categories */
 function FromSpaceSlices({
   slices,
+  estimated,
   drillMain,
   nameOf,
   money,
   onDrill,
-}: Readonly<{ slices: readonly { spaceId: string; spentCents: number }[]; drillMain: string | null; nameOf: (spaceId: string) => SpaceName; money: (cents: number) => string; onDrill: (key: string | null) => void }>) {
+}: Readonly<{ slices: readonly { spaceId: string; spentCents: number }[]; estimated: ReadonlySet<string>; drillMain: string | null; nameOf: (spaceId: string) => SpaceName; money: (cents: number) => string; onDrill: (key: string | null) => void }>) {
   return (
     <>
       {slices.map(({ spaceId, spentCents }) => {
@@ -108,7 +123,7 @@ function FromSpaceSlices({
               <span className="min-w-0 flex-1 truncate text-[14px] text-ink">
                 <SpaceSentence k="events.other.from" name={nameOf(spaceId)} />
               </span>
-              <span className="m-num text-[14px] font-semibold text-ink">{money(spentCents)}</span>
+              <span className="m-num text-[14px] font-semibold text-ink">{markEstimated(money(spentCents), estimated.has(spaceId))}</span>
               {active && <Icon name="check" size={15} color="var(--m-accent)" />}
             </button>
           </div>
@@ -222,14 +237,19 @@ export function EventDetailScreen() {
     // #448: what went out AND what came in - the headline is the net; a shared event counts every space's payments,
     // a payment two spaces hold once, as this space's
     const whole = wholeEvent(eventTotals(txs, event.id, inSpace), unitRefsIn(txs, event.id), sharedClaims?.get(event.id), spaceId, lens);
+    const ownFlows = eventFlowsEstimated(txs, event.id, lens);
+    const fromOthers = othersEstimated(whole.others, lens);
     return {
       list,
       whole,
       totals: whole.totals,
       perDay: eventPerDayCents(whole.totals.spentCents, event.from, event.to),
-      breakdown: eventCategoryBreakdown(txs, event.id, cats, inSpace),
+      breakdown: eventCategoryBreakdown(txs, event.id, cats, lens),
       suggestions: suggestableTxs(txs, event.id, event.from, event.to),
       tally: eventTally(txs, event.id, lens),
+      spentEstimated: ownFlows.spent || fromOthers.spent,
+      receivedEstimated: ownFlows.received || fromOthers.received,
+      fromSpacesEstimated: fromOthers.spaces,
     };
   }, [event, txs, cats, sharedClaims, spaceId, currency, inSpace, lens]);
 
@@ -327,14 +347,17 @@ export function EventDetailScreen() {
             </span>
           </div>
           <div className="px-4 py-3">
-            <span className="block text-[12px] text-ink-3">
+            <span className="block text-[12px] text-ink-3" data-testid="eventdetail-dates">
               {event.from && event.to && `${fmtDate(event.from)} – ${fmtDate(event.to)}`}
-              {view.perDay !== null && ` · ${t('events.perDay', { amount: money(view.perDay) })}`}
+              {view.perDay !== null && ` · ${t('events.perDay', { amount: markEstimated(money(view.perDay), view.spentEstimated) })}`}
             </span>
             {/* #448: once money came in the headline is a net; show out and in so a plus reads as a surplus */}
             {view.totals.receivedCents > 0 && (
               <span className="mt-0.5 block text-[12px] text-ink-3" data-testid="eventdetail-flows">
-                {t('events.spentReceived', { spent: money(view.totals.spentCents), received: money(view.totals.receivedCents) })}
+                {t('events.spentReceived', {
+                  spent: markEstimated(money(view.totals.spentCents), view.spentEstimated),
+                  received: markEstimated(money(view.totals.receivedCents), view.receivedEstimated),
+                })}
               </span>
             )}
             <NotCountedNote count={view.tally.missing.length} testId="eventdetail-not-counted" className="mt-0.5" />
@@ -390,10 +413,10 @@ export function EventDetailScreen() {
           <>
             <div className="m-cap mt-5 mb-1 px-1">{t('screen.categories')}</div>
             <div className="rounded-card border border-line bg-surface px-4 py-1" data-testid="eventdetail-cats">
-              {view.breakdown.map(({ catId, totalCents }) => {
+              {view.breakdown.map(({ catId, totalCents, estimated }) => {
                 const cat = cats.byId(catId);
                 const active = drillMain === catId;
-                const subs = active ? eventSubcategoryBreakdown(txs ?? [], event.id, cats, catId, inSpace) : [];
+                const subs = active ? eventSubcategoryBreakdown(txs ?? [], event.id, cats, catId, lens) : [];
                 return (
                   <div key={catId} className="border-b border-line-2 last:border-0">
                     <button
@@ -408,7 +431,7 @@ export function EventDetailScreen() {
                     >
                       <Icon name={cat.icon} size={17} color={cat.color ?? 'var(--m-ink-3)'} />
                       <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{catName(cat, t)}</span>
-                      <span className="m-num text-[14px] font-semibold text-ink">{money(totalCents)}</span>
+                      <span className="m-num text-[14px] font-semibold text-ink">{markEstimated(money(totalCents), estimated)}</span>
                       <Icon name={active ? 'chevron-up' : 'chevron-down'} size={15} color="var(--m-ink-4)" />
                     </button>
                     {active &&
@@ -426,7 +449,7 @@ export function EventDetailScreen() {
                           >
                             <Icon name={subCat.icon} size={15} color={subCat.color ?? cat.color ?? 'var(--m-ink-4)'} />
                             <span className="min-w-0 flex-1 truncate text-[13px] text-ink-2">{catName(subCat, t)}</span>
-                            <span className="m-num text-[13px] text-ink-2">{money(sub.totalCents)}</span>
+                            <span className="m-num text-[13px] text-ink-2">{markEstimated(money(sub.totalCents), sub.estimated)}</span>
                             {subActive && <Icon name="check" size={14} color="var(--m-accent)" />}
                           </button>
                         );
@@ -436,6 +459,7 @@ export function EventDetailScreen() {
               })}
               <FromSpaceSlices
                 slices={view.whole.fromSpaces}
+                estimated={view.fromSpacesEstimated}
                 drillMain={drillMain}
                 nameOf={spaceNameOf}
                 money={money}

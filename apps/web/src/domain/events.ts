@@ -2,7 +2,7 @@ import type { EventRow, TxType, TxView } from '@/db/types';
 import { convert } from './fx';
 import type { Money, RateBook } from './fx';
 import { REIMBURSED_ID } from './categories';
-import { addInto, emptyTally } from './spaceLens';
+import { addInto, emptyTally, inLens } from './spaceLens';
 import type { SpaceLens, Tally } from './spaceLens';
 import type { InSpaceAt } from './trends';
 import { txSliceViews } from './txSlices';
@@ -47,8 +47,18 @@ function eventViews(tx: TxView, eventId: string, inSpace: InSpaceAt): TxSliceVie
     });
 }
 
-const expenseViews = (tx: TxView, eventId: string, inSpace: InSpaceAt): TxSliceView[] =>
-  eventViews(tx, eventId, inSpace).filter((view) => view.effType === 'expense');
+/** the expense views in the lens's currency, each marked when its amount was worked out at a rate; one without a rate
+ *  is left out, as the totals leave it out */
+function expenseViewsIn(tx: TxView, eventId: string, lens: SpaceLens): { view: TxSliceView; estimated: boolean }[] {
+  return eventViews(tx, eventId, OWN_CURRENCY)
+    .filter((view) => view.effType === 'expense')
+    .flatMap((view) => {
+      if (!tx.currency) return [{ view, estimated: false }];
+      const out = inLens(lens, view.amountCents, tx.currency, tx.date);
+      if (out.kind === 'noRate') return [];
+      return [{ view: { ...view, amountCents: out.cents }, estimated: out.kind === 'estimated' && out.cents !== 0 }];
+    });
+}
 
 const viewSpent = (view: TxSliceView): number => (view.fromParts ? Math.abs(view.amountCents) : -view.amountCents);
 
@@ -77,6 +87,18 @@ export function eventTotals(txs: readonly TxView[], eventId: string, inSpace: In
 
 export const eventSpentCents = (txs: readonly TxView[], eventId: string, inSpace: InSpaceAt): number => eventTotals(txs, eventId, inSpace).spentCents;
 
+/** which of the event's own figures, spent and received, hold an amount worked out at a rate: their ≈ */
+export function eventFlowsEstimated(txs: readonly TxView[], eventId: string, lens: SpaceLens): { spent: boolean; received: boolean } {
+  const flows = { spent: false, received: false };
+  for (const tx of txs) {
+    if (!tx.currency || inLens(lens, tx.amountCents, tx.currency, tx.date).kind !== 'estimated') continue;
+    const own = eventTotals([tx], eventId, OWN_CURRENCY);
+    flows.spent ||= own.spentCents !== 0;
+    flows.received ||= own.receivedCents !== 0;
+  }
+  return flows;
+}
+
 /** what the event's rows converted and could not: the totals' ≈ and their "not counted" line */
 export function eventTally(txs: readonly TxView[], eventId: string, lens: SpaceLens): Tally {
   const tally = emptyTally();
@@ -91,43 +113,42 @@ interface CatalogLookup {
   byId: (id: string | undefined) => { id: string; parentId?: string };
 }
 
-export function eventCategoryBreakdown(
-  txs: readonly TxView[],
-  eventId: string,
-  catalog: CatalogLookup,
-  inSpace: InSpaceAt,
-): { catId: string; totalCents: number }[] {
-  const totals = new Map<string, number>();
-  for (const tx of txs) {
-    for (const view of expenseViews(tx, eventId, inSpace)) {
-      const cat = catalog.byId(view.catId);
-      const mainId = cat.parentId ?? cat.id;
-      totals.set(mainId, (totals.get(mainId) ?? 0) + viewSpent(view));
-    }
-  }
-  return [...totals.entries()]
-    .map(([catId, totalCents]) => ({ catId, totalCents }))
-    .sort((a, b) => b.totalCents - a.totalCents);
+/** a breakdown row: `estimated` where it holds an amount worked out at a rate, for its ≈ */
+export interface EventCategoryTotal {
+  catId: string;
+  totalCents: number;
+  estimated: boolean;
 }
 
-export function eventSubcategoryBreakdown(
-  txs: readonly TxView[],
-  eventId: string,
-  catalog: CatalogLookup,
-  mainCatId: string,
-  inSpace: InSpaceAt,
-): { catId: string; totalCents: number }[] {
-  const totals = new Map<string, number>();
+function spentBy(txs: readonly TxView[], eventId: string, lens: SpaceLens, keyOf: (catId: string | undefined) => string | null): EventCategoryTotal[] {
+  const totals = new Map<string, EventCategoryTotal>();
   for (const tx of txs) {
-    for (const view of expenseViews(tx, eventId, inSpace)) {
-      const cat = catalog.byId(view.catId);
-      if ((cat.parentId ?? cat.id) !== mainCatId) continue;
-      totals.set(cat.id, (totals.get(cat.id) ?? 0) + viewSpent(view));
+    for (const { view, estimated } of expenseViewsIn(tx, eventId, lens)) {
+      const catId = keyOf(view.catId);
+      if (catId === null) continue;
+      const row = totals.get(catId) ?? { catId, totalCents: 0, estimated: false };
+      row.totalCents += viewSpent(view);
+      row.estimated ||= estimated;
+      totals.set(catId, row);
     }
   }
-  return [...totals.entries()]
-    .map(([catId, totalCents]) => ({ catId, totalCents }))
-    .sort((a, b) => b.totalCents - a.totalCents);
+  const rows = [...totals.values()];
+  rows.sort((a, b) => b.totalCents - a.totalCents);
+  return rows;
+}
+
+export function eventCategoryBreakdown(txs: readonly TxView[], eventId: string, catalog: CatalogLookup, lens: SpaceLens): EventCategoryTotal[] {
+  return spentBy(txs, eventId, lens, (catId) => {
+    const cat = catalog.byId(catId);
+    return cat.parentId ?? cat.id;
+  });
+}
+
+export function eventSubcategoryBreakdown(txs: readonly TxView[], eventId: string, catalog: CatalogLookup, mainCatId: string, lens: SpaceLens): EventCategoryTotal[] {
+  return spentBy(txs, eventId, lens, (catId) => {
+    const cat = catalog.byId(catId);
+    return (cat.parentId ?? cat.id) === mainCatId ? cat.id : null;
+  });
 }
 
 /** a category picked from the breakdown is matched per entry, as the breakdown counts: a split's stand-in category is one
