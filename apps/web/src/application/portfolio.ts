@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { localToday } from './recurring';
+import { refreshRates, useRateBook } from './fxBook';
 import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
 import { readSessionIdentity } from '@/app/session';
@@ -12,7 +13,7 @@ import type { HoldingRow, LotRow } from '@/db/types';
 import { apiFetch } from '@/lib/api';
 
 const QUOTE_STALE_MS = 15 * 60 * 1000;
-const USD_BRIDGE = 'yahoo:EURUSD=X';
+const CURRENCY = /^[A-Z]{3}$/;
 
 /** live quotes are a signed-in convenience: demo/offline stay silent */
 export const quotesAvailable = (): boolean => readSessionIdentity()?.kind === 'user';
@@ -20,7 +21,7 @@ export const quotesAvailable = (): boolean => readSessionIdentity()?.kind === 'u
 export interface PortfolioModel {
   views: HoldingView[];
   totals: PortfolioTotals;
-  /** the currency every value of the model is in: the space's own */
+  /** the currency of the totals: the space's own; each holding's figures are in the holding's currency */
   currency: string;
 }
 
@@ -42,23 +43,30 @@ export function usePortfolio(): PortfolioModel | undefined {
     [spaceId],
   );
   const quotes = useQuery(store, async () => store.quoteCacheAll(), []);
+  const book = useRateBook();
+
+  // the device's rates cover the currencies its accounts hold; a holding or a quote may name another
+  const wanted = useMemo(() => {
+    const codes = new Set([...(holdings ?? []).map((h) => h.currency), ...(quotes ?? []).map((q) => q.currency)]);
+    return [...codes].filter((code) => CURRENCY.test(code)).sort((a, b) => a.localeCompare(b)).join(',');
+  }, [holdings, quotes]);
+  useEffect(() => {
+    if (wanted) void refreshRates(store, { from: localToday(), currencies: wanted.split(',') }).catch(() => undefined);
+  }, [store, wanted]);
 
   return useMemo(() => {
     if (!holdings || !lots || !quotes) return undefined;
     const quoteMap = new Map(quotes.map((q) => [q.key, q]));
     const currency = space?.currency ?? 'EUR';
-    // EURUSD=X quotes USD per EUR — flip it to convert USD values back
-    const bridge = quoteMap.get(USD_BRIDGE);
-    const usdRate = currency === 'EUR' && bridge && bridge.price > 0 ? 1 / bridge.price : undefined;
     const byHolding = new Map<string, LotRow[]>();
     for (const lot of lots) {
       const list = byHolding.get(lot.holdingId) ?? [];
       list.push(lot);
       byHolding.set(lot.holdingId, list);
     }
-    const views = holdings.map((h) => holdingView(h, byHolding.get(h.id) ?? [], quoteMap, currency, usdRate));
-    return { views, totals: portfolioTotals(views), currency };
-  }, [holdings, lots, quotes, space?.currency]);
+    const views = holdings.map((h) => holdingView(h, byHolding.get(h.id) ?? [], quoteMap, book));
+    return { views, totals: portfolioTotals(views, currency, book), currency };
+  }, [holdings, lots, quotes, space?.currency, book]);
 }
 
 interface QuotePayload {
@@ -75,8 +83,6 @@ export function useQuoteRefresh(): void {
       const holdings = (await store.bySpace('holding', spaceId)).filter((h) => h.deleted === 0);
       const keys = new Set(holdings.map(quoteKey).filter((k): k is string => k !== null));
       if (keys.size === 0) return;
-      const anyUsdCandidate = [...keys].some((k) => k.startsWith('yahoo:'));
-      if (anyUsdCandidate) keys.add(USD_BRIDGE);
 
       const now = Date.now();
       const cached = new Map((await store.quoteCacheAll()).map((q) => [q.key, q]));

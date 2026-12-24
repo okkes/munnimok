@@ -17,7 +17,8 @@ import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
-import { HoldingFormSheet } from './PortfolioScreen';
+import { markEstimated } from '@/features/currency/NotCountedNote';
+import { HoldingFormSheet, holdingValueText } from './PortfolioScreen';
 import { usePortfolioOpen } from './portfolioGate';
 import { AmountInput } from '@/ui/AmountInput';
 import { DecimalInput } from '@/ui/DecimalInput';
@@ -71,7 +72,9 @@ export function HoldingDetailScreen() {
 
   const currency = model?.currency ?? 'EUR';
   const money = (cents: number) => fmtCents(cents, view.holding.currency, lang);
-  const worth = (cents: number, opts?: { sign?: boolean }) => fmtSensitive(cents, currency, { ...opts, asRecorded: true });
+  // the position is kept in the holding's currency, the one its cost was booked in
+  const worth = (cents: number, opts?: { sign?: boolean }) => fmtSensitive(cents, view.holding.currency, { ...opts, asRecorded: true });
+  const own = (cents: number, inCurrency: string) => fmtSensitive(cents, inCurrency, { asRecorded: true });
   const fmtDate =(iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
 
   const saveLot = () => once(async () => {
@@ -143,7 +146,7 @@ export function HoldingDetailScreen() {
         <ReadOnlyNote className="mb-3" testId="pfdetail-readonly-note" />
         <div className="rounded-card border border-line bg-surface p-4" data-testid="pfdetail-hero">
           <div className="m-num text-[24px] font-semibold text-ink" data-testid="pfdetail-value">
-            {view.valueCents === null ? t('pf.noPrice') : worth(view.valueCents)}
+            {holdingValueText(view, own) ?? t('pf.noPrice')}
           </div>
           <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-ink-3">
             <span data-testid="pfdetail-qty">
@@ -151,8 +154,8 @@ export function HoldingDetailScreen() {
             </span>
             {view.position.qty > 0 && <span>{t('pf.avgCost', { amount: money(Math.round(view.position.costCents / view.position.qty)) })}</span>}
             {view.gainCents !== null && (
-              <span className="m-num font-medium" style={{ color: view.gainCents >= 0 ? 'var(--m-accent-deep)' : 'var(--m-negative)' }}>
-                {worth(view.gainCents, { sign: true })}
+              <span className="m-num font-medium" style={{ color: view.gainCents >= 0 ? 'var(--m-accent-deep)' : 'var(--m-negative)' }} data-testid="pfdetail-gain">
+                {markEstimated(worth(view.gainCents, { sign: true }), view.valueEstimated)}
               </span>
             )}
           </div>

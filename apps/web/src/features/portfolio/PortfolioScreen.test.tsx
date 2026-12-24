@@ -80,6 +80,9 @@ describe('Portfolio (demo identity)', () => {
     renderApp('/portfolio');
     const total = await screen.findByTestId('pf-total', {}, { timeout: 5000 });
     expect(total.textContent).toMatch(/€150[.,]00/);
+    // every holding in the space's currency: nothing converted, nothing marked, nothing left out
+    expect(total.textContent).not.toContain('≈');
+    expect(screen.queryByTestId('pf-not-counted')).toBeNull();
   }, 15_000);
 
   it('a space kept in dollars shows its holdings in dollars and stores that on a new holding', async () => {
@@ -163,6 +166,45 @@ describe('Portfolio (demo identity)', () => {
     expect(await lotText('JPY')).toContain('¥1,234');
     expect(await lotText('KWD')).toMatch(/KWD\s1\.234/);
     expect(await lotText('EUR')).toContain('€12.34');
+  }, 20_000);
+
+  it('a dollar holding in a euro space: its row and gain in dollars, the total in euro with ≈, or left out and said without a rate', async () => {
+    renderApp('/portfolio');
+    await screen.findByTestId('pf-empty');
+    const { MunniDB } = await import('@/db/schema');
+    const { DexieBackend } = await import('@/db/backend');
+    const { Repo } = await import('@/db/repo');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('pf-fx'), { trackOutbox: false });
+    // $50 × 3 = $150.00 over a $120.00 cost; €10 × 10 = €100.00 over €50.00
+    await repo.upsert('holding', 'demo_space', 'h-usd', { name: 'Dollar fund', assetClass: 'stock', currency: 'USD', priceSource: 'manual', manualPriceCents: 5_000 });
+    await repo.upsert('lot', 'demo_space', 'lot-usd', { holdingId: 'h-usd', kind: 'buy', date: '2026-06-02', quantity: 3, totalCents: -12_000 });
+    await repo.upsert('holding', 'demo_space', 'h-eur', { name: 'Euro fund', assetClass: 'etf', currency: 'EUR', priceSource: 'manual', manualPriceCents: 1_000 });
+    await repo.upsert('lot', 'demo_space', 'lot-eur', { holdingId: 'h-eur', kind: 'buy', date: '2026-06-02', quantity: 10, totalCents: -5_000 });
+
+    // no rate: the dollar holding keeps its own figure and stays out of the euro total, which says so
+    cleanup();
+    renderApp('/portfolio');
+    await waitFor(() => expect(screen.getByTestId('pf-value-h-usd').textContent).toBe('$150.00'), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('pf-total').textContent).toBe('€100.00'));
+    expect(screen.getByTestId('pf-not-counted').textContent).toBe('1 amount without an exchange rate is not counted');
+    expect(screen.getByTestId('pf-value-h-eur').textContent).toBe('€100.00');
+
+    // a rate the person typed: the total converts and says it is an estimate
+    await db.meta.put({ key: 'fxManualRates', value: { 'USD>EUR': 0.5 } });
+    cleanup();
+    renderApp('/portfolio');
+    await waitFor(() => expect(screen.getByTestId('pf-total').textContent).toBe('≈ €175.00'), { timeout: 5000 });
+    expect(screen.getByTestId('pf-gain').textContent).toContain('≈ +€65.00');
+    expect(screen.queryByTestId('pf-not-counted')).toBeNull();
+    expect(screen.getByTestId('pf-value-h-usd').textContent).toBe('$150.00');
+
+    cleanup();
+    renderApp('/portfolio/h-usd');
+    await waitFor(() => expect(screen.getByTestId('pfdetail-value').textContent).toBe('$150.00'), { timeout: 5000 });
+    expect(screen.getByTestId('pfdetail-gain').textContent).toBe('+$30.00');
+    db.close();
   }, 20_000);
 
   it('the DEGIRO transactions export imports idempotently', async () => {

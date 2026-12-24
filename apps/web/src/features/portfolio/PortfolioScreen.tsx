@@ -12,6 +12,8 @@ import type { AssetClass, HoldingRow } from '@/db/types';
 import { apiFetch } from '@/lib/api';
 import { amountPlaceholder, centsToInput, fieldCents, fmtSignedPct } from '@/lib/money';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
+import type { HoldingView } from '@/domain/portfolio';
 import { MASK } from '@/features/privacy/sensitive';
 import { HelpButton } from '@/features/help/HelpButton';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -43,6 +45,12 @@ export const CLASS_COLORS: Record<AssetClass, string> = {
 interface SearchHits {
   stocks: { symbol: string; name: string; exchange?: string }[];
   coins: { id: string; name: string; symbol: string }[];
+}
+
+/** a holding's value in its own currency, marked when converted; without a rate to it, the worth in the price's currency */
+export function holdingValueText(view: HoldingView, format: (cents: number, currency: string) => string): string | null {
+  if (view.valueCents !== null) return markEstimated(format(view.valueCents, view.holding.currency), view.valueEstimated);
+  return view.worth ? format(view.worth.cents, view.worth.currency) : null;
 }
 
 export function HoldingFormSheet({
@@ -275,7 +283,10 @@ function PortfolioWorkspace() {
   // #530: what the holdings are worth — totals, gains, each position and its size — hides with the sensitive figures
   const { fmtSensitive, hideSensitive } = useDisplayMoney();
   const currency = model?.currency ?? 'EUR';
-  const money = (cents: number, opts?: { sign?: boolean }) => fmtSensitive(cents, currency, { ...opts, asRecorded: true });
+  const estimated = model?.totals.estimated ?? false;
+  // the totals are in the space's currency; each holding's own figures are in the holding's
+  const money = (cents: number, opts?: { sign?: boolean }) => markEstimated(fmtSensitive(cents, currency, { ...opts, asRecorded: true }), estimated);
+  const own = (cents: number, inCurrency: string) => fmtSensitive(cents, inCurrency, { asRecorded: true });
 
   const onImport = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -314,7 +325,7 @@ function PortfolioWorkspace() {
                   {money(model.totals.dayChangeCents, { sign: true })} {t('pf.today')}
                 </span>
               )}
-              <span className="m-num text-ink-3">
+              <span className="m-num text-ink-3" data-testid="pf-gain">
                 {money(model.totals.gainCents, { sign: true })} {t('pf.total')}
               </span>
             </div>
@@ -330,6 +341,7 @@ function PortfolioWorkspace() {
                 {t('pf.concentrated', { name: model.totals.concentrated })}
               </p>
             )}
+            <NotCountedNote count={model.totals.notCounted} testId="pf-not-counted" className="mt-1" />
             {model.totals.unpricedCount > 0 && (
               <p className="mt-1 text-[11px] text-ink-4" data-testid="pf-unpriced">
                 {t('pf.unpriced', { n: model.totals.unpricedCount })}
@@ -358,8 +370,8 @@ function PortfolioWorkspace() {
                 </span>
               </span>
               <span className="text-right">
-                <span className="m-num block text-[14px] font-semibold text-ink">
-                  {view.valueCents === null ? '—' : money(view.valueCents)}
+                <span className="m-num block text-[14px] font-semibold text-ink" data-testid={`pf-value-${view.holding.id}`}>
+                  {holdingValueText(view, own) ?? '—'}
                 </span>
                 {view.gainPct !== null && (
                   <span className="m-num block text-[11px]" style={{ color: view.gainCents! >= 0 ? 'var(--m-accent-deep)' : 'var(--m-negative)' }}>

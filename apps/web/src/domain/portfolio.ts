@@ -1,5 +1,7 @@
 import type { AssetClass, HoldingRow, LotRow, QuoteCacheRow } from '@/db/types';
-import { decimalText, mulDecimal, toMinor } from './currency';
+import { mulDecimal, toMinor } from './currency';
+import { convert, sumIn } from './fx';
+import type { Money, RateBook } from './fx';
 
 // average-cost method: sells release cost proportionally; dividends and fees do not touch the cost basis
 
@@ -58,87 +60,155 @@ export const quoteKey = (holding: Pick<HoldingRow, 'priceSource' | 'priceKey'>):
     ? `${holding.priceSource}:${holding.priceKey}`
     : null;
 
-/** a quote's major price in minor units of the space's currency; null where it cannot be had */
-function quotedMinor(quote: QuoteCacheRow, spaceCurrency: string, usdToSpaceRate?: number): number | null {
-  if (!Number.isFinite(quote.price)) return null;
-  if (quote.currency === spaceCurrency) return toMinor(quote.price, spaceCurrency);
-  if (quote.currency !== 'USD' || !usdToSpaceRate || !Number.isFinite(usdToSpaceRate)) return null;
-  return mulDecimal(decimalText(quote.price), usdToSpaceRate, spaceCurrency);
+const CURRENCY = /^[A-Z]{3}$/;
+
+/** a quote's price in minor units of its own currency; null for a code that is no plain currency (a price in pence) */
+function quotedPrice(quote: QuoteCacheRow): Money | null {
+  if (!Number.isFinite(quote.price) || !CURRENCY.test(quote.currency)) return null;
+  const cents = toMinor(quote.price, quote.currency);
+  return cents === null ? null : { cents, currency: quote.currency };
 }
 
-// quote cache first (currency must match; only USD converts, via usdRate), manual price as the always-available fallback
-export function holdingPriceCents(
-  holding: HoldingRow,
-  quotes: ReadonlyMap<string, QuoteCacheRow>,
-  spaceCurrency: string,
-  usdToSpaceRate?: number,
-): { priceCents: number; dayChangePct?: number } | null {
+/** the quote in its own currency first; the hand-typed price, kept in the holding's currency, as the fallback */
+export function holdingPrice(holding: HoldingRow, quotes: ReadonlyMap<string, QuoteCacheRow>): { price: Money; dayChangePct?: number } | null {
   const key = quoteKey(holding);
   const quote = key ? quotes.get(key) : undefined;
-  const quoted = quote ? quotedMinor(quote, spaceCurrency, usdToSpaceRate) : null;
-  if (quote && quoted !== null) return { priceCents: quoted, dayChangePct: quote.dayChangePct };
-  if (holding.manualPriceCents !== undefined) return { priceCents: holding.manualPriceCents };
+  const quoted = quote ? quotedPrice(quote) : null;
+  if (quote && quoted) return { price: quoted, dayChangePct: quote.dayChangePct };
+  if (holding.manualPriceCents !== undefined) return { price: { cents: holding.manualPriceCents, currency: holding.currency } };
   return null;
 }
 
 export interface HoldingView {
   holding: HoldingRow;
+  /** cost, realized, dividends and fees, in the holding's currency: the one its cost was booked in */
   position: Position;
-  /** null while no price is known (excluded from totals, flagged in UI) */
+  /** per unit, in the price's own currency */
+  price: Money | null;
+  /** quantity × price in the price's currency: what a total converts */
+  worth: Money | null;
+  /** the day's move of `worth`, in the same currency */
+  dayChange: Money | null;
+  /** the worth in the holding's currency; null while no price is known or no rate reaches that currency */
   valueCents: number | null;
+  /** the value was converted from the price's currency */
+  valueEstimated: boolean;
   dayChangeCents: number | null;
+  /** value less cost, both in the holding's currency */
   gainCents: number | null;
   gainPct: number | null;
 }
 
-export function holdingView(
-  holding: HoldingRow,
-  lots: readonly LotRow[],
-  quotes: ReadonlyMap<string, QuoteCacheRow>,
-  spaceCurrency: string,
-  usdToSpaceRate?: number,
-): HoldingView {
+const dayMove = (cents: number, pct: number | undefined): number | null =>
+  pct === undefined ? null : Math.round(cents - cents / (1 + pct / 100));
+
+export function holdingView(holding: HoldingRow, lots: readonly LotRow[], quotes: ReadonlyMap<string, QuoteCacheRow>, book: RateBook): HoldingView {
   const position = positionOf(lots);
-  const price = holdingPriceCents(holding, quotes, spaceCurrency, usdToSpaceRate);
-  if (!price || position.qty === 0) {
-    return { holding, position, valueCents: price && position.qty === 0 ? 0 : null, dayChangeCents: null, gainCents: null, gainPct: null };
-  }
-  const valueCents = mulDecimal(price.priceCents, position.qty, spaceCurrency);
-  const dayChangeCents =
-    price.dayChangePct === undefined ? null : Math.round(valueCents - valueCents / (1 + price.dayChangePct / 100));
+  const priced = holdingPrice(holding, quotes);
+  const view: HoldingView = {
+    holding,
+    position,
+    price: priced?.price ?? null,
+    worth: null,
+    dayChange: null,
+    valueCents: null,
+    valueEstimated: false,
+    dayChangeCents: null,
+    gainCents: null,
+    gainPct: null,
+  };
+  if (!priced) return view;
+  const currency = priced.price.currency;
+  if (position.qty === 0) return { ...view, worth: { cents: 0, currency }, valueCents: 0 };
+  const worthCents = mulDecimal(priced.price.cents, position.qty, currency);
+  const dayCents = dayMove(worthCents, priced.dayChangePct);
+  const withWorth: HoldingView = { ...view, worth: { cents: worthCents, currency }, dayChange: dayCents === null ? null : { cents: dayCents, currency } };
+  // a balance, not a flow: the value converts at the newest rate
+  const inHolding = convert({ cents: worthCents, currency }, holding.currency, 'latest', book);
+  if (inHolding.kind === 'noRate') return withWorth;
+  const valueCents = inHolding.cents;
   const gainCents = valueCents - position.costCents;
-  const gainPct = position.costCents > 0 ? (gainCents / position.costCents) * 100 : null;
-  return { holding, position, valueCents, dayChangeCents, gainCents, gainPct };
+  return {
+    ...withWorth,
+    valueCents,
+    valueEstimated: inHolding.kind === 'estimated',
+    dayChangeCents: dayMove(valueCents, priced.dayChangePct),
+    gainCents,
+    gainPct: position.costCents > 0 ? (gainCents / position.costCents) * 100 : null,
+  };
 }
 
 export interface PortfolioTotals {
+  /** the space's currency, as are the day change and the gain */
   totalCents: number;
   dayChangeCents: number | null;
   gainCents: number;
+  /** a converted amount is part of the figures */
+  estimated: boolean;
+  /** priced holdings no rate brings into the space's currency: left out of every figure */
+  notCounted: number;
   allocation: { assetClass: AssetClass; valueCents: number; share: number }[];
   /** a single holding above 40% of the pot */
   concentrated?: string;
   unpricedCount: number;
 }
 
-export function portfolioTotals(views: readonly HoldingView[]): PortfolioTotals {
-  const priced = views.filter((v) => v.valueCents !== null && v.holding.archived !== 1);
-  const totalCents = priced.reduce((sum, v) => sum + v.valueCents!, 0);
-  const dayKnown = priced.filter((v) => v.dayChangeCents !== null);
-  const byClass = new Map<AssetClass, number>();
-  for (const view of priced) {
-    byClass.set(view.holding.assetClass, (byClass.get(view.holding.assetClass) ?? 0) + view.valueCents!);
+interface Counted {
+  view: HoldingView;
+  worth: Money;
+  cents: number;
+}
+
+/** minor units of `to` at the newest rate; nothing is nothing in any currency, so zero asks no rate */
+function atLatest(money: Money, to: string, book: RateBook): number | null {
+  if (money.cents === 0) return 0;
+  const out = convert(money, to, 'latest', book);
+  return out.kind === 'noRate' ? null : out.cents;
+}
+
+/** a holding counts only when its value, in its own currency and in the space's, and its gain all have a rate */
+function countable(view: HoldingView, currency: string, book: RateBook): Counted | null {
+  if (!view.worth || view.valueCents === null) return null;
+  const cents = atLatest(view.worth, currency, book);
+  if (cents === null) return null;
+  if (view.gainCents !== null && atLatest({ cents: view.gainCents, currency: view.holding.currency }, currency, book) === null) return null;
+  return { view, worth: view.worth, cents };
+}
+
+export function portfolioTotals(views: readonly HoldingView[], currency: string, book: RateBook): PortfolioTotals {
+  const active = views.filter((v) => v.holding.archived !== 1);
+  const counted: Counted[] = [];
+  let notCounted = 0;
+  for (const view of active) {
+    if (!view.worth) continue;
+    const entry = countable(view, currency, book);
+    if (entry) counted.push(entry);
+    else notCounted += 1;
   }
-  const allocation = [...byClass.entries()]
-    .map(([assetClass, valueCents]) => ({ assetClass, valueCents, share: totalCents > 0 ? valueCents / totalCents : 0 }))
-    .sort((a, b) => b.valueCents - a.valueCents);
-  const concentrated = priced.find((v) => totalCents > 0 && v.valueCents! / totalCents > 0.4)?.holding.name;
+  const latest = (money: Money) => ({ money, on: 'latest' });
+  const value = sumIn(counted.map((c) => latest(c.worth)), currency, book);
+  const gain = sumIn(
+    counted.flatMap((c) => (c.view.gainCents === null ? [] : [latest({ cents: c.view.gainCents, currency: c.view.holding.currency })])),
+    currency,
+    book,
+  );
+  const moved = counted.flatMap((c) => (c.view.dayChange ? [latest(c.view.dayChange)] : []));
+  const day = sumIn(moved, currency, book);
+
+  const totalCents = value.cents;
+  const byClass = new Map<AssetClass, number>();
+  for (const { view, cents } of counted) byClass.set(view.holding.assetClass, (byClass.get(view.holding.assetClass) ?? 0) + cents);
+  const allocation = [...byClass.entries()].map(([assetClass, valueCents]) => ({ assetClass, valueCents, share: totalCents > 0 ? valueCents / totalCents : 0 }));
+  allocation.sort((a, b) => b.valueCents - a.valueCents);
+  const concentrated = counted.find((c) => totalCents > 0 && c.cents / totalCents > 0.4)?.view.holding.name;
   return {
     totalCents,
-    dayChangeCents: dayKnown.length > 0 ? dayKnown.reduce((sum, v) => sum + v.dayChangeCents!, 0) : null,
-    gainCents: priced.reduce((sum, v) => sum + (v.gainCents ?? 0), 0),
+    dayChangeCents: moved.length > 0 ? day.cents : null,
+    gainCents: gain.cents,
+    estimated: value.estimated || gain.estimated || day.estimated || counted.some((c) => c.view.valueEstimated),
+    notCounted,
     allocation,
     concentrated,
-    unpricedCount: views.filter((v) => v.valueCents === null && v.holding.archived !== 1).length,
+    unpricedCount: active.filter((v) => v.worth === null).length,
   };
 }
