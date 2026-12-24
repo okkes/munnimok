@@ -221,16 +221,36 @@ public sealed class MediaMarktOrdersTests
         Assert.Equal(new Money(1_000, "CHF"), order.Total);
     }
 
-    // a stated currency that is no currency code is a changed payload; reading it as the shop's would misstate the amount
+    // a stated currency that is no currency code leaves that figure missing: reading it as the shop's would misstate the
+    // amount, and one odd figure must not end the run
     [Theory]
     [InlineData("""{"amount":10.00,"currency":"Euro"}""")]
     [InlineData("""{"amount":10.00,"currency":"€"}""")]
     [InlineData("""{"amount":10.00,"currency":978}""")]
-    public void A_stated_currency_that_is_no_code_is_refused(string total)
+    public void A_stated_currency_that_is_no_code_leaves_the_total_missing(string total)
     {
-        var error = Assert.Throws<ConnectorException>(() => OrderWithTotal(total, Options));
+        var order = OrderWithTotal(total, Options);
 
-        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+        Assert.Null(order.Total);
+        Assert.Equal("90000009", order.Id);
+    }
+
+    [Fact]
+    public void A_product_price_in_a_currency_that_is_no_code_keeps_the_line_without_a_price()
+    {
+        var payload = Fixture.Object("mediamarkt/orders-page.json");
+        var product = payload["data"]!["getCombinedOrders"]![0]!["items"]![0]!["fulfillments"]![0]!["products"]![0]!;
+        foreach (var price in product["prices"]!.AsObject().Select(pair => pair.Value).OfType<JsonObject>())
+        {
+            if (price.ContainsKey("amount")) price["currency"] = "Euro";
+        }
+
+        using var document = Fixture.Reparse(payload);
+        var order = MediaMarktOrders.Read(document, Options)[0];
+
+        Assert.Null(order.Items[0].Total);
+        Assert.False(string.IsNullOrWhiteSpace(order.Items[0].Name));
+        Assert.NotNull(order.Total);
     }
 
     [Fact]

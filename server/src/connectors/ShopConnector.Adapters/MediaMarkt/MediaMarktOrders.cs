@@ -283,8 +283,8 @@ internal static class MediaMarktOrders
         var money = parent.Child(property);
 
         if (money.Decimal("amount") is not { } value) return null;
+        if (Currency(money, options) is not { } currency) return null;
 
-        var currency = Currency(money, property, options);
         return Minor(value, currency) is { } minor ? new Money(minor, currency) : null;
     }
 
@@ -301,14 +301,13 @@ internal static class MediaMarktOrders
         }
     }
 
-    /// an absent currency is the shop's configured one; a stated one that is no ISO code would be misread as that
-    private static string Currency(JsonElement money, string property, MediaMarktOptions options)
+    /// an absent currency is the shop's configured one; a stated one that is no ISO code would be misread as that, so the
+    /// figure it belongs to is missing (null)
+    private static string? Currency(JsonElement money, MediaMarktOptions options)
     {
         if (!money.Has("currency", out var stated)) return options.Currency;
 
-        return stated.Text() is { Length: 3 } code && code.All(char.IsAsciiLetter)
-            ? code.ToUpperInvariant()
-            : throw ConnectorException.ProviderChanged($"{MediaMarktAdapter.ProviderId}: {property}.currency is not a currency code");
+        return stated.Text() is { Length: 3 } code && code.All(char.IsAsciiLetter) ? code.ToUpperInvariant() : null;
     }
 
     /// meta.created is ISO-8601 in UTC; a receipt is filed under the day it was in the shop, so a near-midnight order
