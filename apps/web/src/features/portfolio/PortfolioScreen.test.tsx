@@ -254,6 +254,24 @@ describe('Portfolio (demo identity)', () => {
     db.close();
   }, 20_000);
 
+  it('a portfolio export makes its positions in the currency its value column names, and none when it names none', async () => {
+    renderApp('/portfolio');
+    await screen.findByTestId('pf-empty');
+    const unnamed = ['Product,Symbool/ISIN,Aantal,Slotkoers,Lokale waarde,Waarde', 'EXAMPLE TECH INC,XX0000000002,3,650,1950,1950.00'].join('\n');
+    fireEvent.change(screen.getByTestId('pf-import-file'), { target: { files: [new File([unnamed], 'Portfolio.csv', { type: 'text/csv' })] } });
+    await waitFor(() => expect(screen.getByTestId('pf-import-skipped').textContent).toMatch(/^1 entry left out/), { timeout: 5000 });
+    expect(screen.queryByTestId('pf-holding-hold:XX0000000002')).toBeNull();
+
+    const named = ['Product,Symbool/ISIN,Aantal,Slotkoers,Lokale waarde,Waarde in USD', 'EXAMPLE TECH INC,XX0000000002,3,650,1950,1950.00'].join('\n');
+    fireEvent.change(screen.getByTestId('pf-import-file'), { target: { files: [new File([named], 'Portfolio.csv', { type: 'text/csv' })] } });
+    await waitFor(() => expect(screen.getByTestId('pf-import-result').textContent).toBe('Imported 1 holdings and 1 lots.'), { timeout: 5000 });
+    expect(screen.queryByTestId('pf-import-skipped')).toBeNull();
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    expect((await db.holdings.toArray()).map((h) => [h.id, h.currency])).toEqual([['hold:XX0000000002', 'USD']]);
+    db.close();
+  }, 15_000);
+
   it('an account reads Coming soon: no way to add or import, and a holding address leads back to it', async () => {
     renderAppAsUser('/portfolio/h_any');
     await screen.findByTestId('pf-coming-soon', {}, { timeout: 5000 });
