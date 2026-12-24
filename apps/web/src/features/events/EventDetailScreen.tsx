@@ -12,7 +12,7 @@ import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useSpaceTransactions } from '@/application/transactions';
 import { unitRefsIn, wholeEvent } from '@/domain/eventClaims';
 import type { OtherPayment } from '@/domain/eventClaims';
-import { eventCategoryBreakdown, eventNetText, eventPerDayCents, eventSubcategoryBreakdown, eventTally, eventTotals, eventTxInCategory, suggestableTxs } from '@/domain/events';
+import { eventBudgetIn, eventCategoryBreakdown, eventNetText, eventPerDayCents, eventSubcategoryBreakdown, eventTally, eventTotals, eventTxInCategory, suggestableTxs } from '@/domain/events';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import { useRateBook } from '@/application/fxBook';
 import { inSpaceAt } from '@/domain/trends';
@@ -201,6 +201,9 @@ export function EventDetailScreen() {
   const lens = useMemo(() => ({ currency, book }), [currency, book]);
   const inSpace = useMemo(() => inSpaceAt(lens), [lens]);
   const money = (cents: number) => fmt(cents, currency);
+  // with no rate the budget is named as it was set and nothing is measured against it
+  const budget = event ? eventBudgetIn(event, currency, book) : null;
+  const budgetText = budget && (budget.cents === null ? fmt(budget.own.cents, budget.own.currency) : markEstimated(money(budget.cents), budget.estimated));
 
   // #493: a credit nets out what it paid back, struck through like the expense it settled
   const givenByCredit = useMemo(() => givenByCreditOf(txs ?? []), [txs]);
@@ -345,14 +348,18 @@ export function EventDetailScreen() {
                 {event.note}
               </p>
             )}
-            {!!event.budgetCents && (
+            {budget && (
               <>
-                <ProgressBar
-                  className="mt-2"
-                  value={Math.max(view.totals.netCents, 0) / event.budgetCents}
-                  tone={view.totals.netCents > event.budgetCents ? 'negative' : 'accent'}
-                />
-                <div className="mt-1.5 text-[11px] text-ink-3">{t('events.estimateOf', { amount: money(event.budgetCents) })}</div>
+                {budget.cents !== null && budget.cents > 0 && (
+                  <ProgressBar
+                    className="mt-2"
+                    value={Math.max(view.totals.netCents, 0) / budget.cents}
+                    tone={view.totals.netCents > budget.cents ? 'negative' : 'accent'}
+                  />
+                )}
+                <div className="mt-1.5 text-[11px] text-ink-3" data-testid="eventdetail-budget">
+                  {t('events.estimateOf', { amount: budgetText ?? '' })}
+                </div>
               </>
             )}
           </div>

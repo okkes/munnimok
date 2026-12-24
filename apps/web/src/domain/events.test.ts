@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { AccountRow, GoalRow, TxView } from '@/db/types';
-import { eventCategoryBreakdown, eventNetText, eventPerDayCents, eventSpentCents, eventSubcategoryBreakdown, eventTally, eventTotals, eventTxInCategory, isEventMoney, suggestableTxs } from './events';
+import { eventBudgetIn, eventCategoryBreakdown, eventNetText, eventPerDayCents, eventSpentCents, eventSubcategoryBreakdown, eventTally, eventTotals, eventTxInCategory, isEventMoney, suggestableTxs } from './events';
 import { goalOverview, goalProgress, paceCentsPerPeriod, savingsTotal } from './goals';
 import { NO_RATE_BOOK } from './spaceLens';
 import { inSpaceAt } from './trends';
-import { datedBook } from '@/test/rateBooks';
+import { NO_RATES, datedBook } from '@/test/rateBooks';
 
 /** rows of the space's own currency only */
 const SAME = inSpaceAt({ currency: 'EUR', book: NO_RATE_BOOK });
@@ -64,6 +64,25 @@ describe('an event in the space currency', () => {
     const txs = [tx({ eventId: 'e1', amountCents: -1000 }), tx({ eventId: 'e1', amountCents: 300, txType: 'income' })];
     expect(eventTotals(txs, 'e1', inSpace)).toEqual({ spentCents: 1000, receivedCents: 300, netCents: 700 });
     expect(eventTally(txs, 'e1', lens)).toMatchObject({ estimated: false, missing: [] });
+  });
+});
+
+describe('an event’s budget in the currency it was set in', () => {
+  const euros = { budgetCents: 60_000, budgetCurrency: 'EUR' };
+
+  it('a budget in euros seen from a dollar space reads at the latest rate, marked as worked out', () => {
+    const book = datedBook({ '2026-07-01': { USD: 1.1 }, '2026-07-20': { USD: 1.25 } });
+    expect(eventBudgetIn(euros, 'USD', book)).toEqual({ own: { cents: 60_000, currency: 'EUR' }, cents: 75_000, estimated: true });
+  });
+
+  it('with no rate it keeps its own figure and offers nothing to compare', () => {
+    expect(eventBudgetIn(euros, 'USD', NO_RATES)).toEqual({ own: { cents: 60_000, currency: 'EUR' }, cents: null, estimated: false });
+  });
+
+  it('in the viewer’s own currency, or naming none as before, it is the figure as set', () => {
+    expect(eventBudgetIn(euros, 'EUR', NO_RATES)).toEqual({ own: { cents: 60_000, currency: 'EUR' }, cents: 60_000, estimated: false });
+    expect(eventBudgetIn({ budgetCents: 500 }, 'JPY', NO_RATES)).toEqual({ own: { cents: 500, currency: 'JPY' }, cents: 500, estimated: false });
+    expect(eventBudgetIn({}, 'EUR', NO_RATES)).toBeNull();
   });
 });
 

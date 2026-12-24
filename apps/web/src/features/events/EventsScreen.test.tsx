@@ -1166,6 +1166,29 @@ describe('another space’s payment in a shared event opens read-only (demo iden
     cleanup();
   }
 
+  it('#804: an estimate set in euros, seen from a dollar space, reads at the latest rate marked ≈; with no rate it is named in euros', async () => {
+    const first = renderApp('/events');
+    await screen.findByTestId('screen-events');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-fx'), { trackOutbox: false });
+    await repo.upsert('space', DEMO_SPACE_ID, DEMO_SPACE_ID, { currency: 'USD' });
+    await saveEvent(repo, DEMO_SPACE_ID, 'ev-fx', { name: 'Coast trip', budgetCents: 60_000, budgetCurrency: 'EUR' });
+    db.close();
+    first.unmount();
+
+    const second = renderApp('/events');
+    await waitFor(() => expect(screen.getByTestId('event-budget-ev-fx').textContent).toMatch(/€600[.,]00/), { timeout: 8000 });
+    expect(screen.queryByTestId('event-progress-ev-fx')).toBeNull();
+    second.unmount();
+
+    const again = new MunniDB('munni_demo');
+    await again.meta.put({ key: 'fxRates', value: { v: 2, fixings: { [isoDaysAgo(1)]: { USD: '1.25' } }, asked: {} } });
+    again.close();
+    renderApp('/events/ev-fx');
+    await waitFor(() => expect(screen.getByTestId('eventdetail-budget').textContent).toMatch(/≈ \$750[.,]00/), { timeout: 8000 });
+  }, 25_000);
+
   it('#804: a receipt in lira on a euro payment is shown in lira on its details, the money paid back in its own currency', async () => {
     await seedFamilyClaim(async (repo) => {
       await repo.upsert('eventTx', SCOPE, FUEL, {

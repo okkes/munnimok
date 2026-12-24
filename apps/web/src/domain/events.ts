@@ -1,4 +1,6 @@
-import type { TxType, TxView } from '@/db/types';
+import type { EventRow, TxType, TxView } from '@/db/types';
+import { convert } from './fx';
+import type { Money, RateBook } from './fx';
 import { REIMBURSED_ID } from './categories';
 import { addInto, emptyTally } from './spaceLens';
 import type { SpaceLens, Tally } from './spaceLens';
@@ -8,6 +10,21 @@ import type { TxSliceView } from './txSlices';
 
 /** the views of ONE row stay in that row's currency: for a single payment's own figures, never for a sum of rows */
 export const OWN_CURRENCY: InSpaceAt = (cents) => cents;
+
+/** an event's budget as set (`own`) and in the viewer's currency (`cents`): through the latest rate where the two differ,
+ *  marked as worked out; null where no rate is known, so nothing is compared with it. A budget that names no currency
+ *  is in the viewer's, as it always was read */
+export function eventBudgetIn(
+  event: Pick<EventRow, 'budgetCents' | 'budgetCurrency'>,
+  viewer: string,
+  book: RateBook,
+): { own: Money; cents: number | null; estimated: boolean } | null {
+  if (!event.budgetCents) return null;
+  const own = { cents: event.budgetCents, currency: event.budgetCurrency ?? viewer };
+  const seen = convert(own, viewer, 'latest', book);
+  if (seen.kind === 'noRate') return { own, cents: null, estimated: false };
+  return { own, cents: seen.cents, estimated: seen.kind === 'estimated' };
+}
 
 /** what an event can hold (#447/#448): costs and money in; movements between own accounts are never its money */
 export const isEventMoney = (type: TxType): boolean => type === 'expense' || type === 'income' || type === 'funding';

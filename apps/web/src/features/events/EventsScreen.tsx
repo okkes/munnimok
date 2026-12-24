@@ -14,7 +14,7 @@ import type { EventSpaceName } from '@/application/events';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useSpaceTransactions } from '@/application/transactions';
 import { unitRefsIn, wholeEvent } from '@/domain/eventClaims';
-import { eventNetText, eventTally, eventTotals } from '@/domain/events';
+import { eventBudgetIn, eventNetText, eventTally, eventTotals } from '@/domain/events';
 import type { EventRow } from '@/db/types';
 import { focusStyle } from '@/lib/imageFocus';
 import type { ImageFocus } from '@/lib/imageFocus';
@@ -108,6 +108,8 @@ export function EventFormSheet({
   // an event's estimate is kept in its space's currency
   const currency = space?.currency ?? 'EUR';
   const editing = initial !== 'new' && initial !== null ? initial : null;
+  // a shared event's estimate stays in the currency it was set in, whichever space edits it
+  const budgetCurrency = editing?.budgetCurrency ?? currency;
   const openingRef = useRef(opening);
   openingRef.current = opening;
   // the close that follows a write belongs to the opening the write was made in
@@ -140,7 +142,7 @@ export function EventFormSheet({
     setFocus(editing?.pictureFocus ?? null);
     setFrom(editing?.from ?? '');
     setTo(editing?.to ?? '');
-    setEstimate(editing?.budgetCents ? centsToInput(editing.budgetCents, '.', currency) : '');
+    setEstimate(editing?.budgetCents ? centsToInput(editing.budgetCents, '.', budgetCurrency) : '');
     setNote(editing?.note ?? '');
     setConfirmDelete(false);
     setAttempted(false);
@@ -158,7 +160,7 @@ export function EventFormSheet({
 
   const save = async () => {
     if (!name.trim()) return;
-    const budgetCents = parseCents(estimate, currency);
+    const budgetCents = parseCents(estimate, budgetCurrency);
     // null, not undefined: JSON drops an undefined field, so a cleared value would come back from the person's other devices
     const cleared = editing ? (null as never) : undefined;
     const saving = ops.save(editing?.id ?? null, {
@@ -169,6 +171,7 @@ export function EventFormSheet({
       from: from || cleared,
       to: to || cleared,
       budgetCents: budgetCents && budgetCents > 0 ? budgetCents : cleared,
+      budgetCurrency: budgetCents && budgetCents > 0 ? budgetCurrency : cleared,
       note: note.trim() || cleared,
       archived: editing?.archived ?? 0,
     });
@@ -197,7 +200,7 @@ export function EventFormSheet({
     (name !== (editing?.name ?? '') ||
       from !== (editing?.from ?? '') ||
       to !== (editing?.to ?? '') ||
-      estimate !== (editing?.budgetCents ? centsToInput(editing.budgetCents, '.', currency) : '') ||
+      estimate !== (editing?.budgetCents ? centsToInput(editing.budgetCents, '.', budgetCurrency) : '') ||
       note !== (editing?.note ?? ''));
 
   return (
@@ -279,11 +282,12 @@ export function EventFormSheet({
         </div>
         <label className="text-[12px] text-ink-3">
           {t('events.estimate')}
+          {budgetCurrency === currency ? null : <span data-testid="eventform-budget-currency">{` · ${budgetCurrency}`}</span>}
           <DecimalInput
             data-testid="eventform-budget"
             value={estimate}
             onValue={setEstimate}
-            placeholder={amountPlaceholder(currency, '.')}
+            placeholder={amountPlaceholder(budgetCurrency, '.')}
             className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
           />
         </label>
@@ -357,7 +361,11 @@ export function EventsScreen() {
     const tally = eventTally(txs ?? [], event.id, lens);
     const { totals } = wholeEvent(own, unitRefsIn(txs ?? [], event.id), sharedClaims?.get(event.id), spaceId, currency);
     const cost = Math.max(totals.netCents, 0);
-    const overBudget = !!event.budgetCents && totals.netCents > event.budgetCents;
+    // with no rate the budget is named as it was set and nothing is measured against it
+    const budget = eventBudgetIn(event, currency, book);
+    const budgetCents = budget?.cents ?? null;
+    const overBudget = budgetCents !== null && totals.netCents > budgetCents;
+    const budgetText = budget && (budgetCents === null ? fmt(budget.own.cents, budget.own.currency) : markEstimated(fmt(budgetCents, currency), budget.estimated));
     return (
       <button
         key={event.id}
@@ -380,8 +388,10 @@ export function EventsScreen() {
               {/* #537: a dimmed card alone did not say why it was dim */}
               {event.archived === 1 && <Pill testId={`event-archived-${event.id}`}>{t('events.archivedPill')}</Pill>}
             </span>
-            {event.budgetCents ? (
-              <span className="shrink-0 text-[11px] text-ink-4">{t('budgets.of', { amount: fmt(event.budgetCents, currency) })}</span>
+            {budgetText ? (
+              <span className="shrink-0 text-[11px] text-ink-4" data-testid={`event-budget-${event.id}`}>
+                {t('budgets.of', { amount: budgetText })}
+              </span>
             ) : null}
           </span>
           <span className="block text-[11px] text-ink-4">{fmtRange(event) ?? t('events.undated')}</span>
@@ -391,9 +401,7 @@ export function EventsScreen() {
               <span className="min-w-0 truncate">{t('events.share.alsoIn', { spaces: alsoIn(elsewhere.get(event.id) ?? []) })}</span>
             </span>
           )}
-          {!!event.budgetCents && (
-            <ProgressBar className="mt-2" value={cost / event.budgetCents} tone={overBudget ? 'negative' : 'accent'} />
-          )}
+          {budgetCents !== null && budgetCents > 0 && <ProgressBar className="mt-2" value={cost / budgetCents} tone={overBudget ? 'negative' : 'accent'} testId={`event-progress-${event.id}`} />}
           <NotCountedNote count={tally.missing.length} testId={`event-not-counted-${event.id}`} className="mt-1" />
         </div>
       </button>

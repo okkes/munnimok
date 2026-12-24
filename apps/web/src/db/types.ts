@@ -506,6 +506,8 @@ export interface EventRow extends SyncEnvelope {
   from?: string;
   to?: string;
   budgetCents?: number;
+  /** what `budgetCents` is in (ISO): the event is shared by spaces of other currencies; absent = the viewer's space's */
+  budgetCurrency?: string;
   archived?: 0 | 1;
 }
 
