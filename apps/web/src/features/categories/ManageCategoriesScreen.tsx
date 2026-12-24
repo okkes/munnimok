@@ -287,6 +287,12 @@ const iconClashes = (mode: FormMode | null, icon: string, moveTo: string | null,
   return mode.kind === 'newSub' || icon !== mode.row.icon || moveTo !== null;
 };
 
+/** one transaction has a sentence of its own: a count in brackets reads like a form */
+function warningKey(kind: 'delete' | 'impact', count: number) {
+  if (kind === 'delete') return count === 1 ? 'cats.deleteWarningOne' : 'cats.deleteWarning';
+  return count === 1 ? 'cats.impactWarningOne' : 'cats.impactWarning';
+}
+
 export function ManageCategoriesScreen() {
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set());
   const [groupMenu, setGroupMenu] = useState<Cat | null>(null);
@@ -773,7 +779,7 @@ export function ManageCategoriesScreen() {
             </p>
             {moveConfirm.commit.affected.length > 0 && (
               <p className="pt-1 text-center text-[12px]" style={{ color: 'var(--m-warning)' }}>
-                {t('cats.impactWarning', { n: moveConfirm.commit.affected.length })}
+                {t(warningKey('impact', moveConfirm.commit.affected.length), { n: moveConfirm.commit.affected.length })}
               </p>
             )}
             <div className="mt-4 flex gap-3">
@@ -968,7 +974,7 @@ export function ManageCategoriesScreen() {
 
       <Sheet open={pending !== null} onOpenChange={(open) => !open && setPending(null)} title={t('cats.impactTitle')} size="compact">
         <p className="pt-1 text-[14px] text-ink-2" data-testid="cats-impact-text">
-          {t(pendingKind === 'delete' ? 'cats.deleteWarning' : 'cats.impactWarning', {
+          {t(warningKey(pendingKind === 'delete' ? 'delete' : 'impact', pending?.affected.length ?? 0), {
             n: pending?.affected.length ?? 0,
           })}
         </p>

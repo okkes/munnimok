@@ -444,7 +444,7 @@ describe('category impact warnings (demo identity)', { timeout: 15_000 }, () => 
     fireEvent.click(row);
     fireEvent.click(await screen.findByTestId('catform-delete'));
     const warning = await screen.findByTestId('cats-impact-text');
-    expect(warning.textContent).toContain('1 transaction');
+    expect(warning.textContent).toBe('1 transaction uses this category and will be moved to Uncategorized, flagged for review.');
 
     fireEvent.click(screen.getByTestId('cats-impact-confirm'));
     await waitFor(() => expect(screen.queryByText('Doomed')).toBeNull());

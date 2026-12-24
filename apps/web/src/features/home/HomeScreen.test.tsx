@@ -99,6 +99,29 @@ describe('Home balance band (demo identity)', () => {
   }, 15_000);
 });
 
+describe('Home, the review banner', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+  });
+
+  it('counts what waits, and one transaction has a sentence of its own', async () => {
+    const first = renderApp('/home');
+    const banner = await screen.findByTestId('home-review-banner', {}, { timeout: 10_000 });
+    expect(banner.textContent).toMatch(/(?:[2-9]|\d{2,}) transactions need your confirmation/);
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const waiting = await db.transactions.filter((tx) => tx.needsReview === 1).primaryKeys();
+    await db.transactions.bulkUpdate(waiting.slice(1).map((key) => ({ key, changes: { needsReview: 0 } })));
+    db.close();
+    first.unmount();
+
+    renderApp('/home');
+    await waitFor(() => expect(screen.getByTestId('home-review-banner').textContent).toContain('1 transaction needs your confirmation'), { timeout: 10_000 });
+  }, 30_000);
+});
+
 describe('a saved Home layout (#512)', () => {
   it('a layout saved while the net-worth block existed keeps its order, loses that block, and gains the blocks it never listed', async () => {
     const { HOME_BLOCK_IDS, resolveHomeBlocks } = await import('./HomeCustomizeScreen');

@@ -806,7 +806,7 @@ export function HomeScreen() {
         <Tile icon="progress-check" bg="var(--m-surface)" color="var(--m-warning)" />
         <span className="min-w-0 flex-1">
           <span className="block text-[14px] font-semibold text-ink">{t('review.title')}</span>
-          <span className="block text-[12px] text-ink-3">{t('home.reviewSub', { n: reviewCount ?? 0 })}</span>
+          <span className="block text-[12px] text-ink-3">{t(reviewCount === 1 ? 'home.reviewSubOne' : 'home.reviewSub', { n: reviewCount ?? 0 })}</span>
         </span>
         <span className="flex h-7 min-w-7 items-center justify-center rounded-full bg-warning px-2 text-[12px] font-bold text-white">
           {reviewCount}
