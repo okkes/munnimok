@@ -246,7 +246,7 @@ internal static class MediaMarktOrders
             label ??= adjustment.Text("description");
         }
 
-        return total == 0 ? null : new ReceiptDiscount { Amount = new Money(-total, currency), Label = label };
+        return total == 0 ? null : new ReceiptDiscount { Amount = DiscountSign.Negative(new Money(total, currency)), Label = label };
     }
 
     /// the LARGEST payment wins: only a card reaches a bank statement, and the first one depends on MediaMarkt's order

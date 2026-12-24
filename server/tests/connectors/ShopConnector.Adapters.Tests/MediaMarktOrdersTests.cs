@@ -99,6 +99,20 @@ public sealed class MediaMarktOrdersTests
         Assert.Equal(new Money(-200, "EUR"), Order("90000001").Items[0].Discount!.Amount);
     }
 
+    // made-up sign: the recording states the coupon positive; one stated negative is still money off, never money added
+    [Fact]
+    public void A_coupon_stated_as_a_negative_amount_is_still_a_negative_discount()
+    {
+        var payload = Fixture.Object("mediamarkt/orders-page.json");
+        var coupon = payload["data"]!["getCombinedOrders"]![0]!["items"]![0]!["fulfillments"]![0]!["products"]![0]!
+            ["prices"]!["adjustments"]!.AsArray().Single(a => a!["type"]!.GetValue<string>() == "COUPON")!;
+        coupon["value"]!["amount"] = -2;
+
+        using var document = Fixture.Reparse(payload);
+
+        Assert.Equal(new Money(-200, "EUR"), MediaMarktOrders.Read(document, Options)[0].Items[0].Discount!.Amount);
+    }
+
     [Fact]
     public void A_line_with_nothing_taken_off_carries_no_discount()
     {
