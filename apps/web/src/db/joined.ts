@@ -7,7 +7,7 @@ import { containerLinkFields } from '@/domain/splits';
 import { inAccountCurrency, shownBalanceCents } from '@/domain/manualBalance';
 // here with this file and never asked for inside a write: a browser ends a storage transaction while a file is fetched.
 // The two files name each other, and only inside functions
-import { legRates, loanLetsGo, planMirrorChange } from '@/application/mirrorMint';
+import { legRates, planMirrorChange } from '@/application/mirrorMint';
 import type { StorageBackend } from './backend';
 import type { Repo } from './repo';
 import type { AccountLinkRow, AccountRow, AccountType, TransactionRow, TxMetaRow, TxSplitCat, TxType, TxView } from './types';
@@ -407,7 +407,8 @@ async function storedRowLink(repo: Repo, tx: TransformTx): Promise<Pick<Transact
 }
 
 // planned off fresh merged state: the caller's snapshot may hold a stale transferPeerId or miss a just-written loanCounted
-// a loanCounted in the SAME write gates this link's mint (match sheet's count-it-in chip): fields overlay the stored value
+// a loanCounted in the SAME write gates this link's mint (match sheet's count-it-in chip): fields overlay the stored value.
+// Only the account on the other side moves a leg: a reimbursement never changes a balance, so it leaves the leg alone
 async function planLinkChange(
   repo: Repo,
   tx: TransformTx,
@@ -417,18 +418,8 @@ async function planLinkChange(
   if (!raw) return null;
   const feed = !!tx.feedSpaceId;
   const meta = feed ? await repo.store.get('txMeta', txMetaId(tx.spaceId, tx.id)) : undefined;
-  const stored = { linked: mergedField(feed, raw, meta, 'linkedAccountId') ?? undefined, paidBack: mergedField(feed, raw, meta, 'reimbursements') ?? undefined };
-  const next = {
-    linked: Object.hasOwn(fields, 'linkedAccountId') ? (fields.linkedAccountId ?? undefined) : stored.linked,
-    paidBack: Object.hasOwn(fields, 'reimbursements') ? (fields.reimbursements ?? undefined) : stored.paidBack,
-  };
-  const letsGo = (side: typeof stored) => loanLetsGo(repo.store, side.linked, { amountCents: raw.amountCents, reimbursements: side.paidBack });
+  const from = mergedField(feed, raw, meta, 'linkedAccountId') ?? undefined;
   const peerId = mergedField(feed, raw, meta, 'transferPeerId') ?? undefined;
-  const [wasGone, goes] = [await letsGo(stored), await letsGo(next)];
-  const moved = stored.linked !== next.linked || wasGone !== goes;
-  if (!moved && !Object.hasOwn(fields, 'linkedAccountId')) return null;
-  // a leg the person asked for on a paid-back payment is still munni's own: whatever moves next retires it
-  const from = wasGone && peerId !== mirrorTxId(tx.id) ? undefined : stored.linked;
   const loanCounted = Object.hasOwn(fields, 'loanCounted') ? fields.loanCounted : mergedField(feed, raw, meta, 'loanCounted');
   const rates = await legRates(repo.store);
   return planMirrorChange(
@@ -446,7 +437,7 @@ async function planLinkChange(
       ...(loanCounted === 1 ? { loanCounted: 1 as const } : {}),
     },
     from,
-    moved && goes ? undefined : next.linked,
+    fields.linkedAccountId ?? undefined,
     peerId,
     Object.hasOwn(fields, 'transferPeerId') ? (fields.transferPeerId ?? null) : undefined,
   ).catch(() => null);
@@ -568,8 +559,7 @@ async function diffPartPlans(
 export async function writeTxTransform(repo: Repo, tx: TransformTx, given: TxTransformFields): Promise<void> {
   // judged off the stored row: the caller's snapshot may miss a link another device wrote
   const fields = given.splits?.length ? containerLinkFields(given, await storedRowLink(repo, tx)) : given;
-  const plan =
-    Object.hasOwn(fields, 'linkedAccountId') || Object.hasOwn(fields, 'reimbursements') ? await planLinkChange(repo, tx, fields) : null;
+  const plan = Object.hasOwn(fields, 'linkedAccountId') ? await planLinkChange(repo, tx, fields) : null;
   const partPlan = Object.hasOwn(fields, 'splits') ? await planPartLinkChanges(repo, tx, fields) : null;
   // a pick-existing peer in `fields` outranks the plan's own idea
   let write: TxTransformFields =

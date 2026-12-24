@@ -193,37 +193,54 @@ describe('mirror mint lifecycle (typed-splits v2)', () => {
   const owed = async () => (await shownBalance(db, 'loan'));
   const back = (amountCents: number) => ({ reimbursements: [{ txId: 'credit', amountCents }] });
 
-  it('#775: a loan payment that came back in full loses its leg on the loan; the undone link brings it back', async () => {
+  it('a loan payment paid back in full keeps its leg on the loan: a reimbursement moves no balance', async () => {
     await writeTxTransform(repo, await own('src'), { linkedAccountId: 'loan' });
     expect(await owed()).toBe(-40_000);
-    await writeTxTransform(repo, await own('src'), back(4_000));
-    expect((await db.transactions.get(mirrorTxId('src')))?.deleted).toBe(0);
-    expect(await owed()).toBe(-40_000);
-
     await writeTxTransform(repo, await own('src'), back(10_000));
-    expect((await db.transactions.get(mirrorTxId('src')))?.deleted).toBe(1);
-    expect(await owed()).toBe(-50_000);
-    expect(await own('src')).toMatchObject({ linkedAccountId: 'loan', transferPeerId: null });
-
-    await writeTxTransform(repo, await own('src'), { reimbursements: [] });
-    expect((await db.transactions.get(mirrorTxId('src')))?.deleted).toBe(0);
+    expect(await db.transactions.get(mirrorTxId('src'))).toMatchObject({ deleted: 0, amountCents: 10_000 });
     expect(await owed()).toBe(-40_000);
     expect((await own('src')).transferPeerId).toBe(mirrorTxId('src'));
+    await writeTxTransform(repo, await own('src'), { reimbursements: [] });
+    expect(await db.transactions.get(mirrorTxId('src'))).toMatchObject({ deleted: 0, amountCents: 10_000 });
+    expect(await owed()).toBe(-40_000);
   });
 
-  it('#775: linking a paid-back payment to a loan mints no leg; a leg asked for stays until something moves', async () => {
+  it('linking a payment that was already paid back to a loan makes its leg like any other', async () => {
     await writeTxTransform(repo, await own('src'), back(10_000));
     await writeTxTransform(repo, await own('src'), { linkedAccountId: 'loan' });
-    expect(await db.transactions.get(mirrorTxId('src'))).toBeUndefined();
-    expect(await owed()).toBe(-50_000);
-
-    const mid = await mintMirrorForExistingLink(store, repo, sourceTx(), 'loan', undefined);
-    await writeTxTransform(repo, await own('src'), { transferPeerId: mid! });
-    await writeTxTransform(repo, await own('src'), { ...back(10_000), linkedAccountId: 'loan' });
+    expect((await db.transactions.get(mirrorTxId('src')))?.deleted).toBe(0);
     expect(await owed()).toBe(-40_000);
-    await writeTxTransform(repo, await own('src'), { linkedAccountId: 'pot' });
-    expect(await owed()).toBe(-50_000);
-    expect((await shownBalance(db, 'pot'))).toBe(10_000);
+  });
+
+  it('a reimbursement linked and unlinked changes no balance and no leg: same or other account, same or other currency', async () => {
+    await repo.upsert('account', 'priv', 'other', { name: 'Other', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
+    await repo.upsert('account', 'priv', 'dollars', { name: 'Dollars', type: 'checking', source: 'manual', currency: 'USD', balanceCents: 0, openingCents: 0 });
+    const credits = [
+      { id: 'c-same', accountId: 'checking', currency: 'EUR', amountCents: 10_000 },
+      { id: 'c-other', accountId: 'other', currency: 'EUR', amountCents: 10_000 },
+      { id: 'c-same-usd', accountId: 'checking', currency: 'USD', amountCents: 12_500 },
+      { id: 'c-other-usd', accountId: 'dollars', currency: 'USD', amountCents: 12_500 },
+    ];
+    for (const credit of credits) {
+      await repo.upsert('transaction', 'priv', credit.id, { ...credit, date: '2026-08-05', merchant: 'Paid back', catId: 'reimbursed', needsReview: 0 });
+    }
+    await writeTxTransform(repo, await own('src'), { linkedAccountId: 'loan' });
+    const state = async () => ({
+      checking: await shownBalance(db, 'checking'),
+      other: await shownBalance(db, 'other'),
+      dollars: await shownBalance(db, 'dollars'),
+      loan: await owed(),
+      leg: await db.transactions.get(mirrorTxId('src')).then((leg) => [leg?.deleted, leg?.amountCents, leg?.currency]),
+    });
+    const before = await state();
+    expect(before.leg).toEqual([0, 10_000, 'EUR']);
+    for (const credit of credits) {
+      const other = credit.currency === 'EUR' ? {} : { creditCents: credit.amountCents, creditCurrency: credit.currency, fx: { derived: 'creditCents' as const, rate: '1.25', on: '2026-08-04', source: 'ECB' as const } };
+      await writeTxTransform(repo, await own('src'), { reimbursements: [{ txId: credit.id, amountCents: 10_000, ...other }] });
+      expect(await state()).toEqual(before);
+      await writeTxTransform(repo, await own('src'), { reimbursements: [] });
+      expect(await state()).toEqual(before);
+    }
   });
 
   it('#775: money set aside stays on its account, whoever paid it back', async () => {
