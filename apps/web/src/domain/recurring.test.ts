@@ -410,6 +410,25 @@ describe('detectRecurring', () => {
     expect(detectRecurring(txs, { today: '2026-07-16', excludeKeys: new Set(['odido']) })).toEqual([]);
   });
 
+  it('a dismissal stands for one figure in one currency, and one written before the currency was named for that figure in any', () => {
+    const dates = ['2026-04-07', '2026-05-07', '2026-06-07', '2026-07-07'];
+    const euro = monthly(dates, -999, 'STREAMBOX', 'EUR').map((t) => ({ ...t, accountId: 'wallet' }));
+    const dollar = monthly(dates, -999, 'STREAMBOX', 'USD').map((t) => ({ ...t, accountId: 'wallet', date: t.date.replace(/07$/, '09') }));
+    const both = detectRecurring([...euro, ...dollar], { today: '2026-07-10' });
+    expect(new Set(both.map((s) => s.key)).size).toBe(2);
+    const dollarKey = both.find((s) => s.currency === 'USD')!.key;
+    expect(detectRecurring([...euro, ...dollar], { today: '2026-07-10', excludeKeys: new Set([dollarKey]) }).map((s) => s.currency)).toEqual(['EUR']);
+    expect(detectRecurring([...euro, ...dollar], { today: '2026-07-10', excludeKeys: new Set(['streambox@999']) })).toEqual([]);
+  });
+
+  it('a dismissal remembers its figure in hundredths, whatever the currency: a yen cost dismissed before stays dismissed', () => {
+    const yen = monthly(['2026-04-07', '2026-05-07', '2026-06-07', '2026-07-07'], -1234, 'DENKI', 'JPY');
+    const [found] = detectRecurring(yen, { today: '2026-07-10' });
+    expect(found).toMatchObject({ amountCents: 1234, currency: 'JPY', key: `${found.merchantKey}@123400~JPY` });
+    expect(detectRecurring(yen, { today: '2026-07-10', excludeKeys: new Set([`${found.merchantKey}@123400`]) })).toEqual([]);
+    expect(detectRecurring(yen, { today: '2026-07-10', excludeKeys: new Set([`${found.merchantKey}@1234`]) })).toHaveLength(1);
+  });
+
   it('#345: patterns live on ONE account, and a cross-account echo suggests once (stronger series wins)', () => {
     const onMain = monthly(['2026-04-07', '2026-05-07', '2026-06-07', '2026-07-07'], -2500, 'PAYPAL').map((t) => ({
       ...t,

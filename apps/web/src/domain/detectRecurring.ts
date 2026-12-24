@@ -1,3 +1,4 @@
+import { legacyHundredths } from './currency';
 import { merchantKey } from './merchantKey';
 import type { RecurringEvery, TxType } from '@/db/types';
 
@@ -21,8 +22,8 @@ export interface DetectInput {
 
 export interface RecurringSuggestion {
   merchantKey: string;
-  /** dismissal identity: merchant plus the cluster's amount — one
-   *  merchant can carry several suggestions now (#346) */
+  /** dismissal identity: merchant plus the cluster's amount in hundredths (the scale every stored dismissal has) and
+   *  its currency — one merchant can carry several suggestions now (#346) */
   key: string;
   accountId?: string;
   name: string;
@@ -156,7 +157,7 @@ function suggestionFor(group: DetectGroup, cluster: DetectInput[], today: string
   const last = byDate.at(-1)!;
   return {
     merchantKey: key,
-    key: `${key}@${amountMedian}`,
+    key: `${key}@${legacyHundredths(amountMedian, currency)}~${currency}`,
     accountId,
     name: last.merchant,
     amountCents: amountMedian,
@@ -171,17 +172,20 @@ function suggestionFor(group: DetectGroup, cluster: DetectInput[], today: string
 }
 
 /** dismissal/exclusion match: a bare merchant key suppresses the whole
- *  merchant (legacy dismissals + accepted recurrings); a `key@cents`
+ *  merchant (legacy dismissals + accepted recurrings); a `key@hundredths~currency`
  *  entry suppresses that amount band only — the cluster median may
- *  drift a little between runs, so the band decides, not equality */
+ *  drift a little between runs, so the band decides, not equality; an
+ *  entry that names no currency hides the figure in any */
 function excluded(suggestion: RecurringSuggestion, keys: ReadonlySet<string> | undefined): boolean {
   if (!keys) return false;
   if (keys.has(suggestion.merchantKey)) return true;
   for (const key of keys) {
     const at = key.lastIndexOf('@');
     if (at <= 0 || key.slice(0, at) !== suggestion.merchantKey) continue;
-    const cents = Number(key.slice(at + 1));
-    if (Number.isFinite(cents) && Math.abs(cents - suggestion.amountCents) <= amountBand(cents)) return true;
+    const [amount, currency] = key.slice(at + 1).split('~');
+    if (currency && currency !== suggestion.currency) continue;
+    const kept = Number(amount);
+    if (Number.isFinite(kept) && Math.abs(kept - legacyHundredths(suggestion.amountCents, suggestion.currency)) <= amountBand(kept)) return true;
   }
   return false;
 }
