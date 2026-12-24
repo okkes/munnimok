@@ -288,8 +288,21 @@ internal static partial class AmazonOrderParser
                 $"and totals [{string.Join(", ", options.InvoiceTotalRowSelectors)}]");
         }
 
-        // shipping is a real charge; tax is not added when prices include BTW (the row decomposes the total, adding double-counts).
-        // a tax-exclusive invoice is UNCONFIRMED, hence the switch
+        items.AddRange(Charges(totals, options));
+        items.AddRange(MoneyOff(totals));
+
+        return new AmazonInvoice
+        {
+            Items = items,
+            Payment = Payment(dom, options),
+            StatedTotal = StatedTotal(totals),
+        };
+    }
+
+    // shipping is a real charge; tax is not added when prices include BTW (the row decomposes the total, adding double-counts).
+    // a tax-exclusive invoice is UNCONFIRMED, hence the switch
+    private static IEnumerable<ReceiptItem> Charges(List<TotalRow> totals, AmazonOptions options)
+    {
         foreach (var kind in new[] { AmazonTotalKind.Shipping, AmazonTotalKind.Tax })
         {
             if (kind == AmazonTotalKind.Tax && options.TaxIsIncludedInItemPrices) continue;
@@ -299,29 +312,21 @@ internal static partial class AmazonOrderParser
             // a charge whose amount cannot be read stays a line for its name, its price missing
             foreach (var row in totals.Where(r => r.Kind == kind && r.Amount is not { Value: 0 }))
             {
-                items.Add(new ReceiptItem { Name = row.Label, Kind = lineKind, Total = row.Amount });
+                yield return new ReceiptItem { Name = row.Label, Kind = lineKind, Total = row.Amount };
             }
         }
+    }
 
-        // its name is the provider's own label, a connector invents no user-facing prose
-        foreach (var row in totals.Where(r =>
-                     r.Kind is AmazonTotalKind.Promotion or AmazonTotalKind.GiftCard && r.Amount is not { Value: 0 }))
-        {
-            items.Add(new ReceiptItem
+    // its name is the provider's own label, a connector invents no user-facing prose
+    private static IEnumerable<ReceiptItem> MoneyOff(List<TotalRow> totals) =>
+        totals
+            .Where(r => r.Kind is AmazonTotalKind.Promotion or AmazonTotalKind.GiftCard && r.Amount is not { Value: 0 })
+            .Select(row => new ReceiptItem
             {
                 Name = row.Label,
                 Kind = ReceiptLineKind.Discount,
                 Total = row.Amount is { } off ? DiscountSign.Negative(off) : null,
             });
-        }
-
-        return new AmazonInvoice
-        {
-            Items = items,
-            Payment = Payment(dom, options),
-            StatedTotal = StatedTotal(totals),
-        };
-    }
 
     // charged, falling back to what the order came to only where no charged row is stated at all: the two diverge once a
     // voucher pays part, so an unreadable charged figure is missing, never the other one
