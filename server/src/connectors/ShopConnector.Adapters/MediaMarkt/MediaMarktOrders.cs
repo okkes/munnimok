@@ -214,17 +214,7 @@ internal static class MediaMarktOrders
     /// One that cannot be read is left out and the order still imports: its stated total already holds the charge
     private static IEnumerable<ReceiptItem> Shipping(JsonElement billing, MediaMarktOptions options)
     {
-        Money? charge;
-        try
-        {
-            charge = Amount(billing, "shipping", options);
-        }
-        catch (ConnectorException error) when (error.Code == ErrorCode.ProviderChanged)
-        {
-            charge = null;
-        }
-
-        if (charge is not { Value: not 0 } amount) yield break;
+        if (Amount(billing, "shipping", options) is not { Value: not 0 } amount) yield break;
 
         yield return new ReceiptItem { Name = MessageKeys.ShippingLine, Kind = ReceiptLineKind.Fee, Total = amount };
     }
