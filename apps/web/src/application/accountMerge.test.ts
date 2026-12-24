@@ -533,6 +533,21 @@ describe('two accounts of two feeds: a wallet connected again, a private copy be
     return { store, repo };
   }
 
+  it('another device of the person, without the merge’s record, has the server attach the staying account of the other feed', async () => {
+    const { store, repo } = await twoFeeds();
+    await applyAccountMerge(store, repo, { oldAccountId: 'OLD', stayAccountId: 'NEW' }, { syncing: false });
+    expect(server.links.map((l) => l.accountId)).toEqual(['OLD']);
+
+    await finishMergesThenMirror(store, repo, [SPACE]);
+    expect(server.links.map((l) => `${l.feedSpaceId}:${l.accountId}`).sort((a, b) => a.localeCompare(b))).toEqual([`${NEW_FEED}:NEW`, `${OLD_FEED}:OLD`]);
+    expect(server.links.find((l) => l.accountId === 'NEW')?.historyFrom).toBe('2026-01-01');
+    expect((await visibleAccounts(store, SPACE)).map((a) => a.id)).toEqual(['NEW']);
+    // asked once: the next start finds it there
+    const asked = server.attaches;
+    await finishMergesThenMirror(store, repo, [SPACE]);
+    expect(server.attaches).toBe(asked);
+  });
+
   it('the space gets the staying account beside the old one’s link, which now only lets it read the history', async () => {
     const { store, repo } = await twoFeeds();
     await applyAccountMerge(store, repo, { oldAccountId: 'OLD', stayAccountId: 'NEW' }, { syncing: true });

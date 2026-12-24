@@ -134,6 +134,22 @@ async function takeDeadLinksOver(store: StorageBackend, spaceId: string, dead: r
   for (const link of dead) await detachAccount(spaceId, link.id);
 }
 
+// a merge across two feeds leaves the server to attach the staying account beside the old one's link; a device that got
+// the merge by sync alone asks for it, or the space's other members never read that account. A feed's non-owner is refused
+async function attachMergedInto(store: StorageBackend, spaceId: string, server: readonly ServerSpaceLink[], local: readonly AccountLinkRow[]): Promise<void> {
+  const onServer = new Set(server.map((link) => link.accountId));
+  for (const link of server) {
+    const old = await store.get('account', link.accountId);
+    if (old?.deleted !== 0 || !old.mergedInto) continue;
+    for (const shown of local.filter((l) => l.feedSpaceId !== link.feedSpaceId && !onServer.has(l.accountId))) {
+      const stay = await store.get('account', shown.accountId);
+      if (stay?.deleted !== 0 || !(await mergedIntoShown(store, old, new Set([stay.id])))) continue;
+      await attachAccount(spaceId, shown.feedSpaceId, stay.id, shown.historyFrom || link.historyFrom, partyTypeOf(stay) ?? shown.type ?? link.type);
+      onServer.add(stay.id);
+    }
+  }
+}
+
 // server links → local mirrors for attachments this client never saw: the bank-connect completion runs anonymously on
 // the hosted page, so the server attaches but no device wrote the mirror and the account showed nowhere
 export async function reconcileSpaceLinks(store: StorageBackend, repo: Repo, spaceId: string): Promise<number> {
@@ -160,6 +176,7 @@ export async function reconcileSpaceLinks(store: StorageBackend, repo: Repo, spa
     });
     mirrored++;
   }
+  await attachMergedInto(store, spaceId, server, local).catch(() => undefined);
   return mirrored;
 }
 
