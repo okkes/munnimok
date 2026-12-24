@@ -122,6 +122,8 @@ test('people are offered the stand-in banks and shops everywhere but production:
     try {
       const { compose } = render(`munni-${platform}-${env}`, platform === 'lcl' ? lclValues : undefined);
       assert.equal(envOf(block(compose, `api-${env}`)).Connectors__OfferFixtures, offered, `${platform} ${env}`);
+      // what is not offered is not registered either: a production control plane and its agents hold no stand-in at all
+      assert.equal(envOf(block(compose, `connector-${env}`)).Connectors__StandIns, offered, `${platform} ${env}`);
     } finally {
       fx.writeEnv(platform, original);
     }
@@ -144,6 +146,7 @@ test('the pooled browser agents are rendered beside the environment\'s control p
     assert.equal(block(compose, 'connector-agent-staging-3'), null);
     const e = envOf(first);
     assert.equal(e.ConnectorAgent__Class, 'pooled');
+    assert.equal(e.Connectors__StandIns, '"true"', 'an agent holds the stand-ins its control plane lists');
     assert.equal(e.ConnectorAgent__AgentName, 'munni staging pooled agent 1');
     assert.equal(e.ConnectorAgent__Egress__Kind, 'residential');
     assert.equal(e.ConnectorAgent__Headless, '"false"');
@@ -182,6 +185,7 @@ test('the pooled browser agents are rendered beside the environment\'s control p
     assert.equal(block(slotted, 'connector-private-staging-3'), null);
     const se = envOf(slot1);
     assert.equal(se.ConnectorAgent__Class, 'byo');
+    assert.equal(se.Connectors__StandIns, '"true"');
     assert.equal(se.ConnectorAgent__MaxConcurrency, '"1"', 'one person, one browser at a time');
     assert.equal(se.ConnectorAgent__AgentName, 'munni staging private agent 1');
     assert.equal(se.ConnectorAgent__Connections__0__EnrollmentCode, '${CONNECTOR_PRIVATE_CODE}');

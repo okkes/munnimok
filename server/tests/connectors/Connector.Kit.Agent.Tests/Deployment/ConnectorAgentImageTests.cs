@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using BankConnector.Adapters;
 using Connector.Kit.Adapters;
 using Connector.Kit.AgentProtocol;
 using Connector.Kit.Jobs;
@@ -6,6 +7,8 @@ using Connector.Kit.Manifests;
 using Connector.Kit.Security;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using RegistryConnector.Adapters;
+using ShopConnector.Adapters;
 
 namespace Connector.Kit.Agent.Tests.Deployment;
 
@@ -62,9 +65,28 @@ public sealed partial class ConnectorAgentImageTests
         // referencing is not registering: a linked adapter library that is never added advertises nothing
         var program = File.ReadAllText(Path.Combine(ProjectDirectory, "Program.cs"));
 
-        Assert.Contains("BankAdapters.All(", program, StringComparison.Ordinal);
-        Assert.Contains("ShopAdapters.All(", program, StringComparison.Ordinal);
-        Assert.Contains("RegistryAdapters.All(", program, StringComparison.Ordinal);
+        Assert.Contains("BankAdapters.Hosted(", program, StringComparison.Ordinal);
+        Assert.Contains("ShopAdapters.Hosted(", program, StringComparison.Ordinal);
+        Assert.Contains("RegistryAdapters.Hosted(", program, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_host_that_does_not_ask_for_them_registers_no_stand_in()
+    {
+        IProviderAdapter[] hosted = [.. BankAdapters.Hosted(false), .. ShopAdapters.Hosted(false), .. RegistryAdapters.Hosted(false)];
+
+        Assert.NotEmpty(hosted);
+        Assert.DoesNotContain(hosted, adapter => adapter.Describe().Fixture);
+    }
+
+    [Fact]
+    public void A_host_that_asks_for_them_registers_every_stand_in_beside_the_real_providers()
+    {
+        IProviderAdapter[] hosted = [.. BankAdapters.Hosted(true), .. ShopAdapters.Hosted(true), .. RegistryAdapters.Hosted(true)];
+        IProviderAdapter[] all = [.. BankAdapters.All(), .. ShopAdapters.All(), .. RegistryAdapters.All()];
+
+        Assert.Equal(all.Select(adapter => adapter.Describe().Id), hosted.Select(adapter => adapter.Describe().Id));
+        Assert.Contains(hosted, adapter => adapter.Describe().Fixture);
     }
 
     // the per-connector images once set Agent__ProfileRoot/WorkRoot, which bound to nothing: a restart lost the sign-in

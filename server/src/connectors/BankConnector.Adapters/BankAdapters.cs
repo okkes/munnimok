@@ -10,10 +10,15 @@ namespace BankConnector.Adapters;
 /// The control plane registers only inline-class providers; an agent registers everything it has binaries for.
 public static class BankAdapters
 {
-    /// The mocks are registered in every environment: the only providers exercisable end to end without a real account.
+    /// With the stand-ins: the only providers exercisable end to end without a real account.
     public static IReadOnlyList<IProviderAdapter> All(
         BankAdapterOptions? options = null, TimeProvider? time = null) =>
         [.. Real(options, time), .. MockFleet(time, options?.MockRecordCap)];
+
+    /// what a host registers: the stand-ins accept any sign-in and hand out made-up records, so they are added only where
+    /// the environment's settings ask for them
+    public static IReadOnlyList<IProviderAdapter> Hosted(bool standIns, BankAdapterOptions? options = null, TimeProvider? time = null) =>
+        standIns ? All(options, time) : Real(options, time);
 
     /// AsnDiscoveryAdapter is NOT registered but kept: it produced every fact in AsnOptions and is not a provider.
     /// Register it again to map a screen; de Volksbank serves SNS, RegioBank and BLG Wonen from the same pages.

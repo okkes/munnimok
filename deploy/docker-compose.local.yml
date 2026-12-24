@@ -68,6 +68,8 @@ services:
       # the image ships without appsettings.Development.json, so dev mode is set here (production
       # mode needs a key ring, OIDC authority and enrollment key); /tmp: the app user is unprivileged
       Connector__Mode: Development
+      # the stand-in banks and shops: registered only where asked for
+      Connectors__StandIns: "true"
       Connector__Database__Provider: Sqlite
       Connector__Database__ConnectionString: Data Source=/tmp/connector.db
       Connector__Auth__SharedSecret: localtest-connector-key

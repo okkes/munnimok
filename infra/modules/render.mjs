@@ -181,6 +181,7 @@ function pooledAgents(s) {
     stop_grace_period: 45s
     environment:
       DOTNET_ENVIRONMENT: Production
+      Connectors__StandIns: "${s.appChannel === 'production' ? 'false' : 'true'}"
       ConnectorAgent__Class: pooled
       ConnectorAgent__AgentName: munni ${e} pooled agent ${i}
       ConnectorAgent__Egress__Country: ${s.agents.egress.country}
@@ -224,6 +225,7 @@ function privateAgents(s) {
     stop_grace_period: 45s
     environment:
       DOTNET_ENVIRONMENT: Production
+      Connectors__StandIns: "${s.appChannel === 'production' ? 'false' : 'true'}"
       ConnectorAgent__Class: byo
       ConnectorAgent__AgentName: munni ${e} private agent ${i}
       ConnectorAgent__Egress__Country: ${s.agents.egress.country}
@@ -726,6 +728,7 @@ function connectorService(s) {
     environment:
       ASPNETCORE_URLS: http://+:8080
       Connector__Mode: Production
+      Connectors__StandIns: "${s.appChannel === 'production' ? 'false' : 'true'}"
       Connector__Database__Provider: Postgres
       Connector__Database__ConnectionString: Host=postgres;Database=connector;Username=munni;Password=\${POSTGRES_PASSWORD}
       Connector__Auth__Authority: ${s.urls.logto}/oidc${local ? `
