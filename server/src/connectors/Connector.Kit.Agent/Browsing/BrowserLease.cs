@@ -1,3 +1,4 @@
+using System.Globalization;
 using Connector.Kit.Adapters;
 using Connector.Kit.Agent.Execution;
 using Connector.Kit.Browsing;
@@ -325,10 +326,11 @@ public sealed class BrowserLease : IChallengeSurface
             _logger.LogDebug("ignoring the bundle's storage state: this lease drives a persistent profile");
         }
 
+        var device = Device(playwright);
         var launch = new BrowserTypeLaunchPersistentContextOptions
         {
             Headless = _options.Headless,
-            Args = _options.Args.Count > 0 ? _options.Args : null,
+            Args = ArgsFor(device),
             AcceptDownloads = true,
             DownloadsPath = _options.DownloadsPath,
             Locale = _options.Locale,
@@ -338,7 +340,7 @@ public sealed class BrowserLease : IChallengeSurface
             Channel = _options.Channel,
         };
 
-        if (Device(playwright) is { } device)
+        if (device is not null)
         {
             launch.UserAgent = device.UserAgent;
             launch.ViewportSize = device.ViewportSize;
@@ -418,14 +420,16 @@ public sealed class BrowserLease : IChallengeSurface
 
     private async Task<IBrowserContext> LaunchEphemeralAsync(IPlaywright playwright)
     {
+        var device = Device(playwright);
         _browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions
         {
             Headless = _options.Headless,
-            Args = _options.Args.Count > 0 ? _options.Args : null,
+            Args = ArgsFor(device),
             DownloadsPath = _options.DownloadsPath,
+            Channel = _options.Channel,
         }).ConfigureAwait(false);
 
-        var context = Device(playwright) is { } device
+        var context = device is not null
             ? new BrowserNewContextOptions(device)
             : new BrowserNewContextOptions();
 
@@ -438,6 +442,19 @@ public sealed class BrowserLease : IChallengeSurface
             "launching a browser (session reuse: {Reuse})", _options.StorageState is null ? "no" : "yes");
 
         return await _browser.NewContextAsync(context).ConfigureAwait(false);
+    }
+
+    // a full Chromium gives a frame of another origin the window's scale, not the imitated device's: at a phone's 2.75
+    // an embedded puzzle drew a third of itself and took presses beside what was shown (#812); so the window takes the device's
+    private IReadOnlyList<string>? ArgsFor(BrowserNewContextOptions? device)
+    {
+        List<string> args = [.. _options.Args];
+        if (device?.DeviceScaleFactor is { } scale && Math.Abs(scale - 1) > 0.001f)
+        {
+            args.Add(string.Create(CultureInfo.InvariantCulture, $"--force-device-scale-factor={scale}"));
+        }
+
+        return args.Count > 0 ? args : null;
     }
 
     // real device strings for providers that serve phones another site; nothing else is touched
