@@ -1254,6 +1254,24 @@ describe('Receipts (demo identity)', () => {
     expect((await screen.findByTestId('receipt-delete')).textContent).toBe('Unlink receipt');
   }, 30_000);
 
+  it('#806: the payment reached from one of its receipts on the receipt’s own screen shows every receipt it holds', async () => {
+    await openFirstTx();
+    const feed = await seedOrderInParts();
+    {
+      const { db, repo } = await demoRepo();
+      await seedLink(repo, ORDER_A, feed, { txId: 'pay-order' });
+      await seedLink(repo, ORDER_B, feed, { txId: 'pay-order' });
+      db.close();
+    }
+    cleanup();
+    renderApp('/receipts');
+    fireEvent.click(await screen.findByTestId(`receipt-row-${ORDER_B}`, {}, { timeout: 5000 }));
+    await screen.findByTestId('screen-receipt');
+    const row = await screen.findByTestId('receipt-linked-pay-order', {}, { timeout: 5000 });
+    fireEvent.click(row.querySelector('button') ?? row);
+    await waitFor(() => expect(screen.getAllByTestId('receipt-card')).toHaveLength(2), { timeout: 5000 });
+  }, 30_000);
+
   it('#806: Categorise by receipt files the payment by the lines of both its receipts and keeps the picks on each', async () => {
     await openFirstTx();
     const feed = await seedOrderInParts();
