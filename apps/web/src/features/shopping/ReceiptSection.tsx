@@ -388,7 +388,7 @@ export function ReceiptSection({
           <OfferedTwinNote
             twin={twin}
             testIdPrefix="receipt"
-            attachedId={heldIds.includes(twin.id) ? twin.id : undefined}
+            attachedIds={heldIds}
             offered={all}
             onUse={() => pick([...held, twin])}
           />

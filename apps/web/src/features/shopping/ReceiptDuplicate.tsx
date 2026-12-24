@@ -79,11 +79,11 @@ export function TwinNote({
 export function OfferedTwinNote({
   twin,
   testIdPrefix,
-  attachedId,
+  attachedIds,
   offered,
   onUse,
-}: Readonly<{ twin: ReceiptRow; testIdPrefix: string; attachedId: string | undefined; offered: readonly { id: string }[] | undefined; onUse: () => void }>) {
-  const usable = twin.id !== attachedId && !!offered?.some((row) => row.id === twin.id);
+}: Readonly<{ twin: ReceiptRow; testIdPrefix: string; attachedIds: readonly string[]; offered: readonly { id: string }[] | undefined; onUse: () => void }>) {
+  const usable = !attachedIds.includes(twin.id) && !!offered?.some((row) => row.id === twin.id);
   return <TwinNote twin={twin} testIdPrefix={testIdPrefix} onUse={usable ? onUse : undefined} />;
 }
 

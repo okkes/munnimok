@@ -2905,7 +2905,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
           <OfferedTwinNote
             twin={receiptTwin}
             testIdPrefix="review-receipt"
-            attachedId={attachedIds.includes(receiptTwin.id) ? receiptTwin.id : undefined}
+            attachedIds={attachedIds}
             offered={attachableReceipts?.rows}
             onUse={() => {
               setReceiptStage(stageOf([...filingReceipts.filter((r) => r.id !== receiptTwin.id), receiptTwin]));

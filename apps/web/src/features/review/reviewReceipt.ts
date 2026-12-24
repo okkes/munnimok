@@ -95,22 +95,25 @@ export type ReceiptSettlement =
 
 // #496: the attached receipts can be changed on the card: a pick of others replaces them, "no receipt" lets them go
 // a passed-over proposal is rejected
+function settleHeld(stage: ReceiptStage, attached: readonly ReceiptRow[]): ReceiptSettlement {
+  if (stage.kind === 'picked' && !sameSet(stage.receipts, attached)) return { kind: 'pick', receipts: stage.receipts };
+  return stage.kind === 'none' ? { kind: 'pick', receipts: [] } : { kind: 'keep' };
+}
+
+function settlePicked(receipts: ReceiptRow[], proposal: LinkedReceipt | undefined): ReceiptSettlement {
+  if (!proposal) return { kind: 'pick', receipts };
+  if (receipts.length === 1 && receipts[0].id === proposal.receiptId) return { kind: 'accept', proposal };
+  return receipts.some((receipt) => receipt.id === proposal.receiptId) ? { kind: 'pick', receipts } : { kind: 'pick', receipts, reject: proposal };
+}
+
 export function receiptSettlement(
   stage: ReceiptStage,
   attached: readonly ReceiptRow[],
   proposal: LinkedReceipt | undefined,
   auto: ReceiptRow | null,
 ): ReceiptSettlement {
-  if (attached.length > 0) {
-    if (stage.kind === 'picked' && !sameSet(stage.receipts, attached)) return { kind: 'pick', receipts: stage.receipts };
-    return stage.kind === 'none' ? { kind: 'pick', receipts: [] } : { kind: 'keep' };
-  }
-  if (stage.kind === 'picked') {
-    const [only] = stage.receipts;
-    if (proposal && stage.receipts.length === 1 && proposal.receiptId === only.id) return { kind: 'accept', proposal };
-    const passedOver = proposal && !stage.receipts.some((receipt) => receipt.id === proposal.receiptId) ? proposal : undefined;
-    return passedOver ? { kind: 'pick', receipts: stage.receipts, reject: passedOver } : { kind: 'pick', receipts: stage.receipts };
-  }
+  if (attached.length > 0) return settleHeld(stage, attached);
+  if (stage.kind === 'picked') return settlePicked(stage.receipts, proposal);
   if (stage.kind === 'none') return proposal ? { kind: 'reject', proposal } : { kind: 'keep' };
   if (proposal) return { kind: 'accept', proposal };
   return auto ? { kind: 'pick', receipts: [auto] } : { kind: 'keep' };

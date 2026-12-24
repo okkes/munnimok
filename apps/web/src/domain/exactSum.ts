@@ -20,7 +20,9 @@ function shiftInto(out: Uint32Array, src: Uint32Array, shift: number): void {
   out.fill(0, 0, Math.min(words, out.length));
   for (let w = out.length - 1; w >= words; w--) {
     const from = w - words;
-    out[w] = bits === 0 ? src[from] : (src[from] << bits) | (from > 0 ? src[from - 1] >>> (32 - bits) : 0);
+    // a shift by 32 is a shift by nothing in JavaScript, so a whole-word move carries nothing over
+    const carried = bits > 0 && from > 0 ? src[from - 1] >>> (32 - bits) : 0;
+    out[w] = (src[from] << bits) | carried;
   }
 }
 

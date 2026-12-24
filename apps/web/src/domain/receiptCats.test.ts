@@ -487,6 +487,13 @@ describe('#808: which lines of a receipt a smaller payment was for', () => {
     expect(marked(fit, 'lowered')).toEqual([0, 1]);
   });
 
+  it('prices that are a whole multiple of 32 minor units are found like any other: the search moves by whole words there', () => {
+    const fit = fitted([320, 640, 1280], 960);
+    expect(fit.note).toBe('certain');
+    expect(centsOf(fit)).toEqual([320, 640, 0]);
+    expect(marked(fit, 'scratched')).toEqual([2]);
+  });
+
   it('a long receipt is searched to the end; one beyond the search’s bounds is never read as certain', () => {
     let seed = 7;
     const next = () => {
