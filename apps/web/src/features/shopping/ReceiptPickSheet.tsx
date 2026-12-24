@@ -304,6 +304,18 @@ const FLASH_MS = 1600;
 
 const dayOf = (iso: string): string => iso.slice(0, 10);
 
+/** the main button: where a keep label is given, marks that are exactly what the payment holds are an answer too */
+function ConfirmPick({ testId, count, unchanged, keepLabel, onPick }: Readonly<{ testId: string; count: number; unchanged: boolean; keepLabel?: string; onPick: () => void }>) {
+  const { t } = useLang();
+  const keeps = unchanged && count > 0 && keepLabel !== undefined;
+  const attachLabel = count > 1 ? t('receipt.attachN', { n: count }) : t('receipt.attachPick');
+  return (
+    <Button className="ml-auto shrink-0" data-testid={testId} disabled={count === 0 || (unchanged && !keeps)} onClick={onPick}>
+      {keeps ? keepLabel : attachLabel}
+    </Button>
+  );
+}
+
 export function ReceiptPickSheet({
   open,
   onOpenChange,
@@ -464,9 +476,6 @@ export function ReceiptPickSheet({
     </div>
   );
 
-  const unchanged = sameIds(chosen.map((row) => row.id), attachedIds);
-  const keeps = unchanged && chosen.length > 0 && keepLabel !== undefined;
-  const attachLabel = chosen.length > 1 ? t('receipt.attachN', { n: chosen.length }) : t('receipt.attachPick');
   const footer = (
     <div className="flex flex-col gap-2">
       {several && <MarkedLine rows={chosen} currency={currency} paymentCents={paymentCents} testId={id('marked')} />}
@@ -482,14 +491,13 @@ export function ReceiptPickSheet({
             <span className="min-w-0">{noneLabel ?? t('receipt.without')}</span>
           </button>
         )}
-        <Button
-          className="ml-auto shrink-0"
-          data-testid={id('confirm')}
-          disabled={chosen.length === 0 || (unchanged && !keeps)}
-          onClick={() => onPick(chosen)}
-        >
-          {keeps ? keepLabel : attachLabel}
-        </Button>
+        <ConfirmPick
+          testId={id('confirm')}
+          count={chosen.length}
+          unchanged={sameIds(chosen.map((row) => row.id), attachedIds)}
+          keepLabel={keepLabel}
+          onPick={() => onPick(chosen)}
+        />
       </div>
     </div>
   );
