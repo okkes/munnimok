@@ -202,7 +202,7 @@ function MarkedLine({ rows, currency, paymentCents, testId }: Readonly<{ rows: r
   let said = t('receipt.markedUnknown', { count });
   if (sum !== null) said = sum === paymentCents ? t('receipt.markedFits', { count, sum: fmt(sum) }) : t('receipt.markedSum', { count, sum: fmt(sum), paid: fmt(paymentCents) });
   return (
-    <p className="m-num text-[12px] leading-snug text-ink-3" data-testid={testId}>
+    <p className="text-[12px] leading-snug text-ink-3" data-testid={testId}>
       {said}
     </p>
   );
