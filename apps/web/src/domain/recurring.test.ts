@@ -3,6 +3,7 @@ import {
   addDays,
   canBeRecurringCost,
   computeRange,
+  costsTotal,
   cycleKeyOf,
   cycleMonths,
   effectiveAmountCents,
@@ -225,12 +226,39 @@ describe('recurring amounts and summaries', () => {
     const nfxRow = computed.find((c) => c.rec.id === 'nfx')!;
     expect(nfxRow).toMatchObject({ expectedCents: 1399, paidCents: 0, paid: false });
 
-    expect(summarize(computed)).toEqual({
+    expect(summarize(computed, EURO_SPACE)).toEqual({
       totalCents: 75399,
       paidCents: 74000,
       remainingCents: 1399,
       luxuryCents: 1399,
+      estimated: false,
+      notCounted: 0,
     });
+  });
+
+  it('a total of costs in two currencies counts each cost at the newest rate as an estimate, or leaves it out and says so', () => {
+    const rent = rec({ id: 'rent', name: 'Rent', kind: 'fixed', amountCents: 74000, dueDay: 1 });
+    const gym = rec({ id: 'gym', amountCents: 1_000, currency: 'USD', luxury: 1 });
+    const july = { from: '2026-07-01', to: '2026-07-31', today: '2026-07-20' };
+    const linked = new Map([['gym', [pay('2026-07-07', -1_000, 'USD')]]]);
+    const withRate = { currency: 'EUR', book: usdBook(1.25) };
+    expect(summarize(computeRange([rent, gym], linked, july, withRate), withRate)).toEqual({
+      totalCents: 74_800, paidCents: 800, remainingCents: 74_000, luxuryCents: 800, estimated: true, notCounted: 0,
+    });
+    expect(summarize(computeRange([rent, gym], linked, july, EURO_SPACE), EURO_SPACE)).toEqual({
+      totalCents: 74_000, paidCents: 0, remainingCents: 74_000, luxuryCents: 0, estimated: false, notCounted: 1,
+    });
+    // yen and dinar costs convert from their own minor units: 1,000 yen at 100 a euro, 1.000 dinar at 0.5
+    const book: RateBook = { between: (from, to, on) => (to === 'EUR' ? { rate: from === 'JPY' ? 0.01 : 2, on, source: 'ECB' } : null) };
+    const yen = rec({ id: 'yen', amountCents: 1_000, currency: 'JPY' });
+    const dinar = rec({ id: 'kwd', amountCents: 1_000, currency: 'KWD' });
+    expect(summarize(computeRange([yen, dinar], new Map(), july, { currency: 'EUR', book }), { currency: 'EUR', book }).totalCents).toBe(1_000 + 200);
+  });
+
+  it('a year of several costs in two currencies is one figure in the space’s currency', () => {
+    const total = costsTotal([{ rec: rec({}), cents: 1_200 }, { rec: rec({ currency: 'USD' }), cents: 1_000 }], { currency: 'EUR', book: usdBook(2) });
+    expect(total).toEqual({ cents: 1_700, estimated: true, missing: [] });
+    expect(costsTotal([{ rec: rec({ currency: 'USD' }), cents: 1_000 }], EURO_SPACE)).toEqual({ cents: 0, estimated: false, missing: [{ cents: 1_000, currency: 'USD' }] });
   });
 
   it('a whole year multiplies monthly costs by twelve', () => {

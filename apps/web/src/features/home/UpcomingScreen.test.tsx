@@ -86,6 +86,24 @@ describe('#334: upcoming see-all = recurring + loans together', () => {
     expect(screen.queryByTestId('screen-recurring')).toBeNull();
   }, 30_000);
 
+  it('a recurring cost in dollars is shown in dollars on Home’s blocks and on the landing', async () => {
+    const first = renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-usd-up'), { trackOutbox: false });
+    await repo.upsert('recurring', DEMO_SPACE_ID, 'recusd', { name: 'Streambox', kind: 'subscription', amountCents: 999, currency: 'USD', every: 'month', dueDay: day, active: 1 });
+    db.close();
+    first.unmount();
+
+    renderApp('/home');
+    const row = await screen.findByTestId('home-upcoming-recusd', {}, { timeout: 10_000 });
+    expect(row.textContent).toContain('$9.99');
+    cleanup();
+    renderApp('/upcoming');
+    await waitFor(() => expect(screen.getByTestId('upcoming-rec-recusd').textContent).toContain('$9.99'), { timeout: 10_000 });
+  }, 30_000);
+
   it('rows navigate to their own details: recurring detail and debt detail', async () => {
     const first = renderApp('/upcoming');
     await screen.findByTestId('screen-upcoming');

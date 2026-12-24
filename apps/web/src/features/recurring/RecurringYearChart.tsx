@@ -7,6 +7,8 @@ import type { RecurringRow } from '@/db/types';
 import { majorValue, minorOfMajor } from '@/domain/currency';
 import { computeRange, monthlyRecurringSeries } from '@/domain/recurring';
 import { useRateBook } from '@/application/fxBook';
+import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
+import { markEstimated } from '@/features/currency/NotCountedNote';
 import { Button } from '@/ui/Button';
 import { MultiLine } from '@/ui/charts/MultiLine';
 import { Icon } from '@/ui/Icon';
@@ -151,7 +153,7 @@ export function RecurringYearChart({
           <span className="text-[12px] text-ink-2">
             {new Date(year, selected.pointIndex, 1).toLocaleDateString(LOCALES[lang], { month: 'long' })}
             <span className="ml-2 font-mono text-[13px] font-semibold" style={{ color: selected.seriesIndex === 0 ? 'var(--m-ink-2)' : 'var(--m-accent-deep)' }}>
-              {money(selectedCents)}
+              {markEstimated(money(selectedCents), monthly.estimated)}
             </span>
           </span>
           <Button
@@ -166,7 +168,7 @@ export function RecurringYearChart({
           </Button>
         </div>
       )}
-      <MonthSheet sel={sheet} year={year} active={active} linkedByRec={linkedByRec} today={today} floor={floor} currency={currency} money={money} tid={tid} txRoute={txRoute} onClose={() => setSheet(null)} />
+      <MonthSheet sel={sheet} year={year} active={active} linkedByRec={linkedByRec} today={today} floor={floor} currency={currency} tid={tid} txRoute={txRoute} onClose={() => setSheet(null)} />
     </>
   );
 }
@@ -180,7 +182,6 @@ function MonthSheet({
   today,
   floor,
   currency,
-  money,
   tid,
   txRoute,
   onClose,
@@ -191,9 +192,8 @@ function MonthSheet({
   linkedByRec: ReadonlyMap<string, readonly ChartTx[]>;
   today: string;
   floor?: string;
-  /** the space's: what `money` formats in */
+  /** the space's, which a cost that names none is in */
   currency: string;
-  money: (cents: number) => string;
   tid: (base: string) => string;
   txRoute: '/recurring/tx/$txId' | '/transactions/$txId';
   onClose: () => void;
@@ -202,6 +202,7 @@ function MonthSheet({
   const navigate = useNavigate();
   const txs = useSpaceTransactions();
   const book = useRateBook();
+  const { fmt } = useDisplayMoney();
   const monthIdx = sel?.monthIdx ?? 0;
   const monthKey = monthKeyOf(year, monthIdx);
 
@@ -263,7 +264,7 @@ function MonthSheet({
               </span>
               <span className="font-mono text-[13px] font-semibold text-ink">
                 {c.occurrences > 1 ? `${c.occurrences}× ` : ''}
-                {money(c.expectedCents)}
+                {fmt(c.expectedCents, c.currency)}
               </span>
               <Icon name="chevron-right" size={14} color="var(--m-ink-4)" />
             </button>

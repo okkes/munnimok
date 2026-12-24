@@ -8,7 +8,7 @@ import { OVERVIEW_KINDS, overviewSummary } from '@/domain/overview';
 import type { OverviewKind } from '@/domain/overview';
 import { localDate, periodHistory } from '@/domain/periods';
 import { TILE_META, tileValueClass } from '@/features/overview/tileMeta';
-import { addDays, nextDueDate } from '@/domain/recurring';
+import { addDays, nextDueDate, recurringCurrency } from '@/domain/recurring';
 import {
   daysUntil,
   upcomingHorizon,
@@ -903,7 +903,7 @@ export function HomeScreen() {
               </span>
               {/* #334 r2 (user): unsigned — one sign story for both kinds */}
               <span className="m-num text-[13px] font-semibold text-ink">
-                {fmt(upcomingRecAmountCents(rec), currency)}
+                {fmt(upcomingRecAmountCents(rec), recurringCurrency(rec, currency))}
               </span>
             </button>
           ))}
@@ -976,7 +976,7 @@ export function HomeScreen() {
                   {nextDue ? t('home.recurringNext', { date: fmtShort(nextDue) }) : t('recurring.inactive')}
                 </span>
               </span>
-              <span className="m-num text-[13px] font-semibold text-ink">{fmt(upcomingRecAmountCents(rec), currency)}</span>
+              <span className="m-num text-[13px] font-semibold text-ink">{fmt(upcomingRecAmountCents(rec), recurringCurrency(rec, currency))}</span>
             </button>
           ))}
         </div>

@@ -3,7 +3,7 @@ import { knownCents } from '@/lib/money';
 import { debtPaymentCadence, isDebtTracked } from './debts';
 import { periodAt, periodLengthDays } from './planning';
 import type { Period } from './periods';
-import { addDays, cycleMonths, occurrencesBetween } from './recurring';
+import { addDays, cycleMonths, occurrencesBetween, recurringCurrency } from './recurring';
 import { inLens } from './spaceLens';
 import type { SpaceLens } from './spaceLens';
 import { txSliceViews } from './txSlices';
@@ -201,6 +201,15 @@ function accountInLens(account: AccountRow, lens: SpaceLens): AccountRow | null 
   return { ...account, balanceCents: balance ?? account.balanceCents, ...(payment === undefined ? {} : { paymentCents: payment }) };
 }
 
+/** a recurring cost's amount in the lens currency at the newest rate (a cost that names no currency is in the space's,
+ *  which the lens is); null without a rate */
+function recurringInLens(rec: RecurringRow, lens: SpaceLens): { rec: RecurringRow; converted: boolean } | null {
+  const currency = recurringCurrency(rec, lens.currency);
+  if (currency === lens.currency) return { rec, converted: false };
+  const amountCents = amountInLens(rec.amountCents, currency, lens);
+  return amountCents == null ? null : { rec: { ...rec, amountCents }, converted: true };
+}
+
 /** null when the space has no account money is spent from at all — nothing honest to say */
 export function safeToSpend(input: {
   /** the space's accounts, each in its own currency */
@@ -223,9 +232,21 @@ export function safeToSpend(input: {
   const counted = inLedger.flatMap(({ lensed }) => (lensed ? [lensed] : []));
   const accounts = counted.filter((a) => isSpendAccount(a, input.space));
   const balanceCents = accounts.reduce((sum, a) => sum + knownCents(a.balanceCents), 0);
-  const dues = spendDues({ ...input, accounts: counted, spendIds: new Set(accounts.map((a) => a.id)), period });
-  const foreign = new Set(counted.filter((a) => a.currency && a.currency !== input.lens.currency).map((a) => a.id));
-  const estimated = accounts.some((a) => foreign.has(a.id)) || dues.some((due) => due.kind === 'loan' && foreign.has(due.id));
+  const costs = input.recurrings.filter((r) => r.deleted === 0 && r.active === 1).map((own) => ({ own, lensed: recurringInLens(own, input.lens) }));
+  const recurrings = costs.flatMap(({ lensed }) => (lensed ? [lensed.rec] : []));
+  const spendIds = new Set(accounts.map((a) => a.id));
+  const dues = spendDues({ ...input, recurrings, accounts: counted, spendIds, period });
+  // a cost without a rate is named only when it would have come off
+  const unpriced = costs.filter(({ lensed }) => lensed === null).map(({ own }) => own);
+  if (unpriced.length > 0) {
+    const unpricedDues = spendDues({ ...input, recurrings: unpriced, accounts: counted, spendIds, period });
+    missing.push(...unpricedDues.filter((due) => due.kind === 'recurring').map((due) => due.id));
+  }
+  const foreign = new Set([
+    ...counted.filter((a) => a.currency && a.currency !== input.lens.currency).map((a) => a.id),
+    ...costs.filter(({ lensed }) => lensed?.converted).map(({ own }) => own.id),
+  ]);
+  const estimated = accounts.some((a) => foreign.has(a.id)) || dues.some((due) => foreign.has(due.id));
   const dueCents = dues.reduce((sum, due) => sum + due.cents, 0);
   const chosen = new Set(input.space.spendSetAsides ?? []);
   const held = input.held;

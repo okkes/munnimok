@@ -9,7 +9,8 @@ import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransactions } from '@/application/transactions';
 import { localToday, useDismissedKeys, useRecurringOps, useRecurrings } from '@/application/recurring';
-import { computeRange, summarize } from '@/domain/recurring';
+import { computeRange, costsTotal, summarize } from '@/domain/recurring';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useRateBook } from '@/application/fxBook';
 import type { RecurringComputed } from '@/domain/recurring';
 import { detectPriceChange, luxuryYearlyCents, priceUpdateWaits, yearlyCents } from '@/domain/recurringPrice';
@@ -93,7 +94,13 @@ export function RecurringScreen() {
       computeRange(recs ?? [], linkedByRec, { from: range.start, to: range.end, today, floor: space?.historyStartDate }, { currency, book }),
     [recs, linkedByRec, range.start, range.end, today, space?.historyStartDate, currency, book],
   );
-  const summary = summarize(computed.filter((c) => c.rec.active === 1));
+  const activeComputed = computed.filter((c) => c.rec.active === 1);
+  const summary = summarize(activeComputed, { currency, book });
+  const yearTotal = costsTotal(activeComputed.map((c) => ({ rec: c.rec, cents: yearlyCents(c.rec) })), { currency, book });
+  const luxuryYear = luxuryYearlyCents(activeComputed.map((c) => c.rec), { currency, book });
+  const totalText = (cents: number) => markEstimated(money(cents), summary.estimated);
+  // a cost shows in its own currency; the totals above are in the space's
+  const own = (c: RecurringComputed, cents: number) => fmt(cents, c.currency);
 
   // detection reads the FULL stored history: yearly patterns live in the pre-start tail the display gate hides
   const historyTxs = useSpaceHistoryTransactions();
@@ -184,7 +191,7 @@ export function RecurringScreen() {
             return (
               <Pill tone={up ? 'warning' : 'accent'} testId={`recurring-pricechange-${c.rec.id}`}>
                 {up ? '+' : '−'}
-                {money(Math.abs(change.toCents - change.fromCents))}
+                {own(c, Math.abs(change.toCents - change.fromCents))}
               </Pill>
             );
           })()}
@@ -192,8 +199,8 @@ export function RecurringScreen() {
         <span className="block truncate text-[11px] text-ink-4">{subtitleFor(c)}</span>
       </span>
       <span className="text-right">
-        <span className="block font-mono text-[14px] font-semibold text-ink">{money(c.effectiveCents)}</span>
-        <span className="block font-mono text-[10px] text-ink-4">{t('recurring.perYear', { amount: money(yearlyCents(c.rec)) })}</span>
+        <span className="block font-mono text-[14px] font-semibold text-ink">{own(c, c.effectiveCents)}</span>
+        <span className="block font-mono text-[10px] text-ink-4">{t('recurring.perYear', { amount: own(c, yearlyCents(c.rec)) })}</span>
       </span>
       <Icon name="chevron-right" size={14} color="var(--m-ink-4)" />
     </button>
@@ -288,7 +295,7 @@ export function RecurringScreen() {
           {view !== 'all' && futureView && (
             <div data-testid="recurring-summary-future">
               <div className="text-[10px] font-semibold tracking-wide text-ink-4 uppercase">{t('recurring.total')}</div>
-              <div className="mt-0.5 font-mono text-[15px] font-semibold text-ink">{money(summary.totalCents)}</div>
+              <div className="mt-0.5 font-mono text-[15px] font-semibold text-ink">{totalText(summary.totalCents)}</div>
             </div>
           )}
           {view !== 'all' && !futureView && (
@@ -304,7 +311,7 @@ export function RecurringScreen() {
                   <div key={key}>
                     <div className="text-[10px] font-semibold tracking-wide text-ink-4 uppercase">{t(key)}</div>
                     <div className="mt-0.5 font-mono text-[15px] font-semibold" style={{ color }}>
-                      {money(cents)}
+                      {totalText(cents)}
                     </div>
                   </div>
                 ))}
@@ -313,9 +320,7 @@ export function RecurringScreen() {
             </>
           )}
           <div className={`${view === 'all' ? '' : 'mt-3 '}text-[11px] text-ink-3`} data-testid="recurring-year-total">
-            {t('recurring.perYearTotal', {
-              amount: money((recs ?? []).filter((r) => r.active === 1).reduce((sum, r) => sum + yearlyCents(r), 0)),
-            })}
+            {t('recurring.perYearTotal', { amount: markEstimated(money(yearTotal.cents), yearTotal.estimated) })}
           </div>
           {view !== 'all' && summary.luxuryCents > 0 && (
             <div className="mt-3 flex items-center gap-1.5 text-[11px] text-ink-3" data-testid="recurring-luxury-line">
@@ -323,11 +328,16 @@ export function RecurringScreen() {
                 {t('recurring.luxury')}
               </Pill>
               {t('recurring.luxuryNote', {
-                period: money(summary.luxuryCents),
-                year: money(view === 'year' || view === 'nextyear' ? summary.luxuryCents : luxuryYearlyCents(computed.filter((c) => c.rec.active === 1).map((c) => c.rec))),
+                period: totalText(summary.luxuryCents),
+                year: yearView ? totalText(summary.luxuryCents) : markEstimated(money(luxuryYear.cents), luxuryYear.estimated),
               })}
             </div>
           )}
+          <NotCountedNote
+            count={view === 'all' ? yearTotal.missing.length : Math.max(summary.notCounted, yearTotal.missing.length)}
+            testId="recurring-not-counted"
+            className="mt-2"
+          />
         </div>
 
         {yearView && (

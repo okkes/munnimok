@@ -2029,6 +2029,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'recurring.kindFixed': 'Sabit gider',
   'recurring.kindSub': 'Abonelik',
   'recurring.amount': 'Tutar',
+  'recurring.paidIn': 'Ödeme para birimi',
   'recurring.priceApply': '{amount} olarak güncelle',
   'recurring.everyMonth': 'Aylık',
   'recurring.everyYear': 'Yıllık',

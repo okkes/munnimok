@@ -1,7 +1,7 @@
 import type { RecurringKind, RecurringRow } from '@/db/types';
 import { minorOfMajor } from '@/domain/currency';
-import { convert } from '@/domain/fx';
-import type { RateBook } from '@/domain/fx';
+import { convert, sumIn } from '@/domain/fx';
+import type { Converted, Money, RateBook } from '@/domain/fx';
 import { NO_RATE_BOOK, tallyRows } from '@/domain/spaceLens';
 import type { SpaceLens } from '@/domain/spaceLens';
 
@@ -257,11 +257,25 @@ export function computeRange(
   });
 }
 
+/** in the space's currency */
 export interface RecurringSummary {
   totalCents: number;
   paidCents: number;
   remainingCents: number;
   luxuryCents: number;
+  /** a cost or a payment in another currency is in the figures, converted */
+  estimated: boolean;
+  /** costs left out of every figure, and payments left out of a cost's paid, for want of a rate */
+  notCounted: number;
+}
+
+/** figures of several costs, each in its own currency, as one in the space's currency at the newest rate */
+export function costsTotal(
+  items: readonly { rec: Pick<RecurringRow, 'currency'>; cents: number }[],
+  space: SpaceLens,
+): { cents: number; estimated: boolean; missing: Money[] } {
+  const money = items.map(({ rec, cents }) => ({ money: { cents, currency: recurringCurrency(rec, space.currency) }, on: 'latest' }));
+  return sumIn(money, space.currency, space.book);
 }
 
 export function monthlyRecurringSeries(
@@ -269,30 +283,41 @@ export function monthlyRecurringSeries(
   linkedByRec: ReadonlyMap<string, readonly LinkedTx[]>,
   { year, today, floor }: { year: number; today: string; floor?: string },
   space: SpaceLens,
-): { expected: number[]; paid: number[] } {
+): { expected: number[]; paid: number[]; estimated: boolean } {
   const active = recs.filter((r) => r.active === 1);
   const expected: number[] = [];
   const paid: number[] = [];
+  let estimated = false;
   for (let m = 1; m <= 12; m += 1) {
     const mm = String(m).padStart(2, '0');
     const lastDay = new Date(year, m, 0).getDate();
     const rows = computeRange(active, linkedByRec, { from: `${year}-${mm}-01`, to: `${year}-${mm}-${String(lastDay).padStart(2, '0')}`, today, floor }, space);
-    expected.push(rows.reduce((s, c) => s + c.expectedCents, 0));
-    paid.push(rows.reduce((s, c) => s + c.paidCents, 0));
+    const month = summarize(rows, space);
+    expected.push(month.totalCents);
+    paid.push(month.paidCents);
+    estimated = estimated || month.estimated;
   }
-  return { expected, paid };
+  return { expected, paid, estimated };
 }
 
-export function summarize(computed: readonly RecurringComputed[]): RecurringSummary {
-  let totalCents = 0;
-  let paidCents = 0;
-  let remainingCents = 0;
-  let luxuryCents = 0;
+const centsOf = (out: Converted): number => (out.kind === 'noRate' ? 0 : out.cents);
+
+/** each cost's figures, in its own currency, at the newest rate in the space's; a cost without a rate is left out whole */
+export function summarize(computed: readonly RecurringComputed[], space: SpaceLens): RecurringSummary {
+  const sum: RecurringSummary = { totalCents: 0, paidCents: 0, remainingCents: 0, luxuryCents: 0, estimated: false, notCounted: 0 };
   for (const c of computed) {
-    totalCents += c.expectedCents;
-    paidCents += c.paidCents;
-    remainingCents += Math.max(0, c.expectedCents - c.paidCents);
-    if (c.rec.luxury === 1) luxuryCents += c.expectedCents;
+    sum.notCounted += c.paidMissing.length;
+    const toSpace = (cents: number) => convert({ cents, currency: c.currency }, space.currency, 'latest', space.book);
+    const [expected, paid, remaining] = [c.expectedCents, c.paidCents, Math.max(0, c.expectedCents - c.paidCents)].map(toSpace);
+    if (expected.kind === 'noRate') {
+      if (c.expectedCents !== 0 || c.paidCents !== 0) sum.notCounted += 1;
+      continue;
+    }
+    sum.totalCents += centsOf(expected);
+    sum.paidCents += centsOf(paid);
+    sum.remainingCents += centsOf(remaining);
+    if (c.rec.luxury === 1) sum.luxuryCents += centsOf(expected);
+    sum.estimated = sum.estimated || expected.kind === 'estimated' || c.paidEstimated;
   }
-  return { totalCents, paidCents, remainingCents, luxuryCents };
+  return sum;
 }

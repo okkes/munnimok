@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { detectPriceChange, luxuryYearlyCents, priceChangeTold, priceUpdateWaits, yearlyCents, yearlyDeltaCents } from './recurringPrice';
+import { NO_RATE_BOOK } from './spaceLens';
 
 const charge = (date: string, cents: number, currency = 'EUR') => ({ date, amountCents: -cents, currency });
+const EURO = { currency: 'EUR', book: NO_RATE_BOOK };
 
 describe('detectPriceChange', () => {
   it('reads a price only from charges in the cost’s own currency: a converted charge moves with the rate and is no price', () => {
@@ -114,9 +116,12 @@ describe('yearly math', () => {
     const weekly = { id: 'a', amountCents: 1000, every: 'week' as const, luxury: 1 as const };
     const monthly = { id: 'b', amountCents: 999, every: 'month' as const, luxury: 1 as const };
     const rent = { id: 'c', amountCents: 80_000, every: 'month' as const, luxury: 0 as const };
-    expect(luxuryYearlyCents([weekly, monthly, rent, weekly])).toBe(52140 + 11988);
-    expect(luxuryYearlyCents([rent])).toBe(0);
-    expect(luxuryYearlyCents([])).toBe(0);
+    expect(luxuryYearlyCents([weekly, monthly, rent, weekly], EURO).cents).toBe(52140 + 11988);
+    expect(luxuryYearlyCents([rent], EURO).cents).toBe(0);
+    expect(luxuryYearlyCents([], EURO).cents).toBe(0);
+    // a luxury cost in another currency counts only with a rate, and is named without one
+    const dollars = { id: 'd', amountCents: 1000, currency: 'USD', every: 'month' as const, luxury: 1 as const };
+    expect(luxuryYearlyCents([monthly, dollars], EURO)).toEqual({ cents: 11988, estimated: false, missing: [{ cents: 12000, currency: 'USD' }] });
   });
 
   it('expresses a change as yearly impact', () => {

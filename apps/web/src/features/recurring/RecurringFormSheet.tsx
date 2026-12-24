@@ -130,6 +130,12 @@ export const currencyPatch = (form: Pick<FormState, 'id' | 'currency'>, spaceCur
   return own !== spaceCurrency || (form.id !== null && form.currency !== undefined) ? { currency: own } : {};
 };
 
+/** what a cost may be paid in: the currencies of the space's accounts, the space's own, and the one it is in now */
+const costCurrencies = (spaceCurrency: string, current: string, accounts: readonly { currency?: string }[] | undefined): string[] => {
+  const codes = new Set([spaceCurrency, current, ...(accounts ?? []).flatMap((a) => (a.currency ? [a.currency] : []))]);
+  return [...codes].sort((a, b) => a.localeCompare(b));
+};
+
 const faceOf = (form: Pick<FormState, 'logo' | 'icon'>): 'logo' | 'own' | 'default' => {
   if (form.logo) return 'logo';
   return form.icon ? 'own' : 'default';
@@ -243,6 +249,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
   const accounts = useSpaceAccounts();
   const [form, setForm] = useState<FormState | null>(null);
   const currency = form?.currency ?? spaceCurrency;
+  const currencies = costCurrencies(spaceCurrency, currency, accounts);
   const [brandPickerOpen, setBrandPickerOpen] = useState(false);
   const [catPickerOpen, setCatPickerOpen] = useState(false);
   const [counterPickerOpen, setCounterPickerOpen] = useState(false);
@@ -403,6 +410,16 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
               invalid={amountBad}
               className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(amountBad)}`}
             />
+            {currencies.length > 1 && (
+              <div className="flex flex-wrap items-center gap-2" data-testid="recform-currency">
+                <span className="px-1 text-[12px] text-ink-3">{t('recurring.paidIn')}</span>
+                {currencies.map((code) => (
+                  <Chip key={code} testId={`recform-currency-${code}`} selected={code === currency} onClick={() => setForm({ ...form, currency: code })}>
+                    {code}
+                  </Chip>
+                ))}
+              </div>
+            )}
 
             <div className="m-cap px-1">{t('recurring.faceTitle')}</div>
             <button

@@ -130,6 +130,9 @@ describe('RecurringScreen (demo identity)', () => {
     fireEvent.change(await screen.findByTestId('recform-name'), { target: { value: 'Rent' } });
     fireEvent.click(screen.getByTestId('recform-kind-fixed'));
     fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: '740' } });
+    // every account of the space is in its currency: nothing to choose, the field names it
+    expect(screen.queryByTestId('recform-currency')).toBeNull();
+    expect(screen.getByTestId('currency-of-recform-amount').textContent).toBe('EUR');
     fireEvent.click(screen.getByTestId('recform-save'));
 
     await waitFor(() => expect(screen.getByText('Rent')).toBeTruthy(), { timeout: 5000 });
@@ -263,6 +266,24 @@ describe('RecurringScreen (demo identity)', () => {
     });
   });
 
+  it('a space with a dollar account offers the cost’s currency beside its amount, and the cost is kept in the one picked', async () => {
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-usd-form'), { trackOutbox: false });
+    await repo.upsert('account', DEMO_SPACE_ID, 'usd_card', { name: 'Dollar card', type: 'checking', source: 'camt053', currency: 'USD', balanceCents: 50_000 });
+
+    fireEvent.click(screen.getByTestId('recurring-add'));
+    fireEvent.change(await screen.findByTestId('recform-name'), { target: { value: 'Streambox' } });
+    fireEvent.click(await screen.findByTestId('recform-currency-USD', {}, { timeout: 5000 }));
+    expect(screen.getByTestId('recform-currency-EUR').getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByTestId('currency-of-recform-amount').textContent).toBe('USD');
+    fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: '9.99' } });
+    fireEvent.click(screen.getByTestId('recform-save'));
+    await waitFor(async () => expect((await db.recurrings.toArray()).find((r) => r.name === 'Streambox')).toMatchObject({ amountCents: 999, currency: 'USD' }), { timeout: 5000 });
+    db.close();
+  }, 20_000);
+
   it('a dollar cost’s page shows it in dollars, and a payment it has no rate for is named as not counted', async () => {
     holdFillPass();
     renderApp('/recurring');
@@ -279,6 +300,27 @@ describe('RecurringScreen (demo identity)', () => {
     expect(screen.getByTestId('recdetail-amount').textContent).toBe('$9.99');
     expect(screen.getByTestId('recdetail-stats').textContent).toContain('$9.99');
     expect(screen.getByTestId('recdetail-stats').textContent).not.toContain('€');
+    db.close();
+  }, 20_000);
+
+  it('a dollar cost shows in dollars and counts in the totals at the newest rate, marked ≈; one with no rate stays out and is named', async () => {
+    holdFillPass();
+    const { localToday } = await import('@/application/recurring');
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-usd-list'), { trackOutbox: false });
+    const dueDay = Math.min(new Date().getDate(), 28);
+    await repo.upsert('recurring', DEMO_SPACE_ID, 'rec_usd', { name: 'Streambox', kind: 'subscription', amountCents: 999, currency: 'USD', every: 'month', dueDay, active: 1 });
+    await repo.upsert('recurring', DEMO_SPACE_ID, 'rec_chf', { name: 'Bergbahn', kind: 'subscription', amountCents: 5_000, currency: 'CHF', every: 'month', dueDay, active: 1 });
+    await repo.store.metaPut('fxRates', { v: 2, fixings: { [localToday()]: { USD: '1.25' } }, asked: {} });
+    cleanup();
+    renderApp('/recurring');
+    await waitFor(() => expect(screen.getByTestId('recurring-not-counted').textContent).toBe('1 amount without an exchange rate is not counted'));
+    expect(screen.getByTestId('recurring-row-rec_usd').textContent).toContain('$9.99');
+    expect(screen.getByTestId('recurring-row-rec_chf').textContent).toContain('CHF');
+    expect(screen.getByTestId('recurring-summary').textContent).toContain('≈ €');
+    expect(screen.getByTestId('recurring-year-total').textContent).toContain('≈ €');
     db.close();
   }, 20_000);
 

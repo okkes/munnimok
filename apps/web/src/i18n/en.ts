@@ -2027,6 +2027,7 @@ export const en = {
   'recurring.kindFixed': 'Fixed cost',
   'recurring.kindSub': 'Subscription',
   'recurring.amount': 'Amount',
+  'recurring.paidIn': 'Paid in',
   'recurring.priceApply': 'Update to {amount}',
   'recurring.everyMonth': 'Monthly',
   'recurring.everyYear': 'Yearly',

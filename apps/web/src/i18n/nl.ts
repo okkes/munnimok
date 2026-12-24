@@ -2029,6 +2029,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'recurring.kindFixed': 'Vaste last',
   'recurring.kindSub': 'Abonnement',
   'recurring.amount': 'Bedrag',
+  'recurring.paidIn': 'Betaald in',
   'recurring.priceApply': 'Bijwerken naar {amount}',
   'recurring.everyMonth': 'Maandelijks',
   'recurring.everyYear': 'Jaarlijks',

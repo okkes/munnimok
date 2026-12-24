@@ -1,5 +1,6 @@
 import type { RecurringRow } from '@/db/types';
-import { cycleMonths } from './recurring';
+import { costsTotal, cycleMonths } from './recurring';
+import type { SpaceLens } from './spaceLens';
 
 // derived, never stored: the linked transactions are the price history
 
@@ -58,10 +59,10 @@ export const yearlyCents = (rec: Pick<RecurringRow, 'amountCents' | 'every' | 'e
   Math.round((rec.amountCents * 12) / cycleMonths(rec));
 
 /** a year of the luxury costs among these, each by its own rhythm and counted once: a period in view is not always
- *  a month, so twelve of it is no year */
-export function luxuryYearlyCents(recs: readonly Pick<RecurringRow, 'id' | 'amountCents' | 'every' | 'everyN' | 'luxury'>[]): number {
+ *  a month, so twelve of it is no year. In the space's currency, each cost at the newest rate */
+export function luxuryYearlyCents(recs: readonly Pick<RecurringRow, 'id' | 'amountCents' | 'currency' | 'every' | 'everyN' | 'luxury'>[], space: SpaceLens) {
   const once = new Map(recs.filter((rec) => rec.luxury === 1).map((rec) => [rec.id, rec]));
-  return [...once.values()].reduce((sum, rec) => sum + yearlyCents(rec), 0);
+  return costsTotal([...once.values()].map((rec) => ({ rec, cents: yearlyCents(rec) })), space);
 }
 
 /** a sustained change expressed as yearly impact (positive = pricier) */

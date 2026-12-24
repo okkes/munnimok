@@ -243,6 +243,15 @@ describe('safe to spend — accounts in another currency', () => {
     expect(result.estimated).toBe(true);
   });
 
+  it('a recurring cost in dollars comes off at the newest rate, marked; one in a currency without a rate stays out and is named', () => {
+    const result = run({ lens, recurrings: [rec({ currency: 'USD', amountCents: 2_000 }), rec({ id: 'gym', name: 'Gym', currency: 'CHF', amountCents: 3_000 })] })!;
+    expect(result.dues).toEqual([{ kind: 'recurring', id: 'rent', name: 'Rent', dates: ['2026-07-20'], cents: 1_000 }]);
+    expect(result.estimated).toBe(true);
+    expect(result.missing).toEqual(['gym']);
+    // a yen cost converts from its own minor units: 4,000 yen = 20 euro
+    expect(run({ lens, recurrings: [rec({ currency: 'JPY', amountCents: 4_000 })] })!.dueCents).toBe(2_000);
+  });
+
   it('a space whose accounts are all in its own currency reads as before, with no mark', () => {
     const result = run({ lens })!;
     expect(result.balanceCents).toBe(152_000);
