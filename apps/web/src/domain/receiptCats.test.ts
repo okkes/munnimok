@@ -11,6 +11,7 @@ import {
   receiptBalance,
   receiptFiling,
   receiptLines,
+  receiptsFiling,
   reopenedOut,
   suggestedCat,
   unpricedLines,
@@ -174,6 +175,27 @@ describe('receipt lines as categories', () => {
     const all = { totalCents: 10_000, ...keyed([{ name: 'Eggs', totalCents: 10_000 }], { 0: 'breakfast' }) };
     expect(receiptFiling({ ...payment, catId: undefined }, all, known)?.cats).toEqual([{ catId: 'breakfast', amountCents: 10_000 }]);
     expect(receiptFiling({ ...payment, catId: 'breakfast' }, all, known)).toBeNull();
+  });
+
+  it('#806: the receipts of one payment that together state its amount file it by all their lines, the picks kept per receipt', () => {
+    const payment = { amountCents: -10_000, currency: 'EUR', txType: 'expense' as const, catId: 'groceries' };
+    const first = { totalCents: 4000, ...keyed([{ name: 'Made-up lamp', totalCents: 4000 }], { 0: 'sweets' }) };
+    const second = { totalCents: 6000, ...keyed([{ name: 'Made-up mug', totalCents: 2500 }, { name: 'Made-up pen', totalCents: 3500 }], { 1: 'breakfast' }) };
+    expect(receiptsFiling(payment, [first, second], known)).toEqual({
+      cats: [
+        { catId: 'sweets', amountCents: 4000 },
+        { catId: 'breakfast', amountCents: 3500 },
+        { catId: 'groceries', amountCents: 2500 },
+      ],
+      picks: [[{ line: 0, catId: 'sweets', amountCents: 4000 }], [{ line: 1, catId: 'breakfast', amountCents: 3500 }]],
+    });
+    // together they must state the amount to the cent, each in the payment's own currency with its total known
+    expect(receiptsFiling(payment, [first, { ...second, totalCents: 5999 }], known)).toBeNull();
+    expect(receiptsFiling(payment, [first, { ...second, currency: 'GBP', date: '2026-07-01' }], known)).toBeNull();
+    expect(receiptsFiling(payment, [first, { ...second, totalCents: null }], known)).toBeNull();
+    expect(receiptsFiling(payment, [], known)).toBeNull();
+    // one receipt is filed as it always was
+    expect(receiptsFiling(payment, [{ ...second, totalCents: 10_000 }], known)?.picks).toEqual([[{ line: 1, catId: 'breakfast', amountCents: 3500 }]]);
   });
 
   it('#712: lines in another currency are carried over to the payment in proportion — with what they leave of the receipt, to the cent', () => {

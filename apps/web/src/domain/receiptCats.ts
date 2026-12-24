@@ -453,27 +453,53 @@ function linesForPayment(receipt: FilingReceipt, currency: string | undefined, n
   return settles(ask, netCents) ? linesInPayment(receiptLines(receipt.items, receipt.lineCats), receipt.totalCents, netCents) : null;
 }
 
-// #567: a receipt stating the payment's own amount files it by its lines; a payment with a story of its own
-// (parts, spread, counterparty, money paid back) is left alone; lines nobody can name need the payment's own category
+/** a payment with a story of its own (parts, spread, counterparty, money paid back) is left alone */
+const fileable = (payment: FilingPayment): boolean =>
+  payment.amountCents < 0 && payment.txType === 'expense' && !payment.cats?.length && !payment.splits?.length && !payment.linkedAccountId;
+
+/** the payment's categories from the picks: lines nobody can name need the payment's own category */
+function filingOf(payment: FilingPayment, picks: readonly ReceiptPick[]): TxSplitCat[] | null {
+  const netCents = Math.abs(payment.amountCents);
+  const rest = netCents - picksTotal(picks);
+  if (picks.length === 0 || rest < 0) return null;
+  const { restCatId } = txMoneyOf(payment);
+  if (rest > 0 && restCatId === UNCATEGORIZED_ID) return null;
+  const cats = picksSpread(picks, netCents, restCatId);
+  return cats.length === 1 && cats[0].catId === payment.catId ? null : cats;
+}
+
+// #567: a receipt stating the payment's own amount files it by its lines
 export function receiptFiling(
   payment: FilingPayment,
   receipt: FilingReceipt | null | undefined,
   known: (catId: string) => boolean,
   convert?: ConvertOnDay,
 ): { cats: TxSplitCat[]; picks: ReceiptPick[] } | null {
-  if (!receipt || payment.amountCents >= 0 || payment.txType !== 'expense') return null;
-  if (payment.cats?.length || payment.splits?.length || payment.linkedAccountId) return null;
-  const netCents = Math.abs(payment.amountCents);
-  const lines = linesForPayment(receipt, payment.currency, netCents, convert);
+  if (!receipt || !fileable(payment)) return null;
+  const lines = linesForPayment(receipt, payment.currency, Math.abs(payment.amountCents), convert);
   if (!lines) return null;
   const picks = suggestedPicks(receipt, known, lines);
-  const rest = netCents - picksTotal(picks);
-  if (picks.length === 0 || rest < 0) return null;
-  const { restCatId } = txMoneyOf(payment);
-  if (rest > 0 && restCatId === UNCATEGORIZED_ID) return null;
-  const cats = picksSpread(picks, netCents, restCatId);
-  if (cats.length === 1 && cats[0].catId === payment.catId) return null;
-  return { cats, picks };
+  const cats = filingOf(payment, picks);
+  return cats ? { cats, picks } : null;
+}
+
+// #806: several receipts file the payment when together they state its amount to the cent, every one in its own
+// currency; one receipt keeps its own rule, a rate included
+export function receiptsFiling(
+  payment: FilingPayment,
+  receipts: readonly FilingReceipt[],
+  known: (catId: string) => boolean,
+  convert?: ConvertOnDay,
+): { cats: TxSplitCat[]; picks: ReceiptPick[][] } | null {
+  if (receipts.length <= 1) {
+    const one = receiptFiling(payment, receipts[0], known, convert);
+    return one ? { cats: one.cats, picks: [one.picks] } : null;
+  }
+  if (!fileable(payment) || receipts.some((receipt) => receipt.totalCents === null || inOtherCurrency(receipt, payment.currency))) return null;
+  if (sumOf(receipts.map((receipt) => receipt.totalCents ?? 0)) !== Math.abs(payment.amountCents)) return null;
+  const picks = receipts.map((receipt) => suggestedPicks(receipt, known));
+  const cats = filingOf(payment, picks.flat());
+  return cats ? { cats, picks } : null;
 }
 
 // stored picks stand while the categories hold at least what each pick placed; a change by hand makes them history
