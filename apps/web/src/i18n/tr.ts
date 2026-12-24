@@ -296,6 +296,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'tx.kind.transferSub': 'Kendi hesapların arasında — karşı hesabı seç; birikim, yatırım veya borç hikâyesi o hesabın kendi dökümünde yaşar. O hesabı takip etmiyor musun? ◆ özel bir kategori kullan.',
   'tx.kind.adjustmentSub': 'Çözemediğin bir fark için düzeltme kaydı.',
   'tx.pairedCounterpart': 'Karşı işlem',
+  'tx.estimateAt': '{rate} kuruyla tahmin ({source}, {day})',
   'tx.moveTitle': 'Para hareketi',
   'tx.moveChange': 'Değiştir',
   'tx.moveFrom': 'Kaynak',

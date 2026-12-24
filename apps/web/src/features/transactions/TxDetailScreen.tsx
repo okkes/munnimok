@@ -7,6 +7,7 @@ import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { useLgViewport } from '@/lib/viewport';
 import { useSpaceAccount, useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransaction, useSpaceTransactions, useTxTransform } from '@/application/transactions';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
+import { markEstimated } from '@/features/currency/NotCountedNote';
 import { RecurringFormSheet, formFromTx } from '@/features/recurring/RecurringFormSheet';
 import { EventFormSheet } from '@/features/events/EventsScreen';
 import { EventPickList } from '@/features/events/EventPickList';
@@ -83,7 +84,7 @@ import type { TxDetailBlockId } from './TxDetailCustomizeScreen';
 import { TxRow } from '@/ui/TxRow';
 import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import type { SpaceTx } from '@/application/transactions';
-import type { AccountRow, EventRow, RecurringRow, TxSplit, TxSplitCat } from '@/db/types';
+import type { AccountRow, EventRow, RecurringRow, ReimbursementFx, TxSplit, TxSplitCat } from '@/db/types';
 
 const DATE_FMT: Record<string, string> = { en: 'en-GB', nl: 'nl-NL', tr: 'tr-TR' };
 // one formatter per language: building it on every render of this large screen was measurable
@@ -383,12 +384,12 @@ function TransferPeerRow({
         </span>
         <span className="block truncate text-[14px] text-ink">{txTitle(peer)}</span>
         <span className="block truncate text-[11px] text-ink-4">
-          {peer.date}
+          {localDate(peer.date).toLocaleDateString(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'short' })}
           {accountName ? ` · ${accountName}` : ''}
         </span>
       </span>
       <span className="m-num shrink-0 text-[14px] font-semibold text-ink">
-        {fmtCents(peer.amountCents, peer.currency, lang, { sign: true })}
+        {markEstimated(fmtCents(peer.amountCents, peer.currency, lang, { sign: true }), !!peer.fx)}
       </span>
     </>
   ) : (
@@ -424,6 +425,17 @@ function TransferPeerRow({
         )}
       </div>
     </>
+  );
+}
+
+/** a figure a rate worked out names that rate: nobody takes it for what was booked */
+function EstimateLine({ t, lang, fx }: Readonly<{ t: TFunc; lang: ReturnType<typeof useLang>['lang']; fx: ReimbursementFx }>) {
+  const day = localDate(fx.on).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
+  const source = fx.source === 'manual' ? t('reimb.sourceManual') : fx.source;
+  return (
+    <div className="mt-0.5 text-[12px] text-ink-4" data-testid="tx-detail-estimate">
+      {t('tx.estimateAt', { rate: fx.rate, source, day })}
+    </div>
   );
 }
 
@@ -2068,6 +2080,8 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
 
   const netCents = tx.amountCents > 0 ? rowNetCents(tx, givenOut) : netCentsOf(tx, currencyOf);
   const headlineAmount = fmt(netCents, tx.currency, { sign: true, date: tx.date });
+  // read before the row's own mark goes on: only the lens' conversion puts the recorded figure one line below
+  const lensConverted = headlineAmount.startsWith('≈');
 
   const cat = cats.byId(tx.catId);
   const parent = cat.parentId ? cats.byId(cat.parentId) : undefined;
@@ -2400,18 +2414,19 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
         <div className="flex flex-col items-center py-6 text-center">
           {/* both directions show the net truth: expenses minus what came back, credits minus what they refunded elsewhere */}
           <div className="m-num text-4xl text-ink" data-testid="tx-detail-amount">
-            {headlineAmount}
+            {markEstimated(headlineAmount, !!tx.fx)}
           </div>
           <div className="mt-1 text-sm text-ink-3">
             {fmtDay.format(localDate(tx.date))}
             {tx.time ? ` · ${tx.time}` : ''}
           </div>
           {/* the recorded truth stays one line below the converted headline: a detail screen must never hide it */}
-          {headlineAmount.startsWith('≈') && (
+          {lensConverted && (
             <div className="m-num mt-0.5 text-[13px] text-ink-4" data-testid="tx-detail-recorded-amount">
-              {fmtCents(netCents, tx.currency, lang, { sign: true })}
+              {markEstimated(fmtCents(netCents, tx.currency, lang, { sign: true }), !!tx.fx)}
             </div>
           )}
+          {tx.fx && <EstimateLine t={t} lang={lang} fx={tx.fx} />}
           {tx.pending === 1 && (
             <div className="mt-2" data-testid="tx-detail-pending">
               <Pill tone="warning">{t('tx.pendingBadge')}</Pill>

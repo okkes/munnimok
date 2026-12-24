@@ -296,6 +296,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'tx.kind.transferSub': 'Tussen je eigen rekeningen — kies de tegenrekening; het spaar-, beleg- of schuldverhaal staat op háár eigen overzicht. Volg je die rekening niet? Gebruik dan een ◆ speciale categorie.',
   'tx.kind.adjustmentSub': 'Een correctieboeking voor een verschil dat je niet kunt verklaren.',
   'tx.pairedCounterpart': 'Tegenboeking',
+  'tx.estimateAt': 'Schatting tegen {rate} ({source}, {day})',
   'tx.moveTitle': 'Geldbeweging',
   'tx.moveChange': 'Wijzig',
   'tx.moveFrom': 'Van',

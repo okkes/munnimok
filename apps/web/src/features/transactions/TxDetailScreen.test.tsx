@@ -2218,6 +2218,43 @@ it('the sheet lists the person’s accounts outside the space under their own he
     }, { timeout: 5000 });
     db.close();
   }, 15_000);
+
+  it('an amount a rate worked out says so: on the row\'s own page with the rate, and where the payment shows it as its other side', async () => {
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-fx-mark'), { trackOutbox: false });
+    renderApp('/transactions/dm6');
+    await screen.findByTestId('tx-detail-cats-edit');
+    const day = isoDaysAgo(2);
+    const legId = mirrorTxId('fx-est');
+    await repo.upsert('account', DEMO_SPACE_ID, 'usd-loan', {
+      name: 'Dollar loan', type: 'loan', source: 'manual', currency: 'USD', balanceCents: -100_000, openingCents: -100_000,
+    });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'fx-est', {
+      accountId: 'demo_main', date: day, amountCents: -20_000, currency: 'EUR', merchant: 'Loan payment', catId: 'loanRepayment', linkedAccountId: 'usd-loan', transferPeerId: legId, needsReview: 0,
+    });
+    await repo.upsert('transaction', DEMO_SPACE_ID, legId, {
+      accountId: 'usd-loan', date: day, amountCents: 21_700, currency: 'USD', merchant: 'Loan payment', catId: 'loanRepayment', linkedAccountId: 'demo_main', transferPeerId: 'fx-est', needsReview: 0,
+      fx: { derived: 'amountCents', rate: '1.085', on: day, source: 'ECB' },
+    });
+    cleanup();
+    renderApp(`/transactions/${legId}`);
+    await waitFor(() => expect(screen.getByTestId('tx-detail-amount').textContent).toBe('≈ +$217.00'), { timeout: 5000 });
+    const note = screen.getByTestId('tx-detail-estimate').textContent ?? '';
+    expect(note).toContain('Estimate at 1.085 (ECB, ');
+    expect(note).not.toContain(day);
+    expect(screen.queryByTestId('tx-detail-recorded-amount')).toBeNull();
+
+    cleanup();
+    renderApp('/transactions/fx-est');
+    await waitFor(() => expect(screen.getByTestId('tx-detail-peer').textContent).toContain('Dollar loan'), { timeout: 5000 });
+    const peerRow = screen.getByTestId('tx-detail-peer');
+    expect(peerRow.textContent).toContain('≈ +$217.00');
+    expect(peerRow.textContent).not.toContain(day);
+    // the payment itself is what the bank said: no mark, no rate line
+    expect(screen.getByTestId('tx-detail-amount').textContent).toBe('-€200.00');
+    expect(screen.queryByTestId('tx-detail-estimate')).toBeNull();
+    db.close();
+  }, 20_000);
 });
 
 describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
@@ -3404,7 +3441,7 @@ describe('detail sections customize (user request)', () => {
     await screen.findByTestId('screen-tx-detail');
     const peerRow = await screen.findByTestId('tx-detail-peer');
     await waitFor(() => expect(peerRow.textContent).toContain('PayPal top-up'));
-    expect(peerRow.textContent).toContain('2026-07-14');
+    expect(peerRow.textContent).toContain('Tue 14 Jul');
     db.close();
   }, 25_000);
 

@@ -294,6 +294,7 @@ export const en = {
   'tx.kind.transferSub': 'Between your own accounts — pick the counterparty; its own ledger carries the saving, investment or debt story. Not tracking that account? Use a ◆ special category instead.',
   'tx.kind.adjustmentSub': 'A correction entry for a discrepancy you can’t resolve.',
   'tx.pairedCounterpart': 'Counterpart transaction',
+  'tx.estimateAt': 'Estimate at {rate} ({source}, {day})',
   'tx.moveTitle': 'Money movement',
   'tx.moveChange': 'Change',
   'tx.moveFrom': 'From',
