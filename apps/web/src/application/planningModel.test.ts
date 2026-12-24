@@ -94,7 +94,7 @@ describe('planning model (#128)', () => {
     expect(model.estimate(new Set(['groceries'])).lastCents).toBe(9_000);
     // every amount in the space's own currency: nothing worked out, nothing left out
     expect(model.pool).toEqual({ cents: 205_000, estimated: false, notCounted: 0 });
-    expect(model.moneyOf(model.plan!)).toEqual({ estimated: false, notCounted: 0 });
+    expect(model.moneyOf(model.plan!)).toEqual({ estimated: false, spentEstimated: false, notCounted: 0 });
   });
 
   it('a dollar account in a euro plan’s pool counts at the newest rate and its figures say so; without a rate it is left out and counted', async () => {
@@ -109,13 +109,13 @@ describe('planning model (#128)', () => {
     expect(rated.poolCents).toBe(205_000 + 100_00);
     // the coffee in dollars is 20 euro of what March started with
     expect(rated.startedWithOf(rated.plan!)).toBe(205_000 + 100_00 + 11_000 + 100_000 + 20_00);
-    expect(rated.moneyOf(rated.plan!)).toEqual({ estimated: true, notCounted: 0 });
+    expect(rated.moneyOf(rated.plan!)).toEqual({ estimated: true, spentEstimated: true, notCounted: 0 });
 
     const unrated = buildPlanning(data, LENS, TODAY);
     expect(unrated.poolCents).toBe(205_000);
     expect(unrated.startedWithOf(unrated.plan!)).toBe(205_000 + 11_000 + 100_000);
     // the account and its payment, each left out once
-    expect(unrated.moneyOf(unrated.plan!)).toEqual({ estimated: false, notCounted: 2 });
+    expect(unrated.moneyOf(unrated.plan!)).toEqual({ estimated: false, spentEstimated: false, notCounted: 2 });
   });
 
   it('#455: what a cashed-out goal bought sits under the goal — no Unplanned row, no part of what the period started with', async () => {

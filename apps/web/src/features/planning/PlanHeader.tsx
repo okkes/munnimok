@@ -44,12 +44,13 @@ export function PlanHeader({
   const hasFunding = model.viewsOf(plan).some((v) => v.fundedCents > 0) || (plan.oneOffs ?? []).some((o) => o.fundedCents > 0);
   const started = model.startedWithOf(plan);
   const spent = started - model.poolCents;
-  // every figure here is built from the pool and the period's payments: one of them converted marks them all
+  // what is left and what the period started with are built from the pool and its payments: either converted marks them;
+  // the balances and the spending each carry their own mark
   const money = model.moneyOf(plan);
   const shown = (text: string) => markEstimated(text, money.estimated);
   const poolLine =
     spent > 0
-      ? t('plan.startedLine', { started: shown(balance(started, currency)), pool: markEstimated(balance(model.poolCents, currency), model.pool.estimated), spent: shown(fmt(spent, currency)) })
+      ? t('plan.startedLine', { started: shown(balance(started, currency)), pool: markEstimated(balance(model.poolCents, currency), model.pool.estimated), spent: markEstimated(fmt(spent, currency), money.spentEstimated) })
       : t('plan.poolLine', { amount: markEstimated(balance(model.poolCents, currency), model.pool.estimated) });
   return (
     <div className="flex items-center gap-4 rounded-card border border-line bg-surface p-4" data-testid="plan-header">

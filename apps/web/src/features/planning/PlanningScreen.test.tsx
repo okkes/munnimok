@@ -682,6 +682,16 @@ describe('Planning with an account in another currency (#804)', () => {
     expect(screen.queryByTestId('plan-pool-not-counted')).toBeNull();
   }, 20_000);
 
+  it('a converted balance does not mark what was spent in the space’s own currency', async () => {
+    await seedDemo(async (repo) => {
+      await dollars(repo);
+      await repo.store.metaPut('fxRates', { v: 2, fixings: { [localToday()]: { USD: '1.25' } }, asked: {} });
+    });
+    await startEmptyPlan();
+    await waitFor(() => expect(screen.getByTestId('plan-pool-line').textContent).toMatch(/balances ≈ €[1-9]/));
+    expect(screen.getByTestId('plan-pool-line').textContent).toMatch(/plus €[1-9]/);
+  }, 20_000);
+
   it('without a rate the dollar account is left out and the plan says one amount is not counted', async () => {
     await seedDemo(dollars);
     await startEmptyPlan();

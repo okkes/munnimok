@@ -173,7 +173,7 @@ export interface PlanningModel {
   /** what the plan's period STARTED with: the pool now plus what the period already spent (see toAllocateOf) */
   startedWithOf: (plan: PlanRow) => number;
   /** what started-with and to-allocate hold: an amount converted from another currency, amounts left out for want of a rate */
-  moneyOf: (plan: PlanRow) => { estimated: boolean; notCounted: number };
+  moneyOf: (plan: PlanRow) => { estimated: boolean; spentEstimated: boolean; notCounted: number };
   toAllocateOf: (plan: PlanRow) => number;
   reservationsOf: (plan: PlanRow) => Map<string, Reservation>;
   /** money outside every subject (unmirrored sources, unanswered category spending), with its one-off funding (#494) */
@@ -560,7 +560,8 @@ export function buildPlanning(data: PlanningData, lens: SpaceLens, today = local
     startedWithOf,
     moneyOf: (p) => {
       const ledger = ledgerFor(periodOf(p));
-      return { estimated: poolNow.estimated || ledger.estimated.size > 0, notCounted: poolNow.notCounted + ledger.notCounted };
+      const spentEstimated = ledger.estimated.size > 0;
+      return { estimated: poolNow.estimated || spentEstimated, spentEstimated, notCounted: poolNow.notCounted + ledger.notCounted };
     },
     toAllocateOf: (p) => startedWithOf(p) - fundedOf(p) - aheadHeldExcept(p),
     reservationsOf,
