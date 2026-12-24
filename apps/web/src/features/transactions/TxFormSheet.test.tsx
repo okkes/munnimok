@@ -141,6 +141,33 @@ describe('TxFormSheet (demo identity)', () => {
     db.close();
   }, 15_000);
 
+  it('money set aside on a hand-kept pot in another currency asks for the amount on the pot when no rate is known, and the leg takes what was typed', async () => {
+    const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }] = await Promise.all([
+      import('@/db/schema'),
+      import('@/db/backend'),
+      import('@/db/repo'),
+      import('@/sync/hlc'),
+    ]);
+    await openForm();
+    const seed = new MunniDB('munni_demo');
+    await new Repo(new DexieBackend(seed), new HlcClock('fxpot'), { trackOutbox: false }).upsert('account', 'demo_space', 'usd-pot', {
+      name: 'Dollar pot', type: 'savings', source: 'manual', currency: 'USD', balanceCents: 0, openingCents: 0,
+    });
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '50,00' } });
+    fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'To the dollar pot' } });
+    await pickMovement('savingDeposit', 'usd-pot');
+    expect(await screen.findByTestId('txform-counter-cents-norate')).toBeTruthy();
+    fireEvent.change(screen.getByTestId('txform-counter-cents'), { target: { value: '54,10' } });
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => {
+      const legs = await seed.transactions.filter((r) => r.accountId === 'usd-pot' && r.deleted === 0).toArray();
+      expect(legs).toHaveLength(1);
+      expect(legs[0]).toMatchObject({ amountCents: 5_410, currency: 'USD' });
+      expect(legs[0].fx ?? null).toBeNull();
+    }, { timeout: 5000 });
+    seed.close();
+  }, 20_000);
+
   it('#348 (user): the counterparty waits for the category — an ordinary filing leaves it shut, a movement opens it', async () => {
     await openForm();
     const counter = () => screen.getByTestId('txform-counter') as HTMLButtonElement;
