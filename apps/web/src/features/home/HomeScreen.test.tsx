@@ -7,6 +7,7 @@ import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { MunniDB } from '@/db/schema';
 import { HlcClock } from '@/sync/hlc';
+import { saveEvent } from '@/application/eventStore';
 
 // lean demo: checking €3,420.55 + savings €8,150.00
 describe('Home balance band (demo identity)', () => {
@@ -233,9 +234,11 @@ describe('Home figures in the space currency', () => {
     for (const row of rows) {
       await repo.upsert('account', 's-fx', `a-${row.id}`, { name: `Wallet ${row.id}`, type: 'checking', source: 'camt053', currency: row.currency, balanceCents: row.cents });
       await repo.upsert('transaction', 's-fx', `t-${row.id}`, {
-        accountId: `a-${row.id}`, date: today, amountCents: row.cents, currency: row.currency, merchant: 'Corner shop', catId: 'groceries', needsReview: 0,
+        accountId: `a-${row.id}`, date: today, amountCents: row.cents, currency: row.currency, merchant: 'Corner shop', catId: 'groceries', needsReview: 0, eventId: 'ev-fx',
       });
     }
+    await repo.upsert('budget', 's-fx', 'b-fx', { name: 'Food', amountCents: 1000, every: 'month', anchor: today, catIds: ['groceries'], active: 1 });
+    await saveEvent(repo, 's-fx', 'ev-fx', { name: 'Lake weekend', from: today, to: today });
     if (perEur) await db.meta.put({ key: 'fxRates', value: { v: 2, fixings: { [today]: perEur }, asked: {} } });
     db.close();
     renderAppAsUser('/home', { spaces: [{ id: 's-fx', name: 'Travel', kind: 'shared', role: 'owner' }] });
@@ -249,11 +252,32 @@ describe('Home figures in the space currency', () => {
     expect(screen.getByTestId('home-band-not-counted').textContent).toBe('1 amount without an exchange rate is not counted');
   }, 20_000);
 
+  it('the Budgets block and the Events tile say what their figures left out for want of a rate', async () => {
+    await seed([{ id: 'eur', currency: 'EUR', cents: -1000 }, { id: 'usd', currency: 'USD', cents: -1250 }], null);
+    await waitFor(() => expect(screen.getByTestId('home-budgets-not-counted').textContent).toBe('1 amount without an exchange rate is not counted'), { timeout: 8000 });
+    expect(screen.getByTestId('home-budget-b-fx').textContent).not.toContain('≈');
+    await waitFor(() => expect(screen.getByTestId('home-event-not-counted').textContent).toBe('1 amount without an exchange rate is not counted'));
+    expect(screen.getByTestId('home-event-ev-fx').textContent).toMatch(/€10[.,]00/);
+  }, 20_000);
+
+  it('with a rate the Budgets block and the Events tile count the dollars, marked ≈, and carry no note', async () => {
+    await seed([{ id: 'eur', currency: 'EUR', cents: -1000 }, { id: 'usd', currency: 'USD', cents: -1250 }], { USD: '1.25' });
+    await waitFor(() => expect(screen.getByTestId('home-event-ev-fx').textContent).toContain('≈ €20.00'), { timeout: 8000 });
+    await waitFor(() => expect(screen.getByTestId('home-budget-b-fx').textContent).toContain('≈ €10.00'));
+    expect(screen.queryByTestId('home-budgets-not-counted')).toBeNull();
+    expect(screen.queryByTestId('home-event-not-counted')).toBeNull();
+  }, 20_000);
+
   it('a space whose rows are all in its own currency shows its figures as before, with no mark and no note', async () => {
     await seed([{ id: 'eur', currency: 'EUR', cents: -1000 }, { id: 'eur2', currency: 'EUR', cents: -500 }], null);
     await waitFor(() => expect(screen.getByTestId('home-overview-expense').textContent).toContain('€15.00'), { timeout: 8000 });
     expect(screen.getByTestId('home-overview-expense').textContent).not.toContain('≈');
     expect(screen.queryByTestId('home-overview-not-counted')).toBeNull();
     expect(screen.queryByTestId('home-band-not-counted')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('home-event-ev-fx').textContent).toMatch(/€15[.,]00/));
+    expect(screen.getByTestId('home-event-ev-fx').textContent).not.toContain('≈');
+    expect(screen.getByTestId('home-budget-b-fx').textContent).not.toContain('≈');
+    expect(screen.queryByTestId('home-budgets-not-counted')).toBeNull();
+    expect(screen.queryByTestId('home-event-not-counted')).toBeNull();
   }, 20_000);
 });

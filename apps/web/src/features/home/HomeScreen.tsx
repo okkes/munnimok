@@ -863,6 +863,7 @@ export function HomeScreen() {
             );
           })}
         </div>
+        <NotCountedNote count={new Set(urgentBudgets.flatMap((status) => status.missing)).size} testId="home-budgets-not-counted" className="mt-1" />
       </>
     );
   }
@@ -1074,7 +1075,7 @@ export function HomeScreen() {
     if (!featuredEvent) return null; // Explore carries the door (#121 v2)
     const today = localToday();
     const netCents = eventTotals(allTxs ?? [], featuredEvent.id, inSpaceAt(lens)).netCents; // #448: cost, or the surplus with a plus
-    const eventEstimated = eventTally(allTxs ?? [], featuredEvent.id, lens).estimated;
+    const eventCounted = eventTally(allTxs ?? [], featuredEvent.id, lens);
     const from = featuredEvent.from;
     const running = !!from && from <= today && (!featuredEvent.to || featuredEvent.to >= today);
     let statusLine = t('events.latest');
@@ -1101,10 +1102,11 @@ export function HomeScreen() {
             <img src={eventPicture(featuredEvent)} alt="" loading="lazy" className="h-full w-full object-cover" style={eventPictureStyle(featuredEvent)} />
             <span className="absolute inset-x-0 bottom-0 flex items-baseline justify-between bg-gradient-to-t from-black/60 to-transparent px-3 pt-4 pb-1.5">
               <span className="truncate text-[14px] font-semibold text-white">{featuredEvent.name}</span>
-              <span className="m-num shrink-0 pl-2 text-[13px] font-semibold text-white">{markEstimated(eventNetText(netCents, currency, fmt), eventEstimated)}</span>
+              <span className="m-num shrink-0 pl-2 text-[13px] font-semibold text-white">{markEstimated(eventNetText(netCents, currency, fmt), eventCounted.estimated)}</span>
             </span>
           </span>
           <span className="block px-3 py-1.5 text-[11px] text-ink-4">{statusLine}</span>
+          <NotCountedNote count={eventCounted.missing.length} testId="home-event-not-counted" className="mx-2 -mt-1 pb-1.5" />
         </button>
       </>
     );
