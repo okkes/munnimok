@@ -621,7 +621,7 @@ describe('TxDetailScreen (demo identity)', () => {
     ['JPY', -1234],
     ['KWD', -1234],
     ['EUR', -1234],
-  ])('a recurring cost offered on a payment in %s keeps the space\'s currency', async (currency, amountCents) => {
+  ])('a recurring cost offered on a payment in %s is shown in its own currency, one that names none in the space\'s', async (currency, amountCents) => {
     renderApp('/home');
     await screen.findByTestId('screen-home');
     await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
@@ -636,6 +636,9 @@ describe('TxDetailScreen (demo identity)', () => {
     await seedRepo.upsert('recurring', DEMO_SPACE_ID, 'rec-cur', {
       name: 'Gym', kind: 'subscription', amountCents: 2499, every: 'month', dueDay: 10, active: 1,
     });
+    await seedRepo.upsert('recurring', DEMO_SPACE_ID, 'rec-usd', {
+      name: 'Cloud', kind: 'subscription', amountCents: 1500, currency: 'USD', every: 'month', dueDay: 11, active: 1,
+    });
     seed.close();
     cleanup();
     renderApp('/transactions/tx-cur');
@@ -644,6 +647,7 @@ describe('TxDetailScreen (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('tx-detail-recurring-row'));
     const offered = await screen.findByTestId('tx-recurring-rec-cur');
     expect(offered.textContent).toContain('€24.99');
+    expect(screen.getByTestId('tx-recurring-rec-usd').textContent).toContain('$15.00');
   }, 15_000);
 });
 

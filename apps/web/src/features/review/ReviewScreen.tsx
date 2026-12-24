@@ -60,7 +60,7 @@ import { setChooserLoanPrefill } from '@/features/accounts/AddAccountChooser';
 import { resolveSplitsFor, splitsArePct } from '@/domain/splits';
 import { partsForSibling } from '@/domain/txSlices';
 import { cardRowGates } from './cardRows';
-import { canBeRecurringCost } from '@/domain/recurring';
+import { canBeRecurringCost, recurringCurrency } from '@/domain/recurring';
 import { LOCALES, useLang } from '@/i18n';
 import type { Lang, TFunc } from '@/i18n';
 import { loanOwedOf, overpaidByPayment, wouldOverpayCents } from '@/application/loanBalance';
@@ -1647,7 +1647,7 @@ function RecurringPickSheet({
               <span className="block truncate text-[14px] text-ink">{rec.name}</span>
               <span className="block text-[11px] text-ink-4">{cadenceLabel(rec, t)}</span>
             </span>
-            <span className="m-num text-[13px] text-ink-2">{fmtCents(rec.amountCents, currency, lang)}</span>
+            <span className="m-num text-[13px] text-ink-2">{fmtCents(rec.amountCents, recurringCurrency(rec, currency), lang)}</span>
             {selectedId === rec.id && <Icon name="check" size={17} color="var(--m-accent-deep)" />}
           </button>
         ))}

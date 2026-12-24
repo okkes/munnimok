@@ -847,7 +847,7 @@ describe('ReviewScreen (demo identity)', () => {
     await waitFor(() => expect(screen.getByTestId('review-recurring-row').textContent).not.toContain('Spotify'), { timeout: 5000 });
   }, 15_000);
 
-  it.each(['JPY', 'KWD', 'EUR'])('the recurring picker on a card in %s lists each cost in the space\'s currency', async (currency) => {
+  it.each(['JPY', 'KWD', 'EUR'])('the recurring picker on a card in %s lists each cost in its own currency, one that names none in the space\'s', async (currency) => {
     renderApp('/home');
     await screen.findByTestId('screen-home');
     await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
@@ -860,6 +860,9 @@ describe('ReviewScreen (demo identity)', () => {
     await seedRepo.upsert('recurring', DEMO_SPACE_ID, 'rec-cur', {
       name: 'Gym', kind: 'subscription', amountCents: 2499, every: 'month', dueDay: 5, active: 1,
     });
+    await seedRepo.upsert('recurring', DEMO_SPACE_ID, 'rec-usd', {
+      name: 'Cloud', kind: 'subscription', amountCents: 1500, currency: 'USD', every: 'month', dueDay: 6, active: 1,
+    });
     seed.close();
     cleanup();
     renderApp('/review');
@@ -868,6 +871,7 @@ describe('ReviewScreen (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('review-recurring-row', {}, { timeout: 5000 }));
     const offered = await screen.findByTestId('recpick-rec-cur', {}, { timeout: 5000 });
     expect(offered.textContent).toContain('€24.99');
+    expect(screen.getByTestId('recpick-rec-usd').textContent).toContain('$15.00');
   }, 20_000);
 
   it('ArrowRight skips the current card from the keyboard', async () => {

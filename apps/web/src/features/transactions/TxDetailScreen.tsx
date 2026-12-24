@@ -11,7 +11,7 @@ import { RecurringFormSheet, formFromTx } from '@/features/recurring/RecurringFo
 import { EventFormSheet } from '@/features/events/EventsScreen';
 import { EventPickList } from '@/features/events/EventPickList';
 import { useRecurringOps, useRecurrings } from '@/application/recurring';
-import { canBeRecurringCost } from '@/domain/recurring';
+import { canBeRecurringCost, recurringCurrency } from '@/domain/recurring';
 import { useEvents, useEventsHolding } from '@/application/events';
 import { setUnitEvent } from '@/application/eventAttach';
 import { wholeUnit } from '@/domain/eventClaims';
@@ -2867,7 +2867,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
               >
                 <RecurringVisual rec={r} size={18} active={false} />
                 <span className="min-w-0 flex-1 truncate">{r.name}</span>
-                <span className="m-num text-[12px] text-ink-4">{fmtCents(r.amountCents, space?.currency ?? 'EUR', lang)}</span>
+                <span className="m-num text-[12px] text-ink-4">{fmtCents(r.amountCents, recurringCurrency(r, space?.currency ?? 'EUR'), lang)}</span>
                 {tx.recurringId === r.id && <Icon name="check" size={17} color="var(--m-accent-deep)" />}
               </button>
             ))}
