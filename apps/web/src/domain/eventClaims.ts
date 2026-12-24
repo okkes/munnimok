@@ -7,6 +7,8 @@ import { cardFileIds, maskAccountNumbers, sameCard } from './eventCard';
 import type { EventTxCard } from './eventCard';
 import { eventTxId, unitKey, unitKeyCents } from './eventIds';
 import type { EventTotals } from './events';
+import { convert } from './fx';
+import type { SpaceLens } from './spaceLens';
 
 export { maskAccountNumbers } from './eventCard';
 
@@ -433,8 +435,16 @@ export function unitRefsIn(txs: readonly (UnitSource & { id: string; deleted: 0 
 /** a payment another space holds in the event and this one does not */
 export interface OtherPayment {
   claim: EventTxRow;
-  /** in the viewing space's currency, so in the totals */
+  /** in the viewing space's currency, or converted at its own day's rate, so in the totals */
   counted: boolean;
+}
+
+/** a claim's spending and money in, in the viewer's currency at the claim's own day; null where no rate is known */
+function claimIn(claim: EventTxRow, lens: SpaceLens): { spent: number; received: number; estimated: boolean } | null {
+  const spent = convert({ cents: claim.spentCents, currency: claim.currency }, lens.currency, claim.date, lens.book);
+  const received = convert({ cents: claim.receivedCents, currency: claim.currency }, lens.currency, claim.date, lens.book);
+  if (spent.kind === 'noRate' || received.kind === 'noRate') return null;
+  return { spent: spent.cents, received: received.cents, estimated: spent.kind === 'estimated' || received.kind === 'estimated' };
 }
 
 export interface EventWhole {
@@ -442,37 +452,46 @@ export interface EventWhole {
   totals: EventTotals;
   /** newest first */
   others: OtherPayment[];
-  /** other spaces' payments in another currency: listed, not counted */
+  /** other spaces' payments in another currency with no rate known: listed, not counted */
   uncounted: number;
+  /** some other space's payment counts through a rate */
+  estimated: boolean;
   /** what each other space adds to the spending, for the breakdown */
   fromSpaces: { spaceId: string; spentCents: number }[];
 }
 
 /** what a shared event comes to from one space: its own totals plus every other space's payments this space does not
  *  hold itself (this space's row is the one shown); an unshared event is its own totals */
-export function wholeEvent(own: EventTotals, ownUnits: ReadonlySet<string>, claims: readonly EventTxRow[] | undefined, viewSpaceId: string, currency: string): EventWhole {
+export function wholeEvent(own: EventTotals, ownUnits: ReadonlySet<string>, claims: readonly EventTxRow[] | undefined, viewSpaceId: string, lens: SpaceLens): EventWhole {
   const others: OtherPayment[] = [];
+  const worth = new Map<string, NonNullable<ReturnType<typeof claimIn>>>();
   for (const groups of acceptedByTx((claims ?? []).filter((claim) => claim.deleted === 0)).values()) {
     for (const group of groups) {
       const shown = group.claims.find((claim) => claim.claimSpaceId !== viewSpaceId);
       if (!shown || ownUnits.has(unitRef(shown.txId, group.key))) continue;
-      others.push({ claim: shown, counted: shown.currency === currency });
+      const seen = claimIn(shown, lens);
+      if (seen) worth.set(shown.id, seen);
+      others.push({ claim: shown, counted: !!seen });
     }
   }
   others.sort((a, b) => b.claim.date.localeCompare(a.claim.date) || a.claim.id.localeCompare(b.claim.id));
   let spentCents = own.spentCents;
   let receivedCents = own.receivedCents;
+  let estimated = false;
   const fromSpaces = new Map<string, number>();
-  for (const { claim, counted } of others) {
-    if (!counted) continue;
-    spentCents += claim.spentCents;
-    receivedCents += claim.receivedCents;
-    if (claim.txType === 'expense') fromSpaces.set(claim.claimSpaceId, (fromSpaces.get(claim.claimSpaceId) ?? 0) + claim.spentCents);
+  for (const { claim } of others) {
+    const seen = worth.get(claim.id);
+    if (!seen) continue;
+    spentCents += seen.spent;
+    receivedCents += seen.received;
+    estimated ||= seen.estimated;
+    if (claim.txType === 'expense') fromSpaces.set(claim.claimSpaceId, (fromSpaces.get(claim.claimSpaceId) ?? 0) + seen.spent);
   }
   return {
     totals: { spentCents, receivedCents, netCents: spentCents - receivedCents },
     others,
     uncounted: others.filter((other) => !other.counted).length,
+    estimated,
     fromSpaces: [...fromSpaces.entries()].map(([spaceId, spent]) => ({ spaceId, spentCents: spent })).sort((a, b) => b.spentCents - a.spentCents),
   };
 }

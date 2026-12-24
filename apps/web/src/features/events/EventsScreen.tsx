@@ -359,7 +359,7 @@ export function EventsScreen() {
     // a shared event's card counts every space's payments, a payment two spaces hold once
     const own = eventTotals(txs ?? [], event.id, inSpace);
     const tally = eventTally(txs ?? [], event.id, lens);
-    const { totals } = wholeEvent(own, unitRefsIn(txs ?? [], event.id), sharedClaims?.get(event.id), spaceId, currency);
+    const { totals, estimated } = wholeEvent(own, unitRefsIn(txs ?? [], event.id), sharedClaims?.get(event.id), spaceId, lens);
     const cost = Math.max(totals.netCents, 0);
     // with no rate the budget is named as it was set and nothing is measured against it
     const budget = eventBudgetIn(event, currency, book);
@@ -377,7 +377,7 @@ export function EventsScreen() {
           <img src={eventPicture(event)} alt="" loading="lazy" className="h-full w-full object-cover" style={eventPictureStyle(event)} />
           <span className="absolute right-3 bottom-2 rounded-lg bg-black/45 px-2 py-0.5 backdrop-blur-sm">
             <span className="m-num text-[14px] font-semibold text-white" data-testid={`event-total-${event.id}`}>
-              {markEstimated(eventNetText(totals.netCents, currency, fmt), tally.estimated)}
+              {markEstimated(eventNetText(totals.netCents, currency, fmt), tally.estimated || estimated)}
             </span>
           </span>
         </div>

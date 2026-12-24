@@ -16,6 +16,7 @@ import {
 } from './eventClaims';
 import type { ClaimFacts, FollowInput, FollowUnit } from './eventClaims';
 import { eventScopeId, eventSpaceId, eventTxId } from './eventIds';
+import { NO_RATES, datedBook } from '@/test/rateBooks';
 
 const E = 'ev-lake';
 const SCOPE = eventScopeId(E);
@@ -291,16 +292,27 @@ describe('P6: the card and the pictures of a claim this space keeps', () => {
 describe('the event from one space', () => {
   const own = { spentCents: 2_500, receivedCents: 0, netCents: 2_500 };
 
+  it('#804: another space’s payment in another currency counts at the rate of its own day, marked; with no rate it is listed and not counted', () => {
+    const pounds = claim('family', 'tx-pub', '1200#0', 3, { txAbsCents: 1_200, currency: 'GBP', date: '2026-07-02' });
+    const book = datedBook({ '2026-07-01': { GBP: 0.8 }, '2026-07-20': { GBP: 0.5 } });
+    const counted = wholeEvent(own, new Set(), [pounds], 'home', { currency: 'EUR', book });
+    expect(counted.totals).toEqual({ spentCents: 4_000, receivedCents: 0, netCents: 4_000 });
+    expect([counted.estimated, counted.uncounted, counted.others[0].counted]).toEqual([true, 0, true]);
+    expect(counted.fromSpaces).toEqual([{ spaceId: 'family', spentCents: 1_500 }]);
+    const without = wholeEvent(own, new Set(), [pounds], 'home', { currency: 'EUR', book: NO_RATES });
+    expect([without.totals.spentCents, without.estimated, without.uncounted]).toEqual([2_500, false, 1]);
+  });
+
   it('a payment both spaces hold counts once, this space’s own; another space’s counts beside it; another currency is listed and not counted', () => {
     const shared = claim('family', 'tx-boat', '10000#0', 1);
     const theirs = claim('family', 'tx-fuel', '4000#0', 2, { txAbsCents: 4_000, date: '2026-07-03' });
     const pounds = claim('family', 'tx-pub', '1200#0', 3, { txAbsCents: 1_200, currency: 'GBP', date: '2026-07-02' });
-    const whole = wholeEvent(own, new Set(['tx-boat|10000#0']), [shared, theirs, pounds, ended(claim('family', 'tx-gone', '900#0', 1, { txAbsCents: 900 }), 2)], 'home', 'EUR');
+    const whole = wholeEvent(own, new Set(['tx-boat|10000#0']), [shared, theirs, pounds, ended(claim('family', 'tx-gone', '900#0', 1, { txAbsCents: 900 }), 2)], 'home', { currency: 'EUR', book: NO_RATES });
     expect(whole.others.map((other) => [other.claim.txId, other.counted])).toEqual([['tx-fuel', true], ['tx-pub', false]]);
     expect(whole.totals).toEqual({ spentCents: 6_500, receivedCents: 0, netCents: 6_500 });
     expect(whole.uncounted).toBe(1);
     expect(whole.fromSpaces).toEqual([{ spaceId: 'family', spentCents: 4_000 }]);
-    expect(wholeEvent(own, new Set(), undefined, 'home', 'EUR').totals).toEqual(own);
+    expect(wholeEvent(own, new Set(), undefined, 'home', { currency: 'EUR', book: NO_RATES }).totals).toEqual(own);
   });
 
   it('a unit another space’s different split leaves no room for says which space holds it; the same split or room enough does not', () => {

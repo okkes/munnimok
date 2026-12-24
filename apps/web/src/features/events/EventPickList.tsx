@@ -186,7 +186,8 @@ function EventPeek({ event, testId }: Readonly<{ event: EventRow; testId: string
       ).length;
       const currency = space?.currency ?? 'EUR';
       // a shared event counts every space's payments, a payment two spaces hold once
-      const whole = wholeEvent(eventTotals(txs, event.id, inSpaceAt({ currency, book })), unitRefsIn(txs, event.id), claims, spaceId, currency);
+      const lens = { currency, book };
+      const whole = wholeEvent(eventTotals(txs, event.id, inSpaceAt(lens)), unitRefsIn(txs, event.id), claims, spaceId, lens);
       return { totals: whole.totals, count: count + whole.others.length, currency };
     },
     [event.id, openSpace, book],

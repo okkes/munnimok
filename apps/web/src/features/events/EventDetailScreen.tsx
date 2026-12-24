@@ -221,7 +221,7 @@ export function EventDetailScreen() {
       .sort((a, b) => b.date.localeCompare(a.date));
     // #448: what went out AND what came in - the headline is the net; a shared event counts every space's payments,
     // a payment two spaces hold once, as this space's
-    const whole = wholeEvent(eventTotals(txs, event.id, inSpace), unitRefsIn(txs, event.id), sharedClaims?.get(event.id), spaceId, currency);
+    const whole = wholeEvent(eventTotals(txs, event.id, inSpace), unitRefsIn(txs, event.id), sharedClaims?.get(event.id), spaceId, lens);
     return {
       list,
       whole,
@@ -322,7 +322,7 @@ export function EventDetailScreen() {
             <img src={eventPicture(event)} alt="" className="h-full w-full object-cover" style={eventPictureStyle(event)} />
             <span className="absolute right-3 bottom-2 rounded-lg bg-black/45 px-2.5 py-1 backdrop-blur-sm">
               <span className="m-num text-[20px] font-semibold text-white" data-testid="eventdetail-total">
-                {markEstimated(eventNetText(view.totals.netCents, currency, fmt), view.tally.estimated)}
+                {markEstimated(eventNetText(view.totals.netCents, currency, fmt), view.tally.estimated || view.whole.estimated)}
               </span>
             </span>
           </div>
