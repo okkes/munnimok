@@ -34,9 +34,11 @@ async function seed(write: (repo: Repo) => Promise<void>) {
   first.unmount();
 }
 
-async function openBreakdown(): Promise<string | null> {
+/** `settled`: the figure Home's block reads once the stored rates are in; an amount in another currency joins only then */
+async function openBreakdown(settled?: string): Promise<string | null> {
   renderApp('/home');
   const block = await screen.findByTestId('home-cashflow', {}, { timeout: 5000 });
+  if (settled) await waitFor(() => expect(screen.getByTestId('home-cashflow-amount').textContent).toBe(settled), { timeout: 5000 });
   const onHome = screen.queryByTestId('home-cashflow-amount')?.textContent ?? null;
   fireEvent.click(block);
   await screen.findByTestId('screen-safe-to-spend', {}, { timeout: 5000 });
@@ -76,9 +78,8 @@ describe('safe to spend (#541)', () => {
       await repo.upsert('account', DEMO_SPACE_ID, 'chf_main', { name: 'Franc account', type: 'checking', source: 'camt053', currency: 'CHF', balanceCents: 40_000 });
       await repo.store.metaPut('fxRates', { v: 2, fixings: { [localToday()]: { USD: '1.25' } }, asked: {} });
     });
-    const onHome = await openBreakdown();
-    await waitFor(() => expect(screen.getByTestId('cashflow-headline').textContent).toBe('≈ €3,520.55'));
-    expect(onHome).toBe('≈ €3,520.55');
+    const onHome = await openBreakdown('≈ €3,520.55');
+    await waitFor(() => expect(screen.getByTestId('cashflow-headline').textContent).toBe(onHome));
     expect(screen.getByTestId('cashflow-account-usd_cash').textContent).toContain('≈ €100.00');
     expect(screen.queryByTestId('cashflow-account-chf_main')).toBeNull();
     expect(screen.getByTestId('cashflow-not-counted').textContent).toBe('1 amount without an exchange rate is not counted');
