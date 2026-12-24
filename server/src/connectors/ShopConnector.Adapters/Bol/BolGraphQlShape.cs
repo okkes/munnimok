@@ -230,14 +230,16 @@ internal sealed class BolGraphQlShape : IBolOrdersShape
         var named = JsonAccess.StrOf(offer.Child("retailer"), "name");
         if (!string.IsNullOrWhiteSpace(named)) seller = named;
 
+        var total = LineTotal.Times(unit, quantity);
+
         item = new ReceiptItem
         {
             Name = name,
             Quantity = quantity,
             UnitPrice = unit,
-            Total = unit is { } each ? new Money(each.Value * quantity, each.Currency) : null,
+            Total = total,
             // the list price times the count: worked out where the line counts more than one
-            TotalIsDerived = unit is not null && quantity > 1,
+            TotalIsDerived = total is not null && quantity > 1,
         };
 
         return true;

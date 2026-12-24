@@ -164,6 +164,21 @@ public sealed class BolGraphQlShapeTests
         Assert.Equal("EUR", twoOf.Total?.Currency);
     }
 
+    // made-up price and count: no recording holds a product this large, which no long of cents can hold
+    [Fact]
+    public void A_line_total_too_large_to_be_an_amount_is_missing_and_never_a_wrapped_figure()
+    {
+        var body = Fixture()
+            .Replace("\"amount\": 21.24", "\"amount\": 92233720368547758.07", StringComparison.Ordinal);
+
+        var order = Shape.Parse(body, Options, Zone).Single(o => o.Id == "A000TEST002");
+        var twoOf = order.Items.Single(i => i.Name.Contains("Prullenbak", StringComparison.Ordinal));
+
+        Assert.Null(twoOf.Total);
+        Assert.False(twoOf.TotalIsDerived);
+        Assert.Null(order.Total);
+    }
+
     // an item's id is the order_item_id its own url carries, a line's; offerInformation names no product, so none is stated
     [Fact]
     public void A_line_names_no_product_because_its_only_id_is_the_order_line_s()

@@ -185,14 +185,16 @@ internal sealed class BolJsonShape : IBolOrdersShape
             var unit = MoneyReader.IfReadable(
                 line, options.JsonAmountUnit, options.JsonAmountFormat, lineCurrency, field + ".unitPrice", [.. options.JsonItemUnitPriceNames]);
 
+            var extended = total is null && unit is { } each ? BolNormalize.Extended(each, quantity) : null;
+
             items.Add(new ReceiptItem
             {
                 Name = name,
                 Quantity = quantity,
                 UnitPrice = unit,
-                Total = total ?? (unit is { } each ? BolNormalize.Extended(each, quantity) : null),
+                Total = total ?? extended,
                 // the unit price times a count above one is worked out, not stated
-                TotalIsDerived = total is null && unit is not null && quantity is > 0 and not 1m,
+                TotalIsDerived = extended is not null && quantity is > 0 and not 1m,
                 Discount = Discount(line, options, lineCurrency, field),
             });
         }

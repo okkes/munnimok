@@ -7,10 +7,10 @@ namespace ShopConnector.Adapters.Bol;
 internal static class BolNormalize
 {
     // a line total from the unit price: the provider's quantity multiplies, and none means a single unit
-    public static Money Extended(Money unit, decimal? quantity)
+    public static Money? Extended(Money unit, decimal? quantity)
     {
         var count = quantity is > 0 ? decimal.Round(quantity.Value, 3, MidpointRounding.AwayFromZero) : 1m;
-        return unit with { Value = (long)decimal.Round(unit.Value * count, 0, MidpointRounding.AwayFromZero) };
+        return LineTotal.Times(unit, count);
     }
 
     // never invented: unrecognised text is other, no text stays null (a weaker bank match, not a guess); "achteraf betalen"

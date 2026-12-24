@@ -102,6 +102,22 @@ public sealed class BolParsingTests
         Assert.True(lamps.TotalIsDerived);
     }
 
+    // made-up count: no recording holds one this large
+    [Fact]
+    public void A_json_line_whose_worked_out_total_is_too_large_to_be_an_amount_is_kept_without_one()
+    {
+        var body = FixtureCatalog.Read("bol/orders.json")
+            .Replace("\"totalPrice\": \"39,98\"", "\"note\": \"\"", StringComparison.Ordinal)
+            .Replace("\"quantity\": 2,", "\"quantity\": 100000000000000000,", StringComparison.Ordinal);
+
+        var order = ParseJson(body, Json, raw: true)[0];
+
+        Assert.Null(order.Items[0].Total);
+        Assert.False(order.Items[0].TotalIsDerived);
+        Assert.Equal(1999, order.Items[0].UnitPrice?.Value);
+        Assert.NotNull(order.Items[1].Total);
+    }
+
     [Fact]
     public void An_html_order_whose_total_is_not_on_the_page_is_kept_without_one()
     {
