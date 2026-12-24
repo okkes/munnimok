@@ -6,9 +6,7 @@ import { useQuery } from '@/db/useQuery';
 import type { RateBook } from '@/domain/fx';
 import { apiFetch } from '@/lib/api';
 import {
-  NEAREST_FIXING_DAYS,
   RATES_META_KEY,
-  daysBefore,
   emptyFxCache,
   isRateCurrency,
   rangeAsks,
@@ -16,8 +14,9 @@ import {
   readManualRates,
   withRange,
 } from '@/lib/rates';
-import type { FxCache, RangeAsk } from '@/lib/rates';
+import type { RangeAsk } from '@/lib/rates';
 import { localToday } from './recurring';
+import { bookOf, storedRateBook } from './storedRates';
 
 // The device's rate book: the ECB fixings it keeps, and the pairs the person typed where the ECB has nothing. Only a
 // signed-in identity ever asks the server; every identity reads what its own device already keeps (a service worker
@@ -26,62 +25,6 @@ import { localToday } from './recurring';
 type RatesStore = Pick<StorageBackend, 'allRows' | 'metaGet' | 'metaPut'>;
 
 const mayAsk = (): boolean => readSessionIdentity()?.kind === 'user';
-
-interface Fixing {
-  value: number;
-  day: string | null;
-}
-
-/** each currency's fixing days, newest first, so an on-or-before lookup stops at the first one in reach */
-function daysByCurrency(cache: FxCache): Map<string, { day: string; value: number }[]> {
-  const byCode = new Map<string, { day: string; value: number }[]>();
-  for (const [day, rates] of Object.entries(cache.fixings)) {
-    for (const [code, text] of Object.entries(rates)) {
-      const value = Number(text);
-      if (value > 0) byCode.set(code, [...(byCode.get(code) ?? []), { day, value }]);
-    }
-  }
-  for (const days of byCode.values()) days.sort((a, b) => b.day.localeCompare(a.day));
-  return byCode;
-}
-
-export function bookOf(cache: FxCache, manual: Readonly<Record<string, number>>, today: string): RateBook {
-  const byCode = daysByCurrency(cache);
-  const newestHeld = Object.keys(cache.fixings).reduce((newest, day) => (day > newest ? day : newest), '');
-  // the newest fixing a balance converts at; a currency the ECB stopped publishing has none within a week of it
-  const latestDay = newestHeld && newestHeld < today ? newestHeld : today;
-
-  const fixing = (code: string, on: string): Fixing | null => {
-    if (code === 'EUR') return { value: 1, day: null };
-    const anchor = on === 'latest' ? latestDay : on;
-    const floor = daysBefore(anchor, NEAREST_FIXING_DAYS);
-    const found = byCode.get(code)?.find((entry) => entry.day <= anchor);
-    return found && found.day >= floor ? { value: found.value, day: found.day } : null;
-  };
-
-  const typed = (from: string, to: string): number | null => {
-    const direct = manual[`${from}>${to}`];
-    if (direct > 0) return direct;
-    const inverse = manual[`${to}>${from}`];
-    return inverse > 0 ? 1 / inverse : null;
-  };
-
-  return {
-    between(from, to, on) {
-      const day = on === 'latest' ? today : on;
-      if (from === to) return { rate: 1, on: day, source: 'ECB' };
-      const a = fixing(from, on);
-      const b = fixing(to, on);
-      if (a && b) {
-        // the pair is as old as its older side
-        const used = [a.day, b.day].filter((d): d is string => d !== null).sort((x, y) => x.localeCompare(y))[0] ?? day;
-        return { rate: b.value / a.value, on: used, source: 'ECB' };
-      }
-      const rate = typed(from, to);
-      return rate === null ? null : { rate, on: day, source: 'manual' };
-    },
-  };
-}
 
 const liveRows = async <E extends 'account' | 'transaction' | 'receipt' | 'space'>(store: RatesStore, entity: E) =>
   (await store.allRows(entity)).filter((row) => row.deleted === 0);
@@ -184,8 +127,7 @@ export async function rateBookFor(store: RatesStore): Promise<RateBook> {
     lastPassRefresh.set(store, now);
     await refreshRates(store).catch(() => undefined);
   }
-  const [cache, manual] = await Promise.all([readFxCache(store), readManualRates(store)]);
-  return bookOf(cache, manual, localToday());
+  return storedRateBook(store, localToday());
 }
 
 /** the book for a screen; it fills the cache when a signed-in device holds a currency it has no rates for */

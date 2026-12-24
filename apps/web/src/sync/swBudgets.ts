@@ -6,7 +6,7 @@ import { readSwSession } from './swSync';
 import { budgetOptsFor, budgetStatus } from '@/domain/budgets';
 import { buildCatalog, visibleCategoryRows } from '@/domain/catalog';
 import { localIsoDay } from '@/domain/periods';
-import { NO_RATE_BOOK } from '@/domain/spaceLens';
+import { storedRateBook } from '@/application/storedRates';
 import { fmtCents } from '@/lib/money';
 import type { Lang } from '@/i18n';
 
@@ -77,9 +77,9 @@ export async function collectBudgetAlerts(
   const doc = ((await store.metaGet('catalog'))?.value as import('@/domain/catalogDoc').CatalogDoc | undefined) ?? (await import('@/generated/catalogBaseline')).CATALOG_BASELINE;
   const catalog = buildCatalog(visible.rows, visible.sharedScope, visible.hiddenMains, doc);
   const currency = space?.currency ?? 'EUR';
-  // the worker bundle does not load the app's rate book: a payment in another currency stays out, and a budget that
-  // holds one is never warned about on a partial figure
-  const lens = { currency, book: NO_RATE_BOOK };
+  // the rates the device already holds: a worker asks the server for none, and a budget holding a payment it has no
+  // rate for is never warned about on a partial figure
+  const lens = { currency, book: await storedRateBook(store, today) };
 
   const alerts: BudgetAlert[] = [];
   for (const budget of budgets) {

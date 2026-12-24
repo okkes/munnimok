@@ -6,6 +6,7 @@ import { HlcClock } from './hlc';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { collectBudgetAlerts } from './swBudgets';
+import { MANUAL_RATES_META_KEY } from '@/lib/rates';
 
 const DB = 'munni_test_budget_alerts';
 const SPACE = 's1';
@@ -67,7 +68,23 @@ describe('collectBudgetAlerts (budgets design P4)', () => {
     db.close();
   });
 
-  it('a budget holding a payment in another currency is not warned about on a figure that leaves it out', async () => {
+  it('a payment in another currency counts at the rate the device holds', async () => {
+    const db = new MunniDB(DB);
+    await seed(db, { spentCents: 7000, notifyAtPct: 80 });
+    const store = new DexieBackend(db);
+    const repo = new Repo(store, new HlcClock('t4'), { trackOutbox: false });
+    await repo.upsert('transaction', SPACE, 't-usd', {
+      accountId: 'a2', date: localIso(), amountCents: -2000, currency: 'USD', merchant: 'Abroad', catId: 'groceries', needsReview: 0,
+    });
+    await store.metaPut(MANUAL_RATES_META_KEY, { 'USD>EUR': 0.5 });
+    // 70.00 and 20.00 dollars at a half: 80 of the budget's 100
+    const alerts = await collectBudgetAlerts(store, SPACE, 'en');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].body).toContain('80%');
+    db.close();
+  });
+
+  it('a budget holding a payment the device has no rate for is not warned about on a figure that leaves it out', async () => {
     const db = new MunniDB(DB);
     await seed(db, { spentCents: 8500, notifyAtPct: 80 });
     const repo = new Repo(new DexieBackend(db), new HlcClock('t3'), { trackOutbox: false });

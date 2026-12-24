@@ -4,7 +4,8 @@ import type { StorageBackend } from '@/db/backend';
 import { convert } from '@/domain/fx';
 import { MANUAL_RATES_META_KEY, RATES_META_KEY, emptyFxCache, fxCacheOf, unpublished } from '@/lib/rates';
 import type { FxCache } from '@/lib/rates';
-import { bookOf, rateBookFor, refreshRates, typedRatePairs } from './fxBook';
+import { rateBookFor, refreshRates, typedRatePairs } from './fxBook';
+import { bookOf } from './storedRates';
 
 const api = vi.hoisted(() => ({ apiFetch: vi.fn() }));
 vi.mock('@/lib/api', () => api);
