@@ -49,6 +49,8 @@ function ReceiptQueueStep({
   let marked = together;
   if (held.length > 0) marked = heldIds;
   else if (auto) marked = [auto.id];
+  // the sheet reads its marks once, as it opens: opened before these have landed, a receipt the payment holds stood unmarked
+  const ready = entries !== undefined && attachable !== undefined && proposals !== undefined;
 
   /** `work` answers false when this turn is not over after all */
   const answer = async (work: () => Promise<boolean | void>) => {
@@ -110,12 +112,15 @@ function ReceiptQueueStep({
 
   return (
     <ReceiptPickSheet
-      open
+      open={ready}
       onOpenChange={(next) => {
         if (!next) onStop();
       }}
       title={t('receipt.attach')}
       testIdPrefix="receipt-queue"
+      // with a receipt on the payment None takes it off, and says so; leaving it as it is has a button of its own
+      noneLabel={held.length > 0 ? t('review.receiptNoneOption') : undefined}
+      keepLabel={held.length > 1 ? t('receipt.keepN', { n: held.length }) : t('receipt.keepPick')}
       jumpDate={tx.date}
       proposal={proposal}
       proposalTx={proposal ? tx : undefined}

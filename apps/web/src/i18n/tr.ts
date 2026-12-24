@@ -2765,6 +2765,8 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'receipt.without': 'Fişsiz devam et',
   'receipt.attachPick': 'Fişi ekle',
   'receipt.attachN': '{n} fişi ekle',
+  'receipt.keepPick': 'Fiş kalsın',
+  'receipt.keepN': '{n} fiş kalsın',
   'receipt.markedOne': '1 fiş',
   'receipt.markedN': '{n} fiş',
   'receipt.markedFits': '{count} · {sum}, ödenen tutar',

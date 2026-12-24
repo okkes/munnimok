@@ -2550,6 +2550,44 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     db.close();
   }, 30_000);
 
+  it('the walk shows a sibling’s own receipt marked: it can stay as it is, and only "No receipt" takes it off', async () => {
+    await seedShopsAndCard();
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revwalk3'), { trackOutbox: false });
+    const { receiptLinkId } = await import('@/domain/feedIds');
+    const SECOND = 'rcp2:amazon-nl:demo_conn_amz:a2';
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'ra2', {
+      accountId: 'demo_main', date: '2026-01-11', amountCents: -5798, currency: 'EUR', merchant: 'Amzn Mktp NL', catId: 'groceries', needsReview: 1,
+    });
+    await seedRepo.upsert('receipt', AMZ_FEED, SECOND, { source: 'amazon-nl', instanceId: 'demo_conn_amz', date: '2026-01-11', totalCents: 6100, merchant: 'Amazon.nl' });
+    await seedRepo.upsert('receiptLink', DEMO_SPACE_ID, receiptLinkId(DEMO_SPACE_ID, SECOND), { receiptId: SECOND, feedSpaceId: AMZ_FEED, proposedTxId: 'ra2', auto: 1 });
+    seed.close();
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('Amazon.nl'), { timeout: 5000 });
+    await screen.findByTestId('review-bulk', {}, { timeout: 5000 });
+    await runFillPass();
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect((await db.receiptLinks.get(receiptLinkId(DEMO_SPACE_ID, SECOND)))?.txId).toBe('ra2'), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).not.toContain('suggested'), { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('review-bulk-toggle'));
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+
+    await screen.findByTestId('receipt-queue-context', {}, { timeout: 8000 });
+    // an unmarked row reads as "not on this payment", and the way on would then take the receipt off unseen
+    await waitFor(() => expect(screen.getByTestId(`receipt-queue-pick-${SECOND}`).getAttribute('aria-pressed')).toBe('true'), { timeout: 8000 });
+    expect(screen.getByTestId('receipt-queue-none').textContent).toBe('No receipt');
+    const keep = screen.getByTestId('receipt-queue-confirm') as HTMLButtonElement;
+    expect(keep.textContent).toBe('Keep receipt');
+    expect(keep.disabled).toBe(false);
+    fireEvent.click(keep);
+    await waitFor(() => expect(screen.queryByTestId('receipt-queue-context')).toBeNull(), { timeout: 5000 });
+    const link = await db.receiptLinks.get(receiptLinkId(DEMO_SPACE_ID, SECOND));
+    expect(link?.txId).toBe('ra2');
+    expect(link?.deleted).toBe(0);
+    db.close();
+  }, 30_000);
+
   it('a receipt attached to another payment stays on the list and says where it sits (user 2026-10-08: several payments, one receipt)', async () => {
     await seedShopsAndCard();
     const seed = new MunniDB('munni_demo');

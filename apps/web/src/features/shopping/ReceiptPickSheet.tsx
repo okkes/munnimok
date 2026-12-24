@@ -51,6 +51,8 @@ export interface ReceiptPickSheetProps {
   showNone?: boolean;
   /** what None says: going on without one in a review, taking the attached one off elsewhere */
   noneLabel?: string;
+  /** what the main button says while the marks are exactly what the payment holds; without it there is nothing to attach and it is off */
+  keepLabel?: string;
   /** #542: the payment's day — one tap brings the list to the receipts of around then */
   jumpDate?: string;
   currency: string;
@@ -320,6 +322,7 @@ export function ReceiptPickSheet({
   noneSelected = false,
   showNone = true,
   noneLabel,
+  keepLabel,
   jumpDate,
   currency,
   attachedTo,
@@ -461,6 +464,9 @@ export function ReceiptPickSheet({
     </div>
   );
 
+  const unchanged = sameIds(chosen.map((row) => row.id), attachedIds);
+  const keeps = unchanged && chosen.length > 0 && keepLabel !== undefined;
+  const attachLabel = chosen.length > 1 ? t('receipt.attachN', { n: chosen.length }) : t('receipt.attachPick');
   const footer = (
     <div className="flex flex-col gap-2">
       {several && <MarkedLine rows={chosen} currency={currency} paymentCents={paymentCents} testId={id('marked')} />}
@@ -479,10 +485,10 @@ export function ReceiptPickSheet({
         <Button
           className="ml-auto shrink-0"
           data-testid={id('confirm')}
-          disabled={chosen.length === 0 || sameIds(chosen.map((row) => row.id), attachedIds)}
+          disabled={chosen.length === 0 || (unchanged && !keeps)}
           onClick={() => onPick(chosen)}
         >
-          {chosen.length > 1 ? t('receipt.attachN', { n: chosen.length }) : t('receipt.attachPick')}
+          {keeps ? keepLabel : attachLabel}
         </Button>
       </div>
     </div>

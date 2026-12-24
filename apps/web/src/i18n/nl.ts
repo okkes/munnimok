@@ -2765,6 +2765,8 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'receipt.without': 'Verder zonder bon',
   'receipt.attachPick': 'Bon koppelen',
   'receipt.attachN': '{n} bonnen koppelen',
+  'receipt.keepPick': 'Bon behouden',
+  'receipt.keepN': '{n} bonnen behouden',
   'receipt.markedOne': '1 bon',
   'receipt.markedN': '{n} bonnen',
   'receipt.markedFits': '{count} · {sum}, zoals betaald',

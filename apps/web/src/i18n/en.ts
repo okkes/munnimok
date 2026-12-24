@@ -2763,6 +2763,8 @@ export const en = {
   'receipt.without': 'Continue without receipt',
   'receipt.attachPick': 'Attach receipt',
   'receipt.attachN': 'Attach {n} receipts',
+  'receipt.keepPick': 'Keep receipt',
+  'receipt.keepN': 'Keep {n} receipts',
   'receipt.markedOne': '1 receipt',
   'receipt.markedN': '{n} receipts',
   'receipt.markedFits': '{count} · {sum}, as paid',
