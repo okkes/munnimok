@@ -6,7 +6,7 @@ import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { cursorKey } from '@/sync/drain';
 import { HlcClock } from '@/sync/hlc';
-import { visibleAccounts, visibleTransactions, writeTxTransform } from '@/db/joined';
+import { historyTransactions, visibleAccounts, visibleTransactions, writeTxTransform } from '@/db/joined';
 import { accountLinkId, mirrorTxId, txMetaId } from '@/domain/feedIds';
 import type { ServerSpaceLink } from '@/features/accounts/feedGateway';
 import type { AccountRow, AccountType } from '@/db/types';
@@ -405,6 +405,8 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
     expect(await unfinishedMerges(store)).toEqual([]);
     expect(await spacesAwaitingMerge(store)).toEqual([]);
     expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('IA');
+    // the payments the merge matched are the bank account's now, which this space no longer shows: its own records of them stay
+    expect(ids(await visibleTransactions(store, SPACE)).filter((id) => id.startsWith('MI'))).toEqual(['MI1', 'MI2', 'MI3', 'MI5']);
     await vi.waitFor(async () => {
       const lines = (await store.bySpace('activity', SPACE)).filter((a) => a.kind === 'accountMergeLeft');
       expect(lines.map((a) => [a.detail, a.detail2])).toEqual([['Import', 'Bank']]);
@@ -489,6 +491,9 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
     expect((await store.get('space', READ))?.balanceBandAccounts).toEqual(['IA']);
     expect(await store.get('txMeta', txMetaId(READ, 'I1'))).toMatchObject({ notes: 'theirs', deleted: 0 });
     expect((await store.outboxAll()).some((op) => op.spaceId === READ)).toBe(false);
+    // its payment was matched with the bank's, which that space does not show: it keeps its own record of it
+    expect(ids(await visibleTransactions(store, READ))).toEqual(['I1']);
+    expect(ids(await historyTransactions(store, READ))).toEqual(['I1']);
   });
 });
 

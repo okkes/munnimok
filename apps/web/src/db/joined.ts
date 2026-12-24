@@ -219,33 +219,58 @@ const asFolded = <T extends Pick<TransactionRow, 'accountId'>>(row: T, folds: Ac
   return target ? { ...row, accountId: target } : row;
 };
 
+interface SpaceRows {
+  own: TransactionRow[];
+  /** per link that shows an account, the rows it reads: its own account's and those folded into it */
+  linked: { link: AccountLinkRow; rows: TransactionRow[] }[];
+}
+
+/** a record another source's record replaced is hidden only where that record is read too: a space that does not show
+ *  the account a merge folded into keeps its own record of the payment */
+async function replacedInSight(store: StorageBackend, spaceId: string, links: readonly AccountLinkRow[], folds: AccountFolds, read: readonly TransactionRow[]): Promise<Set<string>> {
+  const replaced = read.filter((row) => !!row.replacedBy);
+  if (replaced.length === 0) return new Set();
+  const known = new Map(read.map((row) => [row.id, row]));
+  const elsewhere = [...new Set(replaced.map((row) => row.replacedBy!))].filter((id) => !known.has(id));
+  for (const row of elsewhere.length > 0 ? await store.getMany('transaction', elsewhere) : []) known.set(row.id, row);
+  const readHere = (row: TransactionRow | undefined): boolean =>
+    !!row && (row.spaceId === spaceId || links.some((link) => link.feedSpaceId === row.spaceId && readsThrough(row, link, folds)));
+  return new Set(replaced.filter((row) => readHere(known.get(row.replacedBy!))).map((row) => row.id));
+}
+
+/** the live rows a space reads, a replaced one left out where its replacement is read as well; funding accounts'
+ *  rows never enter a list, yet a record they replaced stays replaced */
+async function spaceRows(store: StorageBackend, spaceId: string, links: readonly AccountLinkRow[], folds: AccountFolds, funding: ReadonlySet<string>): Promise<SpaceRows> {
+  const own = (await store.bySpace('transaction', spaceId)).filter((row) => row.deleted === 0);
+  const feeds = new Map<string, TransactionRow[]>();
+  for (const feed of new Set(links.map((link) => link.feedSpaceId))) feeds.set(feed, (await store.bySpace('transaction', feed)).filter((row) => row.deleted === 0));
+  const linked = links.map((link) => ({ link, rows: (feeds.get(link.feedSpaceId) ?? []).filter((row) => readsThrough(row, link, folds)) }));
+  const hidden = await replacedInSight(store, spaceId, links, folds, [...own, ...linked.flatMap(({ rows }) => rows)]);
+  const shown = (row: TransactionRow): boolean => !hidden.has(row.id);
+  return {
+    own: own.filter(shown),
+    linked: linked.filter(({ link }) => !funding.has(link.accountId)).map(({ link, rows }) => ({ link, rows: rows.filter(shown) })),
+  };
+}
+
 export async function visibleTransactions(store: StorageBackend, spaceId: string): Promise<SpaceTx[]> {
-  const [own, links, metas, space] = await Promise.all([
-    store.bySpace('transaction', spaceId),
-    spaceAccountLinks(store, spaceId),
-    store.bySpace('txMeta', spaceId),
-    store.get('space', spaceId),
-  ]);
+  const [links, metas, space] = await Promise.all([spaceAccountLinks(store, spaceId), store.bySpace('txMeta', spaceId), store.get('space', spaceId)]);
   // the space's own rows respect the history start too: stored in full, filtered at display like attached feed rows
   const startGate = space?.historyStartDate;
   const facts = await accountFacts(store, spaceId, links);
   const folds = await accountFolds(store, links);
   const { funding } = facts;
+  const { own, linked } = await spaceRows(store, spaceId, links, folds, funding);
   // #152: funding accounts complete the counterparty picture; their transactions never enter the space's lists
-  const ownRows = own.filter(
-    (t) => isShownRow(t) && !funding.has(t.accountId) && (!startGate || t.date >= startGate),
-  );
+  const ownRows = own.filter((t) => !funding.has(t.accountId) && (!startGate || t.date >= startGate));
   const metaByTx = new Map(metas.filter((m) => m.deleted === 0).map((m) => [m.txId, m]));
 
   const out: SpaceTx[] = ownRows.map((t) => deriveViewTypes({ ...t }, facts));
-  for (const link of links) {
-    if (funding.has(link.accountId)) continue;
+  for (const { link, rows } of linked) {
     // #259: a link without its own gate (the server's connect-time mirror op carries none) falls back to the space start date,
     // so the setting governs on every device
     const gate = link.historyFrom ?? startGate;
-    const feedTxs = (await store.bySpace('transaction', link.feedSpaceId)).filter(
-      (t) => isShownRow(t) && readsThrough(t, link, folds) && (!gate || t.date >= gate),
-    );
+    const feedTxs = rows.filter((t) => !gate || t.date >= gate);
     for (const raw of feedTxs) out.push(deriveViewTypes(joinTx(asFolded(raw, folds), metaByTx.get(raw.id), spaceId, link.feedSpaceId), facts));
   }
   return foldEntries(out);
@@ -254,22 +279,15 @@ export async function visibleTransactions(store: StorageBackend, spaceId: string
 // date gates lifted: recurring detection needs pre-start charges (yearly subscriptions) that the display gate hides
 // deletion and attachment rules still apply; the extra rows are pattern evidence, never in the space's lists
 export async function historyTransactions(store: StorageBackend, spaceId: string): Promise<SpaceTx[]> {
-  const [own, links, metas] = await Promise.all([
-    store.bySpace('transaction', spaceId),
-    spaceAccountLinks(store, spaceId),
-    store.bySpace('txMeta', spaceId),
-  ]);
+  const [links, metas] = await Promise.all([spaceAccountLinks(store, spaceId), store.bySpace('txMeta', spaceId)]);
   const facts = await accountFacts(store, spaceId, links);
   const folds = await accountFolds(store, links);
   const { funding } = facts;
+  const { own, linked } = await spaceRows(store, spaceId, links, folds, funding);
   const metaByTx = new Map(metas.filter((m) => m.deleted === 0).map((m) => [m.txId, m]));
-  const out: SpaceTx[] = own
-    .filter((t) => isShownRow(t) && !funding.has(t.accountId))
-    .map((t) => deriveViewTypes({ ...t }, facts));
-  for (const link of links) {
-    if (funding.has(link.accountId)) continue;
-    const feedTxs = (await store.bySpace('transaction', link.feedSpaceId)).filter((t) => isShownRow(t) && readsThrough(t, link, folds));
-    for (const raw of feedTxs) out.push(deriveViewTypes(joinTx(asFolded(raw, folds), metaByTx.get(raw.id), spaceId, link.feedSpaceId), facts));
+  const out: SpaceTx[] = own.filter((t) => !funding.has(t.accountId)).map((t) => deriveViewTypes({ ...t }, facts));
+  for (const { link, rows } of linked) {
+    for (const raw of rows) out.push(deriveViewTypes(joinTx(asFolded(raw, folds), metaByTx.get(raw.id), spaceId, link.feedSpaceId), facts));
   }
   return foldEntries(out);
 }
