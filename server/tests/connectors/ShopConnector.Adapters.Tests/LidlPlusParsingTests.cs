@@ -403,6 +403,21 @@ public sealed class LidlPlusParsingTests
         Assert.Equal(ErrorCode.ProviderChanged, error.Code);
     }
 
+    // made-up: the till writes "1,15"; a point instead could be a decimal point or a thousands mark, so it is not read at all
+    [Fact]
+    public void A_unit_price_written_with_a_point_is_missing_rather_than_read_a_hundred_times_too_large()
+    {
+        const string printed =
+            """
+            <span id="purchase_list_line_3" class="article" data-art-id="0002222" data-art-description="Halfvolle melk" data-unit-price="1.15" data-tax-type="B" >Halfvolle melk</span><span id="purchase_list_line_3" class="article" data-art-id="0002222" data-art-description="Halfvolle melk" data-unit-price="1.15" data-tax-type="B" >1,15</span>
+            """;
+
+        var milk = Assert.Single(LidlPrintedReceipt.Items(printed, Options, "EUR"));
+
+        Assert.Null(milk.UnitPrice);
+        Assert.Equal(115, milk.Total?.Value);
+    }
+
     // a markdown and a coupon can both stand under one article: the second replacing the first leaves the items
     // short of the ticket's total
     [Fact]

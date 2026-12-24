@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
+using Connector.Kit.Errors;
 using Connector.Kit.Normalization;
 using ShopConnector.Adapters.Support;
 
@@ -85,7 +86,9 @@ internal static partial class LidlPrintedReceipt
                 Quantity = Decimal(line.Quantity) ?? 1m,
                 UnitPrice = Money(line.UnitPrice, options, currency),
                 // an article line the till printed without an amount keeps its name, its price missing
-                Total = Total(line.Text) is { } total ? new Money(Minor(total, options, currency), currency) : null,
+                Total = Total(line.Text) is { } total && Minor(total, options, currency) is { } minor
+                    ? new Money(minor, currency)
+                    : null,
                 // the article's id, which its continuation line repeats under a line id of its own
                 ProductId = ProductIds.Shape(line.ArticleId),
             });
@@ -151,10 +154,11 @@ internal static partial class LidlPrintedReceipt
 
         var amount = Total(line.Text);
         if (amount is not { } value || value >= 0) return;
+        if (Minor(value, options, currency) is not { } minor) return;
 
         var label = Amount.Replace(line.Text, string.Empty).Trim();
         var last = items[^1];
-        var off = new Money(Minor(value, options, currency), currency);
+        var off = new Money(minor, currency);
 
         items[^1] = last with
         {
@@ -195,12 +199,38 @@ internal static partial class LidlPrintedReceipt
     private static decimal? Decimal(string? raw) =>
         decimal.TryParse(raw, NumberStyles.Number, Dutch, out var value) ? value : null;
 
-    private static Money? Money(string? raw, LidlPlusOptions options, string currency) =>
-        Decimal(raw) is { } value ? new Money(Minor(value, options, currency), currency) : null;
+    /// read by the till's own format only: under a culture "1.15" passes as 115, a figure nobody stated. A price per kilo
+    /// may carry a third decimal
+    private static Money? Money(string? raw, LidlPlusOptions options, string currency)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
 
-    /// the till prints major units with a comma; half-cent rounding is the platform converter's
-    private static long Minor(decimal major, LidlPlusOptions options, string currency) =>
-        MoneyParser.ToMinor(major, options.PrintedAmountUnit, currency);
+        try
+        {
+            return new Money(
+                MoneyParser.ToMinor(raw, options.PrintedAmountUnit, "printed unit price", MoneyFormat.DecimalComma,
+                    allowSubCent: true, currency: currency),
+                currency);
+        }
+        catch (ConnectorException error) when (error.Code == ErrorCode.ProviderChanged)
+        {
+            return null;
+        }
+    }
+
+    /// the till prints major units with a comma; half-cent rounding is the platform converter's. One too large to be an
+    /// amount is that figure missing (null), never the run over
+    private static long? Minor(decimal major, LidlPlusOptions options, string currency)
+    {
+        try
+        {
+            return MoneyParser.ToMinor(major, options.PrintedAmountUnit, currency);
+        }
+        catch (ConnectorException error) when (error.Code == ErrorCode.ProviderChanged)
+        {
+            return null;
+        }
+    }
 
     /// Lidl repeats the id and data attributes on every styled span: a line is the spans sharing an id, in receipt order
     private static IReadOnlyList<Line> Lines(string? printed)
