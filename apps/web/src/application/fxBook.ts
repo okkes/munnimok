@@ -22,22 +22,25 @@ import { bookOf, storedRateBook } from './storedRates';
 // signed-in identity ever asks the server; every identity reads what its own device already keeps (a service worker
 // knows no identity, and a profile taken offline still holds the fixings of its signed-in days).
 
-type RatesStore = Pick<StorageBackend, 'allRows' | 'metaGet' | 'metaPut'>;
+type RatesStore = Pick<StorageBackend, 'allRows' | 'metaGet' | 'metaPut' | 'quoteCacheAll'>;
 
 const mayAsk = (): boolean => readSessionIdentity()?.kind === 'user';
 
-const liveRows = async <E extends 'account' | 'transaction' | 'receipt' | 'space'>(store: RatesStore, entity: E) =>
+const liveRows = async <E extends 'account' | 'transaction' | 'receipt' | 'space' | 'holding'>(store: RatesStore, entity: E) =>
   (await store.allRows(entity)).filter((row) => row.deleted === 0);
 
 const CODE = /^[A-Z]{3}$/;
 
-/** the device's oldest dated row (or today) and every currency a row, account, receipt or space names, EUR included */
+/** the device's oldest dated row (or today) and every currency a row, account, receipt, space, holding or kept quote
+ *  names, EUR included */
 async function holdings(store: RatesStore, today: string): Promise<{ from: string; currencies: string[] }> {
-  const [accounts, txs, receipts, spaces] = await Promise.all([
+  const [accounts, txs, receipts, spaces, held, quotes] = await Promise.all([
     liveRows(store, 'account'),
     liveRows(store, 'transaction'),
     liveRows(store, 'receipt'),
     liveRows(store, 'space'),
+    liveRows(store, 'holding'),
+    store.quoteCacheAll(),
   ]);
   const codes = new Set<string>();
   let from = today;
@@ -45,7 +48,8 @@ async function holdings(store: RatesStore, today: string): Promise<{ from: strin
     codes.add((row.currency ?? '').trim().toUpperCase());
     if (row.date && row.date < from) from = row.date;
   }
-  for (const row of [...accounts, ...spaces]) codes.add((row.currency ?? '').trim().toUpperCase());
+  // a holding is valued in its own currency and its quote may name a third: both from today, their value has no older day
+  for (const row of [...accounts, ...spaces, ...held, ...quotes]) codes.add((row.currency ?? '').trim().toUpperCase());
   return { from, currencies: [...codes].filter((code) => CODE.test(code)).sort((a, b) => a.localeCompare(b)) };
 }
 

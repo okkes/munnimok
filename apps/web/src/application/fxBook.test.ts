@@ -82,11 +82,14 @@ describe('the pairs a person may type', () => {
   });
 });
 
-function fakeStore(rows: Partial<Record<'account' | 'transaction' | 'receipt' | 'space', Record<string, unknown>[]>>, meta: Record<string, unknown> = {}) {
+type HeldRows = Partial<Record<'account' | 'transaction' | 'receipt' | 'space' | 'holding' | 'quote', Record<string, unknown>[]>>;
+
+function fakeStore(rows: HeldRows, meta: Record<string, unknown> = {}) {
   const kept = new Map(Object.entries(meta));
   const store = {
     kept,
     allRows: async (entity: string) => (rows[entity as keyof typeof rows] ?? []).map((row) => ({ deleted: 0, ...row })),
+    quoteCacheAll: async () => rows.quote ?? [],
     metaGet: async (key: string) => (kept.has(key) ? { key, value: kept.get(key) } : undefined),
     metaPut: async (key: string, value: unknown) => void kept.set(key, value),
   };
@@ -118,6 +121,8 @@ describe('filling the rates a device holds', () => {
     ],
     receipt: [{ date: '2026-02-01', currency: 'JPY' }, { date: '2026-04-01' }],
     space: [{ currency: 'EUR' }],
+    holding: [{ currency: 'SEK' }, { currency: 'NOK', deleted: 1 }],
+    quote: [{ key: 'yahoo:ABC', price: 12, currency: 'DKK' }, { key: 'yahoo:DEF', price: 3, currency: '' }],
   };
 
   it('asks once for the span and the currencies the device holds, and keeps the answer', async () => {
@@ -128,7 +133,7 @@ describe('filling the rates a device holds', () => {
     );
     await refreshRates(store);
     expect(api.apiFetch).toHaveBeenCalledTimes(1);
-    expect(api.apiFetch.mock.calls[0][0]).toBe('/rates/range?from=2026-01-15&to=2026-12-23&currencies=JPY,KWD,TRY,USD');
+    expect(api.apiFetch.mock.calls[0][0]).toBe('/rates/range?from=2026-01-15&to=2026-12-23&currencies=DKK,JPY,KWD,SEK,TRY,USD');
     const kept = fxCacheOf(store.kept.get(RATES_META_KEY));
     expect(kept.fixings['2026-12-22']).toEqual({ USD: '1.0523', JPY: '160.2', TRY: '36.441' });
 
