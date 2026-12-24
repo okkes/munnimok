@@ -158,7 +158,7 @@ describe('Receipts (demo identity)', () => {
     expect(ah.textContent).toContain('Albert Heijn');
     expect((await screen.findByTestId('conn-state-demo_conn_ah')).textContent).toMatch(/Synced/);
     expect((await screen.findByTestId('conn-state-demo_conn_jumbo')).textContent).toMatch(/Reconnect needed/);
-    expect(screen.getByTestId('conn-usedin-demo_conn_ah').textContent).toContain('Demo');
+    await waitFor(() => expect(screen.getByTestId('conn-usedin-demo_conn_ah').textContent).toContain('Demo'));
     expect(screen.getByTestId('conn-signin-note')).toBeTruthy();
     expect(screen.queryByTestId('conn-add-open')).toBeNull();
     expect(screen.queryByTestId('conn-sync-demo_conn_ah')).toBeNull();
