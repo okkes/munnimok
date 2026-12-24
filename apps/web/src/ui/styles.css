@@ -5,6 +5,8 @@
 
 /* semantic tokens: components use these, never raw hex values */
 :root {
+  /* the browser draws its own controls (tick boxes, scroll bars, date pickers) by this, not by the tokens */
+  color-scheme: light;
   /* the sides a phone keeps for itself: a notch in landscape, or the status strip that stands at the right edge of an
      almost square iPhone. Named once, so what pins itself to the window leaves them free as #root does */
   --safe-left: env(safe-area-inset-left, 0px);
@@ -44,6 +46,7 @@
 }
 
 [data-theme='dark'] {
+  color-scheme: dark;
   --m-bg: #191714;
   --m-bg-2: #201e1a;
   --m-surface: #262420;
