@@ -56,6 +56,19 @@ export function markedReceiptIds(stage: ReceiptStage, attachedIds: readonly stri
   return autoId ? [autoId] : [];
 }
 
+/** what the card's sheet opens with: the receipts held lead, else a set munni suggests together, marked in the sheet alone */
+export function sheetMarks(
+  stage: ReceiptStage,
+  attached: readonly ReceiptRow[],
+  auto: ReceiptRow | null,
+  together: readonly string[],
+  candidates: readonly ReceiptRow[],
+): { leading: ReceiptRow[]; marked: string[] } {
+  const leading = attached.length > 0 ? [...attached] : candidates.filter((row) => together.includes(row.id));
+  const marked = stage.kind === 'auto' && together.length > 0 ? [...together] : markedReceiptIds(stage, attached.map((row) => row.id), auto?.id);
+  return { leading, marked };
+}
+
 /** the receipts the transaction holds once the card is confirmed as it stands — those whose lines may file it (#567) */
 export function cardReceipts(
   stage: ReceiptStage,

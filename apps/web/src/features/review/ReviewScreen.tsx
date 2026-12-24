@@ -99,7 +99,7 @@ import { RecurringVisual, cadenceLabel } from '@/features/recurring/RecurringVis
 import { TX_TYPE_VISUAL } from '@/features/transactions/TxTypeSheet';
 import { BulkCounterQueue, CounterMatchSheet, CounterpartySheet } from '@/features/transactions/TxKindSheet';
 import { setReviewReturn, takeReviewReturn } from './reviewReturn';
-import { AUTO_DAYS, AUTO_STAGE, cardReceipts, markedReceiptIds, receiptSettlement, stageOf } from './reviewReceipt';
+import { AUTO_DAYS, AUTO_STAGE, cardReceipts, receiptSettlement, sheetMarks, stageOf } from './reviewReceipt';
 import type { ReceiptStage } from './reviewReceipt';
 import { keepFiledPicks, useReceiptFiled } from './useReceiptFiled';
 
@@ -2116,6 +2116,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
     () => (!receiptProposal && attachedReceipts.length === 0 && !autoReceipt ? (receiptSetFor(tx, receiptCandidates, AUTO_DAYS) ?? []) : []),
     [receiptProposal, attachedReceipts, autoReceipt, tx, receiptCandidates],
   );
+  const receiptMarks = sheetMarks(receiptStage, attachedReceipts, autoReceipt, togetherReceipts, receiptCandidates);
   const filingReceipts = useMemo(
     () => cardReceipts(receiptStage, attachedReceipts, receiptProposal, autoReceipt),
     [receiptStage, attachedReceipts, receiptProposal, autoReceipt],
@@ -2885,9 +2886,9 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         testIdPrefix="review-receipt"
         jumpDate={tx.date}
         proposal={receiptProposal}
-        candidates={suggestionsFor(attachedReceipts.length > 0 ? attachedReceipts : receiptCandidates.filter((r) => togetherReceipts.includes(r.id)), receiptCandidates)}
+        candidates={suggestionsFor(receiptMarks.leading, receiptCandidates)}
         all={attachableReceipts?.rows ?? []}
-        selectedIds={receiptStage.kind === 'auto' && togetherReceipts.length > 0 ? togetherReceipts : markedReceiptIds(receiptStage, attachedIds, autoReceipt?.id)}
+        selectedIds={receiptMarks.marked}
         attachedIds={attachedIds}
         several
         together={togetherReceipts}
