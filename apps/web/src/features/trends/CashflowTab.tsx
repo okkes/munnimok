@@ -7,6 +7,7 @@ import { nextPayday } from '@/domain/cashflow';
 import type { Period } from '@/domain/periods';
 import {
   balanceProjection,
+  projectionNotCounted,
   cashflowSeries,
   dailyBalanceSeries,
   incomeSpikeFloor,
@@ -23,6 +24,7 @@ import type { AreaScrub } from '@/ui/charts/AreaLine';
 import { MultiLine } from '@/ui/charts/MultiLine';
 import { Icon } from '@/ui/Icon';
 import { SlideSwitch } from '@/ui/SlideSwitch';
+import { NotCountedNote } from '@/features/currency/NotCountedNote';
 import { accountsText } from './AccountTicks';
 import { fmtDay, truncateLabel } from './format';
 import { GraphEditorSheet } from './GraphEditorSheet';
@@ -99,8 +101,9 @@ function CashflowCard({
       if (cents === null) return [];
       return [cents === tx.amountCents ? tx : { ...tx, amountCents: cents }];
     });
-    return balanceProjection(last.cents, to, current.end, recurrings, nextPayday(rows, today));
+    return balanceProjection(last.cents, to, current.end, recurrings, nextPayday(rows, today), inSpace);
   }, [daily, to, current.end, recurrings, txs, today, inSpace]);
+  const projectionLeftOut = useMemo(() => projectionNotCounted(recurrings, to, current.end, inSpace), [recurrings, to, current.end, inSpace]);
   const ranges = useMemo(() => periodBalanceRange(daily, window), [daily, window]);
   const net = useMemo(() => cashflowSeries(txs, [current], inSpace)[0]?.netCents ?? 0, [txs, current, inSpace]);
   const labelOf = (period: Period) => periodLabel(period, periodType, periodDay, LOCALES[lang]);
@@ -159,6 +162,7 @@ function CashflowCard({
               {nowText}
             </span>
           </div>
+          <NotCountedNote count={projectionLeftOut} testId={tid('trends-flow-not-counted')} className="mt-1" />
         </div>
       )}
 

@@ -498,7 +498,7 @@ describe('Trends → Recurring (#690: the recurring chart over the costs a graph
   });
 
   /** rent with no category, a luxury meal box and a coffee club, both filed under Eating out */
-  async function withCosts() {
+  async function withCosts(more?: (cost: (id: string, fields: Record<string, unknown>) => Promise<unknown>) => Promise<unknown>) {
     const first = renderApp('/trends');
     await screen.findByTestId('screen-trends');
     // the boot chain settles before the seed opens its own connection
@@ -509,6 +509,7 @@ describe('Trends → Recurring (#690: the recurring chart over the costs a graph
     await cost('r_rent', { name: 'Rent', kind: 'fixed', amountCents: 90_000 });
     await cost('r_box', { name: 'Meal box', kind: 'subscription', amountCents: 6_000, luxury: 1, catId: 'restaurants' });
     await cost('r_club', { name: 'Coffee club', kind: 'subscription', amountCents: 1_500, catId: 'coffee' });
+    await more?.(cost);
     db.close();
     first.unmount();
     renderApp('/trends');
@@ -522,6 +523,18 @@ describe('Trends → Recurring (#690: the recurring chart over the costs a graph
     fireEvent.click(await screen.findByTestId(`recurring-chart-${graphId}-dot-0-0`));
     return (await screen.findByTestId(`recurring-chart-value-${graphId}`)).textContent ?? '';
   }
+
+  it('a cost in dollars without a rate is left out of the chart, and the card says one amount is not counted', async () => {
+    await withCosts((cost) => cost('r_usd', { name: 'Streaming', kind: 'subscription', amountCents: 12_50, currency: 'USD', catId: 'coffee' }));
+    await waitFor(() => expect(screen.getByTestId('trends-rec-not-counted-all').textContent).toMatch(/1 amount without an exchange rate/));
+    expect(await januaryOf('all')).toContain('€975.00');
+  }, 20_000);
+
+  it('costs all in euro leave no note on the card', async () => {
+    await withCosts();
+    expect(await januaryOf('all')).toContain('€975.00');
+    expect(screen.queryByTestId('trends-rec-not-counted-all')).toBeNull();
+  }, 20_000);
 
   it('the built-in card charts every cost; a graph of your own reads the kinds, the luxury side and the categories you leave in', async () => {
     await withCosts();

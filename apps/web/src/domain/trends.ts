@@ -342,20 +342,35 @@ export interface ProjectionPoint {
 const recurringIsIncome = (rec: Pick<RecurringRow, 'catId'>): boolean => mainCatOf(rec.catId) === 'income';
 
 // nothing beyond the active recurring rows and the next payday is guessed; a payday is skipped when an income recurring
-// already lands that day, so the salary is never counted twice
-function recurringDeltas(recurrings: readonly RecurringRow[], from: string, to: string): { deltas: Map<string, number>; incomeDays: Set<string> } {
+// already lands that day, so the salary is never counted twice. A cost walks at the newest rate in the space's
+// currency; one without a rate is left out and counted
+function recurringDeltas(
+  recurrings: readonly RecurringRow[],
+  from: string,
+  to: string,
+  inSpace: InSpaceAt,
+): { deltas: Map<string, number>; incomeDays: Set<string>; notCounted: number } {
   const deltas = new Map<string, number>();
   const incomeDays = new Set<string>();
+  let notCounted = 0;
   for (const rec of recurrings) {
     if (rec.deleted !== 0 || rec.active !== 1) continue;
+    const dates = occurrencesBetween(rec, from, to);
+    const amount = dates.length > 0 ? inSpace(Math.abs(rec.amountCents), rec.currency, 'latest') : 0;
+    if (amount === null) notCounted += 1;
+    if (amount === null || dates.length === 0) continue;
     const income = recurringIsIncome(rec);
-    for (const date of occurrencesBetween(rec, from, to)) {
-      deltas.set(date, (deltas.get(date) ?? 0) + (income ? Math.abs(rec.amountCents) : -Math.abs(rec.amountCents)));
+    for (const date of dates) {
+      deltas.set(date, (deltas.get(date) ?? 0) + (income ? amount : -amount));
       if (income) incomeDays.add(date);
     }
   }
-  return { deltas, incomeDays };
+  return { deltas, incomeDays, notCounted };
 }
+
+/** the recurring costs the expected path leaves out for want of a rate */
+export const projectionNotCounted = (recurrings: readonly RecurringRow[], today: string, periodEnd: string, inSpace: InSpaceAt): number =>
+  periodEnd <= today ? 0 : recurringDeltas(recurrings, addDays(today, 1), periodEnd, inSpace).notCounted;
 
 // a recurring cost carries no account of its own: it counts where its latest linked payment landed;
 // one never paid belongs to no picked set (#531)
@@ -378,11 +393,12 @@ export function balanceProjection(
   periodEnd: string,
   recurrings: readonly RecurringRow[],
   payday: PaydayInfo | null,
+  inSpace: InSpaceAt,
 ): ProjectionPoint[] {
   const out: ProjectionPoint[] = [{ date: today, cents: todayCents }];
   if (periodEnd <= today) return out;
   const from = addDays(today, 1);
-  const { deltas, incomeDays } = recurringDeltas(recurrings, from, periodEnd);
+  const { deltas, incomeDays } = recurringDeltas(recurrings, from, periodEnd, inSpace);
   if (payday && payday.date >= from && payday.date <= periodEnd && !incomeDays.has(payday.date)) {
     deltas.set(payday.date, (deltas.get(payday.date) ?? 0) + payday.amountCents);
   }

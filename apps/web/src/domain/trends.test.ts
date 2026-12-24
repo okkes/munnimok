@@ -18,6 +18,7 @@ import {
   periodBalanceRange,
   periodDays,
   periodLabel,
+  projectionNotCounted,
   reachedBy,
   recurringsOnAccounts,
   scopeIds,
@@ -447,7 +448,7 @@ describe('balanceProjection (the dashed expected path)', () => {
       rec({ amountCents: 1_000, dueDay: 25, catId: 'subs', active: 0 }),
       rec({ amountCents: 2_000, dueDay: 10, catId: 'subs' }),
     ];
-    const path = balanceProjection(10_000, '2026-06-15', '2026-06-30', recurrings, { date: '2026-06-24', merchant: 'Demo Corp', amountCents: 50_000 });
+    const path = balanceProjection(10_000, '2026-06-15', '2026-06-30', recurrings, { date: '2026-06-24', merchant: 'Demo Corp', amountCents: 50_000 }, SAME);
     expect(path).toEqual([
       { date: '2026-06-15', cents: 10_000 },
       { date: '2026-06-20', cents: 8_500 },
@@ -458,16 +459,28 @@ describe('balanceProjection (the dashed expected path)', () => {
 
   it('an income recurring pays in — and claims its day, so the detected payday is not counted twice', () => {
     const recurrings = [rec({ amountCents: 40_000, dueDay: 24, catId: 'salary' })];
-    const path = balanceProjection(10_000, '2026-06-15', '2026-06-30', recurrings, { date: '2026-06-24', merchant: 'Demo Corp', amountCents: 50_000 });
+    const path = balanceProjection(10_000, '2026-06-15', '2026-06-30', recurrings, { date: '2026-06-24', merchant: 'Demo Corp', amountCents: 50_000 }, SAME);
     expect(path.map((p) => p.cents)).toEqual([10_000, 50_000, 50_000]);
   });
 
   it('a payday outside the period and a period already over add nothing', () => {
-    expect(balanceProjection(1, '2026-06-15', '2026-06-30', [], { date: '2026-07-24', merchant: 'x', amountCents: 5 })).toEqual([
+    expect(balanceProjection(1, '2026-06-15', '2026-06-30', [], { date: '2026-07-24', merchant: 'x', amountCents: 5 }, SAME)).toEqual([
       { date: '2026-06-15', cents: 1 },
       { date: '2026-06-30', cents: 1 },
     ]);
-    expect(balanceProjection(1, '2026-06-30', '2026-06-30', [rec({})], null)).toEqual([{ date: '2026-06-30', cents: 1 }]);
+    expect(balanceProjection(1, '2026-06-30', '2026-06-30', [rec({})], null, SAME)).toEqual([{ date: '2026-06-30', cents: 1 }]);
+  });
+
+  it('a dollar cost is walked converted at the newest rate; without a rate it is left out and counted', () => {
+    const recurrings = [rec({ amountCents: 12_50, currency: 'USD', dueDay: 20, catId: 'subs' }), rec({ amountCents: 20_00, dueDay: 25, catId: 'subs' })];
+    const rated = inSpaceAt({ currency: 'EUR', book: datedBook({ '2026-06-01': { USD: 1.25 } }) });
+    expect(balanceProjection(100_00, '2026-06-15', '2026-06-30', recurrings, null, rated).map((p) => p.cents)).toEqual([100_00, 90_00, 70_00, 70_00]);
+    expect(projectionNotCounted(recurrings, '2026-06-15', '2026-06-30', rated)).toBe(0);
+    // never 12.50 dollars taken off as if they were euro
+    expect(balanceProjection(100_00, '2026-06-15', '2026-06-30', recurrings, null, SAME).map((p) => p.cents)).toEqual([100_00, 80_00, 80_00]);
+    expect(projectionNotCounted(recurrings, '2026-06-15', '2026-06-30', SAME)).toBe(1);
+    // a cost in the space's own currency needs no rate
+    expect(projectionNotCounted([recurrings[1]], '2026-06-15', '2026-06-30', SAME)).toBe(0);
   });
 });
 
