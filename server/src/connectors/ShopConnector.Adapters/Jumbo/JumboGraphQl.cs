@@ -40,7 +40,7 @@ public sealed class HttpJumboGraphQlClient : IJumboGraphQlClient
         ArgumentNullException.ThrowIfNull(request);
 
         // the whole credential: the Auth0 tokens are exchanged into user-session server-side, so there is nothing to refresh
-        var cookies = CookieJar.Header(ctx.Material?.StorageState, _options.CookieDomainSuffix, JumboAdapter.ProviderId)
+        var cookies = CookieJar.Header(ctx.Material?.StorageState, new Uri(_options.GraphQlUrl).Host, JumboAdapter.ProviderId)
                       ?? throw ConnectorException.SessionExpired(
                           "jumbo: the stored browser session carries no jumbo.com cookies");
 

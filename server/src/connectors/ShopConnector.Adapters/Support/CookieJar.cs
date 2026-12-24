@@ -3,17 +3,30 @@ using Connector.Kit.Errors;
 
 namespace ShopConnector.Adapters.Support;
 
-// a stored browser session's cookies for one shop's domain, sent through the job's own politeness-limited client:
-// the browser's request context would bypass the rate limiter
+internal readonly record struct StoredCookie(string Name, string Value, string Domain);
+
+// a stored browser session's cookies, sent through the job's own politeness-limited client: the browser's request context
+// would bypass the rate limiter
 internal static class CookieJar
 {
-    public static string? Header(string? storageState, string domainSuffix, string providerId)
+    public static string? Header(string? storageState, string host, string providerId)
     {
-        var pairs = Extract(storageState, domainSuffix, providerId);
+        var pairs = ForHost(storageState, host, providerId);
         return pairs.Count == 0 ? null : string.Join("; ", pairs.Select(p => $"{p.Key}={p.Value}"));
     }
 
-    public static IReadOnlyList<KeyValuePair<string, string>> Extract(string? storageState, string domainSuffix, string providerId)
+    // what a browser sends to this host and no more: a fetch that works only because it over-sends hides which cookie
+    // carries the session
+    public static List<KeyValuePair<string, string>> ForHost(string? storageState, string host, string providerId) =>
+        [.. Read(storageState, providerId)
+            .Where(cookie => SentTo(host, cookie.Domain))
+            .Select(cookie => new KeyValuePair<string, string>(cookie.Name, cookie.Value))];
+
+    // any cookie of the shop's site, whichever host set it: whether a sign-in left a session, before the host matters
+    public static List<StoredCookie> Under(string? storageState, string domainSuffix, string providerId) =>
+        [.. Read(storageState, providerId).Where(cookie => InDomain(cookie.Domain, domainSuffix))];
+
+    public static List<StoredCookie> Read(string? storageState, string providerId)
     {
         if (string.IsNullOrWhiteSpace(storageState)) return [];
 
@@ -30,7 +43,7 @@ internal static class CookieJar
         using (document)
         {
             var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            var cookies = new List<KeyValuePair<string, string>>();
+            var cookies = new List<StoredCookie>();
 
             foreach (var cookie in JsonAccess.Array(document.RootElement, "cookies"))
             {
@@ -39,17 +52,24 @@ internal static class CookieJar
                 var domain = JsonAccess.StrOf(cookie, "domain");
                 if (name is null || value is null || domain is null) continue;
 
-                if (!InDomain(domain, domainSuffix)) continue;
-
                 // a negative expiry marks a session cookie, which is what a login issues: not "already expired"
                 var expires = JsonAccess.Quantity(cookie, "expires");
                 if (expires is > 0 && expires < now) continue;
 
-                cookies.Add(new KeyValuePair<string, string>(name, value));
+                cookies.Add(new StoredCookie(name, value, domain));
             }
 
             return cookies;
         }
+    }
+
+    // without a leading dot a cookie is its own host's alone; with one it also covers that domain's subdomains
+    private static bool SentTo(string host, string domain)
+    {
+        var bare = domain.TrimStart('.');
+        if (string.Equals(host, bare, StringComparison.OrdinalIgnoreCase)) return true;
+
+        return domain.StartsWith('.') && host.EndsWith("." + bare, StringComparison.OrdinalIgnoreCase);
     }
 
     // on a label boundary: "othershop.nl" ends in the same letters as "shop.nl" and is another site

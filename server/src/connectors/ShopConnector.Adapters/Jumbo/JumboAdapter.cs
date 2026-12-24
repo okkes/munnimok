@@ -237,7 +237,7 @@ public sealed class JumboAdapter : IProviderAdapter
     {
         var storageState = await ctx.Browser.StorageStateAsync(ct).ConfigureAwait(false);
 
-        if (CookieJar.Extract(storageState, _options.CookieDomainSuffix, ProviderId).Count == 0)
+        if (CookieJar.Under(storageState, _options.CookieDomainSuffix, ProviderId).Count == 0)
         {
             throw ConnectorException.ProviderChanged("jumbo: login left no jumbo.com cookies behind");
         }

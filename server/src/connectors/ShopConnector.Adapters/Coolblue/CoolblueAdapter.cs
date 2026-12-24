@@ -49,6 +49,9 @@ public sealed class CoolblueAdapter : IProviderAdapter
 
     public ProviderManifest Describe() => Manifest;
 
+    // the order pages a fetch reads all live on this host, so the stored cookies are matched to it as a browser would
+    private string PageHost => new Uri(_options.OrdersPageUrl).Host;
+
     public async Task<LoginResult> LoginAsync(IJobContext ctx, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(ctx);
@@ -160,7 +163,7 @@ public sealed class CoolblueAdapter : IProviderAdapter
 
         // the cookie IS the credential and no refresh is possible during a fetch: a dead session needs a new login job
         // (session_expired)
-        var cookies = CookieJar.Header(ctx.Material?.StorageState, _options.CookieDomainSuffix, ProviderId)
+        var cookies = CookieJar.Header(ctx.Material?.StorageState, PageHost, ProviderId)
                       ?? throw ConnectorException.SessionExpired(
                           $"{ProviderId}: the stored browser session carries no {_options.CookieDomainSuffix} " +
                           "cookies, so no fetch could carry a session");
@@ -437,7 +440,7 @@ public sealed class CoolblueAdapter : IProviderAdapter
         }
 
         // same filter as the fetch, so "the login found a session" and "the fetch can send one" cannot differ
-        if (CookieJar.Header(jar, _options.CookieDomainSuffix, ProviderId) is not null) return jar!;
+        if (CookieJar.Header(jar, PageHost, ProviderId) is not null) return jar!;
 
         throw ConnectorException.ProviderChanged(
             $"{ProviderId}: the browser reached '{_options.SignedInUrlMarker}', which needs a session, and yet holds " +

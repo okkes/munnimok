@@ -119,6 +119,32 @@ public sealed class JumboTransportTests
         Assert.DoesNotContain("should-not-be-sent", cookies, StringComparison.Ordinal);
     }
 
+    // made-up jar: a cookie the sign-in host keeps to itself is one a browser would not send to the API's host either
+    [Fact]
+    public async Task A_cookie_kept_to_another_jumbo_host_is_not_sent()
+    {
+        var handler = new StubHttpHandler((_, _) => Stub.Fixture("jumbo/orders-and-receipts.json"));
+        using var ctx = new FakeJobContext(handler)
+        {
+            Material = new SessionMaterial
+            {
+                StorageState =
+                    """
+                    {"cookies":[
+                      {"name":"site-wide","value":"a","domain":".jumbo.com","expires":-1},
+                      {"name":"api-host","value":"b","domain":"www.jumbo.com","expires":-1},
+                      {"name":"sign-in-host","value":"c","domain":"login.jumbo.com","expires":-1}
+                    ]}
+                    """,
+            },
+        };
+
+        using var document = await new HttpJumboGraphQlClient(Options)
+            .ExecuteAsync(ctx, Operation(), "device-fixture", CancellationToken.None);
+
+        Assert.Equal("site-wide=a; api-host=b", Assert.Single(handler.Requests).Header("Cookie"));
+    }
+
     // a device id that changes every run is a fraud signal; omitted when absent, since the working client sends none
     [Fact]
     public async Task The_device_header_is_carried_when_there_is_one_and_omitted_when_there_is_not()

@@ -1174,7 +1174,7 @@ public sealed class CoolblueAdapterTests
         };
 
     // the cookie list is awkward on purpose: the session cookie has a NEGATIVE expiry and must not be filtered as expired.
-    // a genuinely stale one and another domain's must not travel
+    // a genuinely stale one, another domain's and one the sign-in host keeps to itself must not travel
     private static FakeJobContext Fetching(HttpMessageHandler handler) =>
         new(handler)
         {
@@ -1187,7 +1187,8 @@ public sealed class CoolblueAdapterTests
                     {"cookies":[
                       {"name":"Coolblue-Session","value":"session-fixture","domain":".coolblue.nl","expires":-1},
                       {"name":"stale","value":"x","domain":".coolblue.nl","expires":1},
-                      {"name":"elsewhere","value":"x","domain":".example.test"}
+                      {"name":"elsewhere","value":"x","domain":".example.test"},
+                      {"name":"sign-in-host","value":"x","domain":"accounts.coolblue.nl","expires":-1}
                     ]}
                     """,
             },
