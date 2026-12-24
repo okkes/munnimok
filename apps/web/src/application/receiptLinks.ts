@@ -136,6 +136,19 @@ export const linkAsEntry = (link: LinkedReceipt): ReceiptEntry => ({
 
 export const globalAsEntry = (row: ReceiptRow): ReceiptEntry => ({ kind: 'global', data: shownReceipt(row) });
 
+/** #806: every receipt a payment holds, the oldest receipt first, then by id, so the order never moves */
+export async function txReceiptEntries(store: StorageBackend, spaceId: string, txId: string): Promise<ReceiptEntry[]> {
+  const links = (await store.bySpace('receiptLink', spaceId)).filter((l) => l.deleted === 0 && isLinkedTo(l, txId));
+  const joined = await linkedReceipts(store, links);
+  joined.sort((a, b) => a.date.localeCompare(b.date) || a.receiptId.localeCompare(b.receiptId));
+  return joined.map(linkAsEntry);
+}
+
+export function useTxReceiptEntries(txId: string | undefined): ReceiptEntry[] | undefined {
+  const { store, spaceId } = useData();
+  return useQuery(store, async () => (txId ? txReceiptEntries(store, spaceId, txId) : []), [spaceId, txId]);
+}
+
 export function useTxReceiptEntry(txId: string | undefined): ReceiptEntry | null | undefined {
   const { store, spaceId } = useData();
   return useQuery(

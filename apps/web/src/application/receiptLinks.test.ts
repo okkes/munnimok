@@ -22,6 +22,7 @@ import {
   releaseLink,
   shownReceipt,
   spaceReceipts,
+  txReceiptEntries,
   writeProposedLink,
   writeReceiptLink,
 } from './receiptLinks';
@@ -162,6 +163,22 @@ describe('one receipt, several transactions (user 2026-10-08)', () => {
     await detachReceiptFrom(repo, SPACE, kept!, 'pay-1');
     expect((await backend.get('receiptLink', photo.linkId))?.deleted).toBe(1);
     expect((await backend.get('receipt', photo.receiptId))?.deleted).toBe(1);
+  });
+
+  it('#806: a payment reads every receipt it holds, the oldest receipt first, then by id; another payment’s and a removed link stay out', async () => {
+    const late = await seedReceipt('rcp-c', FEED, '2026-05-29');
+    const early = await seedReceipt('rcp-z', FEED, '2026-05-27');
+    const sameDay = await seedReceipt('rcp-b', FEED, '2026-05-29');
+    const elsewhere = await seedReceipt('rcp-a', FEED, '2026-05-20');
+    const gone = await seedReceipt('rcp-d', FEED, '2026-05-21');
+    for (const receipt of [late, early, sameDay, gone]) await attachReceiptTo(repo, SPACE, receipt, 'pay-1');
+    await attachReceiptTo(repo, SPACE, elsewhere, 'pay-2');
+    await repo.remove('receiptLink', SPACE, receiptLinkId(SPACE, gone.id));
+
+    const entries = await txReceiptEntries(backend, SPACE, 'pay-1');
+    expect(entries.map((entry) => entry.data.id)).toEqual(['rcp-z', 'rcp-b', 'rcp-c']);
+    expect(entries[0]).toMatchObject({ kind: 'link', linkId: receiptLinkId(SPACE, 'rcp-z'), txIds: ['pay-1'] });
+    expect(await txReceiptEntries(backend, SPACE, 'pay-3')).toEqual([]);
   });
 
   it('a re-link after a remove starts clean: the revived tombstone keeps none of its old attachments', async () => {
