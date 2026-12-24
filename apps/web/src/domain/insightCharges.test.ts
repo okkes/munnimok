@@ -3,6 +3,7 @@ import type { RecurringRow, TxView } from '@/db/types';
 import { billChanged, chargeMoment, duplicateCharge, missedCharge, salaryLate } from './insightCharges';
 import type { InsightInputs } from './insightModel';
 import { periodHistory } from './periods';
+import { NO_RATES } from '@/test/rateBooks';
 
 let seq = 0;
 const tx = (partial: Partial<TxView>): TxView =>
@@ -41,6 +42,7 @@ const inputs = (partial: Partial<InsightInputs>, today = '2026-07-12'): InsightI
     periods: periodHistory('month', 1, 7, new Date(y, m - 1, d, 12)),
     today,
     currency: 'EUR',
+    book: NO_RATES,
     ...partial,
   };
 };

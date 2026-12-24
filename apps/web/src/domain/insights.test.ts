@@ -13,6 +13,7 @@ import {
 import type { Insight, InsightInputs } from './insights';
 import { simulateDebtAlone, toPlanDebts } from './debtPlan';
 import type { AccountRow, BudgetRow, RecurringRow, TxView } from '@/db/types';
+import { NO_RATES, datedBook } from '@/test/rateBooks';
 
 const tx = (partial: Partial<TxView>): TxView =>
   ({
@@ -50,6 +51,7 @@ const base = (partial: Partial<InsightInputs>): InsightInputs => ({
   ],
   today: '2026-07-10',
   currency: 'EUR',
+  book: NO_RATES,
   ...partial,
 });
 
@@ -121,6 +123,19 @@ describe('insight detectors', () => {
     expect(hits[0].params.names).toBe('Netflix + Disney+');
     expect(hits[0].params.month).toEqual({ money: 1399 + 999 });
     expect(hits[0].impactCents).toBe((1399 + 999) * 12);
+  });
+
+  it('subscription overlap counts a dollar service converted at the newest rate, and leaves one without a rate out', () => {
+    const subs = [rec({ id: 'r1', name: 'Netflix', catId: 'streaming', amountCents: 10_00 }), rec({ id: 'r2', name: 'Hulu', catId: 'streaming', amountCents: 12_50, currency: 'USD' })];
+    const rated = subscriptionOverlap(base({ recurrings: subs, book: datedBook({ '2026-07-01': { USD: 1.25 } }) }));
+    expect(rated).toHaveLength(1);
+    expect(rated[0].params.names).toBe('Netflix + Hulu');
+    expect(rated[0].params.month).toEqual({ money: 20_00 });
+    // without a rate the dollar service is not counted: one service left is no overlap, and no sum mixes the two
+    expect(subscriptionOverlap(base({ recurrings: subs }))).toHaveLength(0);
+    const three = [...subs, rec({ id: 'r3', name: 'Disney+', catId: 'streaming', amountCents: 9_99 })];
+    const unrated = subscriptionOverlap(base({ recurrings: three }));
+    expect(unrated[0].params).toMatchObject({ n: 2, names: 'Netflix + Disney+', month: { money: 10_00 + 9_99 } });
   });
 
   it('small habit needs 8 hits and €20 in the current period', () => {

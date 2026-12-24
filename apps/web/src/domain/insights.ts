@@ -7,6 +7,7 @@ import type { Insight, InsightInputs, InsightKind, InsightSeverity } from './ins
 import { PERIODS_PER_YEAR, inCurrency, mainOf, spentCents } from './insightModel';
 import { categoryDrift, expensiveWeekday, noSpendDays, spendingPace } from './insightSpending';
 import { minorOfMajor, roundToMajor } from './currency';
+import { convert } from './fx';
 import { cycleMonths, recurringCurrency } from './recurring';
 import { NO_RATE_BOOK } from './spaceLens';
 import { detectPriceChange } from './recurringPrice';
@@ -52,20 +53,30 @@ export function priceCreep(inputs: InsightInputs): Insight[] {
   return out;
 }
 
+/** a cost a month in the space's currency at the newest rate; null without a rate */
+function monthlyInSpace(rec: RecurringRow, inputs: InsightInputs): number | null {
+  const out = convert({ cents: Math.round(rec.amountCents / cycleMonths(rec)), currency: recurringCurrency(rec, inputs.currency) }, inputs.currency, 'latest', inputs.book);
+  return out.kind === 'noRate' ? null : out.cents;
+}
+
 export function subscriptionOverlap(inputs: InsightInputs): Insight[] {
-  const groups = new Map<string, RecurringRow[]>();
+  const groups = new Map<string, { rec: RecurringRow; monthly: number }[]>();
   for (const rec of inputs.recurrings) {
     if (rec.deleted !== 0 || rec.active !== 1 || rec.kind !== 'subscription' || isFundingRec(rec, inputs.catalog)) continue;
     // the category as filed: a main holds services that do different jobs (internet and energy are both Housing)
     if (!rec.catId || mainOf(rec.catId, inputs.catalog) === 'general') continue;
+    // a service without a rate is not counted: no sum here mixes two currencies
+    const monthly = monthlyInSpace(rec, inputs);
+    if (monthly === null) continue;
     const list = groups.get(rec.catId) ?? [];
-    list.push(rec);
+    list.push({ rec, monthly });
     groups.set(rec.catId, list);
   }
   const out: Insight[] = [];
-  for (const [catId, group] of groups) {
-    if (group.length < 2) continue;
-    const monthly = group.reduce((sum, rec) => sum + Math.round(rec.amountCents / cycleMonths(rec)), 0);
+  for (const [catId, counted] of groups) {
+    if (counted.length < 2) continue;
+    const group = counted.map((entry) => entry.rec);
+    const monthly = counted.reduce((sum, entry) => sum + entry.monthly, 0);
     out.push({
       id: `overlap:${catId}:${group.length}`,
       kind: 'overlap',
