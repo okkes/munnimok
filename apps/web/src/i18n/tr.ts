@@ -2886,6 +2886,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'receiptcats.leftOf': '{amount} kaldı',
   'receiptcats.settledNote': 'Bu işlemin {settled} tutarı sana geri ödendi — kategorilemen gereken {net}; bu yüzden her satır senin payını gösterir.',
   'receiptcats.fitCertain': 'Fiş, işlemden {amount} fazla tutuyor. Tutarı tam olarak yalnızca bu satırlar veriyor; diğerleri dışarıda bırakıldı.',
+  'receiptcats.fitCertainPieces': 'Fiş, işlemden {amount} fazla tutuyor. Tutarı tam olarak yalnızca bu satır ve adet seçimi veriyor; kalanı dışarıda bırakıldı.',
   'receiptcats.fitUnclear': 'Fiş, işlemden {amount} fazla tutuyor ve munni hangi satırların ödendiğini bilemiyor. Bu ödemede olmayan satırları çıkarana kadar her satır kendi payı kadar sayılır.',
   'receiptcats.fitShares': 'İçerde kalan satırlar işlemden {amount} fazla tutuyor; bu yüzden her satır kendi payı kadar sayılır.',
   'receiptcats.takeOut': 'Bu ödemede değil',

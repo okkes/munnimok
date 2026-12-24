@@ -199,6 +199,24 @@ describe('categorise by receipt', () => {
     ]);
   });
 
+  it('#808: a line counted for fewer of its pieces is no line left out, and the note says lines and pieces', async () => {
+    // three sodas at €4 and a bread at €5 on the receipt, €13 paid: two sodas and the bread, and no other choice
+    open({
+      items: [
+        { name: 'Soda', qty: 3, unitCents: 400, totalCents: 1200 },
+        { name: 'Bread', totalCents: 500 },
+      ],
+      netCents: 1300,
+    });
+    await screen.findByTestId('receiptcats-sheet');
+    expect(screen.getByTestId('receiptcats-fit').getAttribute('data-note')).toBe('certain');
+    expect(screen.getByTestId('receiptcats-line-0').getAttribute('data-lowered')).toBe('true');
+    for (const index of [0, 1]) expect(screen.getByTestId(`receiptcats-line-${index}`).getAttribute('data-scratched')).toBeNull();
+    expect(text('receiptcats-fit')).toBe(
+      'The receipt adds up to €4.00 more than the transaction. Only this choice of lines and pieces adds up to it exactly, so the rest is left out.',
+    );
+  });
+
   it('#808: when munni cannot tell which lines were paid, nothing is struck and every line counts for its share', async () => {
     // €50.00 is the eggs and one ice cream after the discount, or the other ice cream and the gift card
     open({ netCents: 5000 });

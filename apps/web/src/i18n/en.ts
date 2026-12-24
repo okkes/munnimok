@@ -2884,6 +2884,7 @@ export const en = {
   'receiptcats.leftOf': '{amount} left',
   'receiptcats.settledNote': '{settled} of this transaction was paid back to you — {net} is yours to categorise, so every line shows your share of it.',
   'receiptcats.fitCertain': 'The receipt adds up to {amount} more than the transaction. Only these lines add up to it exactly, so the others are left out.',
+  'receiptcats.fitCertainPieces': 'The receipt adds up to {amount} more than the transaction. Only this choice of lines and pieces adds up to it exactly, so the rest is left out.',
   'receiptcats.fitUnclear': 'The receipt adds up to {amount} more than the transaction, and munni cannot tell which lines it paid for. Every line counts for its share until you take out the lines that were not in this payment.',
   'receiptcats.fitShares': 'The lines left in add up to {amount} more than the transaction, so each counts for its share.',
   'receiptcats.takeOut': 'Not in this payment',

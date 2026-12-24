@@ -2886,6 +2886,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'receiptcats.leftOf': 'Nog {amount} over',
   'receiptcats.settledNote': '{settled} van deze transactie is aan je terugbetaald — {net} is van jou om te categoriseren, dus elke regel toont jouw deel.',
   'receiptcats.fitCertain': 'Het bonnetje komt {amount} hoger uit dan de transactie. Alleen deze regels komen er precies op uit, dus de andere vallen weg.',
+  'receiptcats.fitCertainPieces': 'Het bonnetje komt {amount} hoger uit dan de transactie. Alleen deze keuze van regels en stuks komt er precies op uit, dus de rest valt weg.',
   'receiptcats.fitUnclear': 'Het bonnetje komt {amount} hoger uit dan de transactie, en munni kan niet zien voor welke regels betaald is. Elke regel telt mee voor zijn deel tot je de regels die niet in deze betaling zaten eruit haalt.',
   'receiptcats.fitShares': 'De regels die erin staan komen {amount} hoger uit dan de transactie, dus elke regel telt mee voor zijn deel.',
   'receiptcats.takeOut': 'Niet in deze betaling',

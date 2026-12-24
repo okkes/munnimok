@@ -180,6 +180,12 @@ const FIT_TEXT: Partial<Record<FitNote, 'receiptcats.fitCertain' | 'receiptcats.
   chosen: 'receiptcats.fitShares',
 };
 
+/** in the certain answer a lowered line counts for fewer of its pieces: no line is left out for it */
+function fitTextOf(note: FitNote, pieces: boolean) {
+  if (note === 'certain' && pieces) return 'receiptcats.fitCertainPieces' as const;
+  return FIT_TEXT[note];
+}
+
 function sheetLines(
   items: readonly ReceiptItem[] | undefined,
   lineCats: Readonly<Record<string, LineCat>> | undefined,
@@ -225,12 +231,13 @@ function CatsSummary({
   settledCents,
   overCents,
   note,
+  pieces,
   restCatId,
   fmt,
-}: Readonly<{ netCents: number; leftCents: number; settledCents: number; overCents: number; note: FitNote; restCatId?: string; fmt: (cents: number) => string }>) {
+}: Readonly<{ netCents: number; leftCents: number; settledCents: number; overCents: number; note: FitNote; pieces: boolean; restCatId?: string; fmt: (cents: number) => string }>) {
   const { t } = useLang();
   const done = leftCents <= 0;
-  const fitText = overCents > 0 ? FIT_TEXT[note] : undefined;
+  const fitText = overCents > 0 ? fitTextOf(note, pieces) : undefined;
   return (
     <section className="rounded-card border border-line bg-surface px-4 py-3" data-testid="receiptcats-summary">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
@@ -752,6 +759,7 @@ export function ReceiptCatsSheet({
             settledCents={settledCents}
             overCents={fit.overCents}
             note={fit.note}
+            pieces={fit.lines.some((line) => line.lowered)}
             restCatId={picks.length > 0 ? leftoverCat(picks, catalog) : undefined}
             fmt={fmt}
           />
