@@ -9,7 +9,7 @@ import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import type { SpaceTx } from '@/db/joined';
 import { debtsMissingRate } from './debts';
 import { merchantKey } from '@/domain/merchantKey';
-import { addDays, canBeRecurringCost, cycleKeyOf, nextDueDate, recurringAmountMatches } from '@/domain/recurring';
+import { addDays, canBeRecurringCost, cycleKeyOf, nextDueDate, recurringAmountMatches, recurringCurrency } from '@/domain/recurring';
 import { recurringDismissId } from '@/domain/feedIds';
 import { logActivity, logRowActivity } from './activity';
 import { txTitle } from '@/lib/text';
@@ -201,7 +201,8 @@ const adoptionPatch = (rec: RecurringRow, tx: SpaceTx): { catId?: string; linked
   ...(rec.linkedAccountId && tx.linkedAccountId !== rec.linkedAccountId ? { linkedAccountId: rec.linkedAccountId } : {}),
 });
 
-/** same normalized merchant, amount within 25% of the estimate, at most one transaction per billing cycle; idempotent */
+/** same normalized merchant, amount within 25% of the estimate in the cost's own currency, at most one transaction per
+ *  billing cycle; idempotent */
 export async function reconcileRecurringLinks(store: StorageBackend, repo: Repo, spaceId: string): Promise<number> {
   if (!repo.canWrite(spaceId)) return 0; // #505: the linker of a space this identity only reads runs on its writers' devices
   const recs = (await store.bySpace('recurring', spaceId)).filter(
@@ -210,6 +211,7 @@ export async function reconcileRecurringLinks(store: StorageBackend, repo: Repo,
   if (recs.length === 0) return 0;
 
   const txs = await visibleTransactions(store, spaceId);
+  const spaceCurrency = (await store.get('space', spaceId))?.currency ?? 'EUR';
   // #346: one merchant may carry SEVERAL recurrings (amount tiers) —
   // the amount match below picks the right one
   const byKey = new Map<string, RecurringRow[]>();
@@ -227,7 +229,9 @@ export async function reconcileRecurringLinks(store: StorageBackend, repo: Repo,
     // #126 r7: a split container never takes a row-level recurring link —
     // its parts carry their own (linked by hand from the part surfaces)
     if ((tx.splits ?? []).filter((s) => s.catId !== 'reimbursed').length > 1) continue;
-    const rec = (byKey.get(merchantKey(tx.merchant)) ?? []).find((r) => recurringAmountMatches(r, tx.amountCents, tx.currency));
+    const rec = (byKey.get(merchantKey(tx.merchant)) ?? []).find((r) =>
+      recurringAmountMatches({ amountCents: r.amountCents, currency: recurringCurrency(r, spaceCurrency) }, tx, null),
+    );
     if (!rec) continue;
     const cycle = cycleKeyOf(rec, tx.date);
     const cycles = linkedCycles.get(rec.id) ?? new Set();

@@ -10,6 +10,7 @@ import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransactions } from '@/application/transactions';
 import { localToday, useDismissedKeys, useRecurringOps, useRecurrings } from '@/application/recurring';
 import { computeRange, summarize } from '@/domain/recurring';
+import { useRateBook } from '@/application/fxBook';
 import type { RecurringComputed } from '@/domain/recurring';
 import { detectPriceChange, luxuryYearlyCents, priceUpdateWaits, yearlyCents } from '@/domain/recurringPrice';
 import { detectRecurring } from '@/domain/detectRecurring';
@@ -84,11 +85,13 @@ export function RecurringScreen() {
   else if (view === 'nextyear') range = { start: `${thisYear + 1}-01-01`, end: `${thisYear + 1}-12-31` };
 
   const linkedByRec = useMemo(() => linkedPayments(txs ?? []), [txs]);
+  const book = useRateBook();
 
   // #189: occurrences before the space's start date are unknowable: their payments predate what the space shows
   const computed = useMemo(
-    () => computeRange(recs ?? [], linkedByRec, range.start, range.end, today, space?.historyStartDate),
-    [recs, linkedByRec, range.start, range.end, today, space?.historyStartDate],
+    () =>
+      computeRange(recs ?? [], linkedByRec, { from: range.start, to: range.end, today, floor: space?.historyStartDate }, { currency, book }),
+    [recs, linkedByRec, range.start, range.end, today, space?.historyStartDate, currency, book],
   );
   const summary = summarize(computed.filter((c) => c.rec.active === 1));
 

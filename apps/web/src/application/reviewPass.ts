@@ -10,7 +10,7 @@ import { normalizeIban, receiptLinkId } from '@/domain/feedIds';
 import { merchantKey } from '@/domain/merchantKey';
 import { isPaypalAccount, isPaypalFunding } from '@/domain/paypal';
 import { predictTx } from '@/domain/predictCategory';
-import { canBeRecurringCost, recurringAmountMatches } from '@/domain/recurring';
+import { canBeRecurringCost, recurringAmountMatches, recurringCurrency } from '@/domain/recurring';
 import { storyBasis, suggestDraft } from '@/domain/reviewSuggest';
 import { receiptFiling } from '@/domain/receiptCats';
 import { compareFits, expensesByCost, foreignReceiptDays, rateDaysOf, receiptFit } from '@/domain/storeReceipts';
@@ -119,6 +119,7 @@ async function prepareSpace(store: StorageBackend, spaceId: string, views: Space
   const cats = buildCatalog(visible.rows, visible.sharedScope, visible.hiddenMains, (doc?.value as CatalogDoc | undefined) ?? CATALOG_BASELINE);
   const typeOf = new Map(accounts.map((a) => [a.id, a.type]));
   const liveRecurrings = recurrings.filter((r) => r.deleted === 0 && r.active === 1 && !!r.merchantKey);
+  const spaceCurrency = spaces.find((s) => s.id === spaceId)?.currency ?? 'EUR';
   const liveEvents = new Set(events.filter((e) => e.deleted === 0 && e.archived !== 1).map((e) => e.id));
   const tied = await tiedReceipts(store, links, queue.map((tx) => tx.id));
   const foreign = await foreignMoney(store, receipts, queue, all, queue.flatMap((tx) => rateDaysOf(tied.get(tx.id)?.receipt, tx.currency)), rates);
@@ -127,7 +128,7 @@ async function prepareSpace(store: StorageBackend, spaceId: string, views: Space
   }
 
   const known = (catId: string) => catId !== UNCATEGORIZED_ID && cats.byId(catId).id === catId;
-  const ctx: RowContext = { memory, titles: buildTitleMemory(all), cats, known, accounts, allAccounts, typeOf, liveRecurrings, liveEvents, tied, rederive, foreign };
+  const ctx: RowContext = { memory, titles: buildTitleMemory(all), cats, known, accounts, allAccounts, typeOf, liveRecurrings, spaceCurrency, liveEvents, tied, rederive, foreign };
   return {
     byTx: Object.fromEntries(queue.map((tx) => [tx.id, suggestRow(tx, ctx)])),
     receipts: Object.fromEntries(queue.map((tx) => [tx.id, receiptStamp(tied.get(tx.id))])),
@@ -202,6 +203,8 @@ interface RowContext {
   allAccounts: readonly AccountRow[];
   typeOf: ReadonlyMap<string, AccountType>;
   liveRecurrings: readonly RecurringRow[];
+  /** the currency a recurring cost that names none is in */
+  spaceCurrency: string;
   liveEvents: ReadonlySet<string>;
   tied: ReadonlyMap<string, TiedReceipt>;
   rederive: (row: SpaceTx) => SpaceTx;
@@ -265,7 +268,10 @@ function suggestRow(row: SpaceTx, ctx: RowContext): ReviewSuggestion {
   const debtPayment = counterType === 'loan' || counterType === 'mortgage' || specialCatType(composed.catId) === 'debtPayment';
   const recurring = debtPayment
     ? undefined // a debt payment is no recurring cost (user 2026-07-29)
-    : ctx.liveRecurrings.find((r) => r.merchantKey === key && recurringAmountMatches(r, tx.amountCents, tx.currency));
+    : ctx.liveRecurrings.find(
+        // no rate book: the card's guess may be filled in by itself, so it names only a cost in the payment's own currency
+        (r) => r.merchantKey === key && recurringAmountMatches({ amountCents: r.amountCents, currency: recurringCurrency(r, ctx.spaceCurrency) }, tx, null),
+      );
   // the recurring cost owns its category (user rule 2026-07-28) — the card opens filed by it
   const draft = withRecurringCategory(composed, recurring, ctx.cats);
   const tied = ctx.tied.get(tx.id);

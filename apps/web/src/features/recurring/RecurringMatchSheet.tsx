@@ -14,20 +14,25 @@ import { logActivity } from '@/application/activity';
 import { txTitle } from '@/lib/text';
 import { REIMBURSED_ID } from '@/domain/categories';
 import { merchantKey } from '@/domain/merchantKey';
-import { cycleKeyOf, recurringAmountMatches } from '@/domain/recurring';
+import { cycleKeyOf, recurringAmountMatches, recurringCurrency } from '@/domain/recurring';
+import { useRateBook } from '@/application/fxBook';
 import { Button } from '@/ui/Button';
 import { Sheet } from '@/ui/Sheet';
 import { TxRow } from '@/ui/TxRow';
 import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 
 // #257: accepting a detected cost lists its candidate payments (the reconciler's rules) with the reconciler's picks
-// pre-checked; the user prunes before anything is written
+// pre-checked; the user prunes before anything is written. A payment in another currency than the cost's is listed when
+// its amount fits at its own day's rate, but never pre-checked: the reconciler links none, so only the person does
 export function RecurringMatchSheet({ recId, onClose }: Readonly<{ recId: string | null; onClose: () => void }>) {
   const { t } = useLang();
   const { store, repo, spaceId } = useData();
   const txs = useSpaceTransactions();
   const accounts = useSpaceAccounts();
   const rec = useQuery(store, async () => (recId ? store.get('recurring', recId) : undefined), [recId]);
+  const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
+  const book = useRateBook();
+  const costCurrency = rec ? recurringCurrency(rec, space?.currency ?? 'EUR') : null;
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const linkFailure = useWriteFailure('recurring-match');
@@ -36,18 +41,19 @@ export function RecurringMatchSheet({ recId, onClose }: Readonly<{ recId: string
   const counterAcct = accounts?.find((a) => a.id === rec?.linkedAccountId);
 
   const candidates = useMemo<SpaceTx[]>(() => {
-    if (!rec?.merchantKey || !txs) return [];
+    if (!rec?.merchantKey || !txs || !costCurrency) return [];
+    const cost = { amountCents: rec.amountCents, currency: costCurrency };
     const rows = txs.filter((tx) => {
       // #264: funding rows join the candidates (monthly pot top-ups)
       if (tx.deleted !== 0 || tx.amountCents >= 0 || (tx.txType !== 'expense' && tx.txType !== 'funding')) return false;
       if (tx.recurringId && tx.recurringId !== rec.id) return false;
       // container rule mirrors the reconciler: parts link from their own pages
       if ((tx.splits ?? []).filter((s) => s.catId !== REIMBURSED_ID).length > 1) return false;
-      return merchantKey(tx.merchant) === rec.merchantKey && recurringAmountMatches(rec, tx.amountCents, tx.currency);
+      return merchantKey(tx.merchant) === rec.merchantKey && recurringAmountMatches(cost, tx, book);
     });
     rows.sort((a, b) => b.date.localeCompare(a.date));
     return rows;
-  }, [rec, txs]);
+  }, [rec, txs, costCurrency, book]);
 
   // the reconciler's picks (one charge per cycle) are pre-checked ONCE per recurring: re-emissions must not clobber pruning
   const seededFor = useRef<string | null>(null);
@@ -61,13 +67,14 @@ export function RecurringMatchSheet({ recId, onClose }: Readonly<{ recId: string
     const cycles = new Set<string>();
     const auto = new Set<string>();
     for (const tx of [...candidates].sort((a, b) => a.date.localeCompare(b.date))) {
+      if (tx.currency !== costCurrency) continue;
       const cycle = cycleKeyOf(rec, tx.date);
       if (cycles.has(cycle)) continue;
       cycles.add(cycle);
       auto.add(tx.id);
     }
     setPicked(auto);
-  }, [recId, rec, candidates]);
+  }, [recId, rec, candidates, costCurrency]);
 
   const toggle = (id: string) =>
     setPicked((prev) => {

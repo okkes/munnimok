@@ -13,6 +13,8 @@ import { currencyPatch, formFromRec, formFromSuggestion, formFromTx, notifyLabel
 import type { RecurringRow } from '@/db/types';
 import type { RecurringSuggestion } from '@/domain/detectRecurring';
 import { recurringPaymentStats } from './RecurringDetailScreen';
+import { NO_RATE_BOOK } from '@/domain/spaceLens';
+import type { RateBook } from '@/domain/fx';
 import { interpolate, type TFunc } from '@/i18n';
 import { en } from '@/i18n/en';
 import { nl } from '@/i18n/nl';
@@ -232,7 +234,7 @@ describe('RecurringScreen (demo identity)', () => {
 
   it('the detail figures count only the part of a split payment that belongs to the cost', () => {
     const row = (id: string, date: string, amountCents: number, extra: object = {}) => ({
-      id, date, amountCents, catId: 'x', txType: 'expense' as const, eventId: undefined, linkedAccountId: undefined, transferPeerId: undefined, cats: undefined, splits: undefined, recurringId: undefined as string | undefined, ...extra,
+      id, date, amountCents, currency: 'EUR', catId: 'x', txType: 'expense' as const, eventId: undefined, linkedAccountId: undefined, transferPeerId: undefined, cats: undefined, splits: undefined, recurringId: undefined as string | undefined, ...extra,
     });
     const stats = recurringPaymentStats(
       [
@@ -242,9 +244,43 @@ describe('RecurringScreen (demo identity)', () => {
       ],
       'rec_a',
       '2026',
+      { currency: 'EUR', book: NO_RATE_BOOK },
     );
-    expect(stats).toEqual({ yearCents: 3000, count: 3, avgCents: 2000 });
+    expect(stats).toEqual({ yearCents: 3000, count: 3, avgCents: 2000, estimated: false, notCounted: 0 });
   });
+
+  it('the detail figures of a dollar cost are in dollars: a euro payment counts converted at its date, or not at all without a rate', () => {
+    const row = (id: string, date: string, amountCents: number, currency: string) => ({
+      id, date, amountCents, currency, catId: 'x', txType: 'expense' as const, eventId: undefined, linkedAccountId: undefined, transferPeerId: undefined, cats: undefined, splits: undefined, recurringId: 'rec_usd',
+    });
+    const payments = [row('a', '2026-03-09', -999, 'USD'), row('b', '2026-04-09', -800, 'EUR')];
+    const dollarsPerEuro: RateBook = { between: (from, to, on) => (from === 'EUR' && to === 'USD' ? { rate: 1.25, on, source: 'ECB' } : null) };
+    expect(recurringPaymentStats(payments, 'rec_usd', '2026', { currency: 'USD', book: dollarsPerEuro })).toEqual({
+      yearCents: 1999, count: 2, avgCents: 1000, estimated: true, notCounted: 0,
+    });
+    expect(recurringPaymentStats(payments, 'rec_usd', '2026', { currency: 'USD', book: NO_RATE_BOOK })).toEqual({
+      yearCents: 999, count: 2, avgCents: 999, estimated: false, notCounted: 1,
+    });
+  });
+
+  it('a dollar cost’s page shows it in dollars, and a payment it has no rate for is named as not counted', async () => {
+    holdFillPass();
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-usd-detail'), { trackOutbox: false });
+    await repo.upsert('recurring', DEMO_SPACE_ID, 'rec_usd', { name: 'Streambox', kind: 'subscription', amountCents: 999, currency: 'USD', every: 'month', dueDay: 9, active: 1 });
+    const year = String(new Date().getFullYear());
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'sbx_usd', { accountId: 'demo_main', date: `${year}-01-09`, amountCents: -999, currency: 'USD', merchant: 'STREAMBOX', recurringId: 'rec_usd', needsReview: 0 });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'sbx_eur', { accountId: 'demo_main', date: `${year}-01-10`, amountCents: -800, currency: 'EUR', merchant: 'STREAMBOX', recurringId: 'rec_usd', needsReview: 0 });
+    cleanup();
+    renderApp('/recurring/rec_usd');
+    await waitFor(() => expect(screen.getByTestId('recdetail-not-counted').textContent).toBe('1 amount without an exchange rate is not counted'));
+    expect(screen.getByTestId('recdetail-amount').textContent).toBe('$9.99');
+    expect(screen.getByTestId('recdetail-stats').textContent).toContain('$9.99');
+    expect(screen.getByTestId('recdetail-stats').textContent).not.toContain('€');
+    db.close();
+  }, 20_000);
 
   it('an amount of nothing is refused with the reason, where Save used to do nothing', async () => {
     renderApp('/recurring');
@@ -1262,6 +1298,34 @@ describe('reconcileRecurringLinks', () => {
     expect((await db.transactions.get('g3'))?.recurringId).toBe('rec1');
     expect((await db.transactions.get('g4'))?.recurringId).toBeUndefined();
     expect(await reconcileRecurringLinks(new DexieBackend(db), repo, 's1')).toBe(0);
+    db.close();
+  });
+
+  it('a dollar cost in a euro space takes its dollar payments, never a euro payment of the same figure', async () => {
+    const db = new MunniDB(`munni_test_rec_${Math.random().toString(36).slice(2)}`);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('space', 's1', 's1', { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await repo.upsert('recurring', 's1', 'rec_usd', {
+      name: 'Streambox',
+      kind: 'subscription',
+      amountCents: 999,
+      currency: 'USD',
+      every: 'month',
+      dueDay: 9,
+      active: 1,
+      merchantKey: 'streambox',
+    });
+    const rows: [string, string, number, string][] = [
+      ['u1', '2026-06-09', -999, 'USD'],
+      ['e1', '2026-07-09', -999, 'EUR'],
+    ];
+    for (const [id, date, amountCents, currency] of rows) {
+      await repo.upsert('transaction', 's1', id, { accountId: currency === 'USD' ? 'usd' : 'eur', date, amountCents, currency, merchant: 'STREAMBOX', needsReview: 0 });
+    }
+
+    expect(await reconcileRecurringLinks(new DexieBackend(db), repo, 's1')).toBe(1);
+    expect((await db.transactions.get('u1'))?.recurringId).toBe('rec_usd');
+    expect((await db.transactions.get('e1'))?.recurringId).toBeUndefined();
     db.close();
   });
 });

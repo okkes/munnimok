@@ -1,5 +1,9 @@
 import type { RecurringKind, RecurringRow } from '@/db/types';
 import { minorOfMajor } from '@/domain/currency';
+import { convert } from '@/domain/fx';
+import type { RateBook } from '@/domain/fx';
+import { NO_RATE_BOOK, tallyRows } from '@/domain/spaceLens';
+import type { SpaceLens } from '@/domain/spaceLens';
 
 // all date arithmetic is calendar-based (year/month/day), never millisecond diffs: DST burned us once
 
@@ -152,10 +156,28 @@ export const recurringCurrency = (rec: Pick<RecurringRow, 'currency'>, spaceCurr
 /** #649: a recurring COST is money going out — money coming in is never one, however alike the party and the amount */
 export const canBeRecurringCost = (txAmountCents: number): boolean => txAmountCents < 0;
 
-/** an actual payment within 25% (or one major unit of `currency`, the one the two amounts are weighed in, for small ones) of the estimate */
-export const recurringAmountMatches = (rec: Pick<RecurringRow, 'amountCents'>, txAmountCents: number, currency: string): boolean =>
-  canBeRecurringCost(txAmountCents) &&
-  Math.abs(Math.abs(txAmountCents) - rec.amountCents) <= Math.max(minorOfMajor(1, currency), rec.amountCents * 0.25);
+/** a cost's estimate in its own currency (`recurringCurrency`) */
+export interface CostAmount {
+  amountCents: number;
+  currency: string;
+}
+
+/** a payment in its own currency, on its own day */
+export interface PaymentAmount {
+  amountCents: number;
+  currency: string;
+  date: string;
+}
+
+/** an actual payment within 25% (or one major unit of the cost's currency, for small ones) of the estimate, weighed in the
+ *  cost's currency. A payment in another currency is weighed converted at its own date, and only with a `book`: what
+ *  links by itself passes none, so an estimate never links a payment without the person */
+export function recurringAmountMatches(cost: CostAmount, tx: PaymentAmount, book: RateBook | null): boolean {
+  if (!canBeRecurringCost(tx.amountCents)) return false;
+  const paid = convert({ cents: Math.abs(tx.amountCents), currency: tx.currency }, cost.currency, tx.date, book ?? NO_RATE_BOOK);
+  if (paid.kind === 'noRate') return false;
+  return Math.abs(paid.cents - cost.amountCents) <= Math.max(minorOfMajor(1, cost.currency), cost.amountCents * 0.25);
+}
 
 export const isDueWithin = (
   rec: Pick<RecurringRow, 'active'> & CadenceFields,
@@ -172,40 +194,61 @@ export function effectiveAmountCents(rec: Pick<RecurringRow, 'amountCents'>): nu
 }
 
 export interface LinkedTx {
+  id: string;
   date: string;
   amountCents: number;
+  currency: string;
 }
 
 export interface RecurringComputed {
   rec: RecurringRow;
+  /** the currency every figure of this cost is in: its own */
+  currency: string;
   expectedCents: number;
+  /** what its payments came to, each in the cost's currency at its own date */
   paidCents: number;
+  /** a converted payment is part of `paidCents` */
+  paidEstimated: boolean;
+  /** ids of the payments left out of `paidCents` for want of a rate */
+  paidMissing: string[];
   occurrences: number;
   paid: boolean;
   nextDue: string | null;
   effectiveCents: number;
 }
 
-/** #189: `floor` is the space's start date; an earlier occurrence is unknowable: neither expected nor "not paid yet" */
+/** the days a range reads; #189: `floor` is the space's start date, an earlier occurrence is unknowable: neither expected
+ *  nor "not paid yet" */
+export interface RangeWindow {
+  from: string;
+  to: string;
+  today: string;
+  floor?: string;
+}
+
+/** `space` is the space's currency, which a cost that names none is in, and the rates a payment in another currency is
+ *  converted by */
 export function computeRange(
   recs: readonly RecurringRow[],
   linkedByRec: ReadonlyMap<string, readonly LinkedTx[]>,
-  from: string,
-  to: string,
-  today: string,
-  floor?: string,
+  { from, to, today, floor }: RangeWindow,
+  space: SpaceLens,
 ): RecurringComputed[] {
   return recs.map((rec) => {
+    const currency = recurringCurrency(rec, space.currency);
     const linked = [...(linkedByRec.get(rec.id) ?? [])].sort((a, b) => a.date.localeCompare(b.date));
     const effectiveCents = effectiveAmountCents(rec);
     const occurrences =
       rec.active === 1 ? occurrencesBetween(rec, from, to).filter((d) => !floor || d >= floor).length : 0;
     const inRange = linked.filter((t) => t.date >= from && t.date <= to);
-    const paidCents = inRange.reduce((s, t) => s + Math.abs(t.amountCents), 0);
+    const paid = tallyRows(inRange, { currency, book: space.book }, (t) => Math.abs(t.amountCents));
     return {
       rec,
+      currency,
       expectedCents: occurrences * effectiveCents,
-      paidCents,
+      paidCents: paid.cents,
+      paidEstimated: paid.estimated,
+      paidMissing: paid.missing,
       occurrences,
       paid: inRange.length > 0,
       nextDue: nextDueDate(rec, today),
@@ -224,9 +267,8 @@ export interface RecurringSummary {
 export function monthlyRecurringSeries(
   recs: readonly RecurringRow[],
   linkedByRec: ReadonlyMap<string, readonly LinkedTx[]>,
-  year: number,
-  today: string,
-  floor?: string,
+  { year, today, floor }: { year: number; today: string; floor?: string },
+  space: SpaceLens,
 ): { expected: number[]; paid: number[] } {
   const active = recs.filter((r) => r.active === 1);
   const expected: number[] = [];
@@ -234,7 +276,7 @@ export function monthlyRecurringSeries(
   for (let m = 1; m <= 12; m += 1) {
     const mm = String(m).padStart(2, '0');
     const lastDay = new Date(year, m, 0).getDate();
-    const rows = computeRange(active, linkedByRec, `${year}-${mm}-01`, `${year}-${mm}-${String(lastDay).padStart(2, '0')}`, today, floor);
+    const rows = computeRange(active, linkedByRec, { from: `${year}-${mm}-01`, to: `${year}-${mm}-${String(lastDay).padStart(2, '0')}`, today, floor }, space);
     expected.push(rows.reduce((s, c) => s + c.expectedCents, 0));
     paid.push(rows.reduce((s, c) => s + c.paidCents, 0));
   }

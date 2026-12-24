@@ -18,6 +18,19 @@ import {
 } from './recurring';
 import { detectRecurring } from './detectRecurring';
 import type { RecurringRow } from '@/db/types';
+import type { RateBook } from './fx';
+import { NO_RATE_BOOK } from './spaceLens';
+
+/** dollars per euro, on any day asked */
+const usdBook = (usdPerEur: number): RateBook => ({
+  between: (from, to, on) => {
+    if (from === 'USD' && to === 'EUR') return { rate: 1 / usdPerEur, on, source: 'ECB' };
+    if (from === 'EUR' && to === 'USD') return { rate: usdPerEur, on, source: 'ECB' };
+    return null;
+  },
+});
+const EURO_SPACE = { currency: 'EUR', book: NO_RATE_BOOK };
+const pay = (date: string, amountCents: number, currency = 'EUR', id = date) => ({ id, date, amountCents, currency });
 
 const rec = (over: Partial<RecurringRow>): RecurringRow =>
   ({
@@ -159,21 +172,40 @@ describe('every-N and weekly cadences', () => {
 
 describe('recurring amounts and summaries', () => {
   it('#649: a payment near the estimate matches; the same amount coming in never does', () => {
-    const rec = { amountCents: 6_973 };
-    expect(recurringAmountMatches(rec, -6_973, 'EUR')).toBe(true);
-    expect(recurringAmountMatches(rec, -8_000, 'EUR')).toBe(true);
-    expect(recurringAmountMatches(rec, -9_000, 'EUR')).toBe(false);
-    expect(recurringAmountMatches(rec, 6_973, 'EUR')).toBe(false);
+    const rec = { amountCents: 6_973, currency: 'EUR' };
+    expect(recurringAmountMatches(rec, pay('2026-07-01', -6_973), null)).toBe(true);
+    expect(recurringAmountMatches(rec, pay('2026-07-01', -8_000), null)).toBe(true);
+    expect(recurringAmountMatches(rec, pay('2026-07-01', -9_000), null)).toBe(false);
+    expect(recurringAmountMatches(rec, pay('2026-07-01', 6_973), null)).toBe(false);
     expect(canBeRecurringCost(0)).toBe(false);
   });
 
   it('a small cost may lie one major unit off whatever its currency: one euro, one yen, one dinar', () => {
-    expect(recurringAmountMatches({ amountCents: 200 }, -300, 'EUR')).toBe(true);
-    expect(recurringAmountMatches({ amountCents: 100 }, -125, 'JPY')).toBe(true);
-    expect(recurringAmountMatches({ amountCents: 100 }, -150, 'JPY')).toBe(false);
-    expect(recurringAmountMatches({ amountCents: 2 }, -3, 'JPY')).toBe(true);
-    expect(recurringAmountMatches({ amountCents: 2_000 }, -3_000, 'KWD')).toBe(true);
-    expect(recurringAmountMatches({ amountCents: 2_000 }, -3_001, 'KWD')).toBe(false);
+    const match = (cents: number, paid: number, currency: string) =>
+      recurringAmountMatches({ amountCents: cents, currency }, pay('2026-07-01', paid, currency), null);
+    expect(match(200, -300, 'EUR')).toBe(true);
+    expect(match(100, -125, 'JPY')).toBe(true);
+    expect(match(100, -150, 'JPY')).toBe(false);
+    expect(match(2, -3, 'JPY')).toBe(true);
+    expect(match(2_000, -3_000, 'KWD')).toBe(true);
+    expect(match(2_000, -3_001, 'KWD')).toBe(false);
+  });
+
+  it('a dollar cost is matched by dollar payments in dollars, and never by a euro payment of the same figure on its own', () => {
+    const cost = { amountCents: 999, currency: 'USD' };
+    expect(recurringAmountMatches(cost, pay('2026-07-09', -999, 'USD'), null)).toBe(true);
+    expect(recurringAmountMatches(cost, pay('2026-07-09', -999, 'EUR'), null)).toBe(false);
+    // where a person confirms, a payment in another currency is weighed converted at its own date
+    expect(recurringAmountMatches(cost, pay('2026-07-09', -800, 'EUR'), usdBook(1.25))).toBe(true);
+    expect(recurringAmountMatches(cost, pay('2026-07-09', -400, 'EUR'), usdBook(1.25))).toBe(false);
+    // and without a rate it is not weighed at all
+    expect(recurringAmountMatches(cost, pay('2026-07-09', -800, 'EUR'), NO_RATE_BOOK)).toBe(false);
+  });
+
+  it('a yen cost beside a euro space weighs one yen as its small step, not one euro', () => {
+    const cost = { amountCents: 3, currency: 'JPY' };
+    expect(recurringAmountMatches(cost, pay('2026-07-09', -4, 'JPY'), null)).toBe(true);
+    expect(recurringAmountMatches(cost, pay('2026-07-09', -100, 'JPY'), null)).toBe(false);
   });
 
   it('the amount is the USER value — linked actuals never rewrite it (2026-07-24 ruling)', () => {
@@ -185,11 +217,11 @@ describe('recurring amounts and summaries', () => {
   it('computeRange + summarize produce period totals, paid and remaining', () => {
     const rent = rec({ id: 'rent', name: 'Rent', kind: 'fixed', amountCents: 74000, dueDay: 1 });
     const netflix = rec({ id: 'nfx', luxury: 1 });
-    const linked = new Map([['rent', [{ date: '2026-07-01', amountCents: -74000 }]]]);
+    const linked = new Map([['rent', [pay('2026-07-01', -74000)]]]);
 
-    const computed = computeRange([rent, netflix], linked, '2026-07-01', '2026-07-31', '2026-07-08');
+    const computed = computeRange([rent, netflix], linked, { from: '2026-07-01', to: '2026-07-31', today: '2026-07-08' }, EURO_SPACE);
     const rentRow = computed.find((c) => c.rec.id === 'rent')!;
-    expect(rentRow).toMatchObject({ expectedCents: 74000, paidCents: 74000, paid: true });
+    expect(rentRow).toMatchObject({ expectedCents: 74000, paidCents: 74000, paid: true, currency: 'EUR', paidEstimated: false, paidMissing: [] });
     const nfxRow = computed.find((c) => c.rec.id === 'nfx')!;
     expect(nfxRow).toMatchObject({ expectedCents: 1399, paidCents: 0, paid: false });
 
@@ -202,28 +234,39 @@ describe('recurring amounts and summaries', () => {
   });
 
   it('a whole year multiplies monthly costs by twelve', () => {
-    const computed = computeRange([rec({})], new Map(), '2026-01-01', '2026-12-31', '2026-07-08');
+    const computed = computeRange([rec({})], new Map(), { from: '2026-01-01', to: '2026-12-31', today: '2026-07-08' }, EURO_SPACE);
     expect(computed[0].expectedCents).toBe(12 * 1399);
+  });
+
+  it('a dollar cost counts its dollar payments in dollars; a payment in another currency counts converted at its date, or is named as left out', () => {
+    const gym = rec({ id: 'gym', amountCents: 999, currency: 'USD' });
+    const july = { from: '2026-07-01', to: '2026-07-31', today: '2026-07-20' };
+    const inDollars = computeRange([gym], new Map([['gym', [pay('2026-07-07', -999, 'USD')]]]), july, EURO_SPACE);
+    expect(inDollars[0]).toMatchObject({ currency: 'USD', expectedCents: 999, paidCents: 999, paidEstimated: false, paidMissing: [] });
+
+    const mixed = new Map([['gym', [pay('2026-07-07', -999, 'USD', 'a'), pay('2026-07-14', -800, 'EUR', 'b')]]]);
+    expect(computeRange([gym], mixed, july, { currency: 'EUR', book: usdBook(1.25) })[0]).toMatchObject({ paidCents: 1999, paidEstimated: true, paidMissing: [] });
+    expect(computeRange([gym], mixed, july, EURO_SPACE)[0]).toMatchObject({ paidCents: 999, paidEstimated: false, paidMissing: ['b'] });
   });
 
   it('#168: the year chart buckets estimate and payments per month', () => {
     const linked = new Map([
       ['r1', [
-        { date: '2026-02-07', amountCents: -1399 },
-        { date: '2026-03-09', amountCents: -1499 },
+        pay('2026-02-07', -1399),
+        pay('2026-03-09', -1499),
       ]],
     ]);
-    const { expected, paid } = monthlyRecurringSeries([rec({})], linked, 2026, '2026-07-08');
+    const { expected, paid } = monthlyRecurringSeries([rec({})], linked, { year: 2026, today: '2026-07-08' }, EURO_SPACE);
     expect(expected).toHaveLength(12);
     expect(paid).toHaveLength(12);
     expect(expected.every((c) => c === 1399)).toBe(true);
     expect(paid[1]).toBe(1399);
     expect(paid[2]).toBe(1499);
     expect(paid[0]).toBe(0);
-    const off = monthlyRecurringSeries([rec({ active: 0 })], linked, 2026, '2026-07-08');
+    const off = monthlyRecurringSeries([rec({ active: 0 })], linked, { year: 2026, today: '2026-07-08' }, EURO_SPACE);
     expect(off.expected.every((c) => c === 0)).toBe(true);
     // the floor mutes pre-start months (#189 semantics carried over)
-    const floored = monthlyRecurringSeries([rec({})], new Map(), 2026, '2026-07-08', '2026-06-01');
+    const floored = monthlyRecurringSeries([rec({})], new Map(), { year: 2026, today: '2026-07-08', floor: '2026-06-01' }, EURO_SPACE);
     expect(floored.expected.slice(0, 5).every((c) => c === 0)).toBe(true);
     expect(floored.expected[5]).toBe(1399);
   });

@@ -8,7 +8,11 @@ import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useSpaceTransactions } from '@/application/transactions';
 import { localToday, useRecurringOps } from '@/application/recurring';
-import { nextDueDate } from '@/domain/recurring';
+import { nextDueDate, recurringCurrency } from '@/domain/recurring';
+import { tallyRows } from '@/domain/spaceLens';
+import type { SpaceLens } from '@/domain/spaceLens';
+import { useRateBook } from '@/application/fxBook';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { txSliceViews } from '@/domain/txSlices';
 import { detectPriceChange, priceChangeTold, yearlyCents, yearlyDeltaCents } from '@/domain/recurringPrice';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
@@ -21,7 +25,7 @@ import { AppBar, IconButton } from '@/ui/AppBar';
 import { Icon } from '@/ui/Icon';
 import { TxRow } from '@/ui/TxRow';
 
-type PaymentRow = Parameters<typeof txSliceViews>[0] & { date: string };
+type PaymentRow = Parameters<typeof txSliceViews>[0] & { id: string; date: string; currency: string };
 
 // a split row linked through one part pays the cost only that part; the rest of the row is other spending
 const linkedCents = (tx: PaymentRow, recId: string): number => {
@@ -31,11 +35,19 @@ const linkedCents = (tx: PaymentRow, recId: string): number => {
   return views.reduce((sum, view) => sum + Math.abs(view.amountCents), 0);
 };
 
-export function recurringPaymentStats(payments: readonly PaymentRow[], recId: string, year: string) {
-  const sumOf = (rows: readonly PaymentRow[]) => rows.reduce((sum, tx) => sum + linkedCents(tx, recId), 0);
-  const total = sumOf(payments.filter((tx) => tx.date.startsWith(year)));
-  const avg = payments.length ? Math.round(sumOf(payments) / payments.length) : 0;
-  return { yearCents: total, count: payments.length, avgCents: avg };
+/** in the cost's currency (`cost.currency`), each payment at its own date; one without a rate counts in neither figure */
+export function recurringPaymentStats(payments: readonly PaymentRow[], recId: string, year: string, cost: SpaceLens) {
+  const tallyOf = (rows: readonly PaymentRow[]) => tallyRows(rows, cost, (tx) => linkedCents(tx, recId));
+  const inYear = tallyOf(payments.filter((tx) => tx.date.startsWith(year)));
+  const all = tallyOf(payments);
+  const counted = payments.length - all.missing.length;
+  return {
+    yearCents: inYear.cents,
+    count: payments.length,
+    avgCents: counted > 0 ? Math.round(all.cents / counted) : 0,
+    estimated: all.estimated,
+    notCounted: all.missing.length,
+  };
 }
 
 export function RecurringDetailScreen() {
@@ -53,7 +65,10 @@ export function RecurringDetailScreen() {
   const rec = useQuery(store, async () => store.get('recurring', recId), [recId], 'loading' as const);
   const txs = useSpaceTransactions();
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
-  const currency = space?.currency ?? 'EUR';
+  const spaceCurrency = space?.currency ?? 'EUR';
+  // every figure of this page is in the cost's own currency
+  const currency = rec === 'loading' || !rec ? spaceCurrency : recurringCurrency(rec, spaceCurrency);
+  const book = useRateBook();
   const { fmt } = useDisplayMoney();
   const money = (cents: number) => fmt(cents, currency);
 
@@ -73,7 +88,10 @@ export function RecurringDetailScreen() {
 
   const priceChange = useMemo(() => detectPriceChange(payments), [payments]);
 
-  const stats = useMemo(() => recurringPaymentStats(payments, recId, localToday().slice(0, 4)), [payments, recId]);
+  const stats = useMemo(
+    () => recurringPaymentStats(payments, recId, localToday().slice(0, 4), { currency, book }),
+    [payments, recId, currency, book],
+  );
 
   if (rec === 'loading' || gone)
     return <div className="h-full" data-testid="screen-recurring-detail" />;
@@ -92,7 +110,7 @@ export function RecurringDetailScreen() {
         }
         trailing={
           canEdit && (
-            <IconButton label={t('recurring.edit')} testId="recdetail-edit" onClick={() => setFormInitial(formFromRec(rec, currency))}>
+            <IconButton label={t('recurring.edit')} testId="recdetail-edit" onClick={() => setFormInitial(formFromRec(rec, spaceCurrency))}>
               <Icon name="pencil-outline" size={20} />
             </IconButton>
           )
@@ -177,9 +195,9 @@ export function RecurringDetailScreen() {
         <div className="mt-3 grid grid-cols-3 gap-3 rounded-card border border-line bg-surface p-4" data-testid="recdetail-stats">
           {(
             [
-              ['recurring.paidThisYear', money(stats.yearCents)],
+              ['recurring.paidThisYear', markEstimated(money(stats.yearCents), stats.estimated)],
               ['recurring.yearlyRate', money(yearlyCents(rec))],
-              ['recurring.avgCharge', money(stats.avgCents)],
+              ['recurring.avgCharge', markEstimated(money(stats.avgCents), stats.estimated)],
             ] as const
           ).map(([key, value]) => (
             <div key={key}>
@@ -188,6 +206,7 @@ export function RecurringDetailScreen() {
             </div>
           ))}
         </div>
+        <NotCountedNote count={stats.notCounted} testId="recdetail-not-counted" className="mt-1" />
 
         <div className="m-cap mt-5 mb-1 px-1">
           {t('recurring.payments')} · {payments.length}
