@@ -4,7 +4,7 @@ import { logActivity } from './activity';
 import { DEFAULT_HISTORY_MONTHS, isoMonthsAgo } from '@/features/spaces/spaceDefaults';
 import { AttachRefused, attachAccount, detachAccount, fetchSpaceLinks } from '@/features/accounts/feedGateway';
 import type { ServerSpaceLink } from '@/features/accounts/feedGateway';
-import { partyTypeOf } from '@/db/joined';
+import { FOLD_DEPTH, partyTypeOf } from '@/db/joined';
 import type { Repo } from '@/db/repo';
 import type { StorageBackend } from '@/db/backend';
 import type { AccountLinkRow, AccountRow, AccountType } from '@/db/types';
@@ -89,13 +89,23 @@ async function liveTwinOf(store: StorageBackend, link: AccountLinkRow): Promise<
   return live.find((a) => a.source !== 'camt053') ?? (live.length === 1 ? live[0] : undefined);
 }
 
+/** the account's merges lead to one the space shows, however many merges on */
+async function mergedIntoShown(store: StorageBackend, account: AccountRow, shown: ReadonlySet<string>): Promise<boolean> {
+  let next = account.mergedInto ?? undefined;
+  for (let step = 0; next && step < FOLD_DEPTH; step++) {
+    if (shown.has(next)) return true;
+    next = (await store.get('account', next))?.mergedInto ?? undefined;
+  }
+  return false;
+}
+
 /** a live account a bank connection feeds, one not synced here yet, a live statement import, a deleted one */
 async function linkRank(store: StorageBackend, link: ServerSpaceLink, shown: ReadonlySet<string>): Promise<number> {
   const account = await store.get('account', link.accountId);
   if (!account) return 1;
   if (account.deleted !== 0) return 3;
   // the space already shows the account this one was merged into: it is a merge ahead of the server, not a link to mirror
-  if (account.mergedInto && shown.has(account.mergedInto)) return 3;
+  if (await mergedIntoShown(store, account, shown)) return 3;
   return account.source === 'camt053' ? 2 : 0;
 }
 

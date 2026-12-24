@@ -178,7 +178,8 @@ export const isShownRow = (row: Pick<TransactionRow, 'deleted' | 'replacedBy'>):
 /** per merged account, the account its rows read as in one space */
 export type AccountFolds = ReadonlyMap<string, string>;
 
-const FOLD_DEPTH = 8;
+/** merges on end a reader follows: A folded into B, B into C */
+export const FOLD_DEPTH = 8;
 
 /** a merged account reads as the furthest account its merges lead to that the space shows; one whose staying account
  *  the space does not show stays itself there */

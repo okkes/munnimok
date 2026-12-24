@@ -449,6 +449,20 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
     expect(server.links.map((l) => l.id)).toEqual(['srv-ia', 'srv-ia-2']);
   });
 
+  it('a chain of merges stands at a start: the account the space shows takes the place of the first one on the server', async () => {
+    const { store, repo, seeder } = device('chain');
+    await seeder.upsert('space', SPACE, SPACE, { name: 'Home', kind: 'personal', currency: 'EUR', periodType: 'month' });
+    const account = { type: 'checking' as const, currency: 'EUR', balanceCents: 0 };
+    await seeder.upsert('account', FEED, 'A', { ...account, name: 'First file', source: 'camt053', mergedInto: 'B' });
+    await seeder.upsert('account', FEED, 'B', { ...account, name: 'Second file', source: 'camt053', mergedInto: 'C' });
+    await seeder.upsert('account', FEED, 'C', { ...account, name: 'Bank', source: 'connector' });
+    await seeder.upsert('accountLink', SPACE, accountLinkId(SPACE, FEED), { feedSpaceId: FEED, accountId: 'C', historyFrom: '2020-01-01' });
+    server.links.push({ id: 'srv-a', spaceId: SPACE, feedSpaceId: FEED, accountId: 'A', historyFrom: '2020-01-01', type: 'checking' });
+    await reconcileSpaceLinks(store, repo, SPACE);
+    expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('C');
+    expect(server.links.map((l) => l.accountId)).toEqual(['C']);
+  });
+
   it('a step another device already finished on the server ends as done here', async () => {
     const first = await sameFeed();
     server.down = true;
