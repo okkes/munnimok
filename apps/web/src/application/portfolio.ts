@@ -133,13 +133,14 @@ export function usePortfolioOps(): PortfolioOps {
     let lotCount = 0;
     for (const parsed of holdings) holdingCount += await upsertHolding(parsed);
     for (const parsed of lots) {
-      if (await store.get('lot', parsed.key)) continue;
+      const totalCents = parsed.amount.cents;
+      if (totalCents === null || (await store.get('lot', parsed.key))) continue;
       await repo.upsert('lot', spaceId, parsed.key, {
         holdingId: parsed.holdingKey,
         kind: parsed.kind,
         date: parsed.date,
         quantity: parsed.quantity,
-        totalCents: parsed.totalCents,
+        totalCents,
       });
       lotCount += 1;
     }

@@ -13,8 +13,8 @@ vi.mock('./portfolioGate', async (original) => {
 });
 
 const DEGIRO_TX = [
-  'Datum,Tijd,Product,ISIN,Beurs,Uitvoeringsplaats,Aantal,Koers,,Lokale waarde,,Waarde,,Wisselkoers,Transactiekosten en/of,,Totaal,Order ID',
-  '02-06-2026,09:15,ASML HOLDING,NL0010273215,EAM,,2,640,,-1280,,-1280.00,,,-2.00,,-1282.00,ord-1',
+  'Datum,Tijd,Product,ISIN,Beurs,Uitvoeringsplaats,Aantal,Koers,,Lokale waarde,,Waarde,,Wisselkoers,Transactiekosten en/of,,Totaal,,Order ID',
+  '02-06-2026,09:15,ASML HOLDING,NL0010273215,EAM,,2,640,EUR,-1280,EUR,-1280.00,EUR,,-2.00,EUR,-1282.00,EUR,ord-1',
 ].join('\n');
 
 async function createManualHolding(name: string, price: string, currency = 'EUR') {

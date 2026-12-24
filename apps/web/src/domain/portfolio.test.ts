@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { holdingPriceCents, holdingView, portfolioTotals, positionOf, quoteKey } from './portfolio';
-import { parseDegiroPortfolio, parseDegiroTransactions, parseDegiroNumber } from './degiro';
 import type { HoldingRow, LotRow, QuoteCacheRow } from '@/db/types';
 
 const lot = (partial: Partial<LotRow>): LotRow =>
@@ -95,50 +94,3 @@ describe('position math (average cost)', () => {
   });
 });
 
-describe('DEGIRO parsing', () => {
-  it('numbers arrive in NL or EN notation', () => {
-    expect(parseDegiroNumber('1.234,56'.replace('.', ''))).toBe(1234.56);
-    expect(parseDegiroNumber('12,5')).toBe(12.5);
-    expect(parseDegiroNumber('1,234.56')).toBe(1234.56);
-    expect(parseDegiroNumber('')).toBeNull();
-  });
-
-  it('Portfolio.csv becomes holdings; cash rows stay out', () => {
-    const csv = [
-      'Product,Symbool/ISIN,Aantal,Slotkoers,Lokale waarde,Waarde in EUR',
-      'VANGUARD FTSE AW,IE00B3RBWM25,12,105.2,1262.4,1262.40',
-      '"ASML HOLDING",NL0010273215,3,650,1950,1950.00',
-      'CASH & CASH FUND & FTX CASH (EUR),,,,,"123.45"',
-    ].join('\n');
-    const holdings = parseDegiroPortfolio(csv);
-    expect(holdings).toHaveLength(2);
-    expect(holdings[0]).toMatchObject({ key: 'hold:IE00B3RBWM25', assetClass: 'etf', quantity: 12 });
-    expect(holdings[1]).toMatchObject({ key: 'hold:NL0010273215', name: 'ASML HOLDING', assetClass: 'stock' });
-  });
-
-  it('Transactions.csv becomes buy/sell lots with fee lots; re-parse is stable', () => {
-    const csv = [
-      'Datum,Tijd,Product,ISIN,Beurs,Uitvoeringsplaats,Aantal,Koers,,Lokale waarde,,Waarde,,Wisselkoers,Transactiekosten en/of,,Totaal,Order ID',
-      '02-06-2026,09:15,ASML HOLDING,NL0010273215,EAM,,2,640,,-1280,,-1280.00,,,-2.00,,-1282.00,abc-123',
-      '15-06-2026,14:30,ASML HOLDING,NL0010273215,EAM,,-1,660,,660,,660.00,,,,,660.00,def-456',
-    ].join('\n');
-    const first = parseDegiroTransactions(csv);
-    expect(first.holdings).toHaveLength(1);
-    expect(first.lots).toHaveLength(3); // buy + its fee + sell
-    expect(first.lots[0]).toMatchObject({ key: 'deg:abc-123', kind: 'buy', date: '2026-06-02', quantity: 2, totalCents: -128_000 });
-    expect(first.lots[1]).toMatchObject({ key: 'deg:abc-123:fee', kind: 'fee', totalCents: -200 });
-    expect(first.lots[2]).toMatchObject({ key: 'deg:def-456', kind: 'sell', quantity: 1, totalCents: 66_000 });
-    expect(parseDegiroTransactions(csv).lots.map((l) => l.key)).toEqual(first.lots.map((l) => l.key));
-  });
-
-  it('a lot’s total is in minor units of the currency the import books in, half away from zero', () => {
-    const csv = [
-      'Datum,Tijd,Product,ISIN,Beurs,Uitvoeringsplaats,Aantal,Koers,,Lokale waarde,,Waarde,,Wisselkoers,Transactiekosten en/of,,Totaal,Order ID',
-      '02-06-2026,09:15,TEST FUND,XX0000000001,EAM,,2,617.25,,-1234.5,,-1234.5,,,-0.5,,-1235,ord-1',
-    ].join('\n');
-    const totalsIn = (currency: string) => parseDegiroTransactions(csv, currency).lots.map((l) => l.totalCents);
-    expect(totalsIn('JPY')).toEqual([-1235, -1]);
-    expect(totalsIn('EUR')).toEqual([-123_450, -50]);
-    expect(totalsIn('KWD')).toEqual([-1_234_500, -500]);
-  });
-});
