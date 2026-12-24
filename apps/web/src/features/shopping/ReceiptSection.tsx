@@ -6,7 +6,7 @@ import { useCanEdit } from '@/app/useCanEdit';
 import { useQuery } from '@/db/useQuery';
 import { receiptImageIds, useReceiptFiles } from '@/application/receiptFiles';
 import { isTwin, useReceiptOps } from '@/application/receipts';
-import { useProposedMatches, useTxReceiptEntry } from '@/application/receiptLinks';
+import { useProposedMatches, useTxReceiptEntries } from '@/application/receiptLinks';
 import { useAttachableReceipts } from '@/application/connections';
 import { useReceiptConverter } from '@/application/receiptMatching';
 import { useSpaceTransactions } from '@/application/transactions';
@@ -28,7 +28,7 @@ import { ReceiptItems, filedLines } from './ReceiptItems';
 import { DuplicateNote, OfferedTwinNote, useDuplicateKeeper } from './ReceiptDuplicate';
 import { markFreshPhoto, receiptPhotoCleanup } from './receiptAi';
 import { ReceiptPickSheet, ReceiptProposalCard } from './ReceiptPickSheet';
-import { applyPick, attachedElsewhere, candidatesFor, describeTxFor, dropAttached, itemCount, suggestionsFor } from './receiptPick';
+import { attachedElsewhere, candidatesFor, describeTxFor, dropAttached, itemCount, suggestionsFor } from './receiptPick';
 import { useFileByReceipt } from './useFileByReceipt';
 import { useReceiptCurrencyOf } from './useReceiptCurrency';
 
@@ -124,7 +124,7 @@ export const photoGoes = (receipt: ReceiptRow, ops: { canEdit: (receipt: Receipt
 const filesByLines = (mayFile: boolean, linkId: string | undefined, items: ReceiptRow['items'], netCents: number): boolean =>
   mayFile && !!linkId && receiptLines(items).length + unpricedLines(items).length > 0 && netCents > 0;
 
-/** one attach sheet serves the empty state and Change; an attached receipt leads it, marked */
+/** one attach sheet serves the empty state and Change; the attached receipts lead it, marked */
 export function ReceiptSection({
   tx,
   onCategorise,
@@ -138,7 +138,8 @@ export function ReceiptSection({
   const { store } = useData();
   const canEdit = useCanEdit();
   const aiReader = useQuery(store, async () => (await getApiCapabilities()).receiptAi === true, []) === true;
-  const entry = useTxReceiptEntry(tx.id);
+  const entries = useTxReceiptEntries(tx.id);
+  const entry = entries === undefined ? undefined : (entries[0] ?? null);
   const attachable = useAttachableReceipts();
   const txs = useSpaceTransactions();
   const proposals = useProposedMatches();
@@ -183,8 +184,12 @@ export function ReceiptSection({
   };
   // #367 §5.7: a fetched receipt that fits this reviewed transaction asks first
   const proposal = receipt === null ? (proposals ?? []).find((l) => l.proposedTxId === tx.id) : undefined;
-  // the attached receipt leads the lists, marked, so it is never offered twice; one attached elsewhere stays on offer
-  const others = useMemo(() => (attachable?.rows ?? []).filter((r) => r.id !== receipt?.id), [attachable, receipt?.id]);
+  const held = useMemo(() => (entries ?? []).map((one) => one.data), [entries]);
+  // the attached receipts lead the lists, marked, so none is offered twice; one attached elsewhere stays on offer
+  const others = useMemo(() => {
+    const ids = new Set(held.map((row) => row.id));
+    return (attachable?.rows ?? []).filter((r) => !ids.has(r.id));
+  }, [attachable, held]);
   // suggestions: unmatched receipts that fit; the proposal's receipt asks on its own card, not among them (review's rule)
   const convert = useReceiptConverter();
   const candidates = useMemo(() => candidatesFor(tx, attachable, proposal?.receiptId, convert), [tx, attachable, proposal?.receiptId, convert]);
@@ -215,16 +220,20 @@ export function ReceiptSection({
   };
 
   const dup = useDuplicateKeeper(entry, (_kept, updated) => setDupNote(updated ? 'updated' : 'same'), 'receipt-card-dup');
-  const pick = (row: ReceiptRow | null) => {
+  /** #806: the payment holds exactly the receipts marked; a new one may file it by its lines */
+  const pick = (rows: ReceiptRow[]) => {
     openAttach(false);
-    if (row) attached(applyPick(receiptOps, tx.id, entry ?? null, row));
-    else void applyPick(receiptOps, tx.id, entry ?? null, row);
+    const ids = new Set(held.map((row) => row.id));
+    const write = receiptOps.holdReceipts(tx.id, (entries ?? []).flatMap((one) => (one.linkId ? [one.linkId] : [])), rows);
+    if (rows.some((row) => !ids.has(row.id))) attached(write);
+    else void write;
   };
 
   if (entry === undefined) return null;
-  // #496: an attached receipt leads with one more beside it; nothing attached shows the best three (#542)
-  const suggested = suggestionsFor(receipt, candidates);
-  const all = receipt ? [receipt, ...others] : others;
+  // #496: the attached receipts lead with one more beside them; nothing attached shows the best three (#542)
+  const suggested = suggestionsFor(held, candidates);
+  const all = [...held, ...others];
+  const heldIds = held.map((row) => row.id);
 
   return (
     <>
@@ -297,9 +306,11 @@ export function ReceiptSection({
         proposalTx={proposal ? tx : undefined}
         candidates={suggested}
         all={all}
-        selectedId={receipt?.id ?? null}
-        attachedId={receipt?.id ?? null}
-        showNone={receipt !== null}
+        selectedIds={heldIds}
+        attachedIds={heldIds}
+        several
+        paymentCents={Math.abs(tx.amountCents)}
+        showNone={held.length > 0}
         noneLabel={t('review.receiptNoneOption')}
         jumpDate={tx.date}
         currency={tx.currency}
@@ -315,7 +326,15 @@ export function ReceiptSection({
         }}
         onPick={pick}
       >
-        {twin && <OfferedTwinNote twin={twin} testIdPrefix="receipt" attachedId={receipt?.id} offered={all} onUse={() => pick(twin)} />}
+        {twin && (
+          <OfferedTwinNote
+            twin={twin}
+            testIdPrefix="receipt"
+            attachedId={heldIds.includes(twin.id) ? twin.id : undefined}
+            offered={all}
+            onUse={() => pick([...held, twin])}
+          />
+        )}
         <ReceiptShotsStep
           testIdPrefix="receipt"
           shots={shots}

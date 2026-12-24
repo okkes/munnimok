@@ -4,7 +4,7 @@ import type { ReceiptEntry } from '@/application/receiptLinks';
 import type { ReceiptOps } from '@/application/receipts';
 import type { ReceiptRow } from '@/db/types';
 import type { SpaceTx } from '@/db/joined';
-import { compareFits, receiptFit } from '@/domain/storeReceipts';
+import { compareFits, knownTotal, receiptAsk, receiptFit } from '@/domain/storeReceipts';
 import type { ConvertOnDay } from '@/domain/storeReceipts';
 import { LOCALES } from '@/i18n';
 import type { Lang, TFunc } from '@/i18n';
@@ -29,6 +29,9 @@ export function rankForTx(tx: ReceiptTx, receipts: readonly ReceiptRow[], conver
 /** "1 item", "4 items" — as a receipt's row says it */
 export const itemCount = (n: number, t: TFunc): string => `${n} ${t(n === 1 ? 'receipt.itemsOne' : 'receipt.items')}`;
 
+/** a picker's marks of one receipt, or none */
+export const idsOf = (receiptId: string | null | undefined): string[] => (receiptId ? [receiptId] : []);
+
 /** how many receipts a picker suggests when nothing is attached (#542: "3 or something") */
 export const SUGGESTION_LIMIT = 3;
 
@@ -51,10 +54,24 @@ export function candidatesFor(
   return rankForTx(tx, open, convert);
 }
 
-/** the picker's suggestions: the attached receipt first and one more (#496), else the best three (#542) */
-export function suggestionsFor(attached: ReceiptRow | null | undefined, candidates: readonly ReceiptRow[]): ReceiptRow[] {
-  if (!attached) return candidates.slice(0, SUGGESTION_LIMIT);
-  return [attached, ...candidates.filter((row) => row.id !== attached.id).slice(0, 1)];
+/** the picker's suggestions: the attached receipts first and one more (#496), else the best three (#542) */
+export function suggestionsFor(attached: readonly ReceiptRow[], candidates: readonly ReceiptRow[]): ReceiptRow[] {
+  if (attached.length === 0) return candidates.slice(0, SUGGESTION_LIMIT);
+  const held = new Set(attached.map((row) => row.id));
+  return [...attached, ...candidates.filter((row) => !held.has(row.id)).slice(0, 1)];
+}
+
+/** #806: what the receipts come to in the payment's currency, one in another currency through its day's rate; null
+ *  when one of them has no total known or no rate: never summed as nothing */
+export function markedSum(rows: readonly ReceiptRow[], currency: string, convert: ConvertOnDay): number | null {
+  let sum = 0;
+  for (const row of rows) {
+    const total = knownTotal(row);
+    const ask = total === null ? null : receiptAsk({ date: row.date, totalCents: total, currency: row.currency }, currency, convert);
+    if (!ask) return null;
+    sum += ask.cents;
+  }
+  return sum;
 }
 
 // a photo nobody else holds is deleted; a store receipt nobody else holds is unattached

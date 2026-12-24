@@ -771,9 +771,11 @@ describe('Receipts (demo identity)', () => {
     expect(candidatesFor(tx, inventory).map((x) => x.id)).toEqual(['a', 'c', 'e']);
     expect(candidatesFor(tx, inventory, 'a').map((x) => x.id)).toEqual(['c', 'e']);
     expect(candidatesFor(tx, undefined)).toEqual([]);
-    expect(suggestionsFor(null, rows).map((x) => x.id)).toEqual(['a', 'b', 'c']);
-    expect(suggestionsFor(r('z', 1), rows).map((x) => x.id)).toEqual(['z', 'a']);
-    expect(suggestionsFor(rows[1], rows).map((x) => x.id)).toEqual(['b', 'a']);
+    expect(suggestionsFor([], rows).map((x) => x.id)).toEqual(['a', 'b', 'c']);
+    expect(suggestionsFor([r('z', 1)], rows).map((x) => x.id)).toEqual(['z', 'a']);
+    expect(suggestionsFor([rows[1]], rows).map((x) => x.id)).toEqual(['b', 'a']);
+    // #806: every receipt the payment holds leads, with one more beside them
+    expect(suggestionsFor([rows[1], rows[2]], rows).map((x) => x.id)).toEqual(['b', 'c', 'a']);
     expect(rows.filter(receiptFilter('', 'bol')).map((x) => x.id)).toEqual(['e']);
     expect(rows.filter(receiptFilter('50,00', null)).map((x) => x.id)).toEqual(['d']);
 
@@ -1078,6 +1080,8 @@ describe('Receipts (demo identity)', () => {
     await waitFor(() => expect(screen.getByTestId('receipt-pick-peek-head').textContent).toContain('Amazon.nl'));
     expect(screen.queryByTestId('receipt-pick-peek-attach')).toBeNull();
     fireEvent.keyDown(window, { key: 'Escape' });
+    // #806: the rows are ticks: a swap unticks one and ticks the other
+    fireEvent.click(screen.getByTestId(`receipt-pick-${AMAZON}`));
     fireEvent.click(screen.getByTestId(`receipt-pick-${COOLBLUE}`));
     fireEvent.click(screen.getByTestId('receipt-pick-confirm'));
     await waitFor(() => expect(screen.getByTestId('receipt-card').textContent).toContain('Coolblue'), { timeout: 5000 });
@@ -1105,6 +1109,63 @@ describe('Receipts (demo identity)', () => {
     await screen.findByTestId(`receipt-row-${AMAZON}`, {}, { timeout: 5000 });
     expect(screen.getAllByTestId(`receipt-row-${AMAZON}`)).toHaveLength(1);
     expect(screen.getAllByTestId(`receipt-row-${COOLBLUE}`)).toHaveLength(1);
+  }, 30_000);
+
+  it('#806: the attach sheet marks several receipts; one press attaches them all; reopened they lead ticked, one taken off keeps the other and its picks, No receipt lets both go', async () => {
+    const txId = await openFirstTx();
+    await seedTwoShopReceipts();
+    fireEvent.click(screen.getByTestId('receipt-empty'));
+    fireEvent.click(await screen.findByTestId(`receipt-pick-${AMAZON}`));
+    fireEvent.click(screen.getByTestId(`receipt-pick-${COOLBLUE}`));
+    expect(screen.getByTestId(`receipt-pick-${AMAZON}`).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId(`receipt-pick-${COOLBLUE}`).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('receipt-pick-marked').textContent).toMatch(/^2 receipts · €117\.54/);
+    expect(screen.getByTestId('receipt-pick-confirm').textContent).toBe('Attach 2 receipts');
+    fireEvent.click(screen.getByTestId('receipt-pick-confirm'));
+
+    const kept = [{ line: 0, catId: 'groceries', amountCents: 5798 }];
+    {
+      const { db, repo } = await demoRepo();
+      await waitFor(async () => {
+        const links = await db.receiptLinks.toArray();
+        expect(links.find((l) => l.receiptId === AMAZON)?.txId).toBe(txId);
+        expect(links.find((l) => l.receiptId === COOLBLUE)?.txId).toBe(txId);
+      }, { timeout: 5000 });
+      const { receiptLinkId } = await import('@/domain/feedIds');
+      await repo.upsert('receiptLink', 'demo_space', receiptLinkId('demo_space', COOLBLUE), { picks: { [txId]: kept } });
+      db.close();
+    }
+
+    fireEvent.click(await screen.findByTestId('receipt-change', {}, { timeout: 5000 }));
+    await waitFor(() => expect(screen.getByTestId(`receipt-pick-${AMAZON}`).getAttribute('aria-pressed')).toBe('true'));
+    expect(screen.getByTestId(`receipt-pick-${COOLBLUE}`).getAttribute('aria-pressed')).toBe('true');
+    expect((screen.getByTestId('receipt-pick-confirm') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId(`receipt-pick-${AMAZON}`));
+    expect(screen.getByTestId('receipt-pick-confirm').textContent).toBe('Attach receipt');
+    fireEvent.click(screen.getByTestId('receipt-pick-confirm'));
+    {
+      const { db } = await demoRepo();
+      await waitFor(async () => {
+        const links = await db.receiptLinks.toArray();
+        const amazon = links.find((l) => l.receiptId === AMAZON);
+        expect(amazon?.txId ?? null).toBeNull();
+        expect(amazon?.rejectedTxIds).toEqual([txId]);
+        expect(links.find((l) => l.receiptId === COOLBLUE)).toMatchObject({ txId, picks: { [txId]: kept } });
+      }, { timeout: 5000 });
+      db.close();
+    }
+
+    fireEvent.click(await screen.findByTestId('receipt-change'));
+    await waitFor(() => expect(screen.getByTestId(`receipt-pick-${COOLBLUE}`).getAttribute('aria-pressed')).toBe('true'));
+    fireEvent.click(screen.getByTestId('receipt-pick-none'));
+    await screen.findByTestId('receipt-empty', {}, { timeout: 5000 });
+    const { db } = await demoRepo();
+    await waitFor(async () => {
+      const coolblue = (await db.receiptLinks.toArray()).find((l) => l.receiptId === COOLBLUE);
+      expect(coolblue?.txId ?? null).toBeNull();
+      expect(coolblue?.rejectedTxIds).toEqual([txId]);
+    }, { timeout: 5000 });
+    db.close();
   }, 30_000);
 
   const BOL = 'rcp2:bol:demo_conn_bol:b1';

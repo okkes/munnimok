@@ -23,7 +23,7 @@ import { useAttachableReceipts } from '@/application/connections';
 import type { AttachableReceipts } from '@/application/connections';
 import { isTwin, logReceiptNotes, receiptLinkOpsIn, useReceiptOps } from '@/application/receipts';
 import type { ReceiptNote } from '@/application/receipts';
-import { applyPick, attachedElsewhere, candidatesFor, describeTxFor, dropAttached, suggestionsFor } from '@/features/shopping/receiptPick';
+import { applyPick, attachedElsewhere, candidatesFor, describeTxFor, dropAttached, idsOf, suggestionsFor } from '@/features/shopping/receiptPick';
 import { ReceiptPickSheet } from '@/features/shopping/ReceiptPickSheet';
 import { ReceiptPeekSheet } from '@/features/shopping/ReceiptPeekSheet';
 import { receiptFigureText } from '@/features/shopping/ReceiptFigure';
@@ -2861,17 +2861,19 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         testIdPrefix="review-receipt"
         jumpDate={tx.date}
         proposal={receiptProposal}
-        candidates={suggestionsFor(attachedReceipt, receiptCandidates)}
+        candidates={suggestionsFor(attachedReceipt ? [attachedReceipt] : [], receiptCandidates)}
         all={attachableReceipts?.rows ?? []}
-        selectedId={markedReceiptId(receiptStage, attachedReceipt?.id, autoReceipt?.id)}
-        attachedId={attachedReceipt?.id ?? null}
+        selectedIds={idsOf(markedReceiptId(receiptStage, attachedReceipt?.id, autoReceipt?.id))}
+        attachedIds={idsOf(attachedReceipt?.id)}
+        several={false}
+        paymentCents={Math.abs(tx.amountCents)}
         noneSelected={receiptStage.kind === 'none'}
         currency={tx.currency}
         attachedTo={receiptElsewhere}
         describeTx={describeReceiptTx}
         onAccept={(link) => { void receiptOps.acceptMatch(link); setReceiptPickOpen(false); }}
         onReject={(link) => { void receiptOps.rejectMatch(link); setReceiptPickOpen(false); }}
-        onPick={(row) => { setReceiptStage(row ? { kind: 'picked', receipt: row } : { kind: 'none' }); setReceiptPickOpen(false); }}
+        onPick={([row]) => { setReceiptStage(row ? { kind: 'picked', receipt: row } : { kind: 'none' }); setReceiptPickOpen(false); }}
       >
         {receiptTwin && (
           <OfferedTwinNote

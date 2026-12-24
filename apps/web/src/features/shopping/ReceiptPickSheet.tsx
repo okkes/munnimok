@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import { linkAsEntry } from '@/application/receiptLinks';
+import { useReceiptConverter } from '@/application/receiptMatching';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import { partyName } from '@/features/connectors/logos';
 import type { LinkedReceipt, ReceiptRow } from '@/db/types';
@@ -20,9 +21,10 @@ import { knownTotal } from '@/domain/storeReceipts';
 import { ReceiptFigure } from './ReceiptFigure';
 import { ReceiptPeekSheet } from './ReceiptPeekSheet';
 import { useReceiptCurrencyOf } from './useReceiptCurrency';
-import { filterReceipts, itemCount, receiptFilter, receiptParties } from './receiptPick';
+import { filterReceipts, itemCount, markedSum, receiptFilter, receiptParties } from './receiptPick';
 
-/** the sheet only reports picks: the review stages one for its confirm, the detail and the bulk walk link or swap at once */
+/** the sheet only reports picks: the review stages one for its confirm, the detail and the bulk walk link or swap at once.
+ *  #806: with `several` each row is a tick and a pick is the whole set the payment is to hold (empty = none) */
 export interface ReceiptPickSheetProps {
   open: boolean;
   onOpenChange: (next: boolean) => void;
@@ -35,9 +37,13 @@ export interface ReceiptPickSheetProps {
   proposalTx?: SpaceTx;
   candidates: readonly ReceiptRow[];
   all: readonly ReceiptRow[];
-  selectedId: string | null;
-  /** the receipt already attached to the transaction — its look offers no second attach */
-  attachedId?: string | null;
+  /** what is marked when the sheet opens */
+  selectedIds: readonly string[];
+  /** the receipts already attached to the transaction — their look offers no second attach */
+  attachedIds: readonly string[];
+  several: boolean;
+  /** what the payment cost, in `currency`: the marked receipts are summed against it */
+  paymentCents: number;
   noneSelected?: boolean;
   /** the None option is on offer at all (the detail hides it until a receipt is attached) */
   showNone?: boolean;
@@ -52,7 +58,7 @@ export interface ReceiptPickSheetProps {
   describeTx?: (txId: string) => string | undefined;
   onAccept: (link: LinkedReceipt) => void;
   onReject: (link: LinkedReceipt) => void;
-  onPick: (row: ReceiptRow | null) => void;
+  onPick: (rows: ReceiptRow[]) => void;
   /** which payment the sheet is for, where the screen behind does not say; stays above the list */
   context?: ReactNode;
   /** the way to a new receipt (a photo, an upload); opens under "New receipt" */
@@ -178,9 +184,34 @@ export function ReceiptProposalCard({
   );
 }
 
+function markIcon(selected: boolean, several: boolean): string {
+  if (several) return selected ? 'checkbox-marked' : 'checkbox-blank-outline';
+  return selected ? 'radiobox-marked' : 'radiobox-blank';
+}
+
+/** what is marked against the payment, said where it is applied */
+function MarkedLine({ rows, currency, paymentCents, testId }: Readonly<{ rows: readonly ReceiptRow[]; currency: string; paymentCents: number; testId: string }>) {
+  const { t, lang } = useLang();
+  const convert = useReceiptConverter();
+  const sum = markedSum(rows, currency, convert);
+  if (rows.length === 0 || (rows.length === 1 && sum === paymentCents)) return null;
+  const count = rows.length === 1 ? t('receipt.markedOne') : t('receipt.markedN', { n: rows.length });
+  const fmt = (cents: number) => fmtCents(cents, currency, lang);
+  let said = t('receipt.markedUnknown', { count });
+  if (sum !== null) said = sum === paymentCents ? t('receipt.markedFits', { count, sum: fmt(sum) }) : t('receipt.markedSum', { count, sum: fmt(sum), paid: fmt(paymentCents) });
+  return (
+    <p className="m-num text-[12px] leading-snug text-ink-3" data-testid={testId}>
+      {said}
+    </p>
+  );
+}
+
+const sameIds = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((id) => b.includes(id));
+
 function ReceiptPickRow({
   receipt,
   selected,
+  several,
   lit,
   tinted = false,
   currency,
@@ -191,6 +222,8 @@ function ReceiptPickRow({
 }: Readonly<{
   receipt: ReceiptRow;
   selected: boolean;
+  /** a tick of several, not a choice of one */
+  several: boolean;
   /** lit while its look is open or the list just jumped to it; the light fades out over 600 ms after (user 2026-10-09) */
   lit: boolean;
   /** a suggestion: its group carries the tint, the row's own marks stand out against it */
@@ -242,7 +275,7 @@ function ReceiptPickRow({
             className="m-num shrink-0 text-[14px] font-semibold text-ink"
           />
         )}
-        <Icon name={selected ? 'radiobox-marked' : 'radiobox-blank'} size={20} color={selected ? 'var(--m-accent)' : 'var(--m-ink-4)'} />
+        <Icon name={markIcon(selected, several)} size={20} color={selected ? 'var(--m-accent)' : 'var(--m-ink-4)'} />
       </button>
       {/* the look is offered on the chosen row only: one target a row, and the receipt is a tap away before it is attached */}
       {selected && (
@@ -277,8 +310,10 @@ export function ReceiptPickSheet({
   proposalTx,
   candidates,
   all,
-  selectedId,
-  attachedId = null,
+  selectedIds,
+  attachedIds,
+  several,
+  paymentCents,
   noneSelected = false,
   showNone = true,
   noneLabel,
@@ -298,7 +333,7 @@ export function ReceiptPickSheet({
   // #496: a look opens the receipt over the list; the receipt outlives the close flag so the peek never empties mid-slide
   const [peeked, setPeeked] = useState<ReceiptRow | null>(null);
   const [peekOpen, setPeekOpen] = useState(false);
-  const [chosenId, setChosenId] = useState<string | null>(selectedId);
+  const [chosenIds, setChosenIds] = useState<readonly string[]>(selectedIds);
   const [adding, setAdding] = useState(false);
   const [span, setSpan] = useState({ from: 0, count: WINDOW });
   const [flashId, setFlashId] = useState<string | null>(null);
@@ -313,11 +348,11 @@ export function ReceiptPickSheet({
   useEffect(() => {
     if (!open) setPeekOpen(false);
     else {
-      setChosenId(selectedId);
+      setChosenIds(selectedIds);
       setAdding(false);
       setFlashId(null);
     }
-    // selectedId is read as it stands when the sheet opens; a host that stages a pick closes the sheet with it
+    // selectedIds is read as it stands when the sheet opens; a host that stages a pick closes the sheet with it
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   useEffect(() => setSpan({ from: 0, count: WINDOW }), [query, party]);
@@ -336,10 +371,10 @@ export function ReceiptPickSheet({
     return filterReceipts(all, query, party).filter((row) => !above.has(row.id));
   }, [all, query, party, suggested]);
   const listed = rest.slice(span.from, span.from + span.count);
-  const chosen = useMemo(
-    () => (chosenId ? ([...candidates, ...all].find((row) => row.id === chosenId) ?? null) : null),
-    [chosenId, candidates, all],
-  );
+  const chosen = useMemo(() => {
+    const offered = [...candidates, ...all];
+    return chosenIds.flatMap((id) => offered.find((row) => row.id === id) ?? []);
+  }, [chosenIds, candidates, all]);
   const filtering = query.trim() !== '' || party !== null;
   const nothingToPick = all.length === 0 && candidates.length === 0 && !proposal;
 
@@ -355,10 +390,15 @@ export function ReceiptPickSheet({
     setPeeked(row);
     setPeekOpen(true);
   };
-  /** "Attach this one" in the look: the pick lands like the footer's button does — the host closes the picker */
+  /** "Attach this one" in the look: the pick lands like the footer's button does — the host closes the picker; of
+   *  several it joins what is marked */
   const attach = (row: ReceiptRow) => {
     setPeekOpen(false);
-    onPick(row);
+    onPick(several ? [...chosen.filter((other) => other.id !== row.id), row] : [row]);
+  };
+  const select = (receiptId: string) => {
+    if (!several) setChosenIds([receiptId]);
+    else setChosenIds(chosenIds.includes(receiptId) ? chosenIds.filter((id) => id !== receiptId) : [...chosenIds, receiptId]);
   };
   // the list runs newest first: the first receipt of that day or before is where the payment's own would stand
   const jump = () => {
@@ -373,13 +413,14 @@ export function ReceiptPickSheet({
       <ReceiptPickRow
         key={r.id}
         receipt={r}
-        selected={chosenId === r.id}
+        selected={chosenIds.includes(r.id)}
+        several={several}
         lit={(peekOpen && peeked?.id === r.id) || flashId === r.id}
         tinted={tinted}
         currency={currencyOf(r)}
         note={attachedNote(r.id)}
         pickTestId={`${rowPrefix}-${r.id}`}
-        onSelect={() => setChosenId(r.id)}
+        onSelect={() => select(r.id)}
         onLook={() => look(r)}
       />
     ));
@@ -418,21 +459,29 @@ export function ReceiptPickSheet({
   );
 
   const footer = (
-    <div className="flex items-center gap-3">
-      {showNone && (
-        <button
-          data-testid={id('none')}
-          aria-pressed={noneSelected}
-          onClick={() => onPick(null)}
-          className="m-tap flex min-w-0 items-center gap-1.5 border-none bg-transparent p-0 text-left text-[13px] font-semibold text-ink-3"
+    <div className="flex flex-col gap-2">
+      {several && <MarkedLine rows={chosen} currency={currency} paymentCents={paymentCents} testId={id('marked')} />}
+      <div className="flex items-center gap-3">
+        {showNone && (
+          <button
+            data-testid={id('none')}
+            aria-pressed={noneSelected}
+            onClick={() => onPick([])}
+            className="m-tap flex min-w-0 items-center gap-1.5 border-none bg-transparent p-0 text-left text-[13px] font-semibold text-ink-3"
+          >
+            {noneSelected && <Icon name="check-circle" size={15} color="var(--m-accent)" />}
+            <span className="min-w-0">{noneLabel ?? t('receipt.without')}</span>
+          </button>
+        )}
+        <Button
+          className="ml-auto shrink-0"
+          data-testid={id('confirm')}
+          disabled={chosen.length === 0 || sameIds(chosen.map((row) => row.id), attachedIds)}
+          onClick={() => onPick(chosen)}
         >
-          {noneSelected && <Icon name="check-circle" size={15} color="var(--m-accent)" />}
-          <span className="min-w-0">{noneLabel ?? t('receipt.without')}</span>
-        </button>
-      )}
-      <Button className="ml-auto shrink-0" data-testid={id('confirm')} disabled={!chosen || chosen.id === attachedId} onClick={() => chosen && onPick(chosen)}>
-        {t('receipt.attachPick')}
-      </Button>
+          {chosen.length > 1 ? t('receipt.attachN', { n: chosen.length }) : t('receipt.attachPick')}
+        </Button>
+      </div>
     </div>
   );
 
@@ -513,7 +562,7 @@ export function ReceiptPickSheet({
         onOpenChange={setPeekOpen}
         receipt={peeked}
         currency={currency}
-        onPick={peeked && peeked.id !== attachedId ? attach : undefined}
+        onPick={peeked && !attachedIds.includes(peeked.id) ? attach : undefined}
         testIdPrefix={id('peek')}
       />
     </>

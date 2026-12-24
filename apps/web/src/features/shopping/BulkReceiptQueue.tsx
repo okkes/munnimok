@@ -14,7 +14,7 @@ import { InfoHint } from '@/ui/InfoHint';
 import { TwinNote } from './ReceiptDuplicate';
 import { ReceiptPickSheet } from './ReceiptPickSheet';
 import { ReceiptShotsStep, useKeepLabel, useReceiptShots } from './ReceiptShots';
-import { applyPick, attachedElsewhere, candidatesFor, describeTxFor, suggestionsFor } from './receiptPick';
+import { applyPick, attachedElsewhere, candidatesFor, describeTxFor, idsOf, suggestionsFor } from './receiptPick';
 
 function ReceiptQueueStep({
   tx,
@@ -110,17 +110,19 @@ function ReceiptQueueStep({
       jumpDate={tx.date}
       proposal={proposal}
       proposalTx={proposal ? tx : undefined}
-      candidates={suggestionsFor(attached, candidates)}
+      candidates={suggestionsFor(attached ? [attached] : [], candidates)}
       all={attachable?.rows ?? []}
-      selectedId={attached?.id ?? auto?.id ?? null}
-      attachedId={attached?.id ?? null}
+      selectedIds={idsOf(attached?.id ?? auto?.id)}
+      attachedIds={idsOf(attached?.id)}
+      several={false}
+      paymentCents={Math.abs(tx.amountCents)}
       currency={tx.currency}
       attachedTo={elsewhere}
       describeTx={describeTx}
       onAccept={(link) => void answer(() => ops.acceptMatch(link))}
       // a "no" to the proposal keeps this turn open: another pick, No receipt or Skip follows
       onReject={(link) => void ops.rejectMatch(link)}
-      onPick={(row) => void pick(row)}
+      onPick={([row]) => void pick(row ?? null)}
       context={context}
     >
       {twin && (

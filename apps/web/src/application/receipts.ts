@@ -111,6 +111,9 @@ export interface ReceiptOps {
   unlinkReceipt: (linkId: string, txId?: string) => Promise<void>;
   /** the new link lands first so the transaction never shows empty; the old one lets go like an unlink does */
   swapReceipt: (currentLinkId: string, receipt: ReceiptRow, txId: string) => Promise<void>;
+  /** #806: the payment holds exactly the receipts marked for it: `held` names the links it holds now; the new ones
+   *  land before the unmarked ones let go (a photo nobody else holds goes, a feed's receipt remembers the payment) */
+  holdReceipts: (txId: string, held: readonly string[], marked: readonly ReceiptRow[]) => Promise<void>;
   /** #648: the receipt is gone for everyone who read it, and from every payment it was on */
   removeReceipt: (receipt: ReceiptRef) => Promise<void>;
   /** #567: a receipt kept before its transaction exists, among the person's own scans;
@@ -129,7 +132,7 @@ export interface ReceiptNote {
 }
 
 /** the receipt operations that change only what a space decided about a receipt (its link) */
-export type ReceiptLinkOps = Pick<ReceiptOps, 'acceptMatch' | 'rejectMatch' | 'linkReceipt' | 'unlinkReceipt' | 'remove' | 'swapReceipt' | 'setPicks'>;
+export type ReceiptLinkOps = Pick<ReceiptOps, 'acceptMatch' | 'rejectMatch' | 'linkReceipt' | 'unlinkReceipt' | 'remove' | 'swapReceipt' | 'holdReceipts' | 'setPicks'>;
 
 /** #802: those operations on a set's Repo, so a step that must stand or fall whole (the review's Confirm) writes them in
  *  its own set; every read goes through the set, and the history lines they earn are handed to `notes` */
@@ -163,6 +166,15 @@ export function receiptLinkOpsIn(set: Repo, spaceId: string, notes: ReceiptNote[
       await attachReceiptTo(set, spaceId, receipt, txId);
       await release(currentLinkId, txId);
       notes.push({ kind: 'receiptAdd', txIds: [txId] });
+    },
+    holdReceipts: async (txId, held, marked) => {
+      const keep = new Set(marked.map((receipt) => receiptLinkId(spaceId, receipt.id)));
+      for (const receipt of marked) {
+        if (held.includes(receiptLinkId(spaceId, receipt.id))) continue;
+        await attachReceiptTo(set, spaceId, receipt, txId);
+        notes.push({ kind: 'receiptAdd', txIds: [txId] });
+      }
+      for (const linkId of held) if (!keep.has(linkId)) await release(linkId, txId);
     },
     setPicks: async (linkId, txId, picks) => {
       const link = await set.store.get('receiptLink', linkId);
@@ -313,6 +325,7 @@ export function useReceiptOps(): ReceiptOps {
     linkReceipt: (receipt, txId) => measure('receipts.attach', () => linkChange((ops) => ops.linkReceipt(receipt, txId))),
     unlinkReceipt: (linkId, txId) => linkChange((ops) => ops.unlinkReceipt(linkId, txId), true),
     swapReceipt: (currentLinkId, receipt, txId) => linkChange((ops) => ops.swapReceipt(currentLinkId, receipt, txId), true),
+    holdReceipts: (txId, held, marked) => linkChange((ops) => ops.holdReceipts(txId, held, marked), true),
     removeReceipt: async (receipt) => {
       const row = await store.get('receipt', receipt.id);
       await deleteReceipt(repo, receipt);
