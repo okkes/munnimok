@@ -2758,6 +2758,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'tour.budgets.4t': 'Restjes kunnen doorrollen',
   'tour.budgets.4b': 'Doorschuiven neemt ongebruikt geld mee naar de volgende periode, met een plafond als je dat wilt.',
   'receipt.change': 'Wijzigen',
+  'receipt.addOrChange': 'Toevoegen of wijzigen',
   'receipt.title': 'Bonnetje',
   'receipt.attach': 'Bon koppelen',
   'receipt.suggested': 'Voorgestelde bonnen',

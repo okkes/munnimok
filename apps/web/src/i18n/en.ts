@@ -2756,6 +2756,7 @@ export const en = {
   'tour.budgets.4t': 'Leftovers can roll',
   'tour.budgets.4b': 'Carry-over moves unused money into the next period, up to a cap if you want one.',
   'receipt.change': 'Change',
+  'receipt.addOrChange': 'Add or change',
   'receipt.title': 'Receipt',
   'receipt.attach': 'Attach receipt',
   'receipt.suggested': 'Suggested matches',

@@ -2758,6 +2758,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'tour.budgets.4t': 'Kalanlar devredebilir',
   'tour.budgets.4b': 'Devretme, kullanılmayan parayı bir sonraki döneme taşır; istersen bir tavanla.',
   'receipt.change': 'Değiştir',
+  'receipt.addOrChange': 'Ekle veya değiştir',
   'receipt.title': 'Fiş',
   'receipt.attach': 'Fiş ekle',
   'receipt.suggested': 'Önerilen eşleşmeler',

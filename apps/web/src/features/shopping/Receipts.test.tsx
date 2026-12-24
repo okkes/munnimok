@@ -1173,14 +1173,44 @@ describe('Receipts (demo identity)', () => {
   const ORDER_C = 'rcp2:amazon-nl:demo_conn_amz:o3';
 
   /** a payment the shop charged once for two of its invoices, and a third invoice of the shop that is no part of it */
-  async function seedOrderInParts() {
+  async function seedOrderInParts(): Promise<string> {
     const { db, repo } = await demoRepo();
-    await seedShopReceipt(repo, 'demo_conn_amz', 'amazon-nl', ORDER_A, { date: '2026-05-27', totalCents: 4000, merchant: 'Amazon.nl' });
+    const feed = await seedShopReceipt(repo, 'demo_conn_amz', 'amazon-nl', ORDER_A, { date: '2026-05-27', totalCents: 4000, merchant: 'Amazon.nl' });
     await seedShopReceipt(repo, 'demo_conn_amz', 'amazon-nl', ORDER_B, { date: '2026-05-28', totalCents: 6000, merchant: 'Amazon.nl' });
     await seedShopReceipt(repo, 'demo_conn_amz', 'amazon-nl', ORDER_C, { date: '2026-05-26', totalCents: 2500, merchant: 'Amazon.nl' });
     await repo.upsert('transaction', 'demo_space', 'pay-order', { accountId: 'demo_main', date: '2026-05-29', amountCents: -10000, currency: 'EUR', merchant: 'AMZN Mktp NL', catId: 'shopping', needsReview: 0 });
     db.close();
+    return feed;
   }
+
+  it('#806: a payment holding two receipts shows a card for each, oldest first, then one door to add or change them', async () => {
+    await openFirstTx();
+    const feed = await seedOrderInParts();
+    {
+      const { db, repo } = await demoRepo();
+      // the second as the receipt's own screen attaches it: a link of its own naming the same payment
+      await seedLink(repo, ORDER_B, feed, { txId: 'pay-order' });
+      await seedLink(repo, ORDER_A, feed, { txId: 'pay-order' });
+      db.close();
+    }
+    cleanup();
+    renderApp('/transactions/pay-order');
+    await waitFor(() => expect(screen.getAllByTestId('receipt-card')).toHaveLength(2), { timeout: 5000 });
+    expect(screen.getAllByTestId('receipt-card').map((card) => card.getAttribute('data-receipt'))).toEqual([ORDER_A, ORDER_B]);
+    expect(screen.getAllByTestId('receipt-change')).toHaveLength(1);
+    expect(screen.getByTestId('receipt-change').textContent).toBe('Add or change');
+    expect(screen.queryByTestId('receipt-empty')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('receipt-change'));
+    await waitFor(() => expect(screen.getByTestId(`receipt-pick-${ORDER_A}`).getAttribute('aria-pressed')).toBe('true'));
+    expect(screen.getByTestId(`receipt-pick-${ORDER_B}`).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    fireEvent.click(screen.getAllByTestId('receipt-card')[1]);
+    await screen.findByTestId('screen-receipt');
+    // the card opens its own receipt, which is on this one payment
+    expect((await screen.findByTestId('receipt-delete')).textContent).toBe('Unlink receipt');
+  }, 30_000);
 
   it('#806: two receipts of the shop that only together are the payment are suggested together and marked; one press attaches both', async () => {
     await openFirstTx();
