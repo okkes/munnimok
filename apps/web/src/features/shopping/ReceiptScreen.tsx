@@ -34,7 +34,7 @@ import { DuplicateNote, useDuplicateKeeper } from './ReceiptDuplicate';
 import { useFileByReceipt } from './useFileByReceipt';
 import { ReceiptBody, receiptTitle } from './ReceiptBody';
 import { filedLines } from './ReceiptItems';
-import { useReceiptCurrencyOf } from './useReceiptCurrency';
+import { useReceiptCurrency } from './useReceiptCurrency';
 import type { StorageBackend } from '@/db/backend';
 
 // born: the space's own (a photo taken on a transaction); own: a scan seen without a link here;
@@ -168,8 +168,7 @@ export function ReceiptScreen({
     setOcrState('idle');
   }, [receipt?.id]);
 
-  const currencyOf = useReceiptCurrencyOf([receipt], undefined);
-  const currency = receipt ? currencyOf(receipt) : undefined;
+  const currency = useReceiptCurrency(receipt);
   const back = () => window.history.back();
   const leave = () => {
     if (contextTxId) void navigate({ to: '/transactions/$txId', params: { txId: contextTxId } });

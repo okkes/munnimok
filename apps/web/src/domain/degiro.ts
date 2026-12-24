@@ -246,8 +246,8 @@ export function parseDegiroTransactions(text: string): { holdings: ParsedHolding
     const parsed = parseTransactionRow(row, index, cols);
     if (!parsed) continue;
     const known = holdings.get(parsed.holding.key);
-    if (!known) holdings.set(parsed.holding.key, parsed.holding);
-    else if (known.currency === null) known.currency = parsed.holding.currency;
+    if (known) known.currency ??= parsed.holding.currency;
+    else holdings.set(parsed.holding.key, parsed.holding);
     lots.push(...parsed.lots);
   }
   return { holdings: [...holdings.values()], lots };

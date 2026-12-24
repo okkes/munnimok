@@ -22,8 +22,8 @@ export function useReceiptCurrencyOf(
       const onPayment = new Map<string, string>();
       for (const id of bare ? bare.split('\n') : []) {
         const link = await store.get('receiptLink', receiptLinkId(spaceId, id));
-        const tx = link && link.deleted === 0 && link.txId ? await store.get('transaction', link.txId) : undefined;
-        if (tx && tx.deleted === 0 && tx.currency) onPayment.set(id, tx.currency);
+        const tx = link?.deleted === 0 && link.txId ? await store.get('transaction', link.txId) : undefined;
+        if (tx?.deleted === 0 && tx.currency) onPayment.set(id, tx.currency);
       }
       return space ? { space: space.currency, onPayment } : null;
     },
@@ -33,4 +33,10 @@ export function useReceiptCurrencyOf(
     () => (receipt: Shown) => (read ? receiptCurrency(receipt, read.onPayment.get(receipt.id) ?? offeredFor, read.space) : receipt.currency),
     [read, offeredFor],
   );
+}
+
+/** one receipt's currency on its own screen; undefined until the receipt and its payment are read */
+export function useReceiptCurrency(receipt: Shown | null | undefined): string | undefined {
+  const currencyOf = useReceiptCurrencyOf([receipt], undefined);
+  return receipt ? currencyOf(receipt) : undefined;
 }

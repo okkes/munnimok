@@ -147,6 +147,43 @@ async function planResizeStep(
   };
 }
 
+// a new link: the other account gets its leg, unless it takes none or the figure for its side is unknown
+async function planMintStep(
+  store: StorageBackend,
+  source: MirrorSource,
+  linkedId: string,
+  mid: string,
+): Promise<((repo: Repo) => Promise<void>) | null> {
+  const account = await bookableCounter(store, source.spaceId, linkedId);
+  if (!account) return null;
+  // an account kept in another currency gets no leg while the figure for its side is unknown
+  const figure = legFigure(source, account);
+  if (!figure) return null;
+  // an existing live mirror (same deterministic id) means another device already minted: adopt it
+  const existing = await store.get('transaction', mid);
+  if (existing?.deleted === 0 && existing.accountId === account.id) return async () => undefined;
+  const mirrorAmount = figure.amountCents;
+  const catId = await mintedCatId(store, account, source, mirrorAmount);
+  return async (repo) => {
+    await repo.upsert('transaction', account.spaceId, mid, {
+      accountId: account.id,
+      date: source.date,
+      ...(source.time ? { time: source.time } : {}),
+      amountCents: mirrorAmount,
+      currency: legInOtherCurrency(account, source.currency) ? account.currency : source.currency,
+      ...(figure.fx ? { fx: figure.fx } : {}),
+      merchant: source.merchant,
+      catId,
+      // born reviewed: no bank row, nobody predicted it; the source row is what the deck reviews
+      needsReview: 0 as const,
+      linkedAccountId: source.accountId,
+      transferPeerId: source.id,
+      // a payment counted in from before a loan's known balance counts on the loan whatever its date
+      ...(source.loanCounted === 1 ? { loanCounted: 1 as const } : {}),
+    });
+  };
+}
+
 export interface MirrorPlan {
   sourceFields: { transferPeerId?: string | null };
   execute: (repo: Repo) => Promise<void>;
@@ -183,36 +220,12 @@ export async function planMirrorChange(
     if (resize) steps.push(resize);
   }
 
-  if (nextLinkedId && nextLinkedId !== prevLinkedId && !incomingPeer) {
-    const nextAccount = await bookableCounter(store, source.spaceId, nextLinkedId);
-    // an existing live mirror (same deterministic id) means another device already minted: adopt it
-    const existing = await store.get('transaction', mid);
-    const alreadyMinted = existing?.deleted === 0 && existing.accountId === nextAccount?.id;
-    // an account kept in another currency gets no leg while the figure for its side is unknown
-    const figure = nextAccount ? legFigure(source, nextAccount) : null;
-    if (nextAccount && figure && (currentPeerId === undefined || currentPeerId === mid || sourceFields.transferPeerId === null)) {
-      const mirrorAmount = figure.amountCents;
-      const catId = await mintedCatId(store, nextAccount, source, mirrorAmount);
-      steps.push(async (repo) => {
-        if (!alreadyMinted) {
-          await repo.upsert('transaction', nextAccount.spaceId, mid, {
-            accountId: nextAccount.id,
-            date: source.date,
-            ...(source.time ? { time: source.time } : {}),
-            amountCents: mirrorAmount,
-            currency: legInOtherCurrency(nextAccount, source.currency) ? nextAccount.currency : source.currency,
-            ...(figure.fx ? { fx: figure.fx } : {}),
-            merchant: source.merchant,
-            catId,
-            // born reviewed: no bank row, nobody predicted it; the source row is what the deck reviews
-            needsReview: 0 as const,
-            linkedAccountId: source.accountId,
-            transferPeerId: source.id,
-            // a payment counted in from before a loan's known balance counts on the loan whatever its date
-            ...(source.loanCounted === 1 ? { loanCounted: 1 as const } : {}),
-          });
-        }
-      });
+  // a peer somebody picked, or the bank's own, keeps its place: only a free side or OUR mint takes a new leg
+  const freeForMint = currentPeerId === undefined || currentPeerId === mid || sourceFields.transferPeerId === null;
+  if (nextLinkedId && nextLinkedId !== prevLinkedId && !incomingPeer && freeForMint) {
+    const mint = await planMintStep(store, source, nextLinkedId, mid);
+    if (mint) {
+      steps.push(mint);
       sourceFields.transferPeerId = mid;
     }
   }

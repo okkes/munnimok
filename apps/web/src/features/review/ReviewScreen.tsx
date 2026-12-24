@@ -707,6 +707,10 @@ async function typeLegOnConfirm(set: Repo, tx: SpaceTx, linkedId: string, rates:
   if (mid && mid !== peer) await writeTxTransform(set, tx, { transferPeerId: mid });
 }
 
+// a row picked for the other side, or the bank's own there, states its own amount: nothing is typed for it
+const peerIsOwnRow = (tx: SpaceTx, pickedId: string | null | undefined): boolean =>
+  !!pickedId || (!!tx.transferPeerId && tx.transferPeerId !== mirrorTxId(tx.id));
+
 /** a hand-kept account on the other side kept in another currency: the card shows the estimate for that side, or says
  *  the amount is needed, and takes a typed amount along with the confirm */
 function useReviewLegAmount(args: {
@@ -2177,7 +2181,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
     tx,
     account: ownCounterAcct ? counterAcct : undefined,
     filedWhole: !draft.splits?.length,
-    otherPeer: !!(pickedPeer ?? autoPeerId) || (!!tx.transferPeerId && tx.transferPeerId !== mirrorTxId(tx.id)),
+    otherPeer: peerIsOwnRow(tx, pickedPeer?.txId ?? autoPeerId),
   });
   const activeEvents = useMemo(() => (events ?? []).filter((e) => e.archived !== 1), [events]);
   const pickedEvent = (events ?? []).find((e) => e.id === eventPick);

@@ -47,6 +47,8 @@ export const setChooserLoanPrefill = (next: ChooserLoanPrefill | null): void => 
 
 const prefillPaymentText = (cents: number | undefined, currency: string): string => (cents ? centsToInput(cents, '.', currency) : '');
 const prefillPayDayText = (day: number | undefined): string => (day ? String(day) : '');
+// a currency handed in from outside the short list still shows as the one chosen
+const currenciesOffered = (chosen: string): readonly string[] => (CURRENCIES.includes(chosen) ? CURRENCIES : [chosen, ...CURRENCIES]);
 
 // #683: a liability's form has many fields: it stands close to the top edge, the short steps before it do not
 const chooserSize = (step: 'intent' | 'manual', type: AccountType | null): SheetSize =>
@@ -130,8 +132,7 @@ export function AddAccountChooser({
   const [attempted, setAttempted] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const effectiveCurrency = currency ?? space?.currency ?? 'EUR';
-  // a currency handed in from outside the short list still shows as the one chosen
-  const offeredCurrencies = CURRENCIES.includes(effectiveCurrency) ? CURRENCIES : [effectiveCurrency, ...CURRENCIES];
+  const offeredCurrencies = currenciesOffered(effectiveCurrency);
 
   const close = (next: boolean) => {
     onOpenChange(next);
