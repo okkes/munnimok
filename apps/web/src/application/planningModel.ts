@@ -404,7 +404,7 @@ export function buildPlanning(data: PlanningData, lens: SpaceLens, today = local
     const key = `${forPeriod.start}:${fresh ? 1 : 0}`;
     const cached = contexts.get(key);
     if (cached) return cached;
-    const spentBefore = new Map<string, number>();
+    const spentBefore = new Map<string, { cents: number; estimated: boolean }>();
     const ctx: SubjectContext = {
       space,
       lens,

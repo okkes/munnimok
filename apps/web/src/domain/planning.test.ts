@@ -284,7 +284,7 @@ describe('realization: one owner per slice (#557)', () => {
     expect(ledger.byDebt.get('loan')).toBe(500);
     expect(ledger.byEvent.get('ev')).toBe(2500);
     expect(ledger.byEvent.get('ev2')).toBe(0);
-    expect(eventNetBefore([tx({ id: 'a', amountCents: -700, eventId: 'ev', date: '2026-09-20' }), ...txs], 'ev', period.start, { ...NO_OWNERS, eventIds: new Set(['ev']) }, LENS)).toBe(700);
+    expect(eventNetBefore([tx({ id: 'a', amountCents: -700, eventId: 'ev', date: '2026-09-20' }), ...txs], 'ev', period.start, { ...NO_OWNERS, eventIds: new Set(['ev']) }, LENS)).toEqual({ cents: 700, estimated: false });
   });
 
   it('what was paid back and settled is no event spending: the plan reads an event as the event’s own screen does (#493)', () => {
@@ -294,7 +294,7 @@ describe('realization: one owner per slice (#557)', () => {
     const settledEarlier = tx({ id: 'b', date: '2026-09-20', amountCents: -50_00, catId: 'sub_food_a', eventId: 'ev', cats: [{ catId: 'reimbursed', amountCents: 50_00 }] });
     expect(sliceOwner(slice({ eventId: 'ev', catId: 'reimbursed' }), owners)).toBeNull();
     expect(periodLedger([dinner], period, eventOwners, LENS).byEvent.get('ev')).toBe(40_00);
-    expect(eventNetBefore([dinner, settledEarlier], 'ev', period.start, eventOwners, LENS)).toBe(0);
+    expect(eventNetBefore([dinner, settledEarlier], 'ev', period.start, eventOwners, LENS)).toEqual({ cents: 0, estimated: false });
     expect(eventTotals([dinner], 'ev', OWN_CURRENCY).netCents).toBe(40_00);
   });
 
@@ -318,7 +318,15 @@ describe('realization: one owner per slice (#557)', () => {
       expect(ledger.byRecurring.get('rec')).toBeUndefined();
       expect(ledger.estimated.size).toBe(0);
       expect(ledger.notCounted).toBe(2);
-      expect(eventNetBefore([tx({ id: 'x', currency: 'USD', amountCents: -10_00, eventId: 'ev', date: '2026-09-20' })], 'ev', period.start, { ...NO_OWNERS, eventIds: new Set(['ev']) }, LENS)).toBe(0);
+      expect(eventNetBefore([tx({ id: 'x', currency: 'USD', amountCents: -10_00, eventId: 'ev', date: '2026-09-20' })], 'ev', period.start, { ...NO_OWNERS, eventIds: new Set(['ev']) }, LENS)).toEqual({ cents: 0, estimated: false });
+    });
+
+    it('what a planned event cost before says when it holds an earlier payment converted from another currency', () => {
+      const eventOwners = { ...NO_OWNERS, eventIds: new Set(['ev']) };
+      const rated = { currency: 'EUR', book: datedBook({ '2026-09-01': { USD: 1.25 } }) };
+      const earlier = [tx({ id: 'x', currency: 'USD', amountCents: -10_00, eventId: 'ev', date: '2026-09-20' }), tx({ id: 'y', amountCents: -5_00, eventId: 'ev', date: '2026-09-21' })];
+      expect(eventNetBefore(earlier, 'ev', period.start, eventOwners, rated)).toEqual({ cents: 13_00, estimated: true });
+      expect(eventNetBefore(earlier.slice(1), 'ev', period.start, eventOwners, rated)).toEqual({ cents: 5_00, estimated: false });
     });
 
     it('an earlier payment on a planned event that has no rate is counted too, once a payment', () => {
@@ -711,7 +719,7 @@ describe('the subject view', () => {
     goalsById: new Map(),
     contributions: [],
     poolIds: new Set(),
-    eventSpentBefore: () => 0,
+    eventSpentBefore: () => ({ cents: 0, estimated: false }),
     carriedBySource: new Map(),
     budgetOpts: {},
     ...over,
@@ -799,6 +807,11 @@ describe('the subject view', () => {
       expect(unrated).toMatchObject({ targetCents: null, status: 'funded', noRate: { cents: 500_00, currency: 'USD' }, targetEstimated: false });
       const rated = subjectView(subject({ segment: 'events', sourceId: 'ev' }), ctx({ lens: eur, eventsById: events }));
       expect(rated).toMatchObject({ targetCents: 400_00, targetEstimated: true, noRate: null });
+      // what it cost before in dollars comes off the estimate in euro: the target holds a converted amount
+      const spentBefore = (estimated: boolean) => () => ({ cents: 138_25, estimated });
+      const euros = new Map([['ev', event({ id: 'ev', from: '2026-10-20', budgetCents: 600_00, budgetCurrency: 'EUR' })]]);
+      expect(subjectView(subject({ segment: 'events', sourceId: 'ev' }), ctx({ lens: eur, eventsById: euros, eventSpentBefore: spentBefore(true) }))).toMatchObject({ targetCents: 461_75, targetEstimated: true });
+      expect(subjectView(subject({ segment: 'events', sourceId: 'ev' }), ctx({ lens: eur, eventsById: euros, eventSpentBefore: spentBefore(false) }))).toMatchObject({ targetCents: 461_75, targetEstimated: false });
       // the person's own total needs no rate
       expect(subjectView(subject({ segment: 'events', sourceId: 'ev', targetCents: 300_00 }), ctx({ eventsById: events }))).toMatchObject({ targetCents: 300_00, noRate: null });
     });

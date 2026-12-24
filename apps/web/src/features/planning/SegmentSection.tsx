@@ -166,6 +166,7 @@ export function SegmentSection({
   const funded = views.reduce((sum, v) => sum + v.fundedCents, 0);
   const spent = views.reduce((sum, v) => sum + v.realizedCents, 0);
   const need = views.reduce((sum, v) => sum + shortfallCents(v), 0);
+  const needEstimated = views.some((v) => v.targetEstimated === true && shortfallCents(v) > 0);
   const attention = views.filter((v) => v.status === 'overspent' || v.status === 'underfunded').length;
   return (
     <section data-testid={`plan-segment-${kind}`} className="mt-5" data-folded={folded}>
@@ -191,7 +192,7 @@ export function SegmentSection({
               onClick={onFill}
               className="m-tap border-none bg-transparent text-[11px] font-semibold normal-case text-accent-deep"
             >
-              {t('plan.fundSegment', { amount: fmt(need, currency) })}
+              {t('plan.fundSegment', { amount: markEstimated(fmt(need, currency), needEstimated) })}
             </button>
           )}
           {editable && (

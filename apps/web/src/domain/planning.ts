@@ -361,18 +361,21 @@ export function periodLedger(txs: readonly TxView[], period: Period, owners: Sli
   return { byCategory: sums.byCategory, byRecurring: sums.byRecurring, byDebt: sums.byDebt, byEvent, byGoal: sums.byGoal, estimated: marks.estimated, notCounted: marks.leftOut.size };
 }
 
-/** a payment without a rate adds nothing to what an event cost before */
-export function eventNetBefore(txs: readonly TxView[], eventId: string, before: string, owners: SliceOwners, lens: SpaceLens): number {
+/** a payment without a rate adds nothing to what an event cost before; `estimated` where a converted payment is in it */
+export function eventNetBefore(txs: readonly TxView[], eventId: string, before: string, owners: SliceOwners, lens: SpaceLens): { cents: number; estimated: boolean } {
   let net = 0;
+  let estimated = false;
   for (const tx of txs) {
     if (tx.deleted !== 0 || tx.date >= before) continue;
     for (const slice of txSliceViews(tx)) {
       const owner = sliceOwner(slice, owners, tx.id);
       const seen = owner?.kind === 'event' && owner.id === eventId ? sliceInPlan(slice, tx, lens) : null;
-      if (seen) net += eventNetOf(seen.slice);
+      if (!seen) continue;
+      net += eventNetOf(seen.slice);
+      estimated ||= seen.estimated;
     }
   }
-  return Math.max(0, net);
+  return { cents: Math.max(0, net), estimated };
 }
 
 /** how many earlier payments of these events their cost before a day leaves out: a plan that shows such an event says so */
@@ -931,7 +934,8 @@ export interface SubjectContext {
   goalsById: ReadonlyMap<string, GoalRow>;
   contributions: readonly GoalContributionRow[];
   poolIds: ReadonlySet<string>;
-  eventSpentBefore: (eventId: string) => number;
+  /** what the event cost in earlier periods, and whether a converted payment is in it */
+  eventSpentBefore: (eventId: string) => { cents: number; estimated: boolean };
   /** per source id: what earlier periods set aside and never spent — only the sources that keep it (#557) */
   carriedBySource: ReadonlyMap<string, number>;
   /** the period lies after the current one: nothing happened in it yet, and funding before it can settle a subject (#557) */
@@ -1046,15 +1050,16 @@ const MEASURE: Record<PlanSegmentKind, Measure> = {
     const total = eventTotalIn(event, subject.targetCents, ctx.lens);
     if (total.noRate) return { target: null, realized, dueThisPeriod, noRate: total.noRate };
     const spentBefore = ctx.eventSpentBefore(event.id);
-    const share = eventTargetCents(event, subject.targetCents, ctx, carried, spentBefore, paceOf(subject));
+    const share = eventTargetCents(event, subject.targetCents, ctx, carried, spentBefore.cents, paceOf(subject));
     return {
-      setAside: eventSetAside(event, subject.targetCents, ctx.space, ctx.period, carried, spentBefore, ctx.lens),
+      setAside: eventSetAside(event, subject.targetCents, ctx.space, ctx.period, carried, spentBefore.cents, ctx.lens),
       target: withCarried(share, carried),
       realized,
       dueThisPeriod,
       // #557 (user 2026-11-11): a fully funded event that is still to come needs nothing ahead
       settled: ctx.ahead === true && share === 0 && carried > 0 && !isEventPast(event, ctx.period),
-      estimated: total.estimated,
+      // what it cost before comes off the total: a converted payment there is in the target too
+      estimated: total.estimated || (spentBefore.estimated && spentBefore.cents > 0),
     };
   },
   goals: (subject, ctx, carried) => {

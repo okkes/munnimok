@@ -325,11 +325,16 @@ function ActionTile({ icon, label, testId, disabled, onClick }: Readonly<{ icon:
   );
 }
 
-/** what the bar's second figure says: what was spent beyond the funding, funded beyond the target, or still not funded */
-function secondFigure(parts: ReturnType<typeof planBarParts>): { key: TranslationKey; cents: number; color: string } {
-  if (parts.overCents > 0) return { key: 'plan.bar.over', cents: parts.overCents, color: 'var(--m-negative)' };
-  if (parts.aboveCents > 0) return { key: 'plan.bar.above', cents: parts.aboveCents, color: 'var(--m-info)' };
-  return { key: 'plan.bar.gap', cents: parts.gapCents, color: 'var(--m-warning)' };
+/** what the bar's second figure says: what was spent beyond the funding, funded beyond the target, or still not funded;
+ *  `estimated` where the spending or the target it is measured against holds a converted amount */
+function secondFigure(
+  parts: ReturnType<typeof planBarParts>,
+  marks: { target: boolean; spent: boolean },
+): { key: TranslationKey; cents: number; color: string; estimated: boolean } {
+  if (parts.overCents > 0) return { key: 'plan.bar.over', cents: parts.overCents, color: 'var(--m-negative)', estimated: marks.spent };
+  // from here the funding covers the spending: above is measured from the larger of target and spending, the gap from the target
+  if (parts.aboveCents > 0) return { key: 'plan.bar.above', cents: parts.aboveCents, color: 'var(--m-info)', estimated: parts.pastTargetCents > 0 ? marks.spent : marks.target };
+  return { key: 'plan.bar.gap', cents: parts.gapCents, color: 'var(--m-warning)', estimated: marks.target && parts.gapCents > 0 };
 }
 
 /** #692: a plan subject on a page of its own — what it holds, what that leaves in the pool, and how money that leaves in
@@ -385,7 +390,7 @@ export function SubjectScreen({
   const target = offer && wanted !== savedPace ? offerTargetCents(view, offer) : view.targetCents;
   const dirty = (typed !== null && typed !== view.fundedCents) || (!even && pace !== savedPace);
   const parts = planBarParts({ targetCents: target, fundedCents: amount, realizedCents: view.realizedCents });
-  const second = secondFigure(parts);
+  const second = secondFigure(parts, { target: view.targetEstimated === true, spent: view.realizedEstimated === true });
   const toAllocate = model.toAllocateOf(plan);
   const needsMoney = view.status === 'overspent' || shortfallCents(view) > 0;
   // spent past its target (or with none), filling to the target would leave the spending unfunded
@@ -481,7 +486,7 @@ export function SubjectScreen({
                   {t(second.key)}
                 </div>
                 <div className="m-num mt-0.5 text-[16px] font-semibold" style={{ color: second.color }}>
-                  {money(second.cents)}
+                  {markEstimated(money(second.cents), second.estimated)}
                 </div>
               </div>
             </div>

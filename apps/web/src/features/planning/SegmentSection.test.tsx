@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { LangProvider } from '@/i18n';
 import type { PlanSubjectRow } from '@/db/types';
 import type { SubjectView } from '@/domain/planning';
-import { SubjectRow } from './SegmentSection';
+import { SegmentSection, SubjectRow } from './SegmentSection';
 
 const fmt = (cents: number) => `€${(cents / 100).toFixed(2)}`;
 
@@ -135,6 +135,20 @@ describe('a subject’s row in the plan (#557)', () => {
     const stripes = screen.getByTestId('plan-subject-bar-s1-stripes');
     expect(stripes.style.left).toBe('50%');
     expect(stripes.style.width).toBe('25%');
+  });
+
+  it('Fund all reads ≈ when what it would move is worked out from a converted target, and as before when it is not', () => {
+    const section = (views: SubjectView[]) =>
+      render(
+        <LangProvider>
+          <SegmentSection kind="events" views={views} editable canFill fmt={fmt} currency="EUR" onFill={() => {}} onFundToTarget={() => {}} onAdd={() => {}} onOpen={() => {}} />
+        </LangProvider>,
+      );
+    section([view({ targetCents: 461_75, targetEstimated: true }, { segment: 'events' }), view({ targetCents: 10_00 }, { id: 's2', segment: 'events' })]);
+    expect(screen.getByTestId('plan-segment-fundall-events').textContent).toBe('Fund all · ≈ €471.75');
+    cleanup();
+    section([view({ targetCents: 461_75 }, { segment: 'events' }), view({ targetCents: 10_00, fundedCents: 10_00, targetEstimated: true }, { id: 's2', segment: 'events' })]);
+    expect(screen.getByTestId('plan-segment-fundall-events').textContent).toBe('Fund all · €461.75');
   });
 
   it('a goal and an event say their own reason', () => {

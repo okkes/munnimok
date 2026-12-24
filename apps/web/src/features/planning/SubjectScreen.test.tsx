@@ -260,6 +260,8 @@ describe('an event subject whose estimate is kept in another currency', () => {
     await show({ segment: 'events', sourceId: 'trip', estimate: { budgetCents: 500_00, budgetCurrency: 'USD' }, lens: { currency: 'EUR', book: datedBook({ '2026-10-01': { USD: 1.25 } }) } });
     expect(text('plan-event-total-note')).toContain('≈ €400.00');
     expect(text('plan-page-target')).toMatch(/≈ €[1-9]/);
+    // what is still not funded is the converted target less nothing: it holds the estimate too
+    expect(text('plan-page-second')).toMatch(/^Not funded≈ €[1-9]/);
   });
 
   it('without a rate the estimate is named in dollars, asks for nothing and is not counted', async () => {
@@ -275,5 +277,6 @@ describe('an event subject whose estimate is kept in another currency', () => {
     expect(text('plan-event-total-note')).toContain('€500.00');
     expect(text('plan-event-total-note')).not.toContain('≈');
     expect(screen.queryByTestId('plan-page-norate')).toBeNull();
+    expect(text('plan-page-second')).toMatch(/^Not funded€[1-9]/);
   });
 });
