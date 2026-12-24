@@ -12,7 +12,7 @@ import type { Repo } from '@/db/repo';
 import type { StorageBackend } from '@/db/backend';
 import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { useReviewedSettle } from './useReviewedSettle';
-import { ReviewReimbRow, useReviewReimbursements } from './ReviewReimbursements';
+import { BulkLinkWalk, ReviewReimbRow, useReviewReimbursements } from './ReviewReimbursements';
 import { useReviewReceiptLines } from './useReviewReceiptLines';
 import { requestReviewSuggestions, suggestionFor, useReviewSuggestions } from '@/application/reviewSuggestions';
 import type { ReviewSuggestion, ReviewSuggestions } from '@/application/reviewSuggestions';
@@ -65,7 +65,8 @@ import type { Lang, TFunc } from '@/i18n';
 import { loanOwedOf, overpaidByPayment, wouldOverpayCents } from '@/application/loanBalance';
 import { useData } from '@/app/data';
 import { logActivity } from '@/application/activity';
-import { pairWithExistingRow, releasePeerLeg } from '@/application/counterPair';
+import { letCounterGo, pairWithExistingRow, releasePeerLeg } from '@/application/counterPair';
+import { linkWalkTargets } from '@/features/transactions/similarRows';
 import { clearCounterPayments, clearCounterRow, showsFundedPurchases } from '@/domain/counterMatch';
 import { CatSaid } from '@/features/categories/CatSaid';
 import { catParts, useCategories } from '@/features/categories/useCategories';
@@ -412,6 +413,8 @@ async function writeConfirmation(args: {
   releasePeer?: boolean;
   /** #745: a similar row's own plain other side, by row id — it rides that row's write like the card's does */
   bulkPeers?: ReadonlyMap<string, string>;
+  spaceId: string;
+  rows: SpaceTx[] | undefined;
 }): Promise<void> {
   const { draft } = args;
   // cleared fields on a tx that had them need an explicit null; a landed split always writes cats null so the
@@ -437,7 +440,9 @@ async function writeConfirmation(args: {
   });
   for (const item of args.bulk) {
     const fields: TxTransformFields = bulkFieldsFor(item, draft, args.recurringId, args.eventId, args.note);
-    await writeTxTransform(args.set, item, { ...fields, ...peerWriteFor(args.bulkPeers?.get(item.id), false) });
+    // #814: a decision that names no account ends a similar row's own, as it ends the card's; a split's parts carry theirs
+    const freed = draft.linkedAccountId || draft.splits?.length ? {} : await letCounterGo(args.set, args.spaceId, item, args.rows);
+    await writeTxTransform(args.set, item, { ...freed, ...fields, ...peerWriteFor(args.bulkPeers?.get(item.id), false) });
   }
 }
 
@@ -1661,7 +1666,7 @@ interface CardWalk {
   /** arms the exit flight: it takes off when the next card is up */
   leave: () => void;
   hold: (tx: SpaceTx | null) => void;
-  startBulkWalks: (queued: CounterBulk | null, receiptWalk: SpaceTx[]) => void;
+  startBulkWalks: (queued: CounterBulk | null, receiptWalk: SpaceTx[], linkWalk: SpaceTx[]) => void;
   /** the create-category detour comes back to its card with the editor open (#275) */
   takeReopenCats: (txId: string) => boolean;
 }
@@ -1677,6 +1682,9 @@ export function ReviewScreen() {
   // the bulk siblings' receipts walk after the counter queue (only the siblings it settled), else at once (#495)
   const [receiptBulk, setReceiptBulk] = useState<SpaceTx[] | null>(null);
   const pendingReceiptBulk = useRef<SpaceTx[] | null>(null);
+  // #814: the similar rows to link one by one, after the other two walks
+  const [linkBulk, setLinkBulk] = useState<SpaceTx[] | null>(null);
+  const pendingLinkBulk = useRef<SpaceTx[] | null>(null);
   const counterSettled = useRef(new Set<string>());
   // the deck must not advance behind the counter queue: the just-confirmed card stays frozen until it is done (#268)
   const [heldTx, setHeldTx] = useState<SpaceTx | null>(null);
@@ -1746,10 +1754,22 @@ export function ReviewScreen() {
     counterSettled.current.add(item.id);
   };
 
+  // the link walk comes last; with none left the hold is released: the deferred exit flight plays and the deck advances (#268)
+  const endWalks = () => {
+    const links = pendingLinkBulk.current;
+    pendingLinkBulk.current = null;
+    if (links) {
+      setLinkBulk(links);
+      return;
+    }
+    captureLeaving();
+    setHeldTx(null);
+  };
+
   const walk: CardWalk = {
     queue,
     skipped,
-    held: !!counterBulk || !!receiptBulk,
+    held: !!counterBulk || !!receiptBulk || !!linkBulk,
     confirming,
     cardRef,
     leavingHtml,
@@ -1762,12 +1782,14 @@ export function ReviewScreen() {
     leave: captureLeaving,
     hold: setHeldTx,
     // the counter queue first: the receipt walk then takes the siblings it settled (#268, #495)
-    startBulkWalks: (queued, receiptWalk) => {
+    startBulkWalks: (queued, receiptWalk, linkWalk) => {
+      pendingLinkBulk.current = linkWalk.length > 0 ? linkWalk : null;
       if (queued) {
         counterSettled.current = new Set();
         pendingReceiptBulk.current = receiptWalk.length > 0 ? receiptWalk : null;
         setCounterBulk(queued);
       } else if (receiptWalk.length > 0) setReceiptBulk(receiptWalk);
+      else endWalks();
     },
     takeReopenCats: (txId) => {
       const back = returnState.current;
@@ -1840,9 +1862,7 @@ export function ReviewScreen() {
               setReceiptBulk(walkOn);
               return;
             }
-            // release the hold: the deferred exit flight plays now and the deck advances (#268)
-            captureLeaving();
-            setHeldTx(null);
+            endWalks();
           }}
         />
       )}
@@ -1850,13 +1870,25 @@ export function ReviewScreen() {
         <BulkReceiptQueue
           queue={receiptBulk}
           onDone={() => {
-            captureLeaving();
             setReceiptBulk(null);
-            setHeldTx(null);
+            endWalks();
           }}
         />
       )}
     </div>
+    {linkBulk && (
+      <BulkLinkWalk
+        queue={linkBulk}
+        allTxs={allTxs}
+        host={pickerHost}
+        onPicking={setPicking}
+        onDone={() => {
+          setLinkBulk(null);
+          captureLeaving();
+          setHeldTx(null);
+        }}
+      />
+    )}
     </>
   );
 }
@@ -2298,8 +2330,11 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
     const queued = queuedCounterBulk(pickedPeer, bulk, draft, spaceAccounts, recurringId, eventId, note);
     // read now, while the siblings' review flag still stands (#495)
     const receiptWalk = container ? await walkedReceipts(store, spaceId, bulk, receiptsToVerify(bulk, attachableReceipts, receiptProposals)) : [];
+    // #814: a Confirm that links money that came in brings its ticked similar rows up to be linked too
+    const bulkIds = new Set(bulk.map((item) => item.id));
+    const linkWalk = container && reimbs.wholeStaged ? linkWalkTargets(allTxs, tx).filter((item) => bulkIds.has(item.id)) : [];
     // a coming queue freezes the deck on this card; the exit flight plays when it finishes (#268)
-    if (queued || receiptWalk.length > 0) walk.hold(tx);
+    if (queued || receiptWalk.length > 0 || linkWalk.length > 0) walk.hold(tx);
     else walk.leave();
     walk.confirming.current = true;
     try {
@@ -2321,6 +2356,8 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
           pairPeerId: pickedPeer?.txId ?? autoPeerId,
           releasePeer: releasePeer && !pickedPeer,
           bulkPeers,
+          spaceId,
+          rows: allTxs,
         });
         await pairReviewPicks({ store: set.store, repo: set, spaceId }, tx, pairNew ?? autoPeerId, partPeers);
         await pairBulkPeers({ store: set.store, repo: set, spaceId }, bulk, bulkPeers, allTxs);
@@ -2340,7 +2377,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         walk.hold(null);
         return;
       }
-      walk.startBulkWalks(queued, receiptWalk);
+      walk.startBulkWalks(queued, receiptWalk, linkWalk);
       // other billing cycles of a linked recurring adopt the link in an idle moment, off the tap's path (#554)
       if (recurringId || draft.splits?.some((s) => !!s.recurringId)) runWhenIdle(() => void recurringOps.reconcile().catch(() => undefined));
       // what this card taught reaches the cards still waiting: no stored input shows that the memory moved

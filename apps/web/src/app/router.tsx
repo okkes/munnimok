@@ -269,6 +269,8 @@ const reviewRoute = createRoute({
     ...(typeof search.space === 'string' && search.space.length > 0 ? { space: search.space } : {}),
     // the reimbursement picker over the card is a history entry of its own: back returns to the card as it was
     ...(String(search.reimb) === '1' ? { reimb: '1' } : {}),
+    // #814: the run over similar rows after a Confirm that linked its card; one entry, so back leaves the run
+    ...(search.reimb === 'walk' ? { reimb: 'walk' } : {}),
     ...(typeof search.part === 'string' && search.part.length > 0 ? { part: search.part } : {}),
   }),
 });

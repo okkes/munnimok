@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
 import type { SpaceTx } from '@/application/transactions';
 import { useData } from '@/app/data';
@@ -27,6 +28,7 @@ import { Icon } from '@/ui/Icon';
 import { ReimburseLinkPicker, StagedLinkRows, linkEntriesFor } from '@/features/transactions/ReimburseLinkScreen';
 import type { PickedLink } from '@/features/transactions/ReimburseLinkScreen';
 import { useReimburseLinks } from '@/features/transactions/useReimburseLinks';
+import { useWriteFailure } from '@/ui/WriteFailedNote';
 
 /** the staged picks' key for the whole card; a part's picks go under the part's id */
 const WHOLE = '';
@@ -160,6 +162,78 @@ export interface ReviewReimbursements {
   /** inside the confirm's burst, after the card's own writes: the links go onto the row as the confirm left it */
   /** writes the staged links through the confirm's own set: they stand or fall with the card */
   writeStaged: (set: Repo) => Promise<void>;
+}
+
+/** #814: after a Confirm that linked its card, the similar rows confirmed with it come up one by one in the same
+ *  picker. Each link is written as it is made; the run is one entry of history, so back leaves it */
+export function BulkLinkWalk({
+  queue,
+  allTxs,
+  host,
+  onPicking,
+  onDone,
+}: Readonly<{
+  queue: readonly SpaceTx[];
+  allTxs: SpaceTx[] | undefined;
+  /** where the picker is drawn: it stands in for the whole screen */
+  host: HTMLElement | null;
+  onPicking: (picking: boolean) => void;
+  /** fires once: the last row answered, or the person went back */
+  onDone: () => void;
+}>) {
+  const navigate = useNavigate();
+  const router = useRouter();
+  const search = useSearch({ strict: false }) as { space?: string; reimb?: string };
+  const { linkMany } = useReimburseLinks(allTxs);
+  const failure = useWriteFailure('reimburse.link');
+  const [index, setIndex] = useState(0);
+  const asked = useRef(false);
+  const entered = useRef(false);
+  const open = search.reimb === 'walk';
+  const space = search.space;
+
+  useEffect(() => {
+    if (asked.current) return;
+    asked.current = true;
+    void navigate({ to: '/review', search: { ...(space ? { space } : {}), reimb: 'walk' } });
+  }, [navigate, space]);
+  useEffect(() => {
+    if (open) entered.current = true;
+    else if (entered.current) onDone();
+  }, [open, onDone]);
+  useLayoutEffect(() => {
+    onPicking(open);
+    return () => onPicking(false);
+  }, [onPicking, open]);
+
+  const row = allTxs?.find((item) => item.id === queue[index]?.id);
+  const onward = () => {
+    if (index + 1 >= queue.length) router.history.back();
+    else setIndex(index + 1);
+  };
+  // a row that left while the run stood (deleted on another device) is passed over
+  const gone = open && !!allTxs && !row;
+  useEffect(() => {
+    if (gone) onward();
+  });
+  if (!open || !host || !row) return null;
+  return createPortal(
+    <ReimburseLinkPicker
+      // each row starts clean: nothing picked for the row before rides along
+      key={row.id}
+      tx={row}
+      allTxs={allTxs}
+      walk={{ at: index + 1, of: queue.length, onSkip: onward }}
+      onConfirm={async (picks) => {
+        const saved = await failure.run(() => linkMany(linkEntriesFor(row, undefined, picks)));
+        if (saved) onward();
+        return saved;
+      }}
+      writeFailed={failure.failed}
+      onBack={() => router.history.back()}
+    />,
+    host,
+  );
 }
 
 /** reimbursement links picked on a review card wait for its Confirm, like everything else the card stages */

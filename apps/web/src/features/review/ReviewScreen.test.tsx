@@ -2548,7 +2548,7 @@ describe('reimbursements on the review card', () => {
   });
 
   /** oldest-first queue: an old date makes the first row the CURRENT card */
-  async function seedRows(rows: Record<string, { date: string; amountCents: number; merchant: string; catId: string; needsReview: 0 | 1; currency?: string; reimbursements?: { txId: string; amountCents: number }[] }>) {
+  async function seedRows(rows: Record<string, { date: string; amountCents: number; merchant: string; catId: string; needsReview: 0 | 1; currency?: string; linkedAccountId?: string; reimbursements?: { txId: string; amountCents: number }[] }>) {
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('seed-reimb'), { trackOutbox: false });
     for (const [id, row] of Object.entries(rows)) {
@@ -2796,6 +2796,104 @@ describe('reimbursements on the review card', () => {
     }, { timeout: 8000 });
     db.close();
   }, 25_000);
+
+  it('#814: a category without an account, confirmed for similar rows too, ends the account such a row named as its other side', async () => {
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await seedRows({
+      'ga-1': { date: '2020-03-01', amountCents: 1500, merchant: 'PAYBACK ROBIN', catId: 'uncategorized', needsReview: 1 },
+      'ga-2': { date: '2020-03-08', amountCents: 2500, merchant: 'PAYBACK ROBIN', catId: 'uncategorized', needsReview: 1, linkedAccountId: 'demo_save' },
+    });
+    await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('PAYBACK ROBIN'), { timeout: 5000 });
+
+    fireEvent.click(screen.getByTestId('review-category-chip'));
+    await screen.findByTestId('part-cats-editor');
+    fireEvent.click(screen.getByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId('catpicker-reimburse'));
+    await waitFor(() => expect((screen.getByTestId('part-cat-save') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('part-cat-save'));
+    await waitFor(() => expect(screen.getByTestId('review-category-chip').textContent).toContain('Received reimbursement'));
+    fireEvent.click(await screen.findByTestId('review-bulk-toggle'));
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => {
+      const sibling = await db.transactions.get('ga-2');
+      expect(sibling?.needsReview).toBe(0);
+      expect(sibling?.catId).toBe('reimburse');
+      expect(sibling?.linkedAccountId ?? null).toBeNull();
+    }, { timeout: 8000 });
+    db.close();
+  }, 25_000);
+
+  it('#814: a Confirm that links money that came in brings its ticked similar rows up one by one, to be linked or skipped', async () => {
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await seedRows({
+      'gw-1': { date: '2020-03-01', amountCents: 1500, merchant: 'PAYBACK ROBIN', catId: 'uncategorized', needsReview: 1 },
+      'gw-2': { date: '2020-03-08', amountCents: 2500, merchant: 'PAYBACK ROBIN', catId: 'uncategorized', needsReview: 1 },
+      'gw-3': { date: '2020-03-15', amountCents: 1000, merchant: 'PAYBACK ROBIN', catId: 'uncategorized', needsReview: 1 },
+      'gw-dinner': { date: '2020-02-27', amountCents: -3000, merchant: 'HARBOURDINNER', catId: 'restaurants', needsReview: 0 },
+      'gw-taxi': { date: '2020-03-05', amountCents: -5000, merchant: 'NIGHTTAXI', catId: 'restaurants', needsReview: 0 },
+    });
+    await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('PAYBACK ROBIN'), { timeout: 5000 });
+
+    fireEvent.click(screen.getByTestId('review-reimb-row'));
+    await pickInPicker('gw-dinner', 'HARBOURDINNER');
+    await screen.findByTestId('review-reimb-staged-gw-dinner');
+    fireEvent.click(await screen.findByTestId('review-bulk-toggle'));
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+
+    // the older similar row first, in the same picker, with its place in the walk
+    const first = await screen.findByTestId('reimb-walk', {}, { timeout: 10_000 });
+    expect(first.textContent).toContain('1 of 2');
+    expect(screen.getByTestId('reimb-link-anchor').textContent).toContain('€25.00');
+    fireEvent.change(screen.getByTestId('reimb-link-search'), { target: { value: 'NIGHTTAXI' } });
+    fireEvent.click((await screen.findAllByTestId(/^reimb-(pick|suggest)-gw-taxi-check$/, {}, { timeout: 5000 }))[0]);
+    fireEvent.click(screen.getByTestId('reimb-save'));
+
+    await waitFor(() => expect(screen.getByTestId('reimb-walk').textContent).toContain('2 of 2'), { timeout: 5000 });
+    expect(screen.getByTestId('reimb-link-anchor').textContent).toContain('€10.00');
+    // nothing picked for the row before rides along
+    expect((screen.getByTestId('reimb-save') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId('reimb-walk-skip'));
+
+    // the walk over, the deck moves on to the next payment
+    await waitFor(() => expect(screen.queryByTestId('screen-reimb-link')).toBeNull(), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('review-card').textContent).not.toContain('PAYBACK ROBIN'), { timeout: 10_000 });
+    const db = new MunniDB('munni_demo');
+    const links = async (id: string) => ((await db.transactions.get(id))?.reimbursements ?? []).map(({ txId, amountCents }) => ({ txId, amountCents }));
+    expect(await links('gw-dinner')).toEqual([{ txId: 'gw-1', amountCents: 1500 }]);
+    expect(await links('gw-taxi')).toEqual([{ txId: 'gw-2', amountCents: 2500 }]);
+    for (const id of ['gw-1', 'gw-2', 'gw-3']) expect((await db.transactions.get(id))?.needsReview).toBe(0);
+    expect((await db.transactions.get('gw-3'))?.catId).toBe('reimburse');
+    db.close();
+  }, 40_000);
+
+  it('#814: going back out of the walk ends it, and the deck moves on', async () => {
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await seedRows({
+      'gb-1': { date: '2020-03-01', amountCents: 1500, merchant: 'PAYBACK ROBIN', catId: 'uncategorized', needsReview: 1 },
+      'gb-2': { date: '2020-03-08', amountCents: 2500, merchant: 'PAYBACK ROBIN', catId: 'uncategorized', needsReview: 1 },
+      'gb-dinner': { date: '2020-02-27', amountCents: -3000, merchant: 'HARBOURDINNER', catId: 'restaurants', needsReview: 0 },
+    });
+    await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('PAYBACK ROBIN'), { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('review-reimb-row'));
+    await pickInPicker('gb-dinner', 'HARBOURDINNER');
+    await screen.findByTestId('review-reimb-staged-gb-dinner');
+    fireEvent.click(await screen.findByTestId('review-bulk-toggle'));
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+    expect((await screen.findByTestId('reimb-walk', {}, { timeout: 10_000 })).textContent).toContain('1 of 1');
+
+    fireEvent.click(screen.getByTestId('reimb-link-back'));
+    await waitFor(() => expect(screen.queryByTestId('screen-reimb-link')).toBeNull(), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('review-card').textContent).not.toContain('PAYBACK ROBIN'), { timeout: 10_000 });
+    const db = new MunniDB('munni_demo');
+    expect((await db.transactions.get('gb-2'))?.needsReview).toBe(0);
+    expect((await db.transactions.get('gb-dinner'))?.reimbursements?.map((link) => link.txId)).toEqual(['gb-1']);
+    db.close();
+  }, 40_000);
 });
 
 describe('a split confirmed on the review card: the pot holds what the parts say', () => {
