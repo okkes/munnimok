@@ -191,9 +191,9 @@ public class ConnectorApiFactory : MunniApiFactory, IAsyncLifetime
     /// <summary>Runs a bank allows per account and day.</summary>
     protected virtual int BankRunsPerDay => 1000;
 
-    public async Task InitializeAsync() => ControlPlane = await ControlPlaneHost.StartAsync(FetchWaitSeconds, MockRecordCap, MockBankClock);
+    public async ValueTask InitializeAsync() => ControlPlane = await ControlPlaneHost.StartAsync(FetchWaitSeconds, MockRecordCap, MockBankClock);
 
-    async Task IAsyncLifetime.DisposeAsync()
+    async ValueTask IAsyncDisposable.DisposeAsync()
     {
         await base.DisposeAsync();
         await ControlPlane.DisposeAsync();

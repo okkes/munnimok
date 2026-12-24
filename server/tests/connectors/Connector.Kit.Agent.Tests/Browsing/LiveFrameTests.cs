@@ -2,7 +2,6 @@ using Connector.Kit.Agent.Browsing;
 using Connector.Kit.Challenges;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Playwright;
-using Xunit.Abstractions;
 
 namespace Connector.Kit.Agent.Tests;
 
@@ -18,14 +17,14 @@ public sealed class LiveFrameTests(ITestOutputHelper output) : IAsyncLifetime
     private IPlaywright? _playwright;
     private IBrowser? _browser;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _playwright = await Microsoft.Playwright.Playwright.CreateAsync();
         _browser = await _playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
         _decoder = new JpegProbe(await _browser.NewPageAsync());
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_browser is not null) await _browser.CloseAsync();
         _playwright?.Dispose();

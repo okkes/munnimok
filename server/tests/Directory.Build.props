@@ -5,6 +5,16 @@
     ONE assembly (MunniCoverageAssembly), since a shared results directory holds every project's report and a
     report's line-rate also counts referenced assemblies. The connector tests opt out; coverage-gate.mjs unions them.
   -->
+  <!-- xunit v3 runs a test project as its own program: a library has no tests the runner can start.
+       The package is the flavour without the Microsoft Testing Platform (xunit.v3.mtp-off): dotnet test on the .NET 10 SDK
+       refuses that platform under VSTest, and the gate below, the pipeline and Sonar read VSTest's coverage collector -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- xUnit1051 wants the test's own cancellation token on every awaited call: no run here is cancelled part-way,
+         so the token would change two thousand calls and no outcome -->
+    <NoWarn>$(NoWarn);xUnit1051</NoWarn>
+  </PropertyGroup>
+
   <PropertyGroup>
     <RunSettingsFilePath>$(MSBuildThisFileDirectory)coverlet.runsettings</RunSettingsFilePath>
     <MunniCoverageLineFloor>85</MunniCoverageLineFloor>

@@ -1,6 +1,5 @@
 using Connector.Kit.Agent.Browsing;
 using Microsoft.Playwright;
-using Xunit.Abstractions;
 
 namespace Connector.Kit.Agent.Tests.Browsing;
 

@@ -13,7 +13,6 @@ using Munni.Api.Data;
 using Munni.Api.Events;
 using Munni.Api.Social;
 using Munni.Api.Sync;
-using Xunit.Abstractions;
 
 namespace Munni.Api.Tests;
 
