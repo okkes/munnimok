@@ -70,9 +70,11 @@ async function takeProposed(store: StorageBackend, repo: Repo, spaceId: string, 
 
 /** #767: filed by the lines of its receipt, the row's receipt keeps what each line was filed under: the sheet reopens on it */
 async function keepPicks(store: StorageBackend, repo: Repo, spaceId: string, tx: SpaceTx, filing: ReviewSuggestion['filing']): Promise<void> {
-  const link = filing && (await store.get('receiptLink', filing.linkId));
-  if (!filing || link?.deleted !== 0 || !isLinkedTo(link, tx.id)) return;
-  await repo.upsert('receiptLink', spaceId, link.id, { picks: { ...link.picks, [tx.id]: filing.picks } });
+  for (const filed of filing ?? []) {
+    const link = await store.get('receiptLink', filed.linkId);
+    if (link?.deleted !== 0 || !isLinkedTo(link, tx.id)) continue;
+    await repo.upsert('receiptLink', spaceId, link.id, { picks: { ...link.picks, [tx.id]: filed.picks } });
+  }
 }
 
 async function attachFitting(repo: Repo, spaceId: string, tx: SpaceTx, receiptId: string | undefined, receipts: AttachableReceipts | null): Promise<boolean> {

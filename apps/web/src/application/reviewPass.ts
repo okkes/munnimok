@@ -12,7 +12,7 @@ import { isPaypalAccount, isPaypalFunding } from '@/domain/paypal';
 import { predictTx } from '@/domain/predictCategory';
 import { canBeRecurringCost, recurringAmountMatches, recurringCurrency } from '@/domain/recurring';
 import { storyBasis, suggestDraft } from '@/domain/reviewSuggest';
-import { receiptFiling } from '@/domain/receiptCats';
+import { receiptsFiling } from '@/domain/receiptCats';
 import { compareFits, expensesByCost, foreignReceiptDays, rateDaysOf, receiptFit } from '@/domain/storeReceipts';
 import type { ConvertOnDay } from '@/domain/storeReceipts';
 import { withCategory, withCats } from '@/domain/reviewDraft';
@@ -57,7 +57,8 @@ export interface ReviewSuggestion {
    *  cost and event where that filing can carry them */
   fill?: Opinion;
   /** the fill's categories come from the lines of a receipt: what each line was filed under stays with its link */
-  filing?: { linkId: string; picks: ReceiptPick[] };
+  /** #806: one entry per receipt the row is filed by */
+  filing?: { linkId: string; picks: ReceiptPick[] }[];
 }
 
 export type ReviewSuggestions = Record<string, ReviewSuggestion>;
@@ -92,7 +93,9 @@ const ANSWER_FIELDS = ['items', 'lineCats', 'totalCents', 'currency', 'date'] as
 
 /** moves when a row gets, loses or is asked about a receipt, when that is read, and when its lines get an answer */
 const receiptStamp = (tied: TiedReceipt | undefined): string =>
-  tied && tied.how !== 'fits' ? [tied.how, tied.receipt.id, ...ANSWER_FIELDS.map((field) => tied.receipt.fieldVersions[field] ?? '')].join('|') : '';
+  tied && tied.how !== 'fits'
+    ? [tied.how, ...tied.all.flatMap(({ receipt }) => [receipt.id, ...ANSWER_FIELDS.map((field) => receipt.fieldVersions[field] ?? '')])].join('|')
+    : '';
 
 export async function prepareSpaceMap(store: StorageBackend, spaceId: string, views: SpaceViews, rates: ReceiptRates): Promise<ReviewSuggestions> {
   return (await prepareSpace(store, spaceId, views, rates)).byTx;
@@ -122,9 +125,11 @@ async function prepareSpace(store: StorageBackend, spaceId: string, views: Space
   const spaceCurrency = spaces.find((s) => s.id === spaceId)?.currency ?? 'EUR';
   const liveEvents = new Set(events.filter((e) => e.deleted === 0 && e.archived !== 1).map((e) => e.id));
   const tied = await tiedReceipts(store, links, queue.map((tx) => tx.id));
-  const foreign = await foreignMoney(store, receipts, queue, all, queue.flatMap((tx) => rateDaysOf(tied.get(tx.id)?.receipt, tx.currency)), rates);
+  const tiedDays = queue.flatMap((tx) => (tied.get(tx.id)?.all ?? []).flatMap(({ receipt }) => rateDaysOf(receipt, tx.currency)));
+  const foreign = await foreignMoney(store, receipts, queue, all, tiedDays, rates);
   for (const [txId, receipt] of fittingReceipts(queue.filter((tx) => !tied.has(tx.id)), receipts, foreign)) {
-    tied.set(txId, { receipt, linkId: receiptLinkId(spaceId, receipt.id), how: 'fits' });
+    const linkId = receiptLinkId(spaceId, receipt.id);
+    tied.set(txId, { receipt, linkId, how: 'fits', all: [{ receipt, linkId }] });
   }
 
   const known = (catId: string) => catId !== UNCATEGORIZED_ID && cats.byId(catId).id === catId;
@@ -140,18 +145,20 @@ interface TiedReceipt {
   receipt: ReceiptRow;
   linkId: string;
   how: 'holds' | 'asked' | 'fits';
+  /** #806: every receipt the row holds, by receipt day then id, as the payment's page lists them; else the one named above */
+  all: readonly { receipt: ReceiptRow; linkId: string }[];
 }
 
-/** newest first, as the card and the payment's page pick among several */
 async function tiedReceipts(store: StorageBackend, links: readonly ReceiptLinkRow[], txIds: readonly string[]): Promise<Map<string, TiedReceipt>> {
   const asked = new Set(txIds);
   const joined = await linkedReceipts(store, links.filter((link) => [...linkedTxIds(link), link.proposedTxId].some((id) => !!id && asked.has(id))));
   const tied = new Map<string, TiedReceipt>();
   if (joined.length === 0) return tied;
   for (const txId of txIds) {
-    const held = joined.find((link) => isLinkedTo(link, txId));
-    const link = held ?? joined.find((l) => !l.txId && l.proposedTxId === txId);
-    if (link) tied.set(txId, { receipt: link.receipt, linkId: link.id, how: held ? 'holds' : 'asked' });
+    const held = joined.filter((link) => isLinkedTo(link, txId)).sort((a, b) => a.date.localeCompare(b.date) || a.receiptId.localeCompare(b.receiptId));
+    const links = held.length > 0 ? held : joined.filter((l) => !l.txId && l.proposedTxId === txId).slice(0, 1);
+    const all = links.map((link) => ({ receipt: link.receipt, linkId: link.id }));
+    if (all.length > 0) tied.set(txId, { ...all[0], how: held.length > 0 ? 'holds' : 'asked', all });
   }
   return tied;
 }
@@ -277,7 +284,9 @@ function suggestRow(row: SpaceTx, ctx: RowContext): ReviewSuggestion {
   const tied = ctx.tied.get(tx.id);
   // as on the card: the lines file what the draft leaves open, and a recurring cost with a category keeps its own
   const filing =
-    recurring?.catId || !tied ? null : receiptFiling({ ...draft, amountCents: tx.amountCents, currency: tx.currency }, tied.receipt, ctx.known, ctx.foreign?.convert);
+    recurring?.catId || !tied
+      ? null
+      : receiptsFiling({ ...draft, amountCents: tx.amountCents, currency: tx.currency }, tied.all.map(({ receipt }) => receipt), ctx.known, ctx.foreign?.convert);
   const eventId = prediction?.eventId && ctx.liveEvents.has(prediction.eventId) ? prediction.eventId : undefined;
   return {
     // of the row as it is stored: that is what the card is asked for
@@ -292,7 +301,7 @@ function suggestRow(row: SpaceTx, ctx: RowContext): ReviewSuggestion {
     receiptId: tied?.how === 'fits' ? tied.receipt.id : undefined,
     proposalId: tied?.how === 'asked' ? tied.linkId : undefined,
     fill: fillOf(row, filing ? withCats(draft, filing.cats) : draft, counterType, recurring?.id, eventId),
-    filing: filing && tied ? { linkId: tied.linkId, picks: filing.picks } : undefined,
+    filing: filing && tied ? tied.all.map(({ linkId }, at) => ({ linkId, picks: filing.picks[at] })) : undefined,
   };
 }
 

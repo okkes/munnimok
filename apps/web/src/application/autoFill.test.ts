@@ -14,6 +14,7 @@ import { lineMark } from '@/domain/receiptLineCats';
 import type { LineCat, ReceiptItem } from '@/db/types';
 import { RATES_META_KEY } from '@/lib/rates';
 import { autoFillSpace, autoFillSpaces } from './autoFill';
+import { writeReceiptLink } from './receiptLinkRows';
 import { prepareReviewSuggestions, spacesWithNewReceipts } from './reviewSuggestions';
 import { shownBalanceIn } from '@/test/balances';
 
@@ -377,6 +378,23 @@ describe('#565: a transaction is filled with what munni works out the moment it 
       const link = await store.get('receiptLink', receiptLinkId(SPACE, 'r1'));
       expect(link?.txId).toBe('p1');
       expect(link?.picks?.p1).toEqual([{ line: 0, catId: 'clothing', amountCents: 800 }, { line: 1, catId: 'clothing', amountCents: 800 }]);
+      expect(await pass()).toBe(0);
+    });
+
+    it('#806: a row holding two receipts that only together state its amount is filed by the lines of both, and each receipt keeps its own picks', async () => {
+      const { seed, store, land, pass, row } = await fixture();
+      const HAT: ReceiptItem[] = [{ name: 'Hat', totalCents: 900 }];
+      await seed.upsert('receipt', SPACE, 'r1', { ...receipt, lineCats: said(SOCKS, { 0: 'clothing', 1: 'clothing' }) } as never);
+      await seed.upsert('receipt', SPACE, 'r2', { ...receipt, date: '2026-11-21', totalCents: 900, items: HAT, lineCats: said(HAT, { 0: 'restaurants' }) } as never);
+      await land('p1', { ...shoes, amountCents: -2500 });
+      // the person put both on the payment
+      await writeReceiptLink(seed, SPACE, { id: 'r1', spaceId: SPACE }, 'p1', false);
+      await writeReceiptLink(seed, SPACE, { id: 'r2', spaceId: SPACE }, 'p1', false);
+      await pass();
+      const cats = [...((await row('p1')).cats ?? [])].sort((a, b) => a.catId.localeCompare(b.catId));
+      expect(cats).toMatchObject([{ catId: 'clothing', amountCents: 1600 }, { catId: 'restaurants', amountCents: 900 }]);
+      expect((await store.get('receiptLink', receiptLinkId(SPACE, 'r1')))?.picks?.p1).toEqual([{ line: 0, catId: 'clothing', amountCents: 800 }, { line: 1, catId: 'clothing', amountCents: 800 }]);
+      expect((await store.get('receiptLink', receiptLinkId(SPACE, 'r2')))?.picks?.p1).toEqual([{ line: 0, catId: 'restaurants', amountCents: 900 }]);
       expect(await pass()).toBe(0);
     });
 
