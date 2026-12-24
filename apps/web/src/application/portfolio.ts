@@ -7,6 +7,7 @@ import { holdingView, portfolioTotals, quoteKey } from '@/domain/portfolio';
 import type { HoldingView, PortfolioTotals } from '@/domain/portfolio';
 import { parseDegiroPortfolio, parseDegiroTransactions } from '@/domain/degiro';
 import { logActivity, logRowActivity } from './activity';
+import type { ParsedHolding } from '@/domain/degiro';
 import type { HoldingRow, LotRow } from '@/db/types';
 import { apiFetch } from '@/lib/api';
 
@@ -102,6 +103,8 @@ export function useQuoteRefresh(): void {
 export interface DegiroImportResult {
   holdings: number;
   lots: number;
+  /** entries the file gives no currency for, or another than their holding's */
+  skipped: number;
 }
 
 export interface PortfolioOps {
@@ -115,26 +118,39 @@ export interface PortfolioOps {
 export function usePortfolioOps(): PortfolioOps {
   const { store, repo, spaceId } = useData();
 
-  const upsertHolding = async (parsed: { key: string; name: string; isin?: string; assetClass: HoldingRow['assetClass'] }): Promise<number> => {
-    if (await store.get('holding', parsed.key)) return 0;
+  // a holding kept already is never rewritten: its lots are in its currency, whatever a later file states
+  const upsertHolding = async (parsed: ParsedHolding): Promise<{ added: number; currency: string | null }> => {
+    const kept = await store.get('holding', parsed.key);
+    if (kept) return { added: 0, currency: kept.currency };
+    if (parsed.currency === null) return { added: 0, currency: null };
     await repo.upsert('holding', spaceId, parsed.key, {
       name: parsed.name,
       isin: parsed.isin,
       assetClass: parsed.assetClass,
-      currency: 'EUR',
+      currency: parsed.currency,
       priceSource: 'manual',
     });
-    return 1;
+    return { added: 1, currency: parsed.currency };
   };
 
   const importTransactionsFile = async (text: string): Promise<DegiroImportResult> => {
     const { holdings, lots } = parseDegiroTransactions(text);
     let holdingCount = 0;
     let lotCount = 0;
-    for (const parsed of holdings) holdingCount += await upsertHolding(parsed);
+    let skipped = 0;
+    const currencyOf = new Map<string, string | null>();
+    for (const parsed of holdings) {
+      const { added, currency } = await upsertHolding(parsed);
+      holdingCount += added;
+      currencyOf.set(parsed.key, currency);
+    }
     for (const parsed of lots) {
+      if (await store.get('lot', parsed.key)) continue;
       const totalCents = parsed.amount.cents;
-      if (totalCents === null || (await store.get('lot', parsed.key))) continue;
+      if (totalCents === null || parsed.amount.currency !== currencyOf.get(parsed.holdingKey)) {
+        skipped += 1;
+        continue;
+      }
       await repo.upsert('lot', spaceId, parsed.key, {
         holdingId: parsed.holdingKey,
         kind: parsed.kind,
@@ -144,14 +160,20 @@ export function usePortfolioOps(): PortfolioOps {
       });
       lotCount += 1;
     }
-    return { holdings: holdingCount, lots: lotCount };
+    return { holdings: holdingCount, lots: lotCount, skipped };
   };
 
   const importPortfolioFile = async (text: string): Promise<DegiroImportResult> => {
     let holdingCount = 0;
     let lotCount = 0;
+    let skipped = 0;
     for (const parsed of parseDegiroPortfolio(text)) {
-      holdingCount += await upsertHolding(parsed);
+      const { added, currency } = await upsertHolding(parsed);
+      holdingCount += added;
+      if (currency === null) {
+        skipped += 1;
+        continue;
+      }
       // a position without transaction history opens at unknown cost
       const openKey = `deg:open:${parsed.key}`;
       const hasLots = (await store.bySpace('lot', spaceId)).some(
@@ -168,16 +190,17 @@ export function usePortfolioOps(): PortfolioOps {
         lotCount += 1;
       }
     }
-    return { holdings: holdingCount, lots: lotCount };
+    return { holdings: holdingCount, lots: lotCount, skipped };
   };
 
   const importDegiro = async (files: readonly { name: string; text: string }[]): Promise<DegiroImportResult> => {
-    const total: DegiroImportResult = { holdings: 0, lots: 0 };
+    const total: DegiroImportResult = { holdings: 0, lots: 0, skipped: 0 };
     for (const file of files) {
       const isTransactions = /datum,tijd|date,time/i.test(file.text.slice(0, 200)) || /transaction/i.test(file.name);
       const result = isTransactions ? await importTransactionsFile(file.text) : await importPortfolioFile(file.text);
       total.holdings += result.holdings;
       total.lots += result.lots;
+      total.skipped += result.skipped;
     }
     return total;
   };

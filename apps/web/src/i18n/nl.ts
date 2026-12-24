@@ -2927,6 +2927,8 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'pf.import': 'Broker-CSV importeren',
   'pf.importSub': 'DEGIRO Portfolio.csv en Transactions.csv — verwerkt op dit apparaat',
   'pf.importResult': '{holdings} posities en {lots} regels geïmporteerd.',
+  'pf.importSkippedOne': '1 regel overgeslagen: het bestand noemt er geen valuta bij, of een andere dan die van de positie.',
+  'pf.importSkipped': '{n} regels overgeslagen: het bestand noemt er geen valuta bij, of een andere dan die van hun positie.',
   'pf.noPrice': 'Geen koers',
   'pf.units': 'stuks',
   'pf.avgCost': 'gem. {amount}',

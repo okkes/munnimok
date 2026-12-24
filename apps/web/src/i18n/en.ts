@@ -2925,6 +2925,8 @@ export const en = {
   'pf.import': 'Import broker CSV',
   'pf.importSub': 'DEGIRO Portfolio.csv and Transactions.csv — parsed on this device',
   'pf.importResult': 'Imported {holdings} holdings and {lots} lots.',
+  'pf.importSkippedOne': '1 entry left out: the file gives no currency for it, or another than its holding’s.',
+  'pf.importSkipped': '{n} entries left out: the file gives no currency for them, or another than their holding’s.',
   'pf.noPrice': 'No price',
   'pf.units': 'units',
   'pf.avgCost': 'avg {amount}',

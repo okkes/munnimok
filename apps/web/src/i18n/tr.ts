@@ -2927,6 +2927,8 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'pf.import': 'Aracı kurum CSV içe aktar',
   'pf.importSub': 'DEGIRO Portfolio.csv ve Transactions.csv — bu cihazda işlenir',
   'pf.importResult': '{holdings} pozisyon ve {lots} kayıt içe aktarıldı.',
+  'pf.importSkippedOne': '1 kayıt atlandı: dosya para birimini vermiyor ya da pozisyonunkinden farklı bir para birimi veriyor.',
+  'pf.importSkipped': '{n} kayıt atlandı: dosya para birimlerini vermiyor ya da pozisyonlarınkinden farklı bir para birimi veriyor.',
   'pf.noPrice': 'Fiyat yok',
   'pf.units': 'adet',
   'pf.avgCost': 'ort. {amount}',

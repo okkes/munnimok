@@ -181,6 +181,37 @@ describe('Portfolio (demo identity)', () => {
     await waitFor(() => expect(screen.getByTestId('pf-import-result').textContent).toMatch(/0 .* 0|0 pos|0 holdings/i));
   }, 15_000);
 
+  it('an import keeps each holding in the currency the file booked its cost in, and leaves out what it cannot place', async () => {
+    renderApp('/portfolio');
+    await screen.findByTestId('pf-empty');
+    const header = DEGIRO_TX.split('\n')[0];
+    const first = [
+      header,
+      '02-06-2026,09:15,WORLD FUND,XX0000000001,EAM,XAMS,4,25.50,EUR,-102.00,EUR,-102.00,EUR,,-1.00,EUR,-103.00,EUR,ord-a',
+      // booked from a dollar account, its cost charged in euro: the cost has no place in a dollar holding
+      '03-06-2026,15:40,EXAMPLE TECH INC,XX0000000002,NDQ,XNAS,10,150.00,USD,-1500.00,USD,-1500.00,USD,,-2.50,EUR,-1502.50,USD,ord-b',
+      '04-06-2026,02:10,SAMPLE MOTORS,XX0000000003,TYO,XTKS,100,2500,JPY,-250000,JPY,-250000,JPY,,-500,JPY,-250500,JPY,ord-c',
+      '05-06-2026,10:00,BROKEN ROW CO,XX0000000004,EAM,XAMS,1,10.00,E?R,-10.00,,-10.00,,,,,-10.00,,ord-d',
+    ].join('\n');
+    fireEvent.change(screen.getByTestId('pf-import-file'), { target: { files: [new File([first], 'Transactions.csv', { type: 'text/csv' })] } });
+    await waitFor(() => expect(screen.getByTestId('pf-import-skipped').textContent).toBe('2 entries left out: the file gives no currency for them, or another than their holding’s.'), { timeout: 5000 });
+
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    const holdings = async () => Object.fromEntries((await db.holdings.toArray()).map((h) => [h.id, h.currency]));
+    const lots = async () => Object.fromEntries((await db.lots.toArray()).map((l) => [l.id, l.totalCents]));
+    expect(await holdings()).toEqual({ 'hold:XX0000000001': 'EUR', 'hold:XX0000000002': 'USD', 'hold:XX0000000003': 'JPY' });
+    expect(await lots()).toEqual({ 'deg:ord-a': -10_200, 'deg:ord-a:fee': -100, 'deg:ord-b': -150_000, 'deg:ord-c': -250_000, 'deg:ord-c:fee': -500 });
+
+    // a holding already kept is not rewritten: a later file booking it in another currency adds nothing to it
+    const later = [header, '10-06-2026,09:00,SAMPLE MOTORS,XX0000000003,TYO,XTKS,10,2600,JPY,-26000,JPY,-160.00,EUR,163.0,,,-160.00,EUR,ord-e'].join('\n');
+    fireEvent.change(screen.getByTestId('pf-import-file'), { target: { files: [new File([later], 'Transactions.csv', { type: 'text/csv' })] } });
+    await waitFor(() => expect(screen.getByTestId('pf-import-skipped').textContent).toBe('1 entry left out: the file gives no currency for it, or another than its holding’s.'), { timeout: 5000 });
+    expect((await holdings())['hold:XX0000000003']).toBe('JPY');
+    expect(Object.keys(await lots())).not.toContain('deg:ord-e');
+    db.close();
+  }, 20_000);
+
   it('an account reads Coming soon: no way to add or import, and a holding address leads back to it', async () => {
     renderAppAsUser('/portfolio/h_any');
     await screen.findByTestId('pf-coming-soon', {}, { timeout: 5000 });

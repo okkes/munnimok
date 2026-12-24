@@ -399,6 +399,11 @@ function PortfolioWorkspace() {
             {t('pf.importResult', { holdings: importResult.holdings, lots: importResult.lots })}
           </p>
         )}
+        {importResult && importResult.skipped > 0 && (
+          <p className="px-1 text-[12px] text-warning" data-testid="pf-import-skipped">
+            {importResult.skipped === 1 ? t('pf.importSkippedOne') : t('pf.importSkipped', { n: importResult.skipped })}
+          </p>
+        )}
       </div>
       <HoldingFormSheet initial={formInitial} currency={currency} onClose={() => setFormInitial(null)} />
     </div>
