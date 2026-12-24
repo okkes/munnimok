@@ -421,6 +421,42 @@ describe('Events (demo identity)', () => {
     expect(screen.getByTestId('tx-event-ev-peek-preview-not-counted').textContent).toBe('1 amount without an exchange rate is not counted');
   }, 25_000);
 
+  it('#804: on the event page every figure that holds a converted payment reads ≈, a row of euros only does not', async () => {
+    const first = renderApp('/events');
+    await screen.findByTestId('screen-events');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-fx-detail'), { trackOutbox: false });
+    await saveEvent(repo, DEMO_SPACE_ID, 'ev-fxd', { name: 'City break', from: isoDaysAgo(4), to: isoDaysAgo(2) });
+    const paid = { accountId: 'demo_main', date: isoDaysAgo(3), merchant: 'Bistro', needsReview: 0 as const, eventId: 'ev-fxd' };
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'fxd-dinner', { ...paid, catId: 'restaurants', amountCents: -20_00, currency: 'EUR' });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'fxd-room', { ...paid, catId: 'hotel', amountCents: -60_00, currency: 'EUR' });
+    db.close();
+    first.unmount();
+
+    // all in euros: nothing is marked
+    const second = renderApp('/events/ev-fxd');
+    await waitFor(() => expect(screen.getByTestId('eventdetail-cat-consumption').textContent).toMatch(/€20[.,]00/), { timeout: 8000 });
+    await waitFor(() => expect(screen.getByTestId('eventdetail-dates').textContent).toMatch(/€26[.,]67 \/ day/));
+    expect(screen.getByTestId('eventdetail-cats').textContent).not.toContain('≈');
+    expect(screen.getByTestId('eventdetail-dates').textContent).not.toContain('≈');
+    second.unmount();
+
+    const again = new MunniDB('munni_demo');
+    const repo2 = new Repo(new DexieBackend(again), new HlcClock('seed-fx-detail2'), { trackOutbox: false });
+    await repo2.upsert('transaction', DEMO_SPACE_ID, 'fxd-lunch', { ...paid, catId: 'restaurants', amountCents: -12_50, currency: 'USD' });
+    await again.meta.put({ key: 'fxRates', value: { v: 2, fixings: { [isoDaysAgo(5)]: { USD: '1.25' } }, asked: {} } });
+    again.close();
+    renderApp('/events/ev-fxd');
+    // 12.50 dollars are 10 euro: the restaurant row holds them, the hotel row is euros only
+    await waitFor(() => expect(screen.getByTestId('eventdetail-cat-consumption').textContent).toMatch(/≈ €30[.,]00/), { timeout: 8000 });
+    expect(screen.getByTestId('eventdetail-cat-holiday').textContent).not.toContain('≈');
+    expect(screen.getByTestId('eventdetail-total').textContent).toMatch(/≈ €90[.,]00/);
+    expect(screen.getByTestId('eventdetail-dates').textContent).toMatch(/≈ €30[.,]00 \/ day/);
+    fireEvent.click(screen.getByTestId('eventdetail-cat-consumption'));
+    await waitFor(() => expect(screen.getByTestId('eventdetail-subcat-restaurants').textContent).toMatch(/≈ €30[.,]00/));
+  }, 30_000);
+
   it('#493 (user ss): a paid-back expense and the credit that paid it read as settled in the event', async () => {
     renderApp('/events');
     await screen.findByTestId('screen-events');
@@ -1192,41 +1228,24 @@ describe('another space’s payment in a shared event opens read-only (demo iden
     cleanup();
   }
 
-  it('#804: on the event page every figure that holds a converted payment reads ≈, a row of euros only does not', async () => {
-    const first = renderApp('/events');
-    await screen.findByTestId('screen-events');
-    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+  it('#804: another space’s payment counted from dollars marks its slice and the spent figures ≈; one in euros does not', async () => {
+    await seedFamilyClaim();
+    renderApp(`/events/${E}`);
+    await waitFor(() => expect(screen.getByTestId('eventdetail-from-family').textContent).toMatch(/€25[.,]00/), { timeout: 8000 });
+    expect(screen.getByTestId('eventdetail-from-family').textContent).not.toContain('≈');
+    expect(screen.getByTestId('eventdetail-total').textContent).not.toContain('≈');
+    cleanup();
+
     const db = new MunniDB('munni_demo');
-    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-fx-detail'), { trackOutbox: false });
-    await saveEvent(repo, DEMO_SPACE_ID, 'ev-fxd', { name: 'City break', from: isoDaysAgo(4), to: isoDaysAgo(2) });
-    const paid = { accountId: 'demo_main', date: isoDaysAgo(3), merchant: 'Bistro', needsReview: 0 as const, eventId: 'ev-fxd' };
-    await repo.upsert('transaction', DEMO_SPACE_ID, 'fxd-dinner', { ...paid, catId: 'restaurants', amountCents: -20_00, currency: 'EUR' });
-    await repo.upsert('transaction', DEMO_SPACE_ID, 'fxd-room', { ...paid, catId: 'hotel', amountCents: -60_00, currency: 'EUR' });
+    const repo = new Repo(new DexieBackend(db), new HlcClock('family-writer-2'), { trackOutbox: false });
+    await repo.upsert('eventTx', SCOPE, FUEL, { currency: 'USD' });
+    await db.meta.put({ key: 'fxRates', value: { v: 2, fixings: { [isoDaysAgo(5)]: { USD: '1.25' } }, asked: {} } });
     db.close();
-    first.unmount();
-
-    // all in euros: nothing is marked
-    const second = renderApp('/events/ev-fxd');
-    await waitFor(() => expect(screen.getByTestId('eventdetail-cat-consumption').textContent).toMatch(/€20[.,]00/), { timeout: 8000 });
-    await waitFor(() => expect(screen.getByTestId('eventdetail-dates').textContent).toMatch(/€26[.,]67 \/ day/));
-    expect(screen.getByTestId('eventdetail-cats').textContent).not.toContain('≈');
-    expect(screen.getByTestId('eventdetail-dates').textContent).not.toContain('≈');
-    second.unmount();
-
-    const again = new MunniDB('munni_demo');
-    const repo2 = new Repo(new DexieBackend(again), new HlcClock('seed-fx-detail2'), { trackOutbox: false });
-    await repo2.upsert('transaction', DEMO_SPACE_ID, 'fxd-lunch', { ...paid, catId: 'restaurants', amountCents: -12_50, currency: 'USD' });
-    await again.meta.put({ key: 'fxRates', value: { v: 2, fixings: { [isoDaysAgo(5)]: { USD: '1.25' } }, asked: {} } });
-    again.close();
-    renderApp('/events/ev-fxd');
-    // 12.50 dollars are 10 euro: the restaurant row holds them, the hotel row is euros only
-    await waitFor(() => expect(screen.getByTestId('eventdetail-cat-consumption').textContent).toMatch(/≈ €30[.,]00/), { timeout: 8000 });
-    expect(screen.getByTestId('eventdetail-cat-holiday').textContent).not.toContain('≈');
-    expect(screen.getByTestId('eventdetail-total').textContent).toMatch(/≈ €90[.,]00/);
-    expect(screen.getByTestId('eventdetail-dates').textContent).toMatch(/≈ €30[.,]00 \/ day/);
-    fireEvent.click(screen.getByTestId('eventdetail-cat-consumption'));
-    await waitFor(() => expect(screen.getByTestId('eventdetail-subcat-restaurants').textContent).toMatch(/≈ €30[.,]00/));
-  }, 30_000);
+    renderApp(`/events/${E}`);
+    // 25 dollars are 20 euro
+    await waitFor(() => expect(screen.getByTestId('eventdetail-from-family').textContent).toMatch(/≈ €20[.,]00/), { timeout: 8000 });
+    expect(screen.getByTestId('eventdetail-total').textContent).toMatch(/≈ €20[.,]00/);
+  }, 25_000);
 
   it('#804: an estimate set in euros, seen from a dollar space, reads at the latest rate marked ≈; with no rate it is named in euros', async () => {
     const first = renderApp('/events');
