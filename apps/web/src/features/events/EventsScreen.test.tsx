@@ -1178,8 +1178,14 @@ describe('another space’s payment in a shared event opens read-only (demo iden
     first.unmount();
 
     const second = renderApp('/events');
-    await waitFor(() => expect(screen.getByTestId('event-budget-ev-fx').textContent).toMatch(/€600[.,]00/), { timeout: 8000 });
-    expect(screen.queryByTestId('event-progress-ev-fx')).toBeNull();
+    // while the space is still being read the estimate shows as the space's own money, bar included: wait for both
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('event-budget-ev-fx').textContent).toMatch(/€600[.,]00/);
+        expect(screen.queryByTestId('event-progress-ev-fx')).toBeNull();
+      },
+      { timeout: 8000 },
+    );
     second.unmount();
 
     const again = new MunniDB('munni_demo');
