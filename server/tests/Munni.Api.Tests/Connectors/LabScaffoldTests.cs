@@ -40,11 +40,11 @@ public class LabScaffoldTests
         Assert.Contains("server/src/connectors/ShopConnector.Adapters/ExampleShop/ExampleShopOptions.cs", paths);
         Assert.Contains("server/src/connectors/ShopConnector.Adapters/ExampleShop/ExampleShopAdapter.cs", paths);
         Assert.Contains("server/tests/connectors/ShopConnector.Adapters.Tests/ExampleShopAdapterTests.cs", paths);
-        Assert.Contains("server/src/connectors/ShopConnector.Adapters/Fixtures/example-shop/README.md", paths);
+        Assert.Contains("server/tests/connectors/ShopConnector.Adapters.Tests/Fixtures/example-shop/README.md", paths);
         Assert.Contains("README.md", paths);
         Assert.Contains("digest.md", paths);
 
-        var fixtures = paths.Where(p => p.StartsWith("server/src/connectors/ShopConnector.Adapters/Fixtures/example-shop/", StringComparison.Ordinal) && p.EndsWith(".json", StringComparison.Ordinal)).ToList();
+        var fixtures = paths.Where(p => p.StartsWith("server/tests/connectors/ShopConnector.Adapters.Tests/Fixtures/example-shop/", StringComparison.Ordinal) && p.EndsWith(".json", StringComparison.Ordinal)).ToList();
         Assert.Equal(3, fixtures.Count);
         Assert.Contains(fixtures, p => p.EndsWith("01-post-v2-session.json", StringComparison.Ordinal));
         Assert.Contains(fixtures, p => p.EndsWith("02-get-v2-orders.json", StringComparison.Ordinal));
@@ -103,6 +103,7 @@ public class LabScaffoldTests
         var registry = LabScaffold.Files(new LabScaffoldRequest("some-registry", "SomeRegistry", "registry"), Trace(), "digest");
         Assert.Contains("Returns = ResourceShape.CreditRegistration", Content(registry, "SomeRegistryManifest.cs"), StringComparison.Ordinal);
         Assert.Contains("Kind = ProviderKind.Registry", Content(registry, "SomeRegistryManifest.cs"), StringComparison.Ordinal);
+        Assert.Contains(registry, f => f.Path == "server/src/connectors/RegistryConnector.Adapters/Fixtures/some-registry/README.md");
     }
 
     [Fact]

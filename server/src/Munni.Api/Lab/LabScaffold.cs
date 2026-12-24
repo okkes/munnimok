@@ -54,12 +54,12 @@ public static partial class LabScaffold
             new($"server/src/connectors/{product.Assembly}/{request.Name}/{request.Name}Options.cs", Options(request, product, observed)),
             new($"server/src/connectors/{product.Assembly}/{request.Name}/{request.Name}Adapter.cs", Adapter(request, product, observed)),
             new($"server/tests/connectors/{product.Assembly}.Tests/{request.Name}AdapterTests.cs", Tests(request, product, observed)),
-            new($"server/src/connectors/{product.Assembly}/Fixtures/{request.Provider}/README.md", FixturesReadme(request, observed)),
+            new($"{product.Fixtures}/{request.Provider}/README.md", FixturesReadme(request, observed)),
             new("README.md", Readme(request, product, observed, trace)),
             new("digest.md", digest),
         };
 
-        files.AddRange(observed.Fixtures.Select(f => new ScaffoldFile($"server/src/connectors/{product.Assembly}/Fixtures/{request.Provider}/{f.File}", f.Body)));
+        files.AddRange(observed.Fixtures.Select(f => new ScaffoldFile($"{product.Fixtures}/{request.Provider}/{f.File}", f.Body)));
         return files;
     }
 
@@ -82,6 +82,11 @@ public static partial class LabScaffold
 
     private sealed record Product(string Assembly, string Kind, string Resource, string Returns, string RegisterIn)
     {
+        // a shop's recordings are read by its tests alone, so they sit with them; the others are embedded by the adapter project
+        public string Fixtures => Kind == "Store"
+            ? $"server/tests/connectors/{Assembly}.Tests/Fixtures"
+            : $"server/src/connectors/{Assembly}/Fixtures";
+
         public static Product Of(string product) => product switch
         {
             "bank" => new("BankConnector.Adapters", "Bank", "transactions", "Transaction", "BankAdapters.Real"),
@@ -405,7 +410,7 @@ public static partial class LabScaffold
         sb.AppendLine();
         sb.AppendLine($"Redacted JSON answers from recording {o.JobId} ({o.StartedAt}), one file per call the lab kept. Secrets were taken out before");
         sb.AppendLine("the recording was written (`«redacted:n»` stands where a value was); read each file once more before it ships, and trim what a");
-        sb.AppendLine("test does not need. Fixtures ship embedded (see the project file's `EmbeddedResource` glob).");
+        sb.AppendLine("test does not need. Fixtures are embedded by the project they sit in (see its project file's `EmbeddedResource` glob).");
         sb.AppendLine();
         foreach (var fixture in o.Fixtures)
         {
@@ -429,7 +434,7 @@ public static partial class LabScaffold
         sb.AppendLine($"- `server/src/connectors/{p.Assembly}/{r.Name}/{r.Name}Manifest.cs` — the manifest stub: id, kind, country, runtime and agent as observed, the fields the recording posted, one resource (`{p.Resource}`); every TODO is a promise to confirm.");
         sb.AppendLine($"- `server/src/connectors/{p.Assembly}/{r.Name}/{r.Name}Options.cs` — the OBSERVED options: the first page, the host that answered the JSON, and a constant per call with what was observed in its comment.");
         sb.AppendLine($"- `server/src/connectors/{p.Assembly}/{r.Name}/{r.Name}Adapter.cs` — the adapter stub: a TODO per observed call; it refuses honestly until written.");
-        sb.AppendLine($"- `server/src/connectors/{p.Assembly}/Fixtures/{r.Provider}/` — the redacted JSON answers and a README naming each.");
+        sb.AppendLine($"- `{p.Fixtures}/{r.Provider}/` — the redacted JSON answers and a README naming each.");
         sb.AppendLine($"- `server/tests/connectors/{p.Assembly}.Tests/{r.Name}AdapterTests.cs` — the test skeleton: the manifest validates; one skipped test per fixture.");
         sb.AppendLine("- `digest.md` — the recording's digest: pages, calls by host with the shape of every JSON answer, forms by field name, the jar, the console.");
         sb.AppendLine();
