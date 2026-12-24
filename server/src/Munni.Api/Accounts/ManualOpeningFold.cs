@@ -138,7 +138,9 @@ public static class ManualOpeningFold
     private static async Task<Dictionary<string, List<CountedRow>>> RowsOfAsync(AppDbContext db, HashSet<string> accountIds, CancellationToken ct)
     {
         var byAccount = new Dictionary<string, List<CountedRow>>(StringComparer.Ordinal);
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        // a device keeps one row per id, so a row two spaces hold for one account is one row. Two spaces that show one
+        // bank payment each give it a counter entry under the same id on a wallet of their own: that is a row of each
+        var seen = new HashSet<(string Account, string Row)>();
         var rows = db.EntityRows
             .Where(r => r.Entity == TransactionEntity && !r.Deleted)
             .Select(r => new { r.EntityId, r.DataJson })
@@ -147,7 +149,7 @@ public static class ManualOpeningFold
         {
             using var data = JsonDocument.Parse(row.DataJson);
             var root = data.RootElement;
-            if (Text(root, "accountId") is not { } accountId || !accountIds.Contains(accountId) || !seen.Add(row.EntityId)) continue;
+            if (Text(root, "accountId") is not { } accountId || !accountIds.Contains(accountId) || !seen.Add((accountId, row.EntityId))) continue;
             if (!byAccount.TryGetValue(accountId, out var list)) byAccount[accountId] = list = [];
             list.Add(new CountedRow(
                 row.EntityId,

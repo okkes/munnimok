@@ -69,8 +69,8 @@ public class ManualOpeningFoldTests
         return space;
     }
 
-    private static JsonElement AccountData(AppDbContext db, string id) =>
-        JsonDocument.Parse(db.EntityRows.Single(r => r.SpaceId == Space && r.EntityId == id).DataJson).RootElement;
+    private static JsonElement AccountData(AppDbContext db, string id, string space = Space) =>
+        JsonDocument.Parse(db.EntityRows.Single(r => r.SpaceId == space && r.EntityId == id).DataJson).RootElement;
 
     [Fact]
     public async Task A_hand_kept_loan_gets_the_pinned_opening_under_the_pinned_id_and_stamp_once()
@@ -131,6 +131,52 @@ public class ManualOpeningFoldTests
 
         // the euro rows and the dollar row all count: the 49,000 of the fixture and the 4,000 of r9
         Assert.Equal(-1_053_000, AccountData(db, Loan).GetProperty("openingCents").GetInt64());
+    }
+
+    // one bank payment shown in two spaces gets a counter entry in each, and the two carry one id
+    [Fact]
+    public async Task A_counter_entry_two_spaces_hold_under_one_id_counts_on_the_wallet_of_each()
+    {
+        using var db = Db();
+        var ct = CancellationToken.None;
+        var here = await SeededAsync(db);
+        const string Elsewhere = "space-fixture-other";
+        var there = new Space { Id = Elsewhere };
+        db.Spaces.Add(there);
+        await db.SaveChangesAsync(ct);
+        static SyncOpDto In(string space, string entity, string id, Dictionary<string, JsonElement> fields) =>
+            new(Guid.NewGuid().ToString("N"), space, entity, id, fields, Stamp);
+        static Dictionary<string, JsonElement> Wallet() => new() { ["type"] = J("cash"), ["source"] = J("manual"), ["balanceCents"] = J(-2_500) };
+        static Dictionary<string, JsonElement> Leg(string wallet) =>
+            new() { ["accountId"] = J(wallet), ["date"] = J("2026-07-05"), ["amountCents"] = J(-2_500), ["currency"] = J("EUR") };
+        await new SyncWriter(db).ApplyAsync(here, null, [In(Space, "account", "wallet-here", Wallet()), In(Space, "transaction", "leg-shared", Leg("wallet-here"))]);
+        await new SyncWriter(db).ApplyAsync(there, null, [In(Elsewhere, "account", "wallet-there", Wallet()), In(Elsewhere, "transaction", "leg-shared", Leg("wallet-there"))]);
+        await db.SaveChangesAsync(ct);
+
+        Assert.Equal(3, await ManualOpeningFold.RunOnceAsync(db, NullLogger.Instance, ct));
+
+        Assert.Equal(0, AccountData(db, "wallet-here").GetProperty("openingCents").GetInt64());
+        Assert.Equal(0, AccountData(db, "wallet-there", Elsewhere).GetProperty("openingCents").GetInt64());
+    }
+
+    // a device keeps one row per id, so a row two spaces hold for one account is one row to it
+    [Fact]
+    public async Task A_row_two_spaces_hold_for_one_account_counts_once_as_a_device_counts_it()
+    {
+        using var db = Db();
+        var ct = CancellationToken.None;
+        await SeededAsync(db);
+        const string Elsewhere = "space-fixture-other";
+        var there = new Space { Id = Elsewhere };
+        db.Spaces.Add(there);
+        await db.SaveChangesAsync(ct);
+        var again = new Dictionary<string, JsonElement> { ["accountId"] = J(Loan), ["date"] = J("2026-06-02"), ["amountCents"] = J(30_000), ["currency"] = J("EUR") };
+        await new SyncWriter(db).ApplyAsync(there, null, [new(Guid.NewGuid().ToString("N"), Elsewhere, "transaction", "r3", again, RowStamp)]);
+        await db.SaveChangesAsync(ct);
+
+        Assert.Equal(1, await ManualOpeningFold.RunOnceAsync(db, NullLogger.Instance, ct));
+
+        Assert.Equal(-1_049_000, AccountData(db, Loan).GetProperty("openingCents").GetInt64());
     }
 
     [Fact]
