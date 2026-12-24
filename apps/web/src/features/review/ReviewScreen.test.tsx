@@ -2137,7 +2137,9 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     await waitFor(async () => {
       const tx = await db.transactions.get('ra1');
       expect(tx?.needsReview).toBe(0);
-      expect(tx?.cats?.map(({ catId, amountCents }) => ({ catId, amountCents }))).toEqual([
+      const filed = (tx?.cats ?? []).map(({ catId, amountCents }) => ({ catId, amountCents }));
+      filed.sort((a, b) => a.catId.localeCompare(b.catId));
+      expect(filed).toEqual([
         { catId: 'coffee', amountCents: 5956 },
         { catId: 'sweets', amountCents: 5798 },
       ]);

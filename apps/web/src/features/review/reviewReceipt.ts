@@ -7,8 +7,12 @@ import type { ReceiptTx } from '@/features/shopping/receiptPick';
 // picked: the person's choice (#806: one receipt or several); none: the person said no receipt
 export type ReceiptStage = { kind: 'auto' } | { kind: 'picked'; receipts: ReceiptRow[] } | { kind: 'none' };
 
-/** what the sheet hands back, staged: an empty set is "no receipt" */
-export const stageOf = (receipts: ReceiptRow[]): ReceiptStage => (receipts.length > 0 ? { kind: 'picked', receipts } : { kind: 'none' });
+/** what the sheet hands back, staged in the order the payment holds its receipts (oldest first, then by id), so the
+ *  lines read the same before and after the Confirm; an empty set is "no receipt" */
+export const stageOf = (receipts: ReceiptRow[]): ReceiptStage =>
+  receipts.length > 0
+    ? { kind: 'picked', receipts: [...receipts].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)) }
+    : { kind: 'none' };
 
 const sameSet = (a: readonly { id: string }[], b: readonly { id: string }[]): boolean =>
   a.length === b.length && a.every((row) => b.some((other) => other.id === row.id));
