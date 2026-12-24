@@ -1,7 +1,5 @@
 import { localDate } from '@/domain/periods';
 import type { AttachableReceipts } from '@/application/connections';
-import type { ReceiptEntry } from '@/application/receiptLinks';
-import type { ReceiptOps } from '@/application/receipts';
 import type { ReceiptRow } from '@/db/types';
 import type { SpaceTx } from '@/db/joined';
 import { compareFits, knownTotal, receiptAsk, receiptFit } from '@/domain/storeReceipts';
@@ -28,9 +26,6 @@ export function rankForTx(tx: ReceiptTx, receipts: readonly ReceiptRow[], conver
 
 /** "1 item", "4 items" — as a receipt's row says it */
 export const itemCount = (n: number, t: TFunc): string => `${n} ${t(n === 1 ? 'receipt.itemsOne' : 'receipt.items')}`;
-
-/** a picker's marks of one receipt, or none */
-export const idsOf = (receiptId: string | null | undefined): string[] => (receiptId ? [receiptId] : []);
 
 /** how many receipts a picker suggests when nothing is attached (#542: "3 or something") */
 export const SUGGESTION_LIMIT = 3;
@@ -72,23 +67,6 @@ export function markedSum(rows: readonly ReceiptRow[], currency: string, convert
     sum += ask.cents;
   }
   return sum;
-}
-
-// a photo nobody else holds is deleted; a store receipt nobody else holds is unattached
-// and never offered to this transaction again (#496)
-export async function dropAttached(ops: ReceiptOps, attached: ReceiptEntry, txId: string): Promise<void> {
-  if (!attached.linkId) return;
-  if (attached.data.source === 'photo') await ops.remove(attached.linkId, txId);
-  else await ops.unlinkReceipt(attached.linkId, txId);
-}
-
-// a receipt attaches in the attached one's place; one attached elsewhere is attached here as well
-// none lets the attached one go
-export async function applyPick(ops: ReceiptOps, txId: string, attached: ReceiptEntry | null, row: ReceiptRow | null): Promise<void> {
-  if (row?.id === attached?.data.id) return; // the attached one again, or none with nothing attached
-  if (row && attached?.linkId) await ops.swapReceipt(attached.linkId, row, txId);
-  else if (row) await ops.linkReceipt(row, txId);
-  else if (attached) await dropAttached(ops, attached, txId);
 }
 
 /** unknown here (another space's row) = nothing; the picker's note counts instead */

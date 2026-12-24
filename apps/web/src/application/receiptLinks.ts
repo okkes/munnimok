@@ -149,20 +149,6 @@ export function useTxReceiptEntries(txId: string | undefined): ReceiptEntry[] | 
   return useQuery(store, async () => (txId ? txReceiptEntries(store, spaceId, txId) : []), [spaceId, txId]);
 }
 
-export function useTxReceiptEntry(txId: string | undefined): ReceiptEntry | null | undefined {
-  const { store, spaceId } = useData();
-  return useQuery(
-    store,
-    async () => {
-      if (!txId) return null;
-      const links = (await store.bySpace('receiptLink', spaceId)).filter((l) => l.deleted === 0 && isLinkedTo(l, txId));
-      const [link] = await linkedReceipts(store, links);
-      return link ? linkAsEntry(link) : null;
-    },
-    [spaceId, txId],
-  );
-}
-
 /** #648: how many payments lose their receipt when these receipts go — across every space this device holds */
 export async function paymentsHolding(store: StorageBackend, holds: (link: ReceiptLinkRow) => boolean): Promise<number> {
   const held = new Set<string>();
