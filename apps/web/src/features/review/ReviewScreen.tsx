@@ -274,6 +274,13 @@ const shownCard = (held: SpaceTx | null, remaining: SpaceTx[] | undefined): Spac
   held ?? remaining?.[0];
 
 // a container carries no note of its own
+/** #814: a Confirm that links money that came in brings its ticked similar rows up to be linked too */
+function linkWalkFor(container: boolean, staged: boolean, rows: SpaceTx[] | undefined, tx: SpaceTx, bulk: readonly SpaceTx[]): SpaceTx[] {
+  if (!container || !staged) return [];
+  const ticked = new Set(bulk.map((item) => item.id));
+  return linkWalkTargets(rows, tx).filter((item) => ticked.has(item.id));
+}
+
 function stagedNoteFor(noteDraft: string | null, container: boolean, current: string | undefined): string | undefined {
   const staged = noteDraft?.trim();
   if (!container || staged === undefined) return undefined;
@@ -2330,9 +2337,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
     const queued = queuedCounterBulk(pickedPeer, bulk, draft, spaceAccounts, recurringId, eventId, note);
     // read now, while the siblings' review flag still stands (#495)
     const receiptWalk = container ? await walkedReceipts(store, spaceId, bulk, receiptsToVerify(bulk, attachableReceipts, receiptProposals)) : [];
-    // #814: a Confirm that links money that came in brings its ticked similar rows up to be linked too
-    const bulkIds = new Set(bulk.map((item) => item.id));
-    const linkWalk = container && reimbs.wholeStaged ? linkWalkTargets(allTxs, tx).filter((item) => bulkIds.has(item.id)) : [];
+    const linkWalk = linkWalkFor(container, reimbs.wholeStaged, allTxs, tx, bulk);
     // a coming queue freezes the deck on this card; the exit flight plays when it finishes (#268)
     if (queued || receiptWalk.length > 0 || linkWalk.length > 0) walk.hold(tx);
     else walk.leave();

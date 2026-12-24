@@ -96,7 +96,7 @@ export function CategoryDrillScreen() {
   const book = useRateBook();
   const lens = useMemo(() => ({ currency, book }), [currency, book]);
   const perPeriod = useMemo(
-    () => periods.map((period) => txsForCategory(kind, txs ?? [], accountsById, period, catId, cats, lens, cashedOut)),
+    () => periods.map((period) => txsForCategory(kind, txs ?? [], accountsById, { period, cashedOut }, catId, cats, lens)),
     [periods, kind, txs, accountsById, catId, cats, lens, cashedOut],
   );
   const barLabels = useMemo(() => periods.map((period) => periodMonthsLabel(period, LOCALES[lang])), [periods, lang]);

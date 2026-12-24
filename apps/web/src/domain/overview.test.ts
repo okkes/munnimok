@@ -45,7 +45,7 @@ describe('collapsePairedLegs (user ss 2026-10-06: Debt Payment counted both legs
     expect(kept.map((t) => t.id)).toEqual(['in']);
     expect(counterparts.get('in')?.id).toBe('out');
     expect(overviewSummary(txs, accounts, PERIOD, EUR).debtCents).toBe(5_208);
-    const drill = txsForCategory('debt', txs, accounts, PERIOD, 'debt', debtCatalog, EUR);
+    const drill = txsForCategory('debt', txs, accounts, { period: PERIOD }, 'debt', debtCatalog, EUR);
     expect(drill.totalCents).toBe(5_208);
     expect(drill.txs.map((t) => t.id)).toEqual(['in']);
     expect(drill.counterparts.get('in')?.id).toBe('out');
@@ -196,7 +196,7 @@ describe('overviewSummary', () => {
     expect(overviewSummarySeries(txs, accounts, [PERIOD], EUR, cashedOut)[0].savingCents).toBe(40_000);
     const catalog = { byId: (id: string | undefined) => ({ id: id ?? 'uncategorized', parentId: id?.startsWith('saving') ? 'saving' : undefined }) };
     expect(categoryBreakdown('saving', txs, accounts, PERIOD, catalog, EUR, cashedOut).map((g) => g.totalCents)).toEqual([40_000]);
-    expect(txsForCategory('saving', txs, accounts, PERIOD, 'savingWithdraw', catalog, EUR, cashedOut).txs).toEqual([]);
+    expect(txsForCategory('saving', txs, accounts, { period: PERIOD, cashedOut }, 'savingWithdraw', catalog, EUR).txs).toEqual([]);
   });
 });
 
@@ -319,7 +319,7 @@ describe('the period figures in the space currency', () => {
     expect(overviewSummary(txs, accounts, PERIOD, lens).expenseCents).toBe(1000 + 1000 + 10_000);
     const catalog = { byId: (id: string | undefined) => ({ id: id ?? 'uncategorized' }) };
     expect(categoryBreakdown('expense', txs, accounts, PERIOD, catalog, lens).map((g) => g.totalCents)).toEqual([12_000]);
-    const drill = txsForCategory('expense', txs, accounts, PERIOD, 'uncategorized', catalog, lens);
+    const drill = txsForCategory('expense', txs, accounts, { period: PERIOD }, 'uncategorized', catalog, lens);
     expect(drill).toMatchObject({ totalCents: 12_000, estimated: true, missing: [] });
   });
 
@@ -341,6 +341,6 @@ describe('the period figures in the space currency', () => {
     const catalog = { byId: (id: string | undefined) => ({ id: id ?? 'uncategorized' }) };
     const txs = [tx({ amountCents: -1000 }), tx({ id: 'x', amountCents: -700, currency: 'CHF' })];
     expect(categoryBreakdown('expense', txs, accounts, PERIOD, catalog, lens).map((g) => g.totalCents)).toEqual([1000]);
-    expect(txsForCategory('expense', txs, accounts, PERIOD, 'uncategorized', catalog, lens)).toMatchObject({ totalCents: 1000, estimated: false, missing: ['x'] });
+    expect(txsForCategory('expense', txs, accounts, { period: PERIOD }, 'uncategorized', catalog, lens)).toMatchObject({ totalCents: 1000, estimated: false, missing: ['x'] });
   });
 });

@@ -242,11 +242,10 @@ export function txsForCategory(
   kind: OverviewKind,
   txs: TxView[],
   accountsById: Map<string, AccountRow>,
-  period: Period,
+  { period, cashedOut }: { period: Period; cashedOut?: ReadonlySet<string> },
   catId: string,
   catalog: CatalogLookup,
   lens: SpaceLens,
-  cashedOut?: ReadonlySet<string>,
 ): { txs: TxView[]; totalCents: number; estimated: boolean; missing: string[]; counterparts: Map<string, TxView> } {
   const { kept, counterparts } = collapsePairedLegs(kind, rowsForKind(kind, txs, period, cashedOut), accountsById);
   const matches = kept.filter((tx) => categoryContributionCents(kind, tx, catId, catalog, accountsById) !== 0);

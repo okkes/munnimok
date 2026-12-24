@@ -149,8 +149,6 @@ export function suggestCounterparts<T extends TransactionRow>(
     const score = filed + worded + sender + timingScore(days) + size.score;
     return score >= 4 ? [{ tx, score, lead: size.expectedExact }] : [];
   });
-  return scored
-    .sort((a, b) => Number(b.lead) - Number(a.lead) || b.score - a.score || b.tx.date.localeCompare(a.tx.date))
-    .slice(0, 2)
-    .map(({ tx, score }) => ({ tx, score }));
+  scored.sort((a, b) => Number(b.lead) - Number(a.lead) || b.score - a.score || b.tx.date.localeCompare(a.tx.date));
+  return scored.slice(0, 2).map(({ tx, score }) => ({ tx, score }));
 }
