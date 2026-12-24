@@ -197,6 +197,7 @@ public class ConnectorApiFactory : MunniApiFactory, IAsyncLifetime
     {
         await base.DisposeAsync();
         await ControlPlane.DisposeAsync();
+        GC.SuppressFinalize(this);
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)

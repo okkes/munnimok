@@ -34,8 +34,8 @@ public class ConnectorRetentionTests(ConnectorApiFactory factory) : IClassFixtur
         var afterSignIn = await again.Content.ReadFromJsonAsync<JsonObject>();
         Assert.Equal(HttpStatusCode.OK, again.StatusCode);
         var steps = afterSignIn!["steps"]!.AsArray();
-        Assert.Single(steps);
-        Assert.Equal("pass", steps[0]!["state"]!.GetValue<string>());
+        var signIn = Assert.Single(steps);
+        Assert.Equal("pass", signIn!["state"]!.GetValue<string>());
         Assert.Equal("ses_r1", afterSignIn["sessionId"]!.GetValue<string>());
 
         using var fetch = await operatorClient.PostAsJsonAsync($"/lab/bench/retention/runs/{runId}/steps", new { name = "fetch", state = "fail", detail = "session_expired" });

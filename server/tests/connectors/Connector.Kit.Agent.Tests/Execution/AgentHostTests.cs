@@ -207,9 +207,9 @@ public sealed class AgentHostTests
         await host.StopAsync(CancellationToken.None);
 
         var mismatch = box.Log.Lines.Where(line => line.Contains("runs adapter catalogue", StringComparison.Ordinal)).ToList();
-        Assert.Single(mismatch);
-        Assert.Contains("sha256:somebody-elses-adapters", mismatch[0], StringComparison.Ordinal);
-        Assert.Contains("same image and configuration", mismatch[0], StringComparison.Ordinal);
+        var told = Assert.Single(mismatch);
+        Assert.Contains("sha256:somebody-elses-adapters", told, StringComparison.Ordinal);
+        Assert.Contains("same image and configuration", told, StringComparison.Ordinal);
     }
 
     [Fact]

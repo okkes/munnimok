@@ -130,8 +130,7 @@ public sealed class InteractiveLoginTests(ShopApiFactory factory)
                 .Select(c => c.AnswerValue)
                 .ToList());
 
-            Assert.Single(answers);
-            Assert.Null(answers[0]);
+            Assert.Null(Assert.Single(answers));
     
         });
     }

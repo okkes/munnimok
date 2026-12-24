@@ -67,8 +67,8 @@ public sealed class AmazonInvoiceDocumentTests
     {
         var links = AmazonOrderParser.ParseDocuments(Fragment("invoice-list-no-request"), new AmazonOptions());
 
-        Assert.Single(links);
-        Assert.Contains("/documents/download/", links[0].Href, StringComparison.Ordinal);
+        var document = Assert.Single(links);
+        Assert.Contains("/documents/download/", document.Href, StringComparison.Ordinal);
     }
 
     /// the &amp; decoding is the tokenizer's, not the parser's: decoding twice would corrupt a URL containing "&amp;amp;"

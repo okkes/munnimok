@@ -170,8 +170,8 @@ public class QuoteEndpointsTests : IClassFixture<QuotesApiFactory>
         Assert.Equal(HttpStatusCode.BadRequest, (await Client().GetAsync("/quotes/search?q=a")).StatusCode);
         var payload = await Client().GetFromJsonAsync<JsonElement>("/quotes/search?q=asml");
         var stocks = payload.GetProperty("stocks").EnumerateArray().ToList();
-        Assert.Single(stocks);
-        Assert.Equal("ASML.AS", stocks[0].GetProperty("symbol").GetString());
+        var found = Assert.Single(stocks);
+        Assert.Equal("ASML.AS", found.GetProperty("symbol").GetString());
         Assert.Single(payload.GetProperty("coins").EnumerateArray());
     }
 }
