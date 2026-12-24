@@ -1,7 +1,9 @@
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Munni.Api.Accounts;
 using Munni.Api.Connectors;
+using Munni.Api.Data;
 
 namespace Munni.Api.Tests.Connectors;
 
@@ -100,6 +102,29 @@ public class ConnectorMinorUnitsTests(ConnectorApiFactory factory) : IClassFixtu
         Assert.Equal(3.5m, row["interestPctYear"]!.GetValue<decimal>());
         // the instalment is in the account's own currency: an old agent's hundredths, rescaled
         Assert.Equal(currency switch { "JPY" => 12L, "KWD" => 12000L, _ => 1200L }, row["paymentCents"]!.GetValue<long>());
+    }
+
+    [Fact]
+    public async Task An_account_that_already_exists_keeps_its_currency_when_the_provider_states_another()
+    {
+        var (userId, sub) = await UserAsync("minor-kept-currency");
+        const string externalId = "7200KEPT";
+        var clock = new ConnectorUnitTests.TestClock(new DateTimeOffset(2026, 3, 2, 9, 0, 0, TimeSpan.Zero));
+        async Task IngestAt(JsonObject account)
+        {
+            using var scope = factory.Services.CreateScope();
+            var ingest = new ConnectorIngest(scope.ServiceProvider.GetRequiredService<AppDbContext>(), clock, NullLogger<ConnectorIngest>.Instance);
+            await ingest.IngestAsync(userId, Provider, "ING", $"conn-{userId:N}", "account", [Node(account.ToJsonString())], CancellationToken.None);
+        }
+
+        await IngestAt(Account(externalId, "EUR", Money(50_000, "EUR", 2)));
+        clock.Advance(TimeSpan.FromHours(1));
+        await IngestAt(Account(externalId, "USD", Money(70_000, "USD", 2)));
+
+        var row = Row(ImportIds.PersonalFeedSpaceId($"CONN:{Provider}:{externalId}", sub), "account");
+        Assert.Equal("EUR", row["currency"]!.GetValue<string>());
+        // a balance stated in the other currency is no balance of an account kept in euro
+        Assert.Equal(50_000L, row["balanceCents"]!.GetValue<long>());
     }
 
     [Theory]

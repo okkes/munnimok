@@ -347,6 +347,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             ? await EnsureIbanFeedAsync(user, accountRef, verified, ct)
             : await EnsurePersonalFeedAsync(user, accountRef, ct);
         var accountEntityId = await AccountEntityIdAsync(feed.Id, accountRef, isIban);
+        var currency = await AccountCurrencyAsync(provider, feed.Id, accountEntityId, account.Text(CurrencyField) ?? "EUR", ct);
 
         var reference = new ConnectorAccountRef
         {
@@ -358,7 +359,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             AccountRef = accountRef,
             FeedSpaceId = feed.Id,
             AccountEntityId = accountEntityId,
-            Currency = account.Text(CurrencyField) ?? "EUR",
+            Currency = currency,
             SeenAt = now,
             Identity = identity,
         };
@@ -419,6 +420,25 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         earlier.Identity = identity;
         await db.SaveChangesAsync(ct);
         return earlier.AccountRef;
+    }
+
+    // an account has one currency: a provider that states another for one that exists does not move it, and its figures in
+    // that other currency are then no balance of the account (MoneyIn leaves them out)
+    private async Task<string> AccountCurrencyAsync(string provider, string feedSpaceId, string accountEntityId, string stated, CancellationToken ct)
+    {
+        var existing = await db.EntityRows
+            .Where(r => r.SpaceId == feedSpaceId && r.Entity == AccountEntity && r.EntityId == accountEntityId)
+            .Select(r => r.DataJson)
+            .FirstOrDefaultAsync(ct);
+        var kept = existing is null ? null : JsonNode.Parse(existing)?.AsObject().Text(CurrencyField);
+        if (kept is null || string.Equals(kept, stated, StringComparison.OrdinalIgnoreCase)) return stated;
+        if (logger.IsEnabled(LogLevel.Warning))
+        {
+            logger.LogWarning(
+                "connector ingest {Provider}: an account kept in {KeptCurrency} was stated in {StatedCurrency}; it keeps its currency and the stated balance is left out",
+                provider, kept, stated);
+        }
+        return kept;
     }
 
     private async Task<Dictionary<string, JsonElement>> AccountFieldsAsync(ConnectorAccountRef reference, JsonObject account, CancellationToken ct)
