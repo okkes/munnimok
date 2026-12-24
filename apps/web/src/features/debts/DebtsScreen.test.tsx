@@ -249,6 +249,29 @@ describe('Debts (demo identity)', () => {
     expect((screen.getByTestId('chooser-acctform-payment') as HTMLInputElement).value).toBe('250.00');
   }, 15_000);
 
+  it('a loan started from a cost paid in another currency starts in that currency, with the payment as typed', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    await demoRepo(db).upsert('account', 'demo_space', 'yen-pot', { name: 'Travel pot', type: 'checking', source: 'manual', currency: 'JPY', balanceCents: 0, openingCents: 0 });
+    db.close();
+    cleanup();
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+    fireEvent.click(await screen.findByTestId('recurring-add'));
+    fireEvent.change(await screen.findByTestId('recform-name'), { target: { value: 'Bike loan' } });
+    fireEvent.click(await screen.findByTestId('recform-currency-JPY'));
+    fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: '25000' } });
+    fireEvent.click(screen.getByTestId('recform-kind-debt'));
+    fireEvent.click(await screen.findByTestId('mina-debt-handoff-continue'));
+    await screen.findByTestId('screen-debts');
+    fireEvent.click(await screen.findByTestId('chooser-accttype-loan'));
+    await waitFor(() => expect((screen.getByTestId('chooser-acctform-name') as HTMLInputElement).value).toBe('Bike loan'));
+    expect(screen.getByTestId('chooser-currency-JPY').getAttribute('aria-pressed')).toBe('true');
+    expect((screen.getByTestId('chooser-acctform-payment') as HTMLInputElement).value).toBe('25000');
+  }, 15_000);
+
   it('the home block totals the debts; the settings row reaches debts', async () => {
     renderApp('/debts');
     await screen.findByTestId('screen-debts');

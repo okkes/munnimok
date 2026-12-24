@@ -223,6 +223,7 @@ function debtHandoffFrom(form: FormState, currency: string) {
   return {
     name: form.name.trim() || undefined,
     paymentCents: Number.isFinite(cents) && cents > 0 ? cents : undefined,
+    currency,
     paymentEvery: form.every,
     paymentDay: form.every !== 'week' ? form.dueDay || undefined : undefined,
     merchantKey: form.merchantKey ?? undefined,

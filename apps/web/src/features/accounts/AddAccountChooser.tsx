@@ -82,7 +82,7 @@ export function AddAccountChooser({
   manualTypes?: readonly AccountType[];
   /** the Debts "+" flavor: titled "New loan", the note says the loan is stored as an account behind the scenes */
   loanFlavor?: boolean;
-  prefill?: { name?: string; paymentCents?: number; paymentEvery?: RecurringEvery; paymentDay?: number; merchantKey?: string };
+  prefill?: ChooserLoanPrefill & { merchantKey?: string };
 }>) {
   const { t } = useLang();
   const { store, repo, spaceId } = useData();
@@ -114,12 +114,12 @@ export function AddAccountChooser({
   const [balance, setBalance] = useState('');
   // liabilities default to negative but may be positive (an overpaid credit card)
   const [negative, setNegative] = useState(false);
-  const [currency, setCurrency] = useState<string | null>(null);
+  const [currency, setCurrency] = useState<string | null>(prefill?.currency ?? null);
   const [iban, setIban] = useState('');
   const [original, setOriginal] = useState('');
   const [apr, setApr] = useState('');
-  // the account starts in the space's currency, and so does a payment handed to it
-  const [payment, setPayment] = useState(prefillPaymentText(prefill?.paymentCents, space?.currency ?? 'EUR'));
+  // the account starts in the currency of the payment handed to it, else in the space's
+  const [payment, setPayment] = useState(prefillPaymentText(prefill?.paymentCents, prefill?.currency ?? space?.currency ?? 'EUR'));
   // #190: the due day says which period a payment belongs to
   const [payDay, setPayDay] = useState(prefillPayDayText(prefill?.paymentDay));
   const [payEvery, setPayEvery] = useState<RecurringEvery>(prefill?.paymentEvery ?? 'month');
@@ -130,6 +130,8 @@ export function AddAccountChooser({
   const [attempted, setAttempted] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const effectiveCurrency = currency ?? space?.currency ?? 'EUR';
+  // a currency handed in from outside the short list still shows as the one chosen
+  const offeredCurrencies = CURRENCIES.includes(effectiveCurrency) ? CURRENCIES : [effectiveCurrency, ...CURRENCIES];
 
   const close = (next: boolean) => {
     onOpenChange(next);
@@ -378,7 +380,7 @@ export function AddAccountChooser({
               <FormBlockerNote show={!nameBad && balanceBad} text={t('form.needAmount')} testId="chooser-acctform-save-blocker" />
               <div className="m-cap px-1">{t('space.currency')}</div>
               <ScrollRow>
-                {CURRENCIES.map((c) => (
+                {offeredCurrencies.map((c) => (
                   <Chip key={c} className="font-mono" testId={`chooser-currency-${c}`} selected={effectiveCurrency === c} onClick={() => setCurrency(c)}>
                     {c}
                   </Chip>

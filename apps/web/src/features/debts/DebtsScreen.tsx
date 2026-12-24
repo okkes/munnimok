@@ -152,6 +152,7 @@ export function DebtsScreen() {
     setPrefill({
       name: s.name,
       paymentCents: s.amountCents,
+      currency: s.currency,
       paymentEvery: s.every,
       paymentDay: s.every !== 'week' ? s.dueDay : undefined,
       merchantKey: s.merchantKey,
