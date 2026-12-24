@@ -418,6 +418,21 @@ public sealed class LidlPlusParsingTests
         Assert.Equal(115, milk.Total?.Value);
     }
 
+    // made-up: the till writes "0,850"; with a point the weight could be 0.85 or 850, so it is not read at all
+    [Fact]
+    public void A_quantity_written_with_a_point_is_missing_rather_than_read_a_thousand_times_too_large()
+    {
+        const string printed =
+            """
+            <span id="purchase_list_line_2" class="article" data-art-id="0009999" data-art-description="Druiven" data-art-quantity="0.850" data-unit-price="3,00" data-tax-type="B">Druiven</span><span id="purchase_list_line_2" class="article" data-art-id="0009999" data-art-description="Druiven" data-art-quantity="0.850" data-unit-price="3,00" data-tax-type="B">2,55</span>
+            """;
+
+        var item = Assert.Single(LidlPrintedReceipt.Items(printed, Options, "EUR"));
+
+        Assert.Null(item.Quantity);
+        Assert.Equal(255, item.Total?.Value);
+    }
+
     // a markdown and a coupon can both stand under one article: the second replacing the first leaves the items
     // short of the ticket's total
     [Fact]

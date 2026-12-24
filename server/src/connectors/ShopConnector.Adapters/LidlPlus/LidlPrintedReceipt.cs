@@ -83,7 +83,8 @@ internal static partial class LidlPrintedReceipt
             items.Add(new ReceiptItem
             {
                 Name = line.Description ?? "?",
-                Quantity = Decimal(line.Quantity) ?? 1m,
+                // no count printed is one article; a count that cannot be read is missing
+                Quantity = line.Quantity is null ? 1m : Decimal(line.Quantity),
                 UnitPrice = Money(line.UnitPrice, options, currency),
                 // an article line the till printed without an amount keeps its name, its price missing
                 Total = Total(line.Text) is { } total && Minor(total, options, currency) is { } minor
@@ -186,18 +187,27 @@ internal static partial class LidlPrintedReceipt
     {
         decimal? last = null;
 
+        // the token's shape is fixed by the pattern (groups of three behind a point, two decimals behind a comma)
         foreach (Match match in Amount.Matches(text))
         {
-            if (decimal.TryParse(match.Value, NumberStyles.Number, Dutch, out var value)) last = value;
+            if (Decimal(match.Value.Replace(".", string.Empty, StringComparison.Ordinal)) is { } value) last = value;
         }
 
         return last;
     }
 
-    private static readonly CultureInfo Dutch = CultureInfo.GetCultureInfo("nl-NL");
+    /// the till writes a comma before the decimals and no point at all: a point reads two ways ("0.850" is 0.85 or 850), so
+    /// such a figure is not read. Written out, not taken from a culture
+    private static decimal? Decimal(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || raw.Contains('.', StringComparison.Ordinal)) return null;
 
-    private static decimal? Decimal(string? raw) =>
-        decimal.TryParse(raw, NumberStyles.Number, Dutch, out var value) ? value : null;
+        return decimal.TryParse(
+            raw.Trim().Replace(',', '.'), NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
+            CultureInfo.InvariantCulture, out var value)
+            ? value
+            : null;
+    }
 
     /// read by the till's own format only: under a culture "1.15" passes as 115, a figure nobody stated. A price per kilo
     /// may carry a third decimal
