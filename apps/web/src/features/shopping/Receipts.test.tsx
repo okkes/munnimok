@@ -401,6 +401,26 @@ describe('Receipts (demo identity)', () => {
     expect(screen.getByTestId('receiptcats-placed').textContent).toContain('7.22');
   }, 20_000);
 
+  it('a scan made on no payment is kept in the space’s currency, so its figures name one from the start', async () => {
+    renderApp('/home');
+    const fab = await screen.findByTestId('home-fab');
+    const { db, repo } = await demoRepo();
+    await repo.upsert('space', 'demo_space', 'demo_space', { currency: 'CHF' });
+    db.close();
+    fireEvent.click(fab);
+    fireEvent.click(await screen.findByTestId('home-quick-receipt'));
+    fireEvent.change(await screen.findByTestId('receipt-quick-file'), { target: { files: [new File(['x'], 'bon.jpg', { type: 'image/jpeg' })] } });
+    fireEvent.click(await screen.findByTestId('receipt-quick-shots-done'));
+    await screen.findByTestId('screen-receipt', {}, { timeout: 5000 });
+    const { DEMO_SCANS_FEED_ID } = await import('@/application/storeFeed');
+    const again = await demoRepo();
+    await waitFor(async () => {
+      const scans = (await again.repo.store.bySpace('receipt', DEMO_SCANS_FEED_ID)).filter((r) => r.deleted === 0);
+      expect(scans.map((r) => r.currency)).toEqual(['CHF']);
+    }, { timeout: 5000 });
+    again.db.close();
+  }, 20_000);
+
   it('a receipt kept from Home before its transaction exists (#567): its facts are typed on its own screen, and the payment it fits is asked about it', async () => {
     renderApp('/home');
     fireEvent.click(await screen.findByTestId('home-fab'));

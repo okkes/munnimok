@@ -328,11 +328,14 @@ export function useReceiptOps(): ReceiptOps {
       const twin = await samePicture(store, hash);
       if (twin) return { twinOf: twin };
       const id = repo.newId();
+      // made on no payment, it is in the space's currency until a reading names another
+      const currency = (await store.get('space', spaceId))?.currency;
       // the amount is not known yet: nothing to match until it is typed or read
       await repo.upsert('receipt', feedId, id, {
         source: 'photo',
         date: localToday(),
         totalCents: null,
+        ...(currency ? { currency } : {}),
         ...(hash ? { pictureHash: hash } : {}),
         ...(await writeReceiptPhotos(repo, feedId, id, images)),
       });
