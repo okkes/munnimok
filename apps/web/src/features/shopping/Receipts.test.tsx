@@ -847,6 +847,44 @@ describe('Receipts (demo identity)', () => {
     await waitFor(() => expect(screen.getByTestId('receipt-view-total').textContent).toContain('$12.50'), { timeout: 5000 });
   }, 20_000);
 
+  it('#804: a receipt in lira on a euro payment is offered and kept in lira, and the payment keeps its euros', async () => {
+    const txId = await openFirstTx();
+    const { db, repo } = await demoRepo();
+    const LIRA = 'rcp2:bazaar:demo_conn_bazaar:t1';
+    const feed = await seedShopReceipt(repo, 'demo_conn_bazaar', 'bazaar', LIRA, { totalCents: 45_000, currency: 'TRY', merchant: 'Harbour Bazaar' });
+    await seedLink(repo, LIRA, feed, { proposedTxId: txId });
+    const before = (await repo.store.get('transaction', txId))?.amountCents;
+    db.close();
+    await screen.findByTestId('receipt-proposal', {}, { timeout: 5000 });
+    expect(screen.getByTestId('receipt-proposal-open').textContent).toMatch(/450[.,]00/);
+    expect(screen.getByTestId('receipt-proposal-open').textContent).not.toContain('€');
+    fireEvent.click(screen.getByTestId('receipt-proposal-accept'));
+    await waitFor(() => expect(screen.getByTestId('receipt-card-total').textContent).toMatch(/450[.,]00/), { timeout: 5000 });
+    expect(screen.getByTestId('receipt-card-total').textContent).not.toContain('€');
+    const after = await demoRepo();
+    expect((await after.repo.store.get('transaction', txId))?.amountCents).toBe(before);
+    after.db.close();
+  }, 20_000);
+
+  it('#804: a receipt whose total is not known is still attached by hand, and its total reads as not known', async () => {
+    const txId = await openFirstTx();
+    const { db, repo } = await demoRepo();
+    await repo.upsert('receipt', 'demo_space', 'no-total', { source: 'photo', date: new Date().toISOString().slice(0, 10), totalCents: null, currency: 'EUR', merchant: 'Corner Kiosk' });
+    db.close();
+    cleanup();
+    renderApp(`/transactions/${txId}`);
+    fireEvent.click(await screen.findByTestId('receipt-empty', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('receipt-pick-no-total', {}, { timeout: 5000 }));
+    fireEvent.click(screen.getByTestId('receipt-pick-confirm'));
+    await waitFor(() => expect(screen.getByTestId('receipt-card-total').getAttribute('data-figure')).toBe('missing'), { timeout: 5000 });
+    const check = await demoRepo();
+    await waitFor(async () => {
+      const links = await check.db.receiptLinks.toArray();
+      expect(links.find((l) => l.receiptId === 'no-total')?.txId).toBe(txId);
+    }, { timeout: 5000 });
+    check.db.close();
+  }, 20_000);
+
   it('a match to check opens the receipt and the transaction it fits, so the answer is not a guess (user ss 2026-10-05)', async () => {
     const txId = await openFirstTx();
     const { db, repo } = await demoRepo();

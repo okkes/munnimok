@@ -254,6 +254,20 @@ describe('#712: a receipt in another currency', () => {
   });
 });
 
+describe('#804: a receipt in lira on a euro card payment', () => {
+  // made-up day's rate: 36 lira to the euro, so 450 lira is 12.50 euro
+  const LIRA: ConvertOnDay = (cents, from, to) => (from === 'TRY' && to === 'EUR' ? Math.round(cents / 36) : null);
+  const bazaar: MatchableReceipt = { id: 'r-try', source: 'photo', date: '2026-07-05', totalCents: 45_000, currency: 'TRY', merchant: 'Harbour Bazaar' };
+
+  it('is matched through the rate of its day, never by its own figure, and keeps its lira total', () => {
+    const card = tx({ id: 'card', merchant: 'HARBOUR BAZAAR', amountCents: -1_290 });
+    expect(bestMatch(bazaar, [card], new Set(), undefined, LIRA)).toBe('card');
+    expect(bestMatch(bazaar, [card], new Set())).toBeNull();
+    expect(receiptAsk(bazaar, 'EUR', LIRA)).toMatchObject({ cents: 1_250, converted: true });
+    expect(receiptCurrency(bazaar, 'EUR', 'EUR')).toBe('TRY');
+  });
+});
+
 describe('which currency a receipt is in', () => {
   it('its own; one that names none is in the payment it is on, else in the space’s', () => {
     expect(receiptCurrency({ currency: 'TRY' }, 'EUR', 'EUR')).toBe('TRY');
