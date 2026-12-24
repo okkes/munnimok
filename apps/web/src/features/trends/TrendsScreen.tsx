@@ -7,7 +7,7 @@ import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactio
 import { useRateBook } from '@/application/fxBook';
 import { localToday, useRecurrings } from '@/application/recurring';
 import { periodHistory } from '@/domain/periods';
-import { inSpaceAt, minIso, netWorthSeries, trendLabels, windowTally } from '@/domain/trends';
+import { balancesLeftOut, inSpaceAt, minIso, netWorthSeries, trendLabels, windowTally } from '@/domain/trends';
 import type { InSpaceAt } from '@/domain/trends';
 import { HelpButton } from '@/features/help/HelpButton';
 import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
@@ -62,6 +62,9 @@ export function TrendsScreen() {
     const dates = periods.map((p) => minIso(p.end, today));
     return netWorthSeries(accounts ?? [], txs ?? [], dates, inSpace);
   }, [view, accounts, txs, periods, today, inSpace]);
+  // the net worth adds balances, so its note counts the balances it left out, not the window's payments
+  const worthLeftOut = useMemo(() => (view === 'networth' ? balancesLeftOut(accounts ?? [], inSpace).length : 0), [view, accounts, inSpace]);
+  const paymentsLeftOut = view === 'networth' || view === 'cashflow' ? 0 : coverage.missing.length;
 
   const fmt = (cents: number, opts?: { sign?: boolean }) => markEstimated(fmtLens(cents, currency, opts), coverage.estimated);
   // #530: cash flow and net worth are balances day by day — every figure they print hides with the sensitive ones
@@ -94,7 +97,7 @@ export function TrendsScreen() {
           ))}
         </div>
 
-        <NotCountedNote count={coverage.missing.length} testId="trends-not-counted" className="mt-2" />
+        <NotCountedNote count={paymentsLeftOut} testId="trends-not-counted" className="mt-2" />
 
         {/* #540: the tabs change like a card's views; between switches the box follows its cards at once, they ease themselves */}
         <SlideSwitch viewKey={view} index={VIEWS.indexOf(view)} heightEases="switch" testId="trends-views">
@@ -143,6 +146,7 @@ export function TrendsScreen() {
                   {fmtBalance(worth.at(-1)?.cents ?? 0)}
                 </span>
               </div>
+              <NotCountedNote count={worthLeftOut} testId="trends-worth-not-counted" className="mt-1" />
             </div>
           )}
         </SlideSwitch>

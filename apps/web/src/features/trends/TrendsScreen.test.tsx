@@ -690,15 +690,19 @@ describe('Trends in the space currency', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  const seed = async (rows: readonly { id: string; currency: string; cents: number }[], perEur: Record<string, string> | null) => {
+  type Wallet = { id: string; currency: string; cents: number; type: 'checking' | 'savings' | 'loan' };
+  const seed = async (rows: readonly { id: string; currency: string; cents: number; accountId?: string }[], perEur: Record<string, string> | null, wallets: readonly Wallet[] = []) => {
     const { localToday } = await import('@/application/recurring');
     const today = localToday();
     const db = new MunniDB(USER_TEST_DB);
     await db.meta.put({ key: 'activeSpaceId', value: SPACE });
     const repo = new Repo(new DexieBackend(db), new HlcClock('seed-fx'), { trackOutbox: false });
     await repo.upsert('space', SPACE, SPACE, { name: 'Travel', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    for (const wallet of wallets) {
+      await repo.upsert('account', SPACE, wallet.id, { name: `Wallet ${wallet.id}`, type: wallet.type, source: 'manual', currency: wallet.currency, balanceCents: wallet.cents });
+    }
     for (const row of rows) {
-      await repo.upsert('transaction', SPACE, `t-${row.id}`, { accountId: 'a1', date: today, amountCents: row.cents, currency: row.currency, merchant: 'Corner shop', catId: 'groceries', needsReview: 0 });
+      await repo.upsert('transaction', SPACE, `t-${row.id}`, { accountId: row.accountId ?? 'a1', date: today, amountCents: row.cents, currency: row.currency, merchant: 'Corner shop', catId: 'groceries', needsReview: 0 });
     }
     if (perEur) await db.meta.put({ key: 'fxRates', value: { v: 2, fixings: { [today]: perEur }, asked: {} } });
     db.close();
@@ -715,6 +719,33 @@ describe('Trends in the space currency', () => {
     await seed([{ id: 'eur', currency: 'EUR', cents: -1000 }, { id: 'eur2', currency: 'EUR', cents: -500 }], null);
     await waitFor(() => expect(screen.getByTestId('trends-cat-current').textContent).toContain('€15.00'), { timeout: 8000 });
     expect(screen.getByTestId('trends-cat-current').textContent).not.toContain('≈');
+    expect(screen.queryByTestId('trends-not-counted')).toBeNull();
+    fireEvent.click(screen.getByTestId('trends-view-networth'));
+    await screen.findByTestId('trends-worth-now');
+    expect(screen.queryByTestId('trends-worth-not-counted')).toBeNull();
+    fireEvent.click(screen.getByTestId('trends-view-cashflow'));
+    await screen.findByTestId('trends-flow-scrub');
+    expect(screen.queryByTestId('trends-flow-not-counted')).toBeNull();
+  }, 20_000);
+
+  it('each tab counts what its own figure left out: payments for spending, balances for net worth and the cash-flow line', async () => {
+    const wallets: Wallet[] = [
+      { id: 'w-eur', currency: 'EUR', cents: 1000_00, type: 'checking' },
+      { id: 'w-usd', currency: 'USD', cents: 300_00, type: 'checking' },
+      { id: 'w-usd-loan', currency: 'USD', cents: -900_00, type: 'loan' },
+    ];
+    const dollars = (id: string) => ({ id, currency: 'USD', cents: -10_00, accountId: 'w-usd' });
+    await seed([{ id: 'eur', currency: 'EUR', cents: -1000, accountId: 'w-eur' }, dollars('u1'), dollars('u2'), dollars('u3')], null, wallets);
+    await waitFor(() => expect(screen.getByTestId('trends-not-counted').textContent).toBe('3 amounts without an exchange rate are not counted'), { timeout: 8000 });
+
+    // the net worth adds balances: the two dollar accounts are what it leaves out
+    fireEvent.click(screen.getByTestId('trends-view-networth'));
+    await waitFor(() => expect(screen.getByTestId('trends-worth-not-counted').textContent).toBe('2 amounts without an exchange rate are not counted'));
+    expect(screen.queryByTestId('trends-not-counted')).toBeNull();
+
+    // the cash-flow line adds the cash accounts' balances: the dollar loan is no part of it
+    fireEvent.click(screen.getByTestId('trends-view-cashflow'));
+    await waitFor(() => expect(screen.getByTestId('trends-flow-not-counted').textContent).toBe('1 amount without an exchange rate is not counted'));
     expect(screen.queryByTestId('trends-not-counted')).toBeNull();
   }, 20_000);
 });

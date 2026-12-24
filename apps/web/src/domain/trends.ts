@@ -246,8 +246,23 @@ export interface DailyPoint {
 
 type LiquidAccount = Pick<AccountRow, 'id' | 'type' | 'balanceCents' | 'archived' | 'deleted'> & Partial<Pick<AccountRow, 'currency'>>;
 
+/** the accounts a balance line adds: the cash ones, or those a custom graph (#531) names, whatever their type */
+export const cashAccounts = <A extends LiquidAccount>(accounts: readonly A[], picked: readonly string[] | null): A[] =>
+  accounts.filter((account) => (picked ? picked.includes(account.id) : LIQUID_TYPES.has(account.type)));
+
+/** the live accounts whose balance a balance figure leaves out for want of a rate; one that states no balance adds
+ *  nothing and is not missing one */
+export function balancesLeftOut(
+  accounts: readonly (Pick<AccountRow, 'id' | 'balanceCents' | 'archived' | 'deleted'> & Partial<Pick<AccountRow, 'currency'>>)[],
+  inSpace: InSpaceAt,
+): string[] {
+  return accounts
+    .filter((account) => account.deleted === 0 && account.archived !== 1 && knownCents(account.balanceCents) !== 0)
+    .filter((account) => inSpace(knownCents(account.balanceCents), account.currency, 'latest') === null)
+    .map((account) => account.id);
+}
+
 // the shared pot is not among LIQUID_TYPES; pending rows stay out
-// a custom graph (#531) names its own accounts, whatever their type
 export function dailyBalanceSeries(
   accounts: readonly LiquidAccount[],
   txs: readonly TxView[],
@@ -256,8 +271,7 @@ export function dailyBalanceSeries(
   picked: readonly string[] | null,
   inSpace: InSpaceAt,
 ): DailyPoint[] {
-  const counts = (account: LiquidAccount) => (picked ? picked.includes(account.id) : LIQUID_TYPES.has(account.type));
-  const live = accounts.filter((account) => account.deleted === 0 && account.archived !== 1 && counts(account));
+  const live = cashAccounts(accounts, picked).filter((account) => account.deleted === 0 && account.archived !== 1);
   const nowCents = live.reduce((sum, account) => sum + (inSpace(knownCents(account.balanceCents), account.currency, 'latest') ?? 0), 0);
   const accountIds = new Set(live.map((account) => account.id));
   const perDay = new Map<string, number>();

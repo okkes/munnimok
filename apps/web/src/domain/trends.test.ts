@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { buildCatalog } from './catalog';
 import {
   balanceProjection,
+  balancesLeftOut,
+  cashAccounts,
   cashflowSeries,
   categorySeries,
   chosenAccountIds,
@@ -259,6 +261,23 @@ describe('netWorthSeries', () => {
     const series = netWorthSeries(accounts, txs, ['2026-05-31', '2026-06-10', '2026-06-30'], SAME);
     expect(series.map((p) => p.cents)).toEqual([-50_000, -70_000, 150_000]);
     expect(netWorthSeries([{ id: 'a1', balanceCents: 1, archived: 1, deleted: 0 }], [], ['2026-06-30'], SAME)[0].cents).toBe(0);
+  });
+});
+
+describe('the balances a balance figure leaves out for want of a rate', () => {
+  const accounts = [
+    { id: 'eur', type: 'checking' as const, balanceCents: 100_00, currency: 'EUR', archived: 0 as const, deleted: 0 as const },
+    { id: 'usd', type: 'checking' as const, balanceCents: 50_00, currency: 'USD', archived: 0 as const, deleted: 0 as const },
+    { id: 'usdLoan', type: 'loan' as const, balanceCents: -900_00, currency: 'USD', archived: 0 as const, deleted: 0 as const },
+    { id: 'usdEmpty', type: 'savings' as const, balanceCents: 0, currency: 'USD', archived: 0 as const, deleted: 0 as const },
+    { id: 'usdOld', type: 'cash' as const, balanceCents: 30_00, currency: 'USD', archived: 1 as const, deleted: 0 as const },
+  ];
+
+  it('names each live account whose balance has no rate; one without a balance, or in the space’s currency, is not missing', () => {
+    expect(balancesLeftOut(accounts, SAME)).toEqual(['usd', 'usdLoan']);
+    expect(balancesLeftOut(cashAccounts(accounts, null), SAME)).toEqual(['usd']);
+    expect(balancesLeftOut(cashAccounts(accounts, ['usdLoan', 'eur']), SAME)).toEqual(['usdLoan']);
+    expect(balancesLeftOut(accounts, inSpaceAt({ currency: 'EUR', book: datedBook({ '2026-06-01': { USD: 1.25 } }) }))).toEqual([]);
   });
 });
 
