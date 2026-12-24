@@ -85,6 +85,11 @@ export interface RatesWanted {
   currencies: readonly string[];
 }
 
+// every screen that shows money asks on opening: a server that answered nothing is left alone this long, or each of
+// those screens would ask it again
+const REFUSED_PAUSE_MS = 30 * 1000;
+const refusedAt = new WeakMap<object, number>();
+
 async function fillRates(store: RatesStore, wanted: RatesWanted | null): Promise<void> {
   const today = localToday();
   const held = await ratesNeeded(store, today);
@@ -96,6 +101,8 @@ async function fillRates(store: RatesStore, wanted: RatesWanted | null): Promise
     if (!res?.ok) continue; // offline or refused: the cache keeps serving, the span is asked again next time
     answers.push({ ask, body: await res.json().catch(() => null) });
   }
+  if (asks.length > 0 && answers.length === 0) refusedAt.set(store, Date.now());
+  else refusedAt.delete(store);
   if (answers.length === 0) return;
   // merged into what is stored now: the receipt matcher may have written a day meanwhile
   const stored = await readFxCache(store);
@@ -110,6 +117,8 @@ export function refreshRates(store: RatesStore, wanted: RatesWanted | null = nul
   if (!mayAsk()) return Promise.resolve();
   const already = running.get(store);
   if (already && !wanted) return already;
+  // a form that wants a currency is a person waiting: it asks whatever the last answer was
+  if (!wanted && Date.now() - (refusedAt.get(store) ?? Number.NEGATIVE_INFINITY) < REFUSED_PAUSE_MS) return Promise.resolve();
   // a wanted currency waits for the fill running now, so the two never ask the same span twice
   const run: Promise<void> = (already ?? Promise.resolve())
     .catch(() => undefined)

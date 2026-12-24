@@ -170,14 +170,40 @@ describe('filling the rates a device holds', () => {
     expect(await currenciesHeld(store)).toEqual(['EUR', 'USD']);
   });
 
-  it('a refused request changes nothing and is asked again next time', async () => {
+  it('a refused request changes nothing; the next screen leaves the server alone for a while, then it is asked again', async () => {
     signIn('user');
     const store = fakeStore(HELD);
     api.apiFetch.mockResolvedValue(new Response('busy', { status: 429 }));
     await refreshRates(store);
     expect(store.kept.has(RATES_META_KEY)).toBe(false);
+    expect(api.apiFetch).toHaveBeenCalledTimes(1);
+
+    // every screen that shows money asks on opening: a server that just refused is not asked by each of them
+    await refreshRates(store);
+    await refreshRates(store);
+    expect(api.apiFetch).toHaveBeenCalledTimes(1);
+
+    vi.setSystemTime(new Date('2026-12-23T12:00:31'));
     await refreshRates(store);
     expect(api.apiFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('a form that wants a currency asks at once, also right after a refusal, and an answer ends the wait', async () => {
+    signIn('user');
+    const held = { account: [{ currency: 'USD' }], transaction: [{ date: '2026-12-01', currency: 'USD' }] };
+    const store = fakeStore(held);
+    api.apiFetch.mockResolvedValueOnce(new Response('busy', { status: 429 }));
+    await refreshRates(store);
+    api.apiFetch.mockImplementation(async () => answer({ days: [{ date: '2026-12-22', rates: { USD: '1.05', CHF: '0.93', SEK: '11.2' } }] }));
+
+    await refreshRates(store, { from: '2026-12-10', currencies: ['CHF'] });
+    const asked = api.apiFetch.mock.calls.length;
+    expect(asked).toBeGreaterThan(1);
+
+    // answered: a currency the device comes to hold a moment later is asked for without waiting
+    held.account.push({ currency: 'SEK' });
+    await refreshRates(store);
+    expect(api.apiFetch.mock.calls.length).toBeGreaterThan(asked);
   });
 
   it.each(['offline', 'demo'] as const)('an %s profile never asks the server: it reads what the device keeps, and its typed pairs where that has nothing', async (kind) => {
