@@ -23,6 +23,7 @@ import {
   eventInPeriod,
   eventNetBefore,
   eventTargetCents,
+  eventsLeftOutBefore,
   familySpentCents,
   fillInOrder,
   goalTargetCents,
@@ -318,6 +319,16 @@ describe('realization: one owner per slice (#557)', () => {
       expect(ledger.estimated.size).toBe(0);
       expect(ledger.notCounted).toBe(2);
       expect(eventNetBefore([tx({ id: 'x', currency: 'USD', amountCents: -10_00, eventId: 'ev', date: '2026-09-20' })], 'ev', period.start, { ...NO_OWNERS, eventIds: new Set(['ev']) }, LENS)).toBe(0);
+    });
+
+    it('an earlier payment on a planned event that has no rate is counted too, once a payment', () => {
+      const eventOwners = { ...NO_OWNERS, eventIds: new Set(['ev', 'ev2']) };
+      const dollars = (id: string, over: Partial<TxView> = {}) => tx({ id, currency: 'USD', amountCents: -10_00, eventId: 'ev', date: '2026-09-20', ...over });
+      const txs = [dollars('x'), dollars('other', { eventId: 'ev2' }), dollars('now', { date: '2026-10-05' }), tx({ id: 'eur', amountCents: -5_00, eventId: 'ev', date: '2026-09-21' })];
+      expect(eventsLeftOutBefore(txs, new Set(['ev']), period.start, eventOwners, LENS)).toBe(1);
+      expect(eventsLeftOutBefore(txs, new Set(['ev', 'ev2']), period.start, eventOwners, LENS)).toBe(2);
+      expect(eventsLeftOutBefore(txs, new Set(['ev']), period.start, eventOwners, { currency: 'EUR', book: datedBook({ '2026-09-01': { USD: 1.25 } }) })).toBe(0);
+      expect(eventsLeftOutBefore(txs, new Set(), period.start, eventOwners, LENS)).toBe(0);
     });
 
     it('a ledger all in euro holds nothing estimated and leaves nothing out', () => {

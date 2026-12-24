@@ -31,6 +31,7 @@ import { slackCents,
   categoryReservations,
   estimateTarget,
   eventNetBefore,
+  eventsLeftOutBefore,
   goalRealizedCents,
   debtDueLater,
   isLongCadence,
@@ -347,6 +348,16 @@ export function buildPlanning(data: PlanningData, lens: SpaceLens, today = local
 
   const periodOf = (plan: PlanRow): Period =>
     plan.periodStart ? periodHistory(space.periodType, space.periodDay, 1, parseLocalDate(plan.periodStart))[0] : period;
+  // an event's target leans on what it cost before the period: a payment that figure had to leave out is told with the rest
+  const leftOutBefore = new Map<string, number>();
+  const eventsLeftOut = (plan: PlanRow): number => {
+    const known = leftOutBefore.get(plan.id);
+    if (known !== undefined) return known;
+    const planned = new Set((subjectsByPlan.get(plan.id) ?? []).filter((s) => s.deleted === 0 && s.segment === 'events' && !!s.sourceId).map((s) => s.sourceId!));
+    const count = eventsLeftOutBefore(data.txs, planned, periodOf(plan).start, owners, lens);
+    leftOutBefore.set(plan.id, count);
+    return count;
+  };
   const chain = [...actualByStart.values()].sort((a, b) => a.periodStart!.localeCompare(b.periodStart!));
   const realizedOf = (subject: PlanSubjectRow, forPeriod: Period): number => {
     const sourceId = subject.sourceId ?? '';
@@ -561,7 +572,7 @@ export function buildPlanning(data: PlanningData, lens: SpaceLens, today = local
     moneyOf: (p) => {
       const ledger = ledgerFor(periodOf(p));
       const spentEstimated = ledger.estimated.size > 0;
-      return { estimated: poolNow.estimated || spentEstimated, spentEstimated, notCounted: poolNow.notCounted + ledger.notCounted };
+      return { estimated: poolNow.estimated || spentEstimated, spentEstimated, notCounted: poolNow.notCounted + ledger.notCounted + eventsLeftOut(p) };
     },
     toAllocateOf: (p) => startedWithOf(p) - fundedOf(p) - aheadHeldExcept(p),
     reservationsOf,

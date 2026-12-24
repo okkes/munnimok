@@ -272,6 +272,25 @@ describe('planning model (#128)', () => {
     expect(model.startedWithOf(model.plan!)).toBe(started);
   });
 
+  it('an earlier payment on a planned event that has no exchange rate is told in the plan’s note', async () => {
+    const { store, repo } = await fixture();
+    stores.push(store);
+    await saveEvent(repo, SPACE, 'trip', { name: 'Trip', from: '2026-05-10', to: '2026-05-14', budgetCents: 60_000 });
+    await repo.upsert('account', SPACE, 'usd', { name: 'Dollars', type: 'checking', currency: 'USD', balanceCents: 500_00, source: 'manual' });
+    await repo.upsert('transaction', SPACE, 'flight', { accountId: 'usd', date: '2026-02-12', amountCents: -125_00, currency: 'USD', merchant: 'Airline', catId: 'groceries', eventId: 'trip', needsReview: 0 });
+    await repo.upsert('plan', SPACE, march, { kind: 'actual', periodStart: '2026-03-01' });
+    // the event is no part of the plan yet: what it cost before is no figure of this plan, only the dollar account is left out
+    let model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
+    expect(model.moneyOf(model.plan!).notCounted).toBe(1);
+
+    await repo.upsert('planSubject', SPACE, mirroredSubjectId(march, 'events', 'trip'), { planId: march, segment: 'events', order: 0, name: 'Trip', sourceId: 'trip', fundedCents: 0 });
+    const data = await loadPlanningData(store, SPACE);
+    model = buildPlanning(data, LENS, TODAY);
+    expect(model.moneyOf(model.plan!).notCounted).toBe(2);
+    const rated = buildPlanning(data, { currency: 'EUR', book: datedBook({ '2026-02-01': { USD: 1.25 } }) }, TODAY);
+    expect(rated.moneyOf(rated.plan!).notCounted).toBe(0);
+  });
+
   it('a dated goal that is given exactly what the plan set aside for it reads funded, not past its target (#517)', async () => {
     const { store, repo } = await bareFixture();
     stores.push(store);

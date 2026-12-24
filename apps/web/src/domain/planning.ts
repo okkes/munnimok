@@ -375,6 +375,17 @@ export function eventNetBefore(txs: readonly TxView[], eventId: string, before: 
   return Math.max(0, net);
 }
 
+/** how many earlier payments of these events their cost before a day leaves out: a plan that shows such an event says so */
+export function eventsLeftOutBefore(txs: readonly TxView[], eventIds: ReadonlySet<string>, before: string, owners: SliceOwners, lens: SpaceLens): number {
+  if (eventIds.size === 0) return 0;
+  const unseen = (tx: TxView): boolean =>
+    txSliceViews(tx).some((slice) => {
+      const owner = sliceOwner(slice, owners, tx.id);
+      return owner?.kind === 'event' && eventIds.has(owner.id) && sliceInPlan(slice, tx, lens) === null;
+    });
+  return txs.filter((tx) => tx.deleted === 0 && tx.date < before && unseen(tx)).length;
+}
+
 /** what a set of categories spent in a ledger, the blocked ones left out (they answer to an older subject) */
 export function familySpentCents(family: ReadonlySet<string>, ledger: PeriodLedger, blocked?: ReadonlySet<string>): number {
   let total = 0;
