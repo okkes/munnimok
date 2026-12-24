@@ -113,7 +113,9 @@ public class ConnectorScheduleTests(ConnectorApiFactory factory) : IClassFixture
         var (failingId, failingBundle) = await LoginAsync("scheduler-failing", "conn-failing");
         var (laterId, laterBundle) = await LoginAsync("scheduler-later", "conn-later");
         // the cycle takes the longest-waiting session first: the failing one, then the other
-        var lastNight = DateTimeOffset.UtcNow.AddDays(-2);
+        // longer ago than the stand-in shop's 28-day round of receipts: a run asks since its last, and a window of a
+        // few days holds a receipt only on some days of the calendar
+        var lastNight = DateTimeOffset.UtcNow.AddDays(-40);
         await PatchAsync(failingId, s => { s.KeptBundle = failingBundle; s.LastScheduledSyncAt = lastNight.AddHours(-1); });
         await PatchAsync(laterId, s => { s.KeptBundle = laterBundle; s.LastScheduledSyncAt = lastNight; });
         var failingFeed = ImportIds.PersonalFeedSpaceId(ImportIds.ReceiptFeedRef("conn-failing"), "scheduler-failing");
