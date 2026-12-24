@@ -201,9 +201,7 @@ public sealed class FailureArtifactTests(ShopApiFactory factory)
         var agentId = EnrollFleetAgent();
 
         using var scope = factory.Services.CreateScope();
-        var queue = scope.ServiceProvider.GetRequiredService<ILeasedJobQueue>();
-        var leased = await queue.TryLeaseAsync(
-            agentId, null, new AgentCapabilities { Providers = [Provider] }, [JobKind.Login], Ttl, CancellationToken.None);
+        var leased = await Leases.OwnLoginAsync(scope, agentId, Provider, job.Id, Ttl);
         Assert.NotNull(leased);
         Assert.Equal(job.Id, leased.JobId);
 

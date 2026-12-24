@@ -595,7 +595,8 @@ public sealed class LiveViewApiTests(ShopApiFactory factory)
 
         var stored = Db.Read(factory, db => new
         {
-            Images = db.Challenges.Count(c => c.ImageBytes != null),
+            // this run's own rows: the still relay's tests leave their captcha pictures in the database the classes share
+            Images = db.Challenges.Count(c => c.JobId == run.JobId && c.ImageBytes != null),
             Text = db.Challenges.Count(c => c.PayloadJson.Contains(typed)),
             Jobs = db.Jobs.Count(j =>
                 j.ParamsJson.Contains(typed)

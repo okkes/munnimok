@@ -117,9 +117,7 @@ public sealed class SessionOutcomeTests(ShopApiFactory factory)
         var agentId = EnrollFleetAgent();
 
         using var scope = factory.Services.CreateScope();
-        var leased = await scope.ServiceProvider.GetRequiredService<ILeasedJobQueue>().TryLeaseAsync(
-            agentId, null, new AgentCapabilities { Providers = [PooledStoreAdapter.ProviderId] }, [JobKind.Login],
-            TimeSpan.FromMinutes(2), CancellationToken.None);
+        var leased = await Leases.OwnLoginAsync(scope, agentId, PooledStoreAdapter.ProviderId, job.Id, TimeSpan.FromMinutes(2));
         Assert.Equal(job.Id, leased?.JobId);
 
         var seen = new List<(SessionState State, bool Bundle)>();
@@ -162,9 +160,7 @@ public sealed class SessionOutcomeTests(ShopApiFactory factory)
         var agentId = EnrollFleetAgent();
 
         using var agent = factory.Services.CreateScope();
-        await agent.ServiceProvider.GetRequiredService<ILeasedJobQueue>().TryLeaseAsync(
-            agentId, null, new AgentCapabilities { Providers = [PooledStoreAdapter.ProviderId] }, [JobKind.Login],
-            TimeSpan.FromMinutes(2), CancellationToken.None);
+        Assert.NotNull(await Leases.OwnLoginAsync(agent, agentId, PooledStoreAdapter.ProviderId, job.Id, TimeSpan.FromMinutes(2)));
         var challenge = await agent.ServiceProvider.GetRequiredService<ChallengeService>().RaiseAsync(job.Id, new PendingChallenge
         {
             Type = ChallengeType.AppApproval,
@@ -350,9 +346,7 @@ public sealed class SessionOutcomeTests(ShopApiFactory factory)
         var agentId = EnrollFleetAgent();
 
         using var scope = factory.Services.CreateScope();
-        var leased = await scope.ServiceProvider.GetRequiredService<ILeasedJobQueue>().TryLeaseAsync(
-            agentId, null, new AgentCapabilities { Providers = [PooledStoreAdapter.ProviderId] }, [JobKind.Login],
-            TimeSpan.FromMinutes(2), CancellationToken.None);
+        var leased = await Leases.OwnLoginAsync(scope, agentId, PooledStoreAdapter.ProviderId, job.Id, TimeSpan.FromMinutes(2));
         Assert.Equal(job.Id, leased?.JobId);
         return (sessionId, job.Id, agentId);
     }
