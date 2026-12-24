@@ -482,11 +482,14 @@ describe('TrendsScreen (demo identity)', () => {
 
     renderApp('/trends');
     fireEvent.click(await screen.findByTestId('trends-view-cashflow'));
-    // €3,420.55 + €8,150.00 and $1,000.00 at two dollars to the euro
-    await waitFor(() => expect(screen.getByTestId('trends-flow-scrub').textContent).toMatch(/^Now €12,070\.55/), { timeout: 5000 });
-    expect(screen.getByTestId('trends-flow-scrub-g_usd').textContent).toMatch(/^Now €500\.00/);
+    // €3,420.55 + €8,150.00 and $1,000.00 at two dollars to the euro: a figure that holds the dollars is an estimate,
+    // though no payment in the window was converted
+    await waitFor(() => expect(screen.getByTestId('trends-flow-scrub').textContent).toMatch(/^Now ≈ €12,070\.55/), { timeout: 5000 });
+    expect(screen.getByTestId('trends-flow-scrub-g_usd').textContent).toMatch(/^Now ≈ €500\.00/);
+    // the period's payments are all in euros: their sum is no estimate
+    expect(screen.getByTestId('trends-flow-net').textContent).not.toContain('≈');
     fireEvent.click(screen.getByTestId('trends-view-networth'));
-    await waitFor(() => expect(screen.getByTestId('trends-worth-now').textContent).toBe('€12,070.55'));
+    await waitFor(() => expect(screen.getByTestId('trends-worth-now').textContent).toBe('≈ €12,070.55'));
   }, 20_000);
 });
 

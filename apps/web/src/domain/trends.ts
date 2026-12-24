@@ -262,6 +262,18 @@ export function balancesLeftOut(
     .map((account) => account.id);
 }
 
+/** whether a balance figure adds a live account's balance at a rate: its ≈, whatever the window's payments say */
+export function balancesEstimated(
+  accounts: readonly (Pick<AccountRow, 'balanceCents' | 'archived' | 'deleted'> & Partial<Pick<AccountRow, 'currency'>>)[],
+  lens: SpaceLens,
+): boolean {
+  return accounts.some((account) => {
+    const cents = knownCents(account.balanceCents);
+    if (account.deleted !== 0 || account.archived === 1 || cents === 0 || !account.currency) return false;
+    return inLens(lens, cents, account.currency, 'latest').kind === 'estimated';
+  });
+}
+
 // the shared pot is not among LIQUID_TYPES; pending rows stay out
 export function dailyBalanceSeries(
   accounts: readonly LiquidAccount[],

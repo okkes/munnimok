@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildCatalog } from './catalog';
 import {
   balanceProjection,
+  balancesEstimated,
   balancesLeftOut,
   cashAccounts,
   cashflowSeries,
@@ -278,6 +279,13 @@ describe('the balances a balance figure leaves out for want of a rate', () => {
     expect(balancesLeftOut(cashAccounts(accounts, null), SAME)).toEqual(['usd']);
     expect(balancesLeftOut(cashAccounts(accounts, ['usdLoan', 'eur']), SAME)).toEqual(['usdLoan']);
     expect(balancesLeftOut(accounts, inSpaceAt({ currency: 'EUR', book: datedBook({ '2026-06-01': { USD: 1.25 } }) }))).toEqual([]);
+  });
+
+  it('a figure that adds a live balance at a rate is an estimate; not when the balance has no rate, is empty, or its account is put away', () => {
+    const rated = { currency: 'EUR', book: datedBook({ '2026-06-01': { USD: 1.25 } }) };
+    expect(balancesEstimated(accounts, rated)).toBe(true);
+    expect(balancesEstimated(accounts.filter((account) => account.id !== 'usd' && account.id !== 'usdLoan'), rated)).toBe(false);
+    expect(balancesEstimated(accounts, { currency: 'EUR', book: NO_RATES })).toBe(false);
   });
 });
 

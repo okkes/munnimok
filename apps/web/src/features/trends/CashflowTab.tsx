@@ -9,6 +9,7 @@ import {
   balanceProjection,
   projectionNotCounted,
   cashflowSeries,
+  balancesEstimated,
   balancesLeftOut,
   cashAccounts,
   dailyBalanceSeries,
@@ -26,7 +27,8 @@ import type { AreaScrub } from '@/ui/charts/AreaLine';
 import { MultiLine } from '@/ui/charts/MultiLine';
 import { Icon } from '@/ui/Icon';
 import { SlideSwitch } from '@/ui/SlideSwitch';
-import { NotCountedNote } from '@/features/currency/NotCountedNote';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
+import type { SpaceLens } from '@/domain/spaceLens';
 import { accountsText } from './AccountTicks';
 import { fmtDay, truncateLabel } from './format';
 import { GraphEditorSheet } from './GraphEditorSheet';
@@ -54,6 +56,8 @@ interface CardShared {
   today: string;
   fmt: (cents: number, opts?: { sign?: boolean }) => string;
   inSpace: InSpaceAt;
+  /** what `inSpace` converts with: it also says whether a balance went through a rate */
+  lens: SpaceLens;
   /** the space's, the one `inSpace` counts in */
   currency: string;
 }
@@ -71,8 +75,9 @@ function CashflowCard({
   accounts,
   recurrings: allRecurrings,
   today,
-  fmt,
+  fmt: fmtFlow,
   inSpace,
+  lens,
   currency,
 }: Readonly<CardShared & { graphId: string; accountIds: string[] | null; header: ReactNode }>) {
   const { t, lang } = useLang();
@@ -83,6 +88,9 @@ function CashflowCard({
   const [rangeIndex, setRangeIndex] = useState(window.length - 1);
   const from = window[0].start;
   const to = minIso(current.end, today);
+  // a figure of the line holds the card's balances: one of them converted makes it an estimate, whatever the payments say
+  const heldEstimated = useMemo(() => balancesEstimated(cashAccounts(accounts, accountIds), lens), [accounts, accountIds, lens]);
+  const fmt = (cents: number) => markEstimated(fmtFlow(cents), heldEstimated);
   // the built-in keeps its testids (tour, tests); a custom card suffixes its id
   const tid = (base: string) => (accountIds ? `${base}-${graphId}` : base);
 
@@ -163,7 +171,7 @@ function CashflowCard({
             sliderLabel={t('trends.scrubSlider')}
           />
           <div className="mt-2 flex items-baseline justify-between gap-3 text-[11px] text-ink-4">
-            <span data-testid={tid('trends-flow-net')}>{t('trends.netThisPeriod', { amount: fmt(net, { sign: true }) })}</span>
+            <span data-testid={tid('trends-flow-net')}>{t('trends.netThisPeriod', { amount: fmtFlow(net, { sign: true }) })}</span>
             <span className="m-num text-right font-semibold text-ink" data-testid={tid('trends-flow-scrub')}>
               {nowText}
             </span>
