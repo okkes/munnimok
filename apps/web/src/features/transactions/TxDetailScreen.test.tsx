@@ -1530,6 +1530,31 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
     await waitFor(() => expect(screen.getByTestId('tx-detail-amount').textContent).toContain('+€2,200.00'));
   }, 15_000);
 
+  it('money that came in and pays back less than it brought is filed once: the start-up pass finds nothing left to change', async () => {
+    const first = renderApp('/transactions/dm1');
+    await screen.findByTestId('tx-detail-amount');
+    const db = new MunniDB('munni_demo');
+    await db.transactions.update('dm1', { catId: 'uncategorized', needsReview: 1 });
+    first.unmount();
+
+    renderApp('/transactions/dm1');
+    fireEvent.click(await screen.findByTestId('reimb-add-out'));
+    const picker = await screen.findByTestId('reimb-link-list');
+    await waitFor(() => expect(picker.querySelector('[data-testid^="reimb-pick-"] [data-testid^="tx-row-"]')).toBeTruthy());
+    fireEvent.click(picker.querySelector('[data-testid^="reimb-pick-"] [data-testid^="tx-row-"]')!);
+    await screen.findByTestId(/^reimb-amount-/);
+    fireEvent.click(screen.getByTestId('reimb-save'));
+    await waitFor(() => expect(screen.getByTestId('tx-detail-original-amount').textContent).toContain('+€2,200.00'), { timeout: 5000 });
+
+    const saved = await db.transactions.get('dm1');
+    expect(saved?.cats?.map((entry) => entry.catId).sort((a, b) => a.localeCompare(b))).toEqual(['reimbursed', 'uncategorized']);
+    // the save and the pass that runs at every start share one answer: a second one flips the row's category after a reload
+    const repo = new Repo(new DexieBackend(db), new HlcClock('settle-once'), { trackOutbox: false });
+    expect(await normalizeReimbursements(new DexieBackend(db), repo)).toBe(0);
+    expect((await db.transactions.get('dm1'))?.catId).toBe(saved?.catId);
+    db.close();
+  }, 15_000);
+
   it('#197: a split expense links per PART from the credit side — the root is never offered', async () => {
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('seed-reimb-part'), { trackOutbox: false });

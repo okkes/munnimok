@@ -101,9 +101,11 @@ export function useReimburseLinks(allTxs: SpaceTx[] | undefined) {
       (!credit.catId || credit.catId === UNCATEGORIZED_ID || credit.needsReview === 1) &&
       view.total > 0;
     const catId = selfFiles ? REIMBURSED_ID : credit.catId;
+    const settled = reimbSettleFields({ ...credit, catId }, view.total, view.byPart(credit.splits), nameOf);
     return {
-      ...(reimbSettleFields({ ...credit, catId }, view.total, view.byPart(credit.splits), nameOf) as Record<string, never>),
-      ...(selfFiles ? { catId, needsReview: 0 as const } : {}),
+      ...(settled as Record<string, never>),
+      // what is left over names the row, as the start-up pass has it: another answer here is rewritten at the next start
+      ...(selfFiles ? { catId: settled.catId ?? catId, needsReview: 0 as const } : {}),
     };
   };
 
