@@ -111,6 +111,12 @@ function reimbursementProblems(links: StoredLink[]): string[] {
   return problems;
 }
 
+/** a leg's own amount is the side a rate worked out */
+function legEstimateProblems(fx: StoredLink['fx']): string[] {
+  if (fx === undefined || fx === null) return [];
+  return fx.derived === 'amountCents' && soundEstimate(fx) ? [] : ['leg estimate must name its rate, day and source'];
+}
+
 function transactionProblems(row: Record<string, unknown>): string[] {
   const reviewFlagOk = row.needsReview === undefined || row.needsReview === 0 || row.needsReview === 1;
   return [
@@ -118,6 +124,7 @@ function transactionProblems(row: Record<string, unknown>): string[] {
     ...rowCatsProblems(row),
     ...splitProblems((row.splits as { catId?: unknown; amountCents?: unknown }[] | null | undefined) ?? []),
     ...reimbursementProblems((row.reimbursements as StoredLink[] | null | undefined) ?? []),
+    ...legEstimateProblems(row.fx as StoredLink['fx']),
     ...(reviewFlagOk ? [] : ['needsReview must be 0 or 1']),
   ];
 }

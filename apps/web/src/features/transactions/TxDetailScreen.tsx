@@ -25,7 +25,7 @@ import { cameBackInFull, countPreAnchorTx, overpaidByPayment } from '@/applicati
 import { MoneyMovement } from './MoneyMovement';
 import { isLiability } from '@/features/accounts/accountTypes';
 import { catName, catParts, useCategories } from '@/features/categories/useCategories';
-import { fmtCents } from '@/lib/money';
+import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
 import { cleanBankText, humanizeBankKeys, orDefaultLabel, txTitle } from '@/lib/text';
 import { SearchableTitle } from './TitleSearch';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -57,7 +57,11 @@ import { BulkCounterQueue, CounterMatchSheet, CounterpartySheet } from './TxKind
 import { TxFormSheet } from './TxFormSheet';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { kindOf } from '@/domain/txKind';
-import { mintMirrorForExistingLink, removeMirrorForDeletedSource } from '@/application/mirrorMint';
+import { legInOtherCurrency, mintMirrorForExistingLink, removeMirrorForDeletedSource, setTypedLeg } from '@/application/mirrorMint';
+import { useRateBook } from '@/application/fxBook';
+import { suggestCounter } from '@/domain/counterAmount';
+import type { RateBook } from '@/domain/fx';
+import { CounterAmountField } from '@/ui/CounterAmountField';
 import { letCounterGo, pairWithExistingRow, releasePeerLeg } from '@/application/counterPair';
 import { asSpaceAccount, writeTxTransform, type SpaceAccount, type TxTransformFields } from '@/db/joined';
 import { useAccountUnread, useCounterAccounts } from '@/application/accounts';
@@ -317,13 +321,20 @@ async function deleteManualTxRow(
   void logActivity(store, repo, spaceId, 'txDelete', txTitle(tx));
 }
 
-// heals a pre-engine link's missing leg; an already-minted but unpaired leg gets its reciprocal back too (#237)
+// heals a pre-engine link's missing leg; an already-minted but unpaired leg gets its reciprocal back too (#237).
+// `typed` is the amount the person gave the other side when that account is kept in another currency
 async function healMissingMirror(
   store: ReturnType<typeof useData>['store'],
   repo: ReturnType<typeof useData>['repo'],
   tx: SpaceTx,
+  rates: RateBook,
+  typed: number | undefined,
 ): Promise<void> {
-  const mid = await mintMirrorForExistingLink(store, repo, tx, tx.linkedAccountId, tx.transferPeerId);
+  const source = { ...tx, rates };
+  const mid =
+    typed === undefined
+      ? await mintMirrorForExistingLink(store, repo, source, tx.linkedAccountId, tx.transferPeerId)
+      : await setTypedLeg(store, repo, { ...source, counterCents: typed }, tx.linkedAccountId, tx.transferPeerId);
   if (!mid) return;
   await writeTxTransform(repo, tx, { transferPeerId: mid });
   const mirror = await store.get('transaction', mid);
@@ -1673,6 +1684,9 @@ function DetailAccountBlock({
   };
   // #775: somebody else may have paid the loan for the person, so the leg can be put back, and an older one taken off
   const paidBack = accountStamp(booked?.type) === 'debtPayment' && cameBackInFull(tx);
+  const rates = useRateBook();
+  const createLeg = (typed: number | undefined) =>
+    void oncePerRow(`mirror:${tx.id}`, () => healMissingMirror(store, repo, tx, rates, typed)).catch(() => undefined);
   // #696: with an account on the other side this is a movement, and it is drawn as one
   const movement = account && linkedAccount ? { own: account, other: linkedAccount } : null;
   return (
@@ -1811,13 +1825,17 @@ function DetailAccountBlock({
       )}
       {pairState === 'offerCreate' && !readOnly && (
         <div className="px-4 pb-3">
-          <button
-            data-testid="tx-detail-create-counter"
-            onClick={() => void oncePerRow(`mirror:${tx.id}`, () => healMissingMirror(store, repo, tx)).catch(() => undefined)}
-            className="m-tap block w-full border-none bg-transparent p-0 text-left text-[13px] font-medium text-accent-deep"
-          >
-            {t('tx.createCounterpart', { name: linkedAccount?.name ?? '' })}
-          </button>
+          {linkedAccount && legInOtherCurrency(linkedAccount, tx.currency) ? (
+            <LegAmountOffer tx={tx} account={linkedAccount} rates={rates} onCreate={createLeg} />
+          ) : (
+            <button
+              data-testid="tx-detail-create-counter"
+              onClick={() => createLeg(undefined)}
+              className="m-tap block w-full border-none bg-transparent p-0 text-left text-[13px] font-medium text-accent-deep"
+            >
+              {t('tx.createCounterpart', { name: linkedAccount?.name ?? '' })}
+            </button>
+          )}
           {onPickCounterpart && (
             <button
               data-testid="tx-detail-pick-counter"
@@ -1831,6 +1849,48 @@ function DetailAccountBlock({
       )}
     </div>
     </>
+  );
+}
+
+/** the other side of a payment onto a hand-kept account kept in another currency: its leg waits for the amount on that
+ *  account, estimated at the payment's date or typed; with no rate it says the amount is needed */
+function LegAmountOffer({
+  tx,
+  account,
+  rates,
+  onCreate,
+}: Readonly<{ tx: SpaceTx; account: SpaceAccount; rates: RateBook; onCreate: (typed: number | undefined) => void }>) {
+  const { t } = useLang();
+  const [text, setText] = useState<string | null>(null);
+  const suggestion = suggestCounter({ cents: Math.abs(tx.amountCents), currency: tx.currency }, account.currency, tx.date, rates);
+  const typed = text === null ? null : fieldCents(text, account.currency);
+  const typedOk = typed !== null && typed > 0;
+  const shown = text ?? (suggestion ? centsToInput(suggestion.cents, ',', account.currency) : '');
+  return (
+    <div className="flex flex-col gap-2" data-testid="tx-detail-leg-amount">
+      {!suggestion && !typedOk && (
+        <p className="text-[12px] leading-snug text-ink-3" data-testid="tx-detail-leg-needed">
+          {t('tx.counterAmountNeeded', { name: account.name })}
+        </p>
+      )}
+      <CounterAmountField
+        testId="tx-detail-leg-cents"
+        currency={account.currency}
+        value={shown}
+        onValue={setText}
+        estimate={text === null && suggestion ? { rate: suggestion.rate, on: suggestion.on, source: suggestion.source } : null}
+        noRate={!suggestion && !typedOk}
+        invalid={text !== null && text.trim() !== '' && !typedOk}
+      />
+      <button
+        data-testid="tx-detail-create-counter"
+        disabled={!typedOk && (text !== null || !suggestion)}
+        onClick={() => onCreate(typedOk ? typed : undefined)}
+        className="m-tap block w-full border-none bg-transparent p-0 text-left text-[13px] font-medium text-accent-deep disabled:opacity-50"
+      >
+        {t('tx.createCounterpart', { name: account.name })}
+      </button>
+    </div>
   );
 }
 

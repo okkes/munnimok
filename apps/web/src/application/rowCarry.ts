@@ -8,7 +8,7 @@ import { UNCATEGORIZED_ID } from '@/domain/categories';
 import { mirrorTxId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
 import { carriedLinks } from '@/domain/reimbursement';
 import { scaleCatsTo } from '@/domain/txSlices';
-import { loanLetsGo, mintMirrorForExistingLink, removeMirrorForDeletedSource } from './mirrorMint';
+import { legRates, loanLetsGo, mintMirrorForExistingLink, removeMirrorForDeletedSource } from './mirrorMint';
 
 // the one routine that moves what a person did on a row to the row that takes its place (a booking, the bank's row, a
 // merge's twin) and puts it back: carry returns what it moved, and can keep that on the row it moved it to
@@ -140,13 +140,14 @@ export async function retireLegs(store: StorageBackend, repo: Repo, raw: Transac
 async function restoreLegs(store: StorageBackend, repo: Repo, spaceId: string, raw: TransactionRow, story: StoryState): Promise<void> {
   const held = await storyNow(store, spaceId, raw);
   if (!held) return;
+  const rates = await legRates(store);
   const paidBack = await loanLetsGo(store, held.linkedAccountId ?? undefined, { amountCents: raw.amountCents, reimbursements: held.reimbursements ?? undefined });
   if (story.linkedAccountId && held.linkedAccountId === story.linkedAccountId && !paidBack) {
-    await mintMirrorForExistingLink(store, repo, { ...mirrorSourceOf(raw), spaceId }, held.linkedAccountId, held.transferPeerId ?? undefined).catch(() => null);
+    await mintMirrorForExistingLink(store, repo, { ...mirrorSourceOf(raw), spaceId, rates }, held.linkedAccountId, held.transferPeerId ?? undefined).catch(() => null);
   }
   const named = new Set(linkedParts(story.splits).map((part) => part.id));
   for (const part of linkedParts(held.splits).filter((one) => named.has(one.id))) {
-    await mintMirrorForExistingLink(store, repo, { ...partSourceOf(raw, part), spaceId }, part.linkedAccountId, part.transferPeerId).catch(() => null);
+    await mintMirrorForExistingLink(store, repo, { ...partSourceOf(raw, part), spaceId, rates }, part.linkedAccountId, part.transferPeerId).catch(() => null);
   }
 }
 

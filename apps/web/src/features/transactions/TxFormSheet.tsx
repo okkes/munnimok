@@ -28,7 +28,13 @@ import { applyHistoryMove } from '@/application/historyStart';
 import { catName, catParts, useCategories } from '@/features/categories/useCategories';
 import { localToday, useRecurrings } from '@/application/recurring';
 import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
-import { planMirrorChange } from '@/application/mirrorMint';
+import { legInOtherCurrency, planMirrorChange } from '@/application/mirrorMint';
+import type { MirrorSource } from '@/application/mirrorMint';
+import { useRateBook } from '@/application/fxBook';
+import { suggestCounter } from '@/domain/counterAmount';
+import type { CounterSuggestion } from '@/domain/counterAmount';
+import { mirrorTxId } from '@/domain/feedIds';
+import { CounterAmountField } from '@/ui/CounterAmountField';
 import { loanOwedOf, wouldOverpayCents } from '@/application/loanBalance';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { Chip } from '@/ui/primitives';
@@ -73,7 +79,7 @@ const balanceWithout = (account: { id: string; balanceCents?: number | null } | 
 /** also with the same counterparty: a new amount, day or account of the payment is taken over by its own leg */
 async function followCounterLeg(
   data: { store: StorageBackend; repo: Repo; spaceId: string },
-  row: { id: string; accountId: string; amountCents: number; date: string; currency: string; merchant: string; loanCounted?: 1 },
+  row: Omit<MirrorSource, 'spaceId'>,
   links: { prev: string | undefined; next: string | undefined; peerId: string | undefined },
 ): Promise<void> {
   if (!links.prev && !links.next) return;
@@ -830,6 +836,66 @@ function loanOverNoteFor(
   });
 }
 
+/** what the other side's field shows until the person types: the figure typed before, else the estimate */
+function legShownText(typedBefore: number | undefined, suggestion: CounterSuggestion | null, currency: string): string {
+  if (typedBefore !== undefined) return centsToInput(typedBefore, ',', currency);
+  return suggestion ? centsToInput(suggestion.cents, ',', currency) : '';
+}
+
+/** a hand-kept account on the other side kept in another currency: its leg is sized in that currency, by the estimate
+ *  at the payment's date or by what the person types here; with neither there is no leg until the amount is known */
+function useLegCounter(args: {
+  open: boolean;
+  tx: TransactionRow | undefined;
+  account: SpaceAccount | undefined;
+  adjustment: boolean;
+  cents: number | null;
+  currency: string;
+  date: string;
+}) {
+  const { t } = useLang();
+  const { store } = useData();
+  const rates = useRateBook();
+  const [text, setText] = useState<string | null>(null);
+  const { account } = args;
+  const legAccount = !args.adjustment && account?.source === 'manual' && account.type !== 'funding' && legInOtherCurrency(account, args.currency) ? account : undefined;
+  const txId = args.tx?.id;
+  const leg = useQuery(store, async () => (txId ? store.get('transaction', mirrorTxId(txId)) : undefined), [txId]);
+  useEffect(() => {
+    setText(null);
+  }, [args.open, txId, legAccount?.id]);
+  if (!legAccount) return { rates, counterCents: undefined, invalid: false, field: null };
+  const ownLeg = leg?.deleted === 0 && leg.accountId === legAccount.id && leg.currency === legAccount.currency ? leg : undefined;
+  const typedBefore = ownLeg && !ownLeg.fx ? Math.abs(ownLeg.amountCents) : undefined;
+  const suggestion = args.cents ? suggestCounter({ cents: args.cents, currency: args.currency }, legAccount.currency, args.date, rates) : null;
+  const typedNow = text === null ? null : fieldCents(text, legAccount.currency);
+  const invalid = text !== null && text.trim() !== '' && (typedNow === null || typedNow <= 0);
+  const counterCents = typedNow !== null && typedNow > 0 ? typedNow : typedBefore;
+  // a figure typed for the other side stays when the payment's amount changes: it is shown to be checked
+  const recheck = text === null && typedBefore !== undefined && !!args.tx && args.cents !== null && args.cents !== Math.abs(args.tx.amountCents);
+  const estimate = text === null && typedBefore === undefined && suggestion ? { rate: suggestion.rate, on: suggestion.on, source: suggestion.source } : null;
+  const field = (
+    <div className="flex flex-col gap-1 px-1" data-testid="txform-counter-amount">
+      <span className="text-[12px] font-medium text-ink-3">{t('txform.counterSide', { name: legAccount.name })}</span>
+      <CounterAmountField
+        testId="txform-counter-cents"
+        currency={legAccount.currency}
+        value={text ?? legShownText(typedBefore, suggestion, legAccount.currency)}
+        onValue={setText}
+        estimate={estimate}
+        noRate={!suggestion && counterCents === undefined}
+        invalid={invalid}
+      />
+      {recheck && (
+        <p className="text-[11px] leading-snug text-warning" data-testid="txform-counter-recheck">
+          {t('txform.counterRecheck', { name: legAccount.name })}
+        </p>
+      )}
+    </div>
+  );
+  return { rates, counterCents, invalid, field };
+}
+
 function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLinkReimb }: TxFormHost) {
   const { t, lang } = useLang();
   const navigate = useNavigate();
@@ -938,6 +1004,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const counterMissing = movementCounterMissing(adjustment, catId, linkedAccountId);
   // #693: what the loan still owes reads its own rows too; only a new payment asks
   const loanRows = useSpaceHistoryTransactions(!tx && !adjustment && (bookedCounter?.type === 'loan' || bookedCounter?.type === 'mortgage'));
+  const legCounter = useLegCounter({ open, tx, account: bookedCounter, adjustment, cents, currency: formCurrency, date });
   const loanOverNote = loanOverNoteFor(t, lang, { editing: !!tx, adjustment, isExpense, cents, date, loan: bookedCounter, rows: loanRows });
   const zeroCounts = landsOnBalance(adjustment, adjustTarget);
   const noAmount = amountMissing(cents, zeroCounts);
@@ -961,7 +1028,8 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     isValidManualTx({ merchant, cents, zeroCounts, account: effectiveAccount, date, counterMissing, beforeStart: !!startGateBlocking, futureOnBank }) &&
     !adjustNoop &&
     !reimb.over &&
-    !linkedBlock;
+    !linkedBlock &&
+    !legCounter.invalid;
   const [blockerField, blockerText] = manualBlockerFor({
     attempted, valid, merchant, amountMissing: noAmount, adjustNoop, effectiveAccount, counterMissing, startGateBlocking, futureOnBank, t,
     stagedOver: reimb.over,
@@ -1006,6 +1074,8 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
         currency: formCurrency,
         merchant: merchant.trim(),
         ...(tx?.loanCounted === 1 ? { loanCounted: 1 as const } : {}),
+        rates: legCounter.rates,
+        ...(legCounter.counterCents === undefined ? {} : { counterCents: legCounter.counterCents }),
       };
       // the entry, its parts, its counter leg, its paid-back links, its bank row and its history line stand or fall
       // together: a leg is never left without its payment, nor a payment without its leg, nor an unsaved entry told
@@ -1200,6 +1270,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
               setAdjustTarget(false);
             }}
           />
+          {legCounter.field}
 
           <AdjustmentPanel
             show={adjustment && !!selectedAccount}

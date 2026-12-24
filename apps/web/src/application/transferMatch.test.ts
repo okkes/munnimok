@@ -7,7 +7,7 @@ import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
 import { matchTransferPairs } from '@/domain/transferMatch';
 import { linkTransferPairs } from './transferMatch';
-import { mintMirrorForExistingLink } from './mirrorMint';
+import { NO_RATES, mintMirrorForExistingLink } from './mirrorMint';
 import { mirrorTxId } from '@/domain/feedIds';
 import { shownBalance } from '@/test/balances';
 
@@ -265,7 +265,7 @@ describe('linkTransferPairs (application, per space)', () => {
       needsReview: 0,
     });
     const out = (await db.transactions.get('out'))!;
-    const mirrorId = await mintMirrorForExistingLink(store, repo, { ...out }, 'pot', undefined);
+    const mirrorId = await mintMirrorForExistingLink(store, repo, { ...out, rates: NO_RATES }, 'pot', undefined);
 
     expect(mirrorId).toBe(mirrorTxId('out'));
     const mirror = await db.transactions.get(mirrorId!);
@@ -278,7 +278,7 @@ describe('linkTransferPairs (application, per space)', () => {
       needsReview: 0,
     });
     expect((await shownBalance(db, 'pot'))).toBe(10000);
-    expect(await mintMirrorForExistingLink(store, repo, { ...out }, 'pot', mirrorId!)).toBe(mirrorId);
+    expect(await mintMirrorForExistingLink(store, repo, { ...out, rates: NO_RATES }, 'pot', mirrorId!)).toBe(mirrorId);
     expect((await shownBalance(db, 'pot'))).toBe(10000);
   });
 

@@ -7,7 +7,7 @@ import { containerLinkFields } from '@/domain/splits';
 import { inAccountCurrency, shownBalanceCents } from '@/domain/manualBalance';
 // here with this file and never asked for inside a write: a browser ends a storage transaction while a file is fetched.
 // The two files name each other, and only inside functions
-import { loanLetsGo, planMirrorChange } from '@/application/mirrorMint';
+import { legRates, loanLetsGo, planMirrorChange } from '@/application/mirrorMint';
 import type { StorageBackend } from './backend';
 import type { Repo } from './repo';
 import type { AccountLinkRow, AccountRow, AccountType, TransactionRow, TxMetaRow, TxSplitCat, TxType, TxView } from './types';
@@ -430,6 +430,7 @@ async function planLinkChange(
   // a leg the person asked for on a paid-back payment is still munni's own: whatever moves next retires it
   const from = wasGone && peerId !== mirrorTxId(tx.id) ? undefined : stored.linked;
   const loanCounted = Object.hasOwn(fields, 'loanCounted') ? fields.loanCounted : mergedField(feed, raw, meta, 'loanCounted');
+  const rates = await legRates(repo.store);
   return planMirrorChange(
     repo.store,
     {
@@ -441,6 +442,7 @@ async function planLinkChange(
       time: raw.time,
       currency: raw.currency,
       merchant: raw.merchant,
+      rates,
       ...(loanCounted === 1 ? { loanCounted: 1 as const } : {}),
     },
     from,
@@ -470,6 +472,7 @@ async function planPartLinkChanges(
   const sign = raw.amountCents < 0 ? -1 : 1;
   const plans: Array<{ execute: (repo: Repo) => Promise<void> }> = [];
   const adjusted = [...nextParts];
+  const rates = await legRates(repo.store);
 
   const planFor: PartPlanner = async (partId, magnitude, prevLinked, nextLinked, currentPeer, incomingPeer) =>
     planMirrorChange(
@@ -483,6 +486,7 @@ async function planPartLinkChanges(
         time: raw.time,
         currency: raw.currency,
         merchant: raw.merchant,
+        rates,
       },
       prevLinked,
       nextLinked,

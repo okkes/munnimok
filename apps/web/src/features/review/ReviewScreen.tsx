@@ -71,7 +71,13 @@ import { linkWalkTargets } from '@/features/transactions/similarRows';
 import { clearCounterPayments, clearCounterRow, showsFundedPurchases } from '@/domain/counterMatch';
 import { CatSaid } from '@/features/categories/CatSaid';
 import { catParts, useCategories } from '@/features/categories/useCategories';
-import { fmtCents } from '@/lib/money';
+import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
+import { legInOtherCurrency, setTypedLeg } from '@/application/mirrorMint';
+import { useRateBook } from '@/application/fxBook';
+import { suggestCounter } from '@/domain/counterAmount';
+import type { RateBook } from '@/domain/fx';
+import { mirrorTxId, txMetaId } from '@/domain/feedIds';
+import { CounterAmountField } from '@/ui/CounterAmountField';
 import { cleanBankText, orDefaultLabel, txTitle } from '@/lib/text';
 import { HelpButton } from '@/features/help/HelpButton';
 import { IntroCard } from '@/features/help/IntroCard';
@@ -687,6 +693,58 @@ function loanOverNote(
   const over = wouldOverpayCents(loan, tx, rows);
   if (over <= 0) return undefined;
   return t('tx.loanWouldOverpay', { amount: fmtCents(over, tx.currency, lang), name: loan.name, owed: fmtCents(loanOwedOf(loan, rows), loan.currency, lang) });
+}
+
+/** the amount the person typed on the card for a hand-kept account kept in another currency: the leg the confirm made
+ *  by a rate takes it, or is made with it when no rate was known */
+async function typeLegOnConfirm(set: Repo, tx: SpaceTx, linkedId: string, rates: RateBook, typed: number): Promise<void> {
+  const stored = await set.store.get('transaction', tx.id);
+  if (stored?.deleted !== 0) return;
+  const meta = tx.feedSpaceId ? await set.store.get('txMeta', txMetaId(tx.spaceId, tx.id)) : undefined;
+  const peer = (tx.feedSpaceId ? meta?.transferPeerId : stored.transferPeerId) ?? undefined;
+  const mid = await setTypedLeg(set.store, set, { ...stored, spaceId: tx.spaceId, rates, counterCents: typed }, linkedId, peer);
+  if (mid && mid !== peer) await writeTxTransform(set, tx, { transferPeerId: mid });
+}
+
+/** a hand-kept account on the other side kept in another currency: the card shows the estimate for that side, or says
+ *  the amount is needed, and takes a typed amount along with the confirm */
+function useReviewLegAmount(args: {
+  tx: SpaceTx;
+  account: { id: string; name: string; currency: string; source?: string; type: AccountType } | undefined;
+  filedWhole: boolean;
+  otherPeer: boolean;
+}) {
+  const { t } = useLang();
+  const rates = useRateBook();
+  const [text, setText] = useState<string | null>(null);
+  const { tx, account } = args;
+  useEffect(() => {
+    setText(null);
+  }, [tx.id, account?.id]);
+  const shows = !!account && account.source === 'manual' && account.type !== 'funding' && args.filedWhole && !args.otherPeer && legInOtherCurrency(account, tx.currency);
+  if (!shows) return { rates, typed: undefined, field: null };
+  const suggestion = suggestCounter({ cents: Math.abs(tx.amountCents), currency: tx.currency }, account.currency, tx.date, rates);
+  const typedNow = text === null ? null : fieldCents(text, account.currency);
+  const typed = typedNow !== null && typedNow > 0 ? typedNow : undefined;
+  const field = (
+    <div className="flex flex-col gap-1 px-4 pb-2.5" data-testid="review-leg-amount">
+      {!suggestion && typed === undefined && (
+        <p className="text-[12px] leading-snug text-ink-3" data-testid="review-leg-needed">
+          {t('tx.counterAmountNeeded', { name: account.name })}
+        </p>
+      )}
+      <CounterAmountField
+        testId="review-leg-cents"
+        currency={account.currency}
+        value={text ?? (suggestion ? centsToInput(suggestion.cents, ',', account.currency) : '')}
+        onValue={setText}
+        estimate={text === null && suggestion ? { rate: suggestion.rate, on: suggestion.on, source: suggestion.source } : null}
+        noRate={!suggestion && typed === undefined}
+        invalid={text !== null && text.trim() !== '' && typed === undefined}
+      />
+    </div>
+  );
+  return { rates, typed, field };
 }
 
 /** rows that belong together, ruled off from what stands above them; a group without rows leaves no rule behind */
@@ -2114,6 +2172,12 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
     [tx.transferPeerId, pickedPeer, releaseStored, allTxs, autoPeerId],
   );
   const counterTxRow = counterTxDescriptor(tx, counterAcct, peerFaceRow, counterBankFed, lang, t, () => setCounterTxOpen(true));
+  const legAmount = useReviewLegAmount({
+    tx,
+    account: ownCounterAcct ? counterAcct : undefined,
+    filedWhole: !draft.splits?.length,
+    otherPeer: !!(pickedPeer ?? autoPeerId) || (!!tx.transferPeerId && tx.transferPeerId !== mirrorTxId(tx.id)),
+  });
   const activeEvents = useMemo(() => (events ?? []).filter((e) => e.archived !== 1), [events]);
   const pickedEvent = (events ?? []).find((e) => e.id === eventPick);
   // the row's own event stands (archived or not); else the memory's offer, an ACTIVE event of this space only,
@@ -2373,6 +2437,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
           spaceId,
           rows: allTxs,
         });
+        if (legAmount.typed !== undefined && draft.linkedAccountId) await typeLegOnConfirm(set, tx, draft.linkedAccountId, legAmount.rates, legAmount.typed);
         await pairReviewPicks({ store: set.store, repo: set, spaceId }, tx, pairNew ?? autoPeerId, partPeers);
         await pairBulkPeers({ store: set.store, repo: set, spaceId }, bulk, bulkPeers, allTxs);
         await reimbs.writeStaged(set);
@@ -2536,6 +2601,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
                     note={loanOverNote(t, lang, counterAcct, tx, draft, loanRows)}
                     counterTx={counterTxRow}
                   />
+                  {legAmount.field}
                   <DebtOrRecurringRow
                     enabled={gates.recurring}
                     recMatch={recMatch}

@@ -316,6 +316,9 @@ export interface TransactionRow extends SyncEnvelope, MinorUnitMark {
   splitRef?: SplitRef | null;
   /** pre-anchor row deliberately counted into the linked manual loan's balance (one-shot marker) */
   loanCounted?: 1;
+  /** on a leg kept in another currency than its payment: present = its amount is an estimate from a rate; absent = the
+   *  same currency, or the amount the person typed for this side */
+  fx?: ReimbursementFx | null;
   /** #133 D: the manual correction marker (manual rows only); the view derives the adjustment type, none is stored */
   adjustment?: 0 | 1;
   /** #547: when this row was typed by hand on an account the bank or a

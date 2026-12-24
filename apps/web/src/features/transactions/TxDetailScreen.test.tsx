@@ -2164,6 +2164,31 @@ it('the sheet lists the person’s accounts outside the space under their own he
     expect(screen.queryByTestId('tx-detail-awaiting')).toBeNull();
     expect(screen.queryByTestId('tx-detail-create-counter')).toBeNull();
   }, 15_000);
+
+  it('a payment onto a hand-kept loan kept in another currency asks for the amount on the loan when no rate is known; the typed amount moves it', async () => {
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-fx-leg'), { trackOutbox: false });
+    renderApp('/transactions/dm6');
+    await screen.findByTestId('tx-detail-cats-edit');
+    await repo.upsert('account', DEMO_SPACE_ID, 'usd-loan', {
+      name: 'Dollar loan', type: 'loan', source: 'manual', currency: 'USD', balanceCents: -100_000, openingCents: -100_000,
+    });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'fx-pay', {
+      accountId: 'demo_main', date: isoDaysAgo(2), amountCents: -5_000, currency: 'EUR', merchant: 'Loan instalment', catId: 'loanRepayment', linkedAccountId: 'usd-loan', needsReview: 0,
+    });
+    cleanup();
+    renderApp('/transactions/fx-pay');
+    expect((await screen.findByTestId('tx-detail-leg-needed', {}, { timeout: 5000 })).textContent).toContain('Dollar loan');
+    expect(screen.getByTestId('tx-detail-leg-cents-norate')).toBeTruthy();
+    fireEvent.change(screen.getByTestId('tx-detail-leg-cents'), { target: { value: '54,10' } });
+    await waitFor(() => expect(screen.queryByTestId('tx-detail-leg-needed')).toBeNull());
+    fireEvent.click(screen.getByTestId('tx-detail-create-counter'));
+    await waitFor(async () => {
+      expect(await db.transactions.get(mirrorTxId('fx-pay'))).toMatchObject({ accountId: 'usd-loan', amountCents: 5_410, currency: 'USD' });
+      expect(await shownBalance(db, 'usd-loan')).toBe(-94_590);
+    }, { timeout: 5000 });
+    db.close();
+  }, 15_000);
 });
 
 describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {

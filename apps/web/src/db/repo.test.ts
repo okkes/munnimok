@@ -303,6 +303,16 @@ describe('Repo', () => {
     expect(rowProblems('transaction', tx([{ txId: 'c', amountCents: 500, creditCents: 540, creditCurrency: 'USD', fx: { ...fx, source: 'guess' } }]))).toHaveLength(1);
   });
 
+  it('a leg whose amount a rate worked out says which rate, day and source', () => {
+    const leg = (fx: unknown) => ({ id: 'l', accountId: 'loan', date: '2026-07-01', amountCents: 8_000, currency: 'EUR', merchant: 'X', needsReview: 0, fx });
+    const fx = { derived: 'amountCents', rate: '0.8', on: '2026-06-30', source: 'ECB' };
+    expect(rowProblems('transaction', leg(fx))).toEqual([]);
+    expect(rowProblems('transaction', leg(null))).toEqual([]);
+    expect(rowProblems('transaction', leg({ ...fx, derived: 'creditCents' }))).toHaveLength(1);
+    expect(rowProblems('transaction', leg({ ...fx, rate: '' }))).toHaveLength(1);
+    expect(rowProblems('transaction', leg({ ...fx, source: 'guess' }))).toHaveLength(1);
+  });
+
   it('model invariants block a malformed local write, whole and clean', async () => {
     const repo = makeRepo('devA', db, () => ++wallMs);
     await expect(

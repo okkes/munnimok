@@ -7,8 +7,10 @@ import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
 import { visibleAccounts, writeTxTransform } from '@/db/joined';
 import { mirrorTxId, partMirrorSourceId } from '@/domain/feedIds';
-import { mintMirrorForExistingLink, planMirrorChange } from './mirrorMint';
+import { NO_RATES, mintMirrorForExistingLink, planMirrorChange, setTypedLeg } from './mirrorMint';
 import { shownBalance } from '@/test/balances';
+import type { RateBook } from '@/domain/fx';
+import { RATES_META_KEY } from '@/lib/rates';
 
 describe('mirror mint lifecycle (typed-splits v2)', () => {
   const DB = 'munni_mirror_mint';
@@ -24,6 +26,7 @@ describe('mirror mint lifecycle (typed-splits v2)', () => {
     date: '2026-08-01',
     currency: 'EUR',
     merchant: 'To the pot',
+    rates: NO_RATES,
     ...over,
   });
 
@@ -83,8 +86,9 @@ describe('mirror mint lifecycle (typed-splits v2)', () => {
 
   it('a leg minted from a payment in a currency without two decimals says so, as its payment does', async () => {
     const mintIn = async (id: string, currency: string, amountCents: number) => {
+      await repo.upsert('account', 'priv', `pot-${id}`, { name: 'Pot', type: 'savings', source: 'manual', currency, balanceCents: 0, openingCents: 0 });
       await repo.upsert('transaction', 'priv', id, { accountId: 'checking', date: '2026-08-01', amountCents, currency, merchant: 'To the pot', needsReview: 0 });
-      await (await planMirrorChange(store, sourceTx({ id, amountCents, currency }), undefined, 'pot', undefined, undefined)).execute(repo);
+      await (await planMirrorChange(store, sourceTx({ id, amountCents, currency }), undefined, `pot-${id}`, undefined, undefined)).execute(repo);
       return (await db.transactions.get(mirrorTxId(id))) as unknown as Record<string, unknown>;
     };
     expect(await mintIn('jpy', 'JPY', -1234)).toMatchObject({ amountCents: 1234, currency: 'JPY', minorUnits: 0 });
@@ -355,5 +359,130 @@ describe('a hand-kept account reads the legs its links mint', () => {
     expect(payment?.linkedAccountId ?? null).toBeNull();
     expect(payment?.transferPeerId ?? null).toBeNull();
     expect(await potOn(store)).toBe(50_000);
+  });
+});
+
+describe('a leg on an account kept in another currency than its payment', () => {
+  const DB = 'munni_mirror_fx';
+  let db: MunniDB;
+  let store: DexieBackend;
+  let repo: Repo;
+  // dollars to euro at 0.8, yen to euro at 0.0061, euro to dinar at 0.33, all on the last fixing before the payment
+  const book: RateBook = {
+    between(from, to) {
+      const rates: Record<string, number> = { 'USD>EUR': 0.8, 'JPY>EUR': 0.0061, 'EUR>KWD': 0.33 };
+      const rate = rates[`${from}>${to}`];
+      return rate ? { rate, on: '2026-07-31', source: 'ECB' } : null;
+    },
+  };
+  const noRates: RateBook = { between: () => null };
+  const payment = (over: object = {}) => ({
+    id: 'usd-pay',
+    spaceId: 'priv',
+    accountId: 'dollars',
+    amountCents: -10_000,
+    date: '2026-08-01',
+    currency: 'USD',
+    merchant: 'Loan instalment',
+    rates: book,
+    ...over,
+  });
+  const leg = async (id = 'usd-pay') => db.transactions.get(mirrorTxId(id));
+
+  beforeEach(async () => {
+    indexedDB.deleteDatabase(DB);
+    db = new MunniDB(DB);
+    store = new DexieBackend(db);
+    repo = new Repo(store, new HlcClock('fx'), { trackOutbox: false });
+    await repo.upsert('space', 'priv', 'priv', { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await repo.upsert('account', 'priv', 'dollars', { name: 'Dollars', type: 'checking', source: 'manual', currency: 'USD', balanceCents: 0, openingCents: 0 });
+    await repo.upsert('account', 'priv', 'yen', { name: 'Yen', type: 'checking', source: 'manual', currency: 'JPY', balanceCents: 0, openingCents: 0 });
+    await repo.upsert('account', 'priv', 'euro', { name: 'Euro', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
+    await repo.upsert('account', 'priv', 'loan', { name: 'Loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -50_000, openingCents: -50_000 });
+    await repo.upsert('account', 'priv', 'dinar-loan', { name: 'Dinar loan', type: 'loan', source: 'manual', currency: 'KWD', balanceCents: -500_000, openingCents: -500_000 });
+    await repo.upsert('transaction', 'priv', 'usd-pay', { accountId: 'dollars', date: '2026-08-01', amountCents: -10_000, currency: 'USD', merchant: 'Loan instalment', needsReview: 0 });
+  });
+
+  afterEach(async () => {
+    await store.destroy();
+  });
+
+  it('a payment from a dollar account onto a euro loan moves the loan by the estimate, and the leg says it is one', async () => {
+    const plan = await planMirrorChange(store, payment(), undefined, 'loan', undefined, undefined);
+    expect(plan.sourceFields.transferPeerId).toBe(mirrorTxId('usd-pay'));
+    await plan.execute(repo);
+    expect(await leg()).toMatchObject({ accountId: 'loan', amountCents: 8_000, currency: 'EUR', fx: { derived: 'amountCents', rate: '0.8', on: '2026-07-31', source: 'ECB' } });
+    expect(await shownBalance(db, 'loan')).toBe(-42_000);
+  });
+
+  it('an amount the person typed for the loan is kept as typed, with no mark, also when rates change', async () => {
+    await (await planMirrorChange(store, payment({ counterCents: 8_250 }), undefined, 'loan', undefined, undefined)).execute(repo);
+    expect(await leg()).toMatchObject({ amountCents: 8_250, currency: 'EUR' });
+    expect((await leg())?.fx ?? null).toBeNull();
+
+    const later: RateBook = { between: () => ({ rate: 0.95, on: '2026-08-10', source: 'ECB' }) };
+    const resize = await planMirrorChange(store, payment({ amountCents: -12_000, rates: later }), 'loan', 'loan', mirrorTxId('usd-pay'), undefined);
+    await resize.execute(repo);
+    expect(await leg()).toMatchObject({ amountCents: 8_250 });
+    expect(await shownBalance(db, 'loan')).toBe(-41_750);
+  });
+
+  it('an estimated leg is worked out again when its payment changes; without a rate then, by the rate it states', async () => {
+    await (await planMirrorChange(store, payment(), undefined, 'loan', undefined, undefined)).execute(repo);
+    await (await planMirrorChange(store, payment({ amountCents: -20_000 }), 'loan', 'loan', mirrorTxId('usd-pay'), undefined)).execute(repo);
+    expect(await leg()).toMatchObject({ amountCents: 16_000, fx: { rate: '0.8' } });
+    await (await planMirrorChange(store, payment({ amountCents: -5_000, rates: noRates }), 'loan', 'loan', mirrorTxId('usd-pay'), undefined)).execute(repo);
+    expect(await leg()).toMatchObject({ amountCents: 4_000, fx: { rate: '0.8', on: '2026-07-31' } });
+  });
+
+  it('with no rate and nothing typed no leg is made and the loan stays where it was', async () => {
+    const plan = await planMirrorChange(store, payment({ rates: noRates }), undefined, 'loan', undefined, undefined);
+    expect(plan.sourceFields).not.toHaveProperty('transferPeerId');
+    await plan.execute(repo);
+    expect(await leg()).toBeUndefined();
+    expect(await shownBalance(db, 'loan')).toBe(-50_000);
+    expect(await mintMirrorForExistingLink(store, repo, payment({ rates: noRates }), 'loan', undefined)).toBeNull();
+    expect(await mintMirrorForExistingLink(store, repo, payment({ rates: noRates, counterCents: 7_900 }), 'loan', undefined)).toBe(mirrorTxId('usd-pay'));
+    expect(await shownBalance(db, 'loan')).toBe(-42_100);
+  });
+
+  it('an amount typed for the loan replaces the estimate on the leg, and makes the leg that was missing', async () => {
+    await (await planMirrorChange(store, payment(), undefined, 'loan', undefined, undefined)).execute(repo);
+    expect(await setTypedLeg(store, repo, { ...payment(), counterCents: 8_100 }, 'loan', mirrorTxId('usd-pay'))).toBe(mirrorTxId('usd-pay'));
+    expect(await leg()).toMatchObject({ amountCents: 8_100, fx: null });
+    expect(await shownBalance(db, 'loan')).toBe(-41_900);
+
+    await repo.upsert('transaction', 'priv', 'usd-two', { accountId: 'dollars', date: '2026-08-02', amountCents: -1_000, currency: 'USD', merchant: 'Loan instalment', needsReview: 0 });
+    expect(await setTypedLeg(store, repo, { ...payment({ id: 'usd-two', amountCents: -1_000, rates: noRates }), counterCents: 790 }, 'loan', undefined)).toBe(mirrorTxId('usd-two'));
+    expect(await leg('usd-two')).toMatchObject({ amountCents: 790, currency: 'EUR' });
+  });
+
+  it('the same currency on both sides mints exactly as before: the payment\'s own amount, no mark, no rate asked', async () => {
+    const asked = vi.fn(() => null);
+    await repo.upsert('transaction', 'priv', 'eur-pay', { accountId: 'euro', date: '2026-08-01', amountCents: -10_000, currency: 'EUR', merchant: 'Loan instalment', needsReview: 0 });
+    await (await planMirrorChange(store, payment({ id: 'eur-pay', accountId: 'euro', currency: 'EUR', rates: { between: asked } }), undefined, 'loan', undefined, undefined)).execute(repo);
+    const minted = (await leg('eur-pay')) as unknown as Record<string, unknown>;
+    expect(minted).toMatchObject({ amountCents: 10_000, currency: 'EUR' });
+    expect(minted).not.toHaveProperty('fx');
+    expect(asked).not.toHaveBeenCalled();
+    expect(await shownBalance(db, 'loan')).toBe(-40_000);
+  });
+
+  it('yen onto a euro loan and euro onto a dinar loan are converted in each currency\'s own minor units', async () => {
+    await repo.upsert('transaction', 'priv', 'jpy-pay', { accountId: 'yen', date: '2026-08-01', amountCents: -12_345, currency: 'JPY', merchant: 'Loan instalment', needsReview: 0 });
+    await (await planMirrorChange(store, payment({ id: 'jpy-pay', accountId: 'yen', amountCents: -12_345, currency: 'JPY' }), undefined, 'loan', undefined, undefined)).execute(repo);
+    expect(await leg('jpy-pay')).toMatchObject({ amountCents: 7_530, currency: 'EUR' });
+
+    await repo.upsert('transaction', 'priv', 'eur-pay', { accountId: 'euro', date: '2026-08-01', amountCents: -10_000, currency: 'EUR', merchant: 'Loan instalment', needsReview: 0 });
+    await (await planMirrorChange(store, payment({ id: 'eur-pay', accountId: 'euro', currency: 'EUR' }), undefined, 'dinar-loan', undefined, undefined)).execute(repo);
+    expect(await leg('eur-pay')).toMatchObject({ amountCents: 33_000, currency: 'KWD', minorUnits: 3 });
+    expect(await shownBalance(db, 'dinar-loan')).toBe(-467_000);
+  });
+
+  it('a link written through the payment reads the rates the device keeps', async () => {
+    await store.metaPut(RATES_META_KEY, { v: 2, fixings: { '2026-07-31': { USD: '1.25' } }, asked: {} });
+    await writeTxTransform(repo, { id: 'usd-pay', spaceId: 'priv', feedSpaceId: undefined, needsReview: 0 }, { linkedAccountId: 'loan' });
+    expect(await leg()).toMatchObject({ amountCents: 8_000, currency: 'EUR', fx: { rate: '0.8', on: '2026-07-31', source: 'ECB' } });
+    expect((await db.transactions.get('usd-pay'))?.transferPeerId).toBe(mirrorTxId('usd-pay'));
   });
 });
