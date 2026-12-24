@@ -48,12 +48,20 @@ describe('#565 the loan a payment belongs to', () => {
   const loan = (id: string, paymentCents: number, over: object = {}) => ({
     id, name: `ING Loan ${id}`, type: 'loan' as const, currency: 'EUR', paymentCents, paymentEvery: 'month' as const, merchantKey: 'ing bank', ...over,
   });
-  const loans = [loan('l1', 5520), loan('l2', 6324), loan('l3', 43792)];
+  // the paying account is one of the space's: its currency is the payment's
+  const loans = [{ id: 'a-main', name: 'Checking', type: 'checking' as const, currency: 'EUR' }, loan('l1', 5520), loan('l2', 6324), loan('l3', 43792)];
   const payment = { accountId: 'a-main', amountCents: -5520, merchant: 'ING BANK NV', description: 'Incasso Persoonlijke lening R10000001' };
 
   it('the loan whose payment plan the amount fits is the counterparty — the debt payment files with it', () => {
     const draft = suggestLoanCounter({ catId: 'groceries', txType: 'expense' }, payment, loans, catalog);
     expect(draft).toMatchObject({ linkedAccountId: 'l1', catId: 'loanRepayment', txType: 'debtPayment' });
+  });
+
+  it('a payment from an account in another currency is not matched to a plan by its figure', () => {
+    const dollars = { id: 'a-usd', name: 'Dollars', type: 'checking' as const, currency: 'USD' };
+    const untaught = [dollars, ...loans.map((a) => ({ ...a, merchantKey: undefined }))];
+    const draft = { catId: 'loanRepayment', txType: 'debtPayment' as const };
+    expect(suggestLoanCounter(draft, { ...payment, accountId: 'a-usd', amountCents: -6324 }, untaught, catalog)?.linkedAccountId).not.toBe('l2');
   });
 
   it('a payment that fits none of them stays a question for the person', () => {

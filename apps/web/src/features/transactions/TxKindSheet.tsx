@@ -4,7 +4,9 @@ import { fromMinor } from '@/domain/currency';
 import { localDate } from '@/domain/periods';
 import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactions';
 import { useOutsideAccounts } from '@/application/accounts';
-import { useRecurrings } from '@/application/recurring';
+import { localToday, useRecurrings } from '@/application/recurring';
+import { useRateBook } from '@/application/fxBook';
+import { useQuery } from '@/db/useQuery';
 import { useData } from '@/app/data';
 import { accountTail, counterPlanOf, planFits } from '@/domain/counterPlan';
 import { cadenceLabel } from '@/features/recurring/RecurringVisual';
@@ -129,6 +131,8 @@ export function CounterpartySheet({
   const everyOutside = useOutsideAccounts();
   const allTxs = useSpaceTransactions();
   const recurrings = useRecurrings();
+  const rates = useRateBook();
+  const spaceCurrency = useQuery(store, async () => (await store.get('space', spaceId))?.currency, [spaceId]);
   const [chooserOpen, setChooserOpen] = useState(false);
   const [forkFor, setForkFor] = useState<CounterForkTarget | null>(null);
 
@@ -150,14 +154,17 @@ export function CounterpartySheet({
     [everyOutside, excludeAccountId, counterTypes],
   );
   // #556: what each account is regularly paid tells look-alikes apart; the one whose payment THIS is leads
+  // the payment is in its own account's currency; a plan in another one is compared through the rate of its day
+  const paidIn = (anchor && allTxs?.find((row) => row.id === anchor.id)?.currency) ?? allAccounts?.find((a) => a.id === excludeAccountId)?.currency;
   const rows = useMemo(() => {
     const money = amountCents ?? anchor?.amountCents;
+    const payment = money === undefined || !paidIn ? undefined : { amountCents: money, currency: paidIn, date: anchor?.date ?? localToday() };
     const withPlans = candidates.map((account) => {
-      const plan = counterPlanOf(account, recurrings ?? []);
-      return { account, plan, fits: !!plan && money !== undefined && planFits(plan, money) };
+      const plan = counterPlanOf(account, recurrings ?? [], spaceCurrency ?? account.currency);
+      return { account, plan, fits: !!plan && !!payment && planFits(plan, payment, rates) === true };
     });
     return [...withPlans.filter((r) => r.fits), ...withPlans.filter((r) => !r.fits)];
-  }, [candidates, recurrings, amountCents, anchor?.amountCents]);
+  }, [candidates, recurrings, amountCents, anchor?.amountCents, anchor?.date, paidIn, spaceCurrency, rates]);
 
   const choose = (account: { id: string; type: AccountType }, peer?: { txId: string }) => {
     onChoose(account, peer);
@@ -218,7 +225,7 @@ export function CounterpartySheet({
                 </span>
                 {plan && (
                   <span className="block truncate text-[11px] text-ink-3" data-testid={`counter-plan-${account.id}`}>
-                    {fmtCents(plan.cents, account.currency, lang)} · {cadenceLabel(plan, t)}
+                    {fmtCents(plan.cents, plan.currency, lang)} · {cadenceLabel(plan, t)}
                   </span>
                 )}
               </span>
