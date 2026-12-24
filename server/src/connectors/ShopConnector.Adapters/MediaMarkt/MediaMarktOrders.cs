@@ -197,7 +197,7 @@ internal static class MediaMarktOrders
 
         // derived from the list price, not paid + discount: a provider that stops stating coupons then fails reconciliation
         // instead of balancing by construction
-        var gross = listed is { } list ? new Money(list.Value * quantity, list.Currency) : paid;
+        var gross = listed is not null ? LineTotal.Times(listed, quantity) : paid;
 
         return new ReceiptItem
         {

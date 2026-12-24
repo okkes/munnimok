@@ -235,6 +235,21 @@ public sealed class MediaMarktOrdersTests
         Assert.Equal("90000009", order.Id);
     }
 
+    // made-up list price: no recording holds a product this large, which no long of cents can hold twice
+    [Fact]
+    public void A_line_total_too_large_to_be_an_amount_is_missing_and_never_a_wrapped_figure()
+    {
+        var payload = Fixture.Object("mediamarkt/orders-page.json");
+        var product = payload["data"]!["getCombinedOrders"]![0]!["items"]![0]!["fulfillments"]![0]!["products"]![0]!;
+        product["prices"]!["unitOriginal"]!["amount"] = JsonNode.Parse("92233720368547758.07");
+
+        using var document = Fixture.Reparse(payload);
+        var line = MediaMarktOrders.Read(document, Options)[0].Items[0];
+
+        Assert.Equal(2, line.Quantity);
+        Assert.Null(line.Total);
+    }
+
     [Fact]
     public void A_product_price_in_a_currency_that_is_no_code_keeps_the_line_without_a_price()
     {
