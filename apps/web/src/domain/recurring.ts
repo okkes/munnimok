@@ -146,6 +146,9 @@ export const cycleMonths = (rec: Pick<RecurringRow, 'every' | 'everyN'>): number
   return n;
 };
 
+/** the currency a cost's amount and payments are in: a cost from before named none and was kept in the space's */
+export const recurringCurrency = (rec: Pick<RecurringRow, 'currency'>, spaceCurrency: string): string => rec.currency ?? spaceCurrency;
+
 /** #649: a recurring COST is money going out — money coming in is never one, however alike the party and the amount */
 export const canBeRecurringCost = (txAmountCents: number): boolean => txAmountCents < 0;
 

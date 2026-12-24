@@ -128,6 +128,12 @@ function namedRowProblems(row: Record<string, unknown>): string[] {
   return typeof row.name === 'string' && row.name.trim().length > 0 ? [] : ['live row without a name'];
 }
 
+// absent is the space's currency; present, it must be a code a rate can be asked for
+const recurringProblems = (row: Record<string, unknown>): string[] =>
+  row.currency === undefined || (typeof row.currency === 'string' && CURRENCY_CODE.test(row.currency))
+    ? []
+    : ['recurring currency must be a currency code'];
+
 /** empty when the row is sound; unknown entities pass: rules are opt-in per table */
 export function rowProblems(entity: EntityName, row: Record<string, unknown>): string[] {
   if (typeof row.id !== 'string' || row.id.length === 0) return ['row without an id'];
@@ -137,6 +143,8 @@ export function rowProblems(entity: EntityName, row: Record<string, unknown>): s
     case 'space':
     case 'category':
       return namedRowProblems(row);
+    case 'recurring':
+      return recurringProblems(row);
     default:
       return [];
   }

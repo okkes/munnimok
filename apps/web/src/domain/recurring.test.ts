@@ -13,6 +13,7 @@ import {
   previousDueDate,
   recurringsInScope,
   recurringAmountMatches,
+  recurringCurrency,
   summarize,
 } from './recurring';
 import { detectRecurring } from './detectRecurring';
@@ -228,9 +229,37 @@ describe('recurring amounts and summaries', () => {
   });
 });
 
+describe('the currency of a recurring cost', () => {
+  it('is its own when it names one, and the space’s when it names none, as every cost from before', () => {
+    expect(recurringCurrency(rec({ currency: 'USD' }), 'EUR')).toBe('USD');
+    expect(recurringCurrency(rec({}), 'EUR')).toBe('EUR');
+    expect(recurringCurrency(rec({}), 'JPY')).toBe('JPY');
+  });
+});
+
 describe('detectRecurring', () => {
-  const monthly = (dates: string[], amountCents = -1399, merchant = 'NETFLIX.COM') =>
-    dates.map((date) => ({ merchant, date, amountCents, txType: 'expense' as const }));
+  const monthly = (dates: string[], amountCents = -1399, merchant = 'NETFLIX.COM', currency = 'EUR') =>
+    dates.map((date) => ({ merchant, date, amountCents, currency, txType: 'expense' as const }));
+
+  it('never puts payments of two currencies in one cost: the same figure in euro and in dollars is two, each in its own', () => {
+    const dates = ['2026-04-07', '2026-05-07', '2026-06-07', '2026-07-07'];
+    const euro = monthly(dates, -999, 'STREAMBOX', 'EUR').map((t) => ({ ...t, accountId: 'wallet' }));
+    const dollar = monthly(dates, -999, 'STREAMBOX', 'USD').map((t) => ({ ...t, accountId: 'wallet', date: t.date.replace(/07$/, '09') }));
+    const found = detectRecurring([...euro, ...dollar], { today: '2026-07-10' });
+    expect(found.map((s) => s.currency).sort((a, b) => a.localeCompare(b))).toEqual(['EUR', 'USD']);
+    expect(found.every((s) => s.amountCents === 999 && s.count === 4)).toBe(true);
+    // on two accounts the same figure in two currencies is no echo of one another either
+    const onCard = monthly(dates, -999, 'STREAMBOX', 'USD').map((t) => ({ ...t, accountId: 'card' }));
+    expect(detectRecurring([...euro, ...onCard], { today: '2026-07-10' })).toHaveLength(2);
+  });
+
+  it('a cost found in yen or dinar payments carries their currency and their minor units', () => {
+    const dates = ['2026-04-07', '2026-05-07', '2026-06-07', '2026-07-07'];
+    const [yen] = detectRecurring(monthly(dates, -1_500, 'GYMHALL', 'JPY'), { today: '2026-07-10' });
+    expect(yen).toMatchObject({ currency: 'JPY', amountCents: 1_500 });
+    const [dinar] = detectRecurring(monthly(dates, -12_345, 'GYMHALL', 'KWD'), { today: '2026-07-10' });
+    expect(dinar).toMatchObject({ currency: 'KWD', amountCents: 12_345 });
+  });
 
   it('detects a stable monthly pattern with confidence', () => {
     const [s] = detectRecurring(monthly(['2026-04-07', '2026-05-07', '2026-06-07', '2026-07-07']), {
@@ -282,6 +311,7 @@ describe('detectRecurring', () => {
       merchant: 'ENECO',
       date: `2026-0${4 + i}-10`,
       amountCents,
+      currency: 'EUR',
       txType: 'expense' as const,
     }));
     expect(detectRecurring(txs, { today: '2026-07-12' })).toHaveLength(1);

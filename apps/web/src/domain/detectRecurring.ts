@@ -4,6 +4,7 @@ import type { RecurringEvery, TxType } from '@/db/types';
 // suggestions are offered once: accepted ones become recurring rows, dismissed ones are remembered (synced) (#345/#346)
 // patterns are per account; amounts cluster first, because several steady amounts at one merchant poisoned a single median
 // the same pattern echoing on two accounts (a transfer leg beside the real expense) suggests once, the stronger series wins
+// a series never spans two currencies: amounts of two currencies are no band of one another
 
 export interface DetectInput {
   id?: string;
@@ -12,6 +13,8 @@ export interface DetectInput {
   merchant: string;
   date: string;
   amountCents: number;
+  /** the payment's own currency: `amountCents` is in its minor units */
+  currency: string;
   txType: TxType;
   recurringId?: string;
 }
@@ -23,8 +26,10 @@ export interface RecurringSuggestion {
   key: string;
   accountId?: string;
   name: string;
-  /** median absolute amount of the CLUSTER */
+  /** median absolute amount of the CLUSTER, in `currency` */
   amountCents: number;
+  /** the currency of the payments it was found in: the cost it becomes is kept in it */
+  currency: string;
   every: RecurringEvery;
   dueDay: number;
   count: number;
@@ -117,8 +122,16 @@ function amountClusters(group: DetectInput[]): DetectInput[][] {
   return [...tiers.map((tier) => tier.rows), ...bandClusters(rest)];
 }
 
-function suggestionFor(key: string, accountId: string | undefined, group: DetectInput[], today: string): RecurringSuggestion | null {
-  const byDate = [...group].sort((a, b) => a.date.localeCompare(b.date));
+interface DetectGroup {
+  accountId?: string;
+  merchantKey: string;
+  currency: string;
+  rows: DetectInput[];
+}
+
+function suggestionFor(group: DetectGroup, cluster: DetectInput[], today: string): RecurringSuggestion | null {
+  const { merchantKey: key, accountId, currency } = group;
+  const byDate = [...cluster].sort((a, b) => a.date.localeCompare(b.date));
   if (byDate.length < 3) return null;
 
   const days = byDate.map((t) => dayNumber(t.date));
@@ -147,6 +160,7 @@ function suggestionFor(key: string, accountId: string | undefined, group: Detect
     accountId,
     name: last.merchant,
     amountCents: amountMedian,
+    currency,
     every: cadence.every,
     dueDay: Number(last.date.slice(8, 10)), // recent charge day — subscriptions drift
     count: byDate.length,
@@ -177,13 +191,14 @@ export function detectRecurring(
   opts: { excludeKeys?: ReadonlySet<string>; today: string },
 ): RecurringSuggestion[] {
   // #345: the group key carries the ACCOUNT — rhythms never mix accounts
-  const groups = new Map<string, { accountId?: string; merchantKey: string; rows: DetectInput[] }>();
+  const groups = new Map<string, DetectGroup>();
   for (const tx of txs) {
     if (tx.amountCents >= 0 || tx.txType !== 'expense' || tx.recurringId) continue;
     const mk = merchantKey(tx.merchant);
     if (!mk) continue;
-    const groupKey = `${tx.accountId ?? ''}|${mk}`;
-    const group = groups.get(groupKey) ?? { accountId: tx.accountId, merchantKey: mk, rows: [] };
+    const currency = tx.currency.trim().toUpperCase();
+    const groupKey = `${tx.accountId ?? ''}|${currency}|${mk}`;
+    const group = groups.get(groupKey) ?? { accountId: tx.accountId, merchantKey: mk, currency, rows: [] };
     group.rows.push(tx);
     groups.set(groupKey, group);
   }
@@ -191,7 +206,7 @@ export function detectRecurring(
   const candidates: RecurringSuggestion[] = [];
   for (const group of groups.values()) {
     for (const cluster of amountClusters(group.rows)) {
-      const suggestion = suggestionFor(group.merchantKey, group.accountId, cluster, opts.today);
+      const suggestion = suggestionFor(group, cluster, opts.today);
       if (suggestion && !excluded(suggestion, opts.excludeKeys)) candidates.push(suggestion);
     }
   }
@@ -205,6 +220,7 @@ export function detectRecurring(
     const echo = suggestions.some(
       (kept) =>
         kept.merchantKey === s.merchantKey &&
+        kept.currency === s.currency &&
         kept.accountId !== s.accountId &&
         Math.abs(kept.amountCents - s.amountCents) <= amountBand(Math.max(kept.amountCents, s.amountCents)),
     );

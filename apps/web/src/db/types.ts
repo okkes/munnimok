@@ -411,8 +411,10 @@ export interface RecurringRow extends SyncEnvelope {
   kind: RecurringKind;
   /** could be cancelled anytime without real impact (insight label) */
   luxury?: 0 | 1;
-  /** estimated cost per occurrence, positive minor units */
+  /** estimated cost per occurrence, positive minor units of its currency */
   amountCents: number;
+  /** the currency its payments are in; absent = the space's, as for every cost from before (read it via recurringCurrency) */
+  currency?: string;
   catId?: string;
   icon?: string;
   /** brand logo: '/brands/{slug}.svg' (vendored, offline) or a logo.dev URL — wins over `icon` */

@@ -9,7 +9,7 @@ import { DEMO_SPACE_ID } from '@/db/seed';
 import { clearRecurringView } from './recurringView';
 import { AXIS_W } from '@/ui/charts/MultiLine';
 import { daysFromToday } from './RecurringScreen';
-import { formFromRec, formFromSuggestion, formFromTx, notifyLabel } from './RecurringFormSheet';
+import { currencyPatch, formFromRec, formFromSuggestion, formFromTx, notifyLabel } from './RecurringFormSheet';
 import type { RecurringRow } from '@/db/types';
 import type { RecurringSuggestion } from '@/domain/detectRecurring';
 import { recurringPaymentStats } from './RecurringDetailScreen';
@@ -472,11 +472,44 @@ describe('RecurringScreen (demo identity)', () => {
     first.unmount();
 
     const rec = (await db.recurrings.toArray()).find((r) => r.name === 'NETFLIX.COM')!;
+    // a cost in the space's own currency is stored as every cost was before it could name one
+    expect(rec.currency).toBeUndefined();
     renderApp(`/recurring/${rec.id}`);
     await screen.findByTestId('screen-recurring-detail');
     const payments = await screen.findByTestId('recdetail-payments', {}, { timeout: 5000 });
     await waitFor(() => expect(payments.querySelectorAll('[data-testid^="tx-row-"]')).toHaveLength(4));
     expect(screen.getByTestId('recdetail-stats').textContent).toContain('Per year');
+    db.close();
+  }, 20_000);
+
+  it('a cost found in dollar payments in a euro space is kept in dollars and its form says so', async () => {
+    holdFillPass();
+    const db = new MunniDB('munni_demo');
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-usd'), { trackOutbox: false });
+    await repo.upsert('account', DEMO_SPACE_ID, 'usd_card', { name: 'Dollar card', type: 'checking', source: 'camt053', currency: 'USD', balanceCents: 50_000 });
+    for (let i = 0; i < 4; i++) {
+      await repo.upsert('transaction', DEMO_SPACE_ID, `sbx_${i}`, {
+        accountId: 'usd_card',
+        date: monthsAgo(i, Math.min(new Date().getDate(), 28)),
+        amountCents: -999,
+        currency: 'USD',
+        merchant: 'STREAMBOX',
+        needsReview: 0,
+      });
+    }
+
+    fireEvent.click(await screen.findByTestId('recurring-suggestions-banner', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('recurring-accept-streambox'));
+    await screen.findByTestId('recform-name');
+    expect((screen.getByTestId('recform-amount') as HTMLInputElement).value).toBe('9.99');
+    expect(screen.getByTestId('currency-of-recform-amount').textContent).toBe('USD');
+    fireEvent.click(screen.getByTestId('recform-save'));
+    await screen.findByTestId('recmatch-list', {}, { timeout: 5000 });
+    await waitFor(() => expect(document.querySelectorAll('[data-testid^="recmatch-pick-"]:checked')).toHaveLength(4));
+    const rec = (await db.recurrings.toArray()).find((r) => r.name === 'STREAMBOX')!;
+    expect(rec).toMatchObject({ amountCents: 999, currency: 'USD' });
     db.close();
   }, 20_000);
 
@@ -1164,14 +1197,30 @@ describe('the recurring form fills its amount in its currency', () => {
     { currency: 'KWD', shown: '1.234' },
   ];
 
-  it('from a cost and a suggestion in the space currency, and from a payment in that payment currency', () => {
+  it('from a cost without a currency in the space currency, and from a suggestion and a payment in theirs', () => {
     for (const { currency, shown } of cases) {
       const rec = { id: 'r1', spaceId: 's1', name: 'Gym', kind: 'subscription', amountCents: 1234, every: 'month', dueDay: 5, active: 1 } as RecurringRow;
-      const suggestion = { merchantKey: 'gym', key: 'gym:1234', name: 'Gym', amountCents: 1234, every: 'month', dueDay: 5 } as RecurringSuggestion;
+      const suggestion = { merchantKey: 'gym', key: 'gym:1234', name: 'Gym', amountCents: 1234, currency, every: 'month', dueDay: 5 } as RecurringSuggestion;
       expect(formFromRec(rec, currency).amount, currency).toBe(shown);
-      expect(formFromSuggestion(suggestion, currency).amount, currency).toBe(shown);
+      expect(formFromRec(rec, currency).currency, currency).toBeUndefined();
+      expect(formFromSuggestion(suggestion).amount, currency).toBe(shown);
+      expect(formFromSuggestion(suggestion).currency, currency).toBe(currency);
       expect(formFromTx({ merchant: 'Gym', amountCents: -1234, currency, date: '2026-01-05' }).amount, currency).toBe(shown);
+      expect(formFromTx({ merchant: 'Gym', amountCents: -1234, currency, date: '2026-01-05' }).currency, currency).toBe(currency);
     }
+  });
+
+  it('from a cost in its own currency, whatever the space keeps', () => {
+    const rec = { id: 'r1', spaceId: 's1', name: 'Gym', kind: 'subscription', amountCents: 1234, currency: 'JPY', every: 'month', dueDay: 5, active: 1 } as RecurringRow;
+    expect(formFromRec(rec, 'EUR')).toMatchObject({ amount: '1234', currency: 'JPY' });
+  });
+
+  it('a cost in the space’s currency writes no currency, one in another names it, and an edit back names the space’s', () => {
+    expect(currencyPatch({ id: null, currency: 'EUR' }, 'EUR')).toEqual({});
+    expect(currencyPatch({ id: null, currency: undefined }, 'EUR')).toEqual({});
+    expect(currencyPatch({ id: 'r1', currency: undefined }, 'EUR')).toEqual({});
+    expect(currencyPatch({ id: null, currency: 'USD' }, 'EUR')).toEqual({ currency: 'USD' });
+    expect(currencyPatch({ id: 'r1', currency: 'EUR' }, 'EUR')).toEqual({ currency: 'EUR' });
   });
 });
 

@@ -18,6 +18,7 @@ import { CategoryPicker } from '@/features/categories/CategoryPicker';
 import { LoanFace } from '@/features/home/UpcomingScreen';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import type { RecurringSuggestion } from '@/domain/detectRecurring';
+import { recurringCurrency } from '@/domain/recurring';
 import type { RecurringEvery, RecurringKind, RecurringRow } from '@/db/types';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
@@ -30,7 +31,7 @@ import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
 import { Chip } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
-import { DecimalInput } from '@/ui/DecimalInput';
+import { AmountInput } from '@/ui/AmountInput';
 
 const NOTIFY_CHOICES = [0, 1, 3, 7];
 
@@ -42,6 +43,8 @@ export interface FormState {
   name: string;
   kind: RecurringKind;
   amount: string; // major units as typed
+  /** the currency the amount is typed and kept in; absent = the space's */
+  currency?: string;
   logo?: string;
   /** #520: an icon the person picked; absent = the kind's icon (it follows a kind change) */
   icon?: string;
@@ -80,17 +83,19 @@ export const formFromTx = (tx: { merchant: string; titleOverride?: string; amoun
   ...emptyForm(),
   name: txTitle(tx),
   amount: centsToInput(Math.abs(tx.amountCents), '.', tx.currency),
+  currency: tx.currency,
   firstDue: tx.date,
   dueDay: Math.min(28, Number(tx.date.slice(8, 10)) || 1),
   dueMonth: Number(tx.date.slice(5, 7)) || 1,
 });
 
-/** a recurring cost is kept in its space's currency */
-export const formFromRec = (rec: RecurringRow, currency: string): FormState => ({
+/** a cost is shown in its own currency; one that names none in the space's, and the form keeps naming none */
+export const formFromRec = (rec: RecurringRow, spaceCurrency: string): FormState => ({
   id: rec.id,
   name: rec.name,
   kind: rec.kind,
-  amount: centsToInput(rec.amountCents, '.', currency),
+  amount: centsToInput(rec.amountCents, '.', recurringCurrency(rec, spaceCurrency)),
+  currency: rec.currency,
   logo: rec.logo || undefined,
   icon: ownIcon(rec),
   every: rec.every,
@@ -107,15 +112,23 @@ export const formFromRec = (rec: RecurringRow, currency: string): FormState => (
   linkedAccountId: rec.linkedAccountId,
 });
 
-export const formFromSuggestion = (s: RecurringSuggestion, currency: string): FormState => ({
+export const formFromSuggestion = (s: RecurringSuggestion): FormState => ({
   ...emptyForm(),
   name: s.name,
   kind: s.every === 'year' ? 'fixed' : 'subscription',
-  amount: centsToInput(s.amountCents, '.', currency),
+  amount: centsToInput(s.amountCents, '.', s.currency),
+  currency: s.currency,
   every: s.every,
   dueDay: s.dueDay,
   merchantKey: s.merchantKey,
 });
+
+/** a cost in the space's currency is stored without one, as every cost was before it could name one; an edited cost
+ *  that named one names whichever it is now, so a cost moved back to the space's currency does not keep the old code */
+export const currencyPatch = (form: Pick<FormState, 'id' | 'currency'>, spaceCurrency: string): { currency?: string } => {
+  const own = form.currency ?? spaceCurrency;
+  return own !== spaceCurrency || (form.id !== null && form.currency !== undefined) ? { currency: own } : {};
+};
 
 const faceOf = (form: Pick<FormState, 'logo' | 'icon'>): 'logo' | 'own' | 'default' => {
   if (form.logo) return 'logo';
@@ -225,10 +238,11 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
   const navigate = useNavigate();
   const { store, repo, spaceId } = useData();
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
-  const currency = space?.currency ?? 'EUR';
+  const spaceCurrency = space?.currency ?? 'EUR';
   const cats = useCategories();
   const accounts = useSpaceAccounts();
   const [form, setForm] = useState<FormState | null>(null);
+  const currency = form?.currency ?? spaceCurrency;
   const [brandPickerOpen, setBrandPickerOpen] = useState(false);
   const [catPickerOpen, setCatPickerOpen] = useState(false);
   const [counterPickerOpen, setCounterPickerOpen] = useState(false);
@@ -284,6 +298,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
       // #332: a fixed cost is never a luxury
       luxury: form.luxury ? 1 : 0,
       amountCents,
+      ...currencyPatch(form, spaceCurrency),
       icon: form.icon ?? KIND_ICON[form.kind],
       logo: form.logo ?? '', // '' clears — an absent field would not sync
       ...cadence,
@@ -377,12 +392,15 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
             )}
 
             <div className="m-cap px-1">{t('recurring.amount')}</div>
-            <DecimalInput
-              data-testid="recform-amount"
+            <AmountInput
+              testId="recform-amount"
+              entry="decimal"
+              label={t('recurring.amount')}
+              currency={currency}
               value={form.amount}
               onValue={(typed) => setForm({ ...form, amount: typed })}
               placeholder={amountPlaceholder(currency, '.')}
-              aria-invalid={amountBad}
+              invalid={amountBad}
               className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(amountBad)}`}
             />
 

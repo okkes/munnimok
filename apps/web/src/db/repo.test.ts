@@ -279,6 +279,14 @@ describe('Repo', () => {
     await dbB.delete();
   });
 
+  it('a recurring cost names its own currency by its code, or none and is in the space’s', () => {
+    const cost = (over: Record<string, unknown>) => ({ id: 'r', name: 'Gym', amountCents: 2_500, every: 'month', dueDay: 1, active: 1, deleted: 0, ...over });
+    expect(rowProblems('recurring', cost({}))).toEqual([]);
+    expect(rowProblems('recurring', cost({ currency: 'USD' }))).toEqual([]);
+    expect(rowProblems('recurring', cost({ currency: 'usd' }))).toHaveLength(1);
+    expect(rowProblems('recurring', cost({ currency: '' }))).toHaveLength(1);
+  });
+
   it('a link with an amount on each side names the credit\'s currency with it, and a rate only beside it', () => {
     const tx = (reimbursements: unknown[]) => ({
       id: 't', accountId: 'a', date: '2026-07-01', amountCents: -1_000, currency: 'EUR', merchant: 'X', needsReview: 0, reimbursements,
