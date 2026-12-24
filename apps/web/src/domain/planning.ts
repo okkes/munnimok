@@ -18,10 +18,11 @@ import type { BudgetPeriodOpts } from './budgets';
 import { LOCKED_MAIN_IDS, REIMBURSED_ID } from './categories';
 import { debtPaymentCadence, hasNoFixedPayment, isDebtTracked, loanRemainingCents, nextDebtPaymentDate } from './debts';
 import { isEventMoney } from './events';
-import { nextDueDate, occurrencesBetween, previousDueDate } from './recurring';
+import { nextDueDate, occurrencesBetween, previousDueDate, recurringCurrency } from './recurring';
 import { nextPeriod, periodHistory } from './periods';
 import type { Period } from './periods';
 import { sumIn } from './fx';
+import type { Money } from './fx';
 import { inLens } from './spaceLens';
 import type { SpaceLens } from './spaceLens';
 import { txSliceViews } from './txSlices';
@@ -562,7 +563,18 @@ const RECURRING_CYCLE_DAYS: Record<RecurringRow['every'], number> = { week: 7, m
 export const isLongCadence = (rec: Pick<RecurringRow, 'every' | 'everyN'>, period: Period): boolean =>
   RECURRING_CYCLE_DAYS[rec.every] * Math.max(1, rec.everyN ?? 1) > periodLengthDays(period) + 3;
 
-type PlannedCost = Pick<RecurringRow, 'active' | 'amountCents' | 'every' | 'everyN' | 'dueDay' | 'dueMonth' | 'since' | 'until'>;
+type PlannedCost = Pick<RecurringRow, 'active' | 'amountCents' | 'currency' | 'every' | 'everyN' | 'dueDay' | 'dueMonth' | 'since' | 'until'>;
+
+/** an amount kept in another currency, in the plan's money at the newest rate; null without a rate */
+export function inPlanMoney(money: Money, lens: SpaceLens): { cents: number; estimated: boolean } | null {
+  const out = inLens(lens, money.cents, money.currency, 'latest');
+  return out.kind === 'noRate' ? null : { cents: out.cents, estimated: out.kind === 'estimated' };
+}
+
+/** a cost's amount in its own currency */
+const costMoney = (rec: Pick<RecurringRow, 'amountCents' | 'currency'>, lens: SpaceLens): Money => ({ cents: Math.abs(rec.amountCents), currency: recurringCurrency(rec, lens.currency) });
+
+const marked = (aside: SetAside, estimated: boolean): SetAside => (estimated ? { ...aside, estimated: true } : aside);
 
 export function recurringDueFrom(rec: Pick<PlannedCost, 'active' | 'every' | 'everyN' | 'dueDay' | 'dueMonth' | 'since' | 'until'>, period: Period): string | null {
   return nextDueDate(rec, period.start);
@@ -606,6 +618,8 @@ export interface SetAside {
   cycle: CostCycle;
   /** a goal's even share rounds up: never a cent short on the day */
   roundUp?: boolean;
+  /** the amount was converted from the source's own currency */
+  estimated?: boolean;
 }
 
 /** this period's share on top of what is held */
@@ -622,42 +636,53 @@ type Cadence = Pick<RecurringRow, 'every' | 'everyN' | 'dueDay'>;
 const paymentCycle = (cadence: Cadence, space: PeriodSpace, period: Period, due: string, amountCents: number): CostCycle =>
   cycleOf(periodsUntil(space, period, due), periodsUntil(space, periodAt(space, previousDueDate(cadence, due)), due) - 1, amountCents);
 
-/** a cost's next payment as something to save toward; null while nothing is due any more */
-export function recurringSetAside(rec: PlannedCost, space: PeriodSpace, period: Period, carriedCents: number): SetAside | null {
+/** a cost's next payment as something to save toward, in the plan's money; null while nothing is due any more or
+ *  where the cost's currency has no rate */
+export function recurringSetAside(rec: PlannedCost, space: PeriodSpace, period: Period, carriedCents: number, lens: SpaceLens): SetAside | null {
   const due = recurringDueFrom(rec, period);
-  if (!due) return null;
-  const amountCents = Math.abs(rec.amountCents);
-  return { amountCents, heldCents: carriedCents, due, cycle: paymentCycle(rec, space, period, due, amountCents) };
+  const seen = inPlanMoney(costMoney(rec, lens), lens);
+  if (!due || !seen) return null;
+  return marked({ amountCents: seen.cents, heldCents: carriedCents, due, cycle: paymentCycle(rec, space, period, due, seen.cents) }, seen.estimated);
 }
 
 /** where a period stands in the cycle of a cost's next payment; null while nothing is due any more */
-export const costCycle = (rec: PlannedCost, space: PeriodSpace, period: Period): CostCycle | null => recurringSetAside(rec, space, period, 0)?.cycle ?? null;
+export const costCycle = (rec: PlannedCost, space: PeriodSpace, period: Period, lens: SpaceLens): CostCycle | null =>
+  recurringSetAside(rec, space, period, 0, lens)?.cycle ?? null;
 
-/** this period's share on top of what earlier periods set aside and never spent */
-export function recurringTargetCents(rec: PlannedCost, space: PeriodSpace, period: Period, carriedCents: number, pace: PlanPace = 'spread'): number {
-  const amount = Math.abs(rec.amountCents);
+/** this period's share on top of what earlier periods set aside and never spent; null where the cost's currency has
+ *  no rate, so nothing is asked as if it were the plan's money */
+export function recurringTargetCents(rec: PlannedCost, space: PeriodSpace, period: Period, carriedCents: number, lens: SpaceLens, pace: PlanPace = 'spread'): number | null {
+  const seen = inPlanMoney(costMoney(rec, lens), lens);
+  if (!seen) return null;
   // a cost due more than once inside the period (weekly in a monthly plan) wants every occurrence, not one
   const occurrences = rec.active === 1 ? occurrencesBetween(rec, period.start, period.end).length : 0;
-  if (occurrences > 1) return Math.max(0, occurrences * amount - carriedCents);
-  const aside = recurringSetAside(rec, space, period, carriedCents);
-  return aside ? paceShareCents(aside, pace) : spreadTargetCents(amount, carriedCents, 1);
+  if (occurrences > 1) return Math.max(0, occurrences * seen.cents - carriedCents);
+  const aside = recurringSetAside(rec, space, period, carriedCents, lens);
+  return aside ? paceShareCents(aside, pace) : spreadTargetCents(seen.cents, carriedCents, 1);
 }
 
-type LoanPayment = Pick<AccountRow, 'paymentCents' | 'paymentEvery' | 'paymentEveryN' | 'paymentDay'>;
+/** `currency` absent: a shape kept in the plan's own */
+type LoanPayment = Pick<AccountRow, 'paymentCents' | 'paymentEvery' | 'paymentEveryN' | 'paymentDay'> & { currency?: string };
 
-/** a loan's next payment as something to save toward; null without a payment or a day it is due on */
-export function debtSetAside(loan: LoanPayment, space: PeriodSpace, period: Period, carriedCents: number): SetAside | null {
+const paymentMoney = (loan: LoanPayment, lens: SpaceLens): Money => ({ cents: Math.abs(loan.paymentCents ?? 0), currency: loan.currency ?? lens.currency });
+
+/** a loan's next payment as something to save toward, in the plan's money; null without a payment, a day it is due on
+ *  or a rate for the loan's currency */
+export function debtSetAside(loan: LoanPayment, space: PeriodSpace, period: Period, carriedCents: number, lens: SpaceLens): SetAside | null {
   const cadence = debtPaymentCadence(loan);
   const due = cadence ? nextDueDate(cadence, period.start) : null;
-  if (!cadence || !due || !loan.paymentCents) return null;
-  const amountCents = Math.abs(loan.paymentCents);
-  return { amountCents, heldCents: carriedCents, due, cycle: paymentCycle(cadence, space, period, due, amountCents) };
+  const seen = loan.paymentCents ? inPlanMoney(paymentMoney(loan, lens), lens) : null;
+  if (!cadence || !due || !seen) return null;
+  return marked({ amountCents: seen.cents, heldCents: carriedCents, due, cycle: paymentCycle(cadence, space, period, due, seen.cents) }, seen.estimated);
 }
 
-export function debtTargetCents(loan: LoanPayment, space: PeriodSpace, period: Period, carriedCents: number, pace: PlanPace = 'spread'): number {
+/** null where the loan's currency has no rate */
+export function debtTargetCents(loan: LoanPayment, space: PeriodSpace, period: Period, carriedCents: number, lens: SpaceLens, pace: PlanPace = 'spread'): number | null {
   if (!loan.paymentCents) return 0;
-  const aside = debtSetAside(loan, space, period, carriedCents);
-  return aside ? paceShareCents(aside, pace) : spreadTargetCents(Math.abs(loan.paymentCents), carriedCents, 1);
+  const seen = inPlanMoney(paymentMoney(loan, lens), lens);
+  if (!seen) return null;
+  const aside = debtSetAside(loan, space, period, carriedCents, lens);
+  return aside ? paceShareCents(aside, pace) : spreadTargetCents(seen.cents, carriedCents, 1);
 }
 
 /** a payment that is not due inside the period: what is set aside for it stays with it into the next (#692) */
@@ -828,6 +853,11 @@ export interface SubjectView {
   overlaps: Overlap[];
   /** #532: a debt whose account is in the money pool — paying it moves money inside the pool, so nothing to plan */
   inPool: boolean;
+  /** the target holds an amount converted from the source's own currency (`subjectView` always says; absent = no) */
+  targetEstimated?: boolean;
+  /** the source's amount in its own currency, which has no rate into the plan's: no target is asked and nothing is
+   *  compared with it (absent = every amount has one) */
+  noRate?: Money | null;
 }
 
 export const canSkipPeriod = (view: Pick<SubjectView, 'subject' | 'dueThisPeriod'>): boolean =>
@@ -880,6 +910,9 @@ interface Measured {
   inPool?: boolean;
   settled?: boolean;
   setAside?: SetAside | null;
+  /** the target holds a converted amount */
+  estimated?: boolean;
+  noRate?: Money | null;
 }
 
 const withCarried = (share: number | null, carried: number): number | null => (share === null ? null : share + carried);
@@ -887,6 +920,13 @@ const withCarried = (share: number | null, carried: number): number | null => (s
 type Measure = (subject: PlanSubjectRow, ctx: SubjectContext, carried: number, reservations: ReadonlyMap<string, Reservation> | undefined) => Measured | null;
 
 const source = <T>(byId: ReadonlyMap<string, T>, subject: PlanSubjectRow): T | undefined => byId.get(subject.sourceId ?? '');
+
+/** ahead (#557): what is still owed, in the plan's money, less what the periods before this one hold for it; null
+ *  where the loan's currency has no rate, so the two are never set against each other */
+function debtOpenAhead(loan: AccountRow, lens: SpaceLens, fundedBefore: (loanId: string) => number): number | null {
+  const owed = inPlanMoney({ cents: loanRemainingCents(loan), currency: loan.currency }, lens);
+  return owed ? Math.max(0, owed.cents - fundedBefore(loan.id)) : null;
+}
 
 const MEASURE: Record<PlanSegmentKind, Measure> = {
   expenses: (subject, ctx, _carried, reservations) => ({
@@ -902,11 +942,17 @@ const MEASURE: Record<PlanSegmentKind, Measure> = {
   recurring: (subject, ctx, carried) => {
     const rec = source(ctx.recurringsById, subject);
     if (!rec) return null;
+    const realized = ctx.ledger.byRecurring.get(rec.id) ?? 0;
+    const dueThisPeriod = rec.active === 1 && occurrencesBetween(rec, ctx.period.start, ctx.period.end).length > 0;
+    const own = costMoney(rec, ctx.lens);
+    const seen = inPlanMoney(own, ctx.lens);
+    if (!seen) return { target: null, realized, dueThisPeriod, noRate: own };
     return {
-      target: recurringTargetCents(rec, ctx.space, ctx.period, carried, paceOf(subject)) + carried,
-      realized: ctx.ledger.byRecurring.get(rec.id) ?? 0,
-      dueThisPeriod: rec.active === 1 && occurrencesBetween(rec, ctx.period.start, ctx.period.end).length > 0,
-      setAside: recurringSetAside(rec, ctx.space, ctx.period, carried),
+      target: withCarried(recurringTargetCents(rec, ctx.space, ctx.period, carried, ctx.lens, paceOf(subject)), carried),
+      realized,
+      dueThisPeriod,
+      setAside: recurringSetAside(rec, ctx.space, ctx.period, carried, ctx.lens),
+      estimated: seen.estimated,
     };
   },
   debts: (subject, ctx, carried) => {
@@ -916,13 +962,17 @@ const MEASURE: Record<PlanSegmentKind, Measure> = {
     const realized = ctx.ledger.byDebt.get(loan.id) ?? 0;
     // #683: paid back whenever asks for nothing; the plan funds it by hand, with no target to read as €0
     if (!inPool && hasNoFixedPayment(loan)) return { target: null, realized, inPool };
-    const share = inPool ? 0 : debtTargetCents(loan, ctx.space, ctx.period, carried, paceOf(subject));
-    const setAside = inPool ? null : debtSetAside(loan, ctx.space, ctx.period, carried);
     const dueThisPeriod = !debtDueLater(loan, ctx.period);
-    if (!ctx.ahead || !ctx.debtFundedBefore || share === 0) return { target: share + carried, realized, inPool, setAside, dueThisPeriod };
-    // ahead (#557): what the periods before this one hold already pays part of the loan, or all of it
-    const open = Math.max(0, loanRemainingCents(loan) - ctx.debtFundedBefore(loan.id));
-    return { target: Math.min(share, open) + carried, realized, inPool, settled: open === 0, setAside, dueThisPeriod };
+    if (inPool) return { target: carried, realized, inPool, setAside: null, dueThisPeriod };
+    const own = paymentMoney(loan, ctx.lens);
+    const seen = inPlanMoney(own, ctx.lens);
+    if (!seen) return { target: null, realized, inPool, dueThisPeriod, noRate: own };
+    const share = debtTargetCents(loan, ctx.space, ctx.period, carried, ctx.lens, paceOf(subject)) ?? 0;
+    const setAside = debtSetAside(loan, ctx.space, ctx.period, carried, ctx.lens);
+    const open = ctx.ahead && ctx.debtFundedBefore && share !== 0 ? debtOpenAhead(loan, ctx.lens, ctx.debtFundedBefore) : null;
+    const base = { realized, inPool, setAside, dueThisPeriod, estimated: seen.estimated };
+    if (open === null) return { ...base, target: share + carried };
+    return { ...base, target: Math.min(share, open) + carried, settled: open === 0 };
   },
   events: (subject, ctx, carried) => {
     const event = source(ctx.eventsById, subject);
@@ -980,6 +1030,8 @@ export function subjectView(subject: PlanSubjectRow, ctx: SubjectContext, reserv
     dueThisPeriod: m.dueThisPeriod ?? true,
     overlaps: m.overlaps ?? NO_OVERLAPS,
     inPool: m.inPool ?? false,
+    targetEstimated: m.estimated ?? false,
+    noRate: m.noRate ?? null,
   };
 }
 
@@ -1221,6 +1273,8 @@ export interface RecommendInput {
   /** what the person earns per period, when it can be told (the recurring income or the period's income); null = unknown */
   incomeCents: number | null;
   space: PeriodSpace;
+  /** the plan's money: the income is typed in it, and every cost or loan of another currency reaches it through it */
+  lens: SpaceLens;
   period: Period;
 }
 
@@ -1267,8 +1321,9 @@ export function recommendSubjects(input: RecommendInput): SubjectShape[] {
   }
   const committed =
     planned +
-    input.recurrings.filter((r) => r.deleted === 0 && r.active === 1).reduce((sum, r) => sum + recurringTargetCents(r, input.space, input.period, 0), 0) +
-    loans.reduce((sum, a) => sum + debtTargetCents(a, input.space, input.period, 0), 0);
+    // a cost or loan without a rate asks nothing here: it is never added as if it were the plan's money
+    input.recurrings.filter((r) => r.deleted === 0 && r.active === 1).reduce((sum, r) => sum + (recurringTargetCents(r, input.space, input.period, 0, input.lens) ?? 0), 0) +
+    loans.reduce((sum, a) => sum + (debtTargetCents(a, input.space, input.period, 0, input.lens) ?? 0), 0);
   if (input.incomeCents !== null && input.incomeCents > committed) {
     order = 0;
     for (const goal of input.goals.filter((g) => g.deleted === 0 && g.archived !== 1)) {

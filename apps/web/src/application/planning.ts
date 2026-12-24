@@ -389,6 +389,7 @@ function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string
       goals: model.data.goals,
       incomeCents: from.incomeCents,
       space: model.data.space ?? { periodType: 'month', periodDay: 1 },
+      lens: model.lens,
       period,
     }).map((shape, index) => ({
       id: shape.sourceId ? mirroredSubjectId(targetId, shape.segment, shape.sourceId) : `psub:${targetId}:expenses:${shape.catIds?.[0] ?? index}`,
