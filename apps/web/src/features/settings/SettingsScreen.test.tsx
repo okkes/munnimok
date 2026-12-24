@@ -44,7 +44,10 @@ describe('SettingsScreen (demo identity)', () => {
     await screen.findByTestId('screen-settings');
     await waitFor(() => expect(screen.getByTestId('settings-currency-value').textContent).toBe('EUR'));
     fireEvent.click(screen.getByTestId('settings-currency-row'));
-    fireEvent.click(await screen.findByTestId('space-currency-TRY'));
+    await screen.findByTestId('space-currency-TRY');
+    // the sheet takes no pick until it knows whether the space keeps amounts
+    await waitFor(() => expect((screen.getByTestId('space-currency-TRY') as HTMLButtonElement).disabled).toBe(false), { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('space-currency-TRY'));
     await waitFor(() => expect(screen.getByTestId('settings-currency-value').textContent).toBe('TRY'), {
       timeout: 5000,
     });
