@@ -11,11 +11,13 @@ import {
   receiptBalance,
   receiptFiling,
   receiptLines,
+  reopenedOut,
   suggestedCat,
   unpricedLines,
   suggestedPicks,
   txMoneyOf,
 } from './receiptCats';
+import type { ReceiptLine } from './receiptCats';
 import { lineMark } from './receiptLineCats';
 
 // the ticket's own receipt: four lines of 110 together, 10 off, 100 paid
@@ -42,7 +44,7 @@ describe('receipt lines as categories', () => {
     expect(lines.reduce((sum, line) => sum + line.paidCents, 0)).toBe(10_000);
     // the index is the line's place among ALL items, discount lines included
     expect(receiptLines([{ name: 'Off', totalCents: -50, kind: 'discount' }, { name: 'Milk', totalCents: 150 }])).toEqual([
-      { index: 1, name: 'Milk', printedCents: 150, paidCents: 100 },
+      { index: 1, name: 'Milk', printedCents: 150, ownCents: 150, paidCents: 100 },
     ]);
   });
 
@@ -297,53 +299,27 @@ describe('#797: figures a receipt does not state', () => {
 });
 
 /** lines as the receipt has them after its discounts, one per amount, top to bottom */
-const fitted = (paid: readonly number[], netCents: number, settledCents = 0) =>
+const lineOf = (cents: number, index: number, name = `Line ${index}`): ReceiptLine => ({ index, name, printedCents: cents, ownCents: cents, paidCents: cents });
+const fitted = (paid: readonly number[], netCents: number, settledCents = 0, out: ReadonlySet<number> | null = null) =>
   lineAmounts(
-    paid.map((cents, index) => ({ index, name: `Line ${index}`, printedCents: cents, paidCents: cents })),
+    paid.map((cents, index) => lineOf(cents, index)),
     netCents,
     settledCents,
+    out,
   );
-const centsOf = (fit: ReturnType<typeof fitted>) => fit.lines.map((line) => line.cents);
+const centsOf = (fit: { lines: readonly { cents: number }[] }) => fit.lines.map((line) => line.cents);
 const marked = (fit: ReturnType<typeof fitted>, mark: 'lowered' | 'scratched') => fit.lines.flatMap((line) => (line[mark] ? [line.index] : []));
+const total = (cents: readonly number[]) => cents.reduce((sum, each) => sum + each, 0);
 
 describe('#718: what a line files, and where the rest goes', () => {
   it('a payment that holds more than the receipt leaves every line its own amount', () => {
     const fit = fitted([500, 200, 300], 1200);
     expect(centsOf(fit)).toEqual([500, 200, 300]);
     expect(fit.overCents).toBe(0);
+    expect(fit.over).toBe(false);
+    expect(fit.note).toBe('fits');
     expect(marked(fit, 'lowered')).toEqual([]);
     expect(marked(fit, 'scratched')).toEqual([]);
-  });
-
-  it('a receipt that says more than the payment gives the difference from its cheapest line', () => {
-    const fit = fitted([500, 200, 300], 900);
-    expect(centsOf(fit)).toEqual([500, 100, 300]);
-    expect(fit.overCents).toBe(100);
-    expect(marked(fit, 'lowered')).toEqual([1]);
-    expect(marked(fit, 'scratched')).toEqual([]);
-  });
-
-  it('when the cheapest line is not enough it is scratched and the next cheapest gives the rest', () => {
-    const fit = fitted([500, 200, 300], 650);
-    expect(centsOf(fit)).toEqual([500, 0, 150]);
-    expect(fit.overCents).toBe(350);
-    expect(marked(fit, 'scratched')).toEqual([1]);
-    expect(marked(fit, 'lowered')).toEqual([2]);
-    // the whole receipt gone but one line: every cheaper line is scratched, never below nothing
-    expect(centsOf(fitted([500, 200, 300], 100))).toEqual([100, 0, 0]);
-  });
-
-  it('of two lines that cost the same, the one further down the receipt gives first', () => {
-    expect(centsOf(fitted([300, 200, 200], 600))).toEqual([300, 200, 100]);
-    const fit = fitted([300, 200, 200], 450);
-    expect(centsOf(fit)).toEqual([300, 150, 0]);
-    expect(marked(fit, 'scratched')).toEqual([2]);
-  });
-
-  it('a line that was free on the receipt is never the cheapest one to give, nor marked', () => {
-    const fit = fitted([0, 200, 300], 400);
-    expect(centsOf(fit)).toEqual([0, 100, 300]);
-    expect(fit.lines[0]).toEqual({ index: 0, cents: 0, lowered: false, scratched: false });
   });
 
   it('half of the payment paid back: every line files its half, to the cent', () => {
@@ -352,19 +328,173 @@ describe('#718: what a line files, and where the rest goes', () => {
     expect(fit.overCents).toBe(0);
     expect(marked(fit, 'lowered')).toEqual([0, 1]);
     // cents that do not halve still add up to what is yours
-    expect(centsOf(fitted([333, 333, 334], 500, 500)).reduce((sum, cents) => sum + cents, 0)).toBe(500);
+    expect(total(centsOf(fitted([333, 333, 334], 500, 500)))).toBe(500);
     // a receipt short of the payment: the lines file their share and leave the rest's share open
     expect(centsOf(fitted([600, 300], 500, 500))).toEqual([300, 150]);
   });
+});
 
-  it('a receipt over the payment and part of it paid back: the cheapest lines give first, then every line files its share', () => {
+describe('#808: which lines of a receipt a smaller payment was for', () => {
+  it('one line that is exactly the payment is certain: it files its amount and every other line is left out', () => {
+    const fit = fitted([500, 200, 300], 300);
+    expect(fit.note).toBe('certain');
+    expect(fit.over).toBe(true);
+    expect(fit.overCents).toBe(700);
+    expect(centsOf(fit)).toEqual([0, 0, 300]);
+    expect(marked(fit, 'scratched')).toEqual([0, 1]);
+    expect(marked(fit, 'lowered')).toEqual([]);
+  });
+
+  it('two cheaper lines of nine that add up to the payment are the only ones in it', () => {
+    const fit = fitted([1299, 2499, 899, 349, 4999, 1599, 749, 2199, 3499], 1248);
+    expect(fit.note).toBe('certain');
+    expect(centsOf(fit)).toEqual([0, 0, 899, 349, 0, 0, 0, 0, 0]);
+    expect(marked(fit, 'scratched')).toEqual([0, 1, 4, 5, 6, 7, 8]);
+  });
+
+  it('one of two pieces of a line can ship alone: it files that piece, lowered, beside the other line it came with', () => {
+    const lines = receiptLines([
+      { name: 'Made-up socks', qty: 2, totalCents: 1000 },
+      { name: 'Made-up cap', totalCents: 700 },
+      { name: 'Made-up scarf', totalCents: 450 },
+    ]);
+    expect(lines[0].pieces).toBe(2);
+    const fit = lineAmounts(lines, 950, 0, null);
+    expect(fit.note).toBe('certain');
+    expect(centsOf(fit)).toEqual([500, 0, 450]);
+    expect(marked(fit, 'lowered')).toEqual([0]);
+    expect(marked(fit, 'scratched')).toEqual([1]);
+    // weighed goods, or a count whose price does not divide, ship whole
+    expect(receiptLines([{ name: 'Made-up cheese', qty: 2, unit: 'kg', totalCents: 1000 }])[0].pieces).toBeUndefined();
+    expect(lineAmounts(receiptLines([{ name: 'Made-up pens', qty: 3, totalCents: 1000 }, { name: 'Made-up ink', totalCents: 200 }]), 533, 0, null).note).toBe('unclear');
+  });
+
+  describe('a receipt-wide discount, read three ways', () => {
+    // 12.50 + 7.30 + 4.10 with 2.39 off the whole receipt: paid 11.25, 6.57 and 3.69
+    const items: ReceiptItem[] = [
+      { name: 'Made-up lamp', totalCents: 1250 },
+      { name: 'Made-up mug', totalCents: 730 },
+      { name: 'Made-up pen', totalCents: 410 },
+      { name: 'Made-up voucher', totalCents: -239, kind: 'discount' },
+    ];
+    const lines = receiptLines(items);
+
+    it('the lines at their own price add up to the payment: the discount came off another payment', () => {
+      expect(lines.map((line) => [line.ownCents, line.paidCents])).toEqual([[1250, 1125], [730, 657], [410, 369]]);
+      const fit = lineAmounts(lines, 1660, 0, null);
+      expect(fit.note).toBe('certain');
+      expect(centsOf(fit)).toEqual([1250, 0, 410]);
+      expect(marked(fit, 'scratched')).toEqual([1]);
+    });
+
+    it('their own prices add up to the payment plus the whole discount: it all came off this payment, the lines carrying it by their size', () => {
+      const fit = lineAmounts(lines, 1741, 0, null);
+      expect(fit.note).toBe('certain');
+      expect(centsOf(fit)).toEqual([1099, 642, 0]);
+      expect(total(centsOf(fit))).toBe(1741);
+      expect(marked(fit, 'lowered')).toEqual([0, 1]);
+    });
+
+    it('the lines after the discount spread over every product add up to the payment', () => {
+      const fit = lineAmounts(lines, 1494, 0, null);
+      expect(fit.note).toBe('certain');
+      expect(centsOf(fit)).toEqual([1125, 0, 369]);
+    });
+  });
+
+  it('two different answers leave it unclear: no line is struck and every line counts for its share', () => {
+    const fit = fitted([500, 300, 200], 500);
+    expect(fit.note).toBe('unclear');
+    expect(fit.overCents).toBe(500);
+    expect(centsOf(fit)).toEqual([250, 150, 100]);
+    expect(marked(fit, 'scratched')).toEqual([]);
+    expect(marked(fit, 'lowered')).toEqual([0, 1, 2]);
+  });
+
+  it('no answer at all is unclear too: the shares add up to the payment to the cent', () => {
+    const fit = fitted([1001, 702, 333], 1000);
+    expect(fit.note).toBe('unclear');
+    expect(marked(fit, 'scratched')).toEqual([]);
+    expect(total(centsOf(fit))).toBe(1000);
+  });
+
+  it('two identical lines are one answer, the upper one taken; two products at the same price are two', () => {
+    const same = lineAmounts([lineOf(250, 0, 'Made-up yoghurt'), lineOf(250, 1, 'Made-up yoghurt'), lineOf(600, 2, 'Made-up cheese')], 850, 0, null);
+    expect(same.note).toBe('certain');
+    expect(centsOf(same)).toEqual([250, 0, 600]);
+    expect(marked(same, 'scratched')).toEqual([1]);
+    const byProduct = lineAmounts([{ ...lineOf(250, 0, 'Yoghurt'), productId: 'p1' }, { ...lineOf(250, 1, 'Yoghurt 500 g'), productId: 'p1' }, lineOf(600, 2)], 850, 0, null);
+    expect(byProduct.note).toBe('certain');
+    const different = lineAmounts([lineOf(250, 0, 'Made-up apple'), lineOf(250, 1, 'Made-up pear'), lineOf(600, 2, 'Made-up cheese')], 850, 0, null);
+    expect(different.note).toBe('unclear');
+  });
+
+  it('a line free on the receipt is never part of the search and never struck', () => {
+    const fit = fitted([0, 200, 300], 300);
+    expect(fit.note).toBe('certain');
+    expect(fit.lines[0]).toEqual({ index: 0, cents: 0, lowered: false, scratched: false });
+    expect(marked(fit, 'scratched')).toEqual([1]);
+  });
+
+  it('the person’s word: the lines left in file their full amounts when they fit, else each its share', () => {
+    const fits = fitted([500, 300, 200], 500, 0, new Set([0]));
+    expect(fits.note).toBe('chosen');
+    expect(fits.over).toBe(true);
+    expect(fits.overCents).toBe(0);
+    expect(centsOf(fits)).toEqual([0, 300, 200]);
+    expect(marked(fits, 'scratched')).toEqual([0]);
+
+    const over = fitted([500, 300, 200], 500, 0, new Set([2]));
+    expect(over.note).toBe('chosen');
+    expect(over.overCents).toBe(300);
+    expect(centsOf(over)).toEqual([313, 187, 0]);
+    expect(marked(over, 'scratched')).toEqual([2]);
+
+    // every line put back: all of them count for their share, none struck
+    const back = fitted([500, 300, 200], 500, 0, new Set());
+    expect(centsOf(back)).toEqual([250, 150, 100]);
+    expect(marked(back, 'scratched')).toEqual([]);
+  });
+
+  it('money paid back: the search is against the whole payment, then every line keeps its share of what is yours', () => {
     const fit = fitted([600, 400, 200], 500, 500);
+    expect(fit.note).toBe('certain');
     expect(fit.overCents).toBe(200);
     expect(centsOf(fit)).toEqual([300, 200, 0]);
     expect(marked(fit, 'scratched')).toEqual([2]);
     expect(marked(fit, 'lowered')).toEqual([0, 1]);
   });
 
+  it('a long receipt is searched to the end; one beyond the search’s bounds is never read as certain', () => {
+    let seed = 7;
+    const next = () => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed;
+    };
+    const paid = Array.from({ length: 80 }, () => 150 + (next() % 9_000));
+    const fit = fitted(paid, 250_000);
+    expect(fit.lines).toHaveLength(80);
+    expect(['certain', 'unclear']).toContain(fit.note);
+    expect(total(centsOf(fit))).toBe(250_000);
+
+    const large = fitted([700_000, 500_000], 700_000);
+    expect(large.note).toBe('unclear');
+    expect(marked(large, 'scratched')).toEqual([]);
+  });
+
+  it('reopened on stored picks munni’s reading still gives, nothing is taken out; on picks the person changed, the lines without one are out', () => {
+    const lines = [lineOf(500, 0), lineOf(300, 1), lineOf(200, 2)];
+    const read = lineAmounts([lineOf(500, 0), lineOf(200, 1), lineOf(300, 2)], 300, 0, null);
+    expect(reopenedOut([lineOf(500, 0), lineOf(200, 1), lineOf(300, 2)], [{ line: 2, catId: 'groceries', amountCents: 300 }], read)).toBeNull();
+    const unclear = lineAmounts(lines, 500, 0, null);
+    expect(reopenedOut(lines, [{ line: 0, catId: 'groceries', amountCents: 250 }], unclear)).toBeNull();
+    expect(reopenedOut(lines, [{ line: 1, catId: 'groceries', amountCents: 300 }], unclear)).toEqual(new Set([0, 2]));
+    // a receipt that fits the payment has nothing to take out
+    expect(reopenedOut(lines, [{ line: 1, catId: 'groceries', amountCents: 300 }], lineAmounts(lines, 1000, 0, null))).toBeNull();
+  });
+});
+
+describe('#718: where the rest goes', () => {
   const row = (id: string, fields: Partial<CategoryRow>): CategoryRow => ({
     id,
     spaceId: 'home',

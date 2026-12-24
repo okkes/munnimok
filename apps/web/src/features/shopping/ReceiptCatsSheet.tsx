@@ -3,8 +3,8 @@ import type { ReactNode } from 'react';
 import { useLang } from '@/i18n';
 import type { LineCat, ReceiptItem, ReceiptPick } from '@/db/types';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
-import { leftoverCat, lineAmounts, linesInPayment, picksTotal, receiptLines, unpricedLines } from '@/domain/receiptCats';
-import type { LineAmount, ReceiptLine, UnpricedLine } from '@/domain/receiptCats';
+import { leftoverCat, lineAmounts, linesInPayment, picksTotal, receiptLines, reopenedOut, unpricedLines } from '@/domain/receiptCats';
+import type { FitNote, LineAmount, ReceiptLine, UnpricedLine } from '@/domain/receiptCats';
 import { CategoryPicker } from '@/features/categories/CategoryPicker';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
@@ -90,6 +90,29 @@ const typedPicks = (rows: readonly TypedRow[], cats: FiledCats): ReceiptPick[] =
 
 const sameTyped = (a: Typed, b: Typed): boolean => a.size === b.size && [...a].every(([index, text]) => b.get(index) === text);
 
+/** by line index: the lines the person took out of this payment; null while munni reads them */
+type Out = ReadonlySet<number> | null;
+
+const sameOut = (a: Out, b: Out): boolean => (a === null || b === null ? a === b : a.size === b.size && [...a].every((index) => b.has(index)));
+
+/** the lines a press of the bar's second button changes: put back when every ticked one is out, else taken out */
+function nextOut(rows: readonly Row[], selected: ReadonlySet<number>): Set<number> {
+  const struck = new Set(rows.filter((row) => row.amount.scratched).map((row) => row.line.index));
+  const ticked = rows.filter((row) => selected.has(row.line.index) && row.line.paidCents > 0).map((row) => row.line.index);
+  const back = ticked.every((index) => struck.has(index));
+  for (const index of ticked) {
+    if (back) struck.delete(index);
+    else struck.add(index);
+  }
+  return struck;
+}
+
+const FIT_TEXT: Partial<Record<FitNote, 'receiptcats.fitCertain' | 'receiptcats.fitUnclear' | 'receiptcats.fitShares'>> = {
+  certain: 'receiptcats.fitCertain',
+  unclear: 'receiptcats.fitUnclear',
+  chosen: 'receiptcats.fitShares',
+};
+
 function sheetLines(
   items: readonly ReceiptItem[] | undefined,
   lineCats: Readonly<Record<string, LineCat>> | undefined,
@@ -134,11 +157,13 @@ function CatsSummary({
   leftCents,
   settledCents,
   overCents,
+  note,
   restCatId,
   fmt,
-}: Readonly<{ netCents: number; leftCents: number; settledCents: number; overCents: number; restCatId?: string; fmt: (cents: number) => string }>) {
+}: Readonly<{ netCents: number; leftCents: number; settledCents: number; overCents: number; note: FitNote; restCatId?: string; fmt: (cents: number) => string }>) {
   const { t } = useLang();
   const done = leftCents <= 0;
+  const fitText = overCents > 0 ? FIT_TEXT[note] : undefined;
   return (
     <section className="rounded-card border border-line bg-surface px-4 py-3" data-testid="receiptcats-summary">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
@@ -162,9 +187,9 @@ function CatsSummary({
           {t('receiptcats.settledNote', { settled: fmt(settledCents), net: fmt(netCents) })}
         </p>
       )}
-      {overCents > 0 && (
-        <p className="mt-2 text-[12px] leading-snug text-ink-3" data-testid="receiptcats-lowered">
-          {t('receiptcats.lowered', { amount: fmt(overCents) })}
+      {fitText && (
+        <p className="mt-2 text-[12px] leading-snug text-ink-3" data-testid="receiptcats-fit" data-note={note}>
+          {t(fitText, { amount: fmt(overCents) })}
         </p>
       )}
       {!done && restCatId !== undefined && <RestNote catId={restCatId} />}
@@ -172,13 +197,32 @@ function CatsSummary({
   );
 }
 
+/** #808: the lines can be taken out of the payment, or put back */
+interface OutButton {
+  back: boolean;
+  disabled: boolean;
+  onPress: () => void;
+}
+
+/** only a receipt over the payment has lines to take out; a line free on the receipt is in no payment's way */
+function outButtonOf(over: boolean, rows: readonly Row[], selected: ReadonlySet<number>, onOut: (next: Set<number>) => void): OutButton | undefined {
+  if (!over) return undefined;
+  const ticked = rows.filter((row) => selected.has(row.line.index) && row.line.paidCents > 0);
+  return {
+    back: ticked.length > 0 && ticked.every((row) => row.amount.scratched),
+    disabled: ticked.length === 0,
+    onPress: () => onOut(nextOut(rows, selected)),
+  };
+}
+
 function SelectionBar({
   ticked,
   total,
   onAll,
   onChange,
+  out,
   children,
-}: Readonly<{ ticked: number; total: number; onAll: (all: boolean) => void; onChange: () => void; children?: ReactNode }>) {
+}: Readonly<{ ticked: number; total: number; onAll: (all: boolean) => void; onChange: () => void; out?: OutButton; children?: ReactNode }>) {
   const { t } = useLang();
   const all = ticked === total;
   return (
@@ -203,6 +247,14 @@ function SelectionBar({
             {t('receiptcats.change')}
           </Button>
         </div>
+        {out && (
+          // a row of its own: two buttons beside the count do not fit a phone
+          <div className="mt-2 flex justify-end">
+            <Button size="sm" variant="outline" className="shrink-0 whitespace-nowrap" data-testid="receiptcats-take-out" disabled={out.disabled} onClick={out.onPress}>
+              {out.back ? t('receiptcats.putBack') : t('receiptcats.takeOut')}
+            </Button>
+          </div>
+        )}
         {children}
       </div>
     </div>
@@ -333,9 +385,8 @@ function LineRow({
           data-testid={`receiptcats-tick-${line.index}`}
           aria-label={name}
           checked={ticked}
-          disabled={amount.scratched}
           onChange={onToggle}
-          className="h-5 w-5 shrink-0 accent-[var(--m-accent-deep)] disabled:opacity-40"
+          className="h-5 w-5 shrink-0 accent-[var(--m-accent-deep)]"
         />
         <div className="min-w-0 flex-1">
           <label
@@ -532,8 +583,10 @@ export function ReceiptCatsSheet({
   const [seededTyped, setSeededTyped] = useState<Typed>(new Map());
   const typedLines = useMemo(() => typedRows(unpriced, typed, currency, netCents), [unpriced, typed, currency, netCents]);
   const typedCents = typedLines.reduce((sum, row) => sum + row.cents, 0);
+  const [out, setOut] = useState<Out>(null);
+  const [seededOut, setSeededOut] = useState<Out>(null);
   // what a person typed is their word: the lines with a known price make room for it
-  const fit = useMemo(() => lineAmounts(lines, netCents - typedCents, settledCents), [lines, netCents, typedCents, settledCents]);
+  const fit = useMemo(() => lineAmounts(lines, netCents - typedCents, settledCents, out), [lines, netCents, typedCents, settledCents, out]);
   const rows = useMemo(() => lines.map((line, at): Row => ({ line, amount: fit.lines[at] })), [lines, fit]);
   const [cats, setCats] = useState<FiledCats>(new Map());
   const [seeded, setSeeded] = useState<FiledCats>(new Map());
@@ -546,6 +599,11 @@ export function ReceiptCatsSheet({
     // #768: what munni suggests stands on the lines already: the person checks it and applies, or changes a line first
     const seed = initial.length > 0 ? seedCats([...lines, ...unpriced], initial) : filedUnder(new Map(), suggestions.keys(), (index) => suggestions.get(index));
     const seedText = seedTyped(unpriced, initial, currency);
+    const seedTypedCents = typedRows(unpriced, seedText, currency, netCents).reduce((sum, row) => sum + row.cents, 0);
+    // #808: reopened on what was applied, the amounts on show are the ones applied
+    const seedOut = initial.length > 0 ? reopenedOut(lines, initial, lineAmounts(lines, netCents - seedTypedCents, settledCents, null)) : null;
+    setOut(seedOut);
+    setSeededOut(seedOut);
     setCats(seed);
     setSeeded(seed);
     setTyped(seedText);
@@ -562,17 +620,22 @@ export function ReceiptCatsSheet({
     setSelected(next);
   };
 
-  // a scratched line is no part of the payment: nothing to tick, select or file
-  const live = rows.filter((row) => !row.amount.scratched);
-  const picks = [...picksOf(live, cats), ...typedPicks(typedLines, cats)].sort((a, b) => a.line - b.line);
+  // #808: a struck line files nothing, yet it can be ticked and put back; it takes no category until then
+  const struck = new Set(rows.filter((row) => row.amount.scratched).map((row) => row.line.index));
+  const picks = [...picksOf(rows, cats), ...typedPicks(typedLines, cats)].sort((a, b) => a.line - b.line);
   const placed = picksTotal(picks);
-  const liveLines = [...live.map(({ line }) => line.index), ...unpriced.map((line) => line.index)].sort((a, b) => a - b);
-  const unfiled = liveLines.filter((index) => !cats.has(index));
+  const allLines = [...lines.map((line) => line.index), ...unpriced.map((line) => line.index)].sort((a, b) => a - b);
+  const unfiled = allLines.filter((index) => !cats.has(index) && !struck.has(index));
   // #648: with lines ticked, the suggestions are taken for those alone
   const suggestible = unfiled.filter((index) => suggestions.has(index) && (selected.size === 0 || selected.has(index)));
   const fmt = (cents: number) => fmtCents(cents, currency, lang);
   // what was changed lives only here until Apply: leaving by a swipe, the backdrop or Escape asks first
-  const changed = [...lines, ...unpriced].some((line) => seeded.get(line.index) !== cats.get(line.index)) || !sameTyped(typed, seededTyped);
+  const changed =
+    [...lines, ...unpriced].some((line) => seeded.get(line.index) !== cats.get(line.index)) || !sameTyped(typed, seededTyped) || !sameOut(out, seededOut);
+  const outButton = outButtonOf(fit.over, rows, selected, (next) => {
+    setOut(next);
+    setSelected(new Set());
+  });
   const suggest = (indexes: Iterable<number>) => setCats(filedUnder(cats, indexes, (index) => suggestions.get(index)));
 
   const takeSuggestions = () => {
@@ -614,6 +677,7 @@ export function ReceiptCatsSheet({
             leftCents={netCents - placed}
             settledCents={settledCents}
             overCents={fit.overCents}
+            note={fit.note}
             restCatId={picks.length > 0 ? leftoverCat(picks, catalog) : undefined}
             fmt={fmt}
           />
@@ -625,9 +689,10 @@ export function ReceiptCatsSheet({
             <div>
               <SelectionBar
                 ticked={selected.size}
-                total={liveLines.length}
-                onAll={(all) => setSelected(new Set(all ? liveLines : []))}
+                total={allLines.length}
+                onAll={(all) => setSelected(new Set(all ? allLines : []))}
                 onChange={() => setPicking(true)}
+                out={outButton}
               >
                 <Shortcuts
                   openCount={unfiled.length}
@@ -652,7 +717,7 @@ export function ReceiptCatsSheet({
               />
             </div>
           )}
-          {lines.length + unpriced.length > 0 && unfiled.length === liveLines.length && selected.size === 0 && (
+          {lines.length + unpriced.length > 0 && unfiled.length === allLines.length - struck.size && selected.size === 0 && (
             <p className="px-1 text-center text-[12px] text-ink-4" data-testid="receiptcats-hint">
               {t('receiptcats.pickFirst')}
             </p>

@@ -7,6 +7,8 @@ import type { LineCatsOf } from './receiptLineCats';
 import { inOtherCurrency, receiptAsk, settles } from './storeReceipts';
 import type { ConvertOnDay } from './storeReceipts';
 import { largestRemainder } from './splits';
+import { exactSum } from './exactSum';
+import type { SumPart } from './exactSum';
 
 type LineCats = Readonly<Record<string, LineCat>>;
 
@@ -15,8 +17,13 @@ export interface ReceiptLine {
   index: number;
   name: string;
   printedCents: number;
+  /** what it cost after its own discount, before the receipt's discount lines */
+  ownCents: number;
   /** what was paid for it: its own discount and its share of the receipt's discount lines taken off */
   paidCents: number;
+  /** a whole count of pieces above one: some of them may ship, and be charged, apart */
+  pieces?: number;
+  productId?: string;
 }
 
 type PricedItem = ReceiptItem & { totalCents: number };
@@ -25,7 +32,11 @@ type PricedItem = ReceiptItem & { totalCents: number };
 const priced = (item: ReceiptItem): item is PricedItem => typeof item.totalCents === 'number';
 
 /** a discount the shop states on a line is that line's alone */
-const ownCents = (item: PricedItem): number => Math.max(0, item.totalCents + Math.min(0, item.discountCents ?? 0));
+const afterOwnDiscount = (item: PricedItem): number => Math.max(0, item.totalCents + Math.min(0, item.discountCents ?? 0));
+
+// a weighed or measured quantity is one thing: 0.75 kg never ships as pieces
+const piecesOf = (item: ReceiptItem): number | undefined =>
+  !item.unit && typeof item.qty === 'number' && Number.isInteger(item.qty) && item.qty > 1 ? item.qty : undefined;
 
 /** takes up to `cents` off the lines at `at`, by what is left of each; answers what it took */
 function takeOff(left: number[], at: readonly number[], cents: number): number {
@@ -68,7 +79,7 @@ export function receiptLines(items: readonly ReceiptItem[] | undefined, lineCats
   const all = items ?? [];
   const costs = all.flatMap((item, index) => (priced(item) && item.totalCents > 0 ? [{ item, index }] : []));
   if (costs.length === 0) return [];
-  const left = costs.map(({ item }) => ownCents(item));
+  const left = costs.map(({ item }) => afterOwnDiscount(item));
   const takers = takersOf(costs, left);
   let wide = 0;
   all.forEach((item, index) => {
@@ -79,7 +90,13 @@ export function receiptLines(items: readonly ReceiptItem[] | undefined, lineCats
   const rest = wide - takeOff(left, takers, wide);
   const others = costs.flatMap((_, at) => (takers.includes(at) ? [] : [at]));
   takeOff(left, others, rest);
-  return costs.map(({ item, index }, at) => ({ index, name: item.name, printedCents: item.totalCents, paidCents: left[at] }));
+  return costs.map(({ item, index }, at) => {
+    const line: ReceiptLine = { index, name: item.name, printedCents: item.totalCents, ownCents: afterOwnDiscount(item), paidCents: left[at] };
+    const pieces = piecesOf(item);
+    if (pieces !== undefined) line.pieces = pieces;
+    if (item.productId) line.productId = item.productId;
+    return line;
+  });
 }
 
 /** a line whose price is not known, offered by its name for an amount a person types; a discount of no known size
@@ -104,6 +121,7 @@ export function linesInPayment(lines: readonly ReceiptLine[], receiptCents: numb
     ...line,
     paidCents: paid[at],
     printedCents: paid[at] + Math.round(((line.printedCents - line.paidCents) * paymentCents) / base),
+    ownCents: paid[at] + Math.round(((line.ownCents - line.paidCents) * paymentCents) / base),
   }));
 }
 
@@ -111,47 +129,176 @@ export interface LineAmount {
   index: number;
   /** what the line files on this payment */
   cents: number;
-  /** files less than it cost, yet something */
+  /** files less than was paid for it */
   lowered: boolean;
-  /** lowered to nothing: the line is no part of this payment */
+  /** no part of this payment: munni is certain of it, or the person took it out */
   scratched: boolean;
+}
+
+/** fits: the lines add up to no more than the payment. certain: only one choice of lines makes the payment exactly.
+ *  unclear: none or several do. chosen: the person said which lines are out */
+export type FitNote = 'fits' | 'certain' | 'unclear' | 'chosen';
+
+export interface LineFit {
+  lines: LineAmount[];
+  /** what the lines add up to beyond the payment: all of them, or those the person left in */
+  overCents: number;
+  /** the receipt's lines add up to more than the payment: lines can be taken out */
+  over: boolean;
+  note: FitNote;
 }
 
 const sumOf = (cents: readonly number[]): number => cents.reduce((sum, each) => sum + each, 0);
 
-// #718, the owner's rule: the cheapest line gives first and is used up before the next one gives; of two that cost
-// the same, the one further down the receipt
-function cheapestFirst(paid: readonly number[], overCents: number): number[] {
-  const cents = [...paid];
-  let over = overCents;
-  const order = [...paid.keys()].filter((at) => paid[at] > 0).sort((a, b) => paid[a] - paid[b] || b - a);
-  for (const at of order) {
-    if (over <= 0) break;
-    const take = Math.min(over, cents[at]);
-    cents[at] -= take;
-    over -= take;
+/** every line its share of `whole`, to the cent */
+const sharesOf = (cents: readonly number[], whole: number): number[] => {
+  const sum = sumOf(cents);
+  return sum > 0 ? largestRemainder(cents, sum, whole) : cents.map(() => 0);
+};
+
+/** a line worth nothing on the receipt is never part of a payment's search, and never struck */
+const free = (line: ReceiptLine): boolean => line.paidCents <= 0;
+
+const sameName = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+// two lines of one product at one price are interchangeable: choosing either is one answer, not two
+const sameProduct = (a: ReceiptLine, b: ReceiptLine): boolean =>
+  (a.productId !== undefined && a.productId === b.productId) || sameName(a.name, b.name);
+
+interface Fold extends SumPart {
+  /** places in the lines, top first: the upper ones are taken first */
+  at: number[];
+  /** pieces per line: 1 = whole lines */
+  pieces: number;
+}
+
+function foldsOf(lines: readonly ReceiptLine[], amountOf: (line: ReceiptLine) => number): Fold[] {
+  const folds: Fold[] = [];
+  lines.forEach((line, at) => {
+    const cents = amountOf(line);
+    if (free(line) || cents <= 0) return;
+    const pieces = line.pieces !== undefined && cents % line.pieces === 0 ? line.pieces : 1;
+    const unit = cents / pieces;
+    const fold = folds.find((f) => f.cents === unit && f.pieces === pieces && sameProduct(lines[f.at[0]], line));
+    if (fold) {
+      fold.at.push(at);
+      fold.most += pieces;
+    } else folds.push({ cents: unit, most: pieces, at: [at], pieces });
+  });
+  return folds;
+}
+
+/** by place in the lines: how many of its pieces a line is in the payment for (a whole line is all its pieces) */
+function takenOf(lines: readonly ReceiptLine[], folds: readonly Fold[], counts: readonly number[]): number[] {
+  const taken = lines.map(() => 0);
+  folds.forEach((fold, n) => {
+    let left = counts[n];
+    for (const at of fold.at) {
+      const take = Math.min(left, fold.pieces);
+      left -= take;
+      taken[at] = fold.pieces === 1 ? take * (lines[at].pieces ?? 1) : take;
+    }
+  });
+  return taken;
+}
+
+interface Reading {
+  amountOf: (line: ReceiptLine) => number;
+  target: number;
+  /** what the chosen lines carry between them: a discount that came off this payment */
+  carry: number;
+}
+
+interface Answer {
+  /** by place in the lines, as `takenOf` */
+  taken: number[];
+  cents: number[];
+}
+
+/** none: no choice makes the target; unclear: several do, or the search is beyond its bounds */
+function answerOf(lines: readonly ReceiptLine[], reading: Reading): Answer | 'none' | 'unclear' {
+  const folds = foldsOf(lines, reading.amountOf);
+  const found = exactSum(folds, reading.target);
+  if (found === null || found.ways === 2) return 'unclear';
+  if (found.ways === 0) return 'none';
+  const taken = takenOf(lines, folds, found.counts);
+  const base = lines.map((line, at) => (reading.amountOf(line) * taken[at]) / (line.pieces ?? 1));
+  const carried = reading.carry > 0 ? sharesOf(base, reading.carry) : base.map(() => 0);
+  return { taken, cents: base.map((cents, at) => cents - carried[at]) };
+}
+
+// #808, the owner: strike lines only when one choice of them makes the payment to the cent. A receipt-wide discount
+// came off a shipment nobody names, so it is read three ways: none of it here, all of it here, or spread as on the receipt
+function certainAnswer(lines: readonly ReceiptLine[], whole: number): Answer | null {
+  const discount = sumOf(lines.map((line) => line.ownCents)) - sumOf(lines.map((line) => line.paidCents));
+  const readings: Reading[] = [{ amountOf: (line) => line.ownCents, target: whole, carry: 0 }];
+  if (discount > 0) {
+    readings.push(
+      { amountOf: (line) => line.ownCents, target: whole + discount, carry: discount },
+      { amountOf: (line) => line.paidCents, target: whole, carry: 0 },
+    );
   }
-  return cents;
+  let only: Answer | null = null;
+  for (const reading of readings) {
+    const found = answerOf(lines, reading);
+    if (found === 'unclear') return null;
+    if (found === 'none') continue;
+    if (only && only.taken.join() !== found.taken.join()) return null;
+    only ??= found;
+  }
+  return only;
+}
+
+interface Fitted {
+  cents: number[];
+  struck: ReadonlySet<number>;
+  overCents: number;
+  note: FitNote;
+}
+
+function chosenFit(lines: readonly ReceiptLine[], whole: number, out: ReadonlySet<number>): Fitted {
+  const kept = lines.map((line) => (out.has(line.index) ? 0 : line.paidCents));
+  const sum = sumOf(kept);
+  const struck = new Set(lines.filter((line) => out.has(line.index) && !free(line)).map((line) => line.index));
+  return { cents: sum <= whole ? kept : sharesOf(kept, whole), struck, overCents: Math.max(0, sum - whole), note: 'chosen' };
+}
+
+function readFit(lines: readonly ReceiptLine[], whole: number, overCents: number): Fitted {
+  const answer = certainAnswer(lines, whole);
+  if (!answer) return { cents: sharesOf(lines.map((line) => line.paidCents), whole), struck: new Set(), overCents, note: 'unclear' };
+  const struck = new Set(lines.filter((line, at) => answer.taken[at] === 0 && !free(line)).map((line) => line.index));
+  return { cents: answer.cents, struck, overCents, note: 'certain' };
 }
 
 /** a line's amount is never typed: it is what was paid for it, fitted to the payment. `netCents` is what the payment
- *  has to file, `settledCents` what of it was paid back; the lines never add up to more than `netCents` */
-export function lineAmounts(lines: readonly ReceiptLine[], netCents: number, settledCents: number): { lines: LineAmount[]; overCents: number } {
+ *  has to file, `settledCents` what of it was paid back; `out` the lines the person took out, null while munni reads
+ *  them. The lines never add up to more than `netCents` */
+export function lineAmounts(lines: readonly ReceiptLine[], netCents: number, settledCents: number, out: ReadonlySet<number> | null): LineFit {
   const paid = lines.map((line) => line.paidCents);
   const whole = netCents + settledCents;
-  const overCents = Math.max(0, sumOf(paid) - whole);
-  const fitted = cheapestFirst(paid, overCents);
-  // money paid back is a part of the whole shop, not of its cheapest lines: every line keeps its share of what is yours
-  const cents = settledCents > 0 ? largestRemainder([...fitted, whole - sumOf(fitted)], whole, netCents) : fitted;
+  const receiptOver = sumOf(paid) - whole;
+  let fit: Fitted = { cents: paid, struck: new Set(), overCents: 0, note: 'fits' };
+  if (receiptOver > 0) fit = out ? chosenFit(lines, whole, out) : readFit(lines, whole, receiptOver);
+  // money paid back is a part of the whole shop: every line keeps its share of what is yours
+  const cents = settledCents > 0 ? largestRemainder([...fit.cents, whole - sumOf(fit.cents)], whole, netCents) : fit.cents;
   return {
-    lines: lines.map((line, at) => ({
-      index: line.index,
-      cents: cents[at],
-      lowered: cents[at] > 0 && cents[at] < line.paidCents,
-      scratched: cents[at] === 0 && line.paidCents > 0,
-    })),
-    overCents,
+    lines: lines.map((line, at) => {
+      const scratched = fit.struck.has(line.index);
+      return { index: line.index, cents: scratched ? 0 : cents[at], lowered: !scratched && cents[at] < line.paidCents, scratched };
+    }),
+    overCents: fit.overCents,
+    over: receiptOver > 0,
+    note: fit.note,
   };
+}
+
+/** reopened on stored picks: munni's reading stands where it still gives what each pick filed; otherwise the person
+ *  changed the lines, and those without a pick were out */
+export function reopenedOut(lines: readonly ReceiptLine[], picks: readonly ReceiptPick[], fit: LineFit): ReadonlySet<number> | null {
+  if (!fit.over) return null;
+  const filed = new Map(picks.map((pick) => [pick.line, pick.amountCents]));
+  if (fit.lines.every((line) => !filed.has(line.index) || (!line.scratched && filed.get(line.index) === line.cents))) return null;
+  return new Set(lines.filter((line) => !free(line) && !filed.has(line.index)).map((line) => line.index));
 }
 
 /** #718, the owner's rule: what no line claims joins the Other of the one main every filed line belongs to; lines of
