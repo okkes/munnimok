@@ -49,7 +49,7 @@ import type { DefaultFamily } from '@/application/defaultAccounts';
 import { hapticNotify } from '@/lib/platform';
 import { measure } from '@/lib/perf';
 import { StruckGross, TxRow } from '@/ui/TxRow';
-import { fetchSettlementCandidates } from '@/features/splits/settlementCandidates';
+import { fetchSettlementCandidates, settlementFor } from '@/features/splits/settlementCandidates';
 import type { SettlementCandidate } from '@/features/splits/settlementCandidates';
 import { useSession } from '@/app/session';
 import type { DraftCatalog, ReviewDraft } from '@/domain/reviewDraft';
@@ -2107,10 +2107,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
   const manualRec = activeRecs.find((r) => r.id === manualRecId);
 
   // SP5: an incoming amount exactly matching an open split settlement to me is likely that person paying back
-  const settleMatch = useMemo(
-    () => (tx.amountCents > 0 ? settlements.find((c) => c.cents === tx.amountCents) : undefined),
-    [tx, settlements],
-  );
+  const settleMatch = useMemo(() => settlementFor(settlements, tx), [tx, settlements]);
 
   // absolute partitions only fit exact twins (same amount); percentage ones scale to any amount (#211)
   const draftSplits = draft.splits;

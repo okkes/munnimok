@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { serverSplits } from '@/application/splitsApi';
 import type { SplitDetail, SplitSummary } from '@/application/splitsApi';
-import { fetchSettlementCandidates } from './settlementCandidates';
+import { fetchSettlementCandidates, settlementFor } from './settlementCandidates';
 
 const member = (userId: string, isMe: boolean) => ({ userId, role: 'contributor' as const, state: 'active' as const, displayName: isMe ? 'Me' : 'Sam', picture: null, isMe });
 
@@ -25,5 +25,15 @@ describe('the money a split says is coming my way', () => {
       ['Trip EUR', 2500, 'EUR'],
       ['Trip JPY', 2500, 'JPY'],
     ]);
+  });
+
+  it('money that came in settles a split only when the figure is in the split\'s own currency', () => {
+    const coming = [
+      { cents: 2500, currency: 'JPY', splitId: 'split-JPY', splitName: 'Trip JPY', fromName: 'Sam' },
+      { cents: 2500, currency: 'EUR', splitId: 'split-EUR', splitName: 'Trip EUR', fromName: 'Sam' },
+    ];
+    expect(settlementFor(coming, { amountCents: 2500, currency: 'EUR' })?.splitId).toBe('split-EUR');
+    expect(settlementFor(coming.slice(0, 1), { amountCents: 2500, currency: 'EUR' })).toBeUndefined();
+    expect(settlementFor(coming, { amountCents: -2500, currency: 'EUR' })).toBeUndefined();
   });
 });

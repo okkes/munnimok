@@ -22,6 +22,13 @@ export async function fetchSettlementCandidates(): Promise<SettlementCandidate[]
   return candidates;
 }
 
+/** The split payment that money coming in looks like: the same figure in the same currency (SP5). */
+export const settlementFor = (
+  candidates: readonly SettlementCandidate[],
+  tx: Readonly<{ amountCents: number; currency: string }>,
+): SettlementCandidate | undefined =>
+  tx.amountCents > 0 ? candidates.find((candidate) => candidate.currency === tx.currency && candidate.cents === tx.amountCents) : undefined;
+
 function comingMyWay(detail: SplitDetail): SettlementCandidate[] {
   const me = detail.members.find((member) => member.isMe)?.userId;
   if (!me) return [];
