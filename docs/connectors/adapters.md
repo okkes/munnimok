@@ -66,7 +66,7 @@ rule (contract.md names the three kinds of figure):
   never a product priced at zero; one whose amount cannot be read stays as its
   line with the price missing.
 - A line total multiplied from a price per piece that no amount can hold is
-  missing, never a wrapped or rounded figure.
+  missing, never a figure wrapped round to another.
 - Several rows of one document with no readable amount among them (a page of
   orders, the lines of one receipt) are the document's shape moving. The run
   ends as `provider_changed`, naming the field and the shape of the text,
