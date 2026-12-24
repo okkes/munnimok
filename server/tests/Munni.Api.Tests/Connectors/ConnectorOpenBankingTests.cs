@@ -365,47 +365,6 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
     }
 
     [Fact]
-    public async Task The_schedulers_fetch_tells_a_space_its_own_count_and_says_nothing_about_a_deleted_one()
-    {
-        const string sub = "told-by-space";
-        var (_, userId) = await ConnectAsync(sub, "conn-told");
-        using var client = factory.ClientFor(sub);
-        var endpoint = $"https://fcm.googleapis.com/fcm/send/{sub}";
-        Assert.True((await client.PostAsJsonAsync("/me/push-subscriptions", new Munni.Api.Push.SubscribeRequest(endpoint, "p", "a"))).IsSuccessStatusCode);
-
-        using var scope = factory.Services.CreateScope();
-        var ingest = scope.ServiceProvider.GetRequiredService<ConnectorIngest>();
-        const string iban = MockBankLedger.CurrentIban;
-        await ingest.IngestAsync(userId, Consent, "Mock", "conn-told", "account",
-            [new JsonObject { ["id"] = "acc_told", ["external_id"] = iban, ["iban"] = iban, ["display_name"] = "Betaal", ["currency"] = "EUR", ["type"] = "current" }], CancellationToken.None);
-        var reference = factory.Read(db => db.ConnectorAccountRefs.Single(a => a.Id == "acc_told"));
-        async Task<string> SpaceAsync(string name)
-        {
-            var spaceId = $"space_{Guid.NewGuid():N}";
-            await client.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("dev1",
-                [new SyncOpDto(Guid.NewGuid().ToString("N"), spaceId, "space", spaceId, new Dictionary<string, JsonElement> { ["name"] = JsonSerializer.SerializeToElement(name) }, ServerHlc.Now(0))]));
-            Assert.True((await client.PostAsJsonAsync($"/spaces/{spaceId}/accounts", new AttachAccountRequest(reference.FeedSpaceId, reference.AccountEntityId, "2026-01-01"))).IsSuccessStatusCode);
-            return spaceId;
-        }
-        var household = await SpaceAsync("Household");
-        var deleted = await SpaceAsync("Old household");
-        await client.PostAsJsonAsync($"/sync/{deleted}/push", new PushRequest("dev1",
-            [new SyncOpDto(Guid.NewGuid().ToString("N"), deleted, "space", deleted, [], ServerHlc.Now(1), Deleted: true)]));
-
-        var service = factory.Services.GetRequiredService<ConnectorScheduleService>();
-        Assert.Equal(1, await service.RunOnceAsync(CancellationToken.None));
-
-        var told = Assert.Single(factory.Pushes.SentTo(endpoint));
-        using var payload = JsonDocument.Parse(told);
-        Assert.Equal("new-transactions", payload.RootElement.GetProperty("type").GetString());
-        Assert.Equal(household, payload.RootElement.GetProperty("spaceId").GetString());
-        Assert.Equal("Household", payload.RootElement.GetProperty("spaceName").GetString());
-        var waiting = factory.Read(db => db.EntityRows.Count(r => r.SpaceId == household && r.Entity == "txMeta"));
-        Assert.True(waiting > 0);
-        Assert.Equal(waiting, payload.RootElement.GetProperty("count").GetInt32());
-    }
-
-    [Fact]
     public async Task The_relay_lists_a_partys_options_vendors_a_logo_and_the_operator_reads_the_inventory()
     {
         using var client = factory.ClientFor("lookup-user");
@@ -620,4 +579,52 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
 
     private static string Token(string value) =>
         Convert.ToBase64String(Encoding.UTF8.GetBytes(value)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+}
+
+/// its own host: an account's bank rows are one record for everybody, so a fetch is news to a space only where no earlier
+/// fetch of the same account landed them
+public class ConnectorScheduledNoticeTests(ConnectorApiFactory factory) : IClassFixture<ConnectorApiFactory>
+{
+    private const string Consent = MockBankConsentAdapter.ProviderId;
+
+    [Fact]
+    public async Task The_schedulers_fetch_tells_a_space_its_own_count_and_says_nothing_about_a_deleted_one()
+    {
+        const string sub = "told-by-space";
+        var (_, userId) = await ConsentConnect.ConnectAsync(factory, sub, "conn-told");
+        using var client = factory.ClientFor(sub);
+        var endpoint = $"https://fcm.googleapis.com/fcm/send/{sub}";
+        Assert.True((await client.PostAsJsonAsync("/me/push-subscriptions", new Munni.Api.Push.SubscribeRequest(endpoint, "p", "a"))).IsSuccessStatusCode);
+
+        using var scope = factory.Services.CreateScope();
+        var ingest = scope.ServiceProvider.GetRequiredService<ConnectorIngest>();
+        const string iban = MockBankLedger.CurrentIban;
+        await ingest.IngestAsync(userId, Consent, "Mock", "conn-told", "account",
+            [new JsonObject { ["id"] = "acc_told", ["external_id"] = iban, ["iban"] = iban, ["display_name"] = "Betaal", ["currency"] = "EUR", ["type"] = "current" }], CancellationToken.None);
+        var reference = factory.Read(db => db.ConnectorAccountRefs.Single(a => a.Id == "acc_told"));
+        async Task<string> SpaceAsync(string name)
+        {
+            var spaceId = $"space_{Guid.NewGuid():N}";
+            await client.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("dev1",
+                [new SyncOpDto(Guid.NewGuid().ToString("N"), spaceId, "space", spaceId, new Dictionary<string, JsonElement> { ["name"] = JsonSerializer.SerializeToElement(name) }, ServerHlc.Now(0))]));
+            Assert.True((await client.PostAsJsonAsync($"/spaces/{spaceId}/accounts", new AttachAccountRequest(reference.FeedSpaceId, reference.AccountEntityId, "2026-01-01"))).IsSuccessStatusCode);
+            return spaceId;
+        }
+        var household = await SpaceAsync("Household");
+        var deleted = await SpaceAsync("Old household");
+        await client.PostAsJsonAsync($"/sync/{deleted}/push", new PushRequest("dev1",
+            [new SyncOpDto(Guid.NewGuid().ToString("N"), deleted, "space", deleted, [], ServerHlc.Now(1), Deleted: true)]));
+
+        var service = factory.Services.GetRequiredService<ConnectorScheduleService>();
+        Assert.Equal(1, await service.RunOnceAsync(CancellationToken.None));
+
+        var told = Assert.Single(factory.Pushes.SentTo(endpoint));
+        using var payload = JsonDocument.Parse(told);
+        Assert.Equal("new-transactions", payload.RootElement.GetProperty("type").GetString());
+        Assert.Equal(household, payload.RootElement.GetProperty("spaceId").GetString());
+        Assert.Equal("Household", payload.RootElement.GetProperty("spaceName").GetString());
+        var waiting = factory.Read(db => db.EntityRows.Count(r => r.SpaceId == household && r.Entity == "txMeta"));
+        Assert.True(waiting > 0);
+        Assert.Equal(waiting, payload.RootElement.GetProperty("count").GetInt32());
+    }
 }

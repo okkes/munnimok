@@ -51,10 +51,13 @@ public class CatalogEndpointsTests : IClassFixture<AdminApiFactory>
     private async Task<HttpResponseMessage> PublishAsync(HttpClient admin, string keyword = "padel") =>
         await admin.PutAsJsonAsync("/admin/catalog", Payload(await CurrentVersionAsync(), keyword));
 
+    // its own host: the class's shared one has a document as soon as another test has published
     [Fact]
     public async Task NoDocumentYet_ReadIsNoContent()
     {
-        var response = await ClientFor(null).GetAsync("/catalog");
+        await using var untouched = new AdminApiFactory();
+        using var client = untouched.CreateClient();
+        var response = await client.GetAsync("/catalog");
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
     }
 
