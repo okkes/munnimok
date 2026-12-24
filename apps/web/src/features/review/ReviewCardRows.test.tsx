@@ -210,7 +210,8 @@ describe('the review card: prepared suggestions and every row standing', () => {
       await repo.upsert('account', DEMO_SPACE_ID, 'loan-cur', { type: 'loan', source: 'manual', currency, name: 'Car fund', balanceCents: -43792, openingCents: -43792 });
       // a second loan keeps the payment from being linked on its own as it lands
       await repo.upsert('account', DEMO_SPACE_ID, 'loan-other', { type: 'loan', source: 'manual', currency: 'EUR', name: 'Other loan', balanceCents: -274631, openingCents: -274631 });
-      await repo.upsert('transaction', DEMO_SPACE_ID, 'repay-cur', { ...flagged, date: '2026-01-01', amountCents: -60000, merchant: 'Transfer 17', catId: 'loanRepayment' });
+      // paid in the loan's own currency: a figure in another one says nothing about the loan without a rate
+      await repo.upsert('transaction', DEMO_SPACE_ID, 'repay-cur', { ...flagged, currency, date: '2026-01-01', amountCents: -60000, merchant: 'Transfer 17', catId: 'loanRepayment' });
     });
     await openReview('Transfer 17');
     fireEvent.click(screen.getByTestId('review-counter-row'));
