@@ -806,16 +806,14 @@ export function eventSetAside(
 export function eventTargetCents(
   event: PlannedEvent,
   ownTotalCents: number | null | undefined,
-  space: PeriodSpace,
-  period: Period,
+  frame: { space: PeriodSpace; period: Period; lens: SpaceLens },
   carriedCents: number,
   spentBeforeCents: number,
-  lens: SpaceLens,
   pace: PlanPace = 'spread',
 ): number | null {
-  const total = eventTotalIn(event, ownTotalCents, lens).cents;
+  const total = eventTotalIn(event, ownTotalCents, frame.lens).cents;
   if (total === null) return null;
-  const aside = eventSetAside(event, ownTotalCents, space, period, carriedCents, spentBeforeCents, lens);
+  const aside = eventSetAside(event, ownTotalCents, frame.space, frame.period, carriedCents, spentBeforeCents, frame.lens);
   return aside ? paceShareCents(aside, pace) : spreadTargetCents(Math.max(0, total - spentBeforeCents), carriedCents, 1);
 }
 
@@ -1037,7 +1035,7 @@ const MEASURE: Record<PlanSegmentKind, Measure> = {
     const total = eventTotalIn(event, subject.targetCents, ctx.lens);
     if (total.noRate) return { target: null, realized, dueThisPeriod, noRate: total.noRate };
     const spentBefore = ctx.eventSpentBefore(event.id);
-    const share = eventTargetCents(event, subject.targetCents, ctx.space, ctx.period, carried, spentBefore, ctx.lens, paceOf(subject));
+    const share = eventTargetCents(event, subject.targetCents, ctx, carried, spentBefore, paceOf(subject));
     return {
       setAside: eventSetAside(event, subject.targetCents, ctx.space, ctx.period, carried, spentBefore, ctx.lens),
       target: withCarried(share, carried),
@@ -1377,7 +1375,7 @@ export function recommendSubjects(input: RecommendInput): SubjectShape[] {
   }
   order = 0;
   for (const event of (input.events ?? []).filter((e) => e.deleted === 0 && e.archived !== 1 && !!e.budgetCents && !isEventPast(e, input.period))) {
-    planned += eventTargetCents(event, null, input.space, input.period, 0, 0, input.lens) ?? 0;
+    planned += eventTargetCents(event, null, input, 0, 0) ?? 0;
     out.push({ segment: 'events', order: order++, name: event.name, icon: event.icon, color: event.color, sourceId: event.id });
   }
   const committed =

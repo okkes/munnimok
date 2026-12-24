@@ -359,11 +359,11 @@ describe('targets', () => {
     it('an event whose estimate is in dollars is set aside in euro; without a rate there is no target, never the dollar figure', () => {
       const trip = { from: '2026-10-20', to: '2026-10-25', budgetCents: 500_00, budgetCurrency: 'USD' };
       expect(eventSetAside(trip, null, space, period, 0, 0, eur)).toMatchObject({ amountCents: 400_00, estimated: true });
-      expect(eventTargetCents(trip, null, space, period, 0, 100_00, eur)).toBe(300_00);
+      expect(eventTargetCents(trip, null, { space, period, lens: eur }, 0, 100_00)).toBe(300_00);
       expect(eventSetAside(trip, null, space, period, 0, 0, LENS)).toBeNull();
-      expect(eventTargetCents(trip, null, space, period, 0, 0, LENS)).toBeNull();
+      expect(eventTargetCents(trip, null, { space, period, lens: LENS }, 0, 0)).toBeNull();
       // the person's own total is the plan's money already: no rate is needed
-      expect(eventTargetCents(trip, 350_00, space, period, 0, 0, LENS)).toBe(350_00);
+      expect(eventTargetCents(trip, 350_00, { space, period, lens: LENS }, 0, 0)).toBe(350_00);
     });
 
     it('costs in the plan’s own currency are set aside as before, with nothing marked as worked out', () => {
@@ -644,12 +644,12 @@ describe('targets', () => {
   it('an event spreads its estimate — or the person’s own total — over the periods until it starts, what it cost and what was set aside taken off (#504)', () => {
     // a trip in January, estimated at €1,200: four periods from October → a quarter now
     const trip = { from: '2027-01-10', to: '2027-01-20', budgetCents: 1200_00 };
-    expect(eventTargetCents(trip, null, space, period, 0, 0, LENS)).toBe(300_00);
-    expect(eventTargetCents(trip, 800_00, space, period, 0, 0, LENS)).toBe(200_00);
-    expect(eventTargetCents(trip, null, space, period, 200_00, 200_00, LENS)).toBe(200_00);
-    expect(eventTargetCents({ from: '2026-09-25', to: '2026-10-05', budgetCents: 500_00 }, null, space, period, 0, 100_00, LENS)).toBe(400_00);
-    expect(eventTargetCents({ budgetCents: 500_00 }, null, space, period, 0, 0, LENS)).toBe(500_00);
-    expect(eventTargetCents({ from: '2027-01-10' }, undefined, space, period, 0, 0, LENS)).toBeNull();
+    expect(eventTargetCents(trip, null, { space, period, lens: LENS }, 0, 0)).toBe(300_00);
+    expect(eventTargetCents(trip, 800_00, { space, period, lens: LENS }, 0, 0)).toBe(200_00);
+    expect(eventTargetCents(trip, null, { space, period, lens: LENS }, 200_00, 200_00)).toBe(200_00);
+    expect(eventTargetCents({ from: '2026-09-25', to: '2026-10-05', budgetCents: 500_00 }, null, { space, period, lens: LENS }, 0, 100_00)).toBe(400_00);
+    expect(eventTargetCents({ budgetCents: 500_00 }, null, { space, period, lens: LENS }, 0, 0)).toBe(500_00);
+    expect(eventTargetCents({ from: '2027-01-10' }, undefined, { space, period, lens: LENS }, 0, 0)).toBeNull();
   });
 
   it('an event belongs to the periods it reaches, not after (the ticket’s example: Jun 15 – Jul 12 on periods starting the 21st)', () => {
