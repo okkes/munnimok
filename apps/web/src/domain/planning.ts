@@ -331,23 +331,34 @@ function addOwned(sums: LedgerSums, owner: SliceOwner, slice: TxSliceView): void
   }
 }
 
+interface LedgerMarks {
+  estimated: Set<string>;
+  leftOut: Set<string>;
+}
+
+/** one payment's owned slices into the sums, each in the plan's money; a slice without a rate leaves its payment out */
+function addPayment(sums: LedgerSums, marks: LedgerMarks, tx: TxView, owners: SliceOwners, lens: SpaceLens): void {
+  for (const raw of txSliceViews(tx)) {
+    const owner = sliceOwner(raw, owners, tx.id);
+    if (!owner) continue;
+    const seen = sliceInPlan(raw, tx, lens);
+    if (!seen) {
+      marks.leftOut.add(tx.id);
+      continue;
+    }
+    if (seen.estimated) marks.estimated.add(ownerKey(owner));
+    addOwned(sums, owner, seen.slice);
+  }
+}
+
 export function periodLedger(txs: readonly TxView[], period: Period, owners: SliceOwners, lens: SpaceLens): PeriodLedger {
   const sums: LedgerSums = { byCategory: new Map(), byRecurring: new Map(), byDebt: new Map(), eventNet: new Map(), byGoal: new Map() };
-  const estimated = new Set<string>();
-  const leftOut = new Set<string>();
+  const marks: LedgerMarks = { estimated: new Set(), leftOut: new Set() };
   for (const tx of txs) {
-    if (tx.deleted !== 0 || !inPeriod(tx.date, period)) continue;
-    for (const raw of txSliceViews(tx)) {
-      const owner = sliceOwner(raw, owners, tx.id);
-      const seen = owner ? sliceInPlan(raw, tx, lens) : null;
-      if (owner && !seen) leftOut.add(tx.id);
-      if (!owner || !seen) continue;
-      if (seen.estimated) estimated.add(ownerKey(owner));
-      addOwned(sums, owner, seen.slice);
-    }
+    if (tx.deleted === 0 && inPeriod(tx.date, period)) addPayment(sums, marks, tx, owners, lens);
   }
   const byEvent = new Map([...sums.eventNet].map(([id, net]): [string, number] => [id, Math.max(0, net)]));
-  return { byCategory: sums.byCategory, byRecurring: sums.byRecurring, byDebt: sums.byDebt, byEvent, byGoal: sums.byGoal, estimated, notCounted: leftOut.size };
+  return { byCategory: sums.byCategory, byRecurring: sums.byRecurring, byDebt: sums.byDebt, byEvent, byGoal: sums.byGoal, estimated: marks.estimated, notCounted: marks.leftOut.size };
 }
 
 /** a payment without a rate adds nothing to what an event cost before */

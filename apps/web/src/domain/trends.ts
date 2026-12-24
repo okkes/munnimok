@@ -355,17 +355,27 @@ function recurringDeltas(
   let notCounted = 0;
   for (const rec of recurrings) {
     if (rec.deleted !== 0 || rec.active !== 1) continue;
-    const dates = occurrencesBetween(rec, from, to);
-    const amount = dates.length > 0 ? inSpace(Math.abs(rec.amountCents), rec.currency, 'latest') : 0;
-    if (amount === null) notCounted += 1;
-    if (amount === null || dates.length === 0) continue;
-    const income = recurringIsIncome(rec);
-    for (const date of dates) {
-      deltas.set(date, (deltas.get(date) ?? 0) + (income ? amount : -amount));
-      if (income) incomeDays.add(date);
+    const walk = costWalk(rec, from, to, inSpace);
+    if (!walk) {
+      notCounted += 1;
+      continue;
+    }
+    for (const date of walk.dates) {
+      deltas.set(date, (deltas.get(date) ?? 0) + walk.cents);
+      if (walk.income) incomeDays.add(date);
     }
   }
   return { deltas, incomeDays, notCounted };
+}
+
+/** a cost's days in the window and its signed amount in the space's currency; null where it is due and has no rate */
+function costWalk(rec: RecurringRow, from: string, to: string, inSpace: InSpaceAt): { dates: string[]; cents: number; income: boolean } | null {
+  const dates = occurrencesBetween(rec, from, to);
+  if (dates.length === 0) return { dates, cents: 0, income: false };
+  const amount = inSpace(Math.abs(rec.amountCents), rec.currency, 'latest');
+  if (amount === null) return null;
+  const income = recurringIsIncome(rec);
+  return { dates, cents: income ? amount : -amount, income };
 }
 
 /** the recurring costs the expected path leaves out for want of a rate */
