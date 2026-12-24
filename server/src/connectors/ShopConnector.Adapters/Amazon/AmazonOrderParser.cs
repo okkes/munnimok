@@ -370,7 +370,7 @@ internal static partial class AmazonOrderParser
                 Name = Truncate(name, options),
                 Quantity = quantity,
                 UnitPrice = price,
-                Total = stated ?? Times(price, quantity),
+                Total = stated ?? LineTotal.Times(price, quantity),
                 TotalIsDerived = multiplied,
             });
         }
@@ -397,22 +397,6 @@ internal static partial class AmazonOrderParser
         }
 
         return (Quantity(row, options) ?? 1m, cell);
-    }
-
-    // null for a count so large the line cannot be a purchase: the line is kept without a total
-    private static Money? Times(Money? price, decimal quantity)
-    {
-        if (price is not { } each) return null;
-
-        try
-        {
-            return new Money(
-                checked((long)decimal.Round(each.Value * quantity, 0, MidpointRounding.AwayFromZero)), each.Currency);
-        }
-        catch (OverflowException)
-        {
-            return null;
-        }
     }
 
     // null, not one, when nothing is found; absence means one only because Amazon omits the badge on single items
