@@ -61,6 +61,12 @@ rule (contract.md names the three kinds of figure):
   another currency than the shop's counts as unreadable.
 - A line discount that is there and cannot be read leaves the line without a
   discount: a part-sum is never sent.
+- A charge or an order discount the shop states as a row of its own (Amazon's
+  postage, promotion and voucher rows) is a line of the fee or discount kind,
+  never a product priced at zero; one whose amount cannot be read stays as its
+  line with the price missing.
+- A line total multiplied from a price per piece that no amount can hold is
+  missing, never a wrapped or rounded figure.
 - Several rows of one document with no readable amount among them (a page of
   orders, the lines of one receipt) are the document's shape moving. The run
   ends as `provider_changed`, naming the field and the shape of the text,
