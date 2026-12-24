@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { useLang } from '@/i18n';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import type { PlanningModel, PlanningOps } from '@/application/planning';
-import { POOL_TYPES } from '@/domain/planning';
-import { knownCents } from '@/lib/money';
+import { POOL_TYPES, poolTotal } from '@/domain/planning';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
@@ -41,7 +41,8 @@ export function PoolSheet({
       return next;
     });
   const sameAsDefault = ticks.size === defaults.size && [...ticks].every((id) => defaults.has(id));
-  const total = candidates.filter((a) => ticks.has(a.id)).reduce((sum, a) => sum + knownCents(a.balanceCents), 0);
+  // each balance at the newest rate into the space's currency; one without a rate is left out and counted
+  const total = poolTotal(candidates, { planPoolAccountIds: [...ticks] }, model.lens);
   const save = async () => {
     await ops.setPoolAccounts(sameAsDefault ? null : [...ticks]);
     onOpenChange(false);
@@ -92,9 +93,10 @@ export function PoolSheet({
         <div className="flex items-baseline justify-between px-1 text-[13px]">
           <span className="text-ink-3">{sameAsDefault ? t('plan.poolAll') : t('plan.poolPicked', { n: ticks.size })}</span>
           <span className="m-num font-semibold text-ink" data-testid="plan-pool-total">
-            {balance(total, currency)}
+            {markEstimated(balance(total.cents, currency), total.estimated)}
           </span>
         </div>
+        <NotCountedNote count={total.notCounted} testId="plan-pool-not-counted" className="text-right" />
       </div>
     </Sheet>
   );

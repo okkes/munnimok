@@ -3714,6 +3714,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'plan.bar.above': 'Hedefin üstünde',
   'plan.subject.setAside': 'Ayrılan',
   'plan.subject.noRate': '{amount} için henüz {currency} cinsine döviz kuru yok; plan bunun için bir şey istemez ve onunla bir şey karşılaştırmaz.',
+  'plan.subject.noRateShort': '{amount} · henüz döviz kuru yok, hesaba katılmadı',
   'plan.subject.poolLeft': 'Havuzda kalan',
   'plan.pace.due': 'Tarih {date} · {amount}',
   'plan.pace.spreadLine': 'Dönem başına {now} · {n} dönem kaldı',

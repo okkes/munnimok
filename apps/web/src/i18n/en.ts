@@ -3712,6 +3712,7 @@ export const en = {
   'plan.bar.above': 'Above target',
   'plan.subject.setAside': 'Set aside',
   'plan.subject.noRate': '{amount} has no exchange rate into {currency} yet, so the plan asks for nothing and compares nothing with it.',
+  'plan.subject.noRateShort': '{amount} · no exchange rate yet, not counted',
   'plan.subject.poolLeft': 'Pool remaining',
   'plan.pace.due': 'Due {date} · {amount}',
   'plan.pace.spreadLine': '{now} per period · {n} periods left',

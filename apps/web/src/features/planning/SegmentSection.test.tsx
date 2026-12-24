@@ -35,6 +35,24 @@ const show = (subjectView: SubjectView) =>
 describe('a subject’s row in the plan (#557)', () => {
   afterEach(cleanup);
 
+  it('a target worked out from another currency reads ≈, and so does what it still needs', () => {
+    show(view({ fundedCents: 4_00, targetCents: 10_00, targetEstimated: true }));
+    expect(screen.getByTestId('plan-subject-funded-s1').textContent).toBe('€4.00 of ≈ €10.00');
+    expect(screen.getByTestId('plan-subject-status-s1').textContent).toMatch(/≈ €6\.00/);
+    expect(screen.queryByTestId('plan-subject-norate-s1')).toBeNull();
+  });
+
+  it('a cost without a rate is named in its own currency and has no target', () => {
+    const fmtIn = (cents: number, currency: string) => (currency === 'EUR' ? fmt(cents) : `${currency} ${(cents / 100).toFixed(2)}`);
+    render(
+      <LangProvider>
+        <SubjectRow view={view({ targetCents: null, status: 'neutral', noRate: { cents: 12_50, currency: 'USD' } })} fmt={fmtIn} currency="EUR" onClick={() => {}} />
+      </LangProvider>,
+    );
+    expect(screen.getByTestId('plan-subject-funded-s1').textContent).toBe('€0.00 of —');
+    expect(screen.getByTestId('plan-subject-norate-s1').textContent).toMatch(/USD 12\.50.*no exchange rate/);
+  });
+
   it('what rolled over shows as funding, with a word on where it came from', () => {
     show(view({ fundedCents: 700_00, targetCents: 720_00, carriedCents: 600_00 }));
     expect(screen.getByTestId('plan-subject-funded-s1').textContent).toBe('€700.00 of €720.00');

@@ -3714,6 +3714,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'plan.bar.above': 'Boven doel',
   'plan.subject.setAside': 'Opzij gezet',
   'plan.subject.noRate': '{amount} heeft nog geen wisselkoers naar {currency}, dus het plan vraagt er niets voor en vergelijkt er niets mee.',
+  'plan.subject.noRateShort': '{amount} · nog geen wisselkoers, telt niet mee',
   'plan.subject.poolLeft': 'Nog in de pot',
   'plan.pace.due': 'Op {date} · {amount}',
   'plan.pace.spreadLine': '{now} per periode · nog {n} periodes',

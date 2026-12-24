@@ -5,6 +5,7 @@ import type { PlanSegmentKind } from '@/db/types';
 import type { PlanningModel } from '@/application/planning';
 import type { SubjectView } from '@/domain/planning';
 import { shortfallCents, slackCents } from '@/domain/planning';
+import { markEstimated } from '@/features/currency/NotCountedNote';
 import { Collapse } from '@/ui/Collapse';
 import { Icon } from '@/ui/Icon';
 import { Pill } from '@/ui/primitives';
@@ -23,7 +24,7 @@ export const SETTLED_KEY: Partial<Record<PlanSegmentKind, TranslationKey>> = {
 
 export function statusLine(view: SubjectView, t: TFunc, fmt: MoneyFmt, currency: string): string {
   const key = STATUS_KEY[view.status];
-  if (view.status === 'underfunded') return t(key, { amount: fmt(shortfallCents(view), currency) });
+  if (view.status === 'underfunded') return t(key, { amount: markEstimated(fmt(shortfallCents(view), currency), view.targetEstimated === true) });
   if (view.status === 'overspent') return t(key, { amount: fmt(view.realizedCents - view.fundedCents, currency) });
   if (view.status === 'overTarget') return t(key, { amount: fmt(view.realizedCents - (view.targetCents ?? 0), currency) });
   return t(key);
@@ -83,7 +84,7 @@ export function SubjectRow({
         {/* the two halves wrap under each other where the row is too narrow for both */}
         <span className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 text-[11px] text-ink-4">
           <span className="m-num" data-testid={`plan-subject-funded-${subject.id}`}>
-            {t('plan.fundedOf', { funded: fmt(view.fundedCents, currency), target: view.targetCents === null ? '—' : fmt(view.targetCents, currency) })}
+            {t('plan.fundedOf', { funded: fmt(view.fundedCents, currency), target: view.targetCents === null ? '—' : markEstimated(fmt(view.targetCents, currency), view.targetEstimated === true) })}
           </span>
           <span className="m-num" data-testid={`plan-spentline-${subject.id}`}>
             {spentLine(view, t, fmt, currency)}
@@ -94,6 +95,11 @@ export function SubjectRow({
         {view.settledAhead && (
           <span className="mt-1 block text-[11px] text-ink-4" data-testid={`plan-subject-settled-${subject.id}`}>
             {t(SETTLED_KEY[subject.segment] ?? 'plan.settled.events')}
+          </span>
+        )}
+        {view.noRate && (
+          <span className="mt-1 block text-[11px] text-ink-4" data-testid={`plan-subject-norate-${subject.id}`}>
+            {t('plan.subject.noRateShort', { amount: fmt(view.noRate.cents, view.noRate.currency) })}
           </span>
         )}
         {view.orphaned && (
