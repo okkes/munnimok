@@ -205,7 +205,10 @@ public sealed record Merchant
 
 public sealed record ReceiptPayment
 {
-    /// <summary><c>card</c>, <c>cash</c>, <c>ideal</c>, <c>other</c>.</summary>
+    /// <summary>
+    /// <c>card</c>, <c>cash</c>, <c>ideal</c> or <c>other</c>; bol.com also writes <c>invoice</c> (pay later, settled days
+    /// after the order) and <c>giftcard</c>. Null where the shop names no method.
+    /// </summary>
     public string? Method { get; init; }
 
     // amount and date alone are ambiguous (identical purchases on one day); the payment tail disambiguates,
