@@ -864,7 +864,9 @@ describe('Events (demo identity)', () => {
     expect((await screen.findByTestId('tx-event-ev-lake-held')).textContent).toBe(line);
     expect((screen.getByTestId('tx-event-ev-lake') as HTMLButtonElement).disabled).toBe(true);
     const check = new MunniDB('munni_demo');
-    expect(await check.txMeta.get(txMetaId('family', 'tx-boat'))).toBeUndefined();
+    // the automatic fill may have put its own category on the row by now: the event and a split are what must not be there
+    const untouched = await check.txMeta.get(txMetaId('family', 'tx-boat'));
+    expect([untouched?.eventId, untouched?.splits]).toEqual([undefined, undefined]);
     // split the same way here, the 60 joins the event and the line goes
     await new Repo(new DexieBackend(check), new HlcClock('family-person'), { trackOutbox: false }).upsert('txMeta', 'family', txMetaId('family', 'tx-boat'), {
       txId: 'tx-boat', needsReview: 0, cats: null as never,
