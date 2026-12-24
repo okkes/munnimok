@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Net;
 using System.Net.Http.Json;
@@ -44,12 +45,11 @@ public sealed class DisconnectLogoutTests(ShopApiFactory factory)
             (await disconnect.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("logged_out").GetBoolean(),
             "a disconnect that queued a logout has to report that it did");
 
-        var logout = Assert.Single(LogoutJobs(connection.SessionId));
+        Assert.Single(LogoutJobs(connection.SessionId));
 
-        // the logout job carries the credential only when the caller hands the bundle back: it was null for every logout before
-        Assert.NotNull(logout.MaterialJson);
-
-        Assert.Equal($"rot-access-0-{connection.SessionId}", Db.MaterialOf(factory, logout)?.AccessToken);
+        // the job carries the credential only when the caller hands the bundle back: it was null for every logout before.
+        // Its row is cleared the moment the run ends, and the runner is free to get there first: the run's own word counts
+        Assert.Equal($"rot-access-0-{connection.SessionId}", await SignedOutWithAsync(connection.SessionId));
     }
 
     [Fact]
@@ -245,6 +245,21 @@ public sealed class DisconnectLogoutTests(ShopApiFactory factory)
         using var response = await http.GetAsync($"/v1/{provider}/login/{sessionId}");
         var body = await response.JsonAsync();
         return body.Text("state");
+    }
+
+    private static async Task<string?> SignedOutWithAsync(string sessionId)
+    {
+        var clock = Stopwatch.StartNew();
+
+        while (clock.Elapsed < Flows.SettleBudget)
+        {
+            if (RotatingStoreAdapter.TrySignedOut(sessionId, out var accessToken)) return accessToken;
+
+            await Task.Delay(50);
+        }
+
+        Assert.Fail($"the sign-out queued for session {sessionId} never ran");
+        throw new UnreachableException();
     }
 
     private List<JobRow> LogoutJobs(string sessionId) =>

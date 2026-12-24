@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Connector.Kit;
 using Connector.Kit.Adapters;
 using Connector.Kit.Errors;
@@ -24,6 +25,9 @@ internal sealed class RotatingStoreAdapter : IProviderAdapter
     private const string Currency = "EUR";
 
     private static readonly ProviderManifest Contract = Build();
+
+    // a sign-out's stored credential is cleared the moment its run ends: what the run was handed is all that is left to read
+    private static readonly ConcurrentDictionary<string, string?> SignedOut = new(StringComparer.Ordinal);
 
     public ProviderManifest Describe() => Contract;
 
@@ -91,6 +95,19 @@ internal sealed class RotatingStoreAdapter : IProviderAdapter
             Via = "test:rotating",
         });
     }
+
+    public Task LogoutAsync(IJobContext ctx, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        SignedOut[ctx.SessionId] = ctx.Material?.AccessToken;
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>False until the session's sign-out has run; then the access token that run was handed.</summary>
+    public static bool TrySignedOut(string sessionId, out string? accessToken) =>
+        SignedOut.TryGetValue(sessionId, out accessToken);
 
     private static bool InWindow(Receipt receipt, ResourceRequest request)
     {

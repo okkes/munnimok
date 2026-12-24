@@ -10,7 +10,7 @@ internal sealed record Connection(string Subject, string SessionId, string Bundl
 // api-spec §8 as steps: tests start from a real login, since a seeded session would skip the bundle and the subject binding
 internal static class Flows
 {
-    private static readonly TimeSpan SettleBudget = TimeSpan.FromSeconds(45);
+    public static readonly TimeSpan SettleBudget = TimeSpan.FromSeconds(45);
 
     public static string NewSubject(string label) => $"u_{label}_{Guid.NewGuid():N}";
 
