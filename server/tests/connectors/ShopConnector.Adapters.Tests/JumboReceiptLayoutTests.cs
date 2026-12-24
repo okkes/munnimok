@@ -175,6 +175,58 @@ public sealed class JumboReceiptLayoutTests
         Assert.Equal(contents.Total?.Value, contents.Items.Sum(i => i.Total?.Value));
     }
 
+    // made-up layouts: no recording shows an amount the reader cannot read
+    [Fact]
+    public void An_item_whose_printed_amount_cannot_be_read_is_kept_without_a_price()
+    {
+        var contents = Parser.Parse(
+            Build(
+                ["OMSCHRIJVING", "BEDRAG"],
+                ["TESTARTIKEL EEN", "1,234.56"],
+                ["TESTARTIKEL TWEE", "2,19"],
+                ["Totaal", "4,38"]),
+            Options,
+            "EUR");
+
+        Assert.Equal(["TESTARTIKEL EEN", "TESTARTIKEL TWEE"], contents.Items.Select(i => i.Name));
+        Assert.Null(contents.Items[0].Total);
+        Assert.Equal(219, contents.Items[1].Total?.Value);
+        Assert.Equal(438, contents.Total?.Value);
+    }
+
+    [Fact]
+    public void A_total_line_whose_amount_cannot_be_read_states_no_total_and_keeps_the_items()
+    {
+        var contents = Parser.Parse(
+            Build(
+                ["OMSCHRIJVING", "BEDRAG"],
+                ["TESTARTIKEL EEN", "2,19"],
+                ["Totaal", "1,234.56"]),
+            Options,
+            "EUR");
+
+        Assert.Null(contents.Total);
+        Assert.Equal(219, Assert.Single(contents.Items).Total?.Value);
+    }
+
+    [Fact]
+    public void A_quantity_line_whose_unit_price_cannot_be_read_keeps_the_count_and_the_line_total()
+    {
+        var contents = Parser.Parse(
+            Build(
+                ["OMSCHRIJVING", "BEDRAG"],
+                ["TESTARTIKEL EEN", "1,89"],
+                ["2 X 0,945"],
+                ["Totaal", "1,89"]),
+            Options,
+            "EUR");
+
+        var item = Assert.Single(contents.Items);
+        Assert.Equal(2m, item.Quantity);
+        Assert.Null(item.UnitPrice);
+        Assert.Equal(189, item.Total?.Value);
+    }
+
     private static string Build(params string[][] lines)
     {
         var textObjects = new System.Text.Json.Nodes.JsonArray();
