@@ -3,6 +3,7 @@ import { useData } from '@/app/data';
 import { readSessionIdentity, useSession } from '@/app/session';
 import type { StorageBackend } from '@/db/backend';
 import { useQuery } from '@/db/useQuery';
+import { namedCurrency } from '@/domain/currency';
 import type { RateBook } from '@/domain/fx';
 import { apiFetch } from '@/lib/api';
 import {
@@ -45,11 +46,11 @@ async function holdings(store: RatesStore, today: string): Promise<{ from: strin
   const codes = new Set<string>();
   let from = today;
   for (const row of [...txs, ...receipts]) {
-    codes.add((row.currency ?? '').trim().toUpperCase());
+    codes.add(namedCurrency(row.currency));
     if (row.date && row.date < from) from = row.date;
   }
   // a holding is valued in its own currency and its quote may name a third: both from today, their value has no older day
-  for (const row of [...accounts, ...spaces, ...held, ...quotes]) codes.add((row.currency ?? '').trim().toUpperCase());
+  for (const row of [...accounts, ...spaces, ...held, ...quotes]) codes.add(namedCurrency(row.currency));
   return { from, currencies: [...codes].filter((code) => CODE.test(code)).sort((a, b) => a.localeCompare(b)) };
 }
 

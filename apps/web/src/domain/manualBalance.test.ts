@@ -85,6 +85,11 @@ describe('an account without a currency', () => {
   it('adds every row, whatever currency it is in', () => {
     expect(manualBalanceCents(wallet, [row({ amountCents: -1_000, currency: 'EUR' }), row({ amountCents: -500, currency: 'JPY' })])).toBe(8_500);
   });
+
+  it('"XXX", a bank\'s code for no currency, is no currency either: the account adds every row and a row marked so joins any account', () => {
+    expect(manualBalanceCents({ ...wallet, currency: 'XXX' }, [row({ amountCents: -1_000, currency: 'EUR' }), row({ amountCents: -500, currency: 'USD' })])).toBe(8_500);
+    expect(manualBalanceCents({ ...wallet, currency: 'EUR' }, [row({ amountCents: -1_000, currency: 'XXX' }), row({ amountCents: -500, currency: 'USD' })])).toBe(9_000);
+  });
 });
 
 describe('openingToKeep', () => {

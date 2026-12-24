@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Munni.Api.Data;
 using Munni.Api.Sync;
+using Munni.Currency;
 
 namespace Munni.Api.Accounts;
 
@@ -107,8 +108,7 @@ public static class ManualOpeningFold
         !row.Replaced && (row.CountedIn || openingDate is null || (row.Date is not null && string.CompareOrdinal(row.Date, openingDate) >= 0));
 
     // as the web's inAccountCurrency: a row in another currency is no part of the balance, one that states none is
-    private static bool InAccountCurrency(string? account, string? row) =>
-        string.IsNullOrEmpty(account) || string.IsNullOrEmpty(row) || string.Equals(account, row, StringComparison.Ordinal);
+    private static bool InAccountCurrency(string? account, string? row) => CurrencyCodes.ReadAsOne(account, row);
 
     private static async Task<List<ManualAccount>> PendingAccountsAsync(AppDbContext db, CancellationToken ct)
     {

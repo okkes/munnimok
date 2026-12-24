@@ -17,6 +17,16 @@ export const ISO_MINOR_UNITS: Readonly<Record<string, number>> = Object.freeze({
 
 const codeOf = (currency: string | null | undefined): string => (currency ?? '').trim().toUpperCase();
 
+// ISO 4217's own code for "no currency": what a bank states for a wallet that has none of its own
+const NO_CURRENCY = 'XXX';
+
+/** the currency a row or an account names, in capitals; '' where it names none. What names none is read in the
+ *  currency it is asked in, as it stands: there is nothing to convert it from */
+export const namedCurrency = (currency: string | null | undefined): string => {
+  const code = codeOf(currency);
+  return code === NO_CURRENCY ? '' : code;
+};
+
 /** how many decimals the currency's minor unit has; two for any code ISO 4217 gives none (XXX) or that is unknown */
 export function minorUnits(currency: string | null | undefined): number {
   return ISO_MINOR_UNITS[codeOf(currency)] ?? 2;

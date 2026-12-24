@@ -4,7 +4,7 @@ import type { StorageBackend } from '@/db/backend';
 import { convert } from '@/domain/fx';
 import { MANUAL_RATES_META_KEY, RATES_META_KEY, emptyFxCache, fxCacheOf, unpublished } from '@/lib/rates';
 import type { FxCache } from '@/lib/rates';
-import { rateBookFor, refreshRates, typedRatePairs } from './fxBook';
+import { currenciesHeld, rateBookFor, refreshRates, typedRatePairs } from './fxBook';
 import { bookOf } from './storedRates';
 
 const api = vi.hoisted(() => ({ apiFetch: vi.fn() }));
@@ -159,6 +159,15 @@ describe('filling the rates a device holds', () => {
       '/rates/range?from=2026-11-10&to=2026-11-30&currencies=USD',
     ]);
     expect((await rateBookFor(store)).between('CHF', 'EUR', '2026-11-12')).toEqual({ rate: 1 / 0.93, on: '2026-11-10', source: 'ECB' });
+  });
+
+  it('a wallet whose bank names no currency ("XXX") is no currency to hold: no rate is asked for it and no pair offered', async () => {
+    signIn('user');
+    const store = fakeStore({ account: [{ currency: 'XXX' }, { currency: 'EUR' }], transaction: [{ date: '2026-12-01', currency: 'USD' }] });
+    api.apiFetch.mockResolvedValue(answer({ days: [{ date: '2026-12-22', rates: { USD: '1.05' } }] }));
+    await refreshRates(store);
+    expect(api.apiFetch.mock.calls.map((call) => call[0])).toEqual(['/rates/range?from=2026-12-01&to=2026-12-23&currencies=USD']);
+    expect(await currenciesHeld(store)).toEqual(['EUR', 'USD']);
   });
 
   it('a refused request changes nothing and is asked again next time', async () => {

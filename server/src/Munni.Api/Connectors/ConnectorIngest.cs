@@ -1161,9 +1161,15 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
     private static long FromHundredths(long hundredths, string currency) =>
         CurrencyMinorUnits.Of(currency) == 2 ? hundredths : CurrencyMinorUnits.ToMinor(hundredths / 100m, currency);
 
-    /// <summary>The figure in minor units when it is in the row's own currency; one in another currency has no place in it.</summary>
-    private static long? MoneyIn(JsonNode? node, string currency) =>
-        Money(node) is { } money && string.Equals(money.Currency, currency, StringComparison.OrdinalIgnoreCase) ? money.Value : null;
+    /// <summary>The figure in minor units when it is in the row's own currency; one in another currency has no place in it.
+    /// A row that names no currency (a wallet its bank states as "XXX") has no other one: it takes the figure as it stands,
+    /// in the two decimals such a row is kept in.</summary>
+    private static long? MoneyIn(JsonNode? node, string currency)
+    {
+        if (Money(node) is not { } money) return null;
+        if (CurrencyCodes.Named(currency).Length == 0) return CurrencyMinorUnits.ToMinor(CurrencyMinorUnits.ToMajor(money.Value, money.Currency), currency);
+        return string.Equals(money.Currency, currency, StringComparison.OrdinalIgnoreCase) ? money.Value : null;
+    }
 
     // the loan terms read a figure as a plain number, so each reaches them in minor units of the account's own currency
     private static JsonObject LoanIn(JsonObject loan, string currency)

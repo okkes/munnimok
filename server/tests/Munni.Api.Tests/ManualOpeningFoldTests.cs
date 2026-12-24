@@ -115,6 +115,25 @@ public class ManualOpeningFoldTests
     }
 
     [Fact]
+    public async Task An_account_under_a_banks_code_for_no_currency_counts_every_row_as_one_that_names_none_does()
+    {
+        using var db = Db();
+        var ct = CancellationToken.None;
+        var space = await SeededAsync(db);
+        await new SyncWriter(db).ApplyAsync(space, null,
+        [
+            Op("account", Loan, new() { ["currency"] = J("XXX") }, Stamp),
+            Row("r9", "2026-07-03", 4_000, extra: new() { ["currency"] = J("USD") }),
+        ]);
+        await db.SaveChangesAsync(ct);
+
+        Assert.Equal(1, await ManualOpeningFold.RunOnceAsync(db, NullLogger.Instance, ct));
+
+        // the euro rows and the dollar row all count: the 49,000 of the fixture and the 4,000 of r9
+        Assert.Equal(-1_053_000, AccountData(db, Loan).GetProperty("openingCents").GetInt64());
+    }
+
+    [Fact]
     public void The_stamp_stands_behind_a_derived_one_too_and_stays_inside_the_room_for_a_stamp()
     {
         var clock = "0mxa00000-0000-" + new string('d', 36);

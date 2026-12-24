@@ -1,4 +1,4 @@
-import { convertMinor } from './currency';
+import { convertMinor, namedCurrency } from './currency';
 
 // The one way an amount reaches another currency. A figure never comes without a rate: no rate is `noRate`, and a
 // sum lists such amounts as missing instead of adding them as they stand.
@@ -23,12 +23,12 @@ export type Converted =
   | { kind: 'estimated'; cents: number; rate: number; on: string; source: RateSource }
   | { kind: 'noRate' };
 
-const codeOf = (currency: string): string => currency.trim().toUpperCase();
-
 /** `actual` is a stated counterpart in `to` (a link's other side, a transfer's other leg): it wins over any rate */
 export function convert(money: Money, to: string, on: string, book: RateBook, actual?: Money): Converted {
-  if (codeOf(money.currency) === codeOf(to)) return { kind: 'same', cents: money.cents };
-  if (actual && codeOf(actual.currency) === codeOf(to) && Number.isFinite(actual.cents)) return { kind: 'confirmed', cents: actual.cents };
+  const [from, target] = [namedCurrency(money.currency), namedCurrency(to)];
+  // an amount that names no currency was never in another one: it is read as it stands, not left out for want of a rate
+  if (!from || !target || from === target) return { kind: 'same', cents: money.cents };
+  if (actual && namedCurrency(actual.currency) === target && Number.isFinite(actual.cents)) return { kind: 'confirmed', cents: actual.cents };
   if (!Number.isFinite(money.cents)) return { kind: 'noRate' };
   const found = book.between(money.currency, to, on);
   if (!found || !Number.isFinite(found.rate) || found.rate <= 0) return { kind: 'noRate' };

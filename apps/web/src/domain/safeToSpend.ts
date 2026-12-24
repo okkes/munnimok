@@ -1,5 +1,6 @@
 import type { AccountRow, AccountType, RecurringRow, SpaceRow, SpendSetAside, TxView } from '@/db/types';
 import { knownCents } from '@/lib/money';
+import { namedCurrency } from './currency';
 import { debtPaymentCadence, isDebtTracked } from './debts';
 import { periodAt, periodLengthDays } from './planning';
 import type { Period } from './periods';
@@ -194,7 +195,7 @@ function amountInLens(cents: number | undefined, currency: string, lens: SpaceLe
 
 /** an account's balance and payment in the lens currency at the newest rate; null without a rate */
 function accountInLens(account: AccountRow, lens: SpaceLens): AccountRow | null {
-  if (!account.currency || account.currency === lens.currency) return account;
+  if (!namedCurrency(account.currency) || account.currency === lens.currency) return account;
   const balance = amountInLens(account.balanceCents, account.currency, lens);
   const payment = amountInLens(account.paymentCents, account.currency, lens);
   if (balance === null || payment === null) return null;
@@ -254,7 +255,7 @@ export function safeToSpend(input: {
   // a cost without a rate is named only when it would have come off
   const unpricedDues = spendDues({ ...input, recurrings: costs.unpriced, accounts: counted, spendIds, period });
   missing.push(...unpricedDues.filter((due) => due.kind === 'recurring').map((due) => due.id));
-  const foreign = new Set([...counted.filter((a) => a.currency && a.currency !== input.lens.currency).map((a) => a.id), ...costs.converted]);
+  const foreign = new Set([...counted.filter((a) => namedCurrency(a.currency) && a.currency !== input.lens.currency).map((a) => a.id), ...costs.converted]);
   const estimated = accounts.some((a) => foreign.has(a.id)) || dues.some((due) => foreign.has(due.id));
   const dueCents = dues.reduce((sum, due) => sum + due.cents, 0);
   const chosen = new Set(input.space.spendSetAsides ?? []);

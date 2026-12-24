@@ -167,6 +167,12 @@ describe('a loan paid from an account in another currency', () => {
   it('a row on the loan in another currency than the loan\'s is no part of it, as its balance reads it', () => {
     expect(loanStepOf({ ...usd, accountId: 'loan1', linkedAccountId: undefined, amountCents: 10_000 }, loan, book)).toBeNull();
   });
+
+  it('a loan whose bank names no currency ("XXX") takes a payment as it stands, with or without rates', () => {
+    const unnamed = { ...loan, currency: 'XXX' };
+    expect(loanStepOf(usd, unnamed, NO_RATES)).toEqual({ id: 'usd', date: '2026-11-24', deltaCents: 10_000 });
+    expect(loanStepOf(usd, unnamed, book)?.deltaCents).toBe(10_000);
+  });
 });
 
 describe('#693: a loan created owing nothing, borrowed on its first day and repaid later', () => {

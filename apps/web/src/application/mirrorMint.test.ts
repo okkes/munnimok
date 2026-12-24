@@ -7,7 +7,7 @@ import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
 import { visibleAccounts, writeTxTransform } from '@/db/joined';
 import { mirrorTxId, partMirrorSourceId } from '@/domain/feedIds';
-import { NO_RATES, mintMirrorForExistingLink, planMirrorChange, setTypedLeg } from './mirrorMint';
+import { NO_RATES, legFigure, legInOtherCurrency, mintMirrorForExistingLink, planMirrorChange, setTypedLeg } from './mirrorMint';
 import { shownBalance } from '@/test/balances';
 import type { RateBook } from '@/domain/fx';
 import { RATES_META_KEY } from '@/lib/rates';
@@ -483,6 +483,14 @@ describe('a leg on an account kept in another currency than its payment', () => 
     expect(minted).not.toHaveProperty('fx');
     expect(asked).not.toHaveBeenCalled();
     expect(await shownBalance(db, 'loan')).toBe(-40_000);
+  });
+
+  it('an account whose bank names no currency ("XXX") takes the payment as its own: no rate asked, no mark', () => {
+    const asked = vi.fn(() => null);
+    expect(legInOtherCurrency({ currency: 'XXX' }, 'EUR')).toBe(false);
+    expect(legInOtherCurrency({ currency: 'EUR' }, 'xxx')).toBe(false);
+    expect(legFigure({ amountCents: -10_000, currency: 'EUR', date: '2026-08-01', rates: { between: asked } }, { currency: 'XXX' })).toEqual({ amountCents: 10_000, fx: null });
+    expect(asked).not.toHaveBeenCalled();
   });
 
   it('yen onto a euro loan and euro onto a dinar loan are converted in each currency\'s own minor units', async () => {

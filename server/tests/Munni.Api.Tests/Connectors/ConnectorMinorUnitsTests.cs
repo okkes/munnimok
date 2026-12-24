@@ -127,6 +127,37 @@ public class ConnectorMinorUnitsTests(ConnectorApiFactory factory) : IClassFixtu
         Assert.Equal(50_000L, row["balanceCents"]!.GetValue<long>());
     }
 
+    // a bank states "XXX", the code for no currency, for a wallet that has none of its own: no stated balance is in
+    // "another" currency than that, so the wallet keeps following the bank
+    [Fact]
+    public async Task An_account_whose_bank_names_no_currency_takes_each_stated_balance_as_it_stands()
+    {
+        var (userId, sub) = await UserAsync("minor-no-currency");
+        const string externalId = "7300NONE";
+        var clock = new ConnectorUnitTests.TestClock(new DateTimeOffset(2026, 3, 2, 9, 0, 0, TimeSpan.Zero));
+        async Task IngestAt(JsonObject account)
+        {
+            using var scope = factory.Services.CreateScope();
+            var ingest = new ConnectorIngest(scope.ServiceProvider.GetRequiredService<AppDbContext>(), clock, NullLogger<ConnectorIngest>.Instance);
+            await ingest.IngestAsync(userId, Provider, "ING", $"conn-{userId:N}", "account", [Node(account.ToJsonString())], CancellationToken.None);
+        }
+        JsonObject Wallet() => Row(ImportIds.PersonalFeedSpaceId($"CONN:{Provider}:{externalId}", sub), "account");
+
+        await IngestAt(Account(externalId, "XXX", Money(50_000, "EUR", 2)));
+        Assert.Equal("XXX", Wallet()["currency"]!.GetValue<string>());
+        Assert.Equal(50_000L, Wallet()["balanceCents"]!.GetValue<long>());
+
+        clock.Advance(TimeSpan.FromHours(1));
+        await IngestAt(Account(externalId, "XXX", Money(70_000, "EUR", 2)));
+        Assert.Equal(70_000L, Wallet()["balanceCents"]!.GetValue<long>());
+
+        // a figure in a currency of other decimals still lands in the two such an account is kept in: 1,234 yen
+        clock.Advance(TimeSpan.FromHours(1));
+        await IngestAt(Account(externalId, "XXX", Money(1_234, "JPY", 0)));
+        Assert.Equal(123_400L, Wallet()["balanceCents"]!.GetValue<long>());
+        AssertMarker(Wallet(), null);
+    }
+
     [Theory]
     [InlineData("JPY", 0)]
     [InlineData("EUR", null)]

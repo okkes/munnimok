@@ -229,6 +229,13 @@ describe('safe to spend — accounts in another currency', () => {
     expect(result.missing).toEqual(['chf']);
   });
 
+  it('a wallet whose bank names no currency ("XXX") counts as it stands: no estimate and nothing missing', () => {
+    const result = run({ lens, accounts: [main, account('wallet', 'checking', 2_500, { currency: 'XXX' })] })!;
+    expect(result.balanceCents).toBe(150_000 + 2_500);
+    expect(result.estimated).toBe(false);
+    expect(result.missing).toEqual([]);
+  });
+
   it('yen and dinar balances convert from their own minor units', () => {
     const yen = account('jpy', 'checking', 20_000, { currency: 'JPY' });
     const dinar = account('kwd', 'cash', 5_000, { currency: 'KWD' });

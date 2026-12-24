@@ -2,7 +2,7 @@ import { autoSubFor, stampMovementSub } from '@/domain/categories';
 import { mirrorTxId } from '@/domain/feedIds';
 import { accountStamp, movementCatFor } from '@/domain/txType';
 import { suggestCounter } from '@/domain/counterAmount';
-import { convertMinor } from '@/domain/currency';
+import { convertMinor, namedCurrency } from '@/domain/currency';
 import type { RateBook } from '@/domain/fx';
 import { localIsoDay } from '@/domain/periods';
 import { asSpaceAccount } from '@/db/joined';
@@ -38,11 +38,9 @@ export const NO_RATES: RateBook = { between: () => null };
 /** the rates this device keeps, nothing asked of the server: what a write planned off the database reads */
 export const legRates = (store: Pick<StorageBackend, 'metaGet' | 'metaPut'>): Promise<RateBook> => storedRateBook(store, localIsoDay());
 
-const codeOf = (currency: string | null | undefined): string => (currency ?? '').trim().toUpperCase();
-
 /** an account that names no currency takes every row as its own, as its balance does */
 export const legInOtherCurrency = (account: { currency?: string | null }, paymentCurrency: string): boolean =>
-  !!codeOf(account.currency) && !!codeOf(paymentCurrency) && codeOf(account.currency) !== codeOf(paymentCurrency);
+  !!namedCurrency(account.currency) && !!namedCurrency(paymentCurrency) && namedCurrency(account.currency) !== namedCurrency(paymentCurrency);
 
 /** the leg's amount, and the mark when a rate worked it out */
 export interface LegFigure {
@@ -60,7 +58,7 @@ export function legFigure(
   if (!legInOtherCurrency(account, source.currency)) return { amountCents: mirrorAmount, fx: null };
   const sign = mirrorAmount < 0 ? -1 : 1;
   if (source.counterCents !== undefined) return { amountCents: sign * Math.abs(source.counterCents), fx: null };
-  const suggested = suggestCounter({ cents: Math.abs(mirrorAmount), currency: source.currency }, codeOf(account.currency), source.date, source.rates);
+  const suggested = suggestCounter({ cents: Math.abs(mirrorAmount), currency: source.currency }, namedCurrency(account.currency), source.date, source.rates);
   if (!suggested) return null;
   return { amountCents: sign * suggested.cents, fx: { derived: 'amountCents', rate: suggested.rate, on: suggested.on, source: suggested.source } };
 }
@@ -73,7 +71,7 @@ function resizedFigure(source: MirrorSource, account: AccountRow, mirror: Transa
   if (!legInOtherCurrency(account, source.currency)) return own;
   const sign = source.amountCents > 0 ? -1 : 1;
   if (source.counterCents !== undefined) return { amountCents: sign * Math.abs(source.counterCents), fx: null, currency: account.currency };
-  if (codeOf(mirror.currency) !== codeOf(account.currency)) return own;
+  if (namedCurrency(mirror.currency) !== namedCurrency(account.currency)) return own;
   if (!mirror.fx) return { amountCents: sign * Math.abs(mirror.amountCents), fx: null, currency: mirror.currency };
   const fresh = legFigure(source, account);
   if (fresh) return { ...fresh, currency: mirror.currency };

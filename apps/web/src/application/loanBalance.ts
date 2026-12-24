@@ -2,6 +2,7 @@ import { isLiability } from '@/features/accounts/accountTypes';
 import { loanOverpaidCents, loanRemainingCents, loanStandingCents, overpayingSteps } from '@/domain/debts';
 import type { LoanStep } from '@/domain/debts';
 import { remainingCents } from '@/domain/reimbursement';
+import { namedCurrency } from '@/domain/currency';
 import { isMintedLeg, mirrorTxId } from '@/domain/feedIds';
 import { convert } from '@/domain/fx';
 import type { RateBook } from '@/domain/fx';
@@ -20,17 +21,15 @@ interface LinkableTx {
   loanCounted?: 1;
 }
 
-const codeOf = (currency: string | null | undefined): string => (currency ?? '').trim().toUpperCase();
-
 /** a row in the loan's currency, or one of the two naming none, as a hand-kept balance reads it */
 const inLoanCurrency = (loan: { currency?: string | null }, tx: { currency?: string | null }): boolean =>
-  !codeOf(loan.currency) || !codeOf(tx.currency) || codeOf(loan.currency) === codeOf(tx.currency);
+  !namedCurrency(loan.currency) || !namedCurrency(tx.currency) || namedCurrency(loan.currency) === namedCurrency(tx.currency);
 
 /** the loan-side effect of this row, in the loan's currency: an outflow (−) pays the loan down (+). A payment in
  *  another currency is converted at its own date; null without a rate, so nothing is guessed */
 function loanDelta(tx: LinkableTx, loan: { currency?: string | null }, rates: RateBook): number | null {
   if (inLoanCurrency(loan, tx)) return -tx.amountCents;
-  const out = convert({ cents: Math.abs(tx.amountCents), currency: tx.currency }, codeOf(loan.currency), tx.date, rates);
+  const out = convert({ cents: Math.abs(tx.amountCents), currency: tx.currency }, namedCurrency(loan.currency), tx.date, rates);
   if (out.kind === 'noRate') return null;
   return tx.amountCents < 0 ? out.cents : -out.cents;
 }

@@ -1,5 +1,5 @@
 import type { Lang } from '@/i18n';
-import { fromMinor, majorValue, minorUnits, mulDecimal, toMinor } from '@/domain/currency';
+import { fromMinor, majorValue, minorUnits, mulDecimal, namedCurrency, toMinor } from '@/domain/currency';
 
 const LOCALE: Record<Lang, string> = { en: 'en-IE', nl: 'nl-NL', tr: 'tr-TR' };
 
@@ -176,7 +176,6 @@ export function evalAmountCents(input: string, currency: string): number | null 
   }
 }
 
-/** #254: 'XXX' is ISO-4217's "no currency": wallets (PayPal) without one render the bare amount, not "XXX 12.34" */
 /** what stands where an amount is not known */
 export const NO_AMOUNT = '—';
 
@@ -186,7 +185,8 @@ export const knownCents = (cents: number | undefined): number => (typeof cents =
 export function fmtCents(cents: number, currency: string, lang: Lang, opts?: { sign?: boolean }): string {
   // an account whose bank states no balance carries none: a dash, never "NaN"
   if (!Number.isFinite(cents)) return NO_AMOUNT;
-  const noCurrency = !currency || currency === 'XXX';
+  // a wallet whose bank names no currency shows the bare amount, not "XXX 12.34"
+  const noCurrency = !namedCurrency(currency);
   // the ISO digits stated outright: Intl's own come from CLDR, which gives HUF and IQD none
   const digits = minorUnits(currency);
   const formatted = new Intl.NumberFormat(

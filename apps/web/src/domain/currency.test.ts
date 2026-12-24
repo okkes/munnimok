@@ -14,6 +14,7 @@ import {
   minorOfMajor,
   minorUnits,
   mulDecimal,
+  namedCurrency,
   roundToMajor,
   toMinor,
 } from './currency';
@@ -34,6 +35,14 @@ describe('minorUnits (ISO 4217)', () => {
     expect(minorUnits(undefined)).toBe(2);
     expect(minorUnits(null)).toBe(2);
     expect(minorUnits('ABC')).toBe(2);
+  });
+});
+
+describe('namedCurrency', () => {
+  it('gives the code in capitals, and nothing where none is named: "XXX" is the ISO code for no currency', () => {
+    expect(namedCurrency(' eur ')).toBe('EUR');
+    expect(namedCurrency('USD')).toBe('USD');
+    expect(['XXX', 'xxx', '', '  ', null, undefined].map(namedCurrency)).toEqual(['', '', '', '', '', '']);
   });
 });
 

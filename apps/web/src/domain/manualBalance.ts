@@ -1,4 +1,5 @@
 import type { TransactionRow } from '@/db/types';
+import { namedCurrency } from '@/domain/currency';
 import { importOpId } from '@/domain/feedIds';
 import { knownCents } from '@/lib/money';
 import { FLOOR_STAMP, STAMP_ROOM, behindStamp } from '@/sync/hlc';
@@ -18,9 +19,9 @@ export interface ManualOpening {
 export type BalanceRow = Pick<TransactionRow, 'id' | 'accountId' | 'date' | 'amountCents' | 'deleted'> &
   Partial<Pick<TransactionRow, 'replacedBy' | 'linkedAccountId' | 'transferPeerId' | 'splits' | 'adjustment' | 'loanCounted' | 'currency'>>;
 
-/** a row in the account's currency, or one that states none: amounts of two currencies are never added as one */
+/** a row in the account's currency, or one of the two naming none: amounts of two currencies are never added as one */
 export const inAccountCurrency = (account: { currency?: string | null }, row: { currency?: string | null }): boolean =>
-  !account.currency || !row.currency || row.currency === account.currency;
+  !namedCurrency(account.currency) || !namedCurrency(row.currency) || namedCurrency(row.currency) === namedCurrency(account.currency);
 
 // a row on the opening day counts: a correction typed on the day the account was made is dated that day too. A row
 // counted in by hand (a loan payment from before the known balance) counts whatever its date.

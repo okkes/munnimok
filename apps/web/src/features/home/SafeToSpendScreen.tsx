@@ -6,6 +6,7 @@ import { useSafeToSpendOps } from '@/application/safeToSpend';
 import { useCanEdit } from '@/app/useCanEdit';
 import type { SpaceAccount } from '@/db/joined';
 import type { SpaceRow, SpendSetAside } from '@/db/types';
+import { namedCurrency } from '@/domain/currency';
 import { isDefaultSpendPick, isSpendAccount, isSpendCandidate } from '@/domain/safeToSpend';
 import type { SafeToSpend, SpendDue } from '@/domain/safeToSpend';
 import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
@@ -156,7 +157,7 @@ function Breakdown({
             title={account.name}
             trailing={
               <span className="m-num text-[13px] text-ink-2">
-                {markEstimated(fmtSensitive(account.balanceCents, currency), account.currency !== currency)}
+                {markEstimated(fmtSensitive(account.balanceCents, currency), !!namedCurrency(account.currency) && account.currency !== currency)}
               </span>
             }
           />

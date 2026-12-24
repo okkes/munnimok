@@ -59,6 +59,13 @@ describe('convert', () => {
     expect(convert({ cents: 1234, currency: 'EUR' }, 'EUR', '2026-12-01', EMPTY)).toEqual({ kind: 'same', cents: 1234 });
   });
 
+  it('an amount that names no currency is taken as it stands: there is nothing to convert it from', () => {
+    // a wallet's bank states "XXX", the ISO code for no currency
+    expect(convert({ cents: 1250, currency: 'XXX' }, 'EUR', 'latest', EMPTY)).toEqual({ kind: 'same', cents: 1250 });
+    expect(convert({ cents: 1250, currency: '' }, 'EUR', '2026-12-01', book)).toEqual({ kind: 'same', cents: 1250 });
+    expect(convert({ cents: 1250, currency: 'EUR' }, 'xxx', '2026-12-01', book)).toEqual({ kind: 'same', cents: 1250 });
+  });
+
   it('an estimate carries its rate, its day and where the rate came from', () => {
     expect(convert({ cents: 1000, currency: 'EUR' }, 'USD', '2026-12-03', ecbBook({ USD: '1.25' }, '2026-12-02'))).toEqual({
       kind: 'estimated',
@@ -113,6 +120,18 @@ describe('sumIn', () => {
       book,
     );
     expect(out).toEqual({ cents: 1000, estimated: false, missing: [{ cents: 500, currency: 'GBP' }] });
+  });
+
+  it('counts the balance of a wallet whose bank names no currency, as it stands and not as an estimate', () => {
+    const out = sumIn(
+      [
+        { money: { cents: 5000, currency: 'EUR' }, on: 'latest' },
+        { money: { cents: 1250, currency: 'XXX' }, on: 'latest' },
+      ],
+      'EUR',
+      EMPTY,
+    );
+    expect(out).toEqual({ cents: 6250, estimated: false, missing: [] });
   });
 
   it('a stated counterpart adds as confirmed; nothing at all and empty amounts add nothing', () => {

@@ -1,4 +1,4 @@
-import { decimalText } from '@/domain/currency';
+import { decimalText, namedCurrency } from '@/domain/currency';
 import { parseDecimal } from '@/lib/money';
 
 // conversion is a rendering aid, never applied in storage; the device keeps the ECB fixings of every currency it holds,
@@ -53,8 +53,8 @@ interface MetaStore {
 
 export const emptyFxCache = (): FxCache => ({ v: 2, fixings: {}, asked: {} });
 
-/** a currency the cache keeps a fixing for: EUR is the base and never stored */
-export const isRateCurrency = (code: string): boolean => code !== 'EUR' && CURRENCY_CODE.test(code);
+/** a currency the cache keeps a fixing for: EUR is the base and never stored, and "no currency" (XXX) has no rate to keep */
+export const isRateCurrency = (code: string): boolean => code !== 'EUR' && CURRENCY_CODE.test(code) && namedCurrency(code) !== '';
 
 function rateText(value: unknown): string | null {
   if (typeof value === 'string') {

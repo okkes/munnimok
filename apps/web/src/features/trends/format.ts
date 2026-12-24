@@ -1,6 +1,6 @@
 import { LOCALES } from '@/i18n';
 import type { Lang } from '@/i18n';
-import { majorValue } from '@/domain/currency';
+import { majorValue, namedCurrency } from '@/domain/currency';
 import { localDate } from '@/domain/periods';
 import type { Period } from '@/domain/periods';
 
@@ -12,7 +12,7 @@ const MONEY_LOCALE: Record<Lang, string> = { en: 'en-IE', nl: 'nl-NL', tr: 'tr-T
 export function compactMoney(cents: number, currency: string, lang: Lang): string {
   const major = majorValue(cents, currency);
   const abs = Math.abs(major);
-  const noCurrency = !currency || currency === 'XXX'; // #254: a wallet without a bound currency
+  const noCurrency = !namedCurrency(currency);
   return new Intl.NumberFormat(MONEY_LOCALE[lang], {
     ...(noCurrency ? {} : { style: 'currency', currency, currencyDisplay: 'narrowSymbol' }),
     notation: 'compact',
