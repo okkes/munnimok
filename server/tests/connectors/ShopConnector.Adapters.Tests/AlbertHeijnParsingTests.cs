@@ -43,7 +43,7 @@ public sealed class AlbertHeijnParsingTests
     public void A_list_total_written_as_text_is_read_with_a_decimal_point()
     {
         using var document = System.Text.Json.JsonDocument.Parse(
-            Adapters.Fixtures.FixtureCatalog.Read(ListFixture).Replace("6.36", "\"1.250\"", StringComparison.Ordinal));
+            FixtureCatalog.Read(ListFixture).Replace("6.36", "\"1.250\"", StringComparison.Ordinal));
 
         Assert.Equal(125, AlbertHeijnReceiptParser.ParseList(document.RootElement, Options)[0].Total?.Value);
         Assert.Equal(

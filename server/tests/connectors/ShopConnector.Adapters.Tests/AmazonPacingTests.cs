@@ -2,7 +2,6 @@ using Connector.Kit.Errors;
 using Connector.Kit.Manifests;
 using Connector.Kit.Security;
 using ShopConnector.Adapters.Amazon;
-using ShopConnector.Adapters.Fixtures;
 using ShopConnector.Adapters.Tests.Support;
 using Xunit;
 

@@ -76,7 +76,7 @@ internal static class Stub
         new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
 
     public static HttpResponseMessage Fixture(string name, HttpStatusCode status = HttpStatusCode.OK) =>
-        Json(Adapters.Fixtures.FixtureCatalog.Read(name), status);
+        Json(FixtureCatalog.Read(name), status);
 
     public static HttpResponseMessage Status(HttpStatusCode status) =>
         new(status) { Content = new StringContent(string.Empty, Encoding.UTF8, "application/json") };
@@ -104,7 +104,7 @@ internal static class Stub
 
     public static byte[] FixtureBytes(string name)
     {
-        using var stream = Adapters.Fixtures.FixtureCatalog.Open(name);
+        using var stream = FixtureCatalog.Open(name);
         using var buffer = new MemoryStream();
         stream.CopyTo(buffer);
         return buffer.ToArray();

@@ -75,7 +75,7 @@ public sealed class LidlPlusAdapterTests
     public async Task A_detail_total_that_cannot_be_read_leaves_the_list_total_standing()
     {
         var handler = new StubHttpHandler((request, attempt) => request.Path.StartsWith("/api/v3/", StringComparison.Ordinal)
-            ? Stub.Json(Adapters.Fixtures.FixtureCatalog.Read("lidl/ticket-detail.json")
+            ? Stub.Json(FixtureCatalog.Read("lidl/ticket-detail.json")
                 .Replace("\"totalAmount\": 3.76", "\"totalAmount\": \"3.76\"", StringComparison.Ordinal))
             : Route(request, attempt));
         using var ctx = Context(handler);
@@ -103,12 +103,12 @@ public sealed class LidlPlusAdapterTests
         {
             if (request.Path.StartsWith("/api/v3/", StringComparison.Ordinal))
             {
-                return Stub.Json(Adapters.Fixtures.FixtureCatalog.Read("lidl/ticket-detail.json")
+                return Stub.Json(FixtureCatalog.Read("lidl/ticket-detail.json")
                     .Replace("\"totalAmount\": 3.76", "\"totalAmount\": \"3.7.6\"", StringComparison.Ordinal));
             }
 
             return request.Query.Contains("pageNumber=1", StringComparison.Ordinal)
-                ? Stub.Json(Adapters.Fixtures.FixtureCatalog.Read("lidl/tickets-page-1.json")
+                ? Stub.Json(FixtureCatalog.Read("lidl/tickets-page-1.json")
                     .Replace("\"14,27\"", "\"14,2,7\"", StringComparison.Ordinal))
                 : Route(request, attempt);
         });

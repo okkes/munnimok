@@ -3,7 +3,6 @@ using Connector.Kit.Adapters;
 using Connector.Kit.Challenges;
 using Connector.Kit.Errors;
 using ShopConnector.Adapters.Amazon;
-using ShopConnector.Adapters.Fixtures;
 using ShopConnector.Adapters.Support;
 
 namespace ShopConnector.Adapters.Tests;

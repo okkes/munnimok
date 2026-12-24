@@ -264,8 +264,11 @@ accepted answers, so a test suite can run the same adapters in milliseconds.
 
 ## Fixtures
 
-`FixtureCatalog` exposes every recorded payload, embedded in the assembly and
-also copied to the build output. Addressed as `"{provider}/{name}.json"`:
+The real shops' recorded payloads are test data: they live in
+`server/tests/connectors/ShopConnector.Adapters.Tests/Fixtures/{provider}/`, embedded in the test
+assembly. Only `mock/receipts.json`, which the stand-in shop reads at run time, stays in
+this assembly's `Fixtures/mock/`. The test project's `FixtureCatalog` reads both,
+addressed as `"{provider}/{name}.json"`:
 
 ```csharp
 var body = FixtureCatalog.Read("lidl/ticket-detail.json");

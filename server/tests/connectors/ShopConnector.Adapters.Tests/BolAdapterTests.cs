@@ -9,7 +9,6 @@ using Connector.Kit.Manifests;
 using Connector.Kit.Security;
 using Microsoft.Playwright;
 using ShopConnector.Adapters.Bol;
-using ShopConnector.Adapters.Fixtures;
 using ShopConnector.Adapters.Support;
 using ShopConnector.Adapters.Tests.Support;
 using Xunit;

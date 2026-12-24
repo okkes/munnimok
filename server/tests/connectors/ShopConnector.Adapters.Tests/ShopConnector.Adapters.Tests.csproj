@@ -17,6 +17,15 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- the real shops' recorded pages, embedded so a test names a fixture by its path and never by a file on disk.
+         bol's order pages are SYNTHETIC (no real bol order list has been seen); amazon's invoice lists and coolblue's pages are
+         REAL captures, redacted (CoolblueLoginFormTests asserts it). Two coolblue sign-in screens on purpose: screen 1's only
+         password input is a DECOY for password managers, screen 2's first submit button RESETS THE PASSWORD -->
+    <None Remove="Fixtures\**\*.json;Fixtures\**\*.html;Fixtures\**\*.pdf" />
+    <EmbeddedResource Include="Fixtures\**\*.json;Fixtures\**\*.html;Fixtures\**\*.pdf" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio">

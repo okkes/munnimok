@@ -42,7 +42,7 @@ public sealed class JumboParsingTests
     public void A_unit_price_that_cannot_be_read_is_left_out_and_the_line_is_kept()
     {
         using var document = System.Text.Json.JsonDocument.Parse(
-            Adapters.Fixtures.FixtureCatalog.Read("jumbo/order-detail.json")
+            FixtureCatalog.Read("jumbo/order-detail.json")
                 .Replace("\"amount\": \"1.29\"", "\"amount\": \"1,29\"", StringComparison.Ordinal));
 
         var milk = JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90211").Items[0];
@@ -56,7 +56,7 @@ public sealed class JumboParsingTests
     public void An_order_total_written_as_text_is_read_with_a_decimal_point()
     {
         using var document = System.Text.Json.JsonDocument.Parse(
-            Adapters.Fixtures.FixtureCatalog.Read(ListFixture).Replace("\"31.13\"", "\"1.250\"", StringComparison.Ordinal));
+            FixtureCatalog.Read(ListFixture).Replace("\"31.13\"", "\"1.250\"", StringComparison.Ordinal));
         var row = JumboOrders.Rows(document.RootElement, Options)[0];
 
         Assert.Equal(125, JumboOrders.ParseSummary(row, Options, Dutch)!.Total?.Value);

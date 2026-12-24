@@ -3,7 +3,6 @@ using Connector.Kit.Errors;
 using Connector.Kit.Normalization;
 using Connector.Kit.Security;
 using ShopConnector.Adapters.Bol;
-using ShopConnector.Adapters.Fixtures;
 using ShopConnector.Adapters.Tests.Support;
 using Xunit;
 

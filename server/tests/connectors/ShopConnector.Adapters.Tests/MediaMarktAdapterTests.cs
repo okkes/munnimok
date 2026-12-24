@@ -3,7 +3,6 @@ using System.Text.Json.Nodes;
 using Connector.Kit.Errors;
 using Connector.Kit.Jobs;
 using Connector.Kit.Normalization;
-using ShopConnector.Adapters.Fixtures;
 using ShopConnector.Adapters.MediaMarkt;
 using ShopConnector.Adapters.Tests.Support;
 using Xunit;

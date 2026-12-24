@@ -1,6 +1,5 @@
 using Connector.Kit.Errors;
 using Connector.Kit.Normalization;
-using ShopConnector.Adapters.Fixtures;
 using ShopConnector.Adapters.Jumbo;
 using ShopConnector.Adapters.Tests.Support;
 using Xunit;

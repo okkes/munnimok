@@ -2,7 +2,6 @@ using System.Text.RegularExpressions;
 using Connector.Kit.Errors;
 using Connector.Kit.Normalization;
 using ShopConnector.Adapters.Coolblue;
-using ShopConnector.Adapters.Fixtures;
 using ShopConnector.Adapters.Support;
 using Xunit;
 

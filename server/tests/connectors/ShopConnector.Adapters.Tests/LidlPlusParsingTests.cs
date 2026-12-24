@@ -42,7 +42,7 @@ public sealed class LidlPlusParsingTests
     public void A_list_total_written_as_text_is_read_with_a_decimal_comma()
     {
         using var document = System.Text.Json.JsonDocument.Parse(
-            Adapters.Fixtures.FixtureCatalog.Read(ListFixture).Replace("\"14,27\"", "\"1.250\"", StringComparison.Ordinal));
+            FixtureCatalog.Read(ListFixture).Replace("\"14,27\"", "\"1.250\"", StringComparison.Ordinal));
 
         Assert.Equal(125_000, LidlPlusTicketParser.ParseList(document.RootElement, Options, Dutch)[0].Total?.Value);
         Assert.Null(

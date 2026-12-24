@@ -9,7 +9,6 @@ using Connector.Kit.Manifests;
 using Connector.Kit.Normalization;
 using Connector.Kit.Security;
 using ShopConnector.Adapters.Coolblue;
-using ShopConnector.Adapters.Fixtures;
 using ShopConnector.Adapters.Support;
 using ShopConnector.Adapters.Tests.Support;
 using Xunit;
