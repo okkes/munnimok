@@ -42,9 +42,11 @@ describe('#556 what a counterparty account is regularly paid', () => {
     expect(planFits({ cents: 10_000, currency: 'KWD', every: 'month' }, pay(-10_501, 'KWD'), null)).toBe(false);
   });
 
-  it('a recurring cost paid into an account is in the space\'s currency, whatever the account\'s', () => {
+  it('a recurring cost paid into an account is in its own currency, and one that names none in the space\'s, whatever the account\'s', () => {
     const recs = [{ linkedAccountId: 'pot', active: 1 as const, amountCents: 20_000, every: 'month' as const }];
     expect(counterPlanOf({ id: 'pot', currency: 'USD' }, recs, 'EUR')).toMatchObject({ cents: 20_000, currency: 'EUR' });
+    const inPounds = recs.map((rec) => ({ ...rec, currency: 'GBP' }));
+    expect(counterPlanOf({ id: 'pot', currency: 'USD' }, inPounds, 'EUR')).toMatchObject({ cents: 20_000, currency: 'GBP' });
     expect(counterPlanOf({ id: 'loan', currency: 'USD', paymentCents: 5_000 }, recs, 'EUR')).toMatchObject({ cents: 5_000, currency: 'USD' });
   });
 

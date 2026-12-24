@@ -2,27 +2,28 @@ import type { AccountRow, RecurringEvery, RecurringRow } from '@/db/types';
 import { minorOfMajor } from '@/domain/currency';
 import { convert } from '@/domain/fx';
 import type { RateBook } from '@/domain/fx';
+import { recurringCurrency } from '@/domain/recurring';
 
 export interface CounterPlan {
   cents: number;
-  /** a loan's own payment is in the account's currency; a recurring cost paid into it in the space's */
+  /** a loan's own payment is in the account's currency; a recurring cost paid into it in the cost's own */
   currency: string;
   every: RecurringEvery;
   everyN?: number;
 }
 
 // #556: several "ING Loan" rows read alike, so the payment each takes tells them apart; a loan's own plan answers first,
-// any other account answers with an active recurring paid into it (#274), whose amount is in the space's currency
+// any other account answers with an active recurring paid into it (#274), whose amount is in the cost's own currency
 export function counterPlanOf(
   account: Pick<AccountRow, 'id' | 'currency' | 'paymentCents' | 'paymentEvery' | 'paymentEveryN'>,
-  recurrings: readonly Pick<RecurringRow, 'linkedAccountId' | 'active' | 'amountCents' | 'every' | 'everyN'>[],
+  recurrings: readonly Pick<RecurringRow, 'linkedAccountId' | 'active' | 'amountCents' | 'currency' | 'every' | 'everyN'>[],
   spaceCurrency: string,
 ): CounterPlan | undefined {
   if (account.paymentCents && account.paymentCents > 0) {
     return { cents: account.paymentCents, currency: account.currency, every: account.paymentEvery ?? 'month', everyN: account.paymentEveryN };
   }
   const rec = recurrings.find((r) => r.active === 1 && r.linkedAccountId === account.id && r.amountCents > 0);
-  return rec ? { cents: rec.amountCents, currency: spaceCurrency, every: rec.every, everyN: rec.everyN } : undefined;
+  return rec ? { cents: rec.amountCents, currency: recurringCurrency(rec, spaceCurrency), every: rec.every, everyN: rec.everyN } : undefined;
 }
 
 const codeOf = (currency: string): string => currency.trim().toUpperCase();
