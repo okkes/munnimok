@@ -64,12 +64,38 @@ describe('your entry and the bank’s transaction read as one', () => {
     expect((await visibleTransactions(store, OTHER)).map((tx) => [tx.id, tx.catId, tx.entry])).toEqual([['b1', undefined, undefined]]);
   });
 
-  it('a bank row another source replaced is no row to link to', async () => {
+  it('a bank row another source replaced is no row to link to: the entry meets the record that replaced it', async () => {
     await entry('e1', '2026-11-10', -1250, 'Lunch at Bagels');
     await feedRow('b-old', '2026-11-11', -1250, 'BAGELS & BEANS');
-    await repo.upsert('transaction', FEED, 'b-old', { replacedBy: 'b-elsewhere' });
+    await feedRow('b-new', '2026-11-11', -1250, 'BAGELS & BEANS');
+    await repo.upsert('transaction', FEED, 'b-old', { replacedBy: 'b-new' });
+    expect(await linkEntries(store, repo)).toBe(1);
+    expect((await rowOf('e1')).bankTxId).toBe('b-new');
+  });
+
+  it('a space that does not show the record that replaced its bank row keeps the pair', async () => {
+    await entry('e1', '2026-11-10', -1250, 'Lunch at Bagels', { catId: 'restaurants' });
+    await feedRow('b1', '2026-11-11', -1250, 'BAGELS & BEANS');
+    expect(await linkEntries(store, repo)).toBe(1);
+
+    await repo.upsert('account', FEED, 'acct_stay', { name: 'Joint', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('transaction', FEED, 'b-stay', { accountId: 'acct_stay', date: '2026-11-11', amountCents: -1250, currency: 'EUR', merchant: 'BAGELS & BEANS', needsReview: 1 });
+    await repo.upsert('transaction', FEED, 'b1', { replacedBy: 'b-stay' });
+
     expect(await linkEntries(store, repo)).toBe(0);
-    expect((await rowOf('e1')).bankTxId ?? null).toBeNull();
+    expect((await rowOf('e1')).bankTxId).toBe('b1');
+    expect((await viewed()).map((tx) => tx.id)).toEqual(['b1']);
+  });
+
+  it('and a new entry there still meets that bank row', async () => {
+    await feedRow('b1', '2026-11-11', -1250, 'BAGELS & BEANS');
+    await repo.upsert('account', FEED, 'acct_stay', { name: 'Joint', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('transaction', FEED, 'b-stay', { accountId: 'acct_stay', date: '2026-11-11', amountCents: -1250, currency: 'EUR', merchant: 'BAGELS & BEANS', needsReview: 1 });
+    await repo.upsert('transaction', FEED, 'b1', { replacedBy: 'b-stay' });
+    await entry('e1', '2026-11-10', -1250, 'Lunch at Bagels');
+
+    expect(await linkEntries(store, repo)).toBe(1);
+    expect((await rowOf('e1')).bankTxId).toBe('b1');
   });
 
   it('taken apart, both are back: the entry with the story as it stands, the bank’s row as it was — and the pair is not made again', async () => {

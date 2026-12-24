@@ -55,6 +55,20 @@ describe('history start moves (arc 5)', () => {
     expect((await historyMoveImpact(store, SPACE, '2026-05-01')).direction).toBe('none');
   });
 
+  it('counts a record another source replaced only where the space still shows it', async () => {
+    const { store, repo } = await seeded();
+    const row = { currency: 'EUR', merchant: 'Shop', txType: 'expense' as const, needsReview: 0 as const };
+    // read here: the bank's record took the place of feed-in, so the list shows one row for that payment
+    await repo.upsert('transaction', FEED, 'feed-in-bank', { ...row, accountId: 'a-feed', date: '2026-05-21', amountCents: -300 });
+    await repo.upsert('transaction', FEED, 'feed-in', { replacedBy: 'feed-in-bank' });
+    // not read here: this space keeps its own record of the older payment
+    await repo.upsert('transaction', FEED, 'elsewhere', { ...row, accountId: 'a-not-here', date: '2026-04-20', amountCents: -400 });
+    await repo.upsert('transaction', FEED, 'feed-older', { replacedBy: 'elsewhere' });
+
+    expect((await historyMoveImpact(store, SPACE, '2026-07-01')).feedHiddenCount).toBe(1);
+    expect((await historyMoveImpact(store, SPACE, '2026-04-01')).surfacedCount).toBe(2);
+  });
+
   it('moving newer writes the date, moves every link gate, and tombstones own rows', async () => {
     const { store, repo } = await seeded();
     await applyHistoryMove(store, repo, SPACE, '2026-07-01');

@@ -1,6 +1,6 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import { accountFolds, isShownRow, readsThrough, spaceAccountLinks, visibleTransactions } from '@/db/joined';
+import { spaceAccountLinks, spaceReadRows, visibleTransactions } from '@/db/joined';
 import type { AccountRow, EntryBankBefore, TransactionRow } from '@/db/types';
 import { autoLinks, countsInBalance, isEntry } from '@/domain/entryMatch';
 import { inAccountCurrency } from '@/domain/manualBalance';
@@ -62,17 +62,14 @@ export async function unlinkEntry(repo: Repo, spaceId: string, entry: Transactio
 
 export async function bankRowsOf(store: StorageBackend, spaceId: string, accounts: ReadonlyMap<string, AccountRow>): Promise<Map<string, BankRowRef>> {
   const rows = new Map<string, BankRowRef>();
-  for (const raw of await store.bySpace('transaction', spaceId)) {
+  const { own, linked, folds } = await spaceReadRows(store, spaceId);
+  for (const raw of own) {
     const account = accounts.get(raw.accountId);
-    if (isShownRow(raw) && account && account.source !== 'manual' && !isEntry(raw, account)) rows.set(raw.id, { raw });
+    if (account && account.source !== 'manual' && !isEntry(raw, account)) rows.set(raw.id, { raw });
   }
-  const links = await spaceAccountLinks(store, spaceId);
-  const folds = await accountFolds(store, links);
-  for (const link of links) {
-    for (const raw of await store.bySpace('transaction', link.feedSpaceId)) {
-      // a merged account's row is the staying account's here, as the lists show it
-      if (isShownRow(raw) && readsThrough(raw, link, folds)) rows.set(raw.id, { raw: { ...raw, accountId: folds.get(raw.accountId) ?? raw.accountId }, feedSpaceId: link.feedSpaceId });
-    }
+  for (const { link, rows: feed } of linked) {
+    // a merged account's row is the staying account's here, as the lists show it
+    for (const raw of feed) rows.set(raw.id, { raw: { ...raw, accountId: folds.get(raw.accountId) ?? raw.accountId }, feedSpaceId: link.feedSpaceId });
   }
   return rows;
 }

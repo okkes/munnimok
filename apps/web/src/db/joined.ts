@@ -220,7 +220,7 @@ const asFolded = <T extends Pick<TransactionRow, 'accountId'>>(row: T, folds: Ac
   return target ? { ...row, accountId: target } : row;
 };
 
-interface SpaceRows {
+export interface SpaceRows {
   own: TransactionRow[];
   /** per link that shows an account, the rows it reads: its own account's and those folded into it */
   linked: { link: AccountLinkRow; rows: TransactionRow[] }[];
@@ -252,6 +252,14 @@ async function spaceRows(store: StorageBackend, spaceId: string, links: readonly
     own: own.filter(shown),
     linked: linked.filter(({ link }) => !funding.has(link.accountId)).map(({ link, rows }) => ({ link, rows: rows.filter(shown) })),
   };
+}
+
+/** the rows a space reads as its lists do, every date gate and funding account still in: for a reader that pairs or
+ *  counts the stored rows itself, so it meets the same records the person sees */
+export async function spaceReadRows(store: StorageBackend, spaceId: string): Promise<SpaceRows & { folds: AccountFolds }> {
+  const links = await spaceAccountLinks(store, spaceId);
+  const folds = await accountFolds(store, links);
+  return { ...(await spaceRows(store, spaceId, links, folds, new Set())), folds };
 }
 
 export async function visibleTransactions(store: StorageBackend, spaceId: string): Promise<SpaceTx[]> {

@@ -236,6 +236,31 @@ describe('a reserved charge hands its story to the booked row (#533)', () => {
     expect((await metaOf('hold'))?.deleted).toBe(1);
   });
 
+  it('a booking another source replaced still takes the story where the space keeps showing it', async () => {
+    await feedRow('hold', '2026-10-13', -4_200, 'Pizza place', true);
+    await opinion('hold', { catId: 'restaurants', notes: 'Team dinner' });
+    await feedRow('booked', '2026-10-14', -4_200, 'Pizza place');
+    await repo.upsert('account', FEED, 'acct_stay', { name: 'Joint', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('transaction', FEED, 'stay', { accountId: 'acct_stay', date: '2026-10-14', amountCents: -4_200, currency: 'EUR', merchant: 'Pizza place', needsReview: 1 });
+    await repo.upsert('transaction', FEED, 'booked', { replacedBy: 'stay' });
+    await repo.remove('transaction', FEED, 'hold');
+
+    expect(await carryReservedOpinions(store, repo)).toBe(1);
+    expect(await metaOf('booked')).toMatchObject({ catId: 'restaurants', notes: 'Team dinner' });
+  });
+
+  it('a booking replaced by a record the space shows as well is no twin', async () => {
+    await feedRow('hold', '2026-10-13', -4_200, 'Pizza place', true);
+    await opinion('hold', { catId: 'restaurants' });
+    await feedRow('booked', '2026-10-14', -4_200, 'Pizza place');
+    await feedRow('other', '2026-11-20', -4_200, 'Pizza place');
+    await repo.upsert('transaction', FEED, 'booked', { replacedBy: 'other' });
+    await repo.remove('transaction', FEED, 'hold');
+
+    expect(await carryReservedOpinions(store, repo)).toBe(0);
+    expect(await metaOf('booked')).toBeUndefined();
+  });
+
   it('the after-sync pass runs only when a pull moved on', async () => {
     await feedRow('hold', '2026-10-06', -1300, 'TU Delft', true);
     await opinion('hold', { catId: 'restaurants' });

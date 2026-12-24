@@ -1,6 +1,6 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import { isShownRow, spaceAccountLinks, visibleTransactions } from '@/db/joined';
+import { spaceAccountLinks, spaceReadRows, visibleTransactions } from '@/db/joined';
 import type { SpaceTx } from '@/db/joined';
 import type { TransactionRow, TxMetaRow } from '@/db/types';
 import { TWIN_DAYS_AFTER, TWIN_DAYS_BEFORE, pairReservedWithBooked } from '@/domain/reservedTwin';
@@ -36,9 +36,14 @@ async function feedRows(store: StorageBackend, spaceId: string): Promise<{ gone:
   const booked = new Map<string, TransactionRow[]>();
   for (const link of await spaceAccountLinks(store, spaceId)) {
     for (const row of await store.bySpace('transaction', link.feedSpaceId)) {
-      if (row.accountId !== link.accountId) continue;
-      if (row.pending === 1 && row.deleted === 1) gone.set(row.id, { raw: row });
-      else if (row.pending !== 1 && isShownRow(row)) booked.set(row.accountId, [...(booked.get(row.accountId) ?? []), row]);
+      if (row.accountId === link.accountId && row.pending === 1 && row.deleted === 1) gone.set(row.id, { raw: row });
+    }
+  }
+  if (gone.size === 0) return { gone, booked };
+  // a booking is a twin where the lists show it: one another source replaced still is, in a space that keeps it
+  for (const { link, rows } of (await spaceReadRows(store, spaceId)).linked) {
+    for (const row of rows) {
+      if (row.accountId === link.accountId && row.pending !== 1) booked.set(row.accountId, [...(booked.get(row.accountId) ?? []), row]);
     }
   }
   return { gone, booked };
