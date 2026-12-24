@@ -26,9 +26,11 @@ public static class ApiProtocol
     // v15 (#797): a person's share of the sync server answers "later" (429) or "never as it is" (413) in one shape
     // v16 (#797): a receipt's total or a line's price may be missing, and a figure that was worked out says so
     // v17 (#804): a reimbursement between two currencies holds an amount for each of its two payments
-    public const int Version = 17;
-    /// <summary>oldest client protocol this server still speaks — v17: a v16
-    /// client rewrites a payment's reimbursements without the second amount,
-    /// and reads the first as the amount of both payments</summary>
-    public const int MinClient = 17;
+    // v18 (#804): a recurring cost, an event's estimate and a shared payment's receipts name their own currency, and
+    // a payment's row on an account kept in another currency is in that account's
+    public const int Version = 18;
+    /// <summary>oldest client protocol this server still speaks — v18: a v17
+    /// client reads an amount that names its own currency as the space's or
+    /// the payment's money, and writes it back so</summary>
+    public const int MinClient = 18;
 }

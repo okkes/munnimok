@@ -35,7 +35,8 @@ public static class MinorUnitFields
     }
 
     // rows in the space's currency (budget, goal, recurring, plan, event, activity) are absent: every currency a space can
-    // have has two decimals, and a receipt without a currency of its own is one of them
+    // have has two decimals, and a receipt without a currency of its own is one of them. A recurring cost or a card's
+    // receipt that names a currency of its own is written only by a build past this move, already in minor units
     public static readonly IReadOnlyDictionary<string, Rule> ByEntity = new Dictionary<string, Rule>(StringComparer.Ordinal)
     {
         ["account"] = new(CurrencyFrom.Own, ["balanceCents", "openingCents", "originalCents", "paymentCents", "bankTerms.originalCents", "bankTerms.paymentCents"]),

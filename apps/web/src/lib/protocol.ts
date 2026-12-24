@@ -31,7 +31,10 @@
 // reads a missing figure as nothing owed, matches and files by it, and shows a worked-out one as printed
 // v17 (#804): a reimbursement between two currencies holds an amount for each payment — a v16 client rewrites a
 // payment's links without the second amount and reads the first as both payments', in two currencies
-export const CLIENT_PROTOCOL = 17;
+// v18 (#804): a recurring cost, an event's estimate and a shared payment's receipts name their own currency, and a
+// payment's row on an account kept in another currency is in that account's — a v17 client reads each as the space's
+// or the payment's money and writes it back so
+export const CLIENT_PROTOCOL = 18;
 /** how every request names the build's protocol; the server answers a sync request without a current one 426 */
 export const PROTOCOL_HEADER = 'X-Munni-Protocol';
 /** the word of that 426 — and of the handshake's own verdict */
@@ -39,7 +42,7 @@ export const CLIENT_OUTDATED = 'client-outdated';
 /** oldest server protocol this client can safely talk to — its own: this app's rows are in the shape of its one-time
  *  moves (amounts in minor units, a receipt without a total), and a server put back to an older build, or one half-way
  *  a deploy, would hand them to apps that misread them. Raised with every step that changes what is stored */
-export const MIN_SERVER_PROTOCOL = 17;
+export const MIN_SERVER_PROTOCOL = 18;
 
 export type ProtocolIssue = typeof CLIENT_OUTDATED | 'server-outdated';
 
