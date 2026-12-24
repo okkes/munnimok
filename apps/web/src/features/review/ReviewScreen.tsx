@@ -17,18 +17,19 @@ import { useReviewReceiptLines } from './useReviewReceiptLines';
 import { requestReviewSuggestions, suggestionFor, useReviewSuggestions } from '@/application/reviewSuggestions';
 import type { ReviewSuggestion, ReviewSuggestions } from '@/application/reviewSuggestions';
 import { fileRememberedCounter, storyBasis } from '@/domain/reviewSuggest';
-import { linkAsEntry, linkedTxIds, useProposedMatches, useTxReceiptEntry } from '@/application/receiptLinks';
+import { linkAsEntry, linkedTxIds, useProposedMatches, useTxReceiptEntries } from '@/application/receiptLinks';
 import { useReceiptConverter } from '@/application/receiptMatching';
 import { useAttachableReceipts } from '@/application/connections';
 import type { AttachableReceipts } from '@/application/connections';
 import { isTwin, logReceiptNotes, receiptLinkOpsIn, useReceiptOps } from '@/application/receipts';
 import type { ReceiptNote } from '@/application/receipts';
-import { applyPick, attachedElsewhere, candidatesFor, describeTxFor, dropAttached, idsOf, suggestionsFor } from '@/features/shopping/receiptPick';
+import { attachedElsewhere, candidatesFor, describeTxFor, markedSum, suggestionsFor } from '@/features/shopping/receiptPick';
 import { ReceiptPickSheet } from '@/features/shopping/ReceiptPickSheet';
 import { ReceiptPeekSheet } from '@/features/shopping/ReceiptPeekSheet';
 import { receiptFigureText } from '@/features/shopping/ReceiptFigure';
 import { useReceiptCurrencyOf } from '@/features/shopping/useReceiptCurrency';
-import { knownTotal } from '@/domain/storeReceipts';
+import { knownTotal, receiptSetFor } from '@/domain/storeReceipts';
+import type { ConvertOnDay } from '@/domain/storeReceipts';
 import { ReceiptShotsStep, useReceiptShots } from '@/features/shopping/ReceiptShots';
 import { OfferedTwinNote } from '@/features/shopping/ReceiptDuplicate';
 import { BulkReceiptQueue } from '@/features/shopping/BulkReceiptQueue';
@@ -98,7 +99,7 @@ import { RecurringVisual, cadenceLabel } from '@/features/recurring/RecurringVis
 import { TX_TYPE_VISUAL } from '@/features/transactions/TxTypeSheet';
 import { BulkCounterQueue, CounterMatchSheet, CounterpartySheet } from '@/features/transactions/TxKindSheet';
 import { setReviewReturn, takeReviewReturn } from './reviewReturn';
-import { AUTO_STAGE, cardReceipt, markedReceiptId, receiptSettlement } from './reviewReceipt';
+import { AUTO_DAYS, AUTO_STAGE, cardReceipts, markedReceiptIds, receiptSettlement, stageOf } from './reviewReceipt';
 import type { ReceiptStage } from './reviewReceipt';
 import { keepFiledPicks, useReceiptFiled } from './useReceiptFiled';
 
@@ -544,12 +545,13 @@ function ReviewReceiptRow({
 /** #542: the row stands on every card so a photo can always be added; `receipt` is what a tap on it shows (#786) */
 function receiptRowFor(
   state: {
-    attached: ReceiptRow | null | undefined;
+    attached: readonly ReceiptRow[];
     proposal: LinkedReceipt | undefined;
     stage: ReceiptStage;
     auto: ReceiptRow | null;
   },
   currencyOf: (receipt: ReceiptRow) => string | undefined,
+  money: { currency: string; convert: ConvertOnDay },
   lang: ReturnType<typeof useLang>['lang'],
   t: ReturnType<typeof useLang>['t'],
 ): { face: string; receipt?: ReceiptRow; asks: boolean } {
@@ -559,10 +561,20 @@ function receiptRowFor(
     const shownIn = currencyOf(r);
     return shownIn ? `${who} · ${receiptFigureText(knownTotal(r), r.totalSure, shownIn, lang, t)}` : who;
   };
+  // #806: several receipts are named by their count and sum; a tap opens the sheet that lists them
+  const many = (rows: readonly ReceiptRow[]) => {
+    const count = t('receipt.markedN', { n: rows.length });
+    const sum = markedSum(rows, money.currency, money.convert);
+    return sum === null ? t('receipt.markedUnknown', { count }) : `${count} · ${fmtCents(sum, money.currency, lang)}`;
+  };
   const none = { face: t('review.receiptNone'), asks: false };
-  if (stage.kind === 'picked') return { face: name(stage.receipt), receipt: stage.receipt, asks: true };
+  if (stage.kind === 'picked') {
+    const [only] = stage.receipts;
+    return stage.receipts.length > 1 ? { face: many(stage.receipts), asks: true } : { face: name(only), receipt: only, asks: true };
+  }
   if (stage.kind === 'none') return none;
-  if (attached) return { face: name(attached), receipt: attached, asks: false };
+  if (attached.length > 1) return { face: many(attached), asks: false };
+  if (attached.length === 1) return { face: name(attached[0]), receipt: attached[0], asks: false };
   if (proposal) {
     const asked = linkAsEntry(proposal).data;
     return { face: `${name(asked)} · ${t('receipts.proposedBadge')}`, receipt: asked, asks: true };
@@ -2058,7 +2070,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
     const own = initDraft(tx, undefined, cats);
     return suggestion?.draft ?? fileRememberedCounter(own, spaceAccounts, cats, tx.amountCents, ownStamp) ?? own;
   }, [tx, suggestion, cats, spaceAccounts, ownStamp]);
-  const receiptEntry = useTxReceiptEntry(tx.id);
+  const receiptEntries = useTxReceiptEntries(tx.id);
   // one attached elsewhere says so under its row and stays pickable: several payments can share one receipt
   const receiptElsewhere = useMemo(() => attachedElsewhere(attachableReceipts?.attachedTo, tx.id), [attachableReceipts, tx.id]);
   const describeReceiptTx = useMemo(() => describeTxFor(allTxs, lang, tx.currency), [allTxs, lang, tx.currency]);
@@ -2079,10 +2091,11 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
   const [receiptLookOpen, setReceiptLookOpen] = useState(false);
   const [receiptBusy, setReceiptBusy] = useState(false);
   const [receiptStage, setReceiptStage] = useState<ReceiptStage>(AUTO_STAGE);
-  const attachedReceipt = receiptEntry?.data ?? null;
+  const attachedReceipts = useMemo(() => (receiptEntries ?? []).map((one) => one.data), [receiptEntries]);
+  const attachedIds = attachedReceipts.map((receipt) => receipt.id);
   const receiptProposal = useMemo(
-    () => (attachedReceipt ? undefined : (receiptProposals ?? []).find((l) => l.proposedTxId === tx.id)),
-    [attachedReceipt, receiptProposals, tx.id],
+    () => (attachedReceipts.length > 0 ? undefined : (receiptProposals ?? []).find((l) => l.proposedTxId === tx.id)),
+    [attachedReceipts, receiptProposals, tx.id],
   );
   // the suggestions come from the unmatched receipts, never one taken off this transaction (#496)
   const receiptCandidates = useMemo(
@@ -2093,16 +2106,21 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
   const preparedReceiptId = suggestionFor(suggestions, tx)?.receiptId ?? suggestion?.receiptId;
   const autoReceipt = useMemo(
     () =>
-      !receiptProposal && !attachedReceipt && preparedReceiptId
+      !receiptProposal && attachedReceipts.length === 0 && preparedReceiptId
         ? (receiptCandidates.find((r) => r.id === preparedReceiptId) ?? null)
         : null,
-    [receiptProposal, attachedReceipt, receiptCandidates, preparedReceiptId],
+    [receiptProposal, attachedReceipts, receiptCandidates, preparedReceiptId],
   );
-  const filingReceipt = useMemo(
-    () => cardReceipt(receiptStage, attachedReceipt, receiptProposal, autoReceipt),
-    [receiptStage, attachedReceipt, receiptProposal, autoReceipt],
+  // #806: a set that only together is the payment is marked in the sheet alone: the Confirm takes it once the person did
+  const togetherReceipts = useMemo(
+    () => (!receiptProposal && attachedReceipts.length === 0 && !autoReceipt ? (receiptSetFor(tx, receiptCandidates, AUTO_DAYS) ?? []) : []),
+    [receiptProposal, attachedReceipts, autoReceipt, tx, receiptCandidates],
   );
-  const receiptFiled = useReceiptFiled(tx, spreadDraft, stagedDraft, filingReceipt, cats);
+  const filingReceipts = useMemo(
+    () => cardReceipts(receiptStage, attachedReceipts, receiptProposal, autoReceipt),
+    [receiptStage, attachedReceipts, receiptProposal, autoReceipt],
+  );
+  const receiptFiled = useReceiptFiled(tx, spreadDraft, stagedDraft, filingReceipts, cats);
   const linesBase = stagedDraft ?? spreadDraft;
   const receiptOnCard = useCallback(
     (receiptId: string) => receiptStage.kind === 'auto' && holdsReceipt(attachableReceipts, tx.id, receiptId),
@@ -2112,8 +2130,8 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
     tx,
     base: linesBase,
     staged: stagedDraft,
-    receipt: filingReceipt,
-    entry: receiptEntry,
+    receipts: filingReceipts,
+    entries: receiptEntries ?? [],
     holds: receiptOnCard,
     autoFiled: receiptFiled,
     settledEntry: linesBase.cats?.find((e) => e.catId === REIMBURSED_ID),
@@ -2125,15 +2143,21 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
   const { filed } = lines;
   const draft = stagedDraft ?? filed?.draft ?? spreadDraft;
   const receiptCurrencyOf = useReceiptCurrencyOf(
-    [attachedReceipt, receiptStage.kind === 'picked' ? receiptStage.receipt : null, receiptProposal ? { id: receiptProposal.receiptId, currency: receiptProposal.currency } : null, autoReceipt],
+    [...attachedReceipts, ...(receiptStage.kind === 'picked' ? receiptStage.receipts : []), receiptProposal ? { id: receiptProposal.receiptId, currency: receiptProposal.currency } : null, autoReceipt],
     tx.currency,
   );
-  const receiptRow = receiptRowFor({ attached: attachedReceipt, proposal: receiptProposal, stage: receiptStage, auto: autoReceipt }, receiptCurrencyOf, lang, t);
+  const receiptRow = receiptRowFor(
+    { attached: attachedReceipts, proposal: receiptProposal, stage: receiptStage, auto: autoReceipt },
+    receiptCurrencyOf,
+    { currency: tx.currency, convert: convertReceipt },
+    lang,
+    t,
+  );
   const lookAtReceipt = (receipt: ReceiptRow) => {
     setReceiptLook(receipt);
     setReceiptLookOpen(true);
   };
-  /** #542: pictures kept on the card attach at once (Skip must not throw them away), in the attached receipt's place */
+  /** #542: pictures kept on the card attach at once (Skip must not throw them away); #806: beside the receipts it holds */
   const attachReceiptPhoto = async (files: File[]) => {
     setReceiptBusy(true);
     try {
@@ -2143,7 +2167,6 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         setReceiptTwin(kept.twinOf);
         return;
       }
-      if (receiptEntry) await dropAttached(receiptOps, receiptEntry, tx.id);
       setReceiptStage(AUTO_STAGE);
       setReceiptPickOpen(false);
     } finally {
@@ -2380,14 +2403,15 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
   /** #802: what the Confirm settles about the card's receipt is written in the Confirm's own set */
   const settleReceiptIn = async (set: Repo, notes: ReceiptNote[]) => {
     const ops = { ...receiptOps, ...receiptLinkOpsIn(set, spaceId, notes) };
-    const plan = receiptSettlement(receiptStage, attachedReceipt, receiptProposal, autoReceipt);
+    const plan = receiptSettlement(receiptStage, attachedReceipts, receiptProposal, autoReceipt);
+    const held = receiptEntries ?? [];
     if (plan.kind === 'accept') await ops.acceptMatch(plan.proposal);
     else if (plan.kind === 'reject') await ops.rejectMatch(plan.proposal);
     else if (plan.kind === 'pick') {
       if (plan.reject) await ops.rejectMatch(plan.reject);
-      await applyPick(ops, tx.id, receiptEntry ?? null, plan.receipt);
+      await ops.holdReceipts(tx.id, held.flatMap((one) => (one.linkId ? [one.linkId] : [])), plan.receipts);
     }
-    await keepFiledPicks(ops, spaceId, tx.id, filed, { receiptId: attachedReceipt?.id, linkId: receiptEntry?.linkId });
+    await keepFiledPicks(ops, spaceId, tx.id, filed, held.map((one) => ({ receiptId: one.data.id, linkId: one.linkId })));
   };
 
   // one 'review.confirm' span carries every write, so a slow Confirm shows in GlitchTip's Performance view with its waterfall
@@ -2861,12 +2885,12 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         testIdPrefix="review-receipt"
         jumpDate={tx.date}
         proposal={receiptProposal}
-        candidates={suggestionsFor(attachedReceipt ? [attachedReceipt] : [], receiptCandidates)}
+        candidates={suggestionsFor(attachedReceipts.length > 0 ? attachedReceipts : receiptCandidates.filter((r) => togetherReceipts.includes(r.id)), receiptCandidates)}
         all={attachableReceipts?.rows ?? []}
-        selectedIds={idsOf(markedReceiptId(receiptStage, attachedReceipt?.id, autoReceipt?.id))}
-        attachedIds={idsOf(attachedReceipt?.id)}
-        several={false}
-        together={[]}
+        selectedIds={receiptStage.kind === 'auto' && togetherReceipts.length > 0 ? togetherReceipts : markedReceiptIds(receiptStage, attachedIds, autoReceipt?.id)}
+        attachedIds={attachedIds}
+        several
+        together={togetherReceipts}
         paymentCents={Math.abs(tx.amountCents)}
         noneSelected={receiptStage.kind === 'none'}
         currency={tx.currency}
@@ -2874,16 +2898,16 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         describeTx={describeReceiptTx}
         onAccept={(link) => { void receiptOps.acceptMatch(link); setReceiptPickOpen(false); }}
         onReject={(link) => { void receiptOps.rejectMatch(link); setReceiptPickOpen(false); }}
-        onPick={([row]) => { setReceiptStage(row ? { kind: 'picked', receipt: row } : { kind: 'none' }); setReceiptPickOpen(false); }}
+        onPick={(rows) => { setReceiptStage(stageOf(rows)); setReceiptPickOpen(false); }}
       >
         {receiptTwin && (
           <OfferedTwinNote
             twin={receiptTwin}
             testIdPrefix="review-receipt"
-            attachedId={attachedReceipt?.id}
+            attachedId={attachedIds.includes(receiptTwin.id) ? receiptTwin.id : undefined}
             offered={attachableReceipts?.rows}
             onUse={() => {
-              setReceiptStage({ kind: 'picked', receipt: receiptTwin });
+              setReceiptStage(stageOf([...filingReceipts.filter((r) => r.id !== receiptTwin.id), receiptTwin]));
               setReceiptPickOpen(false);
             }}
           />

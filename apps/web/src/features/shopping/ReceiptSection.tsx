@@ -68,7 +68,7 @@ function AttachedReceiptCard({
 }>) {
   const { t } = useLang();
   const photo = receipt.source === 'photo';
-  const who = whoOf(receipt, t);
+  const who = receiptWho(receipt, t);
   const items = receipt.items?.length ? ` · ${itemCount(receipt.items.length, t)}` : '';
   const pictures = useReceiptFiles(receiptImageIds(receipt)) ?? NO_PICTURES;
   const picture = pictures[0];
@@ -155,7 +155,7 @@ function HeldReceipt({
 }
 
 /** who a receipt is from, as its card and the categorise sheet name it */
-const whoOf = (receipt: ReceiptRow, t: TFunc): string => (receipt.source === 'photo' ? t('receipt.sourcePhoto') : (receipt.merchant ?? partyName(receipt.source)));
+export const receiptWho = (receipt: ReceiptRow, t: TFunc): string => (receipt.source === 'photo' ? t('receipt.sourcePhoto') : (receipt.merchant ?? partyName(receipt.source)));
 
 /** using a photo's lines says its reading is right: with that standing order the photo goes */
 export const photoGoes = (receipt: ReceiptRow, ops: { canEdit: (receipt: ReceiptRow) => boolean }): boolean =>
@@ -174,7 +174,7 @@ function catsReceipts(entries: readonly ReceiptEntry[], tx: SpaceTx, money: TxMo
   const stand = picksStandAll(entries.map((one) => ({ picks: one.picks?.[tx.id], items: one.data.items })), money.held);
   return entries.map((one) => ({
     key: one.linkId ?? one.data.id,
-    header: { who: whoOf(one.data, t), date: one.data.date, totalCents: knownTotal(one.data), totalSure: one.data.totalSure },
+    header: { who: receiptWho(one.data, t), date: one.data.date, totalCents: knownTotal(one.data), totalSure: one.data.totalSure },
     items: one.data.items,
     lineCats: one.data.lineCats,
     receiptCents: foreignTotal(one.data, tx.currency),

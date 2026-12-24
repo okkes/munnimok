@@ -4,8 +4,14 @@ import type { ConvertOnDay, MatchableReceipt, ReceiptFit } from '@/domain/storeR
 import type { ReceiptTx } from '@/features/shopping/receiptPick';
 
 // auto: best match by itself (a standing proposal first, else a fitting unlinked receipt)
-// picked: the person's choice; none: the person said no receipt
-export type ReceiptStage = { kind: 'auto' } | { kind: 'picked'; receipt: ReceiptRow } | { kind: 'none' };
+// picked: the person's choice (#806: one receipt or several); none: the person said no receipt
+export type ReceiptStage = { kind: 'auto' } | { kind: 'picked'; receipts: ReceiptRow[] } | { kind: 'none' };
+
+/** what the sheet hands back, staged: an empty set is "no receipt" */
+export const stageOf = (receipts: ReceiptRow[]): ReceiptStage => (receipts.length > 0 ? { kind: 'picked', receipts } : { kind: 'none' });
+
+const sameSet = (a: readonly { id: string }[], b: readonly { id: string }[]): boolean =>
+  a.length === b.length && a.every((row) => b.some((other) => other.id === row.id));
 
 export const AUTO_STAGE: ReceiptStage = { kind: 'auto' };
 
@@ -43,49 +49,52 @@ export function autoReceiptFor(tx: ReceiptTx & { id?: string }, candidates: read
   return best.receipt;
 }
 
-export function markedReceiptId(stage: ReceiptStage, attachedId: string | null | undefined, autoId: string | null | undefined): string | null {
-  if (stage.kind === 'picked') return stage.receipt.id;
-  if (stage.kind === 'none') return null;
-  return attachedId ?? autoId ?? null;
+export function markedReceiptIds(stage: ReceiptStage, attachedIds: readonly string[], autoId: string | null | undefined): string[] {
+  if (stage.kind === 'picked') return stage.receipts.map((receipt) => receipt.id);
+  if (stage.kind === 'none') return [];
+  if (attachedIds.length > 0) return [...attachedIds];
+  return autoId ? [autoId] : [];
 }
 
-/** the receipt the transaction holds once the card is confirmed as it stands — the one whose lines may file it (#567) */
-export function cardReceipt(
+/** the receipts the transaction holds once the card is confirmed as it stands — those whose lines may file it (#567) */
+export function cardReceipts(
   stage: ReceiptStage,
-  attached: ReceiptRow | null | undefined,
+  attached: readonly ReceiptRow[],
   proposal: LinkedReceipt | undefined,
   auto: ReceiptRow | null,
-): ReceiptRow | null {
-  if (stage.kind === 'none') return null;
-  if (stage.kind === 'picked') return stage.receipt;
-  if (attached) return attached;
-  if (proposal) return proposal.receipt;
-  return auto;
+): ReceiptRow[] {
+  if (stage.kind === 'none') return [];
+  if (stage.kind === 'picked') return stage.receipts;
+  if (attached.length > 0) return [...attached];
+  if (proposal) return [proposal.receipt];
+  return auto ? [auto] : [];
 }
 
 export type ReceiptSettlement =
   | { kind: 'keep' }
   | { kind: 'accept'; proposal: LinkedReceipt }
   | { kind: 'reject'; proposal: LinkedReceipt }
-  | { kind: 'pick'; receipt: ReceiptRow | null; reject?: LinkedReceipt };
+  | { kind: 'pick'; receipts: ReceiptRow[]; reject?: LinkedReceipt };
 
-// #496: an attached receipt can be changed on the card: another pick replaces it, "no receipt" lets it go
+// #496: the attached receipts can be changed on the card: a pick of others replaces them, "no receipt" lets them go
 // a passed-over proposal is rejected
 export function receiptSettlement(
   stage: ReceiptStage,
-  attached: ReceiptRow | null | undefined,
+  attached: readonly ReceiptRow[],
   proposal: LinkedReceipt | undefined,
   auto: ReceiptRow | null,
 ): ReceiptSettlement {
-  if (attached) {
-    if (stage.kind === 'picked' && stage.receipt.id !== attached.id) return { kind: 'pick', receipt: stage.receipt };
-    return stage.kind === 'none' ? { kind: 'pick', receipt: null } : { kind: 'keep' };
+  if (attached.length > 0) {
+    if (stage.kind === 'picked' && !sameSet(stage.receipts, attached)) return { kind: 'pick', receipts: stage.receipts };
+    return stage.kind === 'none' ? { kind: 'pick', receipts: [] } : { kind: 'keep' };
   }
   if (stage.kind === 'picked') {
-    if (proposal?.receiptId === stage.receipt.id) return { kind: 'accept', proposal };
-    return { kind: 'pick', receipt: stage.receipt, reject: proposal };
+    const [only] = stage.receipts;
+    if (proposal && stage.receipts.length === 1 && proposal.receiptId === only.id) return { kind: 'accept', proposal };
+    const passedOver = proposal && !stage.receipts.some((receipt) => receipt.id === proposal.receiptId) ? proposal : undefined;
+    return passedOver ? { kind: 'pick', receipts: stage.receipts, reject: passedOver } : { kind: 'pick', receipts: stage.receipts };
   }
   if (stage.kind === 'none') return proposal ? { kind: 'reject', proposal } : { kind: 'keep' };
   if (proposal) return { kind: 'accept', proposal };
-  return auto ? { kind: 'pick', receipt: auto } : { kind: 'keep' };
+  return auto ? { kind: 'pick', receipts: [auto] } : { kind: 'keep' };
 }

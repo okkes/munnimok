@@ -1977,13 +1977,17 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     expect(screen.getByTestId('review-receipt-pick-list').textContent).toContain('Coolblue');
     expect(screen.queryByTestId(`review-receipt-all-${COOLBLUE}`)).toBeNull();
     expect(screen.getByTestId('review-receipt-count').textContent).toBe('2 in library');
+    expect((screen.getByTestId('review-receipt-confirm') as HTMLButtonElement).disabled).toBe(false);
+    // #806: the rows are ticks: the suggestion is unticked before another one is ticked in its place
+    fireEvent.click(screen.getByTestId(`review-receipt-pick-${AMAZON}`));
+    expect((screen.getByTestId('review-receipt-confirm') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByTestId('review-receipt-party-coolblue'));
     expect(screen.queryByTestId(`review-receipt-pick-${AMAZON}`)).toBeNull();
     expect(screen.getByTestId('review-receipt-count').textContent).toBe('1 of 2');
     fireEvent.change(screen.getByTestId('review-receipt-search'), { target: { value: '57,98' } });
     // #542: a row is chosen, the button at the foot attaches it
-    expect((screen.getByTestId('review-receipt-confirm') as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByTestId(`review-receipt-pick-${COOLBLUE}`));
+    expect((screen.getByTestId('review-receipt-confirm') as HTMLButtonElement).disabled).toBe(false);
     expect(screen.getByTestId(`review-receipt-pick-${COOLBLUE}`).getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(screen.getByTestId('review-receipt-confirm'));
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('Coolblue'));
@@ -2083,6 +2087,65 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     }, { timeout: 8000 });
     db.close();
   }, 25_000);
+
+  it('#806: two receipts marked on the card are named by count and sum; Confirm writes both links and the filing by their lines in one set, and a write that fails leaves neither', async () => {
+    await seedShopsAndCard();
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revtwo'), { trackOutbox: false });
+    const { receiptLinkId } = await import('@/domain/feedIds');
+    // one payment the two shops' receipts make together
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'ra1', { amountCents: -11_754 });
+    const cable = { name: 'Made-up cable', totalCents: 5956 };
+    const kettle = { name: 'Made-up kettle', totalCents: 5798 };
+    await seedRepo.upsert('receipt', AMZ_FEED, AMAZON, { items: [cable], lineCats: { '0': { of: lineMark(cable), s: 'cat', k: 'coffee', v: 'c1' } } });
+    await seedRepo.upsert('receipt', CB_FEED, COOLBLUE, { items: [kettle], lineCats: { '0': { of: lineMark(kettle), s: 'cat', k: 'sweets', v: 'c1' } } });
+    seed.close();
+
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('117.54'), { timeout: 5000 });
+    await openReceiptList();
+    fireEvent.click(await screen.findByTestId(`review-receipt-pick-${AMAZON}`));
+    fireEvent.click(screen.getByTestId(`review-receipt-pick-${COOLBLUE}`));
+    expect(screen.getByTestId('review-receipt-marked').textContent).toBe('2 receipts · €117.54, as paid');
+    fireEvent.click(screen.getByTestId('review-receipt-confirm'));
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('2 receipts · €117.54'));
+    // filed by the lines of both before the confirm
+    await waitFor(() => expect(screen.getByTestId('review-cats').textContent).toMatch(/Coffee/));
+    expect(screen.getByTestId('review-cats').textContent).toMatch(/Treats/);
+
+    const db = new MunniDB('munni_demo');
+    const upsert = Repo.prototype.upsert;
+    let refused = 0;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      if (args[0] !== 'receiptLink' || args[2] !== receiptLinkId(DEMO_SPACE_ID, COOLBLUE)) return upsert.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof upsert);
+    try {
+      fireEvent.click(screen.getByTestId('review-confirm-btn'));
+      await waitFor(() => expect(refused).toBeGreaterThan(0), { timeout: 5000 });
+      await db.transaction('rw', db.transactions, async () => undefined);
+    } finally {
+      failing.mockRestore();
+    }
+    expect((await db.transactions.get('ra1'))?.needsReview).toBe(1);
+    expect((await db.receiptLinks.get(receiptLinkId(DEMO_SPACE_ID, AMAZON)))?.txId ?? null).toBeNull();
+    expect(await screen.findByTestId('review-confirm-failed')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+    await waitFor(async () => {
+      const tx = await db.transactions.get('ra1');
+      expect(tx?.needsReview).toBe(0);
+      expect(tx?.cats?.map(({ catId, amountCents }) => ({ catId, amountCents }))).toEqual([
+        { catId: 'coffee', amountCents: 5956 },
+        { catId: 'sweets', amountCents: 5798 },
+      ]);
+      expect(await db.receiptLinks.get(receiptLinkId(DEMO_SPACE_ID, AMAZON))).toMatchObject({ txId: 'ra1', picks: { ra1: [{ line: 0, catId: 'coffee', amountCents: 5956 }] } });
+      expect(await db.receiptLinks.get(receiptLinkId(DEMO_SPACE_ID, COOLBLUE))).toMatchObject({ txId: 'ra1', picks: { ra1: [{ line: 0, catId: 'sweets', amountCents: 5798 }] } });
+    }, { timeout: 8000 });
+    db.close();
+  }, 30_000);
 
   it('"No receipt" on such a card leaves the filing out with the receipt (#567): the card’s own category is confirmed', async () => {
     await seedShopsAndCard();
@@ -2313,6 +2376,8 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     expect(screen.getByTestId(`review-receipt-pick-${AMAZON}`).getAttribute('aria-pressed')).toBe('true');
     // the attached one is marked and has nothing to attach; the chosen row offers its look, which attaches too
     expect((screen.getByTestId('review-receipt-confirm') as HTMLButtonElement).disabled).toBe(true);
+    // #806: the rows are ticks: a swap unticks the attached one and ticks the other
+    fireEvent.click(screen.getByTestId(`review-receipt-pick-${AMAZON}`));
     fireEvent.click(screen.getByTestId(`review-receipt-pick-${COOLBLUE}`));
     expect((screen.getByTestId('review-receipt-confirm') as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByTestId(`review-receipt-pick-${COOLBLUE}-view`));
@@ -2502,32 +2567,36 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     const note = await screen.findByTestId(`review-receipt-all-${COOLBLUE}-attached`);
     expect(note.textContent).toContain('Attached to');
     expect(note.textContent).toContain('Coolblue');
+    fireEvent.click(screen.getByTestId(`review-receipt-pick-${AMAZON}`));
     fireEvent.click(screen.getByTestId(`review-receipt-all-${COOLBLUE}`));
     fireEvent.click(screen.getByTestId('review-receipt-confirm'));
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('Coolblue'));
   }, 25_000);
 
-  it('the confirm’s receipt rules (#496): with one attached a pick swaps it, None lets it go, untouched it stays; with none attached a proposal is accepted (its own receipt picked too) or turned down', async () => {
-    const { AUTO_STAGE, markedReceiptId, receiptSettlement } = await import('./reviewReceipt');
+  it('the confirm’s receipt rules (#496, #806): a pick of another set replaces what is attached, None lets it go, untouched it stays; with none attached a proposal is accepted (its own receipt picked alone) or turned down when passed over', async () => {
+    const { AUTO_STAGE, markedReceiptIds, receiptSettlement } = await import('./reviewReceipt');
     const r = (id: string) => ({ id, spaceId: 's', source: 'ah', date: '2026-01-01', totalCents: 100, deleted: 0 }) as import('@/db/types').ReceiptRow;
     const proposal = { id: 'link-p', receiptId: 'p', proposedTxId: 't' } as import('@/db/types').LinkedReceipt;
-    const picked = (id: string) => ({ kind: 'picked' as const, receipt: r(id) });
-    expect(receiptSettlement(AUTO_STAGE, r('a'), undefined, null)).toEqual({ kind: 'keep' });
-    expect(receiptSettlement(picked('b'), r('a'), undefined, null)).toEqual({ kind: 'pick', receipt: r('b') });
-    expect(receiptSettlement(picked('a'), r('a'), undefined, null)).toEqual({ kind: 'keep' });
-    expect(receiptSettlement({ kind: 'none' }, r('a'), undefined, null)).toEqual({ kind: 'pick', receipt: null });
-    expect(receiptSettlement(AUTO_STAGE, null, proposal, null)).toEqual({ kind: 'accept', proposal });
-    expect(receiptSettlement(picked('p'), null, proposal, null)).toEqual({ kind: 'accept', proposal });
-    expect(receiptSettlement(picked('b'), null, proposal, null)).toEqual({ kind: 'pick', receipt: r('b'), reject: proposal });
-    expect(receiptSettlement({ kind: 'none' }, null, proposal, null)).toEqual({ kind: 'reject', proposal });
-    expect(receiptSettlement({ kind: 'none' }, null, undefined, r('c'))).toEqual({ kind: 'keep' });
-    expect(receiptSettlement(AUTO_STAGE, null, undefined, r('c'))).toEqual({ kind: 'pick', receipt: r('c') });
-    expect(receiptSettlement(AUTO_STAGE, null, undefined, null)).toEqual({ kind: 'keep' });
-    expect(markedReceiptId(picked('b'), 'a', 'c')).toBe('b');
-    expect(markedReceiptId({ kind: 'none' }, 'a', 'c')).toBeNull();
-    expect(markedReceiptId(AUTO_STAGE, 'a', 'c')).toBe('a');
-    expect(markedReceiptId(AUTO_STAGE, null, 'c')).toBe('c');
-    expect(markedReceiptId(AUTO_STAGE, null, null)).toBeNull();
+    const picked = (...ids: string[]) => ({ kind: 'picked' as const, receipts: ids.map(r) });
+    expect(receiptSettlement(AUTO_STAGE, [r('a')], undefined, null)).toEqual({ kind: 'keep' });
+    expect(receiptSettlement(picked('b'), [r('a')], undefined, null)).toEqual({ kind: 'pick', receipts: [r('b')] });
+    expect(receiptSettlement(picked('a', 'b'), [r('a')], undefined, null)).toEqual({ kind: 'pick', receipts: [r('a'), r('b')] });
+    expect(receiptSettlement(picked('a'), [r('a')], undefined, null)).toEqual({ kind: 'keep' });
+    expect(receiptSettlement(picked('b', 'a'), [r('a'), r('b')], undefined, null)).toEqual({ kind: 'keep' });
+    expect(receiptSettlement({ kind: 'none' }, [r('a'), r('b')], undefined, null)).toEqual({ kind: 'pick', receipts: [] });
+    expect(receiptSettlement(AUTO_STAGE, [], proposal, null)).toEqual({ kind: 'accept', proposal });
+    expect(receiptSettlement(picked('p'), [], proposal, null)).toEqual({ kind: 'accept', proposal });
+    expect(receiptSettlement(picked('b'), [], proposal, null)).toEqual({ kind: 'pick', receipts: [r('b')], reject: proposal });
+    expect(receiptSettlement(picked('p', 'b'), [], proposal, null)).toEqual({ kind: 'pick', receipts: [r('p'), r('b')] });
+    expect(receiptSettlement({ kind: 'none' }, [], proposal, null)).toEqual({ kind: 'reject', proposal });
+    expect(receiptSettlement({ kind: 'none' }, [], undefined, r('c'))).toEqual({ kind: 'keep' });
+    expect(receiptSettlement(AUTO_STAGE, [], undefined, r('c'))).toEqual({ kind: 'pick', receipts: [r('c')] });
+    expect(receiptSettlement(AUTO_STAGE, [], undefined, null)).toEqual({ kind: 'keep' });
+    expect(markedReceiptIds(picked('b', 'd'), ['a'], 'c')).toEqual(['b', 'd']);
+    expect(markedReceiptIds({ kind: 'none' }, ['a'], 'c')).toEqual([]);
+    expect(markedReceiptIds(AUTO_STAGE, ['a', 'e'], 'c')).toEqual(['a', 'e']);
+    expect(markedReceiptIds(AUTO_STAGE, [], 'c')).toEqual(['c']);
+    expect(markedReceiptIds(AUTO_STAGE, [], null)).toEqual([]);
   });
 });
 
@@ -2535,12 +2604,15 @@ describe('#802: the card’s filing by receipt lines while its receipt changes h
   it('stays on the receipt shown, and between the card’s two reads on the one the list says is this card’s; a pick of another receipt or of none lets it go', async () => {
     const { keepsFiling } = await import('./useReviewReceiptLines');
     // suggested, then attached: the same receipt is on show
-    expect(keepsFiling('r1', { id: 'r1' }, () => false)).toBe(true);
+    expect(keepsFiling(['r1'], [{ id: 'r1' }], () => false)).toBe(true);
     // the list of receipts already has it on this payment, the card's own read of it has not landed yet
-    expect(keepsFiling('r1', null, (id) => id === 'r1')).toBe(true);
+    expect(keepsFiling(['r1'], [], (id) => id === 'r1')).toBe(true);
     // the person picked another receipt, or none, or it went to another payment
-    expect(keepsFiling('r1', { id: 'r2' }, () => true)).toBe(false);
-    expect(keepsFiling('r1', null, () => false)).toBe(false);
+    expect(keepsFiling(['r1'], [{ id: 'r2' }], () => true)).toBe(false);
+    expect(keepsFiling(['r1'], [], () => false)).toBe(false);
+    // #806: filed by two receipts, it stays while the card shows both, and goes when one is let go
+    expect(keepsFiling(['r1', 'r2'], [{ id: 'r2' }, { id: 'r1' }], () => false)).toBe(true);
+    expect(keepsFiling(['r1', 'r2'], [{ id: 'r1' }], () => true)).toBe(false);
   });
 });
 
