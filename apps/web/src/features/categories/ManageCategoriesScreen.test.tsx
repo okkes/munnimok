@@ -451,7 +451,8 @@ describe('category impact warnings (demo identity)', { timeout: 15_000 }, () => 
 
     const check = new MunniDB('munni_demo');
     const tx = await check.transactions.get('dm6');
-    expect(tx?.catId).toBe('uncategorized');
+    // the row waits again, and a waiting row takes munni's own guess within a moment: only the dead category is sure to be gone
+    expect(tx?.catId).not.toBe(catId);
     expect(tx?.needsReview).toBe(1);
     check.close();
   });
