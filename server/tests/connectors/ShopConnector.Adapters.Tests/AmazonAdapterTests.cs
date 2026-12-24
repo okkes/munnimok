@@ -618,6 +618,50 @@ public sealed class AmazonAdapterTests
         Assert.Equal(2_997, invoice.Items.Sum(item => item.Total?.Value + (item.Discount?.Amount.Value ?? 0)));
     }
 
+    // made-up variation of the recorded postage invoice: no recording shows a promotion row
+    [Fact]
+    public void A_promotion_is_a_discount_line_of_its_own_and_never_a_product_at_zero()
+    {
+        var page = AmazonFixture.Page("invoice-402-postage").Html
+            .Replace("Porto- en verpakkingskosten:", "Actiekorting:", StringComparison.Ordinal)
+            .Replace("€&nbsp;3,99", "-€&nbsp;3,99", StringComparison.Ordinal);
+
+        var invoice = AmazonOrderParser.ParseInvoice(HtmlParser.Parse(page), Options);
+
+        var promotion = Assert.Single(invoice.Items, item => item.Name == "Actiekorting");
+        Assert.Equal(ReceiptLineKind.Discount, promotion.Kind);
+        Assert.Equal(new Money(-399, "EUR"), promotion.Total);
+        Assert.Null(promotion.Discount);
+        Assert.DoesNotContain(invoice.Items, item => item.Total is { Value: 0 });
+    }
+
+    [Fact]
+    public void A_postage_row_whose_amount_cannot_be_read_stays_as_a_fee_line_without_a_price()
+    {
+        var page = AmazonFixture.Page("invoice-402-postage").Html
+            .Replace("€&nbsp;3,99", "$&nbsp;3,99", StringComparison.Ordinal);
+
+        var invoice = AmazonOrderParser.ParseInvoice(HtmlParser.Parse(page), Options);
+
+        var postage = Assert.Single(invoice.Items, item => item.Kind == ReceiptLineKind.Fee);
+        Assert.Equal("Porto- en verpakkingskosten", postage.Name);
+        Assert.Null(postage.Total);
+        Assert.Equal(new Money(2_997, "EUR"), invoice.StatedTotal);
+    }
+
+    // Totaal is what the order came to, Eindtotaal what was charged: with the second unreadable the first is no stand-in
+    [Fact]
+    public void A_charged_total_that_cannot_be_read_is_missing_rather_than_the_order_total()
+    {
+        var html = AmazonFixture.Page("invoice-402-postage").Html;
+        var charged = html.IndexOf("€&nbsp;29,97", html.IndexOf("Eindtotaal", StringComparison.Ordinal), StringComparison.Ordinal);
+        var page = string.Concat(html.AsSpan(0, charged), "$", html.AsSpan(charged + 1));
+
+        var invoice = AmazonOrderParser.ParseInvoice(HtmlParser.Parse(page), Options);
+
+        Assert.Null(invoice.StatedTotal);
+    }
+
     /// "Totaal" is what the order came to, "Eindtotaal" what was charged: they diverge when a gift card pays part
     [Fact]
     public void The_stated_total_is_what_was_charged()
