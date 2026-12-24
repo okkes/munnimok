@@ -2587,7 +2587,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
           queue={counterBulk.items}
           target={{ id: counterBulk.accountId, name: linkedAccount?.id === counterBulk.accountId ? linkedAccount.name : '' }}
           rows={allTxs ?? []}
-          onResolve={(item, peerId) => void pairFailure.run(() => resolveCounterBulk(item as SpaceTx, peerId))}
+          onResolve={(item, peerId) => resolveCounterBulk(item as SpaceTx, peerId)}
           onDone={(resolved) => {
             if (resolved > 0) void logActivity(store, repo, spaceId, 'txCategory', `${txTitle(tx)} +${resolved}`);
             setCounterBulk(null);

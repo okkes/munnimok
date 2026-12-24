@@ -517,6 +517,53 @@ describe('RecurringScreen (demo identity)', () => {
     db.close();
   }, 20_000);
 
+  it('a counter pick on the match sheet that does not save says so on the queue, which stays on its payment', async () => {
+    holdFillPass();
+    const db = new MunniDB('munni_demo');
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+    const seedRepo = new Repo(new DexieBackend(db), new HlcClock('seed-pot'), { trackOutbox: false });
+    // a pot at a bank: its side of a payment is a row the bank brings, so each payment picks its own
+    await seedRepo.upsert('account', DEMO_SPACE_ID, 'pot_bank', {
+      name: 'Bank Pot', type: 'savings', source: 'connector', currency: 'EUR', balanceCents: 10_000, openingCents: 10_000,
+    });
+    await seedNetflixPattern(db, 1);
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'pot_0', {
+      accountId: 'pot_bank', date: monthsAgo(0, Math.min(new Date().getDate(), 28)), amountCents: 1399, currency: 'EUR',
+      merchant: 'Pot side', catId: 'uncategorized', needsReview: 0,
+    });
+
+    fireEvent.click(await screen.findByTestId('recurring-suggestions-banner', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('recurring-accept-netflix com'));
+    fireEvent.click(await screen.findByTestId('recform-cat'));
+    fireEvent.click(await screen.findByTestId('catpicker-savingDeposit'));
+    fireEvent.click(await screen.findByTestId('recform-counter'));
+    fireEvent.click(await screen.findByTestId('recform-counter-acct-pot_bank'));
+    await waitFor(() => expect(screen.getByTestId('recform-counter').textContent).toContain('Bank Pot'));
+    fireEvent.click(screen.getByTestId('recform-save'));
+    await screen.findByTestId('recmatch-list', {}, { timeout: 5000 });
+    await waitFor(() => expect(document.querySelectorAll('[data-testid^="recmatch-pick-"]:checked')).toHaveLength(4));
+    for (const id of ['nfx_1', 'nfx_2', 'nfx_3']) fireEvent.click(screen.getByTestId(`recmatch-pick-${id}`));
+    await waitFor(() => expect(document.querySelectorAll('[data-testid^="recmatch-pick-"]:checked')).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('recmatch-apply'));
+    expect((await screen.findByTestId('counter-queue-context', {}, { timeout: 8000 })).textContent).toContain('1/1');
+
+    const failing = vi.spyOn(Repo.prototype, 'atomic').mockRejectedValueOnce(new Error('the store refused the write'));
+    try {
+      fireEvent.click((await screen.findByTestId('counter-dup-pot_0')).querySelector('button')!);
+      expect((await screen.findByTestId('counter-queue-failed')).textContent).toContain('Not saved');
+    } finally {
+      failing.mockRestore();
+    }
+    expect(screen.getByTestId('counter-queue-context').textContent).toContain('1/1');
+    expect((await db.transactions.get('nfx_0'))?.transferPeerId ?? null).toBeNull();
+
+    fireEvent.click((await screen.findByTestId('counter-dup-pot_0')).querySelector('button')!);
+    await waitFor(async () => expect((await db.transactions.get('nfx_0'))?.transferPeerId).toBe('pot_0'), { timeout: 8000 });
+    expect((await db.transactions.get('pot_0'))?.transferPeerId).toBe('nfx_0');
+    db.close();
+  }, 30_000);
+
   it('a steady loan-shaped pattern (DUO) is offered on the debts screen and tracks in place, prefilled', async () => {
     const db = new MunniDB('munni_demo');
     renderApp('/debts');

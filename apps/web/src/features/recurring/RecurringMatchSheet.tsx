@@ -11,7 +11,6 @@ import type { TransactionRow } from '@/db/types';
 import { BulkCounterQueue } from '@/features/transactions/TxKindSheet';
 import { writeRecurringLink } from '@/application/recurring';
 import { logActivity } from '@/application/activity';
-import { reportError } from '@/lib/report';
 import { txTitle } from '@/lib/text';
 import { REIMBURSED_ID } from '@/domain/categories';
 import { merchantKey } from '@/domain/merchantKey';
@@ -160,7 +159,7 @@ export function RecurringMatchSheet({ recId, onClose }: Readonly<{ recId: string
           queue={counterQueue}
           target={{ id: counterAcct.id, name: counterAcct.name }}
           rows={txs ?? []}
-          onResolve={(item, peerId) => void resolveCounter(item, peerId).catch((err: unknown) => reportError('recurring-match', err))}
+          onResolve={(item, peerId) => resolveCounter(item, peerId)}
           onDone={() => {
             setCounterQueue(null);
             onClose();

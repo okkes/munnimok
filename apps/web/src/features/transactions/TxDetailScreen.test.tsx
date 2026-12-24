@@ -1055,6 +1055,12 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
     expect(sibling?.transferPeerId ?? null).toBeNull();
     expect(sibling?.linkedAccountId ?? null).toBeNull();
     expect((await db.transactions.get('qc2'))?.transferPeerId ?? null).toBeNull();
+    // said on the queue itself, which stays on that payment: a second pick pairs the two
+    expect((await screen.findByTestId('counter-queue-failed')).textContent).toContain('Not saved');
+    expect(screen.getByTestId('counter-queue-context').textContent).toContain('1/1');
+    fireEvent.click((await screen.findByTestId('counter-dup-qc2')).querySelector('button')!);
+    await waitFor(async () => expect((await db.transactions.get('dt2'))?.transferPeerId).toBe('qc2'), { timeout: 8000 });
+    expect((await db.transactions.get('qc2'))?.transferPeerId).toBe('dt2');
     db.close();
   }, 25_000);
 
