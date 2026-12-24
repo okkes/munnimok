@@ -71,6 +71,43 @@ describe('Debts (demo identity)', () => {
     expect(screen.getByTestId('debts-total-owed').textContent).not.toContain('1,700');
   });
 
+  it('a loan kept in dollars shows its own figures in dollars, on its card and on its own screen', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const repo = demoRepo(db);
+    await repo.upsert('account', 'demo_space', 'usd-loan', { name: 'Dollar loan', type: 'loan', source: 'manual', currency: 'USD', balanceCents: -50_000, openingCents: -50_000, originalCents: 80_000, paymentCents: 5_000 });
+    db.close();
+    cleanup();
+    renderApp('/debts');
+    const card = await screen.findByTestId('debt-card-usd-loan', undefined, { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('debt-remaining-usd-loan').textContent).toBe('$500.00'));
+    expect(card.textContent).toContain('$800.00');
+    expect(card.textContent).toContain('$50.00');
+    fireEvent.click(card);
+    await waitFor(() => expect(screen.getByTestId('debtdetail-remaining').textContent).toBe('$500.00'), { timeout: 5000 });
+    const detail = screen.getByTestId('screen-debt-detail').textContent ?? '';
+    expect(detail).toContain('$800.00');
+    expect(detail).toContain('$50.00');
+  }, 15_000);
+
+  it('bare payments in two currencies are not added up as one: the one without a rate is left out, and the card says so', async () => {
+    renderApp('/debts');
+    await screen.findByTestId('screen-debts');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const repo = demoRepo(db);
+    const base = { accountId: 'demo_main', needsReview: 0 as const, txType: 'debtPayment' as const, catId: 'loanRepayment' };
+    await repo.upsert('transaction', 'demo_space', 'bare-eur', { ...base, currency: 'EUR', date: '2026-07-01', amountCents: -15_000, merchant: 'Loan Example' });
+    await repo.upsert('transaction', 'demo_space', 'bare-usd', { ...base, currency: 'USD', date: '2026-07-15', amountCents: -4_000, merchant: 'Loan Example' });
+    db.close();
+    await waitFor(() => expect(screen.getByTestId('debts-unassigned-not-counted').textContent).toMatch(/not counted/i), { timeout: 5000 });
+    const card = screen.getByTestId('debts-unassigned').textContent ?? '';
+    expect(card).toContain('€150.00');
+    expect(card).not.toContain('190');
+  }, 15_000);
+
   it('#693: a loan paid back beyond what it owed says so — on the list, on the loan with the payment that went past zero, and on that payment', async () => {
     renderApp('/home');
     await screen.findByTestId('screen-home');

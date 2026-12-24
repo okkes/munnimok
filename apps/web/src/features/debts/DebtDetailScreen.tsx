@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
 import { localDate } from '@/domain/periods';
-import { useQuery } from '@/db/useQuery';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { LOCALES, useLang } from '@/i18n';
 import { useData } from '@/app/data';
@@ -30,12 +29,11 @@ import { OthersLoanNote, useLoanWritable } from './sharedLoan';
 export function DebtDetailScreen() {
   const { t, lang } = useLang();
   const navigate = useNavigate();
-  const { store, repo, spaceId } = useData();
+  const { store, repo } = useData();
   const { debtId } = useParams({ strict: false }) as { debtId: string };
   const statuses = useLoanStatuses();
   // the full history: the match sheet links pre-start payments, and a list that hid them would look like the link vanished
   const txs = useSpaceHistoryTransactions();
-  const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
   const [editing, setEditing] = useState<AccountRow | null>(null);
   const [matchOpen, setMatchOpen] = useState(false);
   const [wayOutFailed, setWayOutFailed] = useState(false);
@@ -62,10 +60,10 @@ export function DebtDetailScreen() {
 
   const { account, remainingCents, progress } = status;
   const canChange = loanWritable(account);
-  const currency = space?.currency ?? 'EUR';
-  const money = (cents: number) => fmt(cents, currency);
+  // every figure here is the loan's own: in the currency the loan is kept in, whatever the space counts in
+  const money = (cents: number) => fmt(cents, account.currency);
   // #530: what is owed and the loan's size hide with the sensitive figures; payments stay
-  const owed = (cents: number) => fmtSensitive(cents, currency);
+  const owed = (cents: number) => fmtSensitive(cents, account.currency);
   const whenever = hasNoFixedPayment(account);
   const { estimate, projection } = loanPayoff(account, remainingCents, loanPaymentsIn(account, payments, rates), today);
 

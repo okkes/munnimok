@@ -19,6 +19,7 @@ import { loanPayoff, monthAfter, planDebtsIn, simulateBaseline } from '@/domain/
 import { detectRecurring } from '@/domain/detectRecurring';
 import type { RecurringSuggestion } from '@/domain/detectRecurring';
 import { looksLikeDebtCreditor } from '@/domain/detectDebts';
+import { sumIn } from '@/domain/fx';
 import type { AccountRow } from '@/db/types';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
@@ -55,12 +56,18 @@ function UnassignedPaymentsCard({
 }: Readonly<{ bare: SpaceTx[]; loans: readonly AccountRow[]; currency: string }>) {
   const { t } = useLang();
   const { fmt } = useDisplayMoney();
+  const rates = useRateBook();
   const transform = useTxTransform();
   const [open, setOpen] = useState(false);
   const [assignTx, setAssignTx] = useState<SpaceTx | null>(null);
   const targets = loans.filter((a) => a.archived !== 1);
   if (bare.length === 0) return null;
-  const total = bare.reduce((sum, tx) => sum + Math.abs(tx.amountCents), 0);
+  // each payment counts at its own day's rate; one without a rate is left out, and the card says so
+  const total = sumIn(
+    bare.map((tx) => ({ money: { cents: Math.abs(tx.amountCents), currency: tx.currency }, on: tx.date })),
+    currency,
+    rates,
+  );
   return (
     <>
       <button
@@ -72,9 +79,10 @@ function UnassignedPaymentsCard({
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline justify-between gap-2">
             <span className="truncate text-[15px] font-semibold text-ink">{t('debts.unassigned')}</span>
-            <span className="m-num shrink-0 text-[14px] font-semibold text-ink">{fmt(total, currency)}</span>
+            <span className="m-num shrink-0 text-[14px] font-semibold text-ink">{markEstimated(fmt(total.cents, currency), total.estimated)}</span>
           </span>
           <span className="block text-[11px] text-ink-4">{t('debts.unassignedSub', { n: bare.length })}</span>
+          <NotCountedNote count={total.missing.length} testId="debts-unassigned-not-counted" className="-mx-1" />
         </span>
       </button>
       <Sheet open={open} onOpenChange={setOpen} title={t('debts.unassigned')} size="tall">
@@ -165,6 +173,7 @@ export function DebtsScreen() {
     if (account && loanMatchCandidates(account, historyTxs ?? []).length > 0) setMatchFor(id);
   };
 
+  // the totals are in the space's currency; a loan's own figures are in the currency the loan is kept in
   const { fmt, fmtSensitive } = useDisplayMoney();
   const money = (cents: number) => fmt(cents, currency);
   // #530: what is owed — and a loan's size — hides with the sensitive figures; the payments stay
@@ -201,8 +210,8 @@ export function DebtsScreen() {
       ? localDate(`${projection.endMonth}-01`).toLocaleDateString(LOCALES[lang], { month: 'short', year: 'numeric' })
       : null;
     const subParts = [
-      account.originalCents ? t('budgets.of', { amount: owed(account.originalCents) }) : null,
-      account.paymentCents ? t(paymentLabelKey(account.paymentEvery), { amount: money(account.paymentCents) }) : null,
+      account.originalCents ? t('budgets.of', { amount: fmtSensitive(account.originalCents, account.currency) }) : null,
+      account.paymentCents ? t(paymentLabelKey(account.paymentEvery), { amount: fmt(account.paymentCents, account.currency) }) : null,
       hasNoFixedPayment(account) ? t('debts.noFixedPayment') : null,
       freeLabel ? t('debts.freeBy', { date: freeLabel }) : null,
     ].filter(Boolean);
@@ -219,13 +228,13 @@ export function DebtsScreen() {
             <span className="flex items-baseline justify-between gap-2">
               <span className="truncate text-[15px] font-semibold text-ink">{account.name}</span>
               <span className="m-num shrink-0 text-[14px] font-semibold text-ink" data-testid={`debt-remaining-${account.id}`}>
-                {owed(remainingCents)}
+                {fmtSensitive(remainingCents, account.currency)}
               </span>
             </span>
             {subParts.length > 0 && <span className="block text-[11px] text-ink-4">{subParts.join(' · ')}</span>}
             {overpaidCents > 0 && (
               <span className="block text-[11px] font-medium text-warning" data-testid={`debt-overpaid-${account.id}`}>
-                {t('debts.overpaidTitle', { amount: owed(overpaidCents) })}
+                {t('debts.overpaidTitle', { amount: fmtSensitive(overpaidCents, account.currency) })}
               </span>
             )}
           </span>
@@ -281,7 +290,7 @@ export function DebtsScreen() {
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[14px] font-semibold text-ink">{s.name}</span>
                     <span className="block text-[11px] text-ink-3">
-                      {t(paymentLabelKey(s.every), { amount: money(s.amountCents) })} ·{' '}
+                      {t(paymentLabelKey(s.every), { amount: fmt(s.amountCents, s.currency) })} ·{' '}
                       {t('recurring.confidence', { n: s.confidence })}
                     </span>
                   </span>
