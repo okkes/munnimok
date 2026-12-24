@@ -1,7 +1,6 @@
 import { autoSubFor, stampMovementSub } from '@/domain/categories';
 import { mirrorTxId } from '@/domain/feedIds';
 import { accountStamp, movementCatFor } from '@/domain/txType';
-import { remainingCents } from '@/domain/reimbursement';
 import { suggestCounter } from '@/domain/counterAmount';
 import { convertMinor } from '@/domain/currency';
 import type { RateBook } from '@/domain/fx';
@@ -105,17 +104,6 @@ async function bookableCounter(store: StorageBackend, spaceId: string, accountId
   const named = await mintableCounter(store, accountId);
   if (!named) return null;
   return (await asSpaceAccount(store, spaceId, named))?.outside ? null : named;
-}
-
-/** #775: a loan payment that came back in full paid nothing off, so munni keeps no leg of its own for it. Savings and
- *  the like keep theirs: whoever paid it back, the money still stands on that account */
-export async function loanLetsGo(
-  store: StorageBackend,
-  linkedAccountId: string | undefined,
-  tx: Pick<TransactionRow, 'amountCents' | 'reimbursements'>,
-): Promise<boolean> {
-  if (!linkedAccountId || tx.amountCents >= 0 || remainingCents(tx) > 0) return false;
-  return accountStamp((await store.get('account', linkedAccountId))?.type) === 'debtPayment';
 }
 
 /** the category a leg is born with: its own account's kind first, else the kind of the account the money came from, as
