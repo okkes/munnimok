@@ -4,6 +4,8 @@ import { visibleAccounts } from '@/db/joined';
 import { isDebtTracked, loanProgress, loanRemainingCents, paidOffYear } from '@/domain/debts';
 import { isRetiredDefault } from '@/domain/defaultAccounts';
 import { merchantKey } from '@/domain/merchantKey';
+import { convert } from '@/domain/fx';
+import type { RateBook } from '@/domain/fx';
 import { cameBackInFull } from './loanBalance';
 import type { SpaceTx } from './transactions';
 import type { StorageBackend } from '@/db/backend';
@@ -37,6 +39,21 @@ export function loanPaymentsOf(account: Pick<AccountRow, 'id' | 'merchantKey'>, 
     })
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, 50);
+}
+
+/** the payments in the loan's own currency, for what is worked out from them: one in another currency at its date, one
+ *  without a rate left out rather than counted as it stands */
+export function loanPaymentsIn(
+  account: Pick<AccountRow, 'currency'>,
+  payments: readonly SpaceTx[],
+  rates: RateBook,
+): { date: string; amountCents: number }[] {
+  return payments.flatMap((tx) => {
+    if (!account.currency || !tx.currency) return [{ date: tx.date, amountCents: tx.amountCents }];
+    const out = convert({ cents: Math.abs(tx.amountCents), currency: tx.currency }, account.currency, tx.date, rates);
+    if (out.kind === 'noRate') return [];
+    return [{ date: tx.date, amountCents: tx.amountCents < 0 ? -out.cents : out.cents }];
+  });
 }
 
 export interface LoanStatus {

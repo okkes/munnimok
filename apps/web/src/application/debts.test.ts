@@ -6,7 +6,22 @@ import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { defaultAccountId } from '@/domain/defaultAccounts';
 import { HlcClock } from '@/sync/hlc';
-import { debtsMissingRate } from './debts';
+import { debtsMissingRate, loanPaymentsIn } from './debts';
+import type { SpaceTx } from './transactions';
+import type { RateBook } from '@/domain/fx';
+
+describe('loanPaymentsIn', () => {
+  const book: RateBook = { between: (from, to) => (from === 'USD' && to === 'EUR' ? { rate: 0.8, on: '2026-11-01', source: 'ECB' } : null) };
+  const pay = (id: string, amountCents: number, currency: string) => ({ id, date: '2026-11-02', amountCents, currency }) as SpaceTx;
+
+  it('reads every payment in the loan\'s currency, at its date; one without a rate is left out, never counted as it stands', () => {
+    const payments = [pay('eur', -5_000, 'EUR'), pay('usd', -10_000, 'USD'), pay('try', -90_000, 'TRY')];
+    expect(loanPaymentsIn({ currency: 'EUR' }, payments, book)).toEqual([
+      { date: '2026-11-02', amountCents: -5_000 },
+      { date: '2026-11-02', amountCents: -8_000 },
+    ]);
+  });
+});
 
 describe('debtsMissingRate', () => {
   const stores: DexieBackend[] = [];

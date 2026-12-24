@@ -7,8 +7,9 @@ import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { logActivity } from '@/application/activity';
-import { loanPaymentsOf, useLoanStatuses } from '@/application/debts';
+import { loanPaymentsIn, loanPaymentsOf, useLoanStatuses } from '@/application/debts';
 import { loanOverpaidOf, overpaidByPayment } from '@/application/loanBalance';
+import { useRateBook } from '@/application/fxBook';
 import { useSpaceHistoryTransactions } from '@/application/transactions';
 import { localToday } from '@/application/recurring';
 import { hasNoFixedPayment } from '@/domain/debts';
@@ -52,8 +53,9 @@ export function DebtDetailScreen() {
 
   // #693: the payments that took the loan past zero, with the part of each that was too much — read from every row of
   // the loan, not the newest fifty the list shows
-  const overBy = useMemo(() => (status && txs ? overpaidByPayment(status.account, txs) : new Map<string, number>()), [status, txs]);
-  const overpaidCents = useMemo(() => (status && txs ? loanOverpaidOf(status.account, txs) : 0), [status, txs]);
+  const rates = useRateBook();
+  const overBy = useMemo(() => (status && txs ? overpaidByPayment(status.account, txs, rates) : new Map<string, number>()), [status, txs, rates]);
+  const overpaidCents = useMemo(() => (status && txs ? loanOverpaidOf(status.account, txs, rates) : 0), [status, txs, rates]);
 
   const { fmt, fmtSensitive } = useDisplayMoney();
   if (!status) return <div className="h-full" data-testid="screen-debt-detail" />;
@@ -65,7 +67,7 @@ export function DebtDetailScreen() {
   // #530: what is owed and the loan's size hide with the sensitive figures; payments stay
   const owed = (cents: number) => fmtSensitive(cents, currency);
   const whenever = hasNoFixedPayment(account);
-  const { estimate, projection } = loanPayoff(account, remainingCents, payments, today);
+  const { estimate, projection } = loanPayoff(account, remainingCents, loanPaymentsIn(account, payments, rates), today);
 
   // a paid-off loan archives (history kept); a credit card just stops tracking, it is still a live account
   const isCredit = account.type === 'credit';

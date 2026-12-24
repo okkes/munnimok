@@ -1669,11 +1669,12 @@ function DetailAccountBlock({
   const loanSide = [booked, account].find((candidate) => candidate?.type === 'loan' || candidate?.type === 'mortgage');
   // every row of the loan, as its page reads them: one borrowed before the space's start is still owed
   const ledger = useSpaceHistoryTransactions(!!loanSide);
+  const rates = useRateBook();
   const overpaid = useMemo(() => {
     if (!loanSide || !ledger) return 0;
-    const by = overpaidByPayment(loanSide, ledger);
+    const by = overpaidByPayment(loanSide, ledger, rates);
     return by.get(tx.id) ?? (tx.transferPeerId ? by.get(tx.transferPeerId) : undefined) ?? 0;
-  }, [loanSide, ledger, tx.id, tx.transferPeerId]);
+  }, [loanSide, ledger, tx.id, tx.transferPeerId, rates]);
   // one-shot with a busy latch: the liveQuery re-emit that hides the offer trails the write; a double-tap applied the delta twice
   const countIn = () => {
     if (!loanCount) return;
@@ -1684,7 +1685,6 @@ function DetailAccountBlock({
   };
   // #775: somebody else may have paid the loan for the person, so the leg can be put back, and an older one taken off
   const paidBack = accountStamp(booked?.type) === 'debtPayment' && cameBackInFull(tx);
-  const rates = useRateBook();
   const createLeg = (typed: number | undefined) =>
     void oncePerRow(`mirror:${tx.id}`, () => healMissingMirror(store, repo, tx, rates, typed)).catch(() => undefined);
   // #696: with an account on the other side this is a movement, and it is drawn as one
@@ -1788,7 +1788,7 @@ function DetailAccountBlock({
       {overpaid > 0 && loanSide && (
         <p className="flex items-start gap-2 border-t border-line-2 bg-warning-soft px-4 py-2.5 text-[12px] leading-snug text-ink-2" data-testid="tx-detail-loan-overpaid">
           <Icon name="alert-outline" size={16} color="var(--m-warning)" />
-          <span>{t('tx.loanOverpaid', { amount: fmtCents(overpaid, tx.currency, lang), name: loanSide.name })}</span>
+          <span>{t('tx.loanOverpaid', { amount: fmtCents(overpaid, loanSide.currency, lang), name: loanSide.name })}</span>
         </p>
       )}
       {pairState === 'peered' && (

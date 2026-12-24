@@ -30,6 +30,7 @@ import { localToday, useRecurrings } from '@/application/recurring';
 import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
 import { legInOtherCurrency, planMirrorChange } from '@/application/mirrorMint';
 import type { MirrorSource } from '@/application/mirrorMint';
+import type { RateBook } from '@/domain/fx';
 import { useRateBook } from '@/application/fxBook';
 import { suggestCounter } from '@/domain/counterAmount';
 import type { CounterSuggestion } from '@/domain/counterAmount';
@@ -821,18 +822,21 @@ function loanOverNoteFor(
     isExpense: boolean;
     cents: number | null;
     date: string;
+    /** the payment's own currency: what it pays is converted into the loan's at its date */
+    currency: string;
     loan: (Parameters<typeof wouldOverpayCents>[0] & { name: string; currency: string }) | undefined;
     rows: readonly SpaceTx[] | undefined;
+    rates: RateBook;
   },
 ): string | undefined {
-  const { loan, cents, rows } = entry;
+  const { loan, cents, rows, rates } = entry;
   if (entry.editing || entry.adjustment || !entry.isExpense || !loan || !cents || !rows) return undefined;
-  const over = wouldOverpayCents(loan, { amountCents: -cents, date: entry.date }, rows);
+  const over = wouldOverpayCents(loan, { amountCents: -cents, date: entry.date, currency: entry.currency }, rows, rates);
   if (over <= 0) return undefined;
   return t('tx.loanWouldOverpay', {
     amount: fmtCents(over, loan.currency, lang),
     name: loan.name,
-    owed: fmtCents(loanOwedOf(loan, rows), loan.currency, lang),
+    owed: fmtCents(loanOwedOf(loan, rows, rates), loan.currency, lang),
   });
 }
 
@@ -1005,7 +1009,9 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   // #693: what the loan still owes reads its own rows too; only a new payment asks
   const loanRows = useSpaceHistoryTransactions(!tx && !adjustment && (bookedCounter?.type === 'loan' || bookedCounter?.type === 'mortgage'));
   const legCounter = useLegCounter({ open, tx, account: bookedCounter, adjustment, cents, currency: formCurrency, date });
-  const loanOverNote = loanOverNoteFor(t, lang, { editing: !!tx, adjustment, isExpense, cents, date, loan: bookedCounter, rows: loanRows });
+  const loanOverNote = loanOverNoteFor(t, lang, {
+    editing: !!tx, adjustment, isExpense, cents, date, currency: formCurrency, loan: bookedCounter, rows: loanRows, rates: legCounter.rates,
+  });
   const zeroCounts = landsOnBalance(adjustment, adjustTarget);
   const noAmount = amountMissing(cents, zeroCounts);
   const reimb = useStagedReimbursements({

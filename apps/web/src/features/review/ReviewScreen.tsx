@@ -682,17 +682,18 @@ function loanOverNote(
   tx: Pick<SpaceTx, 'id' | 'amountCents' | 'date' | 'currency' | 'transferPeerId' | 'loanCounted' | 'linkedAccountId'>,
   draft: ReviewDraft | null,
   rows: readonly SpaceTx[] | undefined,
+  rates: RateBook,
 ): string | undefined {
   if (!loan || !rows || draft?.linkedAccountId !== loan.id || draft.splits?.length || draft.cats?.length) return undefined;
   // #565: a payment munni linked when it landed has moved the loan already — the card says what it did, not what it would do
   if (tx.linkedAccountId === loan.id) {
-    const steps = overpaidByPayment(loan, rows);
+    const steps = overpaidByPayment(loan, rows, rates);
     const beyond = steps.get(tx.id) ?? (tx.transferPeerId ? steps.get(tx.transferPeerId) : undefined) ?? 0;
-    return beyond > 0 ? t('tx.loanOverpaid', { amount: fmtCents(beyond, tx.currency, lang), name: loan.name }) : undefined;
+    return beyond > 0 ? t('tx.loanOverpaid', { amount: fmtCents(beyond, loan.currency, lang), name: loan.name }) : undefined;
   }
-  const over = wouldOverpayCents(loan, tx, rows);
+  const over = wouldOverpayCents(loan, tx, rows, rates);
   if (over <= 0) return undefined;
-  return t('tx.loanWouldOverpay', { amount: fmtCents(over, tx.currency, lang), name: loan.name, owed: fmtCents(loanOwedOf(loan, rows), loan.currency, lang) });
+  return t('tx.loanWouldOverpay', { amount: fmtCents(over, loan.currency, lang), name: loan.name, owed: fmtCents(loanOwedOf(loan, rows, rates), loan.currency, lang) });
 }
 
 /** the amount the person typed on the card for a hand-kept account kept in another currency: the leg the confirm made
@@ -2598,7 +2599,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
                     linkedAccountId={draft.linkedAccountId}
                     onEdit={counterRowDoors.onEdit}
                     required={counterRequired}
-                    note={loanOverNote(t, lang, counterAcct, tx, draft, loanRows)}
+                    note={loanOverNote(t, lang, counterAcct, tx, draft, loanRows, legAmount.rates)}
                     counterTx={counterTxRow}
                   />
                   {legAmount.field}
