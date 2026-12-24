@@ -8,9 +8,10 @@ import { useQuery } from '@/db/useQuery';
 import { visibleTransactions } from '@/db/joined';
 import type { EventRow } from '@/db/types';
 import { unitRefsIn, wholeEvent } from '@/domain/eventClaims';
-import { eventNetText, eventTotals } from '@/domain/events';
+import { eventNetText, eventTally, eventTotals } from '@/domain/events';
 import { useRateBook } from '@/application/fxBook';
 import { inSpaceAt } from '@/domain/trends';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { Icon } from '@/ui/Icon';
 import { Pill } from '@/ui/primitives';
@@ -188,7 +189,14 @@ function EventPeek({ event, testId }: Readonly<{ event: EventRow; testId: string
       // a shared event counts every space's payments, a payment two spaces hold once
       const lens = { currency, book };
       const whole = wholeEvent(eventTotals(txs, event.id, inSpaceAt(lens)), unitRefsIn(txs, event.id), claims, spaceId, lens);
-      return { totals: whole.totals, count: count + whole.others.length, currency };
+      const tally = eventTally(txs, event.id, lens);
+      return {
+        totals: whole.totals,
+        count: count + whole.others.length,
+        currency,
+        estimated: tally.estimated || whole.estimated,
+        leftOut: tally.missing.length + whole.uncounted,
+      };
     },
     [event.id, openSpace, book],
   );
@@ -198,9 +206,10 @@ function EventPeek({ event, testId }: Readonly<{ event: EventRow; testId: string
       <div className="px-3 py-2">
         {summary && (
           <span className="m-num block text-[13px] font-semibold text-ink">
-            {t('events.peekTotal', { amount: eventNetText(summary.totals.netCents, summary.currency, fmt), n: summary.count })}
+            {t('events.peekTotal', { amount: markEstimated(eventNetText(summary.totals.netCents, summary.currency, fmt), summary.estimated), n: summary.count })}
           </span>
         )}
+        {summary && <NotCountedNote count={summary.leftOut} testId={`${testId}-not-counted`} className="-mx-1" />}
         {event.note && <p className="mt-0.5 text-[12px] text-ink-3">{event.note}</p>}
       </div>
     </div>

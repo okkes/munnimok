@@ -399,6 +399,28 @@ describe('Events (demo identity)', () => {
     await waitFor(() => expect(screen.getByTestId('tx-detail-event-row').textContent).toContain('Les Sorbiers'));
   }, 20_000);
 
+  it('#804: an event peeked at in a picker marks a total that holds a converted payment and says what it left out', async () => {
+    const first = renderApp('/events');
+    await screen.findByTestId('screen-events');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-peek'), { trackOutbox: false });
+    await saveEvent(repo, DEMO_SPACE_ID, 'ev-peek', { name: 'Road trip' });
+    const paid = { accountId: 'demo_main', date: isoDaysAgo(3), merchant: 'Diner', catId: 'restaurants', needsReview: 0 as const, eventId: 'ev-peek' };
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'peek-usd', { ...paid, amountCents: -125_00, currency: 'USD' });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'peek-gbp', { ...paid, amountCents: -10_00, currency: 'GBP' });
+    await db.meta.put({ key: 'fxRates', value: { v: 2, fixings: { [isoDaysAgo(5)]: { USD: '1.25' } }, asked: {} } });
+    db.close();
+    first.unmount();
+
+    renderApp('/transactions/dm6');
+    fireEvent.click(await screen.findByTestId('tx-detail-event-row'));
+    fireEvent.click(await screen.findByTestId('tx-event-ev-peek-peek'));
+    // 125 dollars are 100 euro at the fixing before the day; the pounds have no rate
+    await waitFor(() => expect(screen.getByTestId('tx-event-ev-peek-preview').textContent).toMatch(/≈ €100[.,]00/), { timeout: 8000 });
+    expect(screen.getByTestId('tx-event-ev-peek-preview-not-counted').textContent).toBe('1 amount without an exchange rate is not counted');
+  }, 25_000);
+
   it('#493 (user ss): a paid-back expense and the credit that paid it read as settled in the event', async () => {
     renderApp('/events');
     await screen.findByTestId('screen-events');
@@ -793,6 +815,8 @@ describe('Events (demo identity)', () => {
     cleanup();
     renderApp('/events');
     await waitFor(() => expect(screen.getByTestId('event-total-ev-lake').textContent).toMatch(/€65[.,]00/), { timeout: 8000 });
+    // the card's total leaves the pounds out as well, and says so
+    expect(screen.getByTestId('event-not-counted-ev-lake').textContent).toBe('1 amount without an exchange rate is not counted');
 
     // from Family: the boat is its own row, with its own category; the Demo claim of it is not shown again
     const check = new MunniDB('munni_demo');

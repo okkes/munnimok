@@ -359,7 +359,7 @@ export function EventsScreen() {
     // a shared event's card counts every space's payments, a payment two spaces hold once
     const own = eventTotals(txs ?? [], event.id, inSpace);
     const tally = eventTally(txs ?? [], event.id, lens);
-    const { totals, estimated } = wholeEvent(own, unitRefsIn(txs ?? [], event.id), sharedClaims?.get(event.id), spaceId, lens);
+    const { totals, estimated, uncounted } = wholeEvent(own, unitRefsIn(txs ?? [], event.id), sharedClaims?.get(event.id), spaceId, lens);
     const cost = Math.max(totals.netCents, 0);
     // with no rate the budget is named as it was set and nothing is measured against it
     const budget = eventBudgetIn(event, currency, book);
@@ -402,7 +402,7 @@ export function EventsScreen() {
             </span>
           )}
           {budgetCents !== null && budgetCents > 0 && <ProgressBar className="mt-2" value={cost / budgetCents} tone={overBudget ? 'negative' : 'accent'} testId={`event-progress-${event.id}`} />}
-          <NotCountedNote count={tally.missing.length} testId={`event-not-counted-${event.id}`} className="mt-1" />
+          <NotCountedNote count={tally.missing.length + uncounted} testId={`event-not-counted-${event.id}`} className="mt-1" />
         </div>
       </button>
     );
