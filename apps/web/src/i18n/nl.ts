@@ -1331,6 +1331,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'space.settings': 'Instellingen',
   'space.currency': 'Valuta',
   'space.ledgerCurrency': 'Grootboekvaluta',
+  'space.currencyFixed': 'Ligt vast, omdat er budgetten, doelen, vaste lasten of plannen in worden bijgehouden.',
   'space.ledgerCurrencyInfo': 'De vaste eenheid waarin deze ruimte haar boekhouding voert: budgetten, doelen en periodetotalen zijn hier voor elk lid in verankerd. Hoe bedragen aan jou persoonlijk getoond worden, is de weergavevaluta op je profiel.',
   'space.currencySub': 'Weergavevaluta voor deze ruimte',
   'space.period': 'Periode',

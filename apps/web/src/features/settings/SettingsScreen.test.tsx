@@ -57,6 +57,26 @@ describe('SettingsScreen (demo identity)', () => {
     db.close();
   });
 
+  it('the space\'s currency is fixed once a budget is kept in it, and the sheet says why', async () => {
+    renderApp('/settings');
+    await screen.findByTestId('screen-settings');
+    await waitFor(() => expect(screen.getByTestId('settings-currency-value').textContent).toBe('EUR'));
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const { DEMO_SPACE_ID } = await import('@/db/seed');
+    const db = new MunniDB('munni_demo');
+    await new Repo(new DexieBackend(db), new HlcClock('fixed'), { trackOutbox: false }).upsert('budget', DEMO_SPACE_ID, 'b-fixed', { catIds: ['groceries'], amountCents: 40_000 });
+    db.close();
+    cleanup();
+    renderApp('/settings');
+    await screen.findByTestId('screen-settings');
+    fireEvent.click(await screen.findByTestId('settings-currency-row'));
+    expect((await screen.findByTestId('space-currency-fixed')).textContent).toMatch(/budgets/);
+    expect((screen.getByTestId('space-currency-TRY') as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('history start stages as a draft with counted impact; Apply commits (arc 5)', async () => {
     renderApp('/settings');
     await screen.findByTestId('screen-settings');

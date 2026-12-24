@@ -1331,6 +1331,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'space.settings': 'Ayarlar',
   'space.currency': 'Para birimi',
   'space.ledgerCurrency': 'Defter para birimi',
+  'space.currencyFixed': 'Sabit, çünkü bütçeler, hedefler, düzenli giderler veya planlar bu para biriminde tutuluyor.',
   'space.ledgerCurrencyInfo': 'Bu alanın defterini tuttuğu sabit birim: bütçeler, hedefler ve dönem toplamları her üye için buna bağlıdır. Tutarların sana nasıl gösterileceği ise profilindeki görüntüleme para birimidir.',
   'space.currencySub': 'Bu alan için görüntüleme para birimi',
   'space.period': 'Dönem',

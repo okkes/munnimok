@@ -1329,6 +1329,7 @@ export const en = {
   'space.settings': 'Settings',
   'space.currency': 'Currency',
   'space.ledgerCurrency': 'Ledger currency',
+  'space.currencyFixed': 'Fixed, because budgets, goals, recurring costs or plans are kept in it.',
   'space.ledgerCurrencyInfo': 'The stable unit this space keeps its books in: budgets, goals and period totals are anchored here for every member. How amounts are shown to you personally is the display currency on your profile.',
   'space.currencySub': 'Display currency for this space',
   'space.period': 'Period',

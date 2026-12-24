@@ -19,6 +19,7 @@ import { Icon } from '@/ui/Icon';
 import { Row } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { useQuery } from '@/db/useQuery';
+import type { StorageBackend } from '@/db/backend';
 import { SpacePicture } from '@/features/spaces/SpacePicture';
 import { useMyRole } from '@/features/spaces/SpaceSharing';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
@@ -134,6 +135,15 @@ function SpaceHeaderRow({ space, onClick }: Readonly<{ space: SpaceRow | undefin
   );
 }
 
+/** budgets, goals, recurring costs and plans hold amounts in the space's currency and name none of their own: once the
+ *  space keeps any, a new currency would read every one of them in another money, so it stays as it is */
+async function spaceKeepsAmounts(store: StorageBackend, spaceId: string): Promise<boolean> {
+  for (const entity of ['budget', 'goal', 'goalContribution', 'recurring', 'plan', 'planSubject'] as const) {
+    if ((await store.bySpace(entity, spaceId)).some((row) => row.deleted === 0)) return true;
+  }
+  return false;
+}
+
 export function SettingsScreen() {
   const { t, lang } = useLang();
   const { store, repo, spaceId } = useData();
@@ -147,6 +157,8 @@ export function SettingsScreen() {
   const [historyImpact, setHistoryImpact] = useState<HistoryMoveImpact | null>(null);
   const myRole = useMyRole(spaceId, identity?.kind === 'user');
   const readOnly = myRole === 'reader';
+
+  const currencyFixed = useQuery(store, async () => spaceKeepsAmounts(store, spaceId), [spaceId]);
 
   const updateSpace = async (changes: Partial<Pick<SpaceRow, 'currency' | 'historyStartDate'>>) => {
     if (!activeSpace || readOnly) return;
@@ -351,8 +363,17 @@ export function SettingsScreen() {
         value={activeSpace?.currency}
         onPick={(c) => void updateSpace({ currency: c })}
         testIdPrefix="space-currency"
-        disabled={readOnly}
-        note={<ReadOnlyNote testId="space-currency-readonly-note" />}
+        disabled={readOnly || currencyFixed !== false}
+        note={
+          <>
+            <ReadOnlyNote testId="space-currency-readonly-note" />
+            {currencyFixed && (
+              <p className="px-1 pb-2 text-[12px] leading-snug text-ink-3" data-testid="space-currency-fixed">
+                {t('space.currencyFixed')}
+              </p>
+            )}
+          </>
+        }
       />
 
       <Sheet open={historyOpen} onOpenChange={closeHistory} title={t('space.historyStart')} size="form">
