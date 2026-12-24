@@ -922,7 +922,7 @@ export function HomeScreen() {
                 </span>
               </span>
               <span className="m-num text-[13px] font-semibold text-ink">
-                {fmt(upcomingLoanAmountCents(loan), currency)}
+                {fmt(upcomingLoanAmountCents(loan), loan.currency || currency)}
               </span>
             </button>
           ))}

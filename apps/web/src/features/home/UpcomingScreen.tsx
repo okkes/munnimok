@@ -110,7 +110,7 @@ export function UpcomingScreen() {
                     <span className="block truncate text-[13px] font-medium text-ink">{loan.name}</span>
                     <span className="block text-[11px] text-ink-4">{dueLabel(nextDue)}</span>
                   </span>
-                  <span className="m-num text-[13px] font-semibold text-ink">{fmt(upcomingLoanAmountCents(loan), currency)}</span>
+                  <span className="m-num text-[13px] font-semibold text-ink">{fmt(upcomingLoanAmountCents(loan), loan.currency || currency)}</span>
                 </button>
               ))}
             </div>
