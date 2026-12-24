@@ -10,6 +10,8 @@ import { canSkipPeriod, coverCandidates, offerTargetCents, paceOf, paceOffers, p
 import { useData } from '@/app/data';
 import { catName } from '@/features/categories/useCategories';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
+import { markEstimated } from '@/features/currency/NotCountedNote';
+import { eventBudgetIn } from '@/domain/events';
 import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
 import { useSingleFlight } from '@/lib/useSingleFlight';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -75,10 +77,13 @@ function EventTotal({ view, model, ops, fmt, currency }: Readonly<{ view: Subjec
   useEffect(() => setDraft(centsText(own, currency)), [own, currency]);
   const typed = draft.trim() ? parseCents(draft, currency) : null;
   const valid = draft.trim() === '' || (typed !== null && typed >= 0);
-  const estimate = event?.budgetCents ?? null;
+  // the estimate keeps the currency it was set in: read in the plan's money, or named as it stands where there is no rate
+  const seen = event ? eventBudgetIn(event, model.lens.currency, model.lens.book) : null;
+  const estimate = seen?.cents ?? null;
   let note = t('plan.event.noEstimate');
   if (own !== null) note = t('plan.event.ownTotal');
-  else if (estimate !== null) note = t('plan.event.fromEstimate', { amount: fmt(estimate, currency) });
+  else if (seen && estimate === null) note = t('plan.event.estimateNoRate', { amount: fmt(seen.own.cents, seen.own.currency), currency });
+  else if (estimate !== null) note = t('plan.event.fromEstimate', { amount: markEstimated(fmt(estimate, currency), seen?.estimated === true) });
   return (
     <div data-testid="plan-event-total">
       <div className="px-1 text-[13px] font-semibold text-ink-2">{t('plan.event.total', { currency })}</div>
@@ -427,10 +432,15 @@ export function SubjectScreen({
               <h2 className="text-[13px] font-semibold text-ink-2">{t('plan.subject.setAside')}</h2>
               {target !== null && (
                 <span className="text-[12px] text-ink-3" data-testid="plan-page-target">
-                  {t('plan.fund.chipTarget')} <span className="m-num font-semibold text-ink">{money(target)}</span>
+                  {t('plan.fund.chipTarget')} <span className="m-num font-semibold text-ink">{markEstimated(money(target), view.targetEstimated === true)}</span>
                 </span>
               )}
             </div>
+            {view.noRate && (
+              <p className="mt-1 px-1 text-[12px] text-ink-3" data-testid="plan-page-norate">
+                {t('plan.subject.noRate', { amount: fmt(view.noRate.cents, view.noRate.currency), currency })}
+              </p>
+            )}
             <label className="mt-1.5 flex items-center gap-3 rounded-card border border-line bg-surface px-4 py-3.5 focus-within:border-accent">
               <span className="text-[22px] font-medium text-ink-4">{currencySign(currency, LOCALES[lang])}</span>
               <DecimalInput

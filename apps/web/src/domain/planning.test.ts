@@ -356,6 +356,16 @@ describe('targets', () => {
       expect(debtTargetCents(loan, space, period, 0, eur)).toBe(100_00);
     });
 
+    it('an event whose estimate is in dollars is set aside in euro; without a rate there is no target, never the dollar figure', () => {
+      const trip = { from: '2026-10-20', to: '2026-10-25', budgetCents: 500_00, budgetCurrency: 'USD' };
+      expect(eventSetAside(trip, null, space, period, 0, 0, eur)).toMatchObject({ amountCents: 400_00, estimated: true });
+      expect(eventTargetCents(trip, null, space, period, 0, 100_00, eur)).toBe(300_00);
+      expect(eventSetAside(trip, null, space, period, 0, 0, LENS)).toBeNull();
+      expect(eventTargetCents(trip, null, space, period, 0, 0, LENS)).toBeNull();
+      // the person's own total is the plan's money already: no rate is needed
+      expect(eventTargetCents(trip, 350_00, space, period, 0, 0, LENS)).toBe(350_00);
+    });
+
     it('costs in the plan’s own currency are set aside as before, with nothing marked as worked out', () => {
       const rent = { active: 1 as const, amountCents: 900_00, currency: 'EUR', every: 'month' as const, dueDay: 25 };
       expect(recurringSetAside(rent, space, period, 0, eur)).not.toHaveProperty('estimated');
@@ -522,11 +532,11 @@ describe('targets', () => {
     expect(goalSetAside({ targetCents: 1200_00, targetDate: null }, 0, space, period)).toBeNull();
 
     const trip = { from: may.start, to: may.end, budgetCents: 800_00, fieldVersions: made(yearBefore) };
-    const event = eventSetAside(trip, null, space, period, 100_00, 50_00)!;
+    const event = eventSetAside(trip, null, space, period, 100_00, 50_00, LENS)!;
     expect(event).toMatchObject({ amountCents: 750_00, heldCents: 100_00, due: may.start });
-    expect(eventSetAside(trip, 400_00, space, period, 0, 0)?.amountCents).toBe(400_00);
-    expect(eventSetAside({ budgetCents: 800_00 }, null, space, period, 0, 0)).toBeNull();
-    expect(eventSetAside({ from: may.start }, null, space, period, 0, 0)).toBeNull();
+    expect(eventSetAside(trip, 400_00, space, period, 0, 0, LENS)?.amountCents).toBe(400_00);
+    expect(eventSetAside({ budgetCents: 800_00 }, null, space, period, 0, 0, LENS)).toBeNull();
+    expect(eventSetAside({ from: may.start }, null, space, period, 0, 0, LENS)).toBeNull();
   });
 
   it('spending outside every subject gathers under its main, subs broken out, locked families left alone', () => {
@@ -624,12 +634,12 @@ describe('targets', () => {
   it('an event spreads its estimate — or the person’s own total — over the periods until it starts, what it cost and what was set aside taken off (#504)', () => {
     // a trip in January, estimated at €1,200: four periods from October → a quarter now
     const trip = { from: '2027-01-10', to: '2027-01-20', budgetCents: 1200_00 };
-    expect(eventTargetCents(trip, null, space, period, 0, 0)).toBe(300_00);
-    expect(eventTargetCents(trip, 800_00, space, period, 0, 0)).toBe(200_00);
-    expect(eventTargetCents(trip, null, space, period, 200_00, 200_00)).toBe(200_00);
-    expect(eventTargetCents({ from: '2026-09-25', to: '2026-10-05', budgetCents: 500_00 }, null, space, period, 0, 100_00)).toBe(400_00);
-    expect(eventTargetCents({ budgetCents: 500_00 }, null, space, period, 0, 0)).toBe(500_00);
-    expect(eventTargetCents({ from: '2027-01-10' }, undefined, space, period, 0, 0)).toBeNull();
+    expect(eventTargetCents(trip, null, space, period, 0, 0, LENS)).toBe(300_00);
+    expect(eventTargetCents(trip, 800_00, space, period, 0, 0, LENS)).toBe(200_00);
+    expect(eventTargetCents(trip, null, space, period, 200_00, 200_00, LENS)).toBe(200_00);
+    expect(eventTargetCents({ from: '2026-09-25', to: '2026-10-05', budgetCents: 500_00 }, null, space, period, 0, 100_00, LENS)).toBe(400_00);
+    expect(eventTargetCents({ budgetCents: 500_00 }, null, space, period, 0, 0, LENS)).toBe(500_00);
+    expect(eventTargetCents({ from: '2027-01-10' }, undefined, space, period, 0, 0, LENS)).toBeNull();
   });
 
   it('an event belongs to the periods it reaches, not after (the ticket’s example: Jun 15 – Jul 12 on periods starting the 21st)', () => {
@@ -759,6 +769,17 @@ describe('the subject view', () => {
       const cost = { id: 'tv', name: 'TV', kind: 'fixed', amountCents: 12_50, currency: 'USD', every: 'month', dueDay: 25, active: 1, ...envelope } as RecurringRow;
       const view = subjectView(subject({ segment: 'recurring', sourceId: 'tv' }), ctx({ recurringsById: new Map([['tv', cost]]) }));
       expect(view).toMatchObject({ targetCents: null, status: 'neutral', noRate: { cents: 12_50, currency: 'USD' } });
+    });
+
+    it('an event subject whose estimate has no rate names it in its own currency and asks nothing; one with a rate reads ≈', () => {
+      const trip = event({ id: 'ev', from: '2026-10-20', budgetCents: 500_00, budgetCurrency: 'USD' });
+      const events = new Map([['ev', trip]]);
+      const unrated = subjectView(subject({ segment: 'events', sourceId: 'ev', fundedCents: 20_00 }), ctx({ eventsById: events }));
+      expect(unrated).toMatchObject({ targetCents: null, status: 'funded', noRate: { cents: 500_00, currency: 'USD' }, targetEstimated: false });
+      const rated = subjectView(subject({ segment: 'events', sourceId: 'ev' }), ctx({ lens: eur, eventsById: events }));
+      expect(rated).toMatchObject({ targetCents: 400_00, targetEstimated: true, noRate: null });
+      // the person's own total needs no rate
+      expect(subjectView(subject({ segment: 'events', sourceId: 'ev', targetCents: 300_00 }), ctx({ eventsById: events }))).toMatchObject({ targetCents: 300_00, noRate: null });
     });
 
     it('a euro loan reads as before: nothing worked out, nothing unnamed', () => {

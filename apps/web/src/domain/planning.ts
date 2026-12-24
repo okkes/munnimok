@@ -17,7 +17,7 @@ import { budgetFamily, budgetPeriodAt, cycleIndex } from './budgets';
 import type { BudgetPeriodOpts } from './budgets';
 import { LOCKED_MAIN_IDS, REIMBURSED_ID } from './categories';
 import { debtPaymentCadence, hasNoFixedPayment, isDebtTracked, loanRemainingCents, nextDebtPaymentDate } from './debts';
-import { isEventMoney } from './events';
+import { eventBudgetIn, isEventMoney } from './events';
 import { nextDueDate, occurrencesBetween, previousDueDate, recurringCurrency } from './recurring';
 import { nextPeriod, periodHistory } from './periods';
 import type { Period } from './periods';
@@ -741,10 +741,28 @@ export const eventInPeriod = (event: Pick<EventRow, 'from' | 'to'>, period: Peri
   return !span || (span.start <= period.end && span.end >= period.start);
 };
 
-type PlannedEvent = Pick<EventRow, 'from' | 'to' | 'budgetCents'> & { fieldVersions?: Record<string, string> };
+type PlannedEvent = Pick<EventRow, 'from' | 'to' | 'budgetCents' | 'budgetCurrency'> & { fieldVersions?: Record<string, string> };
+
+interface EventTotal {
+  /** in the plan's money; null without a figure or without a rate */
+  cents: number | null;
+  estimated: boolean;
+  /** the estimate in its own currency, which has no rate into the plan's */
+  noRate: Money | null;
+}
+
+/** the person's own total (typed in the plan's money), else the estimate through `eventBudgetIn` */
+export function eventTotalIn(event: PlannedEvent, ownTotalCents: number | null | undefined, lens: SpaceLens): EventTotal {
+  if (ownTotalCents !== null && ownTotalCents !== undefined) return { cents: ownTotalCents, estimated: false, noRate: null };
+  const seen = eventBudgetIn(event, lens.currency, lens.book);
+  // an estimate of nought is a figure all the same
+  if (!seen) return { cents: event.budgetCents ?? null, estimated: false, noRate: null };
+  if (seen.cents === null) return { cents: null, estimated: false, noRate: seen.own };
+  return { cents: seen.cents, estimated: seen.estimated, noRate: null };
+}
 
 /** an event still to come as something to save toward: the person's own total, else the estimate, less what it cost
- *  already; null for an undated event or one without a figure */
+ *  already; null for an undated event, one without a figure or one whose estimate has no rate */
 export function eventSetAside(
   event: PlannedEvent,
   ownTotalCents: number | null | undefined,
@@ -752,12 +770,13 @@ export function eventSetAside(
   period: Period,
   carriedCents: number,
   spentBeforeCents: number,
+  lens: SpaceLens,
 ): SetAside | null {
-  const total = ownTotalCents ?? event.budgetCents ?? null;
+  const total = eventTotalIn(event, ownTotalCents, lens);
   const span = eventSpan(event);
-  if (total === null || !span) return null;
-  const amountCents = Math.max(0, total - spentBeforeCents);
-  return { amountCents, heldCents: carriedCents, due: span.start, cycle: ownCycle(event, space, period, span.start, amountCents) };
+  if (total.cents === null || !span) return null;
+  const amountCents = Math.max(0, total.cents - spentBeforeCents);
+  return marked({ amountCents, heldCents: carriedCents, due: span.start, cycle: ownCycle(event, space, period, span.start, amountCents) }, total.estimated);
 }
 
 // #504: the person's own total, else the estimate; what it cost before and what was set aside come off, the rest
@@ -769,11 +788,12 @@ export function eventTargetCents(
   period: Period,
   carriedCents: number,
   spentBeforeCents: number,
+  lens: SpaceLens,
   pace: PlanPace = 'spread',
 ): number | null {
-  const total = ownTotalCents ?? event.budgetCents ?? null;
+  const total = eventTotalIn(event, ownTotalCents, lens).cents;
   if (total === null) return null;
-  const aside = eventSetAside(event, ownTotalCents, space, period, carriedCents, spentBeforeCents);
+  const aside = eventSetAside(event, ownTotalCents, space, period, carriedCents, spentBeforeCents, lens);
   return aside ? paceShareCents(aside, pace) : spreadTargetCents(Math.max(0, total - spentBeforeCents), carriedCents, 1);
 }
 
@@ -977,15 +997,20 @@ const MEASURE: Record<PlanSegmentKind, Measure> = {
   events: (subject, ctx, carried) => {
     const event = source(ctx.eventsById, subject);
     if (!event) return null;
+    const realized = ctx.ledger.byEvent.get(event.id) ?? 0;
+    const dueThisPeriod = eventInPeriod(event, ctx.period);
+    const total = eventTotalIn(event, subject.targetCents, ctx.lens);
+    if (total.noRate) return { target: null, realized, dueThisPeriod, noRate: total.noRate };
     const spentBefore = ctx.eventSpentBefore(event.id);
-    const share = eventTargetCents(event, subject.targetCents, ctx.space, ctx.period, carried, spentBefore, paceOf(subject));
+    const share = eventTargetCents(event, subject.targetCents, ctx.space, ctx.period, carried, spentBefore, ctx.lens, paceOf(subject));
     return {
-      setAside: eventSetAside(event, subject.targetCents, ctx.space, ctx.period, carried, spentBefore),
+      setAside: eventSetAside(event, subject.targetCents, ctx.space, ctx.period, carried, spentBefore, ctx.lens),
       target: withCarried(share, carried),
-      realized: ctx.ledger.byEvent.get(event.id) ?? 0,
-      dueThisPeriod: eventInPeriod(event, ctx.period),
+      realized,
+      dueThisPeriod,
       // #557 (user 2026-11-11): a fully funded event that is still to come needs nothing ahead
       settled: ctx.ahead === true && share === 0 && carried > 0 && !isEventPast(event, ctx.period),
+      estimated: total.estimated,
     };
   },
   goals: (subject, ctx, carried) => {
@@ -1316,7 +1341,7 @@ export function recommendSubjects(input: RecommendInput): SubjectShape[] {
   }
   order = 0;
   for (const event of (input.events ?? []).filter((e) => e.deleted === 0 && e.archived !== 1 && !!e.budgetCents && !isEventPast(e, input.period))) {
-    planned += eventTargetCents(event, null, input.space, input.period, 0, 0) ?? 0;
+    planned += eventTargetCents(event, null, input.space, input.period, 0, 0, input.lens) ?? 0;
     out.push({ segment: 'events', order: order++, name: event.name, icon: event.icon, color: event.color, sourceId: event.id });
   }
   const committed =

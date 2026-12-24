@@ -11,7 +11,9 @@ import { mirroredSubjectId, planId } from '@/domain/planning';
 import type { PlanEditability, PlanningOps } from '@/application/planning';
 import { buildPlanning, loadPlanningData } from '@/application/planningModel';
 import { SubjectScreen } from './SubjectScreen';
-import { NO_RATES } from '@/test/rateBooks';
+import { NO_RATES, datedBook } from '@/test/rateBooks';
+import { saveEvent } from '@/application/eventStore';
+import type { SpaceLens } from '@/domain/spaceLens';
 
 const LENS = { currency: 'EUR', book: NO_RATES };
 
@@ -20,6 +22,8 @@ vi.mock('@/app/data', () => ({ useData: () => ({ spaceId: SPACE }) }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }));
 
 const fmt = (cents: number) => `€${(cents / 100).toFixed(2)}`;
+/** a figure in another currency names it */
+const fmtIn = (cents: number, currency: string) => (currency === 'EUR' ? fmt(cents) : `${currency} ${(cents / 100).toFixed(2)}`);
 const OCTOBER = planId(SPACE, 'actual', '2026-10-01');
 const SEPTEMBER = planId(SPACE, 'actual', '2026-09-01');
 
@@ -31,7 +35,10 @@ afterEach(async () => {
 
 interface Shown {
   sourceId?: string;
-  segment?: 'recurring' | 'goals' | 'debts';
+  segment?: 'recurring' | 'goals' | 'debts' | 'events';
+  /** an event 'trip' in December with this estimate */
+  estimate?: { budgetCents: number; budgetCurrency: string };
+  lens?: SpaceLens;
   setAsideBefore?: number;
   pace?: 'catchUp';
   funded?: number;
@@ -52,6 +59,7 @@ async function show(opts: Shown = {}) {
   await repo.upsert('goal', SPACE, 'bike', { name: 'Bike', targetCents: 120_000, allocatedCents: 0, targetDate: '2027-05-31' });
   // paid back whenever: the plan has no target for it
   await repo.upsert('account', SPACE, 'family', { name: 'Family loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -300_000, paymentCents: 0 });
+  if (opts.estimate) await saveEvent(repo, SPACE, 'trip', { name: 'Trip', from: '2026-12-10', to: '2026-12-12', ...opts.estimate });
   const sourceId = opts.sourceId ?? 'ins';
   const segment = opts.segment ?? 'recurring';
   if (opts.spent) {
@@ -66,13 +74,13 @@ async function show(opts: Shown = {}) {
   }
   await repo.upsert('plan', SPACE, OCTOBER, { kind: 'actual', periodStart: '2026-10-01' });
   await subject(OCTOBER, opts.funded ?? 0, opts.pace);
-  const model = buildPlanning(await loadPlanningData(store, SPACE), LENS, '2026-10-15');
+  const model = buildPlanning(await loadPlanningData(store, SPACE), opts.lens ?? LENS, '2026-10-15');
   const ops = { setPace: vi.fn(async () => undefined), fund: vi.fn(async () => undefined), snooze: vi.fn(async () => undefined), cover: vi.fn(async () => undefined) };
   const onClose = vi.fn();
   const view = model.viewsOf(model.plan!)[0];
   render(
     <LangProvider>
-      <SubjectScreen view={view} model={model} plan={model.plan!} editability={opts.editability ?? 'full'} ops={ops as unknown as PlanningOps} fmt={fmt} currency="EUR" onClose={onClose} onEdit={() => undefined} />
+      <SubjectScreen view={view} model={model} plan={model.plan!} editability={opts.editability ?? 'full'} ops={ops as unknown as PlanningOps} fmt={fmtIn} currency="EUR" onClose={onClose} onEdit={() => undefined} />
     </LangProvider>,
   );
   return { ops, onClose, subjectId: view.subject.id };
@@ -244,5 +252,28 @@ describe('a plan subject on its own page (#692)', () => {
     expect(screen.getByTestId('plan-sheet-readonly')).toBeTruthy();
     fireEvent.click(screen.getByTestId('plan-pace-toggle'));
     expect(disabled('plan-pace-catchUp')).toBe(true);
+  });
+});
+
+describe('an event subject whose estimate is kept in another currency', () => {
+  it('with a rate the estimate is read in euro and marked as worked out', async () => {
+    await show({ segment: 'events', sourceId: 'trip', estimate: { budgetCents: 500_00, budgetCurrency: 'USD' }, lens: { currency: 'EUR', book: datedBook({ '2026-10-01': { USD: 1.25 } }) } });
+    expect(text('plan-event-total-note')).toContain('≈ €400.00');
+    expect(text('plan-page-target')).toMatch(/≈ €[1-9]/);
+  });
+
+  it('without a rate the estimate is named in dollars, asks for nothing and is not counted', async () => {
+    await show({ segment: 'events', sourceId: 'trip', estimate: { budgetCents: 500_00, budgetCurrency: 'USD' } });
+    expect(text('plan-event-total-note')).toContain('USD 500.00');
+    expect(text('plan-event-total-note')).toMatch(/no exchange rate/);
+    expect(screen.queryByTestId('plan-page-target')).toBeNull();
+    expect(text('plan-page-norate')).toContain('USD 500.00');
+  });
+
+  it('an estimate in euro reads as before', async () => {
+    await show({ segment: 'events', sourceId: 'trip', estimate: { budgetCents: 500_00, budgetCurrency: 'EUR' } });
+    expect(text('plan-event-total-note')).toContain('€500.00');
+    expect(text('plan-event-total-note')).not.toContain('≈');
+    expect(screen.queryByTestId('plan-page-norate')).toBeNull();
   });
 });
