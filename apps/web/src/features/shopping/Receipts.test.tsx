@@ -1212,6 +1212,44 @@ describe('Receipts (demo identity)', () => {
     expect((await screen.findByTestId('receipt-delete')).textContent).toBe('Unlink receipt');
   }, 30_000);
 
+  it('#806: Categorise by receipt files the payment by the lines of both its receipts and keeps the picks on each', async () => {
+    await openFirstTx();
+    const feed = await seedOrderInParts();
+    {
+      const { db, repo } = await demoRepo();
+      await repo.upsert('receipt', feed, ORDER_A, { items: [{ name: 'Made-up lamp', totalCents: 4000 }] });
+      await repo.upsert('receipt', feed, ORDER_B, { items: [{ name: 'Made-up mug', totalCents: 2500 }, { name: 'Made-up pen', totalCents: 3500 }] });
+      await seedLink(repo, ORDER_A, feed, { txId: 'pay-order' });
+      await seedLink(repo, ORDER_B, feed, { txId: 'pay-order' });
+      db.close();
+    }
+    cleanup();
+    renderApp('/transactions/pay-order');
+    fireEvent.click(await screen.findByTestId('receipt-categorise', {}, { timeout: 5000 }));
+    await screen.findByTestId('receiptcats-sheet');
+    expect(screen.getAllByTestId('receiptcats-group')).toHaveLength(2);
+    expect(screen.getByTestId('receiptcats-name-2').textContent).toBe('Made-up pen');
+    fireEvent.click(screen.getByTestId('receiptcats-select-all'));
+    fireEvent.click(screen.getByTestId('receiptcats-categorise'));
+    fireEvent.click(await screen.findByTestId('catpicker-sweets'));
+    expect(screen.getByTestId('receiptcats-left').textContent).toBe('Fully categorised');
+    fireEvent.click(screen.getByTestId('receiptcats-apply'));
+
+    await waitFor(() => expect(screen.getByTestId('tx-detail-categories').textContent).toMatch(/Treats/), { timeout: 5000 });
+    const { db, repo } = await demoRepo();
+    const { receiptLinkId } = await import('@/domain/feedIds');
+    await waitFor(async () => {
+      expect((await repo.store.get('receiptLink', receiptLinkId('demo_space', ORDER_A)))?.picks).toEqual({ 'pay-order': [{ line: 0, catId: 'sweets', amountCents: 4000 }] });
+      expect((await repo.store.get('receiptLink', receiptLinkId('demo_space', ORDER_B)))?.picks).toEqual({
+        'pay-order': [
+          { line: 0, catId: 'sweets', amountCents: 2500 },
+          { line: 1, catId: 'sweets', amountCents: 3500 },
+        ],
+      });
+    }, { timeout: 5000 });
+    db.close();
+  }, 30_000);
+
   it('#806: two receipts of the shop that only together are the payment are suggested together and marked; one press attaches both', async () => {
     await openFirstTx();
     await seedOrderInParts();

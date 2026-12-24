@@ -2,7 +2,7 @@
 import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ReceiptItem, ReceiptPick } from '@/db/types';
+import type { LineCat, ReceiptItem, ReceiptPick } from '@/db/types';
 import { lineMark } from '@/domain/receiptLineCats';
 import { renderWithData } from '@/test/harness';
 import { ReceiptCatsSheet } from './ReceiptCatsSheet';
@@ -25,19 +25,28 @@ const ITEMS: ReceiptItem[] = [
 
 const text = (testId: string) => screen.getByTestId(testId).textContent ?? '';
 
-function open(props: Partial<Parameters<typeof ReceiptCatsSheet>[0]> = {}) {
+type SheetProps = Parameters<typeof ReceiptCatsSheet>[0];
+/** one receipt's part of the sheet, as most of these tests hand it */
+interface OneReceipt {
+  items?: ReceiptItem[];
+  lineCats?: Record<string, LineCat>;
+  receiptCents?: number | null;
+  initial?: ReceiptPick[];
+  suggestions?: Map<number, string>;
+}
+
+function open(props: Partial<Omit<SheetProps, 'receipts' | 'onApply'>> & OneReceipt = {}) {
   const onApply = vi.fn<(picks: ReceiptPick[]) => void>();
+  const { items = ITEMS, lineCats, receiptCents, initial = [], suggestions = new Map(), ...rest } = props;
   renderWithData(
     <ReceiptCatsSheet
       open
       onOpenChange={() => undefined}
-      items={ITEMS}
+      receipts={[{ key: 'r1', items, lineCats, receiptCents, initial, suggestions }]}
       currency="EUR"
       netCents={10_000}
-      initial={[]}
-      suggestions={new Map()}
-      onApply={onApply}
-      {...props}
+      onApply={(groups) => onApply(groups[0]?.picks ?? [])}
+      {...rest}
     />,
   );
   return onApply;
@@ -258,6 +267,67 @@ describe('categorise by receipt', () => {
     expect(text('receiptcats-amount-3')).toBe('€9.09');
     expect(text('receiptcats-placed')).toBe('€50.00');
     expect(screen.queryByTestId('receiptcats-fit')).toBeNull();
+  });
+
+  it('#806: several receipts on one payment: a header for each, every line in one list, the picks handed back per receipt', async () => {
+    const onApply = vi.fn<SheetProps['onApply']>();
+    const header = (who: string, totalCents: number) => ({ who, date: '2026-05-27', totalCents });
+    renderWithData(
+      <ReceiptCatsSheet
+        open
+        onOpenChange={() => undefined}
+        currency="EUR"
+        netCents={10_000}
+        onApply={onApply}
+        receipts={[
+          { key: 'a', header: header('Made-up shop', 4000), items: [{ name: 'Made-up lamp', totalCents: 4000 }], initial: [], suggestions: new Map() },
+          {
+            key: 'b',
+            header: header('Made-up seller', 6000),
+            items: [
+              { name: 'Made-up mug', totalCents: 2500 },
+              { name: 'Made-up pen', totalCents: 3500 },
+            ],
+            initial: [{ line: 1, catId: 'sweets', amountCents: 3500 }],
+            suggestions: new Map([[0, 'groceries']]),
+          },
+        ]}
+      />,
+    );
+    await screen.findByTestId('receiptcats-sheet');
+    const headers = screen.getAllByTestId('receiptcats-group');
+    expect(headers).toHaveLength(2);
+    expect(headers[0].textContent).toContain('Made-up shop');
+    expect(headers[1].textContent).toContain('Made-up seller');
+    expect(headers[1].textContent).toMatch(/€[1-9]/);
+    expect(text('receiptcats-name-0')).toBe('Made-up lamp');
+    expect(text('receiptcats-name-2')).toBe('Made-up pen');
+    expect(text('receiptcats-cat-2')).toBe('Eating out › Treats');
+    expect(text('receiptcats-suggest-1')).toBe('Suggested: Groceries');
+    expect(text('receiptcats-count')).toBe('0 of 3 selected');
+
+    fireEvent.click(screen.getByTestId('receiptcats-tick-0'));
+    fireEvent.click(screen.getByTestId('receiptcats-tick-1'));
+    fireEvent.click(screen.getByTestId('receiptcats-categorise'));
+    fireEvent.click(screen.getByTestId('picker-pick'));
+    expect(text('receiptcats-left')).toBe('Fully categorised');
+    fireEvent.click(screen.getByTestId('receiptcats-apply'));
+    expect(onApply).toHaveBeenCalledWith([
+      { key: 'a', picks: [{ line: 0, catId: 'groceries', amountCents: 4000 }] },
+      {
+        key: 'b',
+        picks: [
+          { line: 0, catId: 'groceries', amountCents: 2500 },
+          { line: 1, catId: 'sweets', amountCents: 3500 },
+        ],
+      },
+    ]);
+
+    // with one receipt there is no header
+    cleanup();
+    open();
+    await screen.findByTestId('receiptcats-sheet');
+    expect(screen.queryByTestId('receiptcats-group')).toBeNull();
   });
 
   it('a receipt that fits the payment offers no taking out', async () => {

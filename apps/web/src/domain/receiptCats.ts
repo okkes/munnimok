@@ -482,10 +482,23 @@ export function picksStand(
   items: readonly ReceiptItem[] | undefined,
   held: ReadonlyMap<string, number>,
 ): boolean {
-  if (!picks?.length) return false;
+  return picksStandAll([{ picks, items }], held);
+}
+
+const namesItsLines = (picks: readonly ReceiptPick[], items: readonly ReceiptItem[] | undefined): boolean => {
   const lines = new Set([...receiptLines(items), ...unpricedLines(items)].map((line) => line.index));
-  if (picks.some((pick) => !lines.has(pick.line))) return false;
+  return picks.every((pick) => lines.has(pick.line));
+};
+
+/** #806: the picks of every receipt on one payment stand together: each names lines its receipt still has, and the
+ *  payment's categories hold what all of them placed */
+export function picksStandAll(
+  sets: readonly { picks: readonly ReceiptPick[] | undefined; items: readonly ReceiptItem[] | undefined }[],
+  held: ReadonlyMap<string, number>,
+): boolean {
+  if (!sets.some((set) => set.picks?.length)) return false;
+  if (!sets.every((set) => namesItsLines(set.picks ?? [], set.items))) return false;
   const placed = new Map<string, number>();
-  for (const pick of picks) placed.set(pick.catId, (placed.get(pick.catId) ?? 0) + pick.amountCents);
+  for (const pick of sets.flatMap((set) => set.picks ?? [])) placed.set(pick.catId, (placed.get(pick.catId) ?? 0) + pick.amountCents);
   return [...placed].every(([catId, cents]) => (held.get(catId) ?? 0) >= cents);
 }

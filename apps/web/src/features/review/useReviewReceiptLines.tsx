@@ -12,6 +12,7 @@ import type { ReceiptPick, ReceiptRow, TxSplitCat } from '@/db/types';
 import { useLang } from '@/i18n';
 import type { Catalog } from '@/features/categories/useCategories';
 import { ReceiptCatsSheet } from '@/features/shopping/ReceiptCatsSheet';
+import type { CatsReceipt } from '@/features/shopping/ReceiptCatsSheet';
 import { photoGoes } from '@/features/shopping/ReceiptSection';
 import { Icon } from '@/ui/Icon';
 import type { ReceiptFiled } from './useReceiptFiled';
@@ -41,25 +42,22 @@ function LinesSheet({
   onClose: () => void;
   onApply: (picks: ReceiptPick[]) => void;
 }>) {
-  const suggestions = useMemo(() => {
+  const receipts = useMemo((): CatsReceipt[] => {
     const known = (catId: string) => catId !== UNCATEGORIZED_ID && cats.byId(catId).id === catId;
-    return new Map(suggestedPicks(receipt, known).map((pick) => [pick.line, pick.catId]));
-  }, [receipt, cats]);
+    const suggestions = new Map(suggestedPicks(receipt, known).map((pick) => [pick.line, pick.catId]));
+    return [{ key: receipt.id, items: receipt.items, lineCats: receipt.lineCats, receiptCents: foreignTotal(receipt, currency), initial, suggestions }];
+  }, [receipt, cats, currency, initial]);
   return (
     <ReceiptCatsSheet
       open
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
-      items={receipt.items}
-      lineCats={receipt.lineCats}
-      receiptCents={foreignTotal(receipt, currency)}
+      receipts={receipts}
       currency={currency}
       netCents={money.netCents}
       settledCents={money.settledCents}
-      initial={initial}
-      suggestions={suggestions}
-      onApply={onApply}
+      onApply={([group]) => onApply(group?.picks ?? [])}
     />
   );
 }

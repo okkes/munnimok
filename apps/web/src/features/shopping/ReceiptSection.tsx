@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useLang } from '@/i18n';
+import type { TFunc } from '@/i18n';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { useQuery } from '@/db/useQuery';
@@ -13,18 +14,20 @@ import { useAttachableReceipts } from '@/application/connections';
 import { useReceiptConverter } from '@/application/receiptMatching';
 import { useSpaceTransactions } from '@/application/transactions';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
-import { leftoverCat, picksSpread, picksStand, receiptLines, suggestedPicks, txMoneyOf, unpricedLines } from '@/domain/receiptCats';
-import { foreignTotal, knownTotal, receiptSetFor } from '@/domain/storeReceipts';
+import { leftoverCat, picksSpread, picksStandAll, receiptLines, suggestedPicks, txMoneyOf, unpricedLines } from '@/domain/receiptCats';
+import type { TxMoney } from '@/domain/receiptCats';
+import { foreignTotal, inOtherCurrency, knownTotal, receiptSetFor } from '@/domain/storeReceipts';
 import { useCategories } from '@/features/categories/useCategories';
 import { AUTO_DAYS } from '@/features/review/reviewReceipt';
 import { partyName } from '@/features/connectors/logos';
-import type { ReceiptPick, ReceiptRow, TxSplitCat } from '@/db/types';
+import type { ReceiptRow, TxSplitCat } from '@/db/types';
 import type { SpaceTx } from '@/db/joined';
 import { getApiCapabilities } from '@/lib/api';
 import { Icon } from '@/ui/Icon';
 import { ReceiptAiRead } from './ReceiptAiRead';
 import type { ReceiptReadOutcome } from './ReceiptAiRead';
 import { ReceiptCatsSheet } from './ReceiptCatsSheet';
+import type { CatsPicks, CatsReceipt } from './ReceiptCatsSheet';
 import { ReceiptFigure } from './ReceiptFigure';
 import { ReceiptShotsStep, useKeepLabel, useReceiptShots } from './ReceiptShots';
 import { ReceiptItems, filedLines } from './ReceiptItems';
@@ -65,7 +68,7 @@ function AttachedReceiptCard({
 }>) {
   const { t } = useLang();
   const photo = receipt.source === 'photo';
-  const who = photo ? t('receipt.sourcePhoto') : (receipt.merchant ?? partyName(receipt.source));
+  const who = whoOf(receipt, t);
   const items = receipt.items?.length ? ` · ${itemCount(receipt.items.length, t)}` : '';
   const pictures = useReceiptFiles(receiptImageIds(receipt)) ?? NO_PICTURES;
   const picture = pictures[0];
@@ -151,14 +154,34 @@ function HeldReceipt({
   );
 }
 
+/** who a receipt is from, as its card and the categorise sheet name it */
+const whoOf = (receipt: ReceiptRow, t: TFunc): string => (receipt.source === 'photo' ? t('receipt.sourcePhoto') : (receipt.merchant ?? partyName(receipt.source)));
+
 /** using a photo's lines says its reading is right: with that standing order the photo goes */
 export const photoGoes = (receipt: ReceiptRow, ops: { canEdit: (receipt: ReceiptRow) => boolean }): boolean =>
   receipt.source === 'photo' && receiptPhotoCleanup() !== 'off' && ops.canEdit(receipt);
 
-/** the receipt is attached, has lines (a line without its price takes a typed amount), and the payment has money of
- *  the person's own to file by them */
-const filesByLines = (mayFile: boolean, linkId: string | undefined, items: ReceiptRow['items'], netCents: number): boolean =>
-  mayFile && !!linkId && receiptLines(items).length + unpricedLines(items).length > 0 && netCents > 0;
+/** the receipts are attached, one has lines (a line without its price takes a typed amount), and the payment has money
+ *  of the person's own to file by them. #806: several receipts are read together only in the payment's own currency */
+function filesByLines(mayFile: boolean, entries: readonly ReceiptEntry[], currency: string, netCents: number): boolean {
+  if (!mayFile || netCents <= 0 || entries.length === 0 || entries.some((one) => !one.linkId)) return false;
+  if (entries.length > 1 && entries.some((one) => inOtherCurrency(one.data, currency))) return false;
+  return entries.some((one) => receiptLines(one.data.items).length + unpricedLines(one.data.items).length > 0);
+}
+
+/** the receipts as the categorise sheet reads them: what was filed stands for all of them or for none */
+function catsReceipts(entries: readonly ReceiptEntry[], tx: SpaceTx, money: TxMoney, known: (catId: string) => boolean, t: TFunc): CatsReceipt[] {
+  const stand = picksStandAll(entries.map((one) => ({ picks: one.picks?.[tx.id], items: one.data.items })), money.held);
+  return entries.map((one) => ({
+    key: one.linkId ?? one.data.id,
+    header: { who: whoOf(one.data, t), date: one.data.date, totalCents: knownTotal(one.data), totalSure: one.data.totalSure },
+    items: one.data.items,
+    lineCats: one.data.lineCats,
+    receiptCents: foreignTotal(one.data, tx.currency),
+    initial: stand ? (one.picks?.[tx.id] ?? []) : [],
+    suggestions: new Map(suggestedPicks(one.data, known).map((pick) => [pick.line, pick.catId])),
+  }));
+}
 
 /** one attach sheet serves the empty state and Change; the attached receipts lead it, marked */
 export function ReceiptSection({
@@ -175,8 +198,6 @@ export function ReceiptSection({
   const canEdit = useCanEdit();
   const aiReader = useQuery(store, async () => (await getApiCapabilities()).receiptAi === true, []) === true;
   const entries = useTxReceiptEntries(tx.id);
-  // categorising by the lines works on one receipt
-  const entry = entries?.length === 1 ? entries[0] : null;
   const attachable = useAttachableReceipts();
   const txs = useSpaceTransactions();
   const proposals = useProposedMatches();
@@ -200,22 +221,23 @@ export function ReceiptSection({
   /** #567: a receipt that lands on the payment files it by its lines where both say the same amount */
   const attached = (write: Promise<unknown>) => void write.then(() => fileByReceipt(tx.id));
 
-  const receipt = entry?.data ?? null;
   const money = useMemo(() => txMoneyOf(tx), [tx]);
-  const suggestions = useMemo(() => {
+  const sheetReceipts = useMemo(() => {
     const known = (catId: string) => catId !== UNCATEGORIZED_ID && cats.byId(catId).id === catId;
-    return new Map(suggestedPicks(receipt ?? {}, known).map((pick) => [pick.line, pick.catId]));
-  }, [receipt, cats]);
-  const storedPicks = entry?.picks?.[tx.id];
-  const standingPicks = picksStand(storedPicks, receipt?.items, money.held) ? (storedPicks ?? []) : [];
-  const categorisable = filesByLines(!!onCategorise, entry?.linkId, receipt?.items, money.netCents);
+    return catsReceipts(entries ?? [], tx, money, known, t);
+  }, [entries, tx, money, cats, t]);
+  const categorisable = filesByLines(!!onCategorise, entries ?? [], tx.currency, money.netCents);
 
-  const applyPicks = (picks: ReceiptPick[]) => {
-    if (!entry?.linkId || !onCategorise) return;
-    void receiptOps.setPicks(entry.linkId, tx.id, picks);
+  const applyPicks = (groups: CatsPicks[]) => {
+    if (!onCategorise) return;
+    const picks = groups.flatMap((group) => group.picks);
+    void receiptOps.setPicksOn(tx.id, groups.map((group) => ({ linkId: group.key, picks: group.picks })));
     onCategorise(picksSpread(picks, money.netCents, leftoverCat(picks, cats)));
     // #648: using a photo's lines is the person saying the reading is right — with that standing order the photo goes
-    if (photoGoes(entry.data, receiptOps)) void receiptOps.removePhoto(entry.data);
+    for (const one of entries ?? []) {
+      const used = entries?.length === 1 || groups.some((group) => group.key === one.linkId && group.picks.length > 0);
+      if (used && photoGoes(one.data, receiptOps)) void receiptOps.removePhoto(one.data);
+    }
   };
   const held = useMemo(() => (entries ?? []).map((one) => one.data), [entries]);
   // #367 §5.7: a fetched receipt that fits this reviewed transaction asks first, while the payment holds none
@@ -324,14 +346,10 @@ export function ReceiptSection({
       <ReceiptCatsSheet
         open={catsOpen}
         onOpenChange={setCatsOpen}
-        items={receipt?.items}
-        lineCats={receipt?.lineCats}
-        receiptCents={foreignTotal(receipt, tx.currency)}
+        receipts={sheetReceipts}
         currency={tx.currency}
         netCents={money.netCents}
         settledCents={money.settledCents}
-        initial={standingPicks}
-        suggestions={suggestions}
         onApply={applyPicks}
       />
 

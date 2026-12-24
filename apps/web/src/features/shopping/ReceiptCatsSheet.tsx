@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useId, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { useLang } from '@/i18n';
-import type { LineCat, ReceiptItem, ReceiptPick } from '@/db/types';
+import { LOCALES, useLang } from '@/i18n';
+import type { FigureSure, LineCat, ReceiptItem, ReceiptPick } from '@/db/types';
+import { localDate } from '@/domain/periods';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
 import { leftoverCat, lineAmounts, linesInPayment, picksTotal, receiptLines, reopenedOut, unpricedLines } from '@/domain/receiptCats';
 import type { FitNote, LineAmount, ReceiptLine, UnpricedLine } from '@/domain/receiptCats';
@@ -14,10 +15,76 @@ import { FormBlockerNote } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import { CatPath, useCatPath } from './ReceiptItems';
+import { ReceiptFigure } from './ReceiptFigure';
 import { lineLabel } from './lineLabel';
 
 /** by line index: the category a line is filed under */
 type FiledCats = ReadonlyMap<number, string>;
+
+/** #806: one of the payment's receipts, its lines with its own discounts */
+export interface CatsReceipt {
+  /** its link: what its lines file goes back under it */
+  key: string;
+  /** said above its lines where the sheet holds several receipts */
+  header?: { who: string; date: string; totalCents: number | null; totalSure?: FigureSure };
+  items: readonly ReceiptItem[] | undefined;
+  /** the reader's answers: a discount comes off the products it names */
+  lineCats?: Readonly<Record<string, LineCat>>;
+  /** #712: the receipt's total where it is in another currency than the transaction: its lines are carried over to the
+   *  whole payment (what was paid back included) in proportion, so every amount here is in the payment's money; null:
+   *  in another currency with no total known */
+  receiptCents?: number | null;
+  initial: readonly ReceiptPick[];
+  /** by line index: the category to suggest */
+  suggestions: ReadonlyMap<number, string>;
+}
+
+export interface CatsPicks {
+  key: string;
+  picks: ReceiptPick[];
+}
+
+/** where each receipt's lines start among the sheet's: the first receipt's lines keep their own places */
+function basesOf(receipts: readonly CatsReceipt[]): number[] {
+  let base = 0;
+  return receipts.map((receipt) => {
+    const at = base;
+    base += receipt.items?.length ?? 0;
+    return at;
+  });
+}
+
+const shifted = <T extends { index: number }>(rows: readonly T[], base: number): T[] => rows.map((row) => ({ ...row, index: row.index + base }));
+
+/** what the sheet's picks file, back under each receipt by its own line places */
+const picksBack = (receipts: readonly CatsReceipt[], bases: readonly number[], picks: readonly ReceiptPick[]): CatsPicks[] =>
+  receipts.map((receipt, n) => {
+    const end = bases[n] + (receipt.items?.length ?? 0);
+    return { key: receipt.key, picks: picks.filter((pick) => pick.line >= bases[n] && pick.line < end).map((pick) => ({ ...pick, line: pick.line - bases[n] })) };
+  });
+
+interface Group {
+  base: number;
+  header: NonNullable<CatsReceipt['header']>;
+}
+
+function GroupHeader({ group, currency }: Readonly<{ group: Group; currency: string }>) {
+  const { lang } = useLang();
+  const day = localDate(group.header.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
+  return (
+    <div className="flex items-baseline gap-2 px-2.5 pt-2.5 pb-1 text-[11px] font-semibold text-ink-3" data-testid="receiptcats-group">
+      <span className="min-w-0 flex-1 truncate">{`${group.header.who} · ${day}`}</span>
+      <ReceiptFigure cents={group.header.totalCents} sure={group.header.totalSure} currency={currency} total className="m-num shrink-0" />
+    </div>
+  );
+}
+
+/** the group a line is in: the last one starting at or before it */
+function groupAt(groups: readonly Group[], index: number): Group | undefined {
+  let found: Group | undefined;
+  for (const group of groups) if (group.base <= index) found = group;
+  return found;
+}
 
 interface Row {
   line: ReceiptLine;
@@ -492,6 +559,7 @@ const listRows = (rows: readonly Row[], typed: readonly TypedRow[]): ListRow[] =
 function LineList({
   rows,
   typed,
+  groups,
   cats,
   selected,
   suggestions,
@@ -504,6 +572,8 @@ function LineList({
 }: Readonly<{
   rows: readonly Row[];
   typed: readonly TypedRow[];
+  /** #806: several receipts, each under its own header; empty with one */
+  groups: readonly Group[];
   currency: string;
   attempted: boolean;
   cats: FiledCats;
@@ -530,9 +600,12 @@ function LineList({
           onToggle: () => onToggle(index),
           onSuggest: () => onSuggest(index),
         };
+        const group = groupAt(groups, index);
+        const opens = !!group && (at === 0 || groupAt(groups, all[at - 1].index) !== group);
         return (
           <Fragment key={index}>
-            {at > 0 && <div aria-hidden className={`h-px ${seamTone(tickedAt(at - 1), ticked)}`} />}
+            {opens && <GroupHeader group={group} currency={currency} />}
+            {at > 0 && !opens && <div aria-hidden className={`h-px ${seamTone(tickedAt(at - 1), ticked)}`} />}
             {row.priced ? <LineRow row={row.priced} fmt={fmt} {...shared} /> : <TypedLineRow row={row.typed} currency={currency} attempted={attempted} onType={(text) => onType(index, text)} {...shared} />}
           </Fragment>
         );
@@ -547,38 +620,39 @@ function LineList({
 export function ReceiptCatsSheet({
   open,
   onOpenChange,
-  items,
-  lineCats,
-  receiptCents,
+  receipts,
   currency,
   netCents,
   settledCents = 0,
-  initial,
-  suggestions,
   onApply,
 }: Readonly<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  items: readonly ReceiptItem[] | undefined;
-  /** the reader's answers: a discount comes off the products it names */
-  lineCats?: Readonly<Record<string, LineCat>>;
-  /** #712: the receipt's total where it is in another currency than the transaction: its lines are carried over to the
-   *  whole payment (what was paid back included) in proportion, so every amount here is in the payment's money; null:
-   *  in another currency with no total known */
-  receiptCents?: number | null;
+  /** #806: every receipt the payment holds; their lines are read together against it */
+  receipts: readonly CatsReceipt[];
   currency: string;
   netCents: number;
   /** what of the transaction was paid back — said, so the smaller amount explains itself */
   settledCents?: number;
-  initial: readonly ReceiptPick[];
-  /** by line index: the category to suggest */
-  suggestions: ReadonlyMap<number, string>;
-  onApply: (picks: ReceiptPick[]) => void;
+  onApply: (groups: CatsPicks[]) => void;
 }>) {
   const { t, lang } = useLang();
   const catalog = useCategories();
-  const lines = useMemo(() => sheetLines(items, lineCats, receiptCents, netCents + settledCents), [items, lineCats, receiptCents, netCents, settledCents]);
-  const unpriced = useMemo(() => unpricedLines(items), [items]);
+  const bases = useMemo(() => basesOf(receipts), [receipts]);
+  const lines = useMemo(
+    () => receipts.flatMap((receipt, n) => shifted(sheetLines(receipt.items, receipt.lineCats, receipt.receiptCents, netCents + settledCents), bases[n])),
+    [receipts, bases, netCents, settledCents],
+  );
+  const unpriced = useMemo(() => receipts.flatMap((receipt, n) => shifted(unpricedLines(receipt.items), bases[n])), [receipts, bases]);
+  const initial = useMemo(() => receipts.flatMap((receipt, n) => receipt.initial.map((pick) => ({ ...pick, line: pick.line + bases[n] }))), [receipts, bases]);
+  const suggestions = useMemo(
+    () => new Map(receipts.flatMap((receipt, n) => [...receipt.suggestions].map(([index, catId]) => [index + bases[n], catId] as const))),
+    [receipts, bases],
+  );
+  const groups = useMemo(
+    () => (receipts.length > 1 ? receipts.flatMap((receipt, n): Group[] => (receipt.header ? [{ base: bases[n], header: receipt.header }] : [])) : []),
+    [receipts, bases],
+  );
   const [typed, setTyped] = useState<Typed>(new Map());
   const [seededTyped, setSeededTyped] = useState<Typed>(new Map());
   const typedLines = useMemo(() => typedRows(unpriced, typed, currency, netCents), [unpriced, typed, currency, netCents]);
@@ -649,7 +723,7 @@ export function ReceiptCatsSheet({
       setAttempted(true);
       return;
     }
-    onApply(picks);
+    onApply(picksBack(receipts, bases, picks));
     onOpenChange(false);
   };
 
@@ -705,6 +779,7 @@ export function ReceiptCatsSheet({
               <LineList
                 rows={rows}
                 typed={typedLines}
+                groups={groups}
                 cats={cats}
                 selected={selected}
                 suggestions={suggestions}
