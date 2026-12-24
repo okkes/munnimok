@@ -15,6 +15,7 @@ import { statusLine } from './SegmentSection';
 import { SourceTile } from './SourceTile';
 import { OverBudgetSheet, useOverBudgetGuard } from './overBudget';
 import { STATUS_TONE } from './planningUi';
+import { markEstimated } from '@/features/currency/NotCountedNote';
 
 const moveFrom = (from: SubjectView, needCents: number): number => Math.min(slackCents(from), needCents);
 
@@ -40,7 +41,9 @@ function SourceRow({
       title={view.subject.name}
       sub={
         <span className={short ? 'text-warning' : undefined}>
-          {short ? t('plan.review.leavesShort', { left: fmt(left, currency), target: fmt(target, currency) }) : t('plan.review.leaves', { left: fmt(left, currency) })}
+          {short
+            ? t('plan.review.leavesShort', { left: fmt(left, currency), target: markEstimated(fmt(target, currency), view.targetEstimated === true) })
+            : t('plan.review.leaves', { left: fmt(left, currency) })}
         </span>
       }
       trailing={<span className="m-num text-[13px] font-semibold text-ink">{fmt(moved, currency)}</span>}

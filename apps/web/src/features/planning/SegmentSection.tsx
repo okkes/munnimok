@@ -25,8 +25,12 @@ export const SETTLED_KEY: Partial<Record<PlanSegmentKind, TranslationKey>> = {
 export function statusLine(view: SubjectView, t: TFunc, fmt: MoneyFmt, currency: string): string {
   const key = STATUS_KEY[view.status];
   if (view.status === 'underfunded') return t(key, { amount: markEstimated(fmt(shortfallCents(view), currency), view.targetEstimated === true) });
-  if (view.status === 'overspent') return t(key, { amount: fmt(view.realizedCents - view.fundedCents, currency) });
-  if (view.status === 'overTarget') return t(key, { amount: fmt(view.realizedCents - (view.targetCents ?? 0), currency) });
+  // a figure worked out from an estimate is one itself
+  const spentEstimated = view.realizedEstimated === true;
+  if (view.status === 'overspent') return t(key, { amount: markEstimated(fmt(view.realizedCents - view.fundedCents, currency), spentEstimated) });
+  if (view.status === 'overTarget') {
+    return t(key, { amount: markEstimated(fmt(view.realizedCents - (view.targetCents ?? 0), currency), spentEstimated || view.targetEstimated === true) });
+  }
   return t(key);
 }
 
@@ -34,7 +38,7 @@ export function statusLine(view: SubjectView, t: TFunc, fmt: MoneyFmt, currency:
 export function spentLine(view: SubjectView, t: TFunc, fmt: MoneyFmt, currency: string): string {
   const spent = t('plan.spentShort', { amount: markEstimated(fmt(view.realizedCents, currency), view.realizedEstimated === true) });
   const covered = view.realizedCents > 0 && view.fundedCents >= view.realizedCents;
-  return covered ? `${spent} · ${t('plan.leftShort', { amount: fmt(slackCents(view), currency) })}` : spent;
+  return covered ? `${spent} · ${t('plan.leftShort', { amount: markEstimated(fmt(slackCents(view), currency), view.realizedEstimated === true) })}` : spent;
 }
 
 export function SubjectRow({

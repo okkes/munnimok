@@ -988,6 +988,7 @@ export function HomeScreen() {
     // #128: the block appears once the period has a plan — the tab is the door before that
     if (!planning?.plan) return null;
     const left = planning.toAllocateOf(planning.plan);
+    const counted = planning.moneyOf(planning.plan);
     const red = planning.attention.length;
     let color = 'var(--m-warning)';
     if (left === 0) color = 'var(--m-accent-deep)';
@@ -1016,9 +1017,10 @@ export function HomeScreen() {
           <span className="min-w-0 flex-1">
             <span className="m-num block text-[15px] font-semibold" style={{ color }} data-testid="home-planning-left">
               {/* #530: what is left to give is the balance seen through the plan */}
-              {fmtSensitive(left, currency)}
+              {markEstimated(fmtSensitive(left, currency), counted.estimated)}
             </span>
             <span className="block text-[11px] text-ink-4">{line}</span>
+            <NotCountedNote count={counted.notCounted} testId="home-planning-not-counted" className="-mx-1" />
           </span>
           {red > 0 && (
             <span className="rounded-full bg-negative-soft px-2 py-0.5 text-[10px] font-semibold text-negative" data-testid="home-planning-red">

@@ -461,7 +461,7 @@ export function SubjectScreen({
                 {t('plan.subject.poolLeft')}
               </span>
               <span className="m-num font-semibold text-accent-deep" data-testid="plan-page-pool">
-                {poolMoney(toAllocate - (amount - view.fundedCents), currency)}
+                {markEstimated(poolMoney(toAllocate - (amount - view.fundedCents), currency), model.moneyOf(plan).estimated)}
               </span>
             </div>
             <div className="mt-3">

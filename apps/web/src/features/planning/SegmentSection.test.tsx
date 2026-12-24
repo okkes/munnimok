@@ -44,7 +44,21 @@ describe('a subject’s row in the plan (#557)', () => {
 
   it('what was spent reads ≈ when it holds a payment converted from another currency', () => {
     show(view({ status: 'funded', targetCents: 20_00, fundedCents: 20_00, realizedCents: 10_00, realizedEstimated: true }));
-    expect(screen.getByTestId('plan-spentline-s1').textContent).toBe('spent ≈ €10.00 · €10.00 left');
+    expect(screen.getByTestId('plan-spentline-s1').textContent).toBe('spent ≈ €10.00 · ≈ €10.00 left');
+  });
+
+  it('what is left, and what went over, read ≈ when the spending they are worked out from does', () => {
+    show(view({ status: 'funded', fundedCents: 100_00, realizedCents: 40_00, realizedEstimated: true }));
+    expect(screen.getByTestId('plan-spentline-s1').textContent).toBe('spent ≈ €40.00 · ≈ €60.00 left');
+    cleanup();
+    show(view({ status: 'overspent', fundedCents: 100_00, realizedCents: 125_00, realizedEstimated: true }));
+    expect(screen.getByTestId('plan-subject-status-s1').textContent).toBe('Over by ≈ €25.00');
+    cleanup();
+    show(view({ status: 'overTarget', targetCents: 100_00, fundedCents: 150_00, realizedCents: 125_00, targetEstimated: true }));
+    expect(screen.getByTestId('plan-subject-status-s1').textContent).toBe('≈ €25.00 past target');
+    cleanup();
+    show(view({ status: 'overspent', fundedCents: 100_00, realizedCents: 125_00 }));
+    expect(screen.getByTestId('plan-subject-status-s1').textContent).toBe('Over by €25.00');
   });
 
   it('a cost without a rate is named in its own currency and has no target', () => {

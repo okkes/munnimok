@@ -693,6 +693,25 @@ describe('Planning with an account in another currency (#804)', () => {
     expect(screen.getByTestId('plan-pool-total').textContent).not.toMatch(/≈/);
   }, 20_000);
 
+  it('Home’s plan block marks what is left to give when the pool holds a converted account', async () => {
+    await seedDemo(async (repo) => {
+      await dollars(repo);
+      await repo.store.metaPut('fxRates', { v: 2, fixings: { [localToday()]: { USD: '1.25' } }, asked: {} });
+    });
+    await startEmptyPlan();
+    fireEvent.click(screen.getByTestId('tab-home'));
+    await waitFor(() => expect(screen.getByTestId('home-planning-left').textContent).toMatch(/^≈ €[1-9]/), { timeout: 5000 });
+    expect(screen.queryByTestId('home-planning-not-counted')).toBeNull();
+  }, 20_000);
+
+  it('Home’s plan block says one amount is not counted while the dollar account has no rate', async () => {
+    await seedDemo(dollars);
+    await startEmptyPlan();
+    fireEvent.click(screen.getByTestId('tab-home'));
+    await waitFor(() => expect(screen.getByTestId('home-planning-not-counted').textContent).toMatch(/1 amount/), { timeout: 5000 });
+    expect(screen.getByTestId('home-planning-left').textContent).not.toMatch(/≈/);
+  }, 20_000);
+
   it('a pool all in euro shows no mark and no note', async () => {
     await startEmptyPlan();
     await waitFor(() => expect(screen.getByTestId('plan-toallocate').textContent).toMatch(/€[1-9]/));
