@@ -39,6 +39,7 @@ import {
   planId,
   planPoolAccounts,
   poolCents,
+  poolTotal,
   recommendSubjects,
   recurringTargetCents,
   sliceOwner,
@@ -59,7 +60,7 @@ import {
 import type { PeriodLedger, SliceOwners, SubjectContext, SubjectView } from './planning';
 import { OWN_CURRENCY, eventTotals } from './events';
 import type { TxSliceView } from './txSlices';
-import { NO_RATES } from '@/test/rateBooks';
+import { NO_RATES, datedBook } from '@/test/rateBooks';
 
 const LENS = { currency: 'EUR', book: NO_RATES };
 
@@ -95,7 +96,7 @@ const account = (over: Partial<AccountRow>): AccountRow =>
 
 /** no source owns anything: every expense slice is category spending */
 const NO_OWNERS: SliceOwners = { recurringIds: new Set(), loanIds: new Set(), eventIds: new Set(), poolIds: new Set() };
-const ledgerOf = (txs: TxView[], over: Partial<SliceOwners> = {}, forPeriod = period): PeriodLedger => periodLedger(txs, forPeriod, { ...NO_OWNERS, ...over });
+const ledgerOf = (txs: TxView[], over: Partial<SliceOwners> = {}, forPeriod = period): PeriodLedger => periodLedger(txs, forPeriod, { ...NO_OWNERS, ...over }, LENS);
 
 const event = (over: Partial<EventRow>): EventRow => ({ id: 'ev', name: 'Trip', ...envelope, ...over }) as EventRow;
 
@@ -160,9 +161,33 @@ describe('the pool', () => {
       account({ id: 'old', type: 'checking', archived: 1, balanceCents: 99_00 }),
     ];
     expect(planPoolAccounts(accounts, null).map((a) => a.id)).toEqual(['c', 'cash', 'wallet']);
-    expect(poolCents(accounts, null)).toBe(525_00);
+    expect(poolCents(accounts, null, LENS)).toBe(525_00);
     // a picked list stands as picked — the wallet stays out of it unless ticked
-    expect(poolCents(accounts, { planPoolAccountIds: ['sav', 'c'] })).toBe(1500_00);
+    expect(poolCents(accounts, { planPoolAccountIds: ['sav', 'c'] }, LENS)).toBe(1500_00);
+  });
+
+  describe('in more than one currency', () => {
+    const eur = { currency: 'EUR', book: datedBook({ '2026-10-09': { USD: 1.25, JPY: 160, KWD: 0.33 } }) };
+    const euro = account({ id: 'c', balanceCents: 500_00 });
+
+    it('a dollar account in a euro plan counts at the newest rate, and the pool says it holds an estimate', () => {
+      const accounts = [euro, account({ id: 'usd', currency: 'USD', balanceCents: 125_00 })];
+      expect(poolTotal(accounts, null, eur)).toEqual({ cents: 600_00, estimated: true, notCounted: 0 });
+    });
+
+    it('without a rate the dollar account is left out and counted, never added as it stands', () => {
+      const accounts = [euro, account({ id: 'usd', currency: 'USD', balanceCents: 125_00 })];
+      expect(poolTotal(accounts, null, LENS)).toEqual({ cents: 500_00, estimated: false, notCounted: 1 });
+    });
+
+    it('yen and dinar beside euro, each read in its own minor units', () => {
+      const accounts = [euro, account({ id: 'yen', currency: 'JPY', balanceCents: 16_000 }), account({ id: 'kwd', currency: 'KWD', balanceCents: 33_000 })];
+      expect(poolTotal(accounts, null, eur)).toEqual({ cents: 700_00, estimated: true, notCounted: 0 });
+    });
+
+    it('a pool all in euro reads as before: nothing estimated, nothing left out', () => {
+      expect(poolTotal([euro, account({ id: 'cash', type: 'cash', balanceCents: 20_00 })], null, eur)).toEqual({ cents: 520_00, estimated: false, notCounted: 0 });
+    });
   });
 });
 
@@ -258,7 +283,7 @@ describe('realization: one owner per slice (#557)', () => {
     expect(ledger.byDebt.get('loan')).toBe(500);
     expect(ledger.byEvent.get('ev')).toBe(2500);
     expect(ledger.byEvent.get('ev2')).toBe(0);
-    expect(eventNetBefore([tx({ id: 'a', amountCents: -700, eventId: 'ev', date: '2026-09-20' }), ...txs], 'ev', period.start, { ...NO_OWNERS, eventIds: new Set(['ev']) })).toBe(700);
+    expect(eventNetBefore([tx({ id: 'a', amountCents: -700, eventId: 'ev', date: '2026-09-20' }), ...txs], 'ev', period.start, { ...NO_OWNERS, eventIds: new Set(['ev']) }, LENS)).toBe(700);
   });
 
   it('what was paid back and settled is no event spending: the plan reads an event as the event’s own screen does (#493)', () => {
@@ -267,9 +292,40 @@ describe('realization: one owner per slice (#557)', () => {
     const dinner = tx({ id: 'd', amountCents: -100_00, catId: 'sub_food_a', eventId: 'ev', cats: [{ catId: 'sub_food_a', amountCents: 40_00 }, { catId: 'reimbursed', amountCents: 60_00 }] });
     const settledEarlier = tx({ id: 'b', date: '2026-09-20', amountCents: -50_00, catId: 'sub_food_a', eventId: 'ev', cats: [{ catId: 'reimbursed', amountCents: 50_00 }] });
     expect(sliceOwner(slice({ eventId: 'ev', catId: 'reimbursed' }), owners)).toBeNull();
-    expect(periodLedger([dinner], period, eventOwners).byEvent.get('ev')).toBe(40_00);
-    expect(eventNetBefore([dinner, settledEarlier], 'ev', period.start, eventOwners)).toBe(0);
+    expect(periodLedger([dinner], period, eventOwners, LENS).byEvent.get('ev')).toBe(40_00);
+    expect(eventNetBefore([dinner, settledEarlier], 'ev', period.start, eventOwners, LENS)).toBe(0);
     expect(eventTotals([dinner], 'ev', OWN_CURRENCY).netCents).toBe(40_00);
+  });
+
+  describe('payments in more than one currency', () => {
+    const book = datedBook({ '2026-10-01': { USD: 1.25 }, '2026-10-20': { USD: 1 } });
+    const eur = { currency: 'EUR', book };
+    const lunch = tx({ id: 'e', catId: 'sub_food_a', amountCents: -20_00 });
+    // at the fixing of its own day, not the newest: 125 dollars are 100 euro
+    const dinner = tx({ id: 'u', catId: 'sub_food_a', currency: 'USD', amountCents: -125_00, date: '2026-10-10' });
+
+    it('a dollar payment counts converted at its own date, and its owner’s figure says it holds an estimate', () => {
+      const ledger = periodLedger([lunch, dinner], period, NO_OWNERS, eur);
+      expect(ledger.byCategory.get('sub_food_a')).toBe(120_00);
+      expect(ledger.estimated.has('category:sub_food_a')).toBe(true);
+      expect(ledger.notCounted).toBe(0);
+    });
+
+    it('without a rate the dollar payment is left out of every figure and counted', () => {
+      const ledger = periodLedger([lunch, dinner, tx({ id: 'u2', currency: 'USD', amountCents: -10_00, recurringId: 'rec' })], period, { ...NO_OWNERS, recurringIds: new Set(['rec']) }, LENS);
+      expect(ledger.byCategory.get('sub_food_a')).toBe(20_00);
+      expect(ledger.byRecurring.get('rec')).toBeUndefined();
+      expect(ledger.estimated.size).toBe(0);
+      expect(ledger.notCounted).toBe(2);
+      expect(eventNetBefore([tx({ id: 'x', currency: 'USD', amountCents: -10_00, eventId: 'ev', date: '2026-09-20' })], 'ev', period.start, { ...NO_OWNERS, eventIds: new Set(['ev']) }, LENS)).toBe(0);
+    });
+
+    it('a ledger all in euro holds nothing estimated and leaves nothing out', () => {
+      const ledger = periodLedger([lunch], period, NO_OWNERS, eur);
+      expect(ledger.byCategory.get('sub_food_a')).toBe(20_00);
+      expect(ledger.estimated.size).toBe(0);
+      expect(ledger.notCounted).toBe(0);
+    });
   });
 });
 

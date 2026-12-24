@@ -21,6 +21,8 @@ import { isEventMoney } from './events';
 import { nextDueDate, occurrencesBetween, previousDueDate } from './recurring';
 import { nextPeriod, periodHistory } from './periods';
 import type { Period } from './periods';
+import { sumIn } from './fx';
+import { inLens } from './spaceLens';
 import type { SpaceLens } from './spaceLens';
 import { txSliceViews } from './txSlices';
 import type { TxSliceView } from './txSlices';
@@ -102,7 +104,16 @@ export function aheadSuggested(periodType: SpacePeriodType): number {
 /** the account types whose balances are money to give a job — savings belong to the goals */
 export const POOL_TYPES: ReadonlySet<AccountRow['type']> = new Set(['checking', 'cash']);
 
-type PoolAccount = Pick<AccountRow, 'id' | 'type' | 'deleted' | 'archived' | 'balanceCents'>;
+type PoolAccount = Pick<AccountRow, 'id' | 'type' | 'deleted' | 'archived' | 'balanceCents' | 'currency'>;
+
+/** a figure in the plan's money */
+export interface PlanTotal {
+  cents: number;
+  /** an amount converted from another currency is part of it */
+  estimated: boolean;
+  /** amounts left out for want of a rate */
+  notCounted: number;
+}
 type PoolSpace = Pick<SpaceRow, 'planPoolAccountIds'> | null | undefined;
 
 /** the picked list, else every checking and cash account — the space's cash wallet included (#348, #546) */
@@ -115,8 +126,14 @@ export function planPoolAccounts<A extends PoolAccount>(accounts: readonly A[], 
   });
 }
 
-export const poolCents = (accounts: readonly PoolAccount[], space: PoolSpace): number =>
-  planPoolAccounts(accounts, space).reduce((sum, a) => sum + knownCents(a.balanceCents), 0);
+/** each balance at the newest rate; an account without one is left out and counted */
+export function poolTotal(accounts: readonly PoolAccount[], space: PoolSpace, lens: SpaceLens): PlanTotal {
+  const items = planPoolAccounts(accounts, space).map((a) => ({ money: { cents: knownCents(a.balanceCents), currency: a.currency }, on: 'latest' }));
+  const sum = sumIn(items, lens.currency, lens.book);
+  return { cents: sum.cents, estimated: sum.estimated, notCounted: sum.missing.length };
+}
+
+export const poolCents = (accounts: readonly PoolAccount[], space: PoolSpace, lens: SpaceLens): number => poolTotal(accounts, space, lens).cents;
 
 interface CatalogLookup {
   byId: (id: string | undefined) => { id: string; parentId?: string };
@@ -268,38 +285,79 @@ export interface PeriodLedger {
   byEvent: ReadonlyMap<string, number>;
   /** #455: what a cashed-out goal bought, signed like category spending; no subject or Unplanned row counts it */
   byGoal: ReadonlyMap<string, number>;
+  /** the owners (`ownerKey`) whose figure holds a payment converted from another currency */
+  estimated: ReadonlySet<string>;
+  /** payments left out of every figure for want of a rate */
+  notCounted: number;
 }
+
+export const ownerKey = (owner: SliceOwner): string => (owner.kind === 'category' ? `category:${owner.catId}` : `${owner.kind}:${owner.id}`);
 
 const addTo = (map: Map<string, number>, key: string, cents: number) => map.set(key, (map.get(key) ?? 0) + cents);
 
-export function periodLedger(txs: readonly TxView[], period: Period, owners: SliceOwners): PeriodLedger {
-  const byCategory = new Map<string, number>();
-  const byRecurring = new Map<string, number>();
-  const byDebt = new Map<string, number>();
-  const eventNet = new Map<string, number>();
-  const byGoal = new Map<string, number>();
-  for (const tx of txs) {
-    if (tx.deleted !== 0 || !inPeriod(tx.date, period)) continue;
-    for (const slice of txSliceViews(tx)) {
-      const owner = sliceOwner(slice, owners, tx.id);
-      if (owner?.kind === 'category') addTo(byCategory, owner.catId, spentOf(slice));
-      else if (owner?.kind === 'recurring') addTo(byRecurring, owner.id, Math.abs(slice.amountCents));
-      else if (owner?.kind === 'debt') addTo(byDebt, owner.id, Math.abs(slice.amountCents));
-      else if (owner?.kind === 'event') addTo(eventNet, owner.id, eventNetOf(slice));
-      else if (owner?.kind === 'goal') addTo(byGoal, owner.id, spentOf(slice));
-    }
-  }
-  const byEvent = new Map([...eventNet].map(([id, net]): [string, number] => [id, Math.max(0, net)]));
-  return { byCategory, byRecurring, byDebt, byEvent, byGoal };
+/** a slice in the plan's money at its payment's own date; null without a rate */
+function sliceInPlan(slice: TxSliceView, tx: Pick<TxView, 'currency' | 'date'>, lens: SpaceLens): { slice: TxSliceView; estimated: boolean } | null {
+  if (slice.amountCents === 0) return { slice, estimated: false };
+  const out = inLens(lens, slice.amountCents, tx.currency, tx.date);
+  if (out.kind === 'noRate') return null;
+  return { slice: { ...slice, amountCents: out.cents }, estimated: out.kind === 'estimated' };
 }
 
-export function eventNetBefore(txs: readonly TxView[], eventId: string, before: string, owners: SliceOwners): number {
+interface LedgerSums {
+  byCategory: Map<string, number>;
+  byRecurring: Map<string, number>;
+  byDebt: Map<string, number>;
+  eventNet: Map<string, number>;
+  byGoal: Map<string, number>;
+}
+
+function addOwned(sums: LedgerSums, owner: SliceOwner, slice: TxSliceView): void {
+  switch (owner.kind) {
+    case 'category':
+      addTo(sums.byCategory, owner.catId, spentOf(slice));
+      break;
+    case 'recurring':
+      addTo(sums.byRecurring, owner.id, Math.abs(slice.amountCents));
+      break;
+    case 'debt':
+      addTo(sums.byDebt, owner.id, Math.abs(slice.amountCents));
+      break;
+    case 'event':
+      addTo(sums.eventNet, owner.id, eventNetOf(slice));
+      break;
+    default:
+      addTo(sums.byGoal, owner.id, spentOf(slice));
+  }
+}
+
+export function periodLedger(txs: readonly TxView[], period: Period, owners: SliceOwners, lens: SpaceLens): PeriodLedger {
+  const sums: LedgerSums = { byCategory: new Map(), byRecurring: new Map(), byDebt: new Map(), eventNet: new Map(), byGoal: new Map() };
+  const estimated = new Set<string>();
+  const leftOut = new Set<string>();
+  for (const tx of txs) {
+    if (tx.deleted !== 0 || !inPeriod(tx.date, period)) continue;
+    for (const raw of txSliceViews(tx)) {
+      const owner = sliceOwner(raw, owners, tx.id);
+      const seen = owner ? sliceInPlan(raw, tx, lens) : null;
+      if (owner && !seen) leftOut.add(tx.id);
+      if (!owner || !seen) continue;
+      if (seen.estimated) estimated.add(ownerKey(owner));
+      addOwned(sums, owner, seen.slice);
+    }
+  }
+  const byEvent = new Map([...sums.eventNet].map(([id, net]): [string, number] => [id, Math.max(0, net)]));
+  return { byCategory: sums.byCategory, byRecurring: sums.byRecurring, byDebt: sums.byDebt, byEvent, byGoal: sums.byGoal, estimated, notCounted: leftOut.size };
+}
+
+/** a payment without a rate adds nothing to what an event cost before */
+export function eventNetBefore(txs: readonly TxView[], eventId: string, before: string, owners: SliceOwners, lens: SpaceLens): number {
   let net = 0;
   for (const tx of txs) {
     if (tx.deleted !== 0 || tx.date >= before) continue;
     for (const slice of txSliceViews(tx)) {
       const owner = sliceOwner(slice, owners, tx.id);
-      if (owner?.kind === 'event' && owner.id === eventId) net += eventNetOf(slice);
+      const seen = owner?.kind === 'event' && owner.id === eventId ? sliceInPlan(slice, tx, lens) : null;
+      if (seen) net += eventNetOf(seen.slice);
     }
   }
   return Math.max(0, net);

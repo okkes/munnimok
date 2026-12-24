@@ -11,7 +11,7 @@ import type { SubjectView } from '@/domain/planning';
 import { reimbSettleFields } from '@/domain/reimbursement';
 import { availabilityByCat, buildPlanning, loadPlanningData, segmentsOf, sortSubjects } from './planningModel';
 import { saveEvent } from '@/application/eventStore';
-import { NO_RATES } from '@/test/rateBooks';
+import { NO_RATES, datedBook } from '@/test/rateBooks';
 
 const LENS = { currency: 'EUR', book: NO_RATES };
 
@@ -92,6 +92,30 @@ describe('planning model (#128)', () => {
     expect(model.heldBySegment.get('recurring')).toBe(0);
     expect(model.aheadFundedCents).toBe(50_000);
     expect(model.estimate(new Set(['groceries'])).lastCents).toBe(9_000);
+    // every amount in the space's own currency: nothing worked out, nothing left out
+    expect(model.pool).toEqual({ cents: 205_000, estimated: false, notCounted: 0 });
+    expect(model.moneyOf(model.plan!)).toEqual({ estimated: false, notCounted: 0 });
+  });
+
+  it('a dollar account in a euro plan’s pool counts at the newest rate and its figures say so; without a rate it is left out and counted', async () => {
+    const { store, repo } = await fixture();
+    stores.push(store);
+    await repo.upsert('account', SPACE, 'usd', { name: 'Dollars', type: 'checking', currency: 'USD', balanceCents: 125_00, source: 'manual' });
+    await repo.upsert('transaction', SPACE, 'u1', { accountId: 'usd', date: '2026-03-12', amountCents: -25_00, currency: 'USD', merchant: 'x', catId: 'coffee', needsReview: 0 });
+    await repo.upsert('plan', SPACE, march, { kind: 'actual', periodStart: '2026-03-01' });
+    const data = await loadPlanningData(store, SPACE);
+
+    const rated = buildPlanning(data, { currency: 'EUR', book: datedBook({ '2026-03-01': { USD: 1.25 } }) }, TODAY);
+    expect(rated.poolCents).toBe(205_000 + 100_00);
+    // the coffee in dollars is 20 euro of what March started with
+    expect(rated.startedWithOf(rated.plan!)).toBe(205_000 + 100_00 + 11_000 + 100_000 + 20_00);
+    expect(rated.moneyOf(rated.plan!)).toEqual({ estimated: true, notCounted: 0 });
+
+    const unrated = buildPlanning(data, LENS, TODAY);
+    expect(unrated.poolCents).toBe(205_000);
+    expect(unrated.startedWithOf(unrated.plan!)).toBe(205_000 + 11_000 + 100_000);
+    // the account and its payment, each left out once
+    expect(unrated.moneyOf(unrated.plan!)).toEqual({ estimated: false, notCounted: 2 });
   });
 
   it('#455: what a cashed-out goal bought sits under the goal — no Unplanned row, no part of what the period started with', async () => {

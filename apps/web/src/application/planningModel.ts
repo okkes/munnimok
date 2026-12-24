@@ -39,7 +39,7 @@ import { slackCents,
   planFundedFraction,
   planId,
   planPoolAccounts,
-  poolCents,
+  poolTotal,
   subjectFamily,
   subjectView,
   unplannedKey,
@@ -47,6 +47,7 @@ import { slackCents,
 } from '@/domain/planning';
 import type {
   PeriodLedger,
+  PlanTotal,
   RelevanceSources,
   Reservation,
   SliceOwners,
@@ -147,6 +148,8 @@ export interface PlanningModel {
   sandbox: PlanRow | null;
   blueprints: PlanRow[];
   poolCents: number;
+  /** the pool with what it holds converted and what it left out for want of a rate */
+  pool: PlanTotal;
   poolAccounts: SpaceAccount[];
   poolIds: ReadonlySet<string>;
   relevance: RelevanceSources;
@@ -169,6 +172,8 @@ export interface PlanningModel {
   segmentsOf: (plan: PlanRow) => PlanSegmentConfig[];
   /** what the plan's period STARTED with: the pool now plus what the period already spent (see toAllocateOf) */
   startedWithOf: (plan: PlanRow) => number;
+  /** what started-with and to-allocate hold: an amount converted from another currency, amounts left out for want of a rate */
+  moneyOf: (plan: PlanRow) => { estimated: boolean; notCounted: number };
   toAllocateOf: (plan: PlanRow) => number;
   reservationsOf: (plan: PlanRow) => Map<string, Reservation>;
   /** money outside every subject (unmirrored sources, unanswered category spending), with its one-off funding (#494) */
@@ -335,7 +340,7 @@ export function buildPlanning(data: PlanningData, lens: SpaceLens, today = local
   const ledgerFor = (forPeriod: Period): PeriodLedger => {
     const cached = ledgers.get(forPeriod.start);
     if (cached) return cached;
-    const ledger = periodLedger(data.txs, forPeriod, owners);
+    const ledger = periodLedger(data.txs, forPeriod, owners, lens);
     ledgers.set(forPeriod.start, ledger);
     return ledger;
   };
@@ -405,7 +410,7 @@ export function buildPlanning(data: PlanningData, lens: SpaceLens, today = local
       eventSpentBefore: (eventId) => {
         const known = spentBefore.get(eventId);
         if (known !== undefined) return known;
-        const net = eventNetBefore(data.txs, eventId, forPeriod.start, owners);
+        const net = eventNetBefore(data.txs, eventId, forPeriod.start, owners, lens);
         spentBefore.set(eventId, net);
         return net;
       },
@@ -451,7 +456,8 @@ export function buildPlanning(data: PlanningData, lens: SpaceLens, today = local
       };
     });
   const aheadFundedCents = ahead.reduce((sum, a) => sum + a.fundedCents, 0);
-  const pool = poolCents(data.accounts, data.space);
+  const poolNow = poolTotal(data.accounts, data.space, lens);
+  const pool = poolNow.cents;
 
   // the Unplanned rows read the very sources the subjects read (#557: archived loans, stopped
   // recurring costs, archived goals and events included), so no money drops out when a subject goes
@@ -533,6 +539,7 @@ export function buildPlanning(data: PlanningData, lens: SpaceLens, today = local
     sandbox,
     blueprints,
     poolCents: pool,
+    pool: poolNow,
     poolAccounts,
     poolIds,
     relevance: { recurringsById, loansById, budgetsById, eventsById, goalsById, poolIds },
@@ -551,6 +558,10 @@ export function buildPlanning(data: PlanningData, lens: SpaceLens, today = local
     viewsOf,
     segmentsOf: (p) => segmentsOf(p),
     startedWithOf,
+    moneyOf: (p) => {
+      const ledger = ledgerFor(periodOf(p));
+      return { estimated: poolNow.estimated || ledger.estimated.size > 0, notCounted: poolNow.notCounted + ledger.notCounted };
+    },
     toAllocateOf: (p) => startedWithOf(p) - fundedOf(p) - aheadHeldExcept(p),
     reservationsOf,
     unplannedOf,
