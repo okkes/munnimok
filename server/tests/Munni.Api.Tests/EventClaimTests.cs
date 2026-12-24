@@ -680,6 +680,27 @@ public class EventClaimTests : IClassFixture<SyncApiFactory>
         Assert.Equal("kg", receipt.GetProperty("items")[1].GetProperty("unit").GetString());
     }
 
+    // a receipt in another currency than its payment, and the money paid back, each say the currency they are in
+    [Fact]
+    public async Task A_claim_card_s_receipts_and_paid_back_amounts_keep_their_own_currency()
+    {
+        var w = await SharedEventAsync(Tag());
+        var fields = new Dictionary<string, JsonElement>(Claim(w.EventId, "tx-1", w.X, 1250, "000000200-0000-devA").Fields)
+        {
+            ["card"] = JsonSerializer.SerializeToElement(System.Text.Json.Nodes.JsonNode.Parse("""
+                {"receipts":[{"merchant":"Harbour Market","totalCents":45000,"currency":"TRY"}],
+                 "reimbursements":[{"label":"Friend","cents":600,"currency":"EUR"}]}
+                """)),
+        };
+        var claim = Op(w.Scope, EventScopes.TxEntity, ClaimId(w.EventId, "tx-1", w.X, 1250), "000000200-0000-devA", fields);
+
+        Assert.Equal(1, (await Pushed(w.Alice, w.Scope, claim)).Accepted);
+
+        var card = EventScopes.Parse((await RowAsync(w.Scope, EventScopes.TxEntity, claim.EntityId))!.DataJson)["card"];
+        Assert.Equal("TRY", card.GetProperty("receipts")[0].GetProperty("currency").GetString());
+        Assert.Equal("EUR", card.GetProperty("reimbursements")[0].GetProperty("currency").GetString());
+    }
+
     [Fact]
     public async Task No_account_number_of_a_payment_reaches_the_other_spaces()
     {

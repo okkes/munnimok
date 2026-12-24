@@ -42,10 +42,10 @@ public static partial class EventClaimCard
         ("category", Category),
         ("parts", new Many(Of(("absCents", AValue), ("note", AValue), ("inEvent", AValue), ("category", Category)))),
         ("receipts", new Many(Of(
-            ("merchant", AValue), ("date", AValue), ("totalCents", AValue), ("totalSure", AValue),
+            ("merchant", AValue), ("date", AValue), ("totalCents", AValue), ("totalSure", AValue), ("currency", AValue),
             ("items", new Many(Values("name", "qty", "unit", "cents", "sure"))),
             ("fileIds", new Many(AnId))))),
-        ("reimbursements", new Many(Values("label", "cents", "date", "settled"))),
+        ("reimbursements", new Many(Values("label", "cents", "currency", "date", "settled"))),
         ("loan", Values("name", "cents")));
 
     // a field the app adds to a claim later needs its line here: whatever is not listed never reaches another space

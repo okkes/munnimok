@@ -193,7 +193,7 @@ function Reimbursements({ lines, currency }: Readonly<{ lines: readonly CardReim
           </span>
           <span className={`m-num text-[14px] font-semibold ${line.cents > 0 ? 'text-accent-deep' : 'text-ink'}`}>
             {line.cents > 0 ? '+' : ''}
-            {fmtCents(Math.abs(line.cents), currency, lang)}
+            {fmtCents(Math.abs(line.cents), line.currency ?? currency, lang)}
           </span>
         </div>
       ))}
@@ -211,6 +211,8 @@ function Reimbursements({ lines, currency }: Readonly<{ lines: readonly CardReim
 function Receipt({ receipt, index, currency, pictures, onPicture }: Readonly<{ receipt: CardReceipt; index: number; currency: string; pictures: ReadonlyMap<string, string>; onPicture: (fileId: string) => void }>) {
   const { t, lang } = useLang();
   const shown = (receipt.fileIds ?? []).filter((fileId) => pictures.has(fileId));
+  // a card written before receipts named their currency is read in the claim's, as it was
+  const own = receipt.currency ?? currency;
   return (
     <div className="border-b border-line-2 last:border-0" data-testid={`eventpay-receipt-${index}`}>
       {shown.map((fileId, at) => (
@@ -236,7 +238,7 @@ function Receipt({ receipt, index, currency, pictures, onPicture }: Readonly<{ r
         <ReceiptFigure
           cents={receipt.totalCents ?? null}
           sure={receipt.totalSure}
-          currency={currency}
+          currency={own}
           total
           testId={`eventpay-receipt-${index}-total`}
           className="m-num text-[12px] font-semibold text-ink"
@@ -246,7 +248,7 @@ function Receipt({ receipt, index, currency, pictures, onPicture }: Readonly<{ r
         <div key={`${at}-${item.name}`} className="flex items-baseline gap-2 border-t border-line-2 px-4 py-2 text-[13px]" data-testid={`eventpay-receipt-${index}-item-${at}`}>
           <span className="min-w-0 flex-1 text-ink">{item.name}</span>
           {formatQty(item, lang) && <span className="text-[11px] text-ink-4">{formatQty(item, lang)}</span>}
-          <ReceiptFigure cents={item.cents ?? null} sure={item.sure} currency={currency} testId={`eventpay-receipt-${index}-item-${at}-amount`} className="m-num text-ink" />
+          <ReceiptFigure cents={item.cents ?? null} sure={item.sure} currency={own} testId={`eventpay-receipt-${index}-item-${at}-amount`} className="m-num text-ink" />
         </div>
       ))}
     </div>

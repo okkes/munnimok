@@ -1166,6 +1166,24 @@ describe('another space’s payment in a shared event opens read-only (demo iden
     cleanup();
   }
 
+  it('#804: a receipt in lira on a euro payment is shown in lira on its details, the money paid back in its own currency', async () => {
+    await seedFamilyClaim(async (repo) => {
+      await repo.upsert('eventTx', SCOPE, FUEL, {
+        card: {
+          receipts: [{ merchant: 'Harbour bazaar', date: isoDaysAgo(2), totalCents: 45_000, currency: 'TRY', items: [{ name: 'Tea set', cents: 45_000 }] }],
+          reimbursements: [{ label: 'Neighbours pay back', cents: 1_000, currency: 'EUR', date: isoDaysAgo(1) }],
+        },
+      });
+    });
+    renderApp(`/events/${E}`);
+    fireEvent.click(await screen.findByTestId(`eventdetail-other-${FUEL}`, {}, { timeout: 8000 }));
+    await waitFor(() => expect(screen.getByTestId('eventpay-receipt-0-total').textContent).toMatch(/450[.,]00/));
+    expect(screen.getByTestId('eventpay-receipt-0-total').textContent).not.toContain('€');
+    expect(screen.getByTestId('eventpay-receipt-0-item-0-amount').textContent).not.toContain('€');
+    expect(screen.getByTestId('eventpay-reimb-0').textContent).toMatch(/\+€10[.,]00/);
+    expect(screen.getByTestId('eventpay-amount').textContent).toMatch(/€25[.,]00/);
+  });
+
   it('tapped, the row opens the payment’s details; the picture is the only thing that answers a tap, and back closes each step', async () => {
     await seedFamilyClaim();
     const app = renderApp(`/events/${E}`);

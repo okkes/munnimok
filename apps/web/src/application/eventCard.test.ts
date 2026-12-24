@@ -103,12 +103,24 @@ describe('the card: what the other spaces of a shared event read of a payment', 
           merchant: 'Lake kiosk',
           date: '2026-07-01',
           totalCents: 4_200,
+          currency: 'EUR',
           items: [{ name: 'Boat hour', qty: 2, cents: 4_000 }, { name: 'Life vest', cents: 200 }, { name: 'Cherries', qty: 0.4, unit: 'kg', cents: 0 }],
           fileIds: [PICTURE],
         },
       ],
-      reimbursements: [{ label: 'Refund from Sam', cents: 1_000, date: '2026-07-03' }],
+      reimbursements: [{ label: 'Refund from Sam', cents: 1_000, currency: 'EUR', date: '2026-07-03' }],
     });
+  });
+
+  it('#804: a receipt in lira on a euro payment keeps its lira figures and says so; the payment is left as it is', async () => {
+    const d = await device();
+    await d.repo.upsert('receipt', HOME, 'rc-boat', { currency: 'TRY', totalCents: 180_000, items: [{ name: 'Boat hour', qty: 2, totalCents: 180_000 }] });
+    await fileTheBoat(d);
+    await followEvents(d.store, d.repo.upkeep());
+    const card = (await claim(d))?.card;
+    expect(card?.receipts).toEqual([expect.objectContaining({ currency: 'TRY', totalCents: 180_000, items: [{ name: 'Boat hour', qty: 2, cents: 180_000 }] })]);
+    expect((await d.store.get('transaction', BOAT))?.amountCents).toBe(-4_200);
+    expect(sameCard(JSON.parse(JSON.stringify(card)), card ?? null)).toBe(true);
   });
 
   it('#804: money paid back in another currency reads on each payment in that payment’s own currency, and a link to confirm is left out', async () => {
@@ -128,9 +140,9 @@ describe('the card: what the other spaces of a shared event read of a payment', 
     });
     await writeTxTransform(d.repo, { id: 'tx-dollars', spaceId: HOME, feedSpaceId: FEED, needsReview: 0, amountCents: 1_100 }, { eventId: E, needsReview: 0 });
     await followEvents(d.store, d.repo.upkeep());
-    expect((await claim(d))?.card?.reimbursements).toEqual([{ label: 'Sam in dollars', cents: 1_000, date: '2026-07-04' }]);
+    expect((await claim(d))?.card?.reimbursements).toEqual([{ label: 'Sam in dollars', cents: 1_000, currency: 'EUR', date: '2026-07-04' }]);
     const dollars = await claim(d, eventTxId(E, 'tx-dollars', '1100#0', HOME));
-    expect(dollars?.card?.reimbursements).toEqual([expect.objectContaining({ cents: -1_100, date: '2026-07-01' })]);
+    expect(dollars?.card?.reimbursements).toEqual([expect.objectContaining({ cents: -1_100, currency: 'USD', date: '2026-07-01' })]);
   });
 
   it('carries no account number and no id of a row of the space, only the ids of its own pictures', async () => {

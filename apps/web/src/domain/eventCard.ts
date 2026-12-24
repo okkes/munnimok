@@ -53,6 +53,8 @@ export interface CardReceipt {
   totalCents?: number;
   /** #797: `totalCents` was worked out, not stated */
   totalSure?: 'est';
+  /** what its figures are in (ISO); absent on a card written before: the claim's */
+  currency?: string;
   items?: CardReceiptItem[];
   /** the receipt's pictures, as rows of the event */
   fileIds?: string[];
@@ -62,6 +64,8 @@ export interface CardReimbursement {
   label: string;
   /** positive: money that came back to this payment; negative: money this payment paid back elsewhere */
   cents: number;
+  /** what `cents` is in (ISO); absent on a card written before: the claim's */
+  currency?: string;
   date?: string;
   settled?: boolean;
 }
@@ -90,6 +94,7 @@ const text = (value: unknown): string | undefined => (typeof value === 'string' 
 const num = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
 const flag = (value: unknown): boolean | undefined => (typeof value === 'boolean' ? value : undefined);
 const estimated = (value: unknown): 'est' | undefined => (value === 'est' ? value : undefined);
+const currencyCode = (value: unknown): string | undefined => (typeof value === 'string' && /^[A-Z]{3}$/.test(value) ? value : undefined);
 const list = <T>(value: unknown, item: (entry: unknown) => T | undefined): T[] | undefined =>
   Array.isArray(value) ? value.map(item).filter((entry): entry is T => entry !== undefined) : undefined;
 
@@ -125,6 +130,7 @@ function receiptOf(value: unknown): CardReceipt | undefined {
     date: text(value.date),
     totalCents: num(value.totalCents),
     totalSure: estimated(value.totalSure),
+    currency: currencyCode(value.currency),
     items: list(value.items, itemOf),
     fileIds: list(value.fileIds, text),
   });
@@ -135,7 +141,7 @@ function reimbursementOf(value: unknown): CardReimbursement | undefined {
   const label = text(value.label);
   const cents = num(value.cents);
   if (label === undefined || cents === undefined) return undefined;
-  return present({ label, cents, date: text(value.date), settled: flag(value.settled) });
+  return present({ label, cents, currency: currencyCode(value.currency), date: text(value.date), settled: flag(value.settled) });
 }
 
 function loanOf(value: unknown): CardLoan | undefined {

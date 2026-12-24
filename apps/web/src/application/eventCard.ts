@@ -6,7 +6,7 @@ import { buildCatalog, isOtherSub, visibleCategoryRows } from '@/domain/catalog'
 import type { Catalog } from '@/domain/catalog';
 import type { CatalogDoc } from '@/domain/catalogDoc';
 import { REIMBURSED_ID } from '@/domain/categories';
-import { knownTotal } from '@/domain/storeReceipts';
+import { knownTotal, receiptCurrency } from '@/domain/storeReceipts';
 import { isPictureData, maskedCard } from '@/domain/eventCard';
 import type { CardCategory, CardPart, CardReceipt, CardReceiptItem, CardReimbursement, EventTxCard } from '@/domain/eventCard';
 import type { CardPicture, Unit } from '@/domain/eventClaims';
@@ -31,6 +31,8 @@ export interface CardSource {
   accounts: ReadonlyMap<string, SpaceAccount>;
   catalog: Catalog;
   links: ReceiptLinkRow[];
+  /** where a receipt names no currency and is on no payment (see `receiptCurrency`) */
+  spaceCurrency: string | undefined;
 }
 
 export async function cardSource(store: StorageBackend, spaceId: string, txs: readonly SpaceTx[]): Promise<CardSource> {
@@ -48,6 +50,7 @@ export async function cardSource(store: StorageBackend, spaceId: string, txs: re
     accounts: new Map(accounts.map((account) => [account.id, account])),
     catalog: buildCatalog(visible.rows, visible.sharedScope, visible.hiddenMains, (doc?.value as CatalogDoc | undefined) ?? CATALOG_BASELINE),
     links: links.filter((link) => link.deleted === 0),
+    spaceCurrency: spaces.find((space) => space.id === spaceId && space.deleted === 0)?.currency,
   };
 }
 
@@ -137,7 +140,8 @@ function reimbursementsOf(source: CardSource, tx: SpaceTx, part: TxSplit | undef
   const settled = tx.amountCents < 0 ? paidBack(source, tx, part, lines) : payingBack(source, tx, part, lines);
   if (lines.byTx.size === 0) return undefined;
   return [...lines.byTx.values()]
-    .map(({ other, cents }) => ({ label: cleanBankText(other.merchant), cents, date: other.date, ...(settled ? { settled } : {}) }))
+    // every line is in this payment's own money: the side of each link that belongs to it
+    .map(({ other, cents }) => ({ label: cleanBankText(other.merchant), cents, currency: tx.currency, date: other.date, ...(settled ? { settled } : {}) }))
     .sort((a, b) => b.date.localeCompare(a.date) || a.label.localeCompare(b.label) || a.cents - b.cents);
 }
 
@@ -202,6 +206,7 @@ async function receiptsOf(store: StorageBackend, source: CardSource, tx: SpaceTx
       ...(receipt.source === 'photo' ? {} : { merchant: receipt.merchant ?? partyName(receipt.source) }),
       date: receipt.date,
       ...cardTotal(receipt),
+      currency: receiptCurrency(receipt, tx.currency, source.spaceCurrency ?? tx.currency),
       ...(items.length > 0 ? { items } : {}),
       ...(fileIds.length > 0 ? { fileIds } : {}),
     });
