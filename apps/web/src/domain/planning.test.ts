@@ -782,6 +782,19 @@ describe('the subject view', () => {
       expect(subjectView(subject({ segment: 'events', sourceId: 'ev', targetCents: 300_00 }), ctx({ eventsById: events }))).toMatchObject({ targetCents: 300_00, noRate: null });
     });
 
+    it('what a subject spent says when it holds a payment converted from another currency', () => {
+      const book = datedBook({ '2026-10-01': { USD: 1.25 } });
+      const owners = { ...NO_OWNERS, recurringIds: new Set(['tv']) };
+      const paid = [tx({ id: 'p1', currency: 'USD', amountCents: -12_50, recurringId: 'tv' }), tx({ id: 'p2', currency: 'USD', amountCents: -25_00, catId: 'sub_food_a' })];
+      const ledger = periodLedger(paid, period, owners, { currency: 'EUR', book });
+      const cost = { id: 'tv', name: 'TV', kind: 'fixed', amountCents: 10_00, every: 'month', dueDay: 25, active: 1, ...envelope } as RecurringRow;
+      const c = ctx({ lens: { currency: 'EUR', book }, ledger, recurringsById: new Map([['tv', cost]]) });
+      expect(subjectView(subject({ segment: 'recurring', sourceId: 'tv' }), c)).toMatchObject({ realizedCents: 10_00, realizedEstimated: true });
+      expect(subjectView(subject({ catIds: ['food'] }), c)).toMatchObject({ realizedCents: 20_00, realizedEstimated: true });
+      // spending in euro only: nothing to mark
+      expect(subjectView(subject({ catIds: ['food'] }), ctx({ ledger: ledgerOf([tx({ catId: 'sub_food_a' })]) })).realizedEstimated).toBe(false);
+    });
+
     it('a euro loan reads as before: nothing worked out, nothing unnamed', () => {
       const euroLoan = { ...loan, currency: 'EUR' };
       const view = subjectView(subject({ segment: 'debts', sourceId: 'usdLoan' }), ctx({ lens: eur, period: ahead, loansById: new Map([['usdLoan', euroLoan]]), ahead: true, debtFundedBefore: () => 150_00 }));

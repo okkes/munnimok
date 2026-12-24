@@ -32,7 +32,7 @@ export function statusLine(view: SubjectView, t: TFunc, fmt: MoneyFmt, currency:
 
 /** #691: what is spent and what the funding still holds, in words — once something was spent and the funding covers it */
 export function spentLine(view: SubjectView, t: TFunc, fmt: MoneyFmt, currency: string): string {
-  const spent = t('plan.spentShort', { amount: fmt(view.realizedCents, currency) });
+  const spent = t('plan.spentShort', { amount: markEstimated(fmt(view.realizedCents, currency), view.realizedEstimated === true) });
   const covered = view.realizedCents > 0 && view.fundedCents >= view.realizedCents;
   return covered ? `${spent} · ${t('plan.leftShort', { amount: fmt(slackCents(view), currency) })}` : spent;
 }

@@ -473,7 +473,7 @@ export function SubjectScreen({
                   <span aria-hidden className="h-2 w-2 rounded-full" style={{ background: 'var(--m-accent-deep)' }} />
                   {t('plan.bar.spent')}
                 </div>
-                <div className="m-num mt-0.5 text-[16px] font-semibold text-ink">{money(view.realizedCents)}</div>
+                <div className="m-num mt-0.5 text-[16px] font-semibold text-ink">{markEstimated(money(view.realizedCents), view.realizedEstimated === true)}</div>
               </div>
               <div data-testid="plan-page-second">
                 <div className="flex items-center gap-1.5 text-[12px] text-ink-3">

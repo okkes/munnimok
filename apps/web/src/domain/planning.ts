@@ -875,6 +875,8 @@ export interface SubjectView {
   inPool: boolean;
   /** the target holds an amount converted from the source's own currency (`subjectView` always says; absent = no) */
   targetEstimated?: boolean;
+  /** what was spent holds a payment converted from another currency (absent = no) */
+  realizedEstimated?: boolean;
   /** the source's amount in its own currency, which has no rate into the plan's: no target is asked and nothing is
    *  compared with it (absent = every amount has one) */
   noRate?: Money | null;
@@ -915,10 +917,20 @@ function categoryShare(
   family: ReadonlySet<string>,
   ctx: SubjectContext,
   reservations: ReadonlyMap<string, Reservation> | undefined,
-): { realized: number; overlaps: Overlap[] } {
+): { realized: number; overlaps: Overlap[]; realizedEstimated: boolean } {
   const overlaps = reservations ? overlapsOf(subject.id, family, reservations) : NO_OVERLAPS;
   const blocked = new Set(overlaps.flatMap((o) => o.catIds));
-  return { realized: familySpentCents(family, ctx.ledger, blocked), overlaps };
+  const realizedEstimated = [...family].some((catId) => !blocked.has(catId) && ctx.ledger.estimated.has(ownerKey({ kind: 'category', catId })));
+  return { realized: familySpentCents(family, ctx.ledger, blocked), overlaps, realizedEstimated };
+}
+
+/** a source's spending holds a payment converted from another currency; categories answer through `categoryShare` */
+function sourceSpentEstimated(subject: PlanSubjectRow, ledger: PeriodLedger): boolean {
+  const id = subject.sourceId ?? '';
+  if (subject.segment === 'recurring') return ledger.estimated.has(ownerKey({ kind: 'recurring', id }));
+  if (subject.segment === 'debts') return ledger.estimated.has(ownerKey({ kind: 'debt', id }));
+  if (subject.segment === 'events') return ledger.estimated.has(ownerKey({ kind: 'event', id }));
+  return false;
 }
 
 interface Measured {
@@ -932,6 +944,7 @@ interface Measured {
   setAside?: SetAside | null;
   /** the target holds a converted amount */
   estimated?: boolean;
+  realizedEstimated?: boolean;
   noRate?: Money | null;
 }
 
@@ -1056,6 +1069,7 @@ export function subjectView(subject: PlanSubjectRow, ctx: SubjectContext, reserv
     overlaps: m.overlaps ?? NO_OVERLAPS,
     inPool: m.inPool ?? false,
     targetEstimated: m.estimated ?? false,
+    realizedEstimated: m.realizedEstimated ?? sourceSpentEstimated(subject, ctx.ledger),
     noRate: m.noRate ?? null,
   };
 }

@@ -42,6 +42,11 @@ describe('a subject’s row in the plan (#557)', () => {
     expect(screen.queryByTestId('plan-subject-norate-s1')).toBeNull();
   });
 
+  it('what was spent reads ≈ when it holds a payment converted from another currency', () => {
+    show(view({ status: 'funded', targetCents: 20_00, fundedCents: 20_00, realizedCents: 10_00, realizedEstimated: true }));
+    expect(screen.getByTestId('plan-spentline-s1').textContent).toBe('spent ≈ €10.00 · €10.00 left');
+  });
+
   it('a cost without a rate is named in its own currency and has no target', () => {
     const fmtIn = (cents: number, currency: string) => (currency === 'EUR' ? fmt(cents) : `${currency} ${(cents / 100).toFixed(2)}`);
     render(
