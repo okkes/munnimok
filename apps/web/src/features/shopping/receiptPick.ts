@@ -69,6 +69,12 @@ export function markedSum(rows: readonly ReceiptRow[], currency: string, convert
   return sum;
 }
 
+/** why receipts have no sum: one of them states no total, or each does and one is in a currency without a rate */
+export function markedGap(rows: readonly ReceiptRow[], currency: string, convert: ConvertOnDay): 'total' | 'rate' | null {
+  if (rows.some((row) => knownTotal(row) === null)) return 'total';
+  return markedSum(rows, currency, convert) === null ? 'rate' : null;
+}
+
 /** unknown here (another space's row) = nothing; the picker's note counts instead */
 export function describeTxFor(
   txs: readonly SpaceTx[] | undefined,

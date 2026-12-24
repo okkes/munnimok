@@ -21,7 +21,7 @@ import { knownTotal } from '@/domain/storeReceipts';
 import { ReceiptFigure } from './ReceiptFigure';
 import { ReceiptPeekSheet } from './ReceiptPeekSheet';
 import { useReceiptCurrencyOf } from './useReceiptCurrency';
-import { filterReceipts, itemCount, markedSum, receiptFilter, receiptParties } from './receiptPick';
+import { filterReceipts, itemCount, markedGap, markedSum, receiptFilter, receiptParties } from './receiptPick';
 
 /** the sheet only reports picks: the review stages one for its confirm, the detail and the bulk walk link or swap at once.
  *  #806: with `several` each row is a tick and a pick is the whole set the payment is to hold (empty = none) */
@@ -201,7 +201,7 @@ function MarkedLine({ rows, currency, paymentCents, testId }: Readonly<{ rows: r
   if (rows.length === 0 || (rows.length === 1 && sum === paymentCents)) return null;
   const count = rows.length === 1 ? t('receipt.markedOne') : t('receipt.markedN', { n: rows.length });
   const fmt = (cents: number) => fmtCents(cents, currency, lang);
-  let said = t('receipt.markedUnknown', { count });
+  let said = t(markedGap(rows, currency, convert) === 'rate' ? 'receipt.markedNoRate' : 'receipt.markedUnknown', { count });
   if (sum !== null) said = sum === paymentCents ? t('receipt.markedFits', { count, sum: fmt(sum) }) : t('receipt.markedSum', { count, sum: fmt(sum), paid: fmt(paymentCents) });
   return (
     <p className="text-[12px] leading-snug text-ink-3" data-testid={testId}>

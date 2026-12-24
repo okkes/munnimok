@@ -23,7 +23,7 @@ import { useAttachableReceipts } from '@/application/connections';
 import type { AttachableReceipts } from '@/application/connections';
 import { isTwin, logReceiptNotes, receiptLinkOpsIn, useReceiptOps } from '@/application/receipts';
 import type { ReceiptNote } from '@/application/receipts';
-import { attachedElsewhere, candidatesFor, describeTxFor, markedSum, suggestionsFor } from '@/features/shopping/receiptPick';
+import { attachedElsewhere, candidatesFor, describeTxFor, markedGap, markedSum, suggestionsFor } from '@/features/shopping/receiptPick';
 import { ReceiptPickSheet } from '@/features/shopping/ReceiptPickSheet';
 import { ReceiptPeekSheet } from '@/features/shopping/ReceiptPeekSheet';
 import { receiptFigureText } from '@/features/shopping/ReceiptFigure';
@@ -565,7 +565,8 @@ function receiptRowFor(
   const many = (rows: readonly ReceiptRow[]) => {
     const count = t('receipt.markedN', { n: rows.length });
     const sum = markedSum(rows, money.currency, money.convert);
-    return sum === null ? t('receipt.markedUnknown', { count }) : `${count} · ${fmtCents(sum, money.currency, lang)}`;
+    if (sum !== null) return `${count} · ${fmtCents(sum, money.currency, lang)}`;
+    return t(markedGap(rows, money.currency, money.convert) === 'rate' ? 'receipt.markedNoRate' : 'receipt.markedUnknown', { count });
   };
   const none = { face: t('review.receiptNone'), asks: false };
   if (stage.kind === 'picked') {

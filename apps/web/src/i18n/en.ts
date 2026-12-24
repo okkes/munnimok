@@ -2771,6 +2771,7 @@ export const en = {
   'receipt.markedFits': '{count} · {sum}, as paid',
   'receipt.markedSum': '{count} · {sum} of {paid} paid',
   'receipt.markedUnknown': '{count} · total not known',
+  'receipt.markedNoRate': '{count} · no exchange rate for the total',
   'receipt.new': 'New receipt',
   'receipt.others': 'Other receipts',
   'receipt.inLibrary': '{n} in library',

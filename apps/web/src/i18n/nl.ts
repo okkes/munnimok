@@ -2773,6 +2773,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'receipt.markedFits': '{count} · {sum}, zoals betaald',
   'receipt.markedSum': '{count} · {sum} van {paid} betaald',
   'receipt.markedUnknown': '{count} · totaal onbekend',
+  'receipt.markedNoRate': '{count} · geen wisselkoers voor het totaal',
   'receipt.new': 'Nieuwe bon',
   'receipt.others': 'Andere bonnen',
   'receipt.inLibrary': '{n} in je bibliotheek',

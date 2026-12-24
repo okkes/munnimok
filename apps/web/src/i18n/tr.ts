@@ -2773,6 +2773,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'receipt.markedFits': '{count} · {sum}, ödenen tutar',
   'receipt.markedSum': '{count} · {sum}, ödenen {paid}',
   'receipt.markedUnknown': '{count} · toplam bilinmiyor',
+  'receipt.markedNoRate': '{count} · toplam için döviz kuru yok',
   'receipt.new': 'Yeni fiş',
   'receipt.others': 'Diğer fişler',
   'receipt.inLibrary': 'Kitaplıkta {n}',

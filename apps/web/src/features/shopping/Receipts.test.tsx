@@ -1310,6 +1310,29 @@ describe('Receipts (demo identity)', () => {
     db.close();
   }, 30_000);
 
+  it('#806: marked receipts that cannot be summed say why: a receipt without a total, or one in a currency without a rate', async () => {
+    await openFirstTx();
+    await seedOrderInParts();
+    {
+      const { db, repo } = await demoRepo();
+      await seedShopReceipt(repo, 'demo_conn_amz', 'amazon-nl', 'rcp2:amazon-nl:demo_conn_amz:usd1', { date: '2026-05-28', totalCents: 3000, currency: 'USD', merchant: 'Dollar shop' });
+      await seedShopReceipt(repo, 'demo_conn_amz', 'amazon-nl', 'rcp2:amazon-nl:demo_conn_amz:bare1', { date: '2026-05-28', totalCents: null, merchant: 'Bare shop' });
+      db.close();
+    }
+    cleanup();
+    renderApp('/transactions/pay-order');
+    await waitFor(() => expect(screen.getByTestId('receipt-candidate-count')).toBeTruthy(), { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('receipt-empty'));
+    await waitFor(() => expect(screen.getByTestId(`receipt-pick-${ORDER_A}`).getAttribute('aria-pressed')).toBe('true'));
+    // every total is printed on its receipt: what is missing for a sum is the dollar's rate
+    fireEvent.change(screen.getByTestId('receipt-pick-search'), { target: { value: 'Dollar shop' } });
+    fireEvent.click(await screen.findByTestId('receipt-pick-all-rcp2:amazon-nl:demo_conn_amz:usd1'));
+    await waitFor(() => expect(screen.getByTestId('receipt-pick-marked').textContent).toBe('3 receipts · no exchange rate for the total'));
+    fireEvent.change(screen.getByTestId('receipt-pick-search'), { target: { value: 'Bare shop' } });
+    fireEvent.click(await screen.findByTestId('receipt-pick-all-rcp2:amazon-nl:demo_conn_amz:bare1'));
+    await waitFor(() => expect(screen.getByTestId('receipt-pick-marked').textContent).toBe('4 receipts · total not known'));
+  }, 30_000);
+
   it('#806: two receipts of the shop that only together are the payment are suggested together and marked; one press attaches both', async () => {
     await openFirstTx();
     await seedOrderInParts();
