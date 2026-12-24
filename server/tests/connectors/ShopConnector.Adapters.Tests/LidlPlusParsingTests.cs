@@ -418,6 +418,21 @@ public sealed class LidlPlusParsingTests
         Assert.Equal(115, milk.Total?.Value);
     }
 
+    // made-up: no till prints an amount this large, which no long of cents can hold
+    [Fact]
+    public void A_printed_amount_too_large_to_be_one_leaves_the_line_without_a_price()
+    {
+        const string printed =
+            """
+            <span id="purchase_list_line_3" class="article" data-art-id="0002222" data-art-description="Halfvolle melk" data-unit-price="1,15" data-tax-type="B" >Halfvolle melk</span><span id="purchase_list_line_3" class="article" data-art-id="0002222" data-art-description="Halfvolle melk" data-unit-price="1,15" data-tax-type="B" >999.999.999.999.999.999.999,99</span>
+            """;
+
+        var milk = Assert.Single(LidlPrintedReceipt.Items(printed, Options, "EUR"));
+
+        Assert.Null(milk.Total);
+        Assert.Equal(115, milk.UnitPrice?.Value);
+    }
+
     // made-up: the till writes "0,850"; with a point the weight could be 0.85 or 850, so it is not read at all
     [Fact]
     public void A_quantity_written_with_a_point_is_missing_rather_than_read_a_thousand_times_too_large()
