@@ -6,6 +6,7 @@ import { accountLinkId } from '@/domain/feedIds';
 import { CARD_MATCH_DAYS, isIngCardRow, matchRows } from '@/domain/rowMatch';
 import type { RowPair } from '@/domain/rowMatch';
 import { AttachRefused, attachAccount } from '@/features/accounts/feedGateway';
+import { cursorKey } from '@/sync/drain';
 import { moveServerAttachment, reconcileSpaceLinks } from './accountAttach';
 import { repointAccountReferences } from './accountRelease';
 import { logActivity } from './activity';
@@ -222,7 +223,15 @@ const isDue = (step: ServerStep, now: number): boolean => !step.lastTryAt || now
 // a 401 is a session being renewed, a 426 an app about to update, a 408/429/5xx a server that will answer later
 const LASTING_REFUSALS: ReadonlySet<number> = new Set([400, 403, 404, 409, 410, 422]);
 
-const isLastingRefusal = (error: unknown): boolean => error instanceof AttachRefused && LASTING_REFUSALS.has(error.status);
+const NOT_ALLOWED = 403;
+
+// a space made on this device is nobody's on the server until its first round there: "not allowed" then means "not yet"
+const isLastingRefusal = (error: unknown, spaceKnown: boolean): boolean =>
+  error instanceof AttachRefused && LASTING_REFUSALS.has(error.status) && (spaceKnown || error.status !== NOT_ALLOWED);
+
+/** the server answered a pull of the space before: it holds the space, and this person in it */
+const serverKnows = async (store: StorageBackend, spaceId: string): Promise<boolean> =>
+  (((await store.metaGet(cursorKey(spaceId)))?.value as number | undefined) ?? 0) > 0;
 
 const sameStep = (a: ServerStep, b: ServerStep): boolean => a.link.id === b.link.id && a.stayId === b.stayId;
 
@@ -256,11 +265,11 @@ async function moveOnServer(store: StorageBackend, { link, sameFeed, stayId }: S
   else await attachAccount(link.spaceId, stay.spaceId, stay.id, historyFromOf(link, await store.get('space', link.spaceId)), partyTypeOf(stay) ?? link.type);
 }
 
-function afterFailedTry(step: ServerStep, error: unknown, now: number): ServerStep {
+function afterFailedTry(step: ServerStep, error: unknown, now: number, spaceKnown: boolean): ServerStep {
   const tries = (step.tries ?? 0) + 1;
   const firstTryAt = step.firstTryAt ?? now;
   const tried = { ...step, tries, firstTryAt, lastTryAt: now };
-  if (isLastingRefusal(error)) return { ...tried, state: 'failed', why: 'refused' };
+  if (isLastingRefusal(error, spaceKnown)) return { ...tried, state: 'failed', why: 'refused' };
   if (tries >= GIVE_UP_TRIES && now - firstTryAt >= GIVE_UP_DAYS * DAY_MS) return { ...tried, state: 'failed', why: 'tooLong' };
   return { ...tried, state: 'waiting' };
 }
@@ -276,7 +285,7 @@ async function tryStep(store: StorageBackend, repo: Repo, step: ServerStep, now:
   try {
     await moveOnServer(store, step);
   } catch (error) {
-    const next = afterFailedTry(step, error, now);
+    const next = afterFailedTry(step, error, now, await serverKnows(store, step.link.spaceId));
     await rewriteStep(store, step, next);
     if (next.state === 'failed') void tellStep(store, repo, next, 'accountMergeUnfinished');
     return next;

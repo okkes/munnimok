@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
+import { cursorKey } from '@/sync/drain';
 import { HlcClock } from '@/sync/hlc';
 import { visibleAccounts, visibleTransactions, writeTxTransform } from '@/db/joined';
 import { accountLinkId, mirrorTxId, txMetaId } from '@/domain/feedIds';
@@ -85,8 +86,10 @@ function device(name: string, readOnly?: string) {
 const ids = (rows: { id: string }[]) => rows.map((r) => r.id).sort((a, b) => a.localeCompare(b));
 
 /** a statement-fed account beside the bank's in one feed; the space shows the file's, on the server too */
-async function sameFeed() {
+async function sameFeed({ known = true }: { known?: boolean } = {}) {
   const { store, repo, seeder } = device('same');
+  // the server has answered for the space before: what it refuses there is its last word
+  if (known) await store.metaPut(cursorKey(SPACE), 1);
   await seeder.upsert('space', SPACE, SPACE, { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month', balanceBandAccounts: ['IA', 'SAV'], trendGraphs: [{ id: 'g', name: 'G', catIds: [], accountIds: ['IA', 'BA'] }] } as never);
   await seeder.upsert('account', FEED, 'BA', { name: 'Bank', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0, iban: 'NL00TEST0123456789' });
   await seeder.upsert('account', FEED, 'IA', { name: 'Import', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0, iban: 'NL00TEST0123456789' });
@@ -345,6 +348,19 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
       await retryMergesNow(store, repo, 'IA');
       expect((await unfinishedMerges(store))[0]).toMatchObject({ state: 'failed', why: 'refused' });
     }
+  });
+
+  it('a refusal in a space the server has not answered for yet waits: the space itself may still be on its way there', async () => {
+    const { store, repo } = await sameFeed({ known: false });
+    server.refuse = 403;
+    const outcome = await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
+    expect(outcome).toMatchObject({ serverWaiting: 1, serverFailed: 0 });
+    expect((await unfinishedMerges(store))[0]).toMatchObject({ state: 'waiting', tries: 1 });
+    expect((await store.bySpace('activity', SPACE)).filter((a) => a.kind === 'accountMergeUnfinished')).toEqual([]);
+    // the space has landed there: the same answer is now about the request
+    await store.metaPut(cursorKey(SPACE), 1);
+    await retryMergesNow(store, repo, 'IA');
+    expect((await unfinishedMerges(store))[0]).toMatchObject({ state: 'failed', why: 'refused' });
   });
 
   it('a step failing on the connection for many tries and many days ends as failed; trying again now finishes it', async () => {
