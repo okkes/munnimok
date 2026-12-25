@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import type { InputHTMLAttributes } from 'react';
 import { useLang } from '@/i18n';
 import type { TFunc } from '@/i18n';
-import { minorUnits } from '@/domain/currency';
+import { minorUnits, statesNoCurrency } from '@/domain/currency';
 import { focusEntryMode, modeAfterSwitch, nextAmountEntry } from '@/lib/amountRegister';
 import type { AmountEntryMode } from '@/lib/amountRegister';
 import { finerThanCurrency } from '@/lib/money';
@@ -64,6 +64,8 @@ export function AmountInput({
 }: Readonly<Props>) {
   const { t } = useLang();
   const code = currency.trim().toUpperCase();
+  // the bank's word for "no currency" is nothing a person reads: such an amount stands without a code
+  const named = !statesNoCurrency(code);
   const noteId = useId();
   const [mode, setMode] = useState<AmountEntryMode>('register');
   const [shown, setShown] = useState(code);
@@ -97,7 +99,7 @@ export function AmountInput({
           type={masked ? 'password' : 'text'}
           inputMode="decimal"
           value={value}
-          aria-label={`${label} (${code})`}
+          aria-label={named ? `${label} (${code})` : label}
           aria-invalid={invalid || tooFine}
           aria-describedby={notes || undefined}
           onFocus={(e) => {
@@ -105,16 +107,18 @@ export function AmountInput({
             onFocus?.(e);
           }}
           onChange={(e) => change(e.target.value)}
-          className={`${className} pr-14${tooFine && !invalid ? blockerRing(true) : ''}`}
+          className={`${className}${named ? ' pr-14' : ''}${tooFine && !invalid ? blockerRing(true) : ''}`}
         />
         {/* the field's own id stays a prefix of nothing else, so a query for its rows finds the field alone */}
-        <span
-          aria-hidden="true"
-          data-testid={`currency-of-${testId}`}
-          className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 font-mono text-[12px] text-ink-3"
-        >
-          {code}
-        </span>
+        {named && (
+          <span
+            aria-hidden="true"
+            data-testid={`currency-of-${testId}`}
+            className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 font-mono text-[12px] text-ink-3"
+          >
+            {code}
+          </span>
+        )}
       </div>
       {switchedTo && (
         <output id={`${noteId}-switched`} data-testid={`switched-${testId}`} className="block px-1 pt-1 text-[12px] leading-snug text-ink-3">

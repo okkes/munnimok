@@ -37,6 +37,13 @@ describe('AmountInput', () => {
     expect(field().type).toBe('text');
   });
 
+  it('prints no code for an amount whose bank stated no currency, and names none with the field', () => {
+    render(<Harness entry="plain" start="XXX" initial="81.25" />);
+    expect(screen.getByRole('textbox', { name: 'Amount' })).toBe(field());
+    expect(screen.queryByTestId('currency-of-amount')).toBeNull();
+    expect(field().value).toBe('81.25');
+  });
+
   it('takes the currency own decimals in the register: none for yen, three for dinar', () => {
     render(<Harness entry="register" start="JPY" />);
     typeKeys('550');

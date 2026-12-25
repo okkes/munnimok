@@ -188,8 +188,12 @@ describe('AccountsScreen (demo identity)', () => {
     // nothing is assumed for the person: no currency is picked ahead, the payments' own is only pointed at
     expect(within(chooser).queryAllByRole('button', { pressed: true })).toHaveLength(0);
     expect((await screen.findByTestId('acctedit-currency-hint')).textContent).toContain('EUR');
+    // the balance stands without a code until one is chosen, and then says the chosen one
+    expect(screen.queryByTestId('currency-of-acctedit-balance')).toBeNull();
     fireEvent.click(screen.getByTestId('acctedit-currency-USD'));
+    expect(screen.getByTestId('currency-of-acctedit-balance').textContent).toBe('USD');
     fireEvent.click(screen.getByTestId('acctedit-currency-EUR'));
+    expect(screen.getByTestId('currency-of-acctedit-balance').textContent).toBe('EUR');
     expect(screen.getByTestId('acctedit-currency-EUR').getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByTestId('acctedit-currency-USD').getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(screen.getByTestId('acctedit-save'));

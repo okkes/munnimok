@@ -409,7 +409,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                 <AmountInput
                   testId="acctedit-balance"
                   entry="plain"
-                  currency={account?.currency ?? 'EUR'}
+                  currency={named ?? account?.currency ?? 'EUR'}
                   label={t('acct.balanceNow')}
                   invalid={unread.marked.balance}
                   value={balance}
@@ -454,7 +454,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                   <AmountInput
                     testId="acctedit-original"
                     entry="decimal"
-                    currency={account?.currency ?? 'EUR'}
+                    currency={named ?? account?.currency ?? 'EUR'}
                     label={t('debts.original')}
                     invalid={unread.marked.original}
                     masked={hideSensitive}
@@ -496,7 +496,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                     <AmountInput
                       testId="acctedit-payment"
                       entry="decimal"
-                      currency={account?.currency ?? 'EUR'}
+                      currency={named ?? account?.currency ?? 'EUR'}
                       label={t('debts.payment')}
                       invalid={unread.marked.payment}
                       value={payment}
