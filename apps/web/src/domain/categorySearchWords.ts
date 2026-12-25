@@ -4,12 +4,12 @@ import type { Lang } from '@/i18n';
 const WORDS: Readonly<Record<string, Readonly<Record<Lang, readonly string[]>>>> = {
   debt: { en: ['loan', 'debt'], nl: ['lening', 'schuld', 'krediet'], tr: ['kredi', 'borç'] },
   loanRepayment: { en: ['repay', 'repayment', 'instalment'], nl: ['aflossing', 'aflossen', 'termijn'], tr: ['geri ödeme', 'taksit'] },
-  transfer: { en: ['transfer', 'move', 'own account'], nl: ['overboeking', 'overmaken', 'verplaatsen', 'eigen rekening'], tr: ['havale', 'virman', 'aktarım', 'kendi hesabım'] },
+  transfer: { en: ['transfer', 'move', 'own account'], nl: ['overboeking', 'overmaken', 'verplaatsen', 'eigen rekening'], tr: ['havale', 'eft', 'virman', 'aktarım', 'kendi hesabım'] },
   cashWithdraw: { en: ['cash', 'atm', 'withdrawal'], nl: ['contant', 'geldautomaat', 'pinautomaat', 'opnemen'], tr: ['nakit', 'atm', 'bankamatik', 'para çekme'] },
   cashDeposit: { en: ['cash', 'deposit'], nl: ['contant', 'storten'], tr: ['nakit', 'para yatırma'] },
   saving: { en: ['savings', 'save', 'set aside', 'pot'], nl: ['sparen', 'spaargeld', 'spaarrekening', 'opzij'], tr: ['birikim', 'tasarruf', 'kenara'] },
   investment: { en: ['invest', 'stocks', 'shares', 'broker'], nl: ['beleggen', 'belegging', 'aandelen', 'investering'], tr: ['yatırım', 'hisse', 'borsa', 'fon'] },
-  reimbursement: { en: ['refund', 'reimbursement', 'paid back', 'payback'], nl: ['terugbetaling', 'terugbetaald', 'vergoeding', 'declaratie'], tr: ['iade', 'geri ödeme', 'masraf'] },
+  reimbursement: { en: ['refund', 'reimbursement', 'pay back', 'paid back', 'payback'], nl: ['terugbetaling', 'terugbetalen', 'terugbetaald', 'tikkie', 'vergoeding', 'declaratie'], tr: ['iade', 'geri ödeme', 'masraf'] },
   funding: { en: ['joint account', 'shared account'], nl: ['gezamenlijke rekening', 'en/of-rekening'], tr: ['ortak hesap'] },
 };
 

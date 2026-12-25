@@ -16,6 +16,10 @@ describe('searchWordHit', () => {
     expect(searchWordHit('saving', 'en', 'aside')).toBe(true);
     expect(searchWordHit('investment', 'tr', 'hisse')).toBe(true);
     expect(searchWordHit('reimbursement', 'en', 'refund')).toBe(true);
+    expect(searchWordHit('reimbursement', 'en', 'pay back')).toBe(true);
+    expect(searchWordHit('reimbursement', 'nl', 'tikkie')).toBe(true);
+    expect(searchWordHit('reimbursement', 'nl', 'terugbetalen')).toBe(true);
+    expect(searchWordHit('transfer', 'tr', 'eft')).toBe(true);
   });
 
   it('matches the start of a word, not any letters inside it', () => {
