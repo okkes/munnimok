@@ -181,9 +181,9 @@ async function foldMinor(store: StorageBackend, repo: Repo): Promise<number> {
   return foldMinorUnits(store, repo);
 }
 
-async function moveOpenings(store: StorageBackend, repo: Repo): Promise<number> {
+async function moveOpenings(store: StorageBackend, repo: Repo, unseen: 'wait' | 'write'): Promise<number> {
   const { moveManualOpenings } = await loadCode(() => import('@/application/manualOpenings'), 'manualOpenings');
-  return moveManualOpenings(store, repo);
+  return moveManualOpenings(store, repo, { unseen });
 }
 
 async function moveOldEvents(store: StorageBackend, repo: Repo): Promise<number> {
@@ -193,6 +193,12 @@ async function moveOldEvents(store: StorageBackend, repo: Repo): Promise<number>
 
 /** the every-boot heals, in order; the one-way folds only on a copy the server confirmed in this boot */
 async function bootHeals(store: StorageBackend, upkeep: Repo, confirmed: boolean): Promise<void> {
+  // an account the boot held back gets its opening from the copy the server confirmed, where the server wrote none
+  if (confirmed) await moveOpenings(store, upkeep, 'write').catch((err: unknown) => reportError('manualOpenings', err));
+  // #820: a counter entry its payment no longer names ends, and an old one that lives on beside the entry that took
+  // its place; a half-pulled copy would judge an entry by a word that is still on its way
+  const { settleCounterEntries } = await import('@/application/mintUpkeep');
+  if (confirmed) await settleCounterEntries(store, upkeep).catch((err: unknown) => reportError('mintUpkeep', err));
   // #228: reimbursement on a split transaction stays on the split
   const { normalizeReimbursements } = await import('@/application/catalogMaintenance');
   await normalizeReimbursements(store, upkeep);
@@ -459,7 +465,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       await measure('app.boot.minorUnits', () => foldMinor(store, upkeep), undefined, { parent: boot }).catch((err: unknown) => reportError('minorUnitFold', err));
       // before the first round, the first screen and every heal, on any copy: a row added to a hand-kept account before
       // its opening is written would vanish into the old total
-      await measure('app.boot.openings', () => moveOpenings(store, upkeep), undefined, { parent: boot }).catch((err: unknown) => reportError('manualOpenings', err));
+      // where a server writes the openings too, an account with an entry this copy does not hold waits for the server's
+      await measure('app.boot.openings', () => moveOpenings(store, upkeep, syncing ? 'wait' : 'write'), undefined, { parent: boot }).catch((err: unknown) => reportError('manualOpenings', err));
       // a conversion to an offline profile left half-way: no round and no account check may run before it is finished
       if (syncing && !pendingConversion(identity)) {
         // neither holds the first screen
