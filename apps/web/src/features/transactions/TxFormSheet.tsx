@@ -28,13 +28,12 @@ import { applyHistoryMove } from '@/application/historyStart';
 import { catName, catParts, useCategories } from '@/features/categories/useCategories';
 import { localToday, useRecurrings } from '@/application/recurring';
 import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
-import { legInOtherCurrency, planMirrorChange } from '@/application/mirrorMint';
+import { legInOtherCurrency, mintOn, planMirrorChange } from '@/application/mirrorMint';
 import type { MirrorSource } from '@/application/mirrorMint';
 import type { RateBook } from '@/domain/fx';
 import { useRateBook } from '@/application/fxBook';
 import { suggestCounter } from '@/domain/counterAmount';
 import type { CounterSuggestion } from '@/domain/counterAmount';
-import { mirrorTxId } from '@/domain/feedIds';
 import { CounterAmountField } from '@/ui/CounterAmountField';
 import { loanOwedOf, wouldOverpayCents } from '@/application/loanBalance';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
@@ -864,7 +863,8 @@ function useLegCounter(args: {
   const { account } = args;
   const legAccount = !args.adjustment && account?.source === 'manual' && account.type !== 'funding' && legInOtherCurrency(account, args.currency) ? account : undefined;
   const txId = args.tx?.id;
-  const leg = useQuery(store, async () => (txId ? store.get('transaction', mirrorTxId(txId)) : undefined), [txId]);
+  const legOn = legAccount?.id;
+  const leg = useQuery(store, async () => (txId && legOn ? ((await mintOn(store, txId, { id: legOn })) ?? undefined) : undefined), [txId, legOn]);
   useEffect(() => {
     setText(null);
   }, [args.open, txId, legAccount?.id]);

@@ -11,7 +11,7 @@ import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { writeTxTransform } from '@/db/joined';
-import { mirrorTxId, partMirrorSourceId } from '@/domain/feedIds';
+import { mintId, partMirrorSourceId } from '@/domain/feedIds';
 import { lineMark } from '@/domain/receiptLineCats';
 import { saveEvent } from '@/application/eventStore';
 import { setReviewReturn } from './reviewReturn';
@@ -3037,7 +3037,7 @@ describe('a split confirmed on the review card: the pot holds what the parts say
       ],
     });
     const legs = (await db.transactions.toArray()).filter((row) => row.deleted === 0 && row.accountId === 'pot');
-    expect(legs.map((row) => [row.id, row.amountCents])).toEqual([[mirrorTxId(partMirrorSourceId('rv', 'rp1')), 6000]]);
+    expect(legs.map((row) => [row.id, row.amountCents])).toEqual([[mintId(partMirrorSourceId('rv', 'rp1'), 'pot'), 6000]]);
     expect((await shownBalance(db, 'pot'))).toBe(6000);
     expect((await db.transactions.get('rv'))?.linkedAccountId ?? undefined).toBeUndefined();
     db.close();

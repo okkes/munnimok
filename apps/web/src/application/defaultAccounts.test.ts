@@ -5,7 +5,7 @@ import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { writeTxTransform } from '@/db/joined';
-import { mirrorTxId } from '@/domain/feedIds';
+import { mintId } from '@/domain/feedIds';
 import { HlcClock } from '@/sync/hlc';
 import { cashWalletId, defaultAccountId, ensureCashWallet, retireDefaultAccounts } from './defaultAccounts';
 
@@ -39,7 +39,7 @@ describe('#546: the retired family defaults leave their spaces', () => {
       accountId: 'main', date: '2026-07-01', amountCents: -5000, currency: 'EUR', merchant: 'Set aside', catId: 'savingDeposit', needsReview: 0,
     });
     await writeTxTransform(repo, { id: 'aside1', spaceId: SPACE, feedSpaceId: undefined, needsReview: 0 }, { linkedAccountId: pot });
-    expect((await store.get('transaction', mirrorTxId('aside1')))?.accountId).toBe(pot);
+    expect((await store.get('transaction', mintId('aside1', pot)))?.accountId).toBe(pot);
     await repo.upsert('recurring', SPACE, 'rec1', { name: 'Monthly aside', catId: 'savingDeposit', amountCents: -5000, every: 'month', dueDay: 1, active: 1, linkedAccountId: pot });
     await repo.upsert('space', SPACE, SPACE, { goalPoolAccountIds: [pot, 'main'] });
     await ensureCashWallet(store, repo, SPACE);
@@ -50,7 +50,7 @@ describe('#546: the retired family defaults leave their spaces', () => {
     const aside = await store.get('transaction', 'aside1');
     expect(aside).toMatchObject({ catId: 'savingDeposit', needsReview: 1 });
     expect(aside?.linkedAccountId ?? undefined).toBeUndefined();
-    expect((await store.get('transaction', mirrorTxId('aside1')))?.deleted).toBe(1);
+    expect((await store.get('transaction', mintId('aside1', pot)))?.deleted).toBe(1);
     expect((await store.get('recurring', 'rec1'))?.linkedAccountId ?? undefined).toBeUndefined();
     expect((await store.get('space', SPACE))?.goalPoolAccountIds).toEqual(['main']);
     expect((await store.get('account', cashWalletId(SPACE)))?.deleted).toBe(0);

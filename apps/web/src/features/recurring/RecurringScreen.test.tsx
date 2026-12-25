@@ -20,7 +20,7 @@ import { en } from '@/i18n/en';
 import { nl } from '@/i18n/nl';
 import { tr } from '@/i18n/tr';
 import { propagateRecurringCategory, reconcileRecurringLinks } from '@/application/recurring';
-import { mirrorTxId } from '@/domain/feedIds';
+import { mintId } from '@/domain/feedIds';
 import { HlcClock } from '@/sync/hlc';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
@@ -192,7 +192,7 @@ describe('RecurringScreen (demo identity)', () => {
       // the person edited the RECURRING, not this row: it keeps waiting in the review
       expect(row?.needsReview).toBe(1);
       // manual counterparty: the choke minted the pot's own leg
-      const mirror = await db.transactions.get(mirrorTxId('rt1'));
+      const mirror = await db.transactions.get(mintId('rt1', 'demo_save'));
       expect(mirror?.accountId).toBe('demo_save');
       expect(mirror?.amountCents).toBe(10_000);
     }, { timeout: 8000 });

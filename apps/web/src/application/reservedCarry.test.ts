@@ -6,7 +6,7 @@ import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
 import { writeTxTransform } from '@/db/joined';
-import { accountLinkId, mirrorTxId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
+import { accountLinkId, mintId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
 import { carryReservedOpinions, carryReservedOpinionsWhenDue } from './reservedCarry';
 import { shownBalanceIn } from '@/test/balances';
 
@@ -134,7 +134,7 @@ describe('a reserved charge hands its story to the booked row (#533)', () => {
     });
     expect((await shownBalanceIn(store, 'wallet'))).toBe(2000);
   };
-  const partLeg = (txId: string) => mirrorTxId(partMirrorSourceId(txId, 'p2'));
+  const partLeg = (txId: string, accountId: string) => mintId(partMirrorSourceId(txId, 'p2'), accountId);
 
   it('a split part that names a manual account keeps its counter leg: the booked row gets its own, the balance stays', async () => {
     await splitWithCashBack();
@@ -142,9 +142,9 @@ describe('a reserved charge hands its story to the booked row (#533)', () => {
     await repo.remove('transaction', FEED, 'hold');
 
     await carryReservedOpinions(store, repo);
-    expect((await metaOf('booked'))?.splits?.find((part) => part.id === 'p2')).toMatchObject({ linkedAccountId: 'wallet', transferPeerId: partLeg('booked') });
-    expect(await store.get('transaction', partLeg('booked'))).toMatchObject({ accountId: 'wallet', amountCents: 2000, deleted: 0 });
-    expect((await store.get('transaction', partLeg('hold')))?.deleted).toBe(1);
+    expect((await metaOf('booked'))?.splits?.find((part) => part.id === 'p2')).toMatchObject({ linkedAccountId: 'wallet', transferPeerId: partLeg('booked', 'wallet') });
+    expect(await store.get('transaction', partLeg('booked', 'wallet'))).toMatchObject({ accountId: 'wallet', amountCents: 2000, deleted: 0 });
+    expect((await store.get('transaction', partLeg('hold', 'wallet')))?.deleted).toBe(1);
     expect((await shownBalanceIn(store, 'wallet'))).toBe(2000);
   });
 
@@ -154,7 +154,7 @@ describe('a reserved charge hands its story to the booked row (#533)', () => {
     await repo.remove('transaction', FEED, 'hold');
 
     await carryReservedOpinions(store, repo);
-    expect(await store.get('transaction', partLeg('booked'))).toMatchObject({ accountId: 'wallet', amountCents: 1800, deleted: 0 });
+    expect(await store.get('transaction', partLeg('booked', 'wallet'))).toMatchObject({ accountId: 'wallet', amountCents: 1800, deleted: 0 });
     expect((await shownBalanceIn(store, 'wallet'))).toBe(1800);
   });
 

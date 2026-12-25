@@ -27,16 +27,25 @@ export const forkTransactionId = (iban: string, feedId: string, ref: string): st
 
 export const txMetaId = (spaceId: string, txId: string): string => uuidv5(`meta:${spaceId}:${txId}`, IMPORT_NS);
 
-/** minted counter leg of a transfer to a MANUAL account; deterministic so two devices converge on one mirror */
-export const mirrorTxId = (txId: string): string => uuidv5(`mirror:${txId}`, IMPORT_NS);
-
-/** a part's counter leg: ':' never occurs in real ids (uuid charset), so the key is unambiguous */
+/** a part's source ref: ':' never occurs in real ids (uuid charset), so the key is unambiguous */
 export const partMirrorSourceId = (txId: string, partId: string): string => `${txId}:${partId}`;
 
-/** the app's own counter leg (a row's or a part's mint): its id IS the
- *  mirror of the source it points back at — no bank row, nobody's decision */
-export const isMintedLeg = (tx: { id: string; transferPeerId?: string }): boolean =>
-  !!tx.transferPeerId && tx.id === mirrorTxId(tx.transferPeerId);
+/** the counter entry munni makes on a hand-kept account for a payment (or one part of it, by its ref): one per payment and
+ *  account, so two spaces that name different accounts for one bank payment never share a row, and two that name the
+ *  same account make one. Deterministic, so two devices converge on one entry */
+export const mintId = (sourceRef: string, accountId: string): string => uuidv5(`mirror:${sourceRef}:${accountId}`, IMPORT_NS);
+
+/** the id of an entry made before ids named the account: it stays the id of the entry it stands for */
+export const legacyMintId = (sourceRef: string): string => uuidv5(`mirror:${sourceRef}`, IMPORT_NS);
+
+/** the payment's other side is munni's own entry for it on that account, not a row somebody picked or the bank's */
+export const isOwnMint = (peerId: string | null | undefined, sourceRef: string, accountId: string | null | undefined): boolean =>
+  !!peerId && (peerId === legacyMintId(sourceRef) || (!!accountId && peerId === mintId(sourceRef, accountId)));
+
+/** the app's own counter entry (a row's or a part's): its id is derived from the source it points back at, so it is
+ *  no bank row and nobody's decision */
+export const isMintedLeg = (tx: { id: string; accountId: string; transferPeerId?: string }): boolean =>
+  !!tx.transferPeerId && isOwnMint(tx.id, tx.transferPeerId, tx.accountId);
 
 export const accountLinkId = (spaceId: string, feedId: string): string =>
   uuidv5(`link:${spaceId}:${feedId}`, IMPORT_NS);

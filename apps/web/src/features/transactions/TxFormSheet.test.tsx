@@ -248,7 +248,7 @@ describe('TxFormSheet (demo identity)', () => {
   it('a corrected amount is shared out over the entry’s parts, and a transfer’s other side follows it', async () => {
     renderApp('/transactions');
     await screen.findByTestId('tx-list');
-    const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }, { localToday }, { mirrorTxId }] = await Promise.all([
+    const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }, { localToday }, { legacyMintId }] = await Promise.all([
       import('@/db/schema'),
       import('@/db/backend'),
       import('@/db/repo'),
@@ -263,7 +263,7 @@ describe('TxFormSheet (demo identity)', () => {
       ...base, amountCents: -10_000, merchant: 'Taken apart', catId: 'groceries',
       splits: [{ id: 'p1', catId: 'groceries', amountCents: 6_000 }, { id: 'p2', catId: 'restaurants', amountCents: 4_000 }],
     });
-    const leg = mirrorTxId('moved667');
+    const leg = legacyMintId('moved667');
     await repo.upsert('transaction', 'demo_space', 'moved667', {
       ...base, amountCents: -10_000, merchant: 'Set aside', catId: 'savingDeposit', linkedAccountId: 'demo_save', transferPeerId: leg,
     });
@@ -623,7 +623,7 @@ describe('TxFormSheet (demo identity)', () => {
     fireEvent.click(screen.getByTestId('txform-save'));
 
     const { MunniDB } = await import('@/db/schema');
-    const { mirrorTxId } = await import('@/domain/feedIds');
+    const { mintId } = await import('@/domain/feedIds');
     const db = new MunniDB('munni_demo');
     await waitFor(
       async () => {
@@ -633,7 +633,7 @@ describe('TxFormSheet (demo identity)', () => {
         expect(row!.linkedAccountId).toBe('demo_save');
         expect(row!.cats ?? undefined).toBeUndefined();
         // the pot leg rides the ROW's own key, sized to the whole €50
-        const mid = mirrorTxId(row!.id);
+        const mid = mintId(row!.id, 'demo_save');
         expect(row!.transferPeerId).toBe(mid);
         expect(await db.transactions.get(mid)).toMatchObject({ accountId: 'demo_save', amountCents: 5000 });
       },
@@ -1082,7 +1082,7 @@ describe('TxFormSheet (demo identity)', () => {
 
   it('#547: an entry on a bank account with a hand-kept counterparty, linked to the bank’s row at save, moves that account once', async () => {
     const { db } = await openFormOnBankAccount();
-    const { mirrorTxId } = await import('@/domain/feedIds');
+    const { mintId } = await import('@/domain/feedIds');
     const potBefore = (await shownBalance(db, 'demo_save'))!;
     fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '4,20' } });
     fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Coffee to the pot' } });
@@ -1098,9 +1098,9 @@ describe('TxFormSheet (demo identity)', () => {
     await screen.findByTestId('screen-tx-detail', {}, { timeout: 5000 });
     const legs = async () =>
       (await db.transactions.toArray())
-        .filter((r) => r.deleted === 0 && r.accountId === 'demo_save' && [mirrorTxId(entry.id), mirrorTxId('dm102')].includes(r.id))
+        .filter((r) => r.deleted === 0 && r.accountId === 'demo_save' && [mintId(entry.id, 'demo_save'), mintId('dm102', 'demo_save')].includes(r.id))
         .map((r) => [r.id, r.amountCents]);
-    expect(await legs()).toEqual([[mirrorTxId('dm102'), 420]]);
+    expect(await legs()).toEqual([[mintId('dm102', 'demo_save'), 420]]);
     expect((await shownBalance(db, 'demo_save'))!).toBe(potBefore + 420);
 
     // taken apart again, the entry's own leg is back in the bank row's place
@@ -1112,7 +1112,7 @@ describe('TxFormSheet (demo identity)', () => {
     ]);
     const repo = new Repo(new DexieBackend(db), new HlcClock('apart'), { trackOutbox: false });
     await unlinkEntry(repo, 'demo_space', (await db.transactions.get(entry.id))!, { raw: (await db.transactions.get('dm102'))! });
-    expect(await legs()).toEqual([[mirrorTxId(entry.id), 420]]);
+    expect(await legs()).toEqual([[mintId(entry.id, 'demo_save'), 420]]);
     expect((await shownBalance(db, 'demo_save'))!).toBe(potBefore + 420);
     db.close();
   }, 20_000);

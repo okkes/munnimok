@@ -6,7 +6,7 @@ import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
 import { visibleAccounts, visibleTransactions } from '@/db/joined';
-import { accountLinkId, mirrorTxId, txMetaId } from '@/domain/feedIds';
+import { accountLinkId, mintId, txMetaId } from '@/domain/feedIds';
 import { bankRowsOf, entriesOnTopOf, linkEntries, linkEntry, unlinkEntry } from './entryLink';
 import { carryReservedOpinions } from './reservedCarry';
 
@@ -160,15 +160,15 @@ describe('your entry and the bank’s transaction read as one', () => {
     const { writeTxTransform } = await import('@/db/joined');
     await writeTxTransform(repo, { id: 'e1', spaceId: SPACE, feedSpaceId: undefined, needsReview: 0 }, { catId: 'cashWithdrawal', linkedAccountId: 'wallet' });
     const walletLegs = async () => (await store.bySpace('transaction', SPACE)).filter((row) => row.deleted === 0 && row.accountId === 'wallet').map((row) => row.id);
-    expect(await walletLegs()).toEqual([mirrorTxId('e1')]);
+    expect(await walletLegs()).toEqual([mintId('e1', 'wallet')]);
 
     await feedRow('b1', '2026-11-10', -5000, 'GELDAUTOMAAT 12');
     expect(await linkEntries(store, repo)).toBe(1);
-    expect(await walletLegs()).toEqual([mirrorTxId('b1')]);
+    expect(await walletLegs()).toEqual([mintId('b1', 'wallet')]);
     expect(await metaOf('b1')).toMatchObject({ linkedAccountId: 'wallet' });
 
     await unlinkEntry(repo, SPACE, await rowOf('e1'), await bankRef('b1'));
-    expect(await walletLegs()).toEqual([mirrorTxId('e1')]);
+    expect(await walletLegs()).toEqual([mintId('e1', 'wallet')]);
     expect((await rowOf('e1')).linkedAccountId).toBe('wallet');
   });
 
@@ -181,10 +181,10 @@ describe('your entry and the bank’s transaction read as one', () => {
     await writeTxTransform(repo, bank, { catId: 'cashWithdrawal', linkedAccountId: 'wallet' });
     const walletLegs = async () =>
       (await store.bySpace('transaction', SPACE)).filter((row) => row.deleted === 0 && row.accountId === 'wallet').map((row) => [row.id, row.amountCents]);
-    expect(await walletLegs()).toEqual([[mirrorTxId('b1'), 5000]]);
+    expect(await walletLegs()).toEqual([[mintId('b1', 'wallet'), 5000]]);
 
     await unlinkEntry(repo, SPACE, await rowOf('e1'), await bankRef('b1'));
-    expect(await walletLegs()).toEqual([[mirrorTxId('e1'), 5000]]);
+    expect(await walletLegs()).toEqual([[mintId('e1', 'wallet'), 5000]]);
   });
 
   it('an entry whose part has a counterparty: that account holds one leg for the part, linked or taken apart', async () => {
@@ -196,14 +196,14 @@ describe('your entry and the bank’s transaction read as one', () => {
     });
     const walletLegs = async () =>
       (await store.bySpace('transaction', SPACE)).filter((row) => row.deleted === 0 && row.accountId === 'wallet').map((row) => [row.id, row.amountCents]);
-    expect(await walletLegs()).toEqual([[mirrorTxId(partMirrorSourceId('e1', 'p1')), 3000]]);
+    expect(await walletLegs()).toEqual([[mintId(partMirrorSourceId('e1', 'p1'), 'wallet'), 3000]]);
 
     await feedRow('b1', '2026-11-10', -5000, 'GELDAUTOMAAT 12');
     await linkEntry(store, repo, SPACE, await rowOf('e1'), await bankRef('b1'), false);
-    expect(await walletLegs()).toEqual([[mirrorTxId(partMirrorSourceId('b1', 'p1')), 3000]]);
+    expect(await walletLegs()).toEqual([[mintId(partMirrorSourceId('b1', 'p1'), 'wallet'), 3000]]);
 
     await unlinkEntry(repo, SPACE, await rowOf('e1'), await bankRef('b1'));
-    expect(await walletLegs()).toEqual([[mirrorTxId(partMirrorSourceId('e1', 'p1')), 3000]]);
+    expect(await walletLegs()).toEqual([[mintId(partMirrorSourceId('e1', 'p1'), 'wallet'), 3000]]);
   });
 
   it('linked to a reserved amount, the link reaches the booking when the bank replaces it', async () => {

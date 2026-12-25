@@ -7,7 +7,7 @@ import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
 import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import type { TxTransformFields } from '@/db/joined';
-import { accountLinkId, mirrorTxId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
+import { accountLinkId, mintId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
 import { carry, uncarry } from './rowCarry';
 import type { CarryOptions } from './rowCarry';
 import { shownBalanceIn } from '@/test/balances';
@@ -32,7 +32,7 @@ const opinion = (txId: string, fields: TxTransformFields, needsReview: 0 | 1 = 1
 const rowOf = async (id: string) => (await store.get('transaction', id))!;
 const metaOf = (txId: string) => store.get('txMeta', txMetaId(SPACE, txId));
 const balance = async () => (await shownBalanceIn(store, 'wallet'));
-const partLeg = (txId: string, partId: string) => mirrorTxId(partMirrorSourceId(txId, partId));
+const partLeg = (txId: string, partId: string, accountId: string) => mintId(partMirrorSourceId(txId, partId), accountId);
 
 const carryBetween = async (fromId: string, toId: string, options?: CarryOptions) =>
   carry(store, repo, SPACE, { from: await rowOf(fromId), to: await rowOf(toId) }, await visibleTransactions(store, SPACE), options);
@@ -78,9 +78,9 @@ describe('one carry moves a person’s work onto the row that takes its place, a
     expect(await balance()).toBe(5000);
 
     await carryBetween('old', 'new');
-    expect(await metaOf('new')).toMatchObject({ ...fullStory, transferPeerId: mirrorTxId('new'), needsReview: 1 });
-    expect(await store.get('transaction', mirrorTxId('new'))).toMatchObject({ accountId: 'wallet', amountCents: 5000, deleted: 0 });
-    expect((await store.get('transaction', mirrorTxId('old')))?.deleted).toBe(1);
+    expect(await metaOf('new')).toMatchObject({ ...fullStory, transferPeerId: mintId('new', 'wallet'), needsReview: 1 });
+    expect(await store.get('transaction', mintId('new', 'wallet'))).toMatchObject({ accountId: 'wallet', amountCents: 5000, deleted: 0 });
+    expect((await store.get('transaction', mintId('old', 'wallet')))?.deleted).toBe(1);
     expect((await metaOf('old'))?.deleted).toBe(1);
     expect(await balance()).toBe(5000);
   });
@@ -91,10 +91,10 @@ describe('one carry moves a person’s work onto the row that takes its place, a
     await carryBetween('old', 'smaller');
     expect((await metaOf('smaller'))?.splits).toEqual([
       { id: 'p1', catId: 'groceries', amountCents: 2700 },
-      { id: 'p2', catId: 'cashWithdraw', amountCents: 1800, linkedAccountId: 'wallet', transferPeerId: partLeg('smaller', 'p2') },
+      { id: 'p2', catId: 'cashWithdraw', amountCents: 1800, linkedAccountId: 'wallet', transferPeerId: partLeg('smaller', 'p2', 'wallet') },
     ]);
-    expect(await store.get('transaction', partLeg('smaller', 'p2'))).toMatchObject({ amountCents: 1800, deleted: 0 });
-    expect((await store.get('transaction', partLeg('old', 'p2')))?.deleted).toBe(1);
+    expect(await store.get('transaction', partLeg('smaller', 'p2', 'wallet'))).toMatchObject({ amountCents: 1800, deleted: 0 });
+    expect((await store.get('transaction', partLeg('old', 'p2', 'wallet')))?.deleted).toBe(1);
     expect(await balance()).toBe(1800);
   });
 
@@ -158,8 +158,8 @@ describe('one carry moves a person’s work onto the row that takes its place, a
     expect(await picture()).not.toEqual(start);
     await uncarry(store, repo, record);
     expect(await picture()).toEqual(start);
-    expect(await store.get('transaction', mirrorTxId('old'))).toMatchObject({ deleted: 0, amountCents: 5000 });
-    expect((await store.get('transaction', mirrorTxId('new')))?.deleted).toBe(1);
+    expect(await store.get('transaction', mintId('old', 'wallet'))).toMatchObject({ deleted: 0, amountCents: 5000 });
+    expect((await store.get('transaction', mintId('new', 'wallet')))?.deleted).toBe(1);
   });
 
   it('a real other leg and a split of another amount come back exactly as they were', async () => {
@@ -186,7 +186,7 @@ describe('one carry moves a person’s work onto the row that takes its place, a
     const record = await carryBetween('typed', 'new', { needsReview: 1 });
     expect(await rowOf('typed')).toMatchObject({ catId: 'cashWithdraw', linkedAccountId: null });
     expect(await metaOf('new')).toMatchObject({ catId: 'cashWithdraw', linkedAccountId: 'wallet', needsReview: 1 });
-    expect((await store.get('transaction', mirrorTxId('typed')))?.deleted).toBe(1);
+    expect((await store.get('transaction', mintId('typed', 'wallet')))?.deleted).toBe(1);
     expect(await balance()).toBe(5000);
 
     await uncarry(store, repo, record);
@@ -215,8 +215,8 @@ describe('one carry moves a person’s work onto the row that takes its place, a
   });
 
   it.each([
-    ['the counterparty’s', { linkedAccountId: 'wallet' }, mirrorTxId('old')],
-    ['a part’s', { splits: [{ id: 'p1', catId: 'groceries', amountCents: 3000 }, { id: 'p2', catId: 'cashWithdraw', amountCents: 2000, linkedAccountId: 'wallet' }] }, partLeg('old', 'p2')],
+    ['the counterparty’s', { linkedAccountId: 'wallet' }, mintId('old', 'wallet')],
+    ['a part’s', { splits: [{ id: 'p1', catId: 'groceries', amountCents: 3000 }, { id: 'p2', catId: 'cashWithdraw', amountCents: 2000, linkedAccountId: 'wallet' }] }, partLeg('old', 'p2', 'wallet')],
   ] as const)('%s leg that cannot be taken off the old row stops the carry: in one set nothing of it stays, the payment counts once', async (_, story, leg) => {
     await opinion('old', story as TxTransformFields, 0);
     const start = await picture();

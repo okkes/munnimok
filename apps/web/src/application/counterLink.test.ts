@@ -6,7 +6,7 @@ import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { linkAllCounterparties } from './counterLink';
-import { mirrorTxId } from '@/domain/feedIds';
+import { mintId } from '@/domain/feedIds';
 import { shownBalance } from '@/test/balances';
 
 // connecting a credit card after months of checking history links every old top-up (matching counter-IBAN) to it;
@@ -67,8 +67,8 @@ describe('linkAllCounterparties', () => {
     // the counter's kind names the family: the source leg reads "Set aside", never a blanket Transfer out
     const source = await db.transactions.get('tx-save');
     expect(source).toMatchObject({ linkedAccountId: 'acct-save', catId: 'savingDeposit' });
-    expect(source?.transferPeerId).toBe(mirrorTxId('tx-save'));
-    const mirror = await db.transactions.get(mirrorTxId('tx-save'));
+    expect(source?.transferPeerId).toBe(mintId('tx-save', 'acct-save'));
+    const mirror = await db.transactions.get(mintId('tx-save', 'acct-save'));
     expect(mirror).toMatchObject({ accountId: 'acct-save', amountCents: 10000, catId: 'savingDeposit', transferPeerId: 'tx-save' });
     expect((await shownBalance(db, 'acct-save'))).toBe(10000);
     db.close();

@@ -17,7 +17,7 @@ import {
   settlePristineLoans,
   wouldOverpayCents,
 } from './loanBalance';
-import { mirrorTxId } from '@/domain/feedIds';
+import { legacyMintId } from '@/domain/feedIds';
 import { NO_RATES } from './mirrorMint';
 import type { RateBook } from '@/domain/fx';
 import { shownBalanceCents } from '@/domain/manualBalance';
@@ -56,7 +56,7 @@ describe('loans v2 balance coupling', () => {
 
   it('countPreAnchorTx marks the payment and its leg once, and the loan then counts the leg', async () => {
     const { store, repo } = await seeded();
-    await repo.upsert('transaction', SPACE, mirrorTxId('t1'), {
+    await repo.upsert('transaction', SPACE, legacyMintId('t1'), {
       accountId: 'loan1', date: '2026-05-15', amountCents: 10_000, currency: 'EUR', merchant: 'Pay', needsReview: 0, transferPeerId: 't1',
     });
     expect(await shown(store, 'loan1')).toBe(-50_000);
@@ -70,7 +70,7 @@ describe('loans v2 balance coupling', () => {
     });
     expect(applied).toBe(true);
     expect(marked).toBe(true);
-    expect((await store.get('transaction', mirrorTxId('t1')))?.loanCounted).toBe(1);
+    expect((await store.get('transaction', legacyMintId('t1')))?.loanCounted).toBe(1);
     expect(await shown(store, 'loan1')).toBe(-40_000);
     const again = await countPreAnchorTx(store, repo, { ...tx, loanCounted: 1 } as never, async () => undefined);
     expect(again).toBe(false);

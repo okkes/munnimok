@@ -3,12 +3,13 @@ import { loanOverpaidCents, loanRemainingCents, loanStandingCents, overpayingSte
 import type { LoanStep } from '@/domain/debts';
 import { remainingCents } from '@/domain/reimbursement';
 import { namedCurrency } from '@/domain/currency';
-import { isMintedLeg, mirrorTxId } from '@/domain/feedIds';
+import { isMintedLeg } from '@/domain/feedIds';
 import { convert } from '@/domain/fx';
 import type { RateBook } from '@/domain/fx';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import type { AccountRow, TxReimbursement } from '@/db/types';
+import { mintOn } from './mirrorMint';
 
 // a MANUAL loan's balance is its opening plus its own rows (the legs its payments mint); bank-fed loans are the bank's.
 // A row dated before the opening is presumed inside that number, unless deliberately counted in (countPreAnchorTx)
@@ -118,8 +119,8 @@ export async function countPreAnchorTx(
   const account = await adjustableLoan(store, (tx as { linkedAccountId?: string }).linkedAccountId);
   if (!account || tx.loanCounted === 1) return false;
   await writeMarker();
-  const leg = await store.get('transaction', mirrorTxId(tx.id));
-  if (leg?.deleted === 0 && leg.accountId === account.id) await repo.upsert('transaction', leg.spaceId, leg.id, { loanCounted: 1 });
+  const leg = await mintOn(store, tx.id, account);
+  if (leg) await repo.upsert('transaction', leg.spaceId, leg.id, { loanCounted: 1 });
   return true;
 }
 

@@ -6,7 +6,7 @@ import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { predictFromMemory } from '@/domain/merchantMemory';
-import { mirrorTxId } from '@/domain/feedIds';
+import { legacyMintId } from '@/domain/feedIds';
 import { buildSpaceMerchantMemory } from './prediction';
 
 let counter = 0;
@@ -74,9 +74,9 @@ describe('buildSpaceMerchantMemory (user-scoped cross-space learning)', () => {
     await repo.upsert('account', 'sx', 'pot', { name: 'Oranje', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0 });
     await repo.upsert('transaction', 'sx', 'src', {
       accountId: 'chk', date: '2026-08-01', amountCents: -50000, currency: 'EUR',
-      merchant: 'Oranje spaarrekening M10614086', catId: 'savingDeposit', needsReview: 0, transferPeerId: mirrorTxId('src'),
+      merchant: 'Oranje spaarrekening M10614086', catId: 'savingDeposit', needsReview: 0, transferPeerId: legacyMintId('src'),
     });
-    await repo.upsert('transaction', 'sx', mirrorTxId('src'), {
+    await repo.upsert('transaction', 'sx', legacyMintId('src'), {
       accountId: 'pot', date: '2026-08-01', amountCents: 50000, currency: 'EUR',
       merchant: 'Oranje spaarrekening M10614086', catId: 'savingDeposit', needsReview: 0, transferPeerId: 'src',
     });

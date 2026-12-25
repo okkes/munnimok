@@ -77,7 +77,7 @@ import { legInOtherCurrency, setTypedLeg } from '@/application/mirrorMint';
 import { useRateBook } from '@/application/fxBook';
 import { suggestCounter } from '@/domain/counterAmount';
 import type { RateBook } from '@/domain/fx';
-import { mirrorTxId, txMetaId } from '@/domain/feedIds';
+import { isOwnMint, txMetaId } from '@/domain/feedIds';
 import { CounterAmountField } from '@/ui/CounterAmountField';
 import { cleanBankText, orDefaultLabel, txTitle } from '@/lib/text';
 import { HelpButton } from '@/features/help/HelpButton';
@@ -722,7 +722,7 @@ async function typeLegOnConfirm(set: Repo, tx: SpaceTx, linkedId: string, rates:
 
 // a row picked for the other side, or the bank's own there, states its own amount: nothing is typed for it
 const peerIsOwnRow = (tx: SpaceTx, pickedId: string | null | undefined): boolean =>
-  !!pickedId || (!!tx.transferPeerId && tx.transferPeerId !== mirrorTxId(tx.id));
+  !!pickedId || (!!tx.transferPeerId && !isOwnMint(tx.transferPeerId, tx.id, tx.linkedAccountId));
 
 /** a hand-kept account on the other side kept in another currency: the card shows the estimate for that side, or says
  *  the amount is needed, and takes a typed amount along with the confirm */

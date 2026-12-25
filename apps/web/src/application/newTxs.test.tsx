@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { USER_TEST_DB, USER_TEST_SUB, renderAppAsUser } from '@/test/harness';
 import { MunniDB } from '@/db/schema';
 import { encodeHlc } from '@/sync/hlc';
-import { mirrorTxId } from '@/domain/feedIds';
+import { legacyMintId } from '@/domain/feedIds';
 import { bornAtMs, txSeenBaseId, txSeenRowId, userStateSpaceId } from '@/domain/userState';
 
 const HOUR = 60 * 60 * 1000;
@@ -104,19 +104,19 @@ describe('useNewTransactions — the synced 24h clock (#148 r3)', () => {
       fieldVersions: { labeledAt: hlc(now - 12 * HOUR) },
     } as never);
     await seedTx(db, 'repay-src', now - HOUR, 'Mw P Vries');
-    await db.transactions.update('repay-src', { transferPeerId: mirrorTxId('repay-src') } as never);
+    await db.transactions.update('repay-src', { transferPeerId: legacyMintId('repay-src') } as never);
     // the minted leg on the loan: its id is the source's mirror, and it points back
-    await seedTx(db, mirrorTxId('repay-src'), now - HOUR, 'Mw P Vries');
-    await db.transactions.update(mirrorTxId('repay-src'), { accountId: 'loan1', amountCents: 1000, transferPeerId: 'repay-src' } as never);
+    await seedTx(db, legacyMintId('repay-src'), now - HOUR, 'Mw P Vries');
+    await db.transactions.update(legacyMintId('repay-src'), { accountId: 'loan1', amountCents: 1000, transferPeerId: 'repay-src' } as never);
 
     renderAppAsUser('/home', {
       api: { 'GET /me': () => ({ userId: 'u-me', displayName: 'Me' }) },
     });
     const block = await screen.findByTestId('home-newtxs', {}, { timeout: 8000 });
     expect(block.querySelector('[data-testid="tx-row-repay-src"]')).toBeTruthy();
-    expect(block.querySelector(`[data-testid="tx-row-${mirrorTxId('repay-src')}"]`)).toBeNull();
+    expect(block.querySelector(`[data-testid="tx-row-${legacyMintId('repay-src')}"]`)).toBeNull();
     await waitFor(async () => expect((await db.txSeen.get(txSeenRowId('s-user', 'repay-src')))?.txId).toBe('repay-src'), { timeout: 8000 });
-    expect(await db.txSeen.get(txSeenRowId('s-user', mirrorTxId('repay-src')))).toBeUndefined();
+    expect(await db.txSeen.get(txSeenRowId('s-user', legacyMintId('repay-src')))).toBeUndefined();
     db.close();
   }, 20_000);
 });

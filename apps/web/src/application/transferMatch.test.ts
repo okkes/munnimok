@@ -8,7 +8,7 @@ import { HlcClock } from '@/sync/hlc';
 import { matchTransferPairs } from '@/domain/transferMatch';
 import { linkTransferPairs } from './transferMatch';
 import { NO_RATES, mintMirrorForExistingLink } from './mirrorMint';
-import { mirrorTxId } from '@/domain/feedIds';
+import { mintId } from '@/domain/feedIds';
 import { shownBalance } from '@/test/balances';
 
 describe('matchTransferPairs (domain rules)', () => {
@@ -267,7 +267,7 @@ describe('linkTransferPairs (application, per space)', () => {
     const out = (await db.transactions.get('out'))!;
     const mirrorId = await mintMirrorForExistingLink(store, repo, { ...out, rates: NO_RATES }, 'pot', undefined);
 
-    expect(mirrorId).toBe(mirrorTxId('out'));
+    expect(mirrorId).toBe(mintId('out', 'pot'));
     const mirror = await db.transactions.get(mirrorId!);
     expect(mirror).toMatchObject({
       accountId: 'pot',

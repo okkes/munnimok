@@ -1,6 +1,7 @@
 import { writeTxTransform } from '@/db/joined';
 import type { TxTransformFields } from '@/db/joined';
-import { mirrorTxId, partMirrorSourceId } from '@/domain/feedIds';
+import { partMirrorSourceId } from '@/domain/feedIds';
+import { mintOn } from './mirrorMint';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import type { TransactionRow, TxMetaRow, TxSplit } from '@/db/types';
@@ -36,9 +37,9 @@ async function storedRows(store: StorageBackend, spaceId: string): Promise<Store
 }
 
 /** a deleted account's legs outlive the link: the write choke only retires legs on a live account */
-async function dropLeftoverLeg(store: StorageBackend, repo: Repo, mintId: string, accountId: string): Promise<void> {
-  const leg = await store.get('transaction', mintId);
-  if (leg?.deleted === 0 && leg.accountId === accountId) await repo.remove('transaction', leg.spaceId, leg.id);
+async function dropLeftoverLeg(store: StorageBackend, repo: Repo, sourceRef: string, accountId: string): Promise<void> {
+  const leg = await mintOn(store, sourceRef, { id: accountId });
+  if (leg) await repo.remove('transaction', leg.spaceId, leg.id);
 }
 
 /** one row lets go of the account (row level and part level); false = it never named it */
@@ -61,9 +62,9 @@ async function releaseRow(store: StorageBackend, repo: Repo, row: StoredRow, acc
     },
     fields,
   );
-  if (rowHit) await dropLeftoverLeg(store, repo, mirrorTxId(row.raw.id), accountId);
+  if (rowHit) await dropLeftoverLeg(store, repo, row.raw.id, accountId);
   for (const part of hitParts) {
-    if (part.id) await dropLeftoverLeg(store, repo, mirrorTxId(partMirrorSourceId(row.raw.id, part.id)), accountId);
+    if (part.id) await dropLeftoverLeg(store, repo, partMirrorSourceId(row.raw.id, part.id), accountId);
   }
   return true;
 }

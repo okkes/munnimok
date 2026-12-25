@@ -8,7 +8,7 @@ import { Repo } from '@/db/repo';
 import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import { HlcClock } from '@/sync/hlc';
 import { readMark, stillOwnFill, writeMark } from '@/domain/autoFill';
-import { mirrorTxId, receiptLinkId } from '@/domain/feedIds';
+import { mintId, receiptLinkId } from '@/domain/feedIds';
 import { merchantKey } from '@/domain/merchantKey';
 import { lineMark } from '@/domain/receiptLineCats';
 import type { LineCat, ReceiptItem } from '@/db/types';
@@ -66,13 +66,13 @@ describe('#565: a transaction is filled with what munni works out the moment it 
     expect(filled.linkedAccountId).toBe('pot');
     expect(filled.needsReview).toBe(1);
     expect(readMark(filled.autoFill)?.parts).toContain('l');
-    const leg = await store.get('transaction', mirrorTxId('t2'));
+    const leg = await store.get('transaction', mintId('t2', 'pot'));
     expect(leg).toMatchObject({ accountId: 'pot', amountCents: 5000, deleted: 0 });
     expect((await shownBalanceIn(store, 'pot'))).toBe(105_000);
 
     // the person decides it is no transfer: the leg goes and the pot is back where it was
     await writeTxTransform(repo, await row('t2'), { catId: 'groceries', linkedAccountId: null as never, needsReview: 0 });
-    expect((await store.get('transaction', mirrorTxId('t2')))?.deleted).toBe(1);
+    expect((await store.get('transaction', mintId('t2', 'pot')))?.deleted).toBe(1);
     expect((await shownBalanceIn(store, 'pot'))).toBe(100_000);
     expect((await row('t2')).linkedAccountId ?? null).toBeNull();
   });

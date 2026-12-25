@@ -7,7 +7,7 @@ import { Repo } from '@/db/repo';
 import { cursorKey } from '@/sync/drain';
 import { HlcClock } from '@/sync/hlc';
 import { historyTransactions, visibleAccounts, visibleTransactions, writeTxTransform } from '@/db/joined';
-import { accountLinkId, mirrorTxId, txMetaId } from '@/domain/feedIds';
+import { accountLinkId, mintId, txMetaId } from '@/domain/feedIds';
 import type { ServerSpaceLink } from '@/features/accounts/feedGateway';
 import type { AccountRow, AccountType } from '@/db/types';
 import { reconcileSpaceLinks } from './accountAttach';
@@ -173,12 +173,12 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
     const { store, repo } = await sameFeed();
     await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
     // the matched row's pair: the bank row carries the link and mints its own leg, the import's leg goes
-    expect(await store.get('txMeta', txMetaId(SPACE, 'ML5'))).toMatchObject({ linkedAccountId: 'SAV', transferPeerId: mirrorTxId('ML5') });
-    expect(await store.get('transaction', mirrorTxId('ML5'))).toMatchObject({ accountId: 'SAV', linkedAccountId: 'BA', deleted: 0 });
-    expect((await store.get('transaction', mirrorTxId('MI5')))?.deleted).toBe(1);
+    expect(await store.get('txMeta', txMetaId(SPACE, 'ML5'))).toMatchObject({ linkedAccountId: 'SAV', transferPeerId: mintId('ML5', 'SAV') });
+    expect(await store.get('transaction', mintId('ML5', 'SAV'))).toMatchObject({ accountId: 'SAV', linkedAccountId: 'BA', deleted: 0 });
+    expect((await store.get('transaction', mintId('MI5', 'SAV')))?.deleted).toBe(1);
     expect((await shownBalanceIn(store, 'SAV'))).toBe(105_700);
     // the history row keeps its pair, whose leg now names the staying account
-    expect(await store.get('transaction', mirrorTxId('MI3'))).toMatchObject({ linkedAccountId: 'BA', transferPeerId: 'MI3', deleted: 0 });
+    expect(await store.get('transaction', mintId('MI3', 'SAV'))).toMatchObject({ linkedAccountId: 'BA', transferPeerId: 'MI3', deleted: 0 });
     expect((await store.get('transaction', 'R1'))?.linkedAccountId).toBe('BA');
     expect((await store.get('transaction', 'R2'))?.splits?.find((p) => p.id === 'p1')?.linkedAccountId).toBe('BA');
     expect((await store.get('recurring', 'REC'))?.linkedAccountId).toBe('BA');

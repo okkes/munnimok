@@ -19,7 +19,7 @@ import { settlePristineLoans } from '@/application/loanBalance';
 import { saveEvent, shareEvent } from '@/application/eventStore';
 import { DEMO_SPACE_ID } from '@/db/seed';
 import { wasDeviceDisconnected } from '@/features/auth/deviceDisconnected';
-import { mirrorTxId } from '@/domain/feedIds';
+import { mintId } from '@/domain/feedIds';
 import type { Op } from '@/sync/merge';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
 import { shownBalance } from '@/test/balances';
@@ -431,9 +431,9 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
       server.reach();
       await waitFor(async () => expect((await db.transactions.get('aside1'))?.linkedAccountId).toBe('real'), { timeout: 5000 });
       expect((await db.transactions.get('aside1'))?.needsReview).toBe(0);
-      expect(await db.transactions.get(mirrorTxId('aside1'))).toMatchObject({ deleted: 0, accountId: 'real' });
+      expect(await db.transactions.get(mintId('aside1', 'real'))).toMatchObject({ deleted: 0, accountId: 'real' });
       expect((await shownBalance(db, 'real'))).toBe(5000);
-      expect(server.state.pushed.filter((op) => op.entityId === 'aside1' || op.entityId === mirrorTxId('aside1'))).toEqual([]);
+      expect(server.state.pushed.filter((op) => op.entityId === 'aside1' || op.entityId === mintId('aside1', pot) || op.entityId === mintId('aside1', 'real'))).toEqual([]);
     } finally {
       db.close();
       await other.store.destroy();
@@ -466,7 +466,7 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
       expect(await db.accounts.get('loan')).toMatchObject({ balanceCents: -1_000_000, balanceAsOf: '2026-10-01' });
 
       server.reach();
-      await waitFor(async () => expect((await db.transactions.get(mirrorTxId('p3')))?.deleted).toBe(0), { timeout: 5000 });
+      await waitFor(async () => expect((await db.transactions.get(mintId('p3', 'loan')))?.deleted).toBe(0), { timeout: 5000 });
       const legs = (await db.transactions.toArray()).filter((t) => t.deleted === 0 && t.accountId === 'loan');
       expect(legs).toHaveLength(3);
       expect((await shownBalance(db, 'loan'))).toBe(-1_000_000 + 3 * 6324);
@@ -501,10 +501,10 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
 
       server.reach();
       await waitFor(async () => expect((await db.transactions.get('move1'))?.linkedAccountId).toBe('real'), { timeout: 5000 });
-      expect(await db.transactions.get(mirrorTxId('move1'))).toMatchObject({ deleted: 0, accountId: 'real' });
+      expect(await db.transactions.get(mintId('move1', 'real'))).toMatchObject({ deleted: 0, accountId: 'real' });
       expect((await shownBalance(db, 'real'))).toBe(12_000);
       expect((await shownBalance(db, 'vak'))).toBe(0);
-      expect(server.state.pushed.filter((op) => op.entityId === 'move1' || op.entityId === mirrorTxId('move1'))).toEqual([]);
+      expect(server.state.pushed.filter((op) => op.entityId === 'move1' || op.entityId === mintId('move1', 'real') || op.entityId === mintId('move1', 'vak'))).toEqual([]);
     } finally {
       db.close();
       await other.store.destroy();

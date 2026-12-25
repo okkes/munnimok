@@ -40,7 +40,7 @@ import { cashWalletId, defaultFamilyFor } from '@/domain/defaultAccounts';
 import { isEventMoney } from '@/domain/events';
 import { primaryCatId } from '@/domain/splits';
 import { ReviewPartDeck, partRecurringPrefill } from '@/features/review/ReviewScreen';
-import { mirrorTxId, normalizeIban } from '@/domain/feedIds';
+import { isMintedLeg, isOwnMint, normalizeIban } from '@/domain/feedIds';
 import { ReceiptSection } from '@/features/shopping/ReceiptSection';
 import { BulkReceiptQueue } from '@/features/shopping/BulkReceiptQueue';
 import { receiptsToVerify } from '@/features/shopping/receiptWalk';
@@ -272,12 +272,12 @@ function DetailFacts({
 // a pre-anchor payment on a manual loan never counted in may be counted by hand once; `<=` mirrors countsTowardLoan
 // only a REAL other leg (bank twin, picked row) disqualifies: the row's own gated mint moved nothing for pre-anchor dates
 const offersLoanCount = (
-  tx: Pick<SpaceTx, 'id' | 'transferPeerId' | 'loanCounted' | 'date'>,
+  tx: Pick<SpaceTx, 'id' | 'transferPeerId' | 'linkedAccountId' | 'loanCounted' | 'date'>,
   linked: Pick<AccountRow, 'source' | 'type' | 'balanceAsOf'>,
 ): boolean =>
   linked.source === 'manual' &&
   isLiability(linked.type) &&
-  (!tx.transferPeerId || tx.transferPeerId === mirrorTxId(tx.id)) &&
+  (!tx.transferPeerId || isOwnMint(tx.transferPeerId, tx.id, tx.linkedAccountId)) &&
   tx.loanCounted !== 1 &&
   !!linked.balanceAsOf &&
   tx.date <= linked.balanceAsOf;
@@ -290,7 +290,7 @@ const loanCountOffer = (
   peer: SpaceTx | undefined,
 ): { source: SpaceTx; loan: AccountRow } | null => {
   if (linkedAccount && offersLoanCount(tx, linkedAccount)) return { source: tx, loan: linkedAccount };
-  if (account && peer && tx.id === mirrorTxId(peer.id) && offersLoanCount(peer, account)) return { source: peer, loan: account };
+  if (account && peer && tx.transferPeerId === peer.id && isMintedLeg(tx) && offersLoanCount(peer, account)) return { source: peer, loan: account };
   return null;
 };
 
@@ -2121,7 +2121,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   const unpair = () => {
     // the deterministic id decides, not the async account row: a tap racing the query must not route the wallet wrongly
     if (tx.linkedAccountId === cashWalletId(tx.spaceId)) setUnpairConfirm('default');
-    else if (tx.transferPeerId === mirrorTxId(tx.id)) setUnpairConfirm('mint');
+    else if (isOwnMint(tx.transferPeerId, tx.id, tx.linkedAccountId)) setUnpairConfirm('mint');
     else releasePair();
   };
   // the question decides the GENERATED row's fate; the source keeps its counterparty either way (#237)
@@ -2471,7 +2471,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
               : () => setCounterPickOpen(true)
           }
           onPickCounterpart={canEdit ? () => setMatchOpen(true) : undefined}
-          onDropLeg={canEdit && tx.transferPeerId === mirrorTxId(tx.id) ? () => void removeGeneratedLeg() : undefined}
+          onDropLeg={canEdit && isOwnMint(tx.transferPeerId, tx.id, tx.linkedAccountId) ? () => void removeGeneratedLeg() : undefined}
           readOnly={!canEdit}
         />
         <WriteFailedNote show={pairFailure.failed} testId="tx-detail-pair-failed" className="mt-2" />

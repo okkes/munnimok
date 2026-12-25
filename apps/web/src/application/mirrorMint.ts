@@ -1,5 +1,5 @@
 import { autoSubFor, stampMovementSub } from '@/domain/categories';
-import { mirrorTxId } from '@/domain/feedIds';
+import { isOwnMint, legacyMintId, mintId } from '@/domain/feedIds';
 import { accountStamp, movementCatFor } from '@/domain/txType';
 import { suggestCounter } from '@/domain/counterAmount';
 import { convertMinor, namedCurrency } from '@/domain/currency';
@@ -13,7 +13,8 @@ import { storedRateBook } from './storedRates';
 
 // mint-on-link: linking a MANUAL account as counterparty mints the mirror row on it; the account's balance reads the
 // leg like any of its rows, so nothing else is written. Bank-fed counterparts mint nothing: their real row arrives and
-// the pair matcher links it. The mirror id is deterministic (mirrorTxId), so devices converge via LWW.
+// the pair matcher links it. The entry's id is derived from the payment and the account (mintId), so devices converge on
+// one entry via LWW and two spaces that name different accounts never share one.
 
 export interface MirrorSource {
   id: string;
@@ -145,24 +146,40 @@ async function planResizeStep(
   };
 }
 
+/** munni's own entry for the payment (or part, by its ref) on that account: the one made for the two, or the one from
+ *  before ids named the account */
+export async function mintOn(
+  store: Pick<StorageBackend, 'get'>,
+  sourceRef: string,
+  account: { id: string },
+): Promise<TransactionRow | null> {
+  for (const id of [mintId(sourceRef, account.id), legacyMintId(sourceRef)]) {
+    const row = await store.get('transaction', id);
+    if (row?.deleted === 0 && row.accountId === account.id) return row;
+  }
+  return null;
+}
+
+interface MintStep {
+  id: string;
+  write: (repo: Repo) => Promise<void>;
+}
+
 // a new link: the other account gets its leg, unless it takes none or the figure for its side is unknown
-async function planMintStep(
-  store: StorageBackend,
-  source: MirrorSource,
-  linkedId: string,
-  mid: string,
-): Promise<((repo: Repo) => Promise<void>) | null> {
+async function planMintStep(store: StorageBackend, source: MirrorSource, linkedId: string): Promise<MintStep | null> {
   const account = await bookableCounter(store, source.spaceId, linkedId);
   if (!account) return null;
   // an account kept in another currency gets no leg while the figure for its side is unknown
   const figure = legFigure(source, account);
   if (!figure) return null;
-  // an existing live mirror (same deterministic id) means another device already minted: adopt it
-  const existing = await store.get('transaction', mid);
-  if (existing?.deleted === 0 && existing.accountId === account.id) return async () => undefined;
+  // an entry that already stands for the payment on this account (another device made it, or another space that shows
+  // the payment) is the one movement there is: adopt it
+  const existing = await mintOn(store, source.id, account);
+  if (existing) return { id: existing.id, write: async () => undefined };
+  const mid = mintId(source.id, account.id);
   const mirrorAmount = figure.amountCents;
   const catId = await mintedCatId(store, account, source, mirrorAmount);
-  return async (repo) => {
+  const write = async (repo: Repo) => {
     await repo.upsert('transaction', account.spaceId, mid, {
       accountId: account.id,
       date: source.date,
@@ -178,8 +195,10 @@ async function planMintStep(
       transferPeerId: source.id,
       // a payment counted in from before a loan's known balance counts on the loan whatever its date
       ...(source.loanCounted === 1 ? { loanCounted: 1 as const } : {}),
+      mintedFor: source.spaceId,
     });
   };
+  return { id: mid, write };
 }
 
 export interface MirrorPlan {
@@ -198,33 +217,34 @@ export async function planMirrorChange(
 ): Promise<MirrorPlan> {
   const steps: Array<(repo: Repo) => Promise<void>> = [];
   const sourceFields: MirrorPlan['sourceFields'] = {};
-  const mid = mirrorTxId(source.id);
+  // the payment's other side when it is munni's own entry for it, on the account it named or the one it names now
+  const ours = [prevLinkedId, nextLinkedId].some((accountId) => isOwnMint(currentPeerId, source.id, accountId)) ? currentPeerId : undefined;
 
   // the old link loses OUR mint only: unpairing a picked/bank row is the unpair button's job
-  if (prevLinkedId && prevLinkedId !== nextLinkedId && currentPeerId === mid) {
+  if (prevLinkedId && prevLinkedId !== nextLinkedId && ours) {
     const prevAccount = await mintableCounter(store, prevLinkedId);
-    const mirror = await store.get('transaction', mid);
+    const mirror = await store.get('transaction', ours);
     if (prevAccount && mirror?.deleted === 0 && mirror.accountId === prevAccount.id) {
       steps.push(async (repo) => {
-        await repo.remove('transaction', prevAccount.spaceId, mid);
+        await repo.remove('transaction', prevAccount.spaceId, ours);
       });
       sourceFields.transferPeerId = null;
     }
   }
 
   // same link, new money: only OUR mint moves; a picked/bank peer is a real row
-  if (prevLinkedId && prevLinkedId === nextLinkedId && currentPeerId === mid) {
-    const resize = await planResizeStep(store, source, nextLinkedId, mid);
+  if (prevLinkedId && prevLinkedId === nextLinkedId && ours) {
+    const resize = await planResizeStep(store, source, nextLinkedId, ours);
     if (resize) steps.push(resize);
   }
 
   // a peer somebody picked, or the bank's own, keeps its place: only a free side or OUR mint takes a new leg
-  const freeForMint = currentPeerId === undefined || currentPeerId === mid || sourceFields.transferPeerId === null;
+  const freeForMint = currentPeerId === undefined || !!ours || sourceFields.transferPeerId === null;
   if (nextLinkedId && nextLinkedId !== prevLinkedId && !incomingPeer && freeForMint) {
-    const mint = await planMintStep(store, source, nextLinkedId, mid);
+    const mint = await planMintStep(store, source, nextLinkedId);
     if (mint) {
-      steps.push(mint);
-      sourceFields.transferPeerId = mid;
+      steps.push(mint.write);
+      sourceFields.transferPeerId = mint.id;
     }
   }
 
@@ -261,10 +281,11 @@ export async function setTypedLeg(
   linkedAccountId: string | undefined,
   currentPeerId: string | undefined,
 ): Promise<string | null> {
-  const mid = mirrorTxId(source.id);
-  if (!linkedAccountId || currentPeerId !== mid) return mintMirrorForExistingLink(store, repo, source, linkedAccountId, currentPeerId);
-  await (await planMirrorChange(store, source, linkedAccountId, linkedAccountId, mid, undefined)).execute(repo);
-  return mid;
+  if (!linkedAccountId || !currentPeerId || !isOwnMint(currentPeerId, source.id, linkedAccountId)) {
+    return mintMirrorForExistingLink(store, repo, source, linkedAccountId, currentPeerId);
+  }
+  await (await planMirrorChange(store, source, linkedAccountId, linkedAccountId, currentPeerId, undefined)).execute(repo);
+  return currentPeerId;
 }
 
 // call BEFORE removing the source: the merged row must still be readable
@@ -274,14 +295,10 @@ export async function removeMirrorForDeletedSource(
   source: Omit<MirrorSource, 'spaceId' | 'rates' | 'counterCents'>,
   linkedAccountId: string | undefined,
 ): Promise<void> {
+  const account = await mintableCounter(store, linkedAccountId);
+  const held = account ? await mintOn(store, source.id, account) : null;
+  if (!held) return;
   // taking a leg away mints nothing, so no space is asked: a leg an earlier build made outside its space goes as well
-  const plan = await planMirrorChange(
-    store,
-    { ...source, spaceId: '', rates: NO_RATES },
-    linkedAccountId,
-    undefined,
-    mirrorTxId(source.id),
-    undefined,
-  );
+  const plan = await planMirrorChange(store, { ...source, spaceId: '', rates: NO_RATES }, linkedAccountId, undefined, held.id, undefined);
   await plan.execute(repo);
 }

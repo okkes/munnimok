@@ -4,7 +4,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { OFFLINE_TEST_SPACE, USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
 import { DEMO_SPACE_ID, isoDaysAgo } from '@/db/seed';
-import { accountLinkId, mirrorTxId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
+import { accountLinkId, legacyMintId, mintId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
 import { HlcClock } from '@/sync/hlc';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
@@ -216,7 +216,7 @@ describe('TxDetailScreen (demo identity)', () => {
     await seedRepo.upsert('account', DEMO_SPACE_ID, 'held-loan', {
       name: 'Held loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -1_000_000, openingCents: -1_000_000, balanceAsOf: '2026-06-01',
     });
-    const leg = mirrorTxId('early-pay');
+    const leg = legacyMintId('early-pay');
     await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'early-pay', {
       accountId: 'demo_main', date: '2026-05-15', amountCents: -50_000, currency: 'EUR',
       merchant: 'Loan payment', catId: 'debtPayment', needsReview: 0, linkedAccountId: 'held-loan', transferPeerId: leg,
@@ -263,7 +263,7 @@ describe('TxDetailScreen (demo identity)', () => {
     await waitFor(() => expect(screen.getAllByTestId('part-cats-editor').at(-1)!.getAttribute('data-counter')).toBe('demo_save'));
     fireEvent.click(screen.getByTestId('part-cat-save'));
 
-    const mid = mirrorTxId('dm6');
+    const mid = mintId('dm6', 'demo_save');
     await waitFor(async () => {
       expect((await db.transactions.get(mid))?.deleted).toBe(0);
       expect((await shownBalance(db, 'demo_save'))).toBe(potBase + 5240);
@@ -296,7 +296,7 @@ describe('TxDetailScreen (demo identity)', () => {
     await writeTxTransform(seedRepo, { id: 'pay509', spaceId: DEMO_SPACE_ID, feedSpaceId: undefined, needsReview: 0 }, { linkedAccountId: 'loan509' });
     seed.close();
     cleanup();
-    renderApp(`/transactions/${mirrorTxId('pay509')}`);
+    renderApp(`/transactions/${mintId('pay509', 'loan509')}`);
     await screen.findByTestId('screen-tx-detail');
     fireEvent.click(await screen.findByTestId('tx-detail-loan-count', {}, { timeout: 8000 }));
     const db = new MunniDB('munni_demo');
@@ -330,7 +330,7 @@ describe('TxDetailScreen (demo identity)', () => {
       // the bijection's re-pick rule: the savings pick means Set aside
       expect(tx?.catId).toBe('savingDeposit');
       expect(tx?.linkedAccountId).toBe('demo_save');
-      expect(tx?.transferPeerId).toBe(mirrorTxId('dm6'));
+      expect(tx?.transferPeerId).toBe(mintId('dm6', 'demo_save'));
       expect((await shownBalance(db, 'demo_save'))).toBe(potBase + 5240);
     }, { timeout: 8000 });
     await waitFor(() => expect(screen.getByTestId('tx-detail-counter-row').textContent).toContain('Demo Savings'));
@@ -350,7 +350,7 @@ describe('TxDetailScreen (demo identity)', () => {
 
     // the other side of the same movement: the savings account's own leg received it
     cleanup();
-    renderApp(`/transactions/${mirrorTxId('dm6')}`);
+    renderApp(`/transactions/${mintId('dm6', 'demo_save')}`);
     await screen.findByTestId('tx-detail-movement', {}, { timeout: 8000 });
     const arrived = screen.getByTestId('tx-detail-account-row');
     expect(arrived.getAttribute('data-side')).toBe('to');
@@ -368,7 +368,7 @@ describe('TxDetailScreen (demo identity)', () => {
       const tx = await db.transactions.get('dm6');
       expect(tx?.catId).toBe('uncategorized');
       expect(tx?.linkedAccountId ?? undefined).toBeUndefined();
-      expect((await db.transactions.get(mirrorTxId('dm6')))?.deleted).toBe(1);
+      expect((await db.transactions.get(mintId('dm6', 'demo_save')))?.deleted).toBe(1);
       expect((await shownBalance(db, 'demo_save'))).toBe(potBase);
     }, { timeout: 8000 });
     db.close();
@@ -401,7 +401,7 @@ describe('TxDetailScreen (demo identity)', () => {
     await waitFor(async () => {
       const stored = (await db.transactions.get('tx-cnt'))?.splits?.find((p) => p.id === 'cp2');
       expect(stored?.linkedAccountId).toBe('demo_save');
-      const mid = mirrorTxId(partMirrorSourceId('tx-cnt', 'cp2'));
+      const mid = mintId(partMirrorSourceId('tx-cnt', 'cp2'), 'demo_save');
       expect(stored?.transferPeerId).toBe(mid);
       expect(await db.transactions.get(mid)).toMatchObject({ accountId: 'demo_save', amountCents: 2000 });
     }, { timeout: 8000 });
@@ -413,7 +413,7 @@ describe('TxDetailScreen (demo identity)', () => {
       const stored = (await db.transactions.get('tx-cnt'))?.splits?.find((p) => p.id === 'cp2');
       expect(stored?.catId).toBe('uncategorized');
       expect(stored?.linkedAccountId ?? undefined).toBeUndefined();
-      expect((await db.transactions.get(mirrorTxId(partMirrorSourceId('tx-cnt', 'cp2'))))?.deleted).toBe(1);
+      expect((await db.transactions.get(mintId(partMirrorSourceId('tx-cnt', 'cp2'), 'demo_save')))?.deleted).toBe(1);
     }, { timeout: 8000 });
     db.close();
   }, 20_000);
@@ -448,7 +448,7 @@ describe('TxDetailScreen (demo identity)', () => {
       expect(stored?.linkedAccountId).toBe('demo_save');
       expect(stored?.transferPeerId).toBe('pot-in');
       expect((await db.transactions.get('pot-in'))?.transferPeerId).toBe('tx-pp');
-      expect(await db.transactions.get(mirrorTxId(partMirrorSourceId('tx-pp', 'pp2')))).toBeUndefined();
+      expect(await db.transactions.get(mintId(partMirrorSourceId('tx-pp', 'pp2'), 'demo_save'))).toBeUndefined();
     }, { timeout: 10_000 });
     await waitFor(() => expect(screen.getByTestId('tx-part-countertx-row').textContent).toContain('Pot arrival'));
     db.close();
@@ -552,7 +552,7 @@ describe('TxDetailScreen (demo identity)', () => {
   }, 30_000);
 
   it('#255 r4: a MINTED part-leg resolves its synthetic back-pointer — rich face + a real landing (the blank-screen glitch)', async () => {
-    const legId = mirrorTxId(partMirrorSourceId('tx-mm', 'mm2'));
+    const legId = legacyMintId(partMirrorSourceId('tx-mm', 'mm2'));
     renderApp(`/transactions/${legId}`);
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('seed-r4m'), { trackOutbox: false });
@@ -737,7 +737,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
       const tx = await db.transactions.get('dm6');
       expect(tx?.linkedAccountId).toBe('demo_save');
       expect(tx?.catId).toBe('savingDeposit');
-      const mirror = await db.transactions.get(mirrorTxId('dm6'));
+      const mirror = await db.transactions.get(mintId('dm6', 'demo_save'));
       expect(mirror).toMatchObject({ accountId: 'demo_save', amountCents: 5240, catId: 'savingDeposit', transferPeerId: 'dm6' });
     });
     db.close();
@@ -786,7 +786,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
       expect(tx?.catId).toBe('savingDeposit');
       expect(tx?.linkedAccountId).toBe('demo_save');
       expect(tx?.cats ?? undefined).toBeUndefined();
-      const mirror = await db.transactions.get(mirrorTxId('dm6'));
+      const mirror = await db.transactions.get(mintId('dm6', 'demo_save'));
       expect(mirror).toMatchObject({ accountId: 'demo_save', amountCents: 5240 });
     }, { timeout: 8000 });
     db.close();
@@ -844,7 +844,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
       const tx = await db.transactions.get('dm6');
       expect(tx?.linkedAccountId).toBe(loanId);
       expect(tx?.catId).toBe('loanRepayment');
-      expect((await db.transactions.get(mirrorTxId('dm6')))?.accountId).toBe(loanId);
+      expect((await db.transactions.get(mintId('dm6', loanId)))?.accountId).toBe(loanId);
     }, { timeout: 8000 });
     db.close();
   }, 20_000);
@@ -893,7 +893,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
       expect(picked?.transferPeerId).toBe('dm6');
       expect(picked?.catId).toBe('savingDeposit'); // the pot's stamp, by its sign
     }, { timeout: 8000 });
-    expect(await db.transactions.get(mirrorTxId('dm6'))).toBeUndefined();
+    expect(await db.transactions.get(mintId('dm6', 'ms1'))).toBeUndefined();
     expect((await shownBalance(db, 'ms1'))).toBe(potBalance);
     db.close();
   }, 20_000);
@@ -1098,7 +1098,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
     await waitFor(async () => {
       const src = await db.transactions.get('dm6');
       expect(src?.linkedAccountId).toBe('ms2');
-      expect((await db.transactions.get(mirrorTxId('dm6')))?.accountId).toBe('ms2');
+      expect((await db.transactions.get(mintId('dm6', 'ms2')))?.accountId).toBe('ms2');
     }, { timeout: 8000 });
     expect((await db.transactions.get('dup2'))?.linkedAccountId).toBeUndefined();
     db.close();
@@ -1196,7 +1196,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
       const tx = await db.transactions.get('dm6');
       expect(tx?.catId).toBe('cashWithdraw');
       expect(tx?.linkedAccountId).toBe(wallet);
-      expect((await db.transactions.get(mirrorTxId('dm6')))?.accountId).toBe(wallet);
+      expect((await db.transactions.get(mintId('dm6', wallet)))?.accountId).toBe(wallet);
     }, { timeout: 8000 });
     expect(await db.accounts.get(`defaultacct_debtPayment_${DEMO_SPACE_ID}`)).toBeUndefined();
     db.close();
@@ -2081,7 +2081,7 @@ describe('#815: an account outside the space as the other side of a movement (de
   const stored = async () => {
     const db = new MunniDB('munni_demo');
     const tx = await db.transactions.get('dm6');
-    const legs = (await db.transactions.toArray()).filter((row) => row.deleted === 0 && (row.transferPeerId === 'dm6' || row.id === mirrorTxId('dm6')));
+    const legs = (await db.transactions.toArray()).filter((row) => row.deleted === 0 && (row.transferPeerId === 'dm6' || [mintId('dm6', 'out-bank'), mintId('dm6', 'out-jar')].includes(row.id)));
     db.close();
     return { tx, legs };
   };
@@ -2176,7 +2176,7 @@ it('the sheet lists the person’s accounts outside the space under their own he
     expect(screen.getByTestId('tx-part-counter-outside').textContent).toBe('Not in this space');
     expect(screen.queryByTestId('tx-part-countertx-row')).toBeNull();
     expect((await db.transactions.get('tx-out'))?.splits?.find((part) => part.id === 'op2')?.transferPeerId ?? undefined).toBeUndefined();
-    expect(await db.transactions.get(mirrorTxId(partMirrorSourceId('tx-out', 'op2')))).toBeUndefined();
+    expect(await db.transactions.get(mintId(partMirrorSourceId('tx-out', 'op2'), 'out-jar'))).toBeUndefined();
     db.close();
   }, 25_000);
 
@@ -2213,7 +2213,7 @@ it('the sheet lists the person’s accounts outside the space under their own he
     await waitFor(() => expect(screen.queryByTestId('tx-detail-leg-needed')).toBeNull());
     fireEvent.click(screen.getByTestId('tx-detail-create-counter'));
     await waitFor(async () => {
-      expect(await db.transactions.get(mirrorTxId('fx-pay'))).toMatchObject({ accountId: 'usd-loan', amountCents: 5_410, currency: 'USD' });
+      expect(await db.transactions.get(mintId('fx-pay', 'usd-loan'))).toMatchObject({ accountId: 'usd-loan', amountCents: 5_410, currency: 'USD' });
       expect(await shownBalance(db, 'usd-loan')).toBe(-94_590);
     }, { timeout: 5000 });
     db.close();
@@ -2225,7 +2225,7 @@ it('the sheet lists the person’s accounts outside the space under their own he
     renderApp('/transactions/dm6');
     await screen.findByTestId('tx-detail-cats-edit');
     const day = isoDaysAgo(2);
-    const legId = mirrorTxId('fx-est');
+    const legId = legacyMintId('fx-est');
     await repo.upsert('account', DEMO_SPACE_ID, 'usd-loan', {
       name: 'Dollar loan', type: 'loan', source: 'manual', currency: 'USD', balanceCents: -100_000, openingCents: -100_000,
     });
@@ -3102,7 +3102,7 @@ describe('detail sections customize (user request)', () => {
     await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
     const seed = new MunniDB('munni_demo');
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('unpair-half'), { trackOutbox: false });
-    const leg = mirrorTxId('out-half');
+    const leg = legacyMintId('out-half');
     const day = isoDaysAgo(1);
     await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'out-half', {
       accountId: 'demo_main', date: day, amountCents: -4_000, currency: 'EUR',
@@ -3250,9 +3250,9 @@ describe('detail sections customize (user request)', () => {
     });
     await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'out775', {
       ...row, accountId: 'demo_main', amountCents: -4_000, merchant: 'Later betalen', catId: 'loanRepayment',
-      linkedAccountId: 'ln775', transferPeerId: mirrorTxId('out775'), reimbursements: [{ txId: 'in775', amountCents: 4_000 }],
+      linkedAccountId: 'ln775', transferPeerId: legacyMintId('out775'), reimbursements: [{ txId: 'in775', amountCents: 4_000 }],
     });
-    await seedRepo.upsert('transaction', DEMO_SPACE_ID, mirrorTxId('out775'), {
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, legacyMintId('out775'), {
       ...row, accountId: 'ln775', amountCents: 4_000, merchant: 'Later betalen', catId: 'loanRepayment',
       linkedAccountId: 'demo_main', transferPeerId: 'out775',
     });
@@ -3261,7 +3261,7 @@ describe('detail sections customize (user request)', () => {
     fireEvent.click(await screen.findByTestId('tx-detail-paid-back-counted'));
     await screen.findByTestId('tx-detail-paid-back');
     await waitFor(async () => {
-      expect((await db.transactions.get(mirrorTxId('out775')))?.deleted).toBe(1);
+      expect((await db.transactions.get(legacyMintId('out775')))?.deleted).toBe(1);
       expect((await shownBalance(db, 'ln775'))).toBe(-10_000);
     }, { timeout: 5000 });
     db.close();
@@ -3301,7 +3301,7 @@ describe('detail sections customize (user request)', () => {
       expect(src?.linkedAccountId).toBeFalsy();
       expect(src?.transferPeerId).toBeFalsy();
       expect(src?.catId).toBe('uncategorized');
-      expect((await db.transactions.get(mirrorTxId('r237d')))?.deleted).toBe(1);
+      expect((await db.transactions.get(mintId('r237d', 'defaultacct_cash_demo_space')))?.deleted).toBe(1);
     }, { timeout: 8000 });
     db.close();
   }, 20_000);
@@ -3565,7 +3565,7 @@ async function linkedPaymentBook(dbName: string) {
   const { writeTxTransform } = await import('@/db/joined');
   const tx = { id: 'pay', spaceId: 'priv', feedSpaceId: undefined, needsReview: 0 as const };
   await writeTxTransform(repo, tx, { linkedAccountId: 'pot' });
-  expect(await db.transactions.get(mirrorTxId('pay'))).toMatchObject({ accountId: 'pot', amountCents: 10_000 });
+  expect(await db.transactions.get(mintId('pay', 'pot'))).toMatchObject({ accountId: 'pot', amountCents: 10_000 });
   expect((await shownBalance(db, 'pot'))).toBe(10_000);
   return { db, repo, tx, writeTxTransform };
 }
@@ -3590,13 +3590,13 @@ describe('a split of a linked payment: the pot holds what the parts say', () => 
     const row = await db.transactions.get('pay');
     expect(row?.linkedAccountId ?? undefined).toBeUndefined();
     expect(row?.transferPeerId ?? undefined).toBeUndefined();
-    expect(row?.splits?.[0]).toMatchObject({ linkedAccountId: 'pot', transferPeerId: mirrorTxId(partMirrorSourceId('pay', 'sp1')) });
+    expect(row?.splits?.[0]).toMatchObject({ linkedAccountId: 'pot', transferPeerId: mintId(partMirrorSourceId('pay', 'sp1'), 'pot') });
 
     // the way back: without parts the row is a plain payment again, linked to nothing until the person links it
     await writeTxTransform(repo, tx, { splits: null as never, catId: 'groceries' });
     expect((await db.transactions.get('pay'))?.linkedAccountId ?? undefined).toBeUndefined();
     await writeTxTransform(repo, tx, { linkedAccountId: 'pot' });
-    expect(await db.transactions.get(mirrorTxId('pay'))).toMatchObject({ deleted: 0, accountId: 'pot', amountCents: 10_000 });
+    expect(await db.transactions.get(mintId('pay', 'pot'))).toMatchObject({ deleted: 0, accountId: 'pot', amountCents: 10_000 });
     db.close();
   });
 });

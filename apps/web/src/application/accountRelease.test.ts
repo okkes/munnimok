@@ -5,7 +5,7 @@ import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { writeTxTransform } from '@/db/joined';
-import { accountLinkId, mirrorTxId, txMetaId } from '@/domain/feedIds';
+import { accountLinkId, mintId, txMetaId } from '@/domain/feedIds';
 import { HlcClock } from '@/sync/hlc';
 import { releaseAccountReferences, repairDanglingCounterparties } from './accountRelease';
 import { removeManualAccount } from './accountPurge';
@@ -50,7 +50,7 @@ describe('#544: an account leaving a space takes its counterparty references wit
     await writeTxTransform(repo, { id: 'ppRow', spaceId: SPACE, feedSpaceId: FEED, needsReview: 1 }, { linkedAccountId: 'main', transferPeerId: 'bankRow', catId: 'transferIn' });
     await repo.upsert('transaction', FEED, 'ppRow2', { accountId: 'pp', date: '2026-10-14', amountCents: -1000, currency: 'EUR', merchant: 'Pot', needsReview: 1 });
     await writeTxTransform(repo, { id: 'ppRow2', spaceId: SPACE, feedSpaceId: FEED, needsReview: 1 }, { linkedAccountId: 'pot', catId: 'savingDeposit' });
-    const leg = mirrorTxId('ppRow2');
+    const leg = mintId('ppRow2', 'pot');
     expect((await store.get('transaction', leg))?.accountId).toBe('pot');
     expect((await shownBalanceIn(store, 'pot'))).toBe(1000);
     await repo.upsert('recurring', SPACE, 'rec1', { name: 'PayPal top-up', catId: 'transferOut', amountCents: -2999, every: 'month', dueDay: 13, active: 1, linkedAccountId: 'pp' });
@@ -82,7 +82,7 @@ describe('#544: an account leaving a space takes its counterparty references wit
       accountId: 'main', date: '2026-10-01', amountCents: -6324, currency: 'EUR', merchant: 'Incasso lening', catId: 'loanRepayment', needsReview: 0,
     });
     await writeTxTransform(repo, own('pay1', {}), { linkedAccountId: 'loan' });
-    const leg = mirrorTxId('pay1');
+    const leg = mintId('pay1', 'loan');
     expect((await store.get('transaction', leg))?.accountId).toBe('loan');
     await repo.upsert('transaction', SPACE, 'split1', {
       accountId: 'main', date: '2026-10-02', amountCents: -10_000, currency: 'EUR', merchant: 'Mixed', catId: 'groceries', needsReview: 0,
@@ -139,7 +139,7 @@ describe('#544: an account leaving a space takes its counterparty references wit
     expect((await store.get('transaction', 'toFeed'))?.linkedAccountId).toBe('pp');
     expect((await store.get('transaction', 'toFeed'))?.needsReview).toBe(0);
     expect((await store.get('transaction', 'toOld'))?.linkedAccountId ?? undefined).toBeUndefined();
-    expect((await store.get('transaction', mirrorTxId('toOld')))?.deleted).toBe(1);
+    expect((await store.get('transaction', mintId('toOld', 'old')))?.deleted).toBe(1);
     expect((await store.get('transaction', 'toUnknown'))?.linkedAccountId).toBe('ghost');
     expect(await repairDanglingCounterparties(store, repo)).toBe(0);
   });

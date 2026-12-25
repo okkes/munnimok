@@ -1,5 +1,5 @@
 import { countsInBalance } from '@/domain/entryMatch';
-import { mirrorTxId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
+import { isOwnMint, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
 import { isIncomeBuiltin, isIncomeFamily } from '@/domain/categories';
 import { accountStamp } from '@/domain/txType';
 import { deriveTxType } from '@/domain/txDerive';
@@ -492,9 +492,11 @@ async function planPartLinkChanges(
       currentPeer,
       incomingPeer,
     ).catch(() => null);
-  const ownPartMid = (partId: string) => mirrorTxId(partMirrorSourceId(tx.id, partId));
+  // munni's own entry for the part, on the account it named before or the one it names now
+  const ownsPeer: OwnsPartPeer = (part, prev) =>
+    [prev?.linkedAccountId, part.linkedAccountId].some((accountId) => isOwnMint(part.transferPeerId, partMirrorSourceId(tx.id, part.id!), accountId));
 
-  await diffPartPlans(nextParts, prevById, planFor, ownPartMid, adjusted, plans);
+  await diffPartPlans(nextParts, prevById, planFor, ownsPeer, adjusted, plans);
   if (clearing) return plans.length ? { splits: fields.splits, plans } : null;
   return plans.length || adjusted.some((p, i) => p !== nextParts[i]) ? { splits: adjusted, plans } : null;
 }
@@ -509,6 +511,7 @@ type PartPlanner = (
 ) => Promise<{ sourceFields: { transferPeerId?: string | null }; execute: (repo: Repo) => Promise<void> } | null>;
 
 type PartRow = NonNullable<TxTransformFields['splits']>[number];
+type OwnsPartPeer = (part: PartRow, prev: PartRow | undefined) => boolean;
 type MirrorExec = { execute: (repo: Repo) => Promise<void> };
 
 // a part arriving with a FOREIGN transferPeerId (the fold's relocated pick-existing link, #228) is a picked real row:
@@ -517,7 +520,7 @@ async function planOnePartDiff(
   part: PartRow,
   prev: PartRow | undefined,
   planFor: PartPlanner,
-  ownPartMid: (partId: string) => string,
+  ownsPeer: OwnsPartPeer,
 ): Promise<{ adjusted: PartRow; plans: MirrorExec[] }> {
   const plans: MirrorExec[] = [];
   let out = part;
@@ -525,7 +528,7 @@ async function planOnePartDiff(
   const magnitudeMoved = !!prev && !!part.linkedAccountId && prev.amountCents !== part.amountCents;
   if (linkMoved || magnitudeMoved) {
     const incoming =
-      linkMoved && part.transferPeerId && part.transferPeerId !== ownPartMid(part.id!) ? part.transferPeerId : undefined;
+      linkMoved && part.transferPeerId && !ownsPeer(part, prev) ? part.transferPeerId : undefined;
     const plan = await planFor(part.id!, part.amountCents, prev?.linkedAccountId, part.linkedAccountId, prev?.transferPeerId, incoming);
     if (plan) {
       if (!incoming && Object.hasOwn(plan.sourceFields, 'transferPeerId')) {
@@ -541,7 +544,7 @@ async function diffPartPlans(
   nextParts: NonNullable<TxTransformFields['splits']>,
   prevById: Map<string, PartRow>,
   planFor: PartPlanner,
-  ownPartMid: (partId: string) => string,
+  ownsPeer: OwnsPartPeer,
   adjusted: NonNullable<TxTransformFields['splits']>,
   plans: MirrorExec[],
 ): Promise<void> {
@@ -549,7 +552,7 @@ async function diffPartPlans(
     if (!part.id) continue;
     const prev = prevById.get(part.id);
     prevById.delete(part.id);
-    const diff = await planOnePartDiff(part, prev, planFor, ownPartMid);
+    const diff = await planOnePartDiff(part, prev, planFor, ownsPeer);
     adjusted[index] = diff.adjusted;
     plans.push(...diff.plans);
   }

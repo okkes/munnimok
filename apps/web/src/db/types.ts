@@ -309,6 +309,9 @@ export interface TransactionRow extends SyncEnvelope, MinorUnitMark {
   // the other leg of a transfer pair, written on both legs by the matcher or a manual link;
   // the list collapses a visible pair into one row
   transferPeerId?: string;
+  /** on a counter entry munni made: the space whose payment asked for it. An entry the payment no longer names is told
+   *  from one another space's payment still does by it */
+  mintedFor?: string;
   recurringId?: string;
   eventId?: string;
   /** #538: the split the payment was added to — a mark for everyone in the space, so the same payment is not

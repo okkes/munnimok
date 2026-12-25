@@ -7,7 +7,7 @@ import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
 import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import { writeMark } from '@/domain/autoFill';
-import { accountLinkId, mirrorTxId, txMetaId } from '@/domain/feedIds';
+import { accountLinkId, mintId, txMetaId } from '@/domain/feedIds';
 import { cursorKey } from '@/sync/drain';
 import { readInbox } from './notifications';
 import { deleteReplacedRows, replacePairs, settleReplacedRows, settleReplacedRowsAfterSync, takeApart } from './rowReplace';
@@ -63,7 +63,7 @@ async function seed({ store, seeder: repo }: Device) {
   await repo.upsert('txMeta', SPACE, txMetaId(SPACE, 'B1'), { txId: 'B1', needsReview: 1, notes: 'bank note', catId: 'shopping', autoFill: writeMark(['c'], { catId: 'shopping' }) });
   await repo.upsert('receiptLink', SPACE, 'rcpt', { receiptId: 'photo', feedSpaceId: SPACE, txId: 'F1' });
   await repo.upsert('txMeta', READER, txMetaId(READER, 'F1'), { txId: 'F1', needsReview: 1, notes: 'reader note' });
-  expect(await store.get('transaction', mirrorTxId('F1'))).toMatchObject({ deleted: 0 });
+  expect(await store.get('transaction', mintId('F1', 'wallet'))).toMatchObject({ deleted: 0 });
 }
 
 const metaOf = (store: DexieBackend, space: string, txId: string) => store.get('txMeta', txMetaId(space, txId));
@@ -79,8 +79,8 @@ async function picture(store: DexieBackend) {
   const rows = [
     await metaOf(store, SPACE, 'B1'),
     await metaOf(store, SPACE, 'F1'),
-    await store.get('transaction', mirrorTxId('B1')),
-    await store.get('transaction', mirrorTxId('F1')),
+    await store.get('transaction', mintId('B1', 'wallet')),
+    await store.get('transaction', mintId('F1', 'wallet')),
     await store.get('account', 'wallet'),
     await store.get('receiptLink', 'rcpt'),
   ];
@@ -98,12 +98,12 @@ describe('a row another source replaced: hidden once, carried per space, taken a
     const result = await replaceF1(a);
 
     expect(result.replaced).toEqual([['F1', 'B1']]);
-    expect(await shown(a.store, SPACE)).toEqual(['B0', 'B1', 'F-old', 'F2', mirrorTxId('B1')].sort((x, y) => x.localeCompare(y)));
+    expect(await shown(a.store, SPACE)).toEqual(['B0', 'B1', 'F-old', 'F2', mintId('B1', 'wallet')].sort((x, y) => x.localeCompare(y)));
 
     // munni's own guess on the bank's row gives way, the note the person wrote there does not
     expect(await metaOf(a.store, SPACE, 'B1')).toMatchObject({ catId: 'groceries', notes: 'bank note', linkedAccountId: 'wallet', needsReview: 0, carriedFrom: 'F1' });
     expect((await metaOf(a.store, SPACE, 'F1'))?.deleted).toBe(1);
-    expect((await a.store.get('transaction', mirrorTxId('F1')))?.deleted).toBe(1);
+    expect((await a.store.get('transaction', mintId('F1', 'wallet')))?.deleted).toBe(1);
     expect((await shownBalanceIn(a.store, 'wallet'))).toBe(2500);
     expect((await a.store.get('receiptLink', 'rcpt'))?.txId).toBe('B1');
 
@@ -140,8 +140,8 @@ describe('a row another source replaced: hidden once, carried per space, taken a
     const bank = await metaOf(again.store, SPACE, 'B1');
     expect(bank).toMatchObject({ catId: 'shopping', notes: 'bank note', needsReview: 1, carriedFrom: null, carryBefore: null });
     expect(bank?.linkedAccountId ?? null).toBeNull();
-    expect((await again.store.get('transaction', mirrorTxId('F1')))?.deleted).toBe(0);
-    expect((await again.store.get('transaction', mirrorTxId('B1')))?.deleted).toBe(1);
+    expect((await again.store.get('transaction', mintId('F1', 'wallet')))?.deleted).toBe(0);
+    expect((await again.store.get('transaction', mintId('B1', 'wallet')))?.deleted).toBe(1);
     expect((await shownBalanceIn(again.store, 'wallet'))).toBe(2500);
     expect((await again.store.get('receiptLink', 'rcpt'))?.txId).toBe('F1');
     // and nothing is carried again while the pair stays apart
