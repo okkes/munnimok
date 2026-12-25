@@ -1056,7 +1056,7 @@ export function ReviewPartDeck({
                 {needsAttention(slice) && (
                   <span
                     data-testid={`deck-attn-${i}`}
-                    className="absolute -top-1 -right-1 flex h-3 w-3 items-center justify-center rounded-full bg-negative text-[8px] font-bold text-white"
+                    className="absolute -top-1 -right-1 flex h-3 w-3 items-center justify-center rounded-full bg-negative text-[8px] font-bold text-on-negative"
                   >
                     !
                   </span>
@@ -1082,7 +1082,7 @@ export function ReviewPartDeck({
               {needsAttention(active) && (
                 <span
                   data-testid={`deck-attn-${openIdx}`}
-                  className="absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-negative text-[9px] font-bold text-white"
+                  className="absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-negative text-[9px] font-bold text-on-negative"
                 >
                   !
                 </span>

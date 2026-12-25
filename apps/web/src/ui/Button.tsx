@@ -15,7 +15,7 @@ const VARIANT_CLASSES: Record<Variant, string> = {
   primary: 'bg-brand text-on-brand border-transparent disabled:bg-line disabled:text-ink-3',
   outline: 'bg-transparent text-ink border-line disabled:text-ink-3',
   ghost: 'bg-transparent text-ink border-transparent disabled:text-ink-3',
-  danger: 'bg-negative text-white border-transparent disabled:bg-line disabled:text-ink-3',
+  danger: 'bg-negative text-on-negative border-transparent disabled:bg-line disabled:text-ink-3',
 };
 
 const SIZE_CLASSES: Record<Size, string> = {

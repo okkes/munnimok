@@ -410,7 +410,7 @@ export function NotificationsBell() {
         {count > 0 && (
           <span
             data-testid="home-notifications-badge"
-            className="absolute top-0 right-0 flex h-4 min-w-4 items-center justify-center rounded-full bg-negative px-1 text-[9px] font-bold text-white"
+            className="absolute top-0 right-0 flex h-4 min-w-4 items-center justify-center rounded-full bg-negative px-1 text-[9px] font-bold text-on-negative"
           >
             {count > 9 ? '9+' : count}
           </span>

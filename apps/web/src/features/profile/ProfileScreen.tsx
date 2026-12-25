@@ -533,7 +533,7 @@ export function ProfileScreen() {
             data-testid="delete-account-confirm"
             disabled={deleteBusy || deleteTyped.trim().toUpperCase() !== t('settings.deleteTypeWord')}
             onClick={() => void deleteAccount()}
-            className="m-tap h-12 rounded-input border-none bg-negative font-semibold text-white disabled:opacity-40"
+            className="m-tap h-12 rounded-input border-none bg-negative font-semibold text-on-negative disabled:opacity-40"
           >
             {deleteBusy ? '…' : t('settings.deleteAccountConfirm')}
           </button>

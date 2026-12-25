@@ -55,6 +55,19 @@ describe('Button', () => {
     }
   });
 
+  it.each(['primary', 'danger'] as const)('the text of a %s button keeps 4.5:1 against its fill in light and dark', (variant) => {
+    render(<Button variant={variant}>Go</Button>);
+    const classes = screen.getByRole('button').className.split(/\s+/);
+    const fill = classes.find((name) => name.startsWith('bg-'))?.slice(3);
+    const ink = classes.find((name) => name.startsWith('text-') && !name.startsWith('text-['))?.slice(5);
+    expect(fill).toBeDefined();
+    expect(ink).toBeDefined();
+    const colour = (theme: 'light' | 'dark', name: string) => (name === 'white' ? '#ffffff' : token(theme, name));
+    for (const theme of ['light', 'dark'] as const) {
+      expect(contrast(colour(theme, ink!), colour(theme, fill!))).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it('a disabled outline button dims its text and keeps 3:1 against the page in light and dark', () => {
     render(
       <Button variant="outline" disabled>

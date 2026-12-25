@@ -32,6 +32,7 @@
   --m-accent-soft: #dde6da;
 
   --m-negative: #b5503a; /* clay */
+  --m-on-negative: #ffffff;
   --m-negative-soft: #f2ddd3;
   --m-warning: #a8782b; /* ochre */
   --m-warning-soft: #f0e2c2;
@@ -66,6 +67,8 @@
   --m-accent-soft: #27352a;
 
   --m-negative: #d4715a;
+  /* the lighter clay of the dark theme leaves white at 3.3:1 */
+  --m-on-negative: #2b1610;
   --m-negative-soft: #3c2620;
   --m-warning: #c99b4e;
   --m-warning-soft: #3a2f1b;
@@ -92,6 +95,7 @@
   --color-accent-deep: var(--m-accent-deep);
   --color-accent-soft: var(--m-accent-soft);
   --color-negative: var(--m-negative);
+  --color-on-negative: var(--m-on-negative);
   --color-negative-soft: var(--m-negative-soft);
   --color-warning: var(--m-warning);
   --color-warning-soft: var(--m-warning-soft);
