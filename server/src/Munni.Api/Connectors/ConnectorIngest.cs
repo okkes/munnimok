@@ -347,7 +347,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             ? await EnsureIbanFeedAsync(user, accountRef, verified, ct)
             : await EnsurePersonalFeedAsync(user, accountRef, ct);
         var accountEntityId = await AccountEntityIdAsync(feed.Id, accountRef, isIban);
-        var currency = await AccountCurrencyAsync(provider, feed.Id, accountEntityId, account.Text(CurrencyField) ?? "EUR", ct);
+        var currency = await AccountCurrencyAsync(provider, feed.Id, accountEntityId, account, ct);
 
         var reference = new ConnectorAccountRef
         {
@@ -374,7 +374,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             foreach (var (name, value) in AccountSourceView.Fields(recorded.Sources)) fields[name] = value;
             // minute-grained seed per party: a balance refresh re-emits, a same-minute retry is a no-op
             var op = Op(feed.Id, AccountEntity, accountEntityId, fields, $"conn:{accountEntityId}:{provider}:{now:yyyy-MM-ddTHH:mm}");
-            accepted = await ApplyAsync(feed, [op], touched);
+            accepted = await ApplyAsync(feed, await NamedCurrencyOpAsync(reference, ct) is { } named ? [op, named] : [op], touched);
         }
         else if (await AccountSourceView.WriteAsync(db, feed.Id, accountEntityId, recorded.Sources, ct))
         {
@@ -422,23 +422,32 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         return earlier.AccountRef;
     }
 
-    // an account has one currency: a provider that states another for one that exists does not move it, and its figures in
-    // that other currency are then no balance of the account (MoneyIn leaves them out)
-    private async Task<string> AccountCurrencyAsync(string provider, string feedSpaceId, string accountEntityId, string stated, CancellationToken ct)
+    // an account has one currency for good: the one its bank states for it, else the one its bank states its balance in,
+    // else the one the person names in the app. Once it names one, a provider that states another does not move it, and
+    // its figures in that other currency are then no balance of the account (MoneyIn leaves them out)
+    private async Task<string> AccountCurrencyAsync(string provider, string feedSpaceId, string accountEntityId, JsonObject account, CancellationToken ct)
     {
+        var stated = account.Text(CurrencyField) ?? "EUR";
         var existing = await db.EntityRows
             .Where(r => r.SpaceId == feedSpaceId && r.Entity == AccountEntity && r.EntityId == accountEntityId)
             .Select(r => r.DataJson)
             .FirstOrDefaultAsync(ct);
         var kept = existing is null ? null : JsonNode.Parse(existing)?.AsObject().Text(CurrencyField);
-        if (kept is null || string.Equals(kept, stated, StringComparison.OrdinalIgnoreCase)) return stated;
+        if (CurrencyCodes.Named(kept).Length == 0)
+        {
+            if (CurrencyCodes.Named(stated).Length > 0) return stated;
+            // only a currency the balance itself states: one this server would fill in for a figure that states none is no word of the bank
+            var balanceIn = (account["balance"] as JsonObject)?[AmountField] is JsonObject figure ? figure.Text(CurrencyField) : null;
+            return CurrencyCodes.Named(balanceIn).Length > 0 ? balanceIn! : kept ?? stated;
+        }
+        if (CurrencyCodes.Named(stated).Length == 0 || string.Equals(kept, stated, StringComparison.OrdinalIgnoreCase)) return kept!;
         if (logger.IsEnabled(LogLevel.Warning))
         {
             logger.LogWarning(
                 "connector ingest {Provider}: an account kept in {KeptCurrency} was stated in {StatedCurrency}; it keeps its currency and the stated balance is left out",
                 provider, kept, stated);
         }
-        return kept;
+        return kept!;
     }
 
     private async Task<Dictionary<string, JsonElement>> AccountFieldsAsync(ConnectorAccountRef reference, JsonObject account, CancellationToken ct)
@@ -447,7 +456,6 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         var fields = new Dictionary<string, JsonElement>
         {
             [SourceField] = Json(Source),
-            [CurrencyField] = Json(reference.Currency),
             ["lastSyncedAt"] = Json(reference.SeenAt.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture)),
         };
         // provider and connectionId say who fetches it: only the primary writes this op, and the source view names it
@@ -455,6 +463,9 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             .Where(r => r.SpaceId == reference.FeedSpaceId && r.Entity == AccountEntity && r.EntityId == reference.AccountEntityId)
             .Select(r => r.DataJson)
             .FirstOrDefaultAsync(ct);
+        // the currency only seeds the row: written again on every fetch it would outrank the one a person named for an
+        // account whose bank states none, on a phone that had no connection yet
+        if (existing is null) fields[CurrencyField] = Json(reference.Currency);
         fields[ProviderField] = Json(reference.Provider);
         if (reference.ConnectionId is { } connectionId) fields["connectionId"] = Json(connectionId);
         if (isIban) fields["iban"] = Json(reference.AccountRef);
@@ -474,6 +485,26 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             fields[BalanceAsOfField] = Json(asOf.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
         }
         return fields;
+    }
+
+    // an account that named no currency and whose bank now states one takes it right behind the value it had, so the
+    // currency a person named meanwhile is the later word and stays
+    private async Task<SyncOpDto?> NamedCurrencyOpAsync(ConnectorAccountRef reference, CancellationToken ct)
+    {
+        if (CurrencyCodes.Named(reference.Currency).Length == 0) return null;
+        var existing = await db.EntityRows
+            .Where(r => r.SpaceId == reference.FeedSpaceId && r.Entity == AccountEntity && r.EntityId == reference.AccountEntityId)
+            .Select(r => new { r.DataJson, r.FieldVersionsJson })
+            .FirstOrDefaultAsync(ct);
+        if (existing is null || CurrencyCodes.Named(JsonNode.Parse(existing.DataJson)?.AsObject().Text(CurrencyField)).Length > 0) return null;
+        var stamp = JsonNode.Parse(existing.FieldVersionsJson)?.AsObject().Text(CurrencyField) is { Length: > 0 } kept ? kept : ServerHlc.Floor;
+        return new SyncOpDto(
+            ImportIds.OpId($"account-currency:{reference.FeedSpaceId}:{reference.AccountEntityId}:{stamp}:{reference.Currency}"),
+            reference.FeedSpaceId,
+            AccountEntity,
+            reference.AccountEntityId,
+            new Dictionary<string, JsonElement> { [CurrencyField] = Json(reference.Currency) },
+            ReceiptFeeds.Behind(stamp));
     }
 
     // name and type only seed the row (seedAsIban says there is no row yet): re-asserting them every fetch clobbered renames
@@ -679,12 +710,15 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             var key = DerivedRowReconciler.Key(bookedAt, amount.Value.Value, amount.Value.Currency, merchantFace);
             entityId = await reconciler.ResolveAsync(account, entityId, externalId, key, ct).ConfigureAwait(false);
         }
+        // a figure that names no currency, on an account that names one, is in the account's: the row says so itself
+        var own = CurrencyCodes.Named(amount.Value.Currency).Length == 0 && CurrencyCodes.Named(account.Currency).Length > 0;
+        var (cents, currency) = own ? (In(amount.Value, account.Currency) ?? amount.Value.Value, account.Currency) : amount.Value;
         var fields = new Dictionary<string, JsonElement>
         {
             ["accountId"] = Json(account.AccountEntityId),
             ["date"] = Json(bookedAt),
-            ["amountCents"] = Json(amount.Value.Value),
-            [CurrencyField] = Json(amount.Value.Currency),
+            ["amountCents"] = Json(cents),
+            [CurrencyField] = Json(currency),
             ["merchant"] = Json(string.IsNullOrWhiteSpace(merchant) ? Truncate(description, 40) : merchant),
             ["description"] = Json(description),
             ["importRef"] = Json(externalId),
@@ -692,10 +726,10 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         if (counterparty?.Text("iban") is { Length: > 0 } counterIban) fields["counterIban"] = Json(ImportIds.Normalize(counterIban));
         if (pending) fields["pending"] = Json(1);
         if (account.ConnectionId is { } fetchedBy) fields[FetchedByField] = Json(fetchedBy);
-        MarkMinorUnits(fields, amount.Value.Currency);
+        MarkMinorUnits(fields, currency);
 
         var op = Op(account.FeedSpaceId, TransactionEntity, entityId, fields, Seed(entityId, tx, fields));
-        return new TransactionRow(op, entityId, pending, amount.Value.Value < 0 ? "debit" : CreditDirection, $"{merchant} {description}", bookedAt);
+        return new TransactionRow(op, entityId, pending, cents < 0 ? "debit" : CreditDirection, $"{merchant} {description}", bookedAt);
     }
 
     // FLOOR clock: it only fills what nobody said yet, a person's choice (before or after) always outranks it.
@@ -1162,13 +1196,15 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         CurrencyMinorUnits.Of(currency) == 2 ? hundredths : CurrencyMinorUnits.ToMinor(hundredths / 100m, currency);
 
     /// <summary>The figure in minor units when it is in the row's own currency; one in another currency has no place in it.
-    /// A row that names no currency (a wallet its bank states as "XXX") has no other one: it takes the figure as it stands,
-    /// in the two decimals such a row is kept in.</summary>
-    private static long? MoneyIn(JsonNode? node, string currency)
+    /// A row that names no currency (a wallet its bank states as "XXX") has no other one, and neither has a figure that
+    /// names none: the figure is taken as it stands, in the decimals of the row's own currency.</summary>
+    private static long? MoneyIn(JsonNode? node, string currency) => Money(node) is { } money ? In(money, currency) : null;
+
+    private static long? In((long Value, string Currency) money, string currency)
     {
-        if (Money(node) is not { } money) return null;
-        if (CurrencyCodes.Named(currency).Length == 0) return CurrencyMinorUnits.ToMinor(CurrencyMinorUnits.ToMajor(money.Value, money.Currency), currency);
-        return string.Equals(money.Currency, currency, StringComparison.OrdinalIgnoreCase) ? money.Value : null;
+        if (string.Equals(money.Currency, currency, StringComparison.OrdinalIgnoreCase)) return money.Value;
+        if (CurrencyCodes.Named(currency).Length > 0 && CurrencyCodes.Named(money.Currency).Length > 0) return null;
+        return CurrencyMinorUnits.ToMinor(CurrencyMinorUnits.ToMajor(money.Value, money.Currency), currency);
     }
 
     // the loan terms read a figure as a plain number, so each reaches them in minor units of the account's own currency

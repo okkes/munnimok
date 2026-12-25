@@ -127,35 +127,129 @@ public class ConnectorMinorUnitsTests(ConnectorApiFactory factory) : IClassFixtu
         Assert.Equal(50_000L, row["balanceCents"]!.GetValue<long>());
     }
 
-    // a bank states "XXX", the code for no currency, for a wallet that has none of its own: no stated balance is in
-    // "another" currency than that, so the wallet keeps following the bank
-    [Fact]
-    public async Task An_account_whose_bank_names_no_currency_takes_each_stated_balance_as_it_stands()
+    // a bank states "XXX", the code for no currency, for a wallet that has none of its own. An account has one currency
+    // for good: the one its bank states for it, else the one its bank states its balance in, else the one the person names
+    private sealed class Wallet(ConnectorApiFactory factory, Guid userId, string sub, string externalId)
     {
-        var (userId, sub) = await UserAsync("minor-no-currency");
-        const string externalId = "7300NONE";
-        var clock = new ConnectorUnitTests.TestClock(new DateTimeOffset(2026, 3, 2, 9, 0, 0, TimeSpan.Zero));
-        async Task IngestAt(JsonObject account)
+        private readonly ConnectorUnitTests.TestClock _clock = new(new DateTimeOffset(2026, 3, 2, 9, 0, 0, TimeSpan.Zero));
+
+        public string FeedId { get; } = ImportIds.PersonalFeedSpaceId($"CONN:{Provider}:{externalId}", sub);
+
+        public async Task IngestAsync(string shape, params JsonObject[] records)
         {
+            _clock.Advance(TimeSpan.FromHours(1));
             using var scope = factory.Services.CreateScope();
-            var ingest = new ConnectorIngest(scope.ServiceProvider.GetRequiredService<AppDbContext>(), clock, NullLogger<ConnectorIngest>.Instance);
-            await ingest.IngestAsync(userId, Provider, "ING", $"conn-{userId:N}", "account", [Node(account.ToJsonString())], CancellationToken.None);
+            var ingest = new ConnectorIngest(scope.ServiceProvider.GetRequiredService<AppDbContext>(), _clock, NullLogger<ConnectorIngest>.Instance);
+            await ingest.IngestAsync(userId, Provider, "ING", $"conn-{userId:N}", shape, [.. records.Select(r => Node(r.ToJsonString()))], CancellationToken.None);
         }
-        JsonObject Wallet() => Row(ImportIds.PersonalFeedSpaceId($"CONN:{Provider}:{externalId}", sub), "account");
 
-        await IngestAt(Account(externalId, "XXX", Money(50_000, "EUR", 2)));
-        Assert.Equal("XXX", Wallet()["currency"]!.GetValue<string>());
-        Assert.Equal(50_000L, Wallet()["balanceCents"]!.GetValue<long>());
+        public Task FetchAsync(JsonObject balance) => IngestAsync("account", Account(externalId, "XXX", balance));
 
-        clock.Advance(TimeSpan.FromHours(1));
-        await IngestAt(Account(externalId, "XXX", Money(70_000, "EUR", 2)));
-        Assert.Equal(70_000L, Wallet()["balanceCents"]!.GetValue<long>());
+        private EntityRow Stored(string entity) => factory.Read(db => db.EntityRows.Single(r => r.SpaceId == FeedId && r.Entity == entity));
 
-        // a figure in a currency of other decimals still lands in the two such an account is kept in: 1,234 yen
-        clock.Advance(TimeSpan.FromHours(1));
-        await IngestAt(Account(externalId, "XXX", Money(1_234, "JPY", 0)));
-        Assert.Equal(123_400L, Wallet()["balanceCents"]!.GetValue<long>());
-        AssertMarker(Wallet(), null);
+        public JsonObject Row(string entity = "account") => Node(Stored(entity).DataJson);
+
+        public string StampOf(string field) => Node(Stored("account").FieldVersionsJson)[field]!.GetValue<string>();
+
+        /// what the app writes when the person names the account's currency on its page
+        public string Name(string currency, string stamp)
+        {
+            var accountId = Stored("account").EntityId;
+            factory.Write(db =>
+            {
+                var op = new Munni.Api.Sync.SyncOpDto(Guid.NewGuid().ToString("N"), FeedId, "account", accountId,
+                    new() { ["currency"] = System.Text.Json.JsonSerializer.SerializeToElement(currency) }, stamp);
+                new Munni.Api.Sync.SyncWriter(db).ApplyAsync(db.Spaces.Single(s => s.Id == FeedId), null, [op]).GetAwaiter().GetResult();
+            });
+            return stamp;
+        }
+
+        public static string PhoneStamp() => Munni.Api.Sync.ServerHlc.Now().Replace("-server", "-phone", StringComparison.Ordinal);
+    }
+
+    private async Task<Wallet> WalletAsync(string name, string externalId)
+    {
+        var (userId, sub) = await UserAsync(name);
+        return new Wallet(factory, userId, sub, externalId);
+    }
+
+    [Fact]
+    public async Task An_account_whose_bank_names_no_currency_takes_the_one_its_balance_is_stated_in()
+    {
+        var wallet = await WalletAsync("minor-no-currency", "7300NONE");
+
+        await wallet.FetchAsync(Money(50_000, "EUR", 2));
+        Assert.Equal("EUR", wallet.Row()["currency"]!.GetValue<string>());
+        Assert.Equal(50_000L, wallet.Row()["balanceCents"]!.GetValue<long>());
+
+        await wallet.FetchAsync(Money(70_000, "EUR", 2));
+        Assert.Equal(70_000L, wallet.Row()["balanceCents"]!.GetValue<long>());
+
+        // from then on it is an account kept in euro: a balance stated in another currency is none of its own
+        await wallet.FetchAsync(Money(1_234, "JPY", 0));
+        Assert.Equal("EUR", wallet.Row()["currency"]!.GetValue<string>());
+        Assert.Equal(70_000L, wallet.Row()["balanceCents"]!.GetValue<long>());
+        AssertMarker(wallet.Row(), null);
+    }
+
+    [Fact]
+    public async Task An_account_no_figure_names_a_currency_for_keeps_none_and_takes_each_figure_as_it_stands()
+    {
+        var wallet = await WalletAsync("minor-never-named", "7310NONE");
+
+        await wallet.FetchAsync(Money(50_000, "XXX", 2));
+        Assert.Equal("XXX", wallet.Row()["currency"]!.GetValue<string>());
+        Assert.Equal(50_000L, wallet.Row()["balanceCents"]!.GetValue<long>());
+
+        var tx = Node("""{"id":"txn_7310","account_id":"acc_7310NONE","external_id":"t-7310","booked_at":"2026-03-02","description":"Made-up shop"}""");
+        tx["amount"] = Money(-1_250, "XXX", 2);
+        await wallet.IngestAsync("transaction", Account("7310NONE", "XXX", Money(48_750, "XXX", 2)), tx);
+        Assert.Equal("XXX", wallet.Row("transaction")["currency"]!.GetValue<string>());
+        Assert.Equal(-1_250L, wallet.Row("transaction")["amountCents"]!.GetValue<long>());
+        Assert.Equal(48_750L, wallet.Row()["balanceCents"]!.GetValue<long>());
+        AssertMarker(wallet.Row(), null);
+    }
+
+    [Fact]
+    public async Task The_currency_a_person_named_for_such_an_account_stays_and_its_banks_figures_are_read_in_it()
+    {
+        var wallet = await WalletAsync("minor-person-named", "7320NONE");
+        await wallet.FetchAsync(Money(50_000, "XXX", 2));
+        var named = wallet.Name("EUR", Wallet.PhoneStamp());
+
+        var tx = Node("""{"id":"txn_7320","account_id":"acc_7320NONE","external_id":"t-7320","booked_at":"2026-03-02","description":"Made-up shop"}""");
+        tx["amount"] = Money(-1_250, "XXX", 2);
+        await wallet.IngestAsync("transaction", Account("7320NONE", "XXX", Money(48_750, "XXX", 2)), tx);
+
+        Assert.Equal("EUR", wallet.Row()["currency"]!.GetValue<string>());
+        // the bank goes on stating none: nothing it sends writes the currency again, so the person's word is the last
+        Assert.Equal(named, wallet.StampOf("currency"));
+        Assert.Equal(48_750L, wallet.Row()["balanceCents"]!.GetValue<long>());
+        Assert.Equal("EUR", wallet.Row("transaction")["currency"]!.GetValue<string>());
+        Assert.Equal(-1_250L, wallet.Row("transaction")["amountCents"]!.GetValue<long>());
+
+        // a balance the bank states in another currency than the person's is none of the account's
+        await wallet.FetchAsync(Money(90_000, "USD", 2));
+        Assert.Equal("EUR", wallet.Row()["currency"]!.GetValue<string>());
+        Assert.Equal(48_750L, wallet.Row()["balanceCents"]!.GetValue<long>());
+    }
+
+    [Fact]
+    public async Task A_currency_the_bank_states_later_lands_right_behind_the_old_value_so_a_persons_word_from_meanwhile_wins()
+    {
+        var wallet = await WalletAsync("minor-named-later", "7330NONE");
+        await wallet.FetchAsync(Money(50_000, "XXX", 2));
+        var before = wallet.StampOf("currency");
+        // named on a phone that had no connection yet
+        var phone = Wallet.PhoneStamp();
+
+        await wallet.FetchAsync(Money(60_000, "EUR", 2));
+        Assert.Equal("EUR", wallet.Row()["currency"]!.GetValue<string>());
+        Assert.Equal(before + "~", wallet.StampOf("currency"));
+        Assert.Equal(60_000L, wallet.Row()["balanceCents"]!.GetValue<long>());
+
+        wallet.Name("USD", phone);
+        Assert.Equal("USD", wallet.Row()["currency"]!.GetValue<string>());
     }
 
     [Theory]
